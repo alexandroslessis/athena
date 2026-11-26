@@ -1,0 +1,688 @@
+//! The settings screen, headless with real text, over the fixture settings
+//! ([`super::fixture::FixtureSettings`]): where things sit at three window sizes, the search, every
+//! kind of control reaching the right operation, the core's refusal shown under the row, secrets
+//! masked, confirmations, the maintenance run, the import's dry run, the keyboard, and the entry
+//! points. The same operations over a real core and a temporary data folder are in
+//! `real_tests.rs`.
+
+use std::sync::Arc;
+
+use gpui_kit::{
+    AnyWindowHandle, AppContext as _, Entity, HeadlessAppContext, MouseButton, px, size,
+    test::{TestEventExt as _, TestWindowExt as _},
+};
+use hermes_core::CoreEvent;
+use serde_json::json;
+
+use super::api::Op;
+use super::editor::Editor;
+use super::pages::{self, ScanState};
+use super::spec::{Control, Press, RowState};
+use super::{Load, Section, SettingsView};
+use crate::model::{AppModel, FixtureBackend, fixture as app_fixture};
+use crate::testing::{Layout, draw, headless_app, layout, open_window};
+use crate::theme::ThemeChoice;
+use crate::ui_state::UiState;
+use crate::workspace::Workspace;
+
+pub(super) const SMALL: (f32, f32) = (640., 480.);
+pub(super) const MEDIUM: (f32, f32) = (1100., 700.);
+pub(super) const LARGE: (f32, f32) = (1920., 1080.);
+
+pub(super) struct Rig {
+    pub cx: HeadlessAppContext,
+    pub window: AnyWindowHandle,
+    pub backend: Arc<FixtureBackend>,
+    pub app: Entity<AppModel>,
+    pub workspace: Entity<Workspace>,
+}
+
+/// A workspace over the fixture with the sidebar collapsed (so the settings get the whole width).
+pub(super) fn rig(window: (f32, f32)) -> Rig {
+    let mut cx = headless_app();
+    cx.update(|cx| {
+        crate::theme::apply_theme(ThemeChoice::T3Dark, cx);
+        crate::keymap::bind(cx);
+        super::bind(cx);
+    });
+    let snapshot = app_fixture::snapshot();
+    let backend = FixtureBackend::new(snapshot.clone());
+    let app = {
+        let backend = backend.clone();
+        cx.update(|cx| {
+            cx.new(|cx| AppModel::with_snapshot(backend, snapshot, cx).with_clock(|| app_fixture::NOW_MS))
+        })
+    };
+    let root = app.clone();
+    let mut state = UiState::default();
+    state.sidebar.open = false;
+    let handle = open_window(&mut cx, size(px(window.0), px(window.1)), move |window, cx| {
+        cx.new(|cx| Workspace::with_model(state, None, root, window, cx))
+    });
+    let workspace = cx
+        .update_window(handle.into(), |root, _, _| root.downcast::<Workspace>().expect("the workspace"))
+        .unwrap();
+    let mut rig = Rig { cx, window: handle.into(), backend, app, workspace };
+    let ws = rig.workspace.clone();
+    rig.cx
+        .update_window(rig.window, |_, window, cx| ws.update(cx, |ws, cx| ws.focus(window, cx)))
+        .unwrap();
+    rig.settle();
+    rig
+}
+
+impl Rig {
+    pub fn settle(&mut self) {
+        for _ in 0..4 {
+            self.cx.run_until_parked();
+            draw(&mut self.cx, self.window);
+        }
+    }
+
+    pub fn layout(&mut self) -> Layout {
+        layout(&mut self.cx, self.window)
+    }
+
+    pub fn open(&mut self) -> Entity<SettingsView> {
+        let ws = self.workspace.clone();
+        self.cx
+            .update_window(self.window, |_, window, cx| {
+                ws.update(cx, |ws, cx| ws.run_command("settings.open", window, cx))
+            })
+            .unwrap();
+        self.settle();
+        self.view().expect("the settings are open")
+    }
+
+    pub fn view(&mut self) -> Option<Entity<SettingsView>> {
+        let ws = self.workspace.clone();
+        self.cx.update(|cx| ws.read(cx).settings().cloned())
+    }
+
+    pub fn show(&mut self, section: Section) -> Entity<SettingsView> {
+        let view = self.open();
+        self.cx.update(|cx| view.update(cx, |v, cx| v.show(section, cx)));
+        self.settle();
+        view
+    }
+
+    /// Runs `f` on the view with a window.
+    pub fn with<R>(
+        &mut self,
+        f: impl FnOnce(&mut SettingsView, &mut gpui_kit::Window, &mut gpui_kit::Context<SettingsView>) -> R,
+    ) -> R {
+        let view = self.view().expect("open settings");
+        let r = self
+            .cx
+            .update_window(self.window, |_, window, cx| view.update(cx, |v, cx| f(v, window, cx)))
+            .unwrap();
+        self.settle();
+        r
+    }
+
+    pub fn press(&mut self, row: &str, press: Press) {
+        let row = row.to_string();
+        self.with(move |v, w, cx| v.press(&row, press, w, cx));
+    }
+
+    pub fn click(&mut self, name: &str) {
+        let at = self.layout().bounds(name).center();
+        self.cx
+            .update_window(self.window, |_, window, cx| {
+                window.pointer_move(at, None, cx);
+                window.pointer_down(at, MouseButton::Left, cx);
+                window.pointer_up(at, MouseButton::Left, cx);
+            })
+            .unwrap();
+        self.settle();
+    }
+
+    pub fn keys(&mut self, keys: &str) {
+        self.cx.update_window(self.window, |_, window, cx| window.press(keys, cx)).unwrap();
+        self.settle();
+    }
+
+    pub fn state_of(&mut self, row: &str) -> Option<RowState> {
+        let view = self.view()?;
+        let row = row.to_string();
+        self.cx.update(|cx| view.read(cx).state_of(&row).cloned())
+    }
+
+    pub fn ws_state<R>(&mut self, f: impl FnOnce(&UiState) -> R) -> R {
+        let ws = self.workspace.clone();
+        self.cx.update(|cx| f(ws.read(cx).state()))
+    }
+
+    pub fn fixture(&self) -> Arc<super::fixture::FixtureSettings> {
+        self.backend.settings_fixture().clone()
+    }
+
+    pub fn has(&mut self, name: &str) -> bool {
+        self.layout().get(name).is_ok()
+    }
+
+    fn rows(&mut self, section: Section) -> Vec<super::spec::RowSpec> {
+        self.with(move |v, _, cx| {
+            v.groups(section, cx).iter().flat_map(|g| g.all_rows().into_iter().cloned().collect::<Vec<_>>()).collect()
+        })
+    }
+}
+
+// --- where things sit -------------------------------------------------------------------------------
+
+#[test]
+fn the_screen_replaces_the_thread_and_lists_the_sections_at_three_sizes() {
+    for (window, rail) in [(SMALL, true), (MEDIUM, false), (LARGE, false)] {
+        let mut rig = rig(window);
+        rig.open();
+        let l = rig.layout();
+        l.check().inside("settings-nav", "settings").inside("settings-page", "settings").assert();
+        let nav = l.bounds("settings-nav");
+        assert_eq!(nav.size.width.as_f32(), if rail { super::RAIL_WIDTH } else { super::NAV_WIDTH }, "{window:?}");
+        assert!(rig.has("page-title"), "{window:?}");
+        assert!(!rig.has("main"), "the thread is hidden");
+    }
+}
+
+#[test]
+fn a_row_puts_its_label_and_control_on_one_line_when_wide_and_stacks_when_narrow() {
+    let mut rig = rig(LARGE);
+    rig.show(Section::General);
+    let l = rig.layout();
+    l.check()
+        .same_row("text:native.notifications", "control:native.notifications")
+        .inside("control:native.notifications", "row:native.notifications")
+        .no_overflow("label:native.notifications")
+        .same_row("text:native.editor", "control:native.editor")
+        .assert();
+    let a = l.bounds("control:native.notifications");
+    let b = l.bounds("control:native.editor");
+    assert!((a.right().as_f32() - b.right().as_f32()).abs() < 1.5, "{a:?} {b:?}");
+    assert!(l.bounds("group:app").size.width.as_f32() <= super::PAGE_MAX + 1.);
+
+    let mut small = rig_small_general();
+    let l = small.layout();
+    let (label, control) = (l.bounds("label:native.notifications"), l.bounds("control:native.notifications"));
+    assert!(control.top() >= label.bottom() - px(1.), "stacked: the control is under the label");
+    l.check().inside("card:app", "settings-page").no_overflow("label:native.notifications").assert();
+}
+
+fn rig_small_general() -> Rig {
+    let mut rig = rig(SMALL);
+    rig.show(Section::General);
+    rig
+}
+
+#[test]
+fn long_values_paths_and_errors_stay_inside_their_rows() {
+    for window in [SMALL, MEDIUM] {
+        let mut rig = rig(window);
+        let long = format!(r"C:\Users\{}\AppData\Roaming\hermes-rs", "very-long-folder-name-".repeat(12));
+        rig.fixture().update(|d| d.data_dir = long.clone());
+        rig.show(Section::Data);
+        let l = rig.layout();
+        l.check().inside("value:data.folder", "row:data.folder").width_within("value:data.folder", 40., 503.).assert();
+        rig.show(Section::Maintenance);
+        rig.fixture().fail_next(Some(&"A very long refusal. ".repeat(20)));
+        rig.press("maint.run", Press::Button("run".into()));
+        let l = rig.layout();
+        l.check().inside("status:maint.run", "row:maint.run").assert();
+    }
+}
+
+// --- search -------------------------------------------------------------------------------------------
+
+#[test]
+fn search_finds_rows_across_sections_and_opens_the_page_with_the_row_outlined() {
+    let mut rig = rig(LARGE);
+    rig.open();
+    rig.with(|v, w, cx| v.set_query("sandbox", w, cx));
+    let hits = rig.with(|v, _, _| v.hits().to_vec());
+    assert!(hits.iter().any(|h| h.section == Section::Sandbox), "{hits:?}");
+    assert!(rig.has("hit:0"));
+    rig.with(|v, _, cx| v.open_hit(cx));
+    let (section, hits) = rig.with(|v, _, _| (v.section(), v.hits().len()));
+    assert_eq!(hits, 0, "the search is cleared");
+    assert_ne!(section, Section::General);
+    rig.with(|v, w, cx| v.set_query("zzzzqq", w, cx));
+    assert!(rig.has("nav-nothing"));
+    rig.with(|v, w, cx| v.clear_search(w, cx));
+    assert!(!rig.has("nav-nothing"));
+}
+
+#[test]
+fn search_matches_descriptions_and_every_word() {
+    let mut rig = rig(MEDIUM);
+    rig.open();
+    rig.with(|v, w, cx| v.set_query("taskbar", w, cx));
+    assert!(rig.with(|v, _, _| v.hits().iter().any(|h| h.row == "native.notifications")));
+    rig.with(|v, w, cx| v.set_query("taskbar zed", w, cx));
+    assert!(rig.with(|v, _, _| v.hits().is_empty()));
+    rig.with(|v, w, cx| v.set_query("daily request", w, cx));
+    assert!(rig.with(|v, _, _| v.hits().iter().any(|h| h.section == Section::Budget)));
+}
+
+// --- the sections --------------------------------------------------------------------------------------
+
+#[test]
+fn every_section_draws_its_groups_and_the_not_yet_built_ones_say_which_checkpoint() {
+    let mut rig = rig(MEDIUM);
+    rig.open();
+    for section in Section::ALL {
+        rig.show(section);
+        rig.layout().check().inside("settings-page", "settings").assert();
+        if section.is_built() {
+            let groups = rig.with(move |v, _, cx| v.groups(section, cx));
+            assert!(!groups.is_empty(), "{section:?}");
+            for g in groups {
+                assert!(rig.has(&format!("group:{}", g.id)), "{section:?} {}", g.id);
+            }
+        } else {
+            assert!(rig.has("not-built"), "{section:?}");
+        }
+    }
+}
+
+#[test]
+fn a_choice_writes_the_key_and_the_page_shows_what_the_core_has_after() {
+    let mut rig = rig(MEDIUM);
+    rig.show(Section::Sandbox);
+    assert_eq!(rig.fixture().data().get("approvals.mode"), &json!("manual"));
+    rig.press("cfg:approvals.mode", Press::Pick("smart".into()));
+    assert_eq!(
+        rig.fixture().ops(),
+        vec![Op::Config { key: "approvals.mode".into(), value: json!("smart") }]
+    );
+    assert_eq!(rig.state_of("cfg:approvals.mode"), Some(RowState::Saved(String::new())));
+    let rows = rig.rows(Section::Sandbox);
+    let row = rows.iter().find(|r| r.id == "cfg:approvals.mode").unwrap();
+    assert!(matches!(&row.control, Control::Choice { value, .. } if value == "smart"));
+    assert!(rig.fixture().reads() >= 2, "read again after the write");
+}
+
+#[test]
+fn a_value_the_core_refuses_shows_its_text_inline_and_changes_nothing() {
+    let mut rig = rig(MEDIUM);
+    rig.show(Section::Budget);
+    rig.press("cfg:budget.max_iterations", Press::Text("0".into()));
+    match rig.state_of("cfg:budget.max_iterations") {
+        Some(RowState::Failed(why)) => assert!(why.contains("1 to 10000"), "{why}"),
+        other => panic!("{other:?}"),
+    }
+    assert!(rig.fixture().data().get("budget.max_iterations").is_null());
+    assert!(rig.has("status:cfg:budget.max_iterations"));
+    let before = rig.fixture().ops().len();
+    rig.press("cfg:sessions.auto_archive_days", Press::Text("many".into()));
+    assert!(matches!(rig.state_of("cfg:sessions.auto_archive_days"), Some(RowState::Failed(_))));
+    assert_eq!(rig.fixture().ops().len(), before + 0, "a text that is no number never reaches the core");
+    rig.press("cfg:budget.max_iterations", Press::Text("120".into()));
+    assert_eq!(rig.fixture().data().get("budget.max_iterations"), &json!(120));
+    assert_eq!(rig.state_of("cfg:budget.max_iterations"), Some(RowState::Saved(String::new())));
+}
+
+#[test]
+fn typing_in_a_field_is_unsaved_until_enter_and_escape_puts_it_back() {
+    let mut rig = rig(MEDIUM);
+    rig.show(Section::Budget);
+    let id = "cfg:budget.max_iterations";
+    rig.with(|v, w, cx| v.type_into(id, "77", w, cx));
+    assert!(rig.with(|v, _, cx| v.is_dirty(id, cx)));
+    assert!(rig.has("status:cfg:budget.max_iterations"), "an unsaved note");
+    assert!(rig.fixture().ops().is_empty());
+    rig.with(|v, w, cx| v.revert_field(id, w, cx));
+    assert!(!rig.with(|v, _, cx| v.is_dirty(id, cx)));
+    assert_eq!(rig.with(|v, _, cx| v.text_of(id, cx)), "");
+    rig.with(|v, w, cx| v.type_into(id, "77", w, cx));
+    rig.with(|v, w, cx| v.field_done(id, w, cx));
+    assert_eq!(rig.fixture().data().get("budget.max_iterations"), &json!(77));
+}
+
+#[test]
+fn the_endpoint_form_adds_an_endpoint_tests_it_and_never_shows_the_key() {
+    let mut rig = rig(MEDIUM);
+    rig.show(Section::Providers);
+    let before = rig.fixture().data().endpoints.len();
+    rig.press("group:endpoints", Press::Button("add".into()));
+    assert!(rig.has("row:form.name"));
+    assert!(rig.has("input:form.key"));
+    rig.with(|v, w, cx| {
+        v.type_into("form.name", "My server", w, cx);
+        v.type_into("form.url", "http://127.0.0.1:1234/v1", w, cx);
+        v.type_into("form.model", "qwen", w, cx);
+        v.type_into("form.key", "sk-test-NOT-A-REAL-KEY-123456", w, cx);
+    });
+    rig.press("form.test", Press::Button("run".into()));
+    assert_eq!(rig.fixture().tests(), vec![(String::new(), "http://127.0.0.1:1234/v1".to_string(), true)]);
+    let note = rig.with(|v, _, _| v.draft().map(|d| d.test.clone()));
+    assert!(matches!(note, Some(pages::TestState::Done(t)) if t.ok));
+    rig.press("form.actions", Press::Button("save".into()));
+    let saved = rig.fixture().ops();
+    let Some(Op::SaveEndpoint(form)) = saved.last() else { panic!("{saved:?}") };
+    assert_eq!(form.name, "My server");
+    assert_eq!(form.api_key.as_deref(), Some("sk-test-NOT-A-REAL-KEY-123456"));
+    let data = rig.fixture().data();
+    assert_eq!(data.endpoints.len(), before + 1);
+    let preview = data.endpoints.last().unwrap().api_key_preview.clone().unwrap();
+    assert!(!preview.contains("NOT-A-REAL"), "{preview}");
+    assert!(rig.with(|v, _, _| v.draft().is_none()), "the form closed");
+    let page = format!("{:?}", rig.with(|v, _, cx| v.groups(Section::Providers, cx)));
+    assert!(!page.contains("NOT-A-REAL-KEY"), "the key appeared in the page");
+}
+
+#[test]
+fn a_typed_key_is_in_no_dump_debug_print_or_status_and_leaving_the_form_asks_first() {
+    let mut rig = rig(MEDIUM);
+    rig.show(Section::Providers);
+    rig.press("group:endpoints", Press::Button("add".into()));
+    let key = "sk-test-NOT-A-REAL-KEY-987654";
+    rig.with(|v, w, cx| {
+        v.type_into("form.name", "Mine", w, cx);
+        v.type_into("form.url", "http://me:hunter2pass@127.0.0.1:1/v1", w, cx);
+        v.type_into("form.key", key, w, cx);
+    });
+    // The element dump (F12, layout tests) and the frame's accessibility values.
+    let dump = rig
+        .cx
+        .update_window(rig.window, |_, window, _| crate::dev::Dump::capture(window).to_text())
+        .unwrap();
+    assert!(!dump.contains("NOT-A-REAL-KEY"), "the key is in the dump");
+    // An operation printed with `{:?}` (a log line, a test's panic) does not carry it.
+    let form = rig.with(|v, _, cx| v.form_values(cx)).unwrap();
+    assert_eq!(form.api_key.as_deref(), Some(key));
+    let printed = format!("{:?}", Op::SaveEndpoint(form));
+    assert!(!printed.contains("NOT-A-REAL-KEY") && !printed.contains("hunter2pass"), "{printed}");
+    // A test's answer quoting the URL shows it without its credentials.
+    rig.press("form.test", Press::Button("run".into()));
+    let note = format!("{:?}", rig.with(|v, _, _| v.draft().map(|d| d.test.clone())));
+    assert!(!note.contains("hunter2pass"), "{note}");
+    // Escape (and the back button) with a changed form asks before dropping it.
+    rig.keys("escape");
+    assert!(rig.has("confirm"), "leaving with changes asks first");
+    assert!(rig.view().is_some());
+    rig.click("confirm-cancel");
+    assert!(rig.with(|v, _, _| v.draft().is_some()), "Cancel keeps the form");
+    rig.with(|v, _, cx| v.request_close(cx));
+    rig.click("confirm-accept");
+    assert!(rig.view().is_none(), "Discard closes the screen");
+    assert!(rig.fixture().ops().is_empty(), "nothing was saved");
+}
+
+#[test]
+fn a_form_the_core_refuses_stays_open_with_its_text_and_a_bad_number_never_reaches_it() {
+    let mut rig = rig(MEDIUM);
+    rig.show(Section::Providers);
+    rig.press("group:endpoints", Press::Button("add".into()));
+    rig.with(|v, w, cx| v.type_into("form.url", "ftp://nope", w, cx));
+    rig.press("form.actions", Press::Button("save".into()));
+    match rig.state_of("form.actions") {
+        Some(RowState::Failed(why)) => assert!(why.contains("name and a base URL"), "{why}"),
+        other => panic!("{other:?}"),
+    }
+    assert!(rig.with(|v, _, _| v.draft().is_some()));
+    rig.with(|v, w, cx| {
+        v.type_into("form.name", "X", w, cx);
+        v.type_into("form.limit", "lots", w, cx);
+    });
+    let ops = rig.fixture().ops().len();
+    rig.press("form.actions", Press::Button("save".into()));
+    assert!(matches!(rig.state_of("form.actions"), Some(RowState::Failed(w)) if w.contains("whole number")));
+    assert_eq!(rig.fixture().ops().len(), ops);
+}
+
+#[test]
+fn removing_an_endpoint_and_deleting_an_archived_thread_ask_first() {
+    let mut rig = rig(MEDIUM);
+    rig.show(Section::Providers);
+    rig.press("ep:fixture", Press::Button("delete".into()));
+    assert!(rig.has("confirm"));
+    assert!(rig.fixture().ops().is_empty(), "nothing before the answer");
+    rig.click("confirm-cancel");
+    assert!(!rig.has("confirm") && rig.fixture().ops().is_empty());
+    rig.press("ep:fixture", Press::Button("delete".into()));
+    rig.click("confirm-accept");
+    assert_eq!(rig.fixture().ops(), vec![Op::DeleteEndpoint("fixture".into())]);
+    assert!(rig.fixture().data().endpoints.iter().all(|e| e.id != "fixture"));
+
+    rig.show(Section::Archived);
+    rig.press("arch:a2", Press::Button("restore".into()));
+    assert_eq!(rig.fixture().ops().last(), Some(&Op::Unarchive("a2".into())));
+    rig.press("arch:a1", Press::Button("delete".into()));
+    assert!(rig.has("confirm") && rig.fixture().data().archived.len() == 1);
+    rig.keys("escape");
+    assert!(!rig.has("confirm"), "Escape drops the question, not the screen");
+    assert!(rig.view().is_some());
+    rig.press("arch:a1", Press::Button("delete".into()));
+    rig.click("confirm-accept");
+    assert!(rig.fixture().data().archived.is_empty());
+    assert!(rig.has("empty:list"));
+}
+
+#[test]
+fn models_pick_the_default_the_side_jobs_and_the_fallbacks() {
+    let mut rig = rig(MEDIUM);
+    rig.show(Section::Models);
+    rig.press("model.default", Press::Pick("fixture/fixture-model".into()));
+    assert_eq!(
+        rig.fixture().ops().last(),
+        Some(&Op::DefaultModel { provider: "fixture".into(), model: "fixture-model".into() })
+    );
+    rig.press("aux.compression", Press::Pick("local/qwen3-coder".into()));
+    assert!(matches!(rig.fixture().ops().last(), Some(Op::AssignAux { task, provider, .. }) if task == "compression" && provider == "local"));
+    assert!(rig.has("row:aux.compression.effort"));
+    rig.press("aux.compression.effort", Press::Pick("high".into()));
+    assert!(matches!(rig.fixture().ops().last(), Some(Op::AssignAux { effort: Some(e), .. }) if e == "high"));
+    rig.press("aux.reset", Press::Button("reset".into()));
+    assert!(rig.fixture().data().aux.tasks.iter().all(|t| t.provider == "auto"));
+    rig.press("fb.add", Press::Button("clear".into()));
+    assert!(rig.fixture().data().fallbacks.is_empty());
+    rig.press("fb.add", Press::Button("add".into()));
+    assert!(matches!(rig.fixture().ops().last(), Some(Op::Fallbacks(c)) if c.len() == 1));
+}
+
+#[test]
+fn tools_sandbox_and_the_allowlist_write_through_the_core() {
+    let mut rig = rig(MEDIUM);
+    rig.show(Section::Tools);
+    rig.press("tool:terminal", Press::Toggle(false));
+    assert!(rig.fixture().data().toolsets.iter().any(|t| t.name == "terminal" && !t.enabled));
+    assert!(matches!(rig.state_of("tool:terminal"), Some(RowState::Saved(m)) if m.contains("next turn")));
+    rig.show(Section::Sandbox);
+    rig.press("cfg:terminal.sandbox", Press::Pick("low".into()));
+    assert_eq!(rig.fixture().data().get("terminal.sandbox"), &json!("low"));
+    rig.press("grant.add", Press::Text(r"C:\no\such\folder\anywhere".into()));
+    assert!(matches!(rig.state_of("grant.add"), Some(RowState::Failed(w)) if w.contains("exists")));
+    let ok = std::env::temp_dir().display().to_string();
+    rig.press("grant.add", Press::Text(ok.clone()));
+    assert_eq!(rig.fixture().data().get("terminal.sandbox_grants"), &json!([ok]));
+    assert!(rig.has("row:allow.0"));
+    let before = rig.fixture().data().allowlist.clone();
+    rig.press("allow.0", Press::Button("revoke".into()));
+    assert!(rig.has("confirm"), "revoking asks first");
+    assert_eq!(rig.fixture().data().allowlist, before, "nothing before the answer");
+    rig.click("confirm-accept");
+    assert_eq!(rig.fixture().ops().last(), Some(&Op::ForgetAllowed(before[0].clone())), "exactly that entry");
+    assert_eq!(rig.fixture().data().allowlist, vec!["cargo test".to_string()]);
+    rig.press("cfg:terminal.env_passthrough", Press::Text("A_B, C".into()));
+    assert_eq!(rig.fixture().data().get("terminal.env_passthrough"), &json!(["A_B", "C"]));
+}
+
+#[test]
+fn the_keybindings_list_every_command_and_cannot_be_changed() {
+    let mut rig = rig(MEDIUM);
+    rig.show(Section::Keybindings);
+    for command in crate::keymap::COMMANDS {
+        assert!(rig.has(&format!("row:key:{}", command.id)), "{}", command.id);
+    }
+    assert!(rig.fixture().ops().is_empty());
+}
+
+#[test]
+fn maintenance_runs_the_curator_and_follows_its_events() {
+    let mut rig = rig(MEDIUM);
+    rig.show(Section::Maintenance);
+    rig.press("maint.run", Press::Button("run".into()));
+    assert_eq!(rig.fixture().ops().last(), Some(&Op::RunCurator));
+    let app = rig.app.clone();
+    rig.cx.update(|cx| app.update(cx, |m, cx| m.on_event(CoreEvent::CuratorStarted, cx)));
+    rig.settle();
+    let row = rig.rows(Section::Maintenance).into_iter().find(|r| r.id == "maint.run").unwrap();
+    assert!(row.description.contains("running"), "{}", row.description);
+    assert!(matches!(&row.control, Control::Buttons(b) if b[0].disabled));
+    rig.cx.update(|cx| {
+        app.update(cx, |m, cx| {
+            m.on_event(CoreEvent::CuratorFinished { ok: true, lines: vec!["Archived 2 skills.".into()] }, cx)
+        })
+    });
+    rig.settle();
+    let row = rig.rows(Section::Maintenance).into_iter().find(|r| r.id == "maint.run").unwrap();
+    assert_eq!(row.note.as_deref(), Some("Archived 2 skills."));
+    rig.press("maint.schedule", Press::Toggle(false));
+    assert!(rig.fixture().data().curator.paused);
+}
+
+#[test]
+fn the_import_looks_first_and_asks_before_it_imports() {
+    let mut rig = rig(MEDIUM);
+    rig.show(Section::Data);
+    rig.press("data.import", Press::Button("scan".into()));
+    let scan = rig.with(|v, _, _| v.scan().clone());
+    assert!(matches!(scan, ScanState::Found(ref f) if f.new == 5 && f.found == 7));
+    assert!(rig.fixture().ops().is_empty(), "looking imports nothing");
+    rig.press("data.import", Press::Button("import".into()));
+    assert!(rig.has("confirm") && rig.fixture().ops().is_empty());
+    rig.click("confirm-accept");
+    assert_eq!(rig.fixture().ops(), vec![Op::ImportAll]);
+    assert!(matches!(rig.state_of("data.import"), Some(RowState::Saved(m)) if m.contains("Imported 5")));
+    rig.press("data.open", Press::Button("open".into()));
+    assert_eq!(rig.fixture().folders(), vec![super::api::Folder::Data]);
+}
+
+#[test]
+fn about_shows_the_version_and_the_notices_ship_inside() {
+    let mut rig = rig(MEDIUM);
+    rig.show(Section::About);
+    assert!(rig.has("row:about.version"));
+    assert!(pages::NOTICES.contains("Third-party notices"));
+}
+
+// --- the app's own preferences ----------------------------------------------------------------------
+
+#[test]
+fn notifications_and_the_editor_are_kept_by_the_workspace_and_the_editor_reaches_the_backend() {
+    use crate::model::Backend as _;
+    let mut rig = rig(MEDIUM);
+    rig.show(Section::General);
+    rig.press("native.notifications", Press::Toggle(false));
+    assert!(!rig.ws_state(|s| s.notifications));
+    rig.press("native.editor", Press::Pick("zed".into()));
+    assert_eq!(rig.ws_state(|s| s.editor.clone()), Editor::Zed);
+    assert_eq!(rig.backend.editor(), Editor::Zed);
+    // The panel's "open in editor" uses it.
+    let backend = rig.backend.clone();
+    backend.open_in_editor("t1", "src/main.rs", None).unwrap();
+    assert_eq!(rig.backend.editors_used(), vec![Editor::Zed]);
+    // A custom editor waits for a valid command and says what is wrong with a bad one.
+    rig.press("native.editor", Press::Pick("custom".into()));
+    assert_eq!(rig.ws_state(|s| s.editor.clone()), Editor::Zed, "nothing changes until a command is valid");
+    assert!(rig.has("row:native.editor.command"));
+    rig.press("native.editor.command", Press::Text(r"C:\no\such\editor.exe {file}".into()));
+    assert!(matches!(rig.state_of("native.editor.command"), Some(RowState::Failed(w)) if w.contains("does not exist")));
+    assert_eq!(rig.backend.editor(), Editor::Zed);
+    let me = std::env::current_exe().unwrap().display().to_string();
+    rig.press("native.editor.command", Press::Text(format!("\"{me}\" --goto {{file}}:{{line}}")));
+    assert!(matches!(rig.backend.editor(), Editor::Custom(_)));
+}
+
+#[test]
+fn the_theme_choice_is_applied_and_remembered() {
+    let mut rig = rig(MEDIUM);
+    rig.show(Section::Appearance);
+    rig.press("theme.mode", Press::Pick("light".into()));
+    assert_eq!(rig.ws_state(|s| s.theme.clone()), Some("Default Light".to_string()));
+    let dark = rig.cx.update(|cx| crate::theme::DesignTheme::design_theme(cx).appearance.is_dark());
+    assert!(!dark);
+    rig.press("theme.mode", Press::Pick("system".into()));
+    assert_eq!(rig.ws_state(|s| s.theme.clone()), None);
+    rig.press("theme.folder", Press::Button("open".into()));
+    assert_eq!(rig.fixture().folders(), vec![super::api::Folder::Themes]);
+}
+
+// --- keyboard and entry points ------------------------------------------------------------------------
+
+#[test]
+fn ctrl_comma_opens_the_screen_escape_closes_it_and_the_palette_and_back_button_reach_it() {
+    let mut rig = rig(MEDIUM);
+    assert!(rig.view().is_none());
+    rig.keys("ctrl-,");
+    assert!(rig.view().is_some(), "Ctrl+, opens it");
+    rig.keys("escape");
+    assert!(rig.view().is_none(), "Escape closes it");
+    let ws = rig.workspace.clone();
+    rig.cx
+        .update_window(rig.window, |_, w, cx| {
+            let item = crate::palette::Item {
+                kind: crate::palette::Kind::Action,
+                id: "settings.open".into(),
+                title: "Open settings".into(),
+                subtitle: None,
+                shortcut: None,
+            };
+            ws.update(cx, |ws, cx| ws.run_item(&item, w, cx))
+        })
+        .unwrap();
+    rig.settle();
+    assert!(rig.view().is_some());
+    rig.click("settings-back");
+    assert!(rig.view().is_none());
+}
+
+#[test]
+fn the_sidebar_footer_button_opens_it() {
+    let mut cx = headless_app();
+    cx.update(|cx| {
+        crate::theme::apply_theme(ThemeChoice::T3Dark, cx);
+        crate::keymap::bind(cx);
+        super::bind(cx);
+    });
+    let snapshot = app_fixture::snapshot();
+    let backend = FixtureBackend::new(snapshot.clone());
+    let app = cx.update(|cx| {
+        cx.new(|cx| AppModel::with_snapshot(backend, snapshot, cx).with_clock(|| app_fixture::NOW_MS))
+    });
+    let handle = open_window(&mut cx, size(px(1100.), px(700.)), move |window, cx| {
+        cx.new(|cx| Workspace::with_model(UiState::default(), None, app, window, cx))
+    });
+    cx.run_until_parked();
+    let at = layout(&mut cx, handle.into()).bounds("settings").center();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.pointer_move(at, None, cx);
+        window.pointer_down(at, MouseButton::Left, cx);
+        window.pointer_up(at, MouseButton::Left, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    draw(&mut cx, handle.into());
+    let l = layout(&mut cx, handle.into());
+    assert!(l.get("settings-nav").is_ok(), "the footer's button opened the settings");
+}
+
+#[test]
+fn the_arrow_keys_move_through_the_sections_when_the_list_has_the_focus() {
+    let mut rig = rig(MEDIUM);
+    let view = rig.open();
+    let nav = rig.cx.update(|cx| view.read(cx).nav_focus.clone());
+    rig.cx.update_window(rig.window, |_, w, cx| w.focus(&nav, cx)).unwrap();
+    rig.settle();
+    rig.keys("down");
+    assert_eq!(rig.with(|v, _, _| v.section()), Section::Appearance);
+    rig.keys("up");
+    assert_eq!(rig.with(|v, _, _| v.section()), Section::General);
+}
+
+#[test]
+fn the_page_is_read_when_the_screen_opens() {
+    let mut rig = rig(MEDIUM);
+    rig.open();
+    assert!(matches!(rig.with(|v, _, _| v.load().clone()), Load::Ready));
+    assert!(rig.fixture().reads() >= 1);
+}

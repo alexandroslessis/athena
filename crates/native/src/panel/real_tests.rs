@@ -811,3 +811,21 @@ fn the_files_tab_lists_reads_and_refuses_through_the_real_core_for_a_threads_fol
     assert!(b.project_open(&w.session, &env, None).is_err());
     assert!(b.project_open(&w.session, "../a.txt", None).is_err());
 }
+
+#[test]
+fn open_in_editor_uses_the_editor_the_settings_chose() {
+    use crate::settings::editor::Editor;
+    let dir = hermes_testdir::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.txt"), "x\n").unwrap();
+    let w = core_world(dir.path(), "http://127.0.0.1:9/v1");
+    // A custom editor that is not there: the file exists, so the refusal can only come from the
+    // chosen editor (and nothing is started).
+    w.backend.set_editor(Editor::Custom(r"C:\no\such\editor.exe {file}".into()));
+    let error = w.backend.open_in_editor(&w.session, "a.txt", Some(1)).unwrap_err();
+    assert!(error.contains("does not exist") && error.contains("editor.exe"), "{error}");
+    let error = w.backend.project_open(&w.session, "a.txt", None).unwrap_err();
+    assert!(error.contains("editor.exe"), "{error}");
+    // A bad command line is refused too.
+    w.backend.set_editor(Editor::Custom("\"unclosed".into()));
+    assert!(w.backend.open_in_editor(&w.session, "a.txt", None).unwrap_err().contains("quote"));
+}

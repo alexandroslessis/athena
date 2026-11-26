@@ -1,0 +1,880 @@
+//! Drawing the settings screen: the section list (or the icon rail), the page of groups and rows,
+//! and the question card. Sizes follow t3code's settings: a 240 px section list (a 56 px rail
+//! below 720 px), a page at most 896 px wide with 24 px around it and 32 px between groups, a group
+//! a 12 px card with a 1 px border and rows of 16 px side and 12 px vertical padding divided by a
+//! hairline, the title 14 px medium over a 12 px muted description at the left, the control at the
+//! right (under the text when the row is narrower than 512 px).
+//!
+//! t3code: `components/settings/SettingsSidebarNav.tsx`, `settingsLayout.tsx` (`SettingsRow`,
+//! `SettingsSection`), `SettingsGroup.tsx`, `ui/switch.tsx`, `ui/select.tsx`.
+
+use gpui_kit::{
+    AnyElement, App, Context, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    assets::IconName,
+    component::{ActiveTheme as _, Icon, Sizable as _, Size as KitSize, input::Input, switch::Switch},
+    div,
+    prelude::FluentBuilder as _,
+    px,
+};
+
+use super::spec::{ButtonSpec, Control, FieldKind, GroupSpec, Look, Opt, Press, RowSpec, RowState, Tone};
+use super::{
+    CloseSettings, COMPACT_BELOW, FocusSearch, Load, NAV_WIDTH, NavNext, NavPrevious, PAGE_MAX,
+    RAIL_WIDTH, Section, SearchNext, SearchPrevious, SettingsView,
+};
+use crate::design::{
+    Badge, Button, EmptyState, KbdGroup, MiddleTruncate,
+    badge::Variant as BadgeVariant,
+    button::{self, Variant, icon_button},
+    tokens::{Palette, radius, text},
+};
+use crate::dev::ProbeExt as _;
+use crate::theme::DesignTheme as _;
+
+/// A row is laid out in two columns from this width of the page up (`@min-[32rem]`).
+pub const ROW_TWO_COLUMNS: f32 = 512.;
+/// The page's side and vertical padding.
+pub const PAGE_PAD: f32 = 24.;
+
+fn id(text: String) -> SharedString {
+    SharedString::from(text)
+}
+
+/// `color` at `by`/255 of its own opacity: Tailwind's `bg-card/40` (`color-mix` with
+/// transparent). `with_alpha` would *set* the opacity, which turns the dark theme's translucent
+/// tokens (`muted` is white at 3%, `border` white at 8%) into light grey.
+fn fade(color: crate::design::tokens::Color, by: u8) -> crate::design::tokens::Color {
+    color.with_alpha((u16::from(color.a) * u16::from(by) / 255) as u8)
+}
+
+fn look(look: Look) -> Variant {
+    match look {
+        Look::Primary => Variant::Default,
+        Look::Outline => Variant::Outline,
+        Look::Ghost => Variant::GhostMuted,
+        Look::Danger => Variant::Destructive,
+    }
+}
+
+impl SettingsView {
+    /// The width of the page inside the screen.
+    fn page_width(&self) -> f32 {
+        let nav = if self.width < COMPACT_BELOW { RAIL_WIDTH } else { NAV_WIDTH };
+        (self.width - nav).max(0.)
+    }
+
+    fn stacked(&self) -> bool {
+        self.page_width() - 2. * PAGE_PAD - 32. < ROW_TWO_COLUMNS
+    }
+
+    // --- the section list ---------------------------------------------------------------------
+
+    fn nav_item(&self, section: Section, rail: bool, cx: &mut Context<Self>) -> AnyElement {
+        let palette = cx.design_theme().palette;
+        let active = self.section == section && self.hits.is_empty();
+        let hover = palette.sidebar_row_hover.hsla();
+        div()
+            .id(id(format!("nav:{}", section.slug())))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .h(px(32.))
+            .px(px(8.))
+            .rounded(radius::LG)
+            .cursor_pointer()
+            .text_size(text::SM.size)
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(if active { palette.sidebar_foreground } else { palette.sidebar_muted_foreground }.hsla())
+            .when(active, |d| d.bg(palette.sidebar_row_active.hsla()))
+            .hover(move |s| s.bg(hover))
+            .on_click(cx.listener(move |this, _, _, cx| this.show(section, cx)))
+            .child(
+                Icon::new(section.icon())
+                    .with_size(KitSize::Size(px(16.)))
+                    .text_color(palette.icon_muted.hsla()),
+            )
+            .when(!rail, |d| d.child(div().truncate().child(section.label())))
+            .when(rail, |d| d.justify_center())
+            .probe()
+            .into_any_element()
+    }
+
+    fn nav(&mut self, rail: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let palette = cx.design_theme().palette;
+        let searching = !self.hits.is_empty() || !self.query.read(cx).value().is_empty();
+        let mut list: Vec<AnyElement> = Vec::new();
+        if searching {
+            if self.hits.is_empty() {
+                list.push(
+                    div()
+                        .id("nav-nothing")
+                        .py(px(24.))
+                        .text_center()
+                        .text_size(text::XS.size)
+                        .text_color(palette.sidebar_muted_foreground.hsla())
+                        .child("No settings found")
+                        .probe()
+                        .into_any_element(),
+                );
+            }
+            for (at, hit) in self.hits.clone().into_iter().enumerate() {
+                let selected = at == self.hit;
+                let hover = palette.sidebar_row_hover.hsla();
+                list.push(
+                    div()
+                        .id(id(format!("hit:{at}")))
+                        .flex()
+                        .flex_col()
+                        .px(px(8.))
+                        .py(px(6.))
+                        .min_h(px(40.))
+                        .rounded(radius::LG)
+                        .cursor_pointer()
+                        .when(selected, |d| d.bg(palette.sidebar_row_active.hsla()))
+                        .hover(move |s| s.bg(hover))
+                        .on_click(cx.listener({
+                            let hit = hit.clone();
+                            move |this, _, _, cx| this.pick_hit(&hit, cx)
+                        }))
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(text::SM.size)
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(palette.sidebar_foreground.hsla())
+                                .child(hit.title.clone()),
+                        )
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(text::XXS3.size)
+                                .text_color(palette.sidebar_muted_foreground.hsla())
+                                .child(hit.section.label()),
+                        )
+                        .probe()
+                        .into_any_element(),
+                );
+            }
+        } else {
+            for group in 0..2 {
+                if group == 1 {
+                    list.push(
+                        div()
+                            .id("nav-hermes-heading")
+                            .px(px(8.))
+                            .pt(px(12.))
+                            .pb(px(4.))
+                            .text_size(text::XS.size)
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(palette.sidebar_muted_foreground.hsla())
+                            .when(rail, |d| d.h(px(1.)).overflow_hidden())
+                            .child("Hermes")
+                            .into_any_element(),
+                    );
+                }
+                for section in Section::ALL.iter().copied().filter(|s| s.group() == group) {
+                    list.push(self.nav_item(section, rail, cx));
+                }
+            }
+        }
+        div()
+            .id("settings-nav")
+            .key_context("SettingsNav")
+            .track_focus(&self.nav_focus)
+            .on_action(cx.listener(|this, _: &NavNext, _, cx| this.step_section(1, cx)))
+            .on_action(cx.listener(|this, _: &NavPrevious, _, cx| this.step_section(-1, cx)))
+            .flex()
+            .flex_col()
+            .flex_shrink_0()
+            .w(px(if rail { RAIL_WIDTH } else { NAV_WIDTH }))
+            .h_full()
+            .p(px(8.))
+            .gap(px(8.))
+            .bg(palette.sidebar.hsla())
+            .border_r_1()
+            .border_color(palette.sidebar_border.hsla())
+            .child(if rail {
+                icon_button("nav-search", IconName::Search, "Search settings")
+                    .variant(Variant::GhostMuted)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.nav_open = true;
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            } else {
+                div()
+                    .id("settings-search")
+                    .key_context("SettingsSearch")
+                    .on_action(cx.listener(|this, _: &SearchNext, _, cx| this.move_hit(1, cx)))
+                    .on_action(cx.listener(|this, _: &SearchPrevious, _, cx| this.move_hit(-1, cx)))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .h(px(32.))
+                    .px(px(8.))
+                    .rounded(radius::LG)
+                    .border_1()
+                    .border_color(palette.sidebar_border.hsla())
+                    .child(
+                        Icon::new(IconName::Search)
+                            .with_size(KitSize::Size(px(16.)))
+                            .text_color(palette.icon_muted.hsla()),
+                    )
+                    .child(div().flex_1().min_w_0().child(Input::new(&self.query).appearance(false)))
+                    .probe()
+                    .into_any_element()
+            })
+            .child(
+                div()
+                    .id("settings-sections")
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .children(list)
+                    .probe(),
+            )
+            .probe()
+            .into_any_element()
+            .tap(|_| {
+                let _ = window;
+            })
+    }
+
+    // --- controls -----------------------------------------------------------------------------
+
+    fn button(&self, row: &str, spec: &ButtonSpec, cx: &mut Context<Self>) -> AnyElement {
+        let (row, button) = (row.to_string(), spec.id.clone());
+        Button::new(id(format!("btn:{row}.{button}")), spec.label.clone())
+            .variant(look(spec.look))
+            .size(button::Size::Sm)
+            .disabled(spec.disabled)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.press(&row, Press::Button(button.clone()), window, cx)
+            }))
+            .into_any_element()
+    }
+
+    fn select_trigger(&self, row: &RowSpec, options: &[Opt], value: &str, placeholder: &str, stacked: bool, cx: &mut Context<Self>) -> AnyElement {
+        let open = self.open_select.as_deref() == Some(row.id.as_str());
+        let label = options
+            .iter()
+            .find(|o| o.value == value)
+            .map(|o| o.label.clone())
+            .unwrap_or_else(|| if placeholder.is_empty() { "Choose".into() } else { placeholder.to_string() });
+        let key = row.id.clone();
+        div()
+            .id(id(format!("select:{}", row.id)))
+            .flex_shrink_0()
+            .min_w(px(if stacked { 0. } else { 160. }))
+            .max_w(px(if stacked { 10_000. } else { 340. }))
+            .when(stacked, |d| d.w_full())
+            .child(
+                Button::new(id(format!("trigger:{}", row.id)), label)
+                    .icon(IconName::ChevronsUpDown)
+                    .variant(Variant::Outline)
+                    .size(button::Size::Sm)
+                    .selected(open)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.open_select = if this.open_select.as_deref() == Some(key.as_str()) {
+                            None
+                        } else {
+                            Some(key.clone())
+                        };
+                        cx.notify();
+                    })),
+            )
+            .probe()
+            .into_any_element()
+    }
+
+    fn options_list(&self, row: &RowSpec, options: &[Opt], value: &str, palette: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let hover = palette.accent.hsla();
+        div()
+            .id(id(format!("options:{}", row.id)))
+            .flex()
+            .flex_col()
+            .mt(px(8.))
+            .p(px(4.))
+            .max_h(px(240.))
+            .overflow_y_scroll()
+            .rounded(radius::LG)
+            .border_1()
+            .border_color(palette.border.hsla())
+            .bg(palette.popover.hsla())
+            .text_color(palette.popover_foreground.hsla())
+            .children(options.iter().enumerate().map(|(at, option)| {
+                let (key, pick) = (row.id.clone(), option.value.clone());
+                let selected = option.value == value;
+                div()
+                    .id(id(format!("option:{}:{at}", row.id)))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .h(px(28.))
+                    .px(px(8.))
+                    .flex_shrink_0()
+                    .rounded(radius::MD)
+                    .cursor_pointer()
+                    .text_size(text::SM.size)
+                    .hover(move |s| s.bg(hover))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.press(&key, Press::Pick(pick.clone()), window, cx)
+                    }))
+                    .child(div().w(px(16.)).child(if selected {
+                        Icon::new(IconName::Check).with_size(KitSize::Size(px(14.))).into_any_element()
+                    } else {
+                        div().into_any_element()
+                    }))
+                    .child(div().truncate().child(option.label.clone()))
+                    .into_any_element()
+            }))
+            .probe()
+            .into_any_element()
+    }
+
+    fn control(&mut self, row: &RowSpec, stacked: bool, palette: &Palette, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let key = row.id.clone();
+        Some(match &row.control {
+            Control::None => return None,
+            Control::Toggle(on) => Switch::new(id(format!("switch:{}", row.id)))
+                .checked(*on)
+                .accessibility_label(row.title.clone())
+                .on_click(cx.listener(move |this, checked: &bool, window, cx| {
+                    this.press(&key, Press::Toggle(*checked), window, cx)
+                }))
+                .into_any_element(),
+            Control::Choice { options, value } => {
+                let selected = value.clone();
+                div()
+                    .id(id(format!("choice:{}", row.id)))
+                    .flex()
+                    .items_center()
+                    .gap(px(2.))
+                    .p(px(2.))
+                    .rounded(radius::LG)
+                    .border_1()
+                    .border_color(palette.border.hsla())
+                    .children(options.iter().map(|option| {
+                        let (key, pick) = (key.clone(), option.value.clone());
+                        Button::new(id(format!("choice:{}:{}", row.id, option.value)), option.label.clone())
+                            .variant(Variant::Ghost)
+                            .size(button::Size::Xs)
+                            .selected(option.value == selected)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.press(&key, Press::Pick(pick.clone()), window, cx)
+                            }))
+                    }))
+                    .probe()
+                    .into_any_element()
+            }
+            Control::Select { options, value, placeholder } => {
+                self.select_trigger(row, options, value, placeholder, stacked, cx)
+            }
+            Control::Field(spec) => {
+                let state = self.field(&row.id, spec, window, cx);
+                let dirty = self.is_dirty(&row.id, cx);
+                let failed = matches!(self.rows.get(&row.id), Some(RowState::Failed(_)));
+                let wide = !matches!(spec.kind, FieldKind::Number);
+                let border = if failed {
+                    palette.error.hsla()
+                } else if dirty {
+                    palette.ring.hsla()
+                } else {
+                    palette.input.hsla()
+                };
+                div()
+                    .id(id(format!("field:{}", row.id)))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .when(stacked, |d| d.w_full())
+                    .child(
+                        div()
+                            .id(id(format!("input:{}", row.id)))
+                            .flex()
+                            .items_center()
+                            .h(px(32.))
+                            .px(px(10.))
+                            .flex_shrink_0()
+                            .when(stacked, |d| d.flex_1().min_w_0())
+                            .when(!stacked, |d| d.w(px(if wide { 300. } else { 140. })))
+                            .rounded(radius::LG)
+                            .border_1()
+                            .border_color(border)
+                            .bg(palette.background.hsla())
+                            .child(div().flex_1().min_w_0().child(Input::new(&state).appearance(false)))
+                            .probe(),
+                    )
+                    .when_some(spec.unit.clone(), |d, unit| {
+                        d.child(
+                            div()
+                                .text_size(text::XS.size)
+                                .text_color(palette.muted_foreground.hsla())
+                                .child(unit),
+                        )
+                    })
+                    .when(spec.kind == FieldKind::Path, |d| {
+                        let key = key.clone();
+                        d.child(
+                            Button::new(id(format!("browse:{}", row.id)), "Browse…")
+                                .variant(Variant::Outline)
+                                .size(button::Size::Sm)
+                                .on_click(cx.listener(move |this, _, _, cx| this.browse(&key, cx))),
+                        )
+                    })
+                    .probe()
+                    .into_any_element()
+            }
+            Control::Buttons(buttons) => div()
+                .id(id(format!("buttons:{}", row.id)))
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(8.))
+                .children(buttons.iter().map(|b| self.button(&row.id, b, cx)))
+                .probe()
+                .into_any_element(),
+            Control::Text { text: value, mono } => {
+                let family = cx.theme().mono_font_family.clone();
+                let shown = div()
+                    .id(id(format!("value:{}", row.id)))
+                    .min_w_0()
+                    .max_w(px(if stacked { 10_000. } else { 360. }))
+                    .text_size(text::XS.size)
+                    .text_color(palette.muted_foreground.hsla())
+                    .when(*mono, |d| d.font_family(family));
+                if *mono {
+                    // A path keeps its end and loses its middle.
+                    shown
+                        .overflow_hidden()
+                        .child(MiddleTruncate::new(id(format!("path:{}", row.id)), value.clone()).tail(16))
+                        .probe()
+                        .into_any_element()
+                } else {
+                    shown.child(value.clone()).probe_text(value.clone()).into_any_element()
+                }
+            }
+            Control::Keys(chord) => div()
+                .id(id(format!("keys:{}", row.id)))
+                .child(KbdGroup::new(chord))
+                .probe()
+                .into_any_element(),
+        })
+    }
+
+    // --- rows and groups ----------------------------------------------------------------------
+
+    fn row(&mut self, spec: &RowSpec, nested: bool, first: bool, stacked: bool, palette: &Palette, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let state = self.rows.get(&spec.id).cloned();
+        let targeted = self.target.as_deref() == Some(spec.id.as_str());
+        let dirty = self.is_dirty(&spec.id, cx);
+        let control = self.control(spec, stacked, palette, window, cx);
+        let open_options = match (&spec.control, self.open_select.as_deref() == Some(spec.id.as_str())) {
+            (Control::Select { options, value, .. }, true) => Some(self.options_list(spec, options, value, palette, cx)),
+            _ => None,
+        };
+        let status = match &state {
+            Some(RowState::Saving) => Some(("Saving…".to_string(), palette.muted_foreground)),
+            Some(RowState::Saved(message)) if message.is_empty() => Some(("Saved".to_string(), palette.success)),
+            Some(RowState::Saved(message)) => Some((message.clone(), palette.success)),
+            Some(RowState::Failed(why)) => Some((why.clone(), palette.error)),
+            None if dirty => Some(("Unsaved. Enter saves, Esc undoes.".to_string(), palette.muted_foreground)),
+            None => None,
+        };
+        let children: Vec<AnyElement> = spec
+            .children
+            .iter()
+            .enumerate()
+            .map(|(at, child)| self.row(child, true, at == 0, stacked, palette, window, cx))
+            .collect();
+        let rid = spec.id.clone();
+        div()
+            .id(id(format!("row:{}", spec.id)))
+            .flex()
+            .flex_col()
+            .px(px(16.))
+            .py(px(12.))
+            .when(!first || nested, |d| d.border_t_1().border_color(fade(palette.border, 128).hsla()))
+            .when(nested, |d| d.bg(fade(palette.muted, 51).hsla()))
+            .when(targeted, |d| d.border_1().border_color(palette.ring.hsla()))
+            .child(
+                div()
+                    .id(id(format!("main:{}", spec.id)))
+                    .flex()
+                    .gap(px(if stacked { 12. } else { 32. }))
+                    .when(stacked, |d| d.flex_col())
+                    .when(!stacked, |d| d.items_center())
+                    .child(
+                        div()
+                            .id(id(format!("text:{}", spec.id)))
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(4.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .min_h(px(20.))
+                                    .when(!spec.title.is_empty(), |d| {
+                                        d.child(
+                                            div()
+                                                .id(id(format!("label:{}", spec.id)))
+                                                .min_w_0()
+                                                .truncate()
+                                                .text_size(text::SM.size)
+                                                .line_height(text::SM.line_height)
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .child(spec.title.clone())
+                                                .probe_text(spec.title.clone()),
+                                        )
+                                    })
+                                    .children(spec.badges.iter().enumerate().map(|(at, (label, tone))| {
+                                        Badge::new(id(format!("badge:{}:{at}", spec.id)), label.clone()).variant(match tone {
+                                            Tone::Neutral => BadgeVariant::Secondary,
+                                            Tone::Good => BadgeVariant::Success,
+                                            Tone::Warn => BadgeVariant::Warning,
+                                        })
+                                    })),
+                            )
+                            .when(!spec.description.is_empty(), |d| {
+                                d.child(
+                                    div()
+                                        .id(id(format!("desc:{}", spec.id)))
+                                        .max_w(px(672.))
+                                        .text_size(text::XS.size)
+                                        .line_height(px(18.))
+                                        .text_color(palette.muted_foreground.hsla())
+                                        .child(spec.description.clone())
+                                        .probe(),
+                                )
+                            })
+                            .when_some(spec.note.clone(), |d, note| {
+                                d.child(
+                                    div()
+                                        .id(id(format!("note:{}", spec.id)))
+                                        .max_w(px(672.))
+                                        .text_size(text::XS.size)
+                                        .text_color(palette.muted_foreground.hsla())
+                                        .child(note)
+                                        .probe(),
+                                )
+                            })
+                            .when_some(status, |d, (message, color)| {
+                                d.child(
+                                    div()
+                                        .id(id(format!("status:{}", spec.id)))
+                                        .max_w(px(672.))
+                                        .text_size(text::XS.size)
+                                        .text_color(color.hsla())
+                                        .child(message)
+                                        .probe(),
+                                )
+                            })
+                            .probe(),
+                    )
+                    .when_some(control, |d, control| {
+                        d.child(
+                            div()
+                                .id(id(format!("control:{rid}")))
+                                .flex()
+                                .items_center()
+                                .when(!stacked, |d| d.flex_shrink_0().justify_end())
+                                .when(stacked, |d| d.w_full())
+                                .child(control)
+                                .probe(),
+                        )
+                    })
+                    .probe(),
+            )
+            .when_some(open_options, |d, list| d.child(list))
+            .children(children)
+            .probe()
+            .into_any_element()
+    }
+
+    fn group(&mut self, spec: &GroupSpec, stacked: bool, palette: &Palette, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let rows: Vec<AnyElement> = spec
+            .rows
+            .iter()
+            .enumerate()
+            .map(|(at, row)| self.row(row, false, at == 0, stacked, palette, window, cx))
+            .collect();
+        let action = spec.action.as_ref().map(|a| {
+            let target = format!("group:{}", spec.id);
+            self.button(&target, a, cx)
+        });
+        div()
+            .id(id(format!("group:{}", spec.id)))
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .min_h(px(28.))
+                    .px(px(4.))
+                    .child(
+                        div()
+                            .id(id(format!("title:{}", spec.id)))
+                            .text_size(text::BASE.size)
+                            .line_height(text::BASE.line_height)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(spec.title.clone())
+                            .probe(),
+                    )
+                    .children(action),
+            )
+            .child(
+                div()
+                    .id(id(format!("card:{}", spec.id)))
+                    .flex()
+                    .flex_col()
+                    .rounded(radius::XL)
+                    .border_1()
+                    .border_color(fade(palette.border, 153).hsla())
+                    .bg(fade(palette.card, 102).hsla())
+                    .overflow_hidden()
+                    .when(rows.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .id(id(format!("empty:{}", spec.id)))
+                                .px(px(16.))
+                                .py(px(16.))
+                                .text_size(text::SM.size)
+                                .text_color(palette.muted_foreground.hsla())
+                                .child(spec.empty.clone().unwrap_or_else(|| "Nothing here.".into()))
+                                .probe(),
+                        )
+                    })
+                    .children(rows)
+                    .probe(),
+            )
+            .probe()
+            .into_any_element()
+    }
+
+    fn confirm_card(&self, palette: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let confirm = self.confirm.as_ref()?;
+        Some(
+            div()
+                .id("confirm-layer")
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .p(px(12.))
+                .bg(palette.background.with_alpha(163).hsla())
+                .occlude()
+                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.cancel_confirm(cx)))
+                .child(
+                    div()
+                        .id("confirm")
+                        .flex()
+                        .flex_col()
+                        .gap(px(12.))
+                        .w(px(420.))
+                        .max_w_full()
+                        .p(px(16.))
+                        .rounded(radius::XL)
+                        .border_1()
+                        .border_color(palette.panel_edge.hsla())
+                        .bg(palette.panel_surface.over(palette.background).hsla())
+                        .text_color(palette.popover_foreground.hsla())
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .child(
+                            div()
+                                .id("confirm-title")
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(confirm.title.clone())
+                                .probe(),
+                        )
+                        .child(
+                            div()
+                                .id("confirm-detail")
+                                .text_size(text::XS.size)
+                                .line_height(px(18.))
+                                .text_color(palette.muted_foreground.hsla())
+                                .child(confirm.detail.clone()),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .justify_end()
+                                .gap(px(8.))
+                                .child(
+                                    Button::new("confirm-cancel", "Cancel")
+                                        .variant(Variant::Outline)
+                                        .size(button::Size::Sm)
+                                        .on_click(cx.listener(|this, _, _, cx| this.cancel_confirm(cx))),
+                                )
+                                .child(
+                                    Button::new("confirm-accept", confirm.accept.clone())
+                                        .variant(if confirm.danger { Variant::Destructive } else { Variant::Default })
+                                        .size(button::Size::Sm)
+                                        .on_click(cx.listener(|this, _, _, cx| this.accept_confirm(cx))),
+                                ),
+                        )
+                        .probe(),
+                )
+                .probe()
+                .into_any_element(),
+        )
+    }
+
+    fn page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let palette = cx.design_theme().palette;
+        let stacked = self.stacked();
+        let pad = ((self.page_width() - PAGE_MAX) / 2.).max(PAGE_PAD);
+        if self.section == Section::Models {
+            self.load_models(cx);
+        }
+        let section = self.section;
+        let mut body: Vec<AnyElement> = Vec::new();
+        let mut scroll_to = None;
+        if !section.is_built() {
+            body.push(
+                EmptyState::new("not-built", section.label())
+                    .icon(section.icon())
+                    .description(format!("{} arrives in {}.", section.label(), section.arrives_in()))
+                    .into_any_element(),
+            );
+        } else {
+            match self.load.clone() {
+                Load::Loading => body.push(
+                    div()
+                        .id("loading")
+                        .text_size(text::SM.size)
+                        .text_color(palette.muted_foreground.hsla())
+                        .child("Loading the settings…")
+                        .into_any_element(),
+                ),
+                Load::Failed(why) => body.push(
+                    EmptyState::new("load-failed", "The settings could not be read")
+                        .icon(IconName::CircleAlert)
+                        .description(why)
+                        .into_any_element(),
+                ),
+                Load::Ready => {
+                    let groups = self.groups(section, cx);
+                    if let Some(target) = self.target.clone() {
+                        scroll_to = groups
+                            .iter()
+                            .position(|g| g.all_rows().iter().any(|r| r.id == target));
+                    }
+                    for group in &groups {
+                        body.push(self.group(group, stacked, &palette, window, cx));
+                    }
+                }
+            }
+        }
+        if self.scroll_to.take().is_some() {
+            // The header is the page's first child.
+            self.scroll.scroll_to_item(scroll_to.map_or(0, |ix| ix + 1));
+        }
+        let header = div()
+            .id("page-header")
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .child(
+                icon_button("settings-back", IconName::ArrowLeft, "Back (Esc)")
+                    .variant(Variant::GhostMuted)
+                    .size(button::Size::Sm)
+                    .on_click(cx.listener(|this, _, _, cx| this.request_close(cx))),
+            )
+            .child(
+                div()
+                    .id("page-title")
+                    .text_size(text::XL.size)
+                    .line_height(text::XL.line_height)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(section.label())
+                    .probe(),
+            )
+            .probe();
+        div()
+            .id("settings-page")
+            .flex()
+            .flex_col()
+            .gap(px(32.))
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .py(px(PAGE_PAD))
+            .px(px(pad))
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .child(header)
+            .children(body)
+            .probe()
+            .into_any_element()
+    }
+}
+
+/// `x.tap(f)`: runs `f` on a reference and gives `x` back (keeps `window` used in `nav`).
+trait Tap: Sized {
+    fn tap(self, f: impl FnOnce(&Self)) -> Self {
+        f(&self);
+        self
+    }
+}
+
+impl<T> Tap for T {}
+
+impl Render for SettingsView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.apply_pending(window, cx);
+        let palette = cx.design_theme().palette;
+        let compact = self.width < COMPACT_BELOW;
+        let nav = if compact && !self.nav_open {
+            self.nav(true, window, cx)
+        } else if compact {
+            div()
+                .id("nav-overlay")
+                .absolute()
+                .left_0()
+                .top_0()
+                .h_full()
+                .child(self.nav(false, window, cx))
+                .into_any_element()
+        } else {
+            self.nav(false, window, cx)
+        };
+        let page = self.page(window, cx);
+        let confirm = self.confirm_card(&palette, cx);
+        div()
+            .id("settings")
+            .key_context("Settings")
+            .track_focus(&self.focus)
+            .on_action(cx.listener(|this, _: &CloseSettings, window, cx| this.escape(window, cx)))
+            .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
+                let query = this.query.clone();
+                query.update(cx, |q, cx| q.focus(window, cx));
+            }))
+            .relative()
+            .flex()
+            .size_full()
+            .overflow_hidden()
+            .bg(palette.background.hsla())
+            .text_color(palette.foreground.hsla())
+            .text_size(text::SM.size)
+            .line_height(text::SM.line_height)
+            .child(nav)
+            .child(page)
+            .children(confirm)
+            .probe()
+    }
+}
+
+#[allow(dead_code)]
+fn unused(_: &App) {}

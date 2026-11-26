@@ -59,6 +59,7 @@ use crate::{
     notify::{self, Attention, Notifier, Policy},
     model::{AppModel, ModelEvent, Selection, fixture},
     palette::{self, Item, Kind, Mode, Palette, PaletteEvent},
+    settings::{Section, SettingsEvent, SettingsView, pages::Native},
     panel::{RightPanel, RightPanelEvent, finder::{FileFinder, FinderEvent}},
     terminal::group::{GroupEvent, Surface, TerminalHub},
     sidebar::{Sidebar, SidebarEvent, data::Snapshot, empty},
@@ -239,6 +240,14 @@ pub struct Workspace {
     /// The file finder (`Ctrl+P`) while open.
     finder: Option<Entity<FileFinder>>,
     finder_subscription: Option<Subscription>,
+    /// The settings screen while open: it takes the place of the thread, the right panel and the
+    /// drawer (CP7.1).
+    settings: Option<Entity<SettingsView>>,
+    settings_subscription: Option<Subscription>,
+    /// What had the focus when the settings opened.
+    settings_return: Option<FocusHandle>,
+    /// What was selected when the settings opened: picking another thread closes them.
+    settings_selection: Selection,
     focus: FocusHandle,
     save_task: Option<Task<()>>,
     model: Entity<AppModel>,
@@ -295,6 +304,8 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Self {
         let notifications = state.notifications;
+        let editor = state.editor.clone();
+        model.update(cx, |m, _| m.set_editor(editor));
         let focus = cx.focus_handle();
         let bounds = cx.observe_window_bounds(window, |this, window, cx| {
             this.window_moved(window, cx);
@@ -332,6 +343,10 @@ impl Workspace {
             finder: None,
             finder_subscription: None,
             finder_return: None,
+            settings: None,
+            settings_subscription: None,
+            settings_return: None,
+            settings_selection: Selection::None,
             focus,
             save_task: None,
             model,
@@ -393,6 +408,9 @@ impl Workspace {
 
     /// Makes the view of the model's open thread, or drops it when none is open.
     fn sync_thread_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings.is_some() && *self.model.read(cx).selected() != self.settings_selection {
+            self.close_settings(window, cx);
+        }
         self.prune_drafts(cx);
         let wanted_composer = self.model.read(cx).composer().cloned();
         let current_composer = self
@@ -602,6 +620,102 @@ impl Workspace {
                 .description("This screen arrives in Phase 7.".to_string()),
             cx,
         );
+    }
+
+    /// The settings screen, while open.
+    pub fn settings(&self) -> Option<&Entity<SettingsView>> {
+        self.settings.as_ref()
+    }
+
+    /// What the settings screen shows of the app's own preferences.
+    fn native_prefs(&self, cx: &App) -> Native {
+        Native {
+            notifications: self.state.notifications,
+            editor: self.state.editor.clone(),
+            theme: self.state.theme.clone(),
+            dark: cx.design_theme().appearance.is_dark(),
+        }
+    }
+
+    /// Shows the settings in the main area (on `section`, or where they were left), or brings
+    /// the open ones forward.
+    pub fn open_settings(&mut self, section: Option<Section>, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(view) = self.settings.clone() {
+            view.update(cx, |v, cx| {
+                if let Some(section) = section {
+                    v.show(section, cx);
+                }
+            });
+            let focus = view.read(cx).focus_handle_root();
+            window.focus(&focus, cx);
+            return;
+        }
+        self.settings_return = window.focused(cx);
+        self.settings_selection = self.model.read(cx).selected().clone();
+        let (app, native) = (self.model.clone(), self.native_prefs(cx));
+        let view = cx.new(|cx| SettingsView::new(app, section.unwrap_or(Section::General), native, window, cx));
+        self.settings_subscription = Some(cx.subscribe_in(
+            &view,
+            window,
+            |this, _, event: &SettingsEvent, window, cx| this.on_settings_event(event, window, cx),
+        ));
+        let focus = view.read(cx).focus_handle_root();
+        self.settings = Some(view);
+        window.focus(&focus, cx);
+        cx.notify();
+    }
+
+    /// Closes the settings and gives the focus back.
+    pub fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings.take().is_none() {
+            return;
+        }
+        self.settings_subscription = None;
+        match self.settings_return.take() {
+            Some(back) => window.focus(&back, cx),
+            None => window.focus(&self.focus, cx),
+        }
+        cx.notify();
+    }
+
+    fn on_settings_event(&mut self, event: &SettingsEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match event {
+            SettingsEvent::Close => self.close_settings(window, cx),
+            SettingsEvent::Notice(spec) => {
+                self.push_toast(spec.clone(), cx);
+            }
+            SettingsEvent::Notifications(on) => {
+                self.set_notifications(*on);
+                self.changed(cx);
+            }
+            SettingsEvent::Editor(editor) => {
+                self.state.editor = editor.clone();
+                let editor = editor.clone();
+                self.model.update(cx, |m, _| m.set_editor(editor));
+                self.changed(cx);
+            }
+            SettingsEvent::Theme(name) => {
+                let themes = Themes::global(cx);
+                let def = match name {
+                    Some(name) => themes.find(name).cloned(),
+                    None => Some(
+                        themes
+                            .default_for(if window.appearance() == gpui_kit::WindowAppearance::Dark {
+                                Appearance::Dark
+                            } else {
+                                Appearance::Light
+                            })
+                            .clone(),
+                    ),
+                };
+                if let Some(def) = def {
+                    theme::apply(&def, cx);
+                    self.state.theme = name.clone();
+                    self.changed(cx);
+                    window.refresh();
+                }
+            }
+        }
     }
 
     /// The app model (projects, threads, the open one).
@@ -998,6 +1112,9 @@ impl Workspace {
     /// The title bar's text: the open thread's project and name (t3code's breadcrumb), the new
     /// thread's project, or "No active thread".
     fn topbar_title(&self, cx: &App) -> String {
+        if self.settings.is_some() {
+            return "Settings".to_string();
+        }
         let model = self.model.read(cx);
         let snapshot = model.snapshot();
         match model.selected() {
@@ -1153,13 +1270,7 @@ impl Workspace {
             "workspace.focusNext" => window.focus_next(cx),
             "workspace.focusPrevious" => window.focus_prev(cx),
             "chat.new" => self.sidebar.update(cx, |s, cx| s.new_thread_here(cx)),
-            "settings.open" => {
-                self.push_toast(
-                    ToastSpec::new(toast::Kind::Info, "Settings")
-                        .description("The settings screens arrive in Phase 7."),
-                    cx,
-                );
-            }
+            "settings.open" => self.open_settings(None, window, cx),
             other => tracing::warn!("no handler for command {other}"),
         }
     }
@@ -1401,13 +1512,18 @@ impl Render for Workspace {
         let header = self
             .thread_header
             .clone()
-            .filter(|_| matches!(self.model.read(cx).selected(), Selection::Thread(_)));
+            .filter(|_| self.settings.is_none() && matches!(self.model.read(cx).selected(), Selection::Thread(_)));
         if let Some(header) = &header {
             let colors = &self.state.sidebar_list.colors;
             header.update(cx, |header, _| {
                 header.set_room(room);
                 header.set_colors(colors);
             });
+        }
+        let settings_body = self.settings.clone();
+        if let Some(view) = &settings_body {
+            let width = w - frame.sidebar;
+            view.update(cx, |v, _| v.set_width(width));
         }
         let topbar = TitleBar::new()
             .maximized(maximized)
@@ -1610,18 +1726,30 @@ impl Render for Workspace {
                             .flex()
                             .flex_1()
                             .min_h_0()
-                            .child(
-                                div()
-                                    .id("main-column")
-                                    .flex()
-                                    .flex_col()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .child(self.main_area(cx))
-                                    .when_some(drawer, |d, drawer| d.child(drawer))
-                                    .probe(),
-                            )
-                            .when_some(right, |d, right| d.child(right))
+                            .when_some(settings_body.clone(), |d, view| {
+                                d.child(
+                                    div()
+                                        .id("settings-slot")
+                                        .flex_1()
+                                        .min_w_0()
+                                        .h_full()
+                                        .child(view),
+                                )
+                            })
+                            .when(settings_body.is_none(), |d| {
+                                d.child(
+                                    div()
+                                        .id("main-column")
+                                        .flex()
+                                        .flex_col()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .child(self.main_area(cx))
+                                        .when_some(drawer, |d, drawer| d.child(drawer))
+                                        .probe(),
+                                )
+                                .when_some(right, |d, right| d.child(right))
+                            })
                             .probe(),
                     )
                     .probe(),

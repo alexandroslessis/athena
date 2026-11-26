@@ -504,6 +504,8 @@ scrolling page of rows with label, description and control).
 
 ### CP7.1 — Settings (M)
 
+**Status (CP7.1, 2026-11-26):** built and reviewed (Opus 5.5), committed on `native/p7-screens` (not merged); `settings/`, details, deviations and the review in `progress/phase-7.md`. Fonts and density are left for Phase 8 (reason in the review).
+
 General, Appearance (theme, fonts, density), Providers and endpoints, Models (default, auxiliary
 models, fallbacks), Budget and request limits, Tools and toolsets, Sandbox, Keybindings
 (read-only list first), Archived threads, Maintenance (curator schedule, run now), Data (folder,

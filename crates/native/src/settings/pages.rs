@@ -1,0 +1,1016 @@
+//! The settings pages as data ([`GroupSpec`]s), built from what the core said ([`Data`]) and what
+//! the app remembers ([`Native`]). Nothing here draws or calls anything: the same functions feed
+//! the page, the search (every row of every page) and the tests.
+//!
+//! Row ids: `cfg:<dotted key>` is a key of the config record and is written by the generic rule in
+//! [`super::SettingsView::press`] (a toggle writes a flag, a choice or a select its text, a field
+//! its number or text); the other ids name what they do (`ep.<id>`, `aux.<slot>`, `fb.<n>`,
+//! `native.*`, `theme.*`, `data.*`). What each setting means, and when it takes effect, is the
+//! core's (`hermes_core::config::defaults`, `Core::apply_settings`): the notes under the rows say
+//! "applies from the next turn" where the core does.
+//!
+//! t3code: `components/settings/SettingsPanels.tsx` (General, Appearance, Archived, Maintenance
+//! rows), `KeybindingsSettings.tsx`, `AboutVersionTitle.tsx`; the providers page is ours (t3code's
+//! lists other agents' providers).
+
+use hermes_core::aux_models::EFFORTS;
+use serde_json::Value;
+
+use super::Section;
+use super::api::{Data, EndpointForm, ImportScan, Tested};
+use super::editor::Editor;
+use super::spec::{
+    ButtonSpec, Control, FieldKind, FieldSpec, GroupSpec, Look, Opt, RowSpec, Tone,
+};
+use crate::model::CuratorRun;
+
+/// What the app remembers beside the core's settings (`native-ui.json`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Native {
+    pub notifications: bool,
+    pub editor: Editor,
+    /// The theme the user picked; `None` follows the system.
+    pub theme: Option<String>,
+    /// The theme in use is dark.
+    pub dark: bool,
+}
+
+impl Default for Native {
+    fn default() -> Self {
+        Self {
+            notifications: true,
+            editor: Editor::Auto,
+            theme: None,
+            dark: true,
+        }
+    }
+}
+
+/// A theme the user can wear.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ThemeInfo {
+    pub name: String,
+    /// "Built in", "Bundled" or "Your folder".
+    pub source: String,
+    pub dark: bool,
+}
+
+/// A model the endpoints list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModelOpt {
+    pub provider: String,
+    pub provider_name: String,
+    pub model: String,
+}
+
+/// An endpoint being added or edited.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Draft {
+    /// Empty: a new endpoint.
+    pub id: String,
+    pub initial: EndpointForm,
+    /// The stored key as the core masks it ("sk-f…0000"); `None`: there is none.
+    pub key_preview: Option<String>,
+    pub test: TestState,
+}
+
+/// Where testing the endpoint stands.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TestState {
+    Idle,
+    Running,
+    Done(Tested),
+    /// The core refused to try (an empty URL).
+    Refused(String),
+}
+
+/// Looking for Hermes sessions.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ScanState {
+    Idle,
+    Scanning,
+    Found(ImportScan),
+    Failed(String),
+}
+
+/// Everything a page needs.
+pub struct Ctx<'a> {
+    pub data: &'a Data,
+    pub native: &'a Native,
+    pub themes: &'a [ThemeInfo],
+    pub models: &'a [ModelOpt],
+    pub models_loaded: bool,
+    /// Why the endpoints' models could not be listed (already masked).
+    pub models_error: Option<&'a str>,
+    pub draft: Option<&'a Draft>,
+    pub curator: &'a CuratorRun,
+    pub scan: &'a ScanState,
+    /// The app's version, for About.
+    pub version: &'a str,
+    /// The time the ages are told from.
+    pub now_ms: i64,
+}
+
+/// The groups of a section's page.
+pub fn page(section: Section, ctx: &Ctx) -> Vec<GroupSpec> {
+    match section {
+        Section::General => general(ctx),
+        Section::Appearance => appearance(ctx),
+        Section::Providers => providers(ctx),
+        Section::Models => models(ctx),
+        Section::Budget => budget(ctx),
+        Section::Tools => tools(ctx),
+        Section::Sandbox => sandbox(ctx),
+        Section::Keybindings => keybindings(),
+        Section::Archived => archived(ctx),
+        Section::Maintenance => maintenance(ctx),
+        Section::Data => data(ctx),
+        Section::About => about(ctx),
+        Section::Memory | Section::Skills | Section::Staging | Section::Usage => Vec::new(),
+    }
+}
+
+fn cfg(key: &str) -> String {
+    format!("cfg:{key}")
+}
+
+fn toggle(ctx: &Ctx, key: &str, title: &str, description: &str) -> RowSpec {
+    RowSpec::new(cfg(key), title)
+        .describe(description)
+        .toggle(ctx.data.flag(key))
+}
+
+fn count(ctx: &Ctx, key: &str, title: &str, description: &str, unit: &str) -> RowSpec {
+    RowSpec::new(cfg(key), title).describe(description).field(
+        FieldSpec::new(FieldKind::Number, ctx.data.number(key))
+            .placeholder("default")
+            .unit(unit),
+    )
+}
+
+// --- General ------------------------------------------------------------------------------------
+
+fn general(ctx: &Ctx) -> Vec<GroupSpec> {
+    let native = ctx.native;
+    let mut editor = RowSpec::new("native.editor", "Editor")
+        .describe("What \"Open in editor\" starts, from the diff and the file views.")
+        .select(
+            Editor::CHOICES
+                .iter()
+                .map(|(v, l)| Opt::new(*v, *l))
+                .collect(),
+            native.editor.key(),
+            "",
+        )
+        .keywords("zed vs code vscode default program open file");
+    if let Editor::Custom(command) = &native.editor {
+        editor = editor.children(vec![
+            RowSpec::new("native.editor.command", "Command")
+                .describe("A program and its arguments; {file} and {line} are replaced. No shell is used.")
+                .field(
+                    FieldSpec::new(FieldKind::Text, command.clone())
+                        .placeholder("code -g {file}:{line}"),
+                ),
+        ]);
+    }
+    vec![
+        GroupSpec::new(
+            "app",
+            "This app",
+            vec![
+                RowSpec::new("native.notifications", "Notifications")
+                    .describe("Flash the taskbar and show a Windows notification when a thread waits for you while this window is not where you look.")
+                    .toggle(native.notifications)
+                    .keywords("alerts taskbar toast approval question"),
+                editor,
+            ],
+        ),
+        GroupSpec::new(
+            "agent",
+            "Agent",
+            vec![
+                RowSpec::new(cfg("agent.reasoning_effort"), "Reasoning effort")
+                    .describe("How much the model thinks before it answers, for models that can. A thread's own pick wins.")
+                    .note("Applies from the next turn.")
+                    .select(
+                        std::iter::once(Opt::new("", "Model default"))
+                            .chain(EFFORTS.iter().map(|e| Opt::new(*e, *e)))
+                            .collect(),
+                        &ctx.data.text("agent.reasoning_effort"),
+                        "Model default",
+                    )
+                    .keywords("thinking effort"),
+                // Hermes's `agent.image_input_mode`, read by the core at each turn
+                // (`Core::sends_images`) for every front end.
+                RowSpec::new(cfg("agent.image_input_mode"), "Images")
+                    .describe("How attached images reach the model: as images when it can see them, always, or never (the prompt names the file for the vision tool instead).")
+                    .note("Applies from the next turn.")
+                    .select(
+                        vec![
+                            Opt::new("auto", "When the model sees images"),
+                            Opt::new("native", "Always as images"),
+                            Opt::new("text", "Never (a file path)"),
+                        ],
+                        &match ctx.data.text("agent.image_input_mode").as_str() {
+                            "native" => "native".to_string(),
+                            "text" => "text".to_string(),
+                            _ => "auto".to_string(),
+                        },
+                        "When the model sees images",
+                    )
+                    .keywords("vision attachments pictures screenshot"),
+                toggle(
+                    ctx,
+                    "checkpoints.enabled",
+                    "File checkpoints",
+                    "Keep a copy of a file before the agent first changes it, so /rollback can put it back.",
+                )
+                .note("Applies from the next edit."),
+            ],
+        ),
+    ]
+}
+
+/// The names of t3code's two built-in themes.
+pub const LIGHT_THEME: &str = "Default Light";
+pub const DARK_THEME: &str = "Default Dark";
+
+// --- Appearance ---------------------------------------------------------------------------------
+
+fn appearance(ctx: &Ctx) -> Vec<GroupSpec> {
+    let native = ctx.native;
+    let mode = match (&native.theme, native.dark) {
+        (None, _) => "system",
+        (Some(name), _) if name == LIGHT_THEME => "light",
+        (Some(name), _) if name == DARK_THEME => "dark",
+        (Some(_), _) => "custom",
+    };
+    let mut modes = vec![("system", "System"), ("light", "Light"), ("dark", "Dark")];
+    if mode == "custom" {
+        modes.push(("custom", "Custom"));
+    }
+    let current = native.theme.clone().unwrap_or_default();
+    vec![
+        GroupSpec::new(
+            "theme",
+            "Theme",
+            vec![
+                RowSpec::new("theme.mode", "Colour mode")
+                    .describe("Follow Windows' light or dark setting, or always use t3code's light or dark theme.")
+                    .choice(&modes, mode),
+                RowSpec::new("theme.pick", "Theme")
+                    .describe("t3code's themes, the bundled ones and the theme files in your themes folder.")
+                    .select(
+                        ctx.themes
+                            .iter()
+                            .map(|t| Opt::new(t.name.clone(), format!("{}  ·  {}", t.name, t.source)))
+                            .collect(),
+                        &current,
+                        "Follows the system",
+                    )
+                    .keywords("zed one ayu colours"),
+                RowSpec::new("theme.folder", "Your themes folder")
+                    .describe("Put Zed theme files (.json) here; they show in the list above and are re-read when they change.")
+                    .buttons(vec![ButtonSpec::new("open", "Open folder", Look::Outline)]),
+            ],
+        ),
+        GroupSpec::new(
+            "fonts",
+            "Fonts",
+            vec![
+                RowSpec::new("fonts.ui", "Interface font")
+                    .describe("Bundled with the app.")
+                    .text("Inter", false),
+                RowSpec::new("fonts.code", "Code font")
+                    .describe("Used for code, paths and commands.")
+                    .text("Consolas", false),
+            ],
+        ),
+    ]
+}
+
+// --- Providers ----------------------------------------------------------------------------------
+
+/// The ids of an endpoint form's fields.
+pub const FORM_FIELDS: [&str; 6] = [
+    "form.name",
+    "form.url",
+    "form.model",
+    "form.key",
+    "form.context",
+    "form.limit",
+];
+
+fn providers(ctx: &Ctx) -> Vec<GroupSpec> {
+    let mut rows = Vec::new();
+    for e in &ctx.data.endpoints {
+        let editing = ctx.draft.is_some_and(|d| d.id == e.id);
+        let mut row = RowSpec::new(format!("ep:{}", e.id), e.name.clone())
+            .describe(format!(
+                "{}{}",
+                super::redact::shown(&e.base_url),
+                if e.model.is_empty() {
+                    String::new()
+                } else {
+                    format!("  ·  {}", e.model)
+                }
+            ))
+            .keywords(format!("{} endpoint provider ollama lm studio openrouter", e.id));
+        if e.is_current {
+            row = row.badge("Default", Tone::Good);
+        }
+        row = match (&e.api_key_preview, e.from_environment) {
+            (Some(mask), true) => row.badge(format!("Key from environment {mask}"), Tone::Neutral),
+            (Some(mask), false) => row.badge(format!("Key {mask}"), Tone::Neutral),
+            (None, _) => row,
+        };
+        row = row.buttons(vec![
+            ButtonSpec::new("default", "Make default", Look::Outline).disabled(e.is_current),
+            ButtonSpec::new("edit", if editing { "Close" } else { "Edit" }, Look::Outline),
+            ButtonSpec::new("delete", "Remove", Look::Ghost),
+        ]);
+        if editing {
+            row = row.children(endpoint_form(ctx.draft.unwrap()));
+        }
+        rows.push(row);
+    }
+    if let Some(draft) = ctx.draft.filter(|d| d.id.is_empty()) {
+        rows.push(
+            RowSpec::new("ep:new", "New endpoint")
+                .describe("Any OpenAI-compatible server: Ollama, LM Studio, llama.cpp, OpenRouter.")
+                .children(endpoint_form(draft)),
+        );
+    }
+    let add = ButtonSpec::new("add", "Add endpoint", Look::Primary).disabled(ctx.draft.is_some_and(|d| d.id.is_empty()));
+    vec![
+        GroupSpec::new("endpoints", "Endpoints", rows)
+            .action(add)
+            .empty("No endpoint yet. Add the server your models run on."),
+    ]
+}
+
+fn endpoint_form(draft: &Draft) -> Vec<RowSpec> {
+    let f = &draft.initial;
+    let key_placeholder = match &draft.key_preview {
+        // Short: the field is 300 px wide (the description says it is kept when left empty).
+        Some(mask) => format!("Stored: {mask}"),
+        None => "Not needed for a local server".to_string(),
+    };
+    let test_note = match &draft.test {
+        TestState::Idle => None,
+        TestState::Running => Some("Testing…".to_string()),
+        TestState::Done(t) => Some(t.message.clone()),
+        TestState::Refused(why) => Some(why.clone()),
+    };
+    let mut test = RowSpec::new("form.test", "Connection")
+        .describe("Asks the server for its models with the URL and key typed here.")
+        .buttons(vec![
+            ButtonSpec::new("run", "Test connection", Look::Outline)
+                .disabled(draft.test == TestState::Running),
+        ]);
+    if let Some(note) = test_note {
+        test = test.note(note);
+    }
+    vec![
+        RowSpec::new("form.name", "Name").field(
+            FieldSpec::new(FieldKind::Text, f.name.clone())
+                .placeholder("Local Ollama")
+                .form(),
+        ),
+        RowSpec::new("form.url", "Base URL")
+            .describe("Starts with http:// or https://. The /v1 may be left out; testing finds it.")
+            .field(
+                FieldSpec::new(FieldKind::Text, f.base_url.clone())
+                    .placeholder("http://localhost:11434/v1")
+                    .form(),
+            ),
+        RowSpec::new("form.model", "Default model")
+            .describe("The model new threads start with on this endpoint (may be left empty).")
+            .field(FieldSpec::new(FieldKind::Text, f.model.clone()).form()),
+        RowSpec::new("form.key", "API key")
+            .describe("Stored in Windows Credential Manager. It is never shown again; leave empty to keep the stored one.")
+            .field(FieldSpec::new(FieldKind::Secret, "").placeholder(key_placeholder).form()),
+        RowSpec::new("form.context", "Context window")
+            .describe("Assumed for this endpoint's models when it does not say.")
+            .field(
+                FieldSpec::new(
+                    FieldKind::Number,
+                    f.context_length.map(|n| n.to_string()).unwrap_or_default(),
+                )
+                .placeholder("from the model")
+                .unit("tokens")
+                .form(),
+            ),
+        RowSpec::new("form.limit", "Daily request limit")
+            .describe("How many requests a day the provider allows; the request ledger holds the agent back near it.")
+            .field(
+                FieldSpec::new(
+                    FieldKind::Number,
+                    f.daily_limit.map(|n| n.to_string()).unwrap_or_default(),
+                )
+                .placeholder("none")
+                .unit("requests")
+                .form(),
+            ),
+        RowSpec::new("form.discover", "Ask the server for its models")
+            .describe("Off: only the default model above is offered.")
+            .toggle(f.discover_models),
+        test,
+        RowSpec::new("form.actions", "")
+            .buttons(vec![
+                ButtonSpec::new("save", if draft.id.is_empty() { "Add endpoint" } else { "Save changes" }, Look::Primary),
+                ButtonSpec::new("cancel", "Cancel", Look::Ghost),
+            ]),
+    ]
+}
+
+// --- Models -------------------------------------------------------------------------------------
+
+/// The select's options for the models, `provider/model` as the value.
+pub fn model_options(models: &[ModelOpt], keep: Option<&str>) -> Vec<Opt> {
+    let mut options: Vec<Opt> = models
+        .iter()
+        .map(|m| {
+            Opt::new(
+                format!("{}/{}", m.provider, m.model),
+                format!("{}  ·  {}", m.model, m.provider_name),
+            )
+        })
+        .collect();
+    // The value in use is always offered, even if its endpoint is not listing it now.
+    if let Some(value) = keep.filter(|v| !v.is_empty() && !v.ends_with('/'))
+        && !options.iter().any(|o| o.value == value)
+    {
+        options.insert(0, Opt::new(value, value.replacen('/', "  ·  ", 1)));
+    }
+    options
+}
+
+/// `provider/model` split at the first `/` (provider ids hold none).
+pub fn split_model(value: &str) -> Option<(String, String)> {
+    value
+        .split_once('/')
+        .filter(|(p, m)| !p.is_empty() && !m.is_empty())
+        .map(|(p, m)| (p.to_string(), m.to_string()))
+}
+
+fn models(ctx: &Ctx) -> Vec<GroupSpec> {
+    let data = ctx.data;
+    let main = format!("{}/{}", data.current.provider, data.current.model);
+    let loading = match ctx.models_error {
+        Some(why) => Some(format!("Could not list the endpoints' models: {why}")),
+        None => (!ctx.models_loaded).then(|| "Loading the endpoints' models…".to_string()),
+    };
+    let mut main_row = RowSpec::new("model.default", "Default model")
+        .describe("The model new threads start with. A thread keeps the model it has until you pick another in its composer.")
+        .select(model_options(ctx.models, Some(&main)), &main, "Choose a model")
+        .keywords("main provider endpoint");
+    if let Some(note) = loading {
+        main_row = main_row.note(note);
+    }
+    let mut aux_rows = Vec::new();
+    for task in &data.aux.tasks {
+        let value = if task.provider == "auto" || task.provider.is_empty() {
+            "auto".to_string()
+        } else {
+            format!("{}/{}", task.provider, task.model)
+        };
+        let mut options = vec![Opt::new("auto", "Same as the default model")];
+        options.extend(model_options(ctx.models, Some(&value)));
+        let (title, description) = match task.label {
+            Some((title, description)) => (title.to_string(), description.to_string()),
+            None => aux_label(task.slot),
+        };
+        let slot = task.slot;
+        aux_rows.push(
+            RowSpec::new(format!("aux.{slot}"), title)
+                .describe(description)
+                .select(options, &value, "Same as the default model")
+                .keywords("auxiliary side job"),
+        );
+        // The effort is set only for a job that has a model of its own.
+        if value != "auto" {
+            aux_rows.push(
+                RowSpec::new(format!("aux.{slot}.effort"), "Reasoning effort")
+                    .select(
+                        std::iter::once(Opt::new("", "Model default"))
+                            .chain(EFFORTS.iter().map(|e| Opt::new(*e, *e)))
+                            .collect(),
+                        task.effort.as_deref().unwrap_or(""),
+                        "Model default",
+                    ),
+            );
+        }
+    }
+    aux_rows.push(
+        RowSpec::new("aux.reset", "Use the default model for every job")
+            .describe("Puts all four back on the model new threads use.")
+            .buttons(vec![ButtonSpec::new(
+                "reset",
+                "Reset all",
+                Look::Outline,
+            )
+            .disabled(data.aux.tasks.iter().all(|t| t.provider == "auto" || t.provider.is_empty()))]),
+    );
+    let mut fallback_rows: Vec<RowSpec> = Vec::new();
+    for (at, entry) in data.fallbacks.iter().enumerate() {
+        let value = format!("{}/{}", entry.provider, entry.model);
+        let mut row = RowSpec::new(format!("fb.{at}"), format!("Fallback {}", at + 1))
+            .select(model_options(ctx.models, Some(&value)), &value, "Choose a model")
+            .keywords("fallback chain quota");
+        if let Some(why) = &entry.warning {
+            row = row.badge("Not used", Tone::Warn).note(format!("Not used: {why}"));
+        }
+        fallback_rows.push(row);
+    }
+    let full = data.fallbacks.len() >= hermes_runtime::fallback::MAX_FALLBACKS;
+    fallback_rows.push(
+        RowSpec::new("fb.add", "Add a fallback")
+            .describe(format!(
+                "When the default endpoint cannot answer (its daily quota is used up, it is down, or it lacks the model) the request moves to the next one, in order. At most {}. Each one receives your conversation when that happens.",
+                hermes_runtime::fallback::MAX_FALLBACKS
+            ))
+            .buttons(vec![
+                ButtonSpec::new("add", "Add", Look::Outline)
+                    .disabled(full || ctx.models.is_empty()),
+                ButtonSpec::new("clear", "Remove all", Look::Ghost).disabled(data.fallbacks.is_empty()),
+            ]),
+    );
+    vec![
+        GroupSpec::new("main", "Default model", vec![main_row]),
+        GroupSpec::new("aux", "Side jobs", aux_rows),
+        GroupSpec::new("fallback", "Fallbacks", fallback_rows),
+    ]
+}
+
+fn aux_label(slot: &str) -> (String, String) {
+    let (title, description) = match slot {
+        "compression" => ("Compression", "Summarises a long conversation to make room"),
+        "approval" => ("Approvals", "Judges flagged commands when approvals are on \"smart\""),
+        "title_generation" => ("Thread titles", "Names a thread from its first message"),
+        _ => ("Side job", ""),
+    };
+    (title.to_string(), description.to_string())
+}
+
+// --- Budget -------------------------------------------------------------------------------------
+
+fn budget(ctx: &Ctx) -> Vec<GroupSpec> {
+    let data = ctx.data;
+    let profile = RowSpec::new(cfg("budget.profile"), "Profile")
+        .describe("How the agent spends model requests and tokens. Requests: the fewest requests per task (whole files per read, bigger tool results, late compression). Balanced: how it worked before profiles. Tokens: the smallest context (smaller tool results, early compression).")
+        .note("Takes effect on the next message; the agent's instructions and the skill list change for new threads.")
+        .choice(
+            &[("requests", "Requests"), ("balanced", "Balanced"), ("tokens", "Tokens")],
+            &data.text("budget.profile"),
+        );
+    let review = RowSpec::new(cfg("budget.review_mode"), "Background review")
+        .describe("When the agent reviews a finished conversation to learn from it (memory, skills). The profile's own choice unless set.")
+        .select(
+            vec![
+                Opt::new("", "The profile's own"),
+                Opt::new("idle_once", "Once, when the thread goes idle"),
+                Opt::new("nudges", "Every 10 turns and after corrections"),
+                Opt::new("agentic", "Every 10 turns"),
+            ],
+            &data.text("budget.review_mode"),
+            "The profile's own",
+        );
+    let mut limits: Vec<RowSpec> = Vec::new();
+    for e in &data.endpoints {
+        limits.push(
+            RowSpec::new(format!("limit:{}", e.id), e.name.clone())
+                .describe("Requests per day this endpoint allows. Empty: no limit set (a limit the server states is learned).")
+                .field(
+                    FieldSpec::new(
+                        FieldKind::Number,
+                        e.daily_request_limit.map(|n| n.to_string()).unwrap_or_default(),
+                    )
+                    .placeholder("none")
+                    .unit("requests / day"),
+                )
+                .keywords("daily quota ledger"),
+        );
+    }
+    vec![
+        GroupSpec::new("profile", "Request budget", vec![profile, review]),
+        GroupSpec::new(
+            "knobs",
+            "Limits",
+            vec![
+                count(ctx, "budget.max_iterations", "Steps per turn", "The most model calls one turn may make (1 to 10,000). Empty: the profile's.", "steps"),
+                count(ctx, "budget.http_retries", "Network retries", "How often a failed request is tried again (0 to 20).", "retries"),
+                count(ctx, "budget.result_size_pct", "Tool result size", "How large a tool result may be, as a percentage of the profile's base (1 to 400).", "%"),
+                count(ctx, "budget.read_file_max_lines", "Lines per file read", "The most lines one read of a file returns (1 to 100,000).", "lines"),
+                count(ctx, "budget.delegate_max_children", "Subagents at once", "How many subagents one delegation may start (1 to 50).", "agents"),
+            ],
+        ),
+        GroupSpec::new("daily", "Daily request limits", limits)
+            .empty("Add an endpoint first (Providers)."),
+    ]
+}
+
+// --- Tools --------------------------------------------------------------------------------------
+
+fn tools(ctx: &Ctx) -> Vec<GroupSpec> {
+    let rows = ctx
+        .data
+        .toolsets
+        .iter()
+        .map(|t| {
+            RowSpec::new(format!("tool:{}", t.name), t.label)
+                .describe(format!("{}  ({})", t.description, t.tools.join(", ")))
+                .toggle(t.enabled)
+        })
+        .collect();
+    vec![
+        GroupSpec::new("toolsets", "Toolsets", rows)
+            .empty("No tools."),
+    ]
+    .into_iter()
+    .map(|mut g| {
+        // The note sits on the first row only: it applies to all of them.
+        if let Some(first) = g.rows.first_mut() {
+            first.note = Some("A switched-off toolset is not offered to the model and does not run, from the next turn (subagents included).".into());
+        }
+        g
+    })
+    .collect()
+}
+
+// --- Sandbox ------------------------------------------------------------------------------------
+
+fn sandbox(ctx: &Ctx) -> Vec<GroupSpec> {
+    let data = ctx.data;
+    let grants: Vec<String> = data
+        .get("terminal.sandbox_grants")
+        .as_array()
+        .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
+        .unwrap_or_default();
+    let mut grant_rows: Vec<RowSpec> = grants
+        .iter()
+        .enumerate()
+        .map(|(at, folder)| {
+            RowSpec::new(format!("grant.{at}"), folder.clone())
+                .buttons(vec![ButtonSpec::new("remove", "Remove", Look::Ghost)])
+        })
+        .collect();
+    grant_rows.push(
+        RowSpec::new("grant.add", "Allow another folder")
+            .describe("A commands run in the sandbox may write here, as they may in the thread's own folder.")
+            .field(FieldSpec::new(FieldKind::Path, "").placeholder("C:\\path\\to\\folder")),
+    );
+    let names: Vec<String> = data
+        .get("terminal.env_passthrough")
+        .as_array()
+        .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
+        .unwrap_or_default();
+    let allowed: Vec<RowSpec> = data
+        .allowlist
+        .iter()
+        .enumerate()
+        .map(|(at, key)| {
+            RowSpec::new(format!("allow.{at}"), key.clone())
+                .buttons(vec![ButtonSpec::new("revoke", "Revoke", Look::Outline)])
+        })
+        .collect();
+    vec![
+        GroupSpec::new(
+            "approvals",
+            "Approvals",
+            vec![
+                RowSpec::new(cfg("approvals.mode"), "Dangerous commands")
+                    .describe("Manual asks you before a flagged command. Smart lets a reviewer model judge first. Off runs them without asking (commands that can never be safe still do not run).")
+                    .note("Applies at once, to every thread.")
+                    .choice(
+                        &[("manual", "Manual"), ("smart", "Smart"), ("off", "Off")],
+                        &data.text("approvals.mode"),
+                    ),
+            ],
+        ),
+        GroupSpec::new("allowlist", "Always allowed commands", allowed)
+            .empty("Nothing is allowed for good. A command you answer \"always\" to appears here."),
+        GroupSpec::new(
+            "sandbox",
+            "Sandbox",
+            vec![
+                RowSpec::new(cfg("terminal.sandbox"), "Run commands in a sandbox")
+                    .describe("Low: the shell runs with a low-integrity token, so it can write only where it was allowed (the thread's folder, scratch and the folders below). Off: commands run as you. Under Low the shell is PowerShell.")
+                    .note("Applies to the next command.")
+                    .choice(
+                        &[("off", "Off"), ("low", "Low")],
+                        &data.text("terminal.sandbox"),
+                    ),
+                RowSpec::new(cfg("terminal.env_passthrough"), "Variables the shell keeps")
+                    .describe("Names of environment variables passed to commands although they look like secrets, separated by commas. Names that hold a key, token or password are never passed whatever is written here.")
+                    .field(
+                        FieldSpec::new(FieldKind::Text, names.join(", "))
+                            .placeholder("MY_TOOL_HOME, CI"),
+                    ),
+            ],
+        ),
+        GroupSpec::new("grants", "Folders a sandboxed command may write", grant_rows),
+    ]
+}
+
+// --- Keybindings --------------------------------------------------------------------------------
+
+fn keybindings() -> Vec<GroupSpec> {
+    let mut groups: Vec<GroupSpec> = Vec::new();
+    for command in crate::keymap::COMMANDS {
+        let row = RowSpec::new(format!("key:{}", command.id), command.title)
+            .describe(command.id)
+            .control(match crate::keymap::shortcut_label(command) {
+                Some(label) => Control::Keys(label),
+                None => Control::Text {
+                    text: "Not bound".into(),
+                    mono: false,
+                },
+            });
+        match groups.iter_mut().find(|g| g.title == command.group) {
+            Some(group) => group.rows.push(row),
+            None => groups.push(GroupSpec::new(
+                format!("keys-{}", command.group.to_lowercase()),
+                command.group,
+                vec![row],
+            )),
+        }
+    }
+    groups
+}
+
+// --- Archived threads ---------------------------------------------------------------------------
+
+fn archived(ctx: &Ctx) -> Vec<GroupSpec> {
+    let data = ctx.data;
+    let rows: Vec<RowSpec> = data
+        .archived
+        .iter()
+        .map(|a| {
+            RowSpec::new(format!("arch:{}", a.id), a.title.clone())
+                .describe(format!(
+                    "{}  ·  {} message(s)  ·  {}",
+                    a.project,
+                    a.messages,
+                    crate::sidebar::data::relative_time(ctx.now_ms, a.updated_ms)
+                ))
+                .buttons(vec![
+                    ButtonSpec::new("restore", "Restore", Look::Outline),
+                    ButtonSpec::new("delete", "Delete", Look::Danger),
+                ])
+        })
+        .collect();
+    vec![
+        GroupSpec::new(
+            "auto",
+            "Automatic archiving",
+            vec![
+                toggle(
+                    ctx,
+                    "sessions.auto_archive",
+                    "Archive idle threads",
+                    "Move threads you have not used for a while out of the sidebar (pinned threads and threads that are running stay). Once a day.",
+                ),
+                count(
+                    ctx,
+                    "sessions.auto_archive_days",
+                    "Idle for",
+                    "Days without use before a thread is archived (1 to 3,650).",
+                    "days",
+                ),
+            ],
+        ),
+        GroupSpec::new("list", "Archived threads", rows)
+            .empty("No archived threads. Archive one from the sidebar and it waits here."),
+    ]
+}
+
+// --- Maintenance --------------------------------------------------------------------------------
+
+fn maintenance(ctx: &Ctx) -> Vec<GroupSpec> {
+    let curator = &ctx.data.curator;
+    let last = match (&ctx.curator.last, &curator.last_run_at) {
+        (Some((true, lines)), _) => lines.first().cloned().unwrap_or_else(|| "Finished.".into()),
+        (Some((false, lines)), _) => format!(
+            "Failed: {}",
+            lines.first().cloned().unwrap_or_else(|| "see the log".into())
+        ),
+        (None, Some(at)) => format!("Last run {at}."),
+        (None, None) => "It has not run yet.".to_string(),
+    };
+    let run = if ctx.curator.running {
+        RowSpec::new("maint.run", "Run now").describe("The curator is running…")
+    } else {
+        RowSpec::new("maint.run", "Run now")
+            .describe("Looks through the skills now instead of waiting for the schedule.")
+            .note(last)
+    }
+    .buttons(vec![
+        ButtonSpec::new("run", "Run now", Look::Outline).disabled(ctx.curator.running),
+    ]);
+    vec![
+        GroupSpec::new(
+            "curator",
+            "Skills curator",
+            vec![
+                RowSpec::new("maint.schedule", "Run on a schedule")
+                    .describe(format!(
+                        "Looks after the skills the agent made: archives the ones unused for {} days. Checked every ten minutes; it runs when {} hours have passed since the last run and nothing has been used for {} hours.",
+                        curator.archive_after_days, curator.interval_hours, curator.min_idle_hours
+                    ))
+                    .toggle(!curator.paused),
+                toggle(
+                    ctx,
+                    "curator.auto_apply",
+                    "Apply its proposals without asking",
+                    "Merge near-duplicate skills and repair the ones that often go wrong at once. Off: every proposal waits in Skills ▸ Pending for you.",
+                ),
+                run,
+            ],
+        ),
+        GroupSpec::new(
+            "memory",
+            "Memory",
+            vec![
+                toggle(ctx, "memory.memory_enabled", "Agent notes", "Keep the agent's notes (MEMORY.md) and give them to new threads.")
+                    .note("Applies to new threads."),
+                toggle(ctx, "memory.user_profile_enabled", "What it learns about you", "Keep a profile of you (USER.md) and give it to new threads."),
+                toggle(ctx, "memory.write_approval", "Ask before it saves", "Hold the agent's memory writes for your review (Staging) instead of saving them."),
+                count(ctx, "memory.memory_char_limit", "Notes size", "The most MEMORY.md may hold (100 to 200,000 characters).", "characters"),
+                count(ctx, "memory.user_char_limit", "Profile size", "The most USER.md may hold (100 to 200,000 characters).", "characters"),
+                count(
+                    ctx,
+                    "memory.project_char_limit",
+                    "Project memory size",
+                    &format!(
+                        "The most one project's memory may hold, given to threads in that repository ({} to {} characters).",
+                        hermes_memory::PROJECT_LIMIT_MIN,
+                        hermes_memory::PROJECT_LIMIT_MAX
+                    ),
+                    "characters",
+                ),
+            ],
+        ),
+    ]
+}
+
+// --- Data ---------------------------------------------------------------------------------------
+
+fn data(ctx: &Ctx) -> Vec<GroupSpec> {
+    let scan_row = {
+        let row = RowSpec::new("data.import", "Import from Hermes")
+            .describe("Reads the sessions of an installed Hermes (the original, Python) and copies them here as threads. Nothing is changed in Hermes, and a session already imported is not imported twice. \"Look\" only counts them.");
+        match ctx.scan {
+            ScanState::Idle => row.buttons(vec![ButtonSpec::new("scan", "Look for sessions", Look::Outline)]),
+            ScanState::Scanning => row
+                .note("Looking…")
+                .buttons(vec![ButtonSpec::new("scan", "Look for sessions", Look::Outline).disabled(true)]),
+            ScanState::Failed(why) => row
+                .note(why.clone())
+                .buttons(vec![ButtonSpec::new("scan", "Look again", Look::Outline)]),
+            ScanState::Found(found) => {
+                let mut note = format!(
+                    "{} session(s) found, {} not imported yet.",
+                    found.found, found.new
+                );
+                if !found.examples.is_empty() {
+                    note.push_str(&format!(" For example: {}.", found.examples.join("; ")));
+                }
+                if found.unreadable > 0 {
+                    note.push_str(&format!(" {} database(s) could not be read.", found.unreadable));
+                }
+                row.note(note).buttons(vec![
+                    ButtonSpec::new("scan", "Look again", Look::Ghost),
+                    ButtonSpec::new("import", format!("Import {}", found.new), Look::Primary)
+                        .disabled(found.new == 0),
+                ])
+            }
+        }
+    };
+    vec![
+        GroupSpec::new(
+            "folder",
+            "Where it is kept",
+            vec![
+                RowSpec::new("data.folder", "Data folder")
+                    .describe("Threads, settings, memory and skills. Back it up by copying this folder while the app is closed.")
+                    .text(ctx.data.data_dir.clone(), true)
+                    .keywords("path appdata location"),
+                RowSpec::new("data.open", "Show in Explorer")
+                    .buttons(vec![
+                        ButtonSpec::new("open", "Open folder", Look::Outline),
+                        ButtonSpec::new("copy", "Copy path", Look::Ghost),
+                    ]),
+            ],
+        ),
+        GroupSpec::new(
+            "move",
+            "Export and import",
+            vec![
+                RowSpec::new("data.export", "Export threads")
+                    .describe("Saves every thread as a Markdown file in a folder you choose.")
+                    .buttons(vec![ButtonSpec::new("export", "Export all…", Look::Outline)]),
+                scan_row,
+            ],
+        ),
+    ]
+}
+
+// --- About --------------------------------------------------------------------------------------
+
+/// The third-party notices shipped with the app.
+pub const NOTICES: &str = include_str!("../../../../THIRD_PARTY_NOTICES.md");
+
+fn about(ctx: &Ctx) -> Vec<GroupSpec> {
+    let profile = if cfg!(debug_assertions) { "debug" } else { "release" };
+    vec![
+        GroupSpec::new(
+            "build",
+            "Hermes",
+            vec![
+                RowSpec::new("about.version", "Version").text(ctx.version.to_string(), false),
+                RowSpec::new("about.build", "Build")
+                    .text(format!("{profile} · {} · {}", std::env::consts::OS, std::env::consts::ARCH), false),
+                RowSpec::new("about.license", "Licence")
+                    .describe("Free software under the GNU General Public License, version 3 or later.")
+                    .text("GPL-3.0-or-later", false),
+            ],
+        ),
+        GroupSpec::new(
+            "notices",
+            "Third-party notices",
+            vec![RowSpec::new("about.notices", "Notices")
+                .describe("What this app contains of other projects (Zed, goose, Hermes Agent, models.dev, GPUI Kit and the crates it builds on) and their licences.")
+                .buttons(vec![ButtonSpec::new("copy", "Copy the notices", Look::Outline)])
+                .keywords("licences licenses open source credits")],
+        ),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::fixture::FixtureSettings;
+    use crate::settings::api::SettingsApi as _;
+
+    fn ctx_for<'a>(
+        data: &'a Data,
+        native: &'a Native,
+        themes: &'a [ThemeInfo],
+        models: &'a [ModelOpt],
+        curator: &'a CuratorRun,
+        scan: &'a ScanState,
+    ) -> Ctx<'a> {
+        Ctx {
+            data,
+            native,
+            themes,
+            models,
+            models_loaded: true,
+            models_error: None,
+            draft: None,
+            curator,
+            scan,
+            version: "0.0.0-test",
+            now_ms: 0,
+        }
+    }
+
+    #[test]
+    fn every_page_has_rows_with_unique_ids() {
+        let data = FixtureSettings::sample().read().unwrap();
+        let (native, curator, scan) = (Native::default(), CuratorRun::default(), ScanState::Idle);
+        let models = vec![ModelOpt {
+            provider: "local".into(),
+            provider_name: "Local".into(),
+            model: "qwen3-coder".into(),
+        }];
+        let ctx = ctx_for(&data, &native, &[], &models, &curator, &scan);
+        let mut ids = std::collections::HashSet::new();
+        for section in Section::ALL.iter().filter(|s| s.is_built()) {
+            let groups = page(*section, &ctx);
+            assert!(!groups.is_empty(), "{section:?} has no groups");
+            for group in &groups {
+                for row in group.all_rows() {
+                    assert!(ids.insert(row.id.clone()), "duplicate row id {}", row.id);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn model_options_always_offer_the_value_in_use() {
+        let models = vec![ModelOpt {
+            provider: "a".into(),
+            provider_name: "A".into(),
+            model: "m1".into(),
+        }];
+        assert_eq!(model_options(&models, Some("a/m1")).len(), 1);
+        let with = model_options(&models, Some("b/gone"));
+        assert_eq!(with.len(), 2);
+        assert_eq!(with[0].value, "b/gone");
+        assert_eq!(model_options(&models, Some("/")).len(), 1);
+        assert_eq!(split_model("openrouter/anthropic/claude"), Some(("openrouter".into(), "anthropic/claude".into())));
+        assert_eq!(split_model("nomodel"), None);
+    }
+}

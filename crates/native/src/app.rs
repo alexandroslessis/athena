@@ -128,6 +128,7 @@ pub fn run(options: Options) {
             crate::panel::files::bind(cx);
             crate::panel::finder::bind(cx);
             sidebar::keys::bind(cx);
+            crate::settings::bind(cx);
             crate::thread::header::bind(cx);
             crate::thread::composer::view::bind(cx);
             // After the global bindings: the terminal takes some of them back for the shell.

@@ -83,6 +83,8 @@ CP5.3: no capture of the approval or question panel exists here (t3code has none
 
 CP6.2 took no new screenshot either (t3code's window cannot be driven from here): the tree follows `sidebar-filetree.png` (toolbar with refresh, "Search files" and a collapse-all icon; chevron + icon + name rows, ignored folders dimmed); the file view, the finder, markdown preview, picture view and the light theme follow `FilePreviewPanel.tsx`, `ProjectFilePicker.tsx` and the tokens.
 
+CP7.1 took no new screenshot (t3code's window cannot be driven from here, and nothing was changed in the user's t3code): the settings screen follows `routes/_chat.settings.tsx`, `components/settings/SettingsSidebarNav.tsx` (a 240 px section list, an icon rail below `md`, the search box with its results), `settingsLayout.tsx` (`SettingsSection` / `SettingsRow`: a 16 px title, a 12 px rounded card of rows, title + description at the left, the control at the right from 512 px) and `SettingsGroup.tsx`; no screenshot of it exists in this folder.
+
 CP6.1 took no new screenshot (t3code's window cannot be driven from here, and nothing was changed in the user's t3code): the diff tab
 follows `DiffPanel.tsx`, `diffs/DiffFileTree.tsx` and `diffs/DiffFileStatus.tsx`, checked against `sidebar-diff.png` (the toolbar and the
 collapsed file rows: chevron, status mark, name, `+N -M`) and `sidebar-diff-content.png` (an opened file: line numbers, added lines on a

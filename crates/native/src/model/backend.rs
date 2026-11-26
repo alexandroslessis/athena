@@ -45,6 +45,7 @@ use hermes_runtime::ProviderConfig;
 use hermes_store::Project;
 use tokio::sync::mpsc;
 
+use crate::settings::{SettingsApi, editor::Editor};
 use crate::sidebar::data::{
     NO_PROJECT, NO_PROJECT_LABEL, Op, ProjectItem, ProjectKind, Snapshot, ThreadItem,
 };
@@ -282,6 +283,14 @@ pub trait Backend: Send + Sync + 'static {
     }
     /// Ends every shell and what each started (the app is quitting).
     fn terminals_close_all(&self) {}
+    /// The editor "open in editor" starts from now on (Settings ▸ General, CP7.1; the model calls
+    /// it when the backend is attached and whenever the user picks another).
+    fn set_editor(&self, _editor: Editor) {}
+    /// What the settings screens read and write (`settings::api`): the core's typed settings
+    /// operations. `None` where there are none.
+    fn settings(&self) -> Option<Arc<dyn SettingsApi>> {
+        None
+    }
 }
 
 /// Where the `@` menu looks for files.
@@ -530,6 +539,8 @@ pub struct CoreBackend {
     /// The terminals' shells (a standalone type: `Core` does not hold them). The app shares it so
     /// it can end every shell after its event loop returns.
     terminals: Arc<hermes_core::terminal::Terminals>,
+    /// The editor "open in editor" starts (Settings ▸ General).
+    editor: Mutex<Editor>,
 }
 
 impl CoreBackend {
@@ -538,6 +549,7 @@ impl CoreBackend {
             core,
             dev_provider: None,
             picked: PickedRoutes::default(),
+            editor: Mutex::default(),
             terminals: Arc::new(hermes_core::terminal::Terminals::new(env!(
                 "CARGO_PKG_VERSION"
             ))),
@@ -1278,7 +1290,8 @@ impl Backend for CoreBackend {
         path: &str,
         line: Option<u32>,
     ) -> Result<String, String> {
-        panel_backend::open_in_editor(&self.core, session, path, line)
+        let editor = self.editor.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        panel_backend::open_in_editor(&self.core, session, path, line, &editor)
     }
 
     fn project_list(
@@ -1308,7 +1321,18 @@ impl Backend for CoreBackend {
         path: &str,
         line: Option<u32>,
     ) -> Result<String, String> {
-        panel_backend::project_open(&self.core, session, path, line)
+        let editor = self.editor.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        panel_backend::project_open(&self.core, session, path, line, &editor)
+    }
+
+    fn set_editor(&self, editor: Editor) {
+        *self.editor.lock().unwrap_or_else(|e| e.into_inner()) = editor;
+    }
+
+    fn settings(&self) -> Option<Arc<dyn SettingsApi>> {
+        Some(Arc::new(crate::settings::backend::CoreSettings::new(
+            self.core.clone(),
+        )))
     }
 
     fn terminal_spawn(
@@ -1394,6 +1418,11 @@ pub struct FixtureBackend {
     terminal_failure: Mutex<Option<String>>,
     /// Terminals start as scripted, silent shells.
     quiet_terminals: std::sync::atomic::AtomicBool,
+    /// The editor the model handed over, and each editor a file was opened with.
+    editor: Mutex<Editor>,
+    editors_used: Mutex<Vec<Editor>>,
+    /// The settings screens' fake data and what was asked of it.
+    settings: Arc<crate::settings::fixture::FixtureSettings>,
 }
 
 /// A composer operation that reached a [`FixtureBackend`].
@@ -1475,7 +1504,25 @@ impl FixtureBackend {
             ptys: Mutex::default(),
             terminal_failure: Mutex::default(),
             quiet_terminals: std::sync::atomic::AtomicBool::new(false),
+            editor: Mutex::default(),
+            editors_used: Mutex::default(),
+            settings: Arc::new(crate::settings::fixture::FixtureSettings::sample()),
         })
+    }
+
+    /// The settings screens' fake data and what was asked of it.
+    pub fn settings_fixture(&self) -> &Arc<crate::settings::fixture::FixtureSettings> {
+        &self.settings
+    }
+
+    /// The editor the model last handed over.
+    pub fn editor(&self) -> Editor {
+        self.editor.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// The editor each opened file used, in order.
+    pub fn editors_used(&self) -> Vec<Editor> {
+        self.editors_used.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// The right panel's fake repository (what each scope answers, what was asked of it).
@@ -2205,6 +2252,8 @@ impl Backend for FixtureBackend {
         path: &str,
         line: Option<u32>,
     ) -> Result<String, String> {
+        let editor = self.editor();
+        self.editors_used.lock().unwrap_or_else(|e| e.into_inner()).push(editor);
         let mut diffs = self.diffs.lock().unwrap_or_else(|e| e.into_inner());
         diffs.opened.push((session.to_string(), path.to_string(), line));
         Ok("the fixture editor".to_string())
@@ -2248,7 +2297,17 @@ impl Backend for FixtureBackend {
         path: &str,
         line: Option<u32>,
     ) -> Result<String, String> {
+        let editor = self.editor();
+        self.editors_used.lock().unwrap_or_else(|e| e.into_inner()).push(editor);
         self.project().open(session, path, line)
+    }
+
+    fn set_editor(&self, editor: Editor) {
+        *self.editor.lock().unwrap_or_else(|e| e.into_inner()) = editor;
+    }
+
+    fn settings(&self) -> Option<Arc<dyn SettingsApi>> {
+        Some(self.settings.clone())
     }
 
     fn terminal_spawn(

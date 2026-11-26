@@ -4765,6 +4765,7 @@ dependencies = [
  "gpui-pre-wgpu",
  "hermes_core",
  "hermes_llm",
+ "hermes_memory",
  "hermes_runtime",
  "hermes_store",
  "hermes_testdir",

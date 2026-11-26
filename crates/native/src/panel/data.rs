@@ -2,7 +2,7 @@
 //! patch a backend answers with and the files parsed out of it ([`Parsed`], [`Entry`]: status
 //! letter, counts, binary and truncated flags), the folder tree of the changed files, how a path a
 //! card or a link names is matched with a changed file, and how a file is opened in the user's
-//! editor ([`editor_command`], built and tested without starting anything).
+//! editor (see `settings::editor`: the plan is built and tested without starting anything).
 //!
 //! Parsing is GPUI Kit's own (`gpui_kit::component::diff::DiffFile::parse_with`, the
 //! "readonly, virtualized patch display" it draws): it reads git's unified diffs with renames,
@@ -436,44 +436,7 @@ pub fn absolute(cwd: &Path, path: &str) -> PathBuf {
     }
 }
 
-// --- the editor ---------------------------------------------------------------------------------
-
-/// A program to start and its arguments.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct EditorCommand {
-    pub editor: &'static str,
-    pub program: PathBuf,
-    pub args: Vec<String>,
-}
-
-/// The editor to open a file in: Zed when it is installed, else VS Code, each found with
-/// `find` (the file name to look for: `zed.exe`, `code.cmd`...). `None` when neither is; the
-/// caller then opens the file with the system's default program. There is no setting for the
-/// editor until Phase 7.
-pub fn editor_command(
-    find: &dyn Fn(&str) -> Option<PathBuf>,
-    file: &Path,
-    line: Option<u32>,
-) -> Option<EditorCommand> {
-    let target = match line {
-        Some(line) => format!("{}:{line}", file.display()),
-        None => file.display().to_string(),
-    };
-    if let Some(program) = find("zed.exe") {
-        return Some(EditorCommand {
-            editor: "Zed",
-            program,
-            args: vec![target],
-        });
-    }
-    ["code.cmd", "code.exe"].iter().find_map(|name| {
-        find(name).map(|program| EditorCommand {
-            editor: "VS Code",
-            program,
-            args: vec!["-g".to_string(), target.clone()],
-        })
-    })
-}
+// --- finding programs ---------------------------------------------------------------------------
 
 /// The first `name` found in the folders of the `PATH` value `path_var`, as an absolute path
 /// (that path is what is started). A relative entry (`.`, an empty one) is skipped: it would
@@ -668,33 +631,6 @@ mod tests {
                 ("src/a.rs".to_string(), 'M'),
             ]
         );
-    }
-
-    #[test]
-    fn the_editor_is_zed_then_vs_code_then_the_default_program() {
-        let file = Path::new(r"C:\proj\src\main.rs");
-        let only = |name: &'static str| {
-            move |asked: &str| (asked == name).then(|| PathBuf::from(format!(r"C:\bin\{name}")))
-        };
-        let zed = editor_command(&only("zed.exe"), file, Some(12)).unwrap();
-        assert_eq!(zed.editor, "Zed");
-        assert_eq!(zed.program, PathBuf::from(r"C:\bin\zed.exe"));
-        assert_eq!(zed.args, vec![r"C:\proj\src\main.rs:12".to_string()]);
-        let code = editor_command(&only("code.cmd"), file, Some(3)).unwrap();
-        assert_eq!(code.editor, "VS Code");
-        assert_eq!(
-            code.args,
-            vec!["-g".to_string(), r"C:\proj\src\main.rs:3".to_string()]
-        );
-        let plain = editor_command(&only("code.exe"), file, None).unwrap();
-        assert_eq!(
-            plain.args,
-            vec!["-g".to_string(), r"C:\proj\src\main.rs".to_string()]
-        );
-        // Both installed: Zed wins. Neither: the caller opens the default program.
-        let both = |asked: &str| Some(PathBuf::from(asked));
-        assert_eq!(editor_command(&both, file, None).unwrap().editor, "Zed");
-        assert_eq!(editor_command(&|_: &str| None, file, None), None);
     }
 
     #[test]

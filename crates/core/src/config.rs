@@ -135,7 +135,48 @@ impl ConfigRecord {
     /// settings the runtime would refuse (an unknown profile, a 0 cap) are dropped, and a `budget`
     /// that isn't an object (it would replace the stored one whole) is too. `false` when the
     /// record's lock is poisoned.
-    pub fn save(&self, mut changes: Value) -> bool {
+    pub fn save(&self, changes: Value) -> bool {
+        let changes = Self::allowed(changes);
+        let Ok(mut record) = self.record.lock() else {
+            return false;
+        };
+        deep_merge(&mut record, &changes);
+        let _ = std::fs::write(
+            self.data_dir.join("desktop-config.json"),
+            record.to_string(),
+        );
+        true
+    }
+
+    /// [`Self::save`] that reports a failed write: the file is written first and the record in
+    /// memory changes only when that worked, so a refused write changes nothing (the native
+    /// settings screen shows the error instead of "Saved"). The Tauri page's routes keep
+    /// [`Self::save`]'s answer.
+    pub fn try_save(&self, changes: Value) -> Result<(), String> {
+        let changes = Self::allowed(changes);
+        let mut record = self
+            .record
+            .lock()
+            .map_err(|_| "The settings are unavailable (a lock was poisoned).".to_string())?;
+        let mut next = record.clone();
+        deep_merge(&mut next, &changes);
+        let path = self.data_dir.join("desktop-config.json");
+        std::fs::write(&path, next.to_string())
+            .map_err(|e| format!("Could not save {}: {e}", path.display()))?;
+        *record = next;
+        Ok(())
+    }
+
+    /// [`Self::set_value`] that reports a failed write (see [`Self::try_save`]).
+    pub fn try_set_value(&self, key: &str, value: Value) -> Result<(), String> {
+        let changes = key
+            .rsplit('.')
+            .fold(value, |inner, part| json!({ part: inner }));
+        self.try_save(changes)
+    }
+
+    /// `changes` without what [`Self::save`] never stores.
+    fn allowed(mut changes: Value) -> Value {
         if let Some(changes) = changes.as_object_mut() {
             changes.remove("model");
         }
@@ -150,15 +191,7 @@ impl ConfigRecord {
                 None => {}
             }
         }
-        let Ok(mut record) = self.record.lock() else {
-            return false;
-        };
-        deep_merge(&mut record, &changes);
-        let _ = std::fs::write(
-            self.data_dir.join("desktop-config.json"),
-            record.to_string(),
-        );
-        true
+        changes
     }
 
     /// One dotted key of the record (`display.in_app_tips`), as `config.set` writes it.
@@ -242,5 +275,26 @@ mod tests {
         assert_eq!(record.value("budget.review_mode"), "agentic");
         record.save(json!({"budget": {"review_mode": "never"}}));
         assert_eq!(record.value("budget.review_mode"), "agentic");
+    }
+
+    #[test]
+    fn try_save_reports_a_failed_write_and_changes_nothing() {
+        let dir = hermes_testdir::tempdir().unwrap();
+        let record = ConfigRecord::load(dir.path());
+        record.try_set_value("display.timestamps", json!(true)).unwrap();
+        assert_eq!(record.value("display.timestamps"), true);
+        // The file's place is taken by a folder: the write fails.
+        let file = dir.path().join("desktop-config.json");
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        let error = record.try_set_value("display.timestamps", json!(false)).unwrap_err();
+        assert!(error.contains("desktop-config.json"), "{error}");
+        assert_eq!(record.value("display.timestamps"), true, "the record did not change");
+        // `save` keeps its answer for the Tauri page's routes.
+        assert!(record.save(json!({"display": {"timestamps": false}})));
+        // Budget values the runtime would refuse are dropped by both.
+        std::fs::remove_dir(&file).unwrap();
+        record.try_save(json!({"budget": {"max_iterations": 0}})).unwrap();
+        assert_eq!(record.value("budget.max_iterations"), Value::Null);
     }
 }

@@ -27,8 +27,9 @@ use hermes_core::git::{self, GIT_TIMEOUT};
 use hermes_core::git_review;
 
 use super::fs::{self, Refused};
+use crate::settings::editor::{Editor, Plan, plan};
 use super::data::{
-    DiffData, DiffRequest, Revert, Scope, absolute, editor_command, find_on_path,
+    DiffData, DiffRequest, Revert, Scope, absolute, find_on_path,
     patch_from_changes,
 };
 
@@ -216,13 +217,14 @@ pub fn revert(
 
 /// Opens `path` (as the diff names it) at `line`: in Zed or VS Code when one is on the `PATH`,
 /// else with the system's default program (`hermes_core::open_file`, which shows an executable
-/// in Explorer instead of running it). There is no editor setting until Phase 7. The name of
-/// what opened it.
+/// in Explorer instead of running it). `editor` is the user's choice (Settings ▸ General). The
+/// name of what opened it.
 pub fn open_in_editor(
     core: &Core,
     session: &str,
     path: &str,
     line: Option<u32>,
+    editor: &Editor,
 ) -> Result<String, String> {
     let cwd = session_cwd(core, session)?;
     // A diff's path is relative and inside the repository; anything else is not opened.
@@ -239,14 +241,14 @@ pub fn open_in_editor(
     if !file.is_file() {
         return Err(format!("{} does not exist.", file.display()));
     }
-    launch_editor(&file, line)
+    launch_editor(&file, line, editor)
 }
 
 /// Starts the editor on `file` (see [`open_in_editor`]); the name of what opened it.
-fn launch_editor(file: &Path, line: Option<u32>) -> Result<String, String> {
+fn launch_editor(file: &Path, line: Option<u32>, editor: &Editor) -> Result<String, String> {
     let path_var = std::env::var_os("PATH").unwrap_or_default();
     let find = |name: &str| find_on_path(&path_var, name);
-    if let Some(command) = editor_command(&find, file, line) {
+    if let Plan::Run(command) = plan(editor, &find, file, line)? {
         use std::os::windows::process::CommandExt as _;
         Command::new(&command.program)
             .args(&command.args)
@@ -256,7 +258,7 @@ fn launch_editor(file: &Path, line: Option<u32>) -> Result<String, String> {
             .creation_flags(git::CREATE_NO_WINDOW)
             .spawn()
             .map_err(|e| format!("{} did not start: {e}", command.editor))?;
-        return Ok(command.editor.to_string());
+        return Ok(command.editor);
     }
     let plan = hermes_core::open_file::plan(&file.to_string_lossy())?;
     hermes_core::open_file::run(&plan)?;
@@ -309,8 +311,9 @@ pub fn project_open(
     session: &str,
     path: &str,
     line: Option<u32>,
+    editor: &Editor,
 ) -> Result<String, String> {
     let root = project_root(core, session).map_err(|r| r.message())?;
     let at = fs::locate_file(&root, path).map_err(|r| r.message())?;
-    launch_editor(&fs::plain(&at.abs), line)
+    launch_editor(&fs::plain(&at.abs), line, editor)
 }

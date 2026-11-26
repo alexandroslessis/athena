@@ -517,18 +517,10 @@ fn an_app_command_typed_in_the_composer_reaches_the_frame() {
         .cx
         .update(|cx| ws.model.read(cx).composer().cloned())
         .unwrap();
-    // `/settings` is not built yet (Phase 7): the frame says so in a toast, as the palette does.
+    // `/settings` opens the settings screen (CP7.1), as the palette and Ctrl+, do.
     ws.cx.update(|cx| composer.update(cx, |c, cx| c.send("/settings", false, cx)));
     ws.settle();
-    let titles: Vec<String> = ws.cx.update(|cx| {
-        wsc.read(cx)
-            .toasts()
-            .all()
-            .iter()
-            .map(|t| t.spec.title.clone())
-            .collect()
-    });
-    assert!(titles.iter().any(|t| t == "Settings"), "{titles:?}");
+    assert!(ws.cx.update(|cx| wsc.read(cx).settings().is_some()), "the settings screen is open");
 }
 
 // --- CP5.3: approvals and questions in the app -------------------------------------------------

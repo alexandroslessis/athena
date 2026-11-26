@@ -1,0 +1,147 @@
+//! The settings screen's story (CP7.1): the screen as the app draws it at 900 x 640 over the
+//! fixture settings ([`crate::settings::fixture`]), one state per page that has something to
+//! look at, and the control states (an unsaved field, a refusal, "Saved", the question card), plus
+//! the section list as the icon rail at 640 px. The masked key field is in `form`.
+//!
+//! No t3code screenshot of its settings exists (its window cannot be driven from here); the
+//! layout follows `components/settings/settingsLayout.tsx` and `SettingsSidebarNav.tsx`
+//! (see `crates/native/src/settings/mod.rs`).
+//!
+//! The screen is given its data directly ([`SettingsView::show_data`]) and lives in the story
+//! window's element state, as the panel's story does.
+
+use std::sync::Arc;
+
+use gpui_kit::{
+    AnyElement, App, AppContext as _, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Styled as _, Window, div, px,
+};
+
+use super::{Interaction, State, Story, Themes};
+use crate::{
+    dev::ProbeExt as _,
+    model::{
+        AppModel, FixtureBackend,
+        fixture::{self, NOW_MS},
+    },
+    settings::{
+        Confirm, Section, SettingsView,
+        api::Op,
+        pages::{ModelOpt, Native},
+        spec::RowState,
+    },
+};
+
+const fn at_rest(name: &'static str) -> State {
+    State {
+        name,
+        interaction: Interaction::None,
+    }
+}
+
+const STATES: [State; 10] = [
+    at_rest("general"),
+    at_rest("providers"),
+    at_rest("form"),
+    at_rest("models"),
+    at_rest("budget"),
+    at_rest("sandbox"),
+    at_rest("archived"),
+    at_rest("maintenance"),
+    at_rest("confirm"),
+    at_rest("narrow"),
+];
+
+pub const WIDTH: f32 = 900.;
+pub const HEIGHT: f32 = 640.;
+const NARROW: f32 = 640.;
+
+fn models() -> Vec<ModelOpt> {
+    FixtureBackend::default_choices()
+        .entries
+        .into_iter()
+        .map(|e| ModelOpt {
+            provider: e.provider,
+            provider_name: e.provider_name,
+            model: e.model,
+        })
+        .collect()
+}
+
+fn make(name: &str, window: &mut Window, cx: &mut App) -> Entity<SettingsView> {
+    let snapshot = fixture::snapshot();
+    let backend = FixtureBackend::new(snapshot.clone());
+    let data = backend.settings_fixture().data();
+    let app = cx.new(|cx| {
+        AppModel::with_snapshot(Arc::clone(&backend) as _, snapshot, cx).with_clock(|| NOW_MS)
+    });
+    let section = match name {
+        "providers" | "form" => Section::Providers,
+        "models" => Section::Models,
+        "budget" => Section::Budget,
+        "sandbox" => Section::Sandbox,
+        "archived" | "confirm" => Section::Archived,
+        "maintenance" => Section::Maintenance,
+        _ => Section::General,
+    };
+    let name = name.to_string();
+    cx.new(|cx| {
+        let mut view = SettingsView::new(app, section, Native::default(), window, cx);
+        view.set_now(NOW_MS);
+        view.set_width(if name == "narrow" { NARROW } else { WIDTH });
+        view.show_data(data, models(), cx);
+        match name.as_str() {
+            "form" => view.open_form("fixture", window, cx),
+            "budget" => {
+                view.preset_text("cfg:budget.max_iterations", "0");
+                view.preset_state(
+                    "cfg:budget.http_retries",
+                    RowState::Failed(
+                        "budget.http_retries must be a whole number from 0 to 20".into(),
+                    ),
+                );
+                view.preset_state("cfg:budget.profile", RowState::Saved(String::new()));
+            }
+            "maintenance" => view.preset_state("maint.schedule", RowState::Saved(String::new())),
+            "confirm" => view.preset_confirm(Confirm {
+                title: "Delete \"Old spike: websocket reconnect\"?".into(),
+                detail:
+                    "The thread and all its messages are deleted for good. This cannot be undone."
+                        .into(),
+                accept: "Delete".into(),
+                danger: true,
+                row: "arch:a1".into(),
+                op: Some(Op::DeleteArchived("a1".into())),
+            }),
+            _ => {}
+        }
+        view
+    })
+}
+
+fn cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
+    let name = state.name;
+    let view = window.use_keyed_state(
+        gpui_kit::ElementId::Name(format!("settings-story-{name}").into()),
+        cx,
+        |window, cx| make(name, window, cx),
+    );
+    let width = if name == "narrow" { NARROW } else { WIDTH };
+    div()
+        .id("settings-frame")
+        .w(px(width))
+        .h(px(HEIGHT))
+        .child(view.read(cx).clone())
+        .probe()
+        .into_any_element()
+}
+
+/// The settings screen in ten states.
+pub static SETTINGS: Story = Story {
+    name: "settings",
+    title: "Settings",
+    size: (WIDTH + 24., HEIGHT + 24.),
+    themes: Themes::T3,
+    states: &STATES,
+    render: cell,
+};

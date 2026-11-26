@@ -15,6 +15,7 @@ mod frame;
 mod header;
 mod panel;
 mod panel_files;
+mod settings;
 mod sidebar;
 mod terminal;
 #[cfg(all(test, feature = "snapshots"))]
@@ -153,6 +154,7 @@ register_stories![
     panel::PANEL_DIFF,
     panel_files::PANEL_FILES,
     panel_files::FILE_FINDER,
+    settings::SETTINGS,
     terminal::TERMINAL,
     terminal::PANEL_TERMINAL,
 ];

@@ -1,0 +1,225 @@
+//! What the settings screens ask of the core, as one trait ([`SettingsApi`]) with two
+//! implementations: [`super::backend::CoreSettings`] over `hermes_core::Core` and
+//! [`super::fixture::FixtureSettings`] (fake data that records every operation). The views never
+//! call the core: they read one [`Data`] snapshot and send [`Op`]s through the app model's backend
+//! ([`crate::model::Backend::settings`]).
+//!
+//! Every method blocks (the config record, `config.json`, the store, a network probe): the views
+//! call them from GPUI's background executor (ground rule 7), never from a handler or `render`.
+//!
+//! Validation is the core's, applied before anything is written (`schema::check` for the config
+//! record's keys, which asks `hermes_runtime::budget` for the budget's, and `hermes_core::
+//! endpoints` / `aux_models` / `fallback` for theirs), so a refused value comes back as the core's
+//! own text and changes nothing. Nothing here knows the page's JSON: the config record is read as
+//! a `serde_json::Value` by dotted key because that is the core's own shape
+//! (`hermes_core::config::ConfigRecord`).
+//!
+//! Hermes: `hermes_cli/web_routers/config.py` (`/api/config`: what a key means), the page's
+//! `app/settings/*` (which keys it shows). Ours: the typed operations live in `hermes_core`.
+
+use std::path::PathBuf;
+
+use hermes_core::aux_models::AuxList;
+use hermes_core::endpoints::{Current, EndpointInfo};
+use hermes_core::maintenance::CuratorStatus;
+use hermes_core::toolsets::Toolset;
+use serde_json::Value;
+
+/// Everything the settings pages show, read at once.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Data {
+    /// The config record over Hermes's defaults (`ConfigRecord::merged(true)`).
+    pub config: Value,
+    /// The default provider and model.
+    pub current: Current,
+    pub endpoints: Vec<EndpointInfo>,
+    /// The main model and the side jobs' routes.
+    pub aux: AuxList,
+    /// The fallback chain as stored, each entry with why it is unusable (if it is).
+    pub fallbacks: Vec<FallbackRow>,
+    pub toolsets: Vec<Toolset>,
+    pub curator: CuratorStatus,
+    /// The permanent allowlist: the command patterns the user chose "always allow" for.
+    pub allowlist: Vec<String>,
+    pub archived: Vec<ArchivedRow>,
+    /// The data folder, as text.
+    pub data_dir: String,
+}
+
+impl Data {
+    /// One dotted key of the config record (`budget.profile`); `Null` when it is not there.
+    pub fn get(&self, key: &str) -> &Value {
+        key.split('.')
+            .try_fold(&self.config, |value, part| value.get(part))
+            .unwrap_or(&Value::Null)
+    }
+
+    pub fn flag(&self, key: &str) -> bool {
+        self.get(key).as_bool().unwrap_or(false)
+    }
+
+    pub fn text(&self, key: &str) -> String {
+        self.get(key).as_str().unwrap_or_default().to_string()
+    }
+
+    /// A whole number, as the text a field shows (empty when unset).
+    pub fn number(&self, key: &str) -> String {
+        match self.get(key) {
+            Value::Number(n) => n.to_string(),
+            _ => String::new(),
+        }
+    }
+}
+
+/// One entry of the fallback chain.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FallbackRow {
+    pub provider: String,
+    pub model: String,
+    /// Why the core drops it ("the provider is not configured"), if it does.
+    pub warning: Option<String>,
+}
+
+/// An archived thread, for the list in Settings.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ArchivedRow {
+    pub id: String,
+    pub title: String,
+    pub project: String,
+    /// Last activity, milliseconds since the epoch.
+    pub updated_ms: i64,
+    pub messages: usize,
+}
+
+/// An endpoint to add or edit (what the form holds; the core trims and refuses what is wrong).
+/// Its `Debug` never prints the key (an `Op` may end up in a log line or a test's panic).
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct EndpointForm {
+    /// The endpoint to edit; empty adds one.
+    pub id: String,
+    pub name: String,
+    pub base_url: String,
+    pub model: String,
+    pub discover_models: bool,
+    pub context_length: Option<u64>,
+    pub daily_limit: Option<u32>,
+    /// Replaces the stored key; `None` or blank keeps it. Never logged, never shown again.
+    pub api_key: Option<String>,
+    pub make_default: bool,
+}
+
+impl std::fmt::Debug for EndpointForm {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EndpointForm")
+            .field("id", &self.id)
+            .field("name", &self.name)
+            .field("base_url", &super::redact::hide_url_credentials(&self.base_url))
+            .field("model", &self.model)
+            .field("discover_models", &self.discover_models)
+            .field("context_length", &self.context_length)
+            .field("daily_limit", &self.daily_limit)
+            .field("api_key", &self.api_key.as_ref().map(|_| "<typed, not shown>"))
+            .field("make_default", &self.make_default)
+            .finish()
+    }
+}
+
+/// What testing an endpoint found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Tested {
+    pub ok: bool,
+    /// One line for the form.
+    pub message: String,
+    /// The URL that answered (with `/v1` added when that is what worked).
+    pub url: String,
+    pub models: usize,
+}
+
+/// What looking for Hermes sessions found (nothing is imported).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ImportScan {
+    /// Sessions found in the Hermes folders.
+    pub found: usize,
+    /// How many of them are not imported yet.
+    pub new: usize,
+    /// Titles of the first few that would be imported.
+    pub examples: Vec<String>,
+    /// Hermes databases that could not be read.
+    pub unreadable: usize,
+}
+
+/// What a change did, for the line under the row.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Done {
+    /// Something to tell ("Imported 3 sessions."); empty when "Saved" says it all.
+    pub message: String,
+}
+
+impl Done {
+    pub fn say(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+        }
+    }
+}
+
+/// One change to the settings, as the views make them.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Op {
+    /// One key of the config record (checked by `schema::check`, then `apply_settings`).
+    Config { key: String, value: Value },
+    /// The model new sessions use.
+    DefaultModel { provider: String, model: String },
+    SaveEndpoint(EndpointForm),
+    /// Only the endpoint's daily request limit (Budget); `None` clears it.
+    EndpointLimit { id: String, limit: Option<u32> },
+    DeleteEndpoint(String),
+    ActivateEndpoint(String),
+    /// A side job's model; `provider` "auto" follows the main model. `task` is the slot name.
+    AssignAux {
+        task: String,
+        provider: String,
+        model: String,
+        effort: Option<String>,
+    },
+    ResetAux,
+    /// The whole fallback chain, in order.
+    Fallbacks(Vec<(String, String)>),
+    Toolset { name: String, enabled: bool },
+    CuratorPaused(bool),
+    RunCurator,
+    Unarchive(String),
+    DeleteArchived(String),
+    /// Takes a command pattern off the permanent allowlist.
+    ForgetAllowed(String),
+    /// Every Hermes session not imported yet.
+    ImportAll,
+    /// Every thread as Markdown files in this folder.
+    ExportAll(PathBuf),
+}
+
+/// A folder of the app the screens can open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Folder {
+    Data,
+    Themes,
+}
+
+/// The core's settings operations, as the views need them. Blocking.
+pub trait SettingsApi: Send + Sync + 'static {
+    /// Reads everything the pages show.
+    fn read(&self) -> Result<Data, String>;
+    /// Makes one change; `Err` is the text to show under the control (nothing changed).
+    fn apply(&self, op: &Op) -> Result<Done, String>;
+    /// Asks the endpoint's `/models` (with `api_key` typed, else the stored one of `id`).
+    fn test_endpoint(
+        &self,
+        id: &str,
+        base_url: &str,
+        api_key: Option<&str>,
+    ) -> Result<Tested, String>;
+    /// Looks for Hermes sessions without importing any (the dry run).
+    fn scan_import(&self) -> Result<ImportScan, String>;
+    /// Opens a folder of the app in Explorer.
+    fn open_folder(&self, which: Folder) -> Result<(), String>;
+}

@@ -39,6 +39,7 @@ dirs.workspace = true
 hermes_core.workspace = true
 # The stored messages' types (a user message's attached images), read by the model's backend only.
 hermes_llm.workspace = true
+hermes_memory.workspace = true
 hermes_runtime.workspace = true
 hermes_store.workspace = true
 # The runtime's `ApprovalMode`, which the composer's mode picker sets (the backend module only).

@@ -206,6 +206,25 @@ impl Checks<'_> {
             .cloned()
             .collect();
         for child in children {
+            // The settings screen's page and section list (CP7.1) scroll only vertically: what is
+            // inside them may run past their top or bottom, never past their sides.
+            let vertical_only = child.path[entry.path.len()..child.path.len() - 1]
+                .iter()
+                .any(|s| matches!(s.as_str(), "settings-page" | "settings-sections"));
+            if vertical_only {
+                let (outer, inner) = (&entry.bounds, &child.bounds);
+                if inner.origin.x + px(SLACK) < outer.origin.x
+                    || inner.origin.x + inner.size.width > outer.origin.x + outer.size.width + px(SLACK)
+                {
+                    self.fail(format!(
+                        "no_overflow({name}): {} at {} sticks out of the sides of {}",
+                        child.name(),
+                        show(&child.bounds),
+                        show(&entry.bounds)
+                    ));
+                }
+                continue;
+            }
             if !contains(&entry.bounds, &child.bounds) {
                 self.fail(format!(
                     "no_overflow({name}): {} at {} sticks out of {}",

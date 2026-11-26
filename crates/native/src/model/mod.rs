@@ -40,6 +40,7 @@ use hermes_core::CoreEvent;
 use hermes_runtime::TurnStatus;
 
 use crate::design::toast::{Kind, ToastSpec};
+use crate::settings::editor::Editor;
 use crate::sidebar::data::{Marks, Op, Snapshot};
 use crate::thread::composer::ask::{Asks, Request};
 use crate::thread::composer::data::{Picks, SendRequest};
@@ -126,6 +127,20 @@ pub struct AppModel {
     /// The first prompt of a thread just made from the new-thread screen: sent from the new
     /// thread's composer once the list has the thread and it is open.
     first_prompt: Option<FirstPrompt>,
+    /// The editor "open in editor" starts (Settings ▸ General), handed to every backend.
+    editor: Editor,
+    /// The skills curator's run, from the core's `CuratorStarted` and `CuratorFinished` events
+    /// (Settings ▸ Maintenance shows it).
+    curator: CuratorRun,
+}
+
+/// What the app knows of the curator's latest run in this session.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CuratorRun {
+    /// A run is going.
+    pub running: bool,
+    /// How the last run in this session ended: `(ok, its lines)`.
+    pub last: Option<(bool, Vec<String>)>,
 }
 
 /// A prompt waiting for its new thread to be opened.
@@ -168,6 +183,8 @@ impl AppModel {
             composer_subscription: None,
             first_prompt: None,
             open_when_listed: None,
+            editor: Editor::default(),
+            curator: CuratorRun::default(),
         }
     }
 
@@ -249,7 +266,26 @@ impl AppModel {
                 }
             }));
         }
+        backend.set_editor(self.editor.clone());
         self.backend = Some(backend);
+    }
+
+    /// The editor "open in editor" starts; given to the backend now and to any later one.
+    pub fn set_editor(&mut self, editor: Editor) {
+        if let Some(backend) = &self.backend {
+            backend.set_editor(editor.clone());
+        }
+        self.editor = editor;
+    }
+
+    /// The editor in use.
+    pub fn editor(&self) -> &Editor {
+        &self.editor
+    }
+
+    /// The curator's latest run (Settings ▸ Maintenance).
+    pub fn curator(&self) -> &CuratorRun {
+        &self.curator
     }
 
     /// The backend could not be opened.
@@ -772,7 +808,16 @@ impl AppModel {
                     .action("Open thread");
                 self.toast(spec, Some(session_id), cx);
             }
+            CoreEvent::CuratorStarted => {
+                self.curator.running = true;
+                cx.notify();
+            }
             CoreEvent::CuratorFinished { ok, lines } => {
+                self.curator = CuratorRun {
+                    running: false,
+                    last: Some((ok, lines.clone())),
+                };
+                cx.notify();
                 let summary = lines.first().cloned().unwrap_or_default();
                 let spec = if ok {
                     ToastSpec::new(Kind::Success, "The skills curator finished")

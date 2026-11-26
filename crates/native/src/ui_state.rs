@@ -128,6 +128,8 @@ pub struct UiState {
     /// Flash the taskbar and show a Windows notification when a thread waits for an answer while
     /// the window is not where the user looks (CP5.3; the settings screen is Phase 7).
     pub notifications: bool,
+    /// The editor "open in editor" starts (Settings ▸ General, CP7.1).
+    pub editor: crate::settings::editor::Editor,
 }
 
 impl Default for UiState {
@@ -150,6 +152,7 @@ impl Default for UiState {
             sidebar_list: Default::default(),
             drafts: Drafts::default(),
             notifications: true,
+            editor: Default::default(),
         }
     }
 }
@@ -265,6 +268,9 @@ impl UiState {
             notifications: part("notifications")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(defaults.notifications),
+            editor: part("editor")
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default(),
         }
         .sanitized()
     }

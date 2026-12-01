@@ -128,7 +128,7 @@ Opus, and the reviewer is a fresh Opus by default.
 | CP8.6 Selection, copy and context menus | Sonnet | Opus | |
 | CP8.7 Composer and attachments | Sonnet | Opus | |
 | CP8.8 The diff pane | **Opus** | Opus | Lazy loading and performance, ideas read from Zed's checkout |
-| CP8.9 Settings window, font size, cleanups | **Opus** | Opus | A second GPUI window without a taskbar button (Win32 details); last of the batch: Sonnet visual check, docs |
+| CP8.9 Settings modal, font size, cleanups | Sonnet | Opus | Last of the batch: Sonnet visual check, docs |
 | CP9.1 Switch over | Sonnet | Opus | |
 | CP9.2 Delete the old code | Haiku | Sonnet | Deletions; `cargo build --workspace` pins the result |
 | CP9.3 Docs for the new app | Sonnet | Opus | |
@@ -710,19 +710,19 @@ drag and drop is a hand check.
 - [24] The active scope ("This turn", "This thread", "Working tree") is highlighted in the switcher.
 Check: a test that a collapsed file's hunks are not computed, the timing in the note, layout tests.
 
-### CP8.9 — Settings: window, usage button, font size, cleanups (S–M)
+### CP8.9 — Settings: modal, usage button, font size, cleanups (S–M)
 
-- [3] Settings open in their own **floating window**, as in Zed and t3code (user, 2026-12-01): drawn
-  in the app's style (our own title bar and an **X at the top right**, no Windows caption), **movable**
-  by dragging its title bar, resizable, and **not a normal Windows window**: no taskbar button, no Alt+Tab
-  entry, always above the main window, closed when the app closes. Not a dim-the-app modal. One at a
-  time (opening it again brings it forward), Escape and the X close it, it remembers its place and size
-  in `native-ui.json` (and comes back on screen if a monitor is gone), and every opener works: the
+- [3] Settings open as t3code's **large modal** (user, 2026-12-01: "large modal is fine, just replicate
+  t3code"; this replaces the floating-window wish of the same day). t3code's `AppRouteModal.tsx` is the
+  reference: the Settings and Usage routes open in a centred panel over a dimmed backdrop (at most
+  80 rem by 60 rem, rounded corners, a border and a deep shadow, padded from the window edge), with a
+  close button at the top right ("Close (Esc)" tooltip); **Esc, the close button and a click on the
+  backdrop** close it (a text selection that ends on the backdrop does not), focus is trapped inside while
+  it is open and goes back sensibly on close. Not movable, not a separate window. Every opener works: the
   sidebar's settings button, the palette, deep links (the usage button opens it at Usage), the toasts'
-  "open review results". The implementer finds the GPUI way (an owned, tool-style secondary window with
-  client-side decoration; the dev loop's layout dump and snapshots must be able to see it) and writes
-  the choice and what did not work in the note. If GPUI cannot do a window without a taskbar button, it
-  stops and reports instead of settling for something else.
+  "open review results". It remembers the last section. Below a narrow window width it fills the window
+  (as t3code does under `sm`). Read `AppRouteModal.tsx` and the existing modal layer (`Modal`, the
+  question card, the palette) before building; the dev loop's layout dump and snapshots must see it.
 - [2] The usage button at the bottom left opens the usage page (it says "comes in phase 7").
 - [8] A **font size setting** (and density, deferred since CP7.1) in Appearance: the UI and the code
   font scale, applied at once, kept in `native-ui.json`; layout tests at the smallest and largest
@@ -744,7 +744,7 @@ on.
 |---|---|---|
 | 1 | Remove the theme picker (bottom left) | 8.2 |
 | 2 | Usage button does not open usage | 8.9 |
-| 3 | Settings as a floating window (movable, own X, no taskbar button) | 8.9 |
+| 3 | Settings as t3code's large modal (backdrop, close button, Esc) | 8.9 |
 | 4 | Top-right box with context, editor, diff; token count moves | 8.2 |
 | 5 | New project is an empty container, folders and icon later | 8.3 |
 | 6 | Transparent panes (composer border behind the picker) | 8.7 |

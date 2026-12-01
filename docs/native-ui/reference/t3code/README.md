@@ -90,3 +90,16 @@ follows `DiffPanel.tsx`, `diffs/DiffFileTree.tsx` and `diffs/DiffFileStatus.tsx`
 collapsed file rows: chevron, status mark, name, `+N -M`) and `sidebar-diff-content.png` (an opened file: line numbers, added lines on a
 green ground); the tab strip follows `RightPanelTabs.tsx` and `sidebar-right.png`. The light theme, the scope switch, the revert
 confirmation, a binary file and a huge diff are not in a screenshot: they follow the source and the two themes' tokens.
+
+## Added 2026-12-01 (orchestrator, with computer control of the user's t3code, no prompt sent)
+
+Taken from the user's installed t3code at the start of CP8.2, with the user's permission. State changed and put back
+(window maximised then restored, the "Settled" list expanded then collapsed, the details card toggled).
+JPEG crops (the screen is about 3440 px wide; these are at the capture's scale: measure from the image).
+
+| File | Shows |
+|---|---|
+| `thread-details-card-dark.jpg` | The top-right box of a thread: panel toggles and caption buttons above, then the card: "Open in Zed" (with a menu arrow), "Add project script", branch `main` (menu), "Push" (menu), "Changes vs origin/main +233 -2", and the context meter "Context [bar] 27k / 200k" |
+| `app-thread-details_open-maximized-dark.jpg` | Whole maximised window with that card open at the top right, the message navigator (small marks at the left of the thread), an error banner, a user message, a provider error row, the composer |
+| `app-message_navigator-hover-dark.jpg` | The message navigator column (short horizontal marks, one per user message, the active one longer) with its hover card: the message's first words as a title and its start below |
+| `composer-footer_branch-dark.jpg` | The composer of a new thread and the row under it: folder icon "Current checkout" at the left; branch icon "master" and "Full access" at the right |

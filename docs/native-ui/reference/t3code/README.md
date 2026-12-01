@@ -114,3 +114,14 @@ JPEG crops (the screen is about 3440 px wide; these are at the capture's scale: 
 | `details-branch-hover.png` | t3code: the branch row (master) hovered: same shape, chevron part lighter |
 | `details-open_chevron-hover.png` | t3code: "Open in Zed" (Zed icon) split button with its chevron hovered, tooltip "Choose editor" |
 | `details-open_menu.png` | t3code: the editor menu: Zed (Zed icon, Ctrl+O), File Explorer (yellow folder icon) |
+
+## Added 2026-12-01 (user, for CP8.2.5): the thread details card
+
+| File | Shows |
+|---|---|
+| `details-ours-grey-chevron_hover.png` | OUR card (CP8.2, grey theme): "Open in editor" with the chevron hovered as a separate small rounded box, Context 21.7k / 256k |
+| `details-changes-hover.png` | t3code, dark: the Changes row hovered (one long rounded highlight over the row, chevron part included), tooltip "Uncommitted" over the row and a table tooltip below it: Code +6,145 -0, Tests +149 -0, Generated +476 -0, Total +6,770 -0 |
+| `details-commit-hover.png` | t3code: the Commit row hovered: one long highlight, the chevron part lighter; tooltip "Commit" |
+| `details-branch-hover.png` | t3code: the branch row (master) hovered: same shape, chevron part lighter |
+| `details-open_chevron-hover.png` | t3code: "Open in Zed" (Zed icon) split button with its chevron hovered, tooltip "Choose editor" |
+| `details-open_menu.png` | t3code: the editor menu: Zed (Zed icon, Ctrl+O), File Explorer (yellow folder icon) |

@@ -128,7 +128,7 @@ Opus, and the reviewer is a fresh Opus by default.
 | CP8.6 Selection, copy and context menus | Sonnet | Opus | |
 | CP8.7 Composer and attachments | Sonnet | Opus | |
 | CP8.8 The diff pane | **Opus** | Opus | Lazy loading and performance, ideas read from Zed's checkout |
-| CP8.9 Settings window, font size, cleanups | Sonnet | Opus | Last of the batch: Sonnet visual check, docs |
+| CP8.9 Settings window, font size, cleanups | **Opus** | Opus | A second GPUI window without a taskbar button (Win32 details); last of the batch: Sonnet visual check, docs |
 | CP9.1 Switch over | Sonnet | Opus | |
 | CP9.2 Delete the old code | Haiku | Sonnet | Deletions; `cargo build --workspace` pins the result |
 | CP9.3 Docs for the new app | Sonnet | Opus | |
@@ -582,7 +582,9 @@ Rules for all of them:
 - The protocol rules do not apply (no page), but **the shared store schema stays frozen** (ground
   rule 6): new per-project or per-session data goes in a side file in the data folder, and the Tauri
   app must still open the data afterwards.
-- "Study Zed" means read the Zed checkout at `C:\Users\alexandros\repos\zed` (read-only; `vendor/zed`
+- "Study Zed" means read the Zed checkout at `C:\Users\alexandros\repos\zed` (pulled to the latest
+  `main`, e09d1f0 of 2026-12-01, on the user's request; an implementer who needs newer code runs
+  `git pull --ff-only` there first; otherwise read-only; `vendor/zed`
   holds only the few crates the frozen GPUI app builds) for how it solves the problem, and write our
   own code; no Zed code is copied into `crates/native` or `hermes_core` (README, *Rules*).
 - Each checkpoint adds layout assertions or tests for what it fixes (a hover state, a fold, a
@@ -710,10 +712,17 @@ Check: a test that a collapsed file's hunks are not computed, the timing in the 
 
 ### CP8.9 — Settings: window, usage button, font size, cleanups (S–M)
 
-- [3] Settings open as a **pop-up window**. The implementer decides between a large modal over the
-  app (the plan's assumption: simplest, keeps focus handling, works with the keyboard) and a separate
-  operating-system window, writes the reason in the note, and keeps Escape, the section list, search
-  and deep links (the usage button opens it at Usage) working.
+- [3] Settings open in their own **floating window**, as in Zed and t3code (user, 2026-12-01): drawn
+  in the app's style (our own title bar and an **X at the top right**, no Windows caption), **movable**
+  by dragging its title bar, resizable, and **not a normal Windows window**: no taskbar button, no Alt+Tab
+  entry, always above the main window, closed when the app closes. Not a dim-the-app modal. One at a
+  time (opening it again brings it forward), Escape and the X close it, it remembers its place and size
+  in `native-ui.json` (and comes back on screen if a monitor is gone), and every opener works: the
+  sidebar's settings button, the palette, deep links (the usage button opens it at Usage), the toasts'
+  "open review results". The implementer finds the GPUI way (an owned, tool-style secondary window with
+  client-side decoration; the dev loop's layout dump and snapshots must be able to see it) and writes
+  the choice and what did not work in the note. If GPUI cannot do a window without a taskbar button, it
+  stops and reports instead of settling for something else.
 - [2] The usage button at the bottom left opens the usage page (it says "comes in phase 7").
 - [8] A **font size setting** (and density, deferred since CP7.1) in Appearance: the UI and the code
   font scale, applied at once, kept in `native-ui.json`; layout tests at the smallest and largest
@@ -735,7 +744,7 @@ on.
 |---|---|---|
 | 1 | Remove the theme picker (bottom left) | 8.2 |
 | 2 | Usage button does not open usage | 8.9 |
-| 3 | Settings as a pop-up window | 8.9 |
+| 3 | Settings as a floating window (movable, own X, no taskbar button) | 8.9 |
 | 4 | Top-right box with context, editor, diff; token count moves | 8.2 |
 | 5 | New project is an empty container, folders and icon later | 8.3 |
 | 6 | Transparent panes (composer border behind the picker) | 8.7 |

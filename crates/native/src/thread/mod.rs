@@ -16,6 +16,7 @@ pub mod ansi;
 pub mod cards;
 pub mod composer;
 pub mod data;
+pub mod details;
 pub mod diff;
 pub mod header;
 pub mod header_data;
@@ -31,6 +32,7 @@ pub mod view;
 pub mod work;
 
 pub use composer::{ComposerModel, ComposerView, ComposerViewEvent};
+pub use details::{DetailsEvent, ThreadDetails};
 pub use header::{HeaderEvent, ThreadHeader};
 pub use model::{ThreadEvent, ThreadModel};
 pub use view::ThreadView;

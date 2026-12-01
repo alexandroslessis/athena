@@ -315,6 +315,11 @@ impl RightPanel {
         self.visible
     }
 
+    /// The tab the panel shows.
+    pub fn active_tab(&self) -> Tab {
+        self.tabs.active()
+    }
+
     /// Shows `tab` (stories: nothing is read).
     pub fn show_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
         self.tabs.show(tab);

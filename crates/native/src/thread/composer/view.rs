@@ -31,8 +31,8 @@
 //! `ComposerAttachmentStrip.tsx`, `useComposerAttachmentIntake.ts` (paste and drop).
 //!
 //! Not copied: the speech button and the context row under the card (the checkout, the branch;
-//! the branch is in the header), the stash menu. The context meter is a chip in the footer:
-//! t3code shows it in the thread details card.
+//! the branch is in the header), the stash menu. The context meter is not here: it moved to the
+//! thread details card, as in t3code (CP8.2, [`crate::thread::details`]).
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -61,7 +61,7 @@ use gpui_kit::{
 
 use super::ask::Nav;
 use super::data::{
-    EFFORTS, MODELS_SHOWN, Mode, context_label, effort_label, sendable, visible_queue,
+    EFFORTS, MODELS_SHOWN, Mode, effort_label, sendable, visible_queue,
 };
 use super::mention::{self, Trigger};
 use super::model::{Choices, ComposerEvent, ComposerModel};
@@ -780,9 +780,6 @@ impl Render for ComposerView {
             .child(self.attach_button(&palette, cx))
             .child(self.mode_menu(&controls, &palette, cx))
             .child(div().flex_1().min_w(px(4.)))
-            .when_some(controls.context, |row, (used, max)| {
-                row.child(context_meter(used, max, &palette))
-            })
             .child(self.model_menu(&controls, &palette, window, cx))
             .child(div().ml(px(4.)).flex_shrink_0().child(primary))
             .probe();
@@ -1657,49 +1654,6 @@ fn chip(
                         .probe_text(label),
                 ),
         )
-        .into_any_element()
-}
-
-/// How full the context is: a thin bar and the percentage (t3code's thread details show
-/// `18k / 200k` and a bar; the tooltip has the numbers).
-fn context_meter(used: usize, max: usize, palette: &Palette) -> AnyElement {
-    let ratio = if max == 0 {
-        0.
-    } else {
-        (used as f32 / max as f32).clamp(0., 1.)
-    };
-    let tip: SharedString = context_label(used, max).into();
-    let fill = if ratio >= 0.9 {
-        palette.warning.hsla()
-    } else {
-        palette.muted_foreground.hsla()
-    };
-    div()
-        .id("context-meter")
-        .flex()
-        .items_center()
-        .gap(px(6.))
-        .px(px(8.))
-        .h(px(28.))
-        .text_size(text::XXS2.size)
-        .text_color(palette.muted_foreground.hsla())
-        .tooltip(move |window, cx| crate::design::tooltip::view(tip.clone(), None, window, cx))
-        .child(
-            div()
-                .id("context-bar")
-                .w(px(36.))
-                .h(px(4.))
-                .rounded_full()
-                .bg(palette.muted_foreground.hsla().opacity(0.25))
-                .child(
-                    div()
-                        .h_full()
-                        .w(relative(ratio.max(0.02)))
-                        .rounded_full()
-                        .bg(fill),
-                ),
-        )
-        .probe()
         .into_any_element()
 }
 

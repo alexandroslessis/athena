@@ -120,18 +120,48 @@ impl WorkGroup {
     }
 }
 
-/// What a turn used.
+/// What a turn used: the totals over **every model request of the turn** (CP8.2, finding 17).
+///
+/// Each request sends the whole conversation again, so `input` adds the same prompt once per
+/// request: a turn of ten requests over a 25k conversation reads "250k in". That is what the turn
+/// cost in tokens, not how full the context is (the header's meter is the last request's prompt).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Usage {
     pub input: i64,
     pub output: i64,
+    /// How many requests reported usage.
+    pub calls: u32,
 }
 
 impl Usage {
-    /// "12.3k in, 480 out".
+    /// "12.3k in, 480 out"; over several requests "243k in, 7.8k out over 10 requests".
     pub fn label(&self) -> String {
         let spell = |n: i64| super::diff::compact_count(n.clamp(0, i64::from(u32::MAX)) as u32);
-        format!("{} in, {} out", spell(self.input), spell(self.output))
+        let base = format!("{} in, {} out", spell(self.input), spell(self.output));
+        if self.calls > 1 {
+            format!("{base} over {} requests", self.calls)
+        } else {
+            base
+        }
+    }
+
+    /// What the label means, for its tooltip.
+    pub fn tooltip(&self) -> String {
+        let spell = |n: i64| super::diff::compact_count(n.clamp(0, i64::from(u32::MAX)) as u32);
+        let what = match self.calls {
+            0 | 1 => "This turn's one request".to_string(),
+            n => format!("All {n} requests of this turn added up"),
+        };
+        let resend = if self.calls > 1 {
+            " Each request sends the whole conversation again, so the input counts it once per request. How full the context is now is in the thread details."
+        } else {
+            ""
+        };
+        format!(
+            "{what}: {} input tokens (cached ones included), {} output tokens.{resend}",
+            spell(self.input),
+            spell(self.output)
+        )
     }
 }
 
@@ -310,13 +340,21 @@ mod tests {
             None,
         );
         assert!(!flat.has_dirs());
-        assert_eq!(
-            Usage {
-                input: 12_345,
-                output: 480
-            }
-            .label(),
-            "12k in, 480 out"
-        );
+        let one = Usage {
+            input: 12_345,
+            output: 480,
+            calls: 1,
+        };
+        assert_eq!(one.label(), "12k in, 480 out");
+        // Finding 17: a turn of ten requests says so, and its tooltip says what is added up.
+        let ten = Usage {
+            input: 243_000,
+            output: 7_800,
+            calls: 10,
+        };
+        assert_eq!(ten.label(), "243k in, 7.8k out over 10 requests");
+        assert!(ten.tooltip().contains("All 10 requests"), "{}", ten.tooltip());
+        assert!(ten.tooltip().contains("once per request"));
+        assert!(one.tooltip().starts_with("This turn's one request"));
     }
 }

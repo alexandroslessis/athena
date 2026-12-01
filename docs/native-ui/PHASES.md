@@ -609,6 +609,8 @@ The thread header and the frame's loose ends.
   Keybindings page and the palette show the new keys; a test lists keys that clash.
 Check: layout tests for the box, a keymap test, `check.ps1`.
 
+**Built and reviewed 2026-12-01** (branch `native/p8-trial`, not merged): see `progress/phase-8.md`, *CP8.2* and its review (Push now confirms with a second click and pushes only to an existing upstream).
+
 ### CP8.3 — Projects as containers (L)
 
 - [5] "New project" creates an **empty project** that can hold sessions. Folders are added later with

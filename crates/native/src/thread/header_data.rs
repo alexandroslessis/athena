@@ -24,6 +24,16 @@ pub enum GitState {
     Repo(GitSummary),
 }
 
+/// What the branch changed against the repository's trunk: committed work and the working tree
+/// together, as t3code's "Changes vs origin/main" counts it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BaseChanges {
+    /// The branch compared with (`origin/main`).
+    pub base: String,
+    pub added: u64,
+    pub removed: u64,
+}
+
 /// A repository's state as the header shows it.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct GitSummary {
@@ -31,6 +41,8 @@ pub struct GitSummary {
     pub branch: Option<String>,
     /// `HEAD` is a commit, not a branch.
     pub detached: bool,
+    /// The branch's upstream (`origin/main`); `None` without one.
+    pub upstream: Option<String>,
     /// Commits ahead of and behind the upstream (0 and 0 without one).
     pub ahead: i64,
     pub behind: i64,
@@ -44,6 +56,9 @@ pub struct GitSummary {
     /// Lines added and removed against `HEAD` (untracked files' lines are in `added`).
     pub added: u64,
     pub removed: u64,
+    /// The same against the trunk (the thread details' "Changes vs origin/main"); `None` when the
+    /// repository has none to compare with.
+    pub vs_base: Option<BaseChanges>,
 }
 
 impl GitSummary {
@@ -52,6 +67,7 @@ impl GitSummary {
         Self {
             branch: status.branch.clone(),
             detached: status.detached,
+            upstream: status.upstream.clone(),
             ahead: status.ahead.max(0),
             behind: status.behind.max(0),
             changed: status.files.len(),
@@ -61,6 +77,39 @@ impl GitSummary {
             conflicted: status.count(|f| f.conflicted),
             added: status.added,
             removed: status.removed,
+            vs_base: None,
+        }
+    }
+
+    /// What the details card's "Changes" row says: the lines against the trunk when there is one
+    /// (`vs origin/main`), else the working tree's against `HEAD` (`vs HEAD`).
+    pub fn changes_row(&self) -> ChangesRow {
+        match &self.vs_base {
+            Some(base) => ChangesRow {
+                against: base.base.clone(),
+                added: base.added,
+                removed: base.removed,
+            },
+            None => ChangesRow {
+                against: "HEAD".to_string(),
+                added: self.added,
+                removed: self.removed,
+            },
+        }
+    }
+
+    /// Whether the details card's Push can run, and if not why (CP8.2): only a branch that has an
+    /// upstream and commits ahead of it is pushed from a click.
+    pub fn push_state(&self) -> PushState {
+        match (&self.branch, &self.upstream) {
+            (None, _) => PushState::NoBranch,
+            _ if self.detached => PushState::NoBranch,
+            (Some(_), None) => PushState::NoUpstream,
+            (Some(_), Some(_)) if self.ahead <= 0 => PushState::UpToDate,
+            (Some(_), Some(upstream)) => PushState::Ready {
+                commits: self.ahead,
+                upstream: upstream.clone(),
+            },
         }
     }
 
@@ -137,6 +186,79 @@ impl GitSummary {
             (a, b) => out.push_str(&format!(" · {a} ahead, {b} behind upstream")),
         }
         out
+    }
+}
+
+/// Whether the details card's Push can run ([`GitSummary::push_state`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PushState {
+    /// `commits` ahead of `upstream`: the row pushes (after a second click to confirm).
+    Ready { commits: i64, upstream: String },
+    /// Level with the upstream: nothing to push.
+    UpToDate,
+    /// The branch was never published: the card does not publish it from a click.
+    NoUpstream,
+    /// A detached `HEAD` (or no branch at all).
+    NoBranch,
+}
+
+impl PushState {
+    /// What the row says beside "Push" (`2 commits`, `up to date`, ...).
+    pub fn note(&self) -> String {
+        match self {
+            Self::Ready { commits: 1, .. } => "1 commit".to_string(),
+            Self::Ready { commits, .. } => format!("{commits} commits"),
+            Self::UpToDate => "up to date".to_string(),
+            Self::NoUpstream => "no upstream".to_string(),
+            Self::NoBranch => "no branch".to_string(),
+        }
+    }
+
+    /// The row's tooltip: what a click does, or why it does nothing.
+    pub fn tooltip(&self) -> String {
+        match self {
+            Self::Ready { commits, upstream } => format!(
+                "Push {} to {upstream} (git push; never forced, no tags). Click, then click again to confirm.",
+                if *commits == 1 { "1 commit".to_string() } else { format!("{commits} commits") }
+            ),
+            Self::UpToDate => "Nothing to push: the branch is level with its upstream (as of the last fetch).".to_string(),
+            Self::NoUpstream => "This branch has no upstream yet. Publish it once from a terminal (git push -u <remote> <branch>); after that Push works here.".to_string(),
+            Self::NoBranch => "HEAD is detached (not on a branch): there is nothing to push.".to_string(),
+        }
+    }
+}
+
+/// The details card's "Changes" row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChangesRow {
+    /// What the lines are counted against (`origin/main`, `HEAD`).
+    pub against: String,
+    pub added: u64,
+    pub removed: u64,
+}
+
+impl ChangesRow {
+    /// `+233` and `-2` (a thousands comma).
+    pub fn counts(&self) -> (String, String) {
+        (
+            format!("+{}", thousands(self.added)),
+            format!("-{}", thousands(self.removed)),
+        )
+    }
+
+    /// The tooltip: what is counted, in a sentence.
+    pub fn tooltip(&self) -> String {
+        let (added, removed) = self.counts();
+        if self.against == "HEAD" {
+            return format!(
+                "{added} {removed} lines changed against HEAD (uncommitted changes). Click to open the diff."
+            );
+        }
+        // The diff tab has no "against the trunk" scope yet: say what it will show.
+        format!(
+            "{added} {removed} lines changed against {} (the branch's commits and uncommitted changes). Click to open the diff tab (its scopes are the working tree, the turn and the thread: the branch's commits are not in it).",
+            self.against
+        )
     }
 }
 
@@ -408,6 +530,7 @@ mod tests {
             branch: Some("main".into()),
             default_branch: Some("main".into()),
             detached: false,
+            upstream: None,
             ahead: 0,
             behind: 0,
             files,

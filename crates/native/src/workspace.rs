@@ -67,8 +67,8 @@ use crate::{
     sidebar::{Sidebar, SidebarEvent, data::Snapshot, empty},
     theme::{self, DesignTheme as _, Themes},
     thread::{
-        ComposerView, ComposerViewEvent, HeaderEvent, OpenDiffTab, OpenFileInPanel, OpenScreen,
-        ThreadHeader, ThreadView,
+        ComposerView, ComposerViewEvent, DetailsEvent, HeaderEvent, OpenDiffTab, OpenFileInPanel,
+        OpenScreen, ThreadDetails, ThreadHeader, ThreadView,
         composer::{Target, data::new_thread_key},
     },
     titlebar::{self, TitleBar},
@@ -83,8 +83,10 @@ pub const MAIN_MIN_HEIGHT: f32 = 160.;
 pub const HANDLE: f32 = 6.;
 /// How often the frame looks for a click on a notification.
 const CLICK_POLL: Duration = Duration::from_millis(250);
-/// The title bar's right-hand toggles: two 28 px buttons, a 4 px gap and 8 px of padding.
+/// The title bar's right-hand toggles: two 28 px buttons, a 4 px gap and 8 px of padding; with a
+/// thread open a third one (thread details) and another gap.
 const TOGGLES_WIDTH: f32 = 68.;
+const DETAILS_TOGGLE_WIDTH: f32 = 32.;
 /// The title bar's left block while the sidebar is collapsed: padding, toggle, gap, "Hermes".
 const BRAND_BLOCK: f32 = 100.;
 
@@ -268,6 +270,11 @@ pub struct Workspace {
     /// The open thread's header, in the title bar (made and dropped with the view).
     thread_header: Option<Entity<ThreadHeader>>,
     header_subscription: Option<Subscription>,
+    /// The open thread's details card, the box at the top right of the thread (CP8.2).
+    thread_details: Option<Entity<ThreadDetails>>,
+    details_subscription: Option<Subscription>,
+    /// How wide the thread area was at the last frame (whether the card fits beside the lane).
+    main_width: f32,
     /// The composer under the open thread, or in the new-thread screen.
     composer_view: Option<Entity<ComposerView>>,
     composer_subscription: Option<Subscription>,
@@ -369,6 +376,9 @@ impl Workspace {
             thread_view: None,
             thread_header: None,
             header_subscription: None,
+            thread_details: None,
+            details_subscription: None,
+            main_width: 0.,
             composer_view: None,
             composer_subscription: None,
             notifier: None,
@@ -451,8 +461,22 @@ impl Workspace {
         self.thread_view = thread
             .clone()
             .map(|thread| cx.new(|cx| ThreadView::new(thread, composer, window, cx)));
-        // The header is the title bar's middle while a thread is open.
+        // The header is the title bar's middle while a thread is open; the details card is the
+        // box at the top right of the thread.
         let app = self.model.clone();
+        let composer = self.model.read(cx).composer().cloned();
+        self.thread_details = thread.clone().map(|thread| {
+            let app = app.clone();
+            cx.new(|cx| ThreadDetails::new(app, thread, composer, cx))
+        });
+        self.details_subscription = self.thread_details.as_ref().map(|details| {
+            cx.subscribe(details, |this, _, event: &DetailsEvent, cx| match event {
+                DetailsEvent::Notice(spec) => {
+                    this.push_toast(spec.clone(), cx);
+                }
+                DetailsEvent::OpenDiff => this.open_diff_tab(&OpenDiffTab { path: None }, cx),
+            })
+        });
         self.thread_header =
             thread.map(|thread| cx.new(|cx| ThreadHeader::new(app, thread, window, cx)));
         self.header_subscription = self.thread_header.as_ref().map(|header| {
@@ -530,6 +554,11 @@ impl Workspace {
         {
             self.changed(cx);
         }
+    }
+
+    /// The open thread's details card.
+    pub fn thread_details(&self) -> Option<&Entity<ThreadDetails>> {
+        self.thread_details.as_ref()
     }
 
     pub fn thread_header(&self) -> Option<&Entity<ThreadHeader>> {
@@ -841,7 +870,6 @@ impl Workspace {
                     cx,
                 );
             }
-            SidebarEvent::ToggleTheme => self.toggle_theme(cx),
             SidebarEvent::PrefsChanged(prefs) => {
                 self.state.sidebar_list = prefs.clone();
                 self.changed(cx);
@@ -1060,6 +1088,37 @@ impl Workspace {
     pub fn toggle_right_panel(&mut self, cx: &mut Context<Self>) {
         self.state.right_panel.open = !self.state.right_panel.open;
         self.changed(cx);
+    }
+
+    /// Whether the thread details card is shown: what the user chose, else whether the thread area
+    /// is wide enough to keep the message lane clear of it.
+    pub fn details_shown(&self) -> bool {
+        self.state
+            .details
+            .unwrap_or_else(|| crate::thread::details::fits_beside_lane(self.main_width))
+    }
+
+    /// The card's toggle (the title bar's first button, "Toggle thread details"): remembered.
+    pub fn toggle_details(&mut self, cx: &mut Context<Self>) {
+        self.state.details = Some(!self.details_shown());
+        self.changed(cx);
+    }
+
+    /// JetBrains' tool windows (`Alt+1`, `Alt+0`): the right panel on `tab`; when it already shows
+    /// that tab, the panel closes. The files tab gets the keyboard.
+    pub fn toggle_panel_tab(&mut self, tab: crate::panel::Tab, cx: &mut Context<Self>) {
+        let showing = self.state.right_panel.open && self.right_panel.read(cx).active_tab() == tab;
+        if showing {
+            self.state.right_panel.open = false;
+            self.changed(cx);
+            return;
+        }
+        self.open_right_panel(cx);
+        self.right_panel.update(cx, |panel, cx| match tab {
+            crate::panel::Tab::Diff => panel.open_diff(None, cx),
+            other => panel.show_tab(other, cx),
+        });
+        cx.notify();
     }
 
     /// Opens or closes the bottom drawer (the focus goes to its terminal, or back to the frame,
@@ -1380,23 +1439,11 @@ impl Workspace {
             "workspace.focusPrevious" => window.focus_prev(cx),
             "chat.new" => self.sidebar.update(cx, |s, cx| s.new_thread_here(cx)),
             "settings.open" => self.open_settings(None, window, cx),
+            "files.show" => self.toggle_panel_tab(crate::panel::Tab::Files, cx),
+            "changes.show" => self.toggle_panel_tab(crate::panel::Tab::Diff, cx),
+            "details.toggle" => self.toggle_details(cx),
             other => tracing::warn!("no handler for command {other}"),
         }
-    }
-
-    /// The sidebar's theme button: t3code's light theme when the dark one is worn, and back (the
-    /// choice is remembered; `Ctrl+Alt+Shift+A` still cycles through every theme).
-    pub fn toggle_theme(&mut self, cx: &mut Context<Self>) {
-        let themes = Themes::global(cx);
-        let to = if cx.design_theme().appearance.is_dark() {
-            Appearance::Light
-        } else {
-            Appearance::Dark
-        };
-        let def = themes.default_for(to).clone();
-        theme::apply(&def, cx);
-        self.state.theme = Some(def.name);
-        self.changed(cx);
     }
 
     /// Switches to the next theme of the list (built in, bundled, the user's folder).
@@ -1417,7 +1464,7 @@ impl Workspace {
 
     // --- drawing --------------------------------------------------------------------------
 
-    fn panel_toggles(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn panel_toggles(&self, with_details: bool, cx: &mut Context<Self>) -> AnyElement {
         let s = &self.state;
         div()
             .id("panel-toggles")
@@ -1425,6 +1472,19 @@ impl Workspace {
             .items_center()
             .gap(px(4.))
             .pr(px(8.))
+            .when(with_details, |d| {
+                d.child(
+                    icon_button(
+                        "toggle-details",
+                        IconName::Info,
+                        keymap::tooltip("details.toggle", "Toggle thread details"),
+                    )
+                    .variant(Variant::Ghost)
+                    .size(button::Size::Sm)
+                    .selected(self.details_shown())
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_details(cx))),
+                )
+            })
             .child(
                 icon_button(
                     "toggle-drawer",
@@ -1475,6 +1535,13 @@ impl Workspace {
 
     /// What the main area is about: the sidebar's empty states, or the open thread.
     fn main_area(&self, cx: &mut Context<Self>) -> AnyElement {
+        let details = self
+            .thread_details
+            .clone()
+            .filter(|_| {
+                matches!(self.model.read(cx).selected(), Selection::Thread(_))
+                    && self.details_shown()
+            });
         let palette = cx.design_theme().palette;
         let model = self.model.read(cx);
         let snapshot = model.snapshot();
@@ -1547,9 +1614,22 @@ impl Workspace {
             .flex_1()
             .min_w(px(MAIN_MIN_WIDTH))
             .min_h_0()
+            .relative()
             .overflow_hidden()
             .bg(palette.background.hsla())
             .child(body)
+            // The thread details card, at the top right (t3code's inline placement: 12 px from
+            // the corner).
+            .when_some(details, |d, card| {
+                d.child(
+                    div()
+                        .id("details-slot")
+                        .absolute()
+                        .top(px(crate::thread::details::GAP))
+                        .right(px(crate::thread::details::GAP))
+                        .child(card),
+                )
+            })
             .probe()
             .into_any_element()
     }
@@ -1561,15 +1641,13 @@ impl Workspace {
         vertical: bool,
         cx: &mut Context<Self>,
     ) -> gpui_kit::Stateful<gpui_kit::Div> {
-        let palette = cx.design_theme().palette;
-        let line = palette.ring.with_alpha(160).hsla();
         // a11y: a border dragged with the pointer; no keyboard resize (progress/phase-8.md).
         div()
             .id(id)
             .absolute()
             .when(vertical, |d| d.cursor_row_resize())
             .when(!vertical, |d| d.cursor_col_resize())
-            .hover(move |s| s.bg(line))
+            // No hover highlight (CP8.2, finding 22): the cursor says it drags.
             .on_drag(ResizeDrag(pane), |_, _, _, cx| cx.new(|_| NoGhost))
             .on_click(
                 cx.listener(move |this, event: &gpui_kit::ClickEvent, _, cx| {
@@ -1614,9 +1692,13 @@ impl Render for Workspace {
         });
         // With a thread open the bar's middle is its header (interactive: the title edits, a
         // menu opens), told how much room it has; otherwise the text title in the drag zone.
+        let thread_open =
+            self.settings.is_none() && matches!(self.model.read(cx).selected(), Selection::Thread(_));
+        self.main_width = (w - frame.sidebar - frame.right).max(0.);
         let room = (w - frame.sidebar)
             - if frame.sidebar == 0. { BRAND_BLOCK } else { 0. }
             - TOGGLES_WIDTH
+            - if thread_open { DETAILS_TOGGLE_WIDTH } else { 0. }
             - 3. * titlebar::CAPTION_WIDTH
             - titlebar::DRAG_MIN;
         let header = self
@@ -1625,9 +1707,12 @@ impl Render for Workspace {
             .filter(|_| self.settings.is_none() && matches!(self.model.read(cx).selected(), Selection::Thread(_)));
         if let Some(header) = &header {
             let colors = &self.state.sidebar_list.colors;
+            // The branch is in the details card while it is shown: no chip beside the title then.
+            let card = self.details_shown();
             header.update(cx, |header, _| {
                 header.set_room(room);
                 header.set_colors(colors);
+                header.set_git_chip(!card);
             });
         }
         let settings_body = self.settings.clone();
@@ -1637,7 +1722,7 @@ impl Render for Workspace {
         }
         let topbar = TitleBar::new()
             .maximized(maximized)
-            .right(self.panel_toggles(cx))
+            .right(self.panel_toggles(thread_open, cx))
             .when_some(sidebar_toggle, |bar, left| bar.left(left))
             .map(|bar| match header {
                 Some(header) => bar.header(header),
@@ -1813,6 +1898,13 @@ impl Render for Workspace {
                 this.run_command("settings.open", window, cx)
             }))
             .on_action(cx.listener(|this, _: &CycleTheme, _, cx| this.cycle_theme(cx)))
+            .on_action(cx.listener(|this, _: &ShowFilesTab, _, cx| {
+                this.toggle_panel_tab(crate::panel::Tab::Files, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ShowChangesTab, _, cx| {
+                this.toggle_panel_tab(crate::panel::Tab::Diff, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ToggleDetails, _, cx| this.toggle_details(cx)))
             .on_action(
                 cx.listener(|this, file: &OpenFileInPanel, window, cx| {
                     this.open_file_in_panel(file, window, cx)

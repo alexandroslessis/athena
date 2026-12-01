@@ -132,6 +132,9 @@ pub struct UiState {
     pub notifications: bool,
     /// The editor "open in editor" starts (Settings ▸ General, CP7.1).
     pub editor: crate::settings::editor::Editor,
+    /// Whether the thread details card (the box at the top right of the thread, CP8.2) is shown:
+    /// `None` follows the width (shown when the message lane has room for it).
+    pub details: Option<bool>,
 }
 
 impl Default for UiState {
@@ -156,6 +159,7 @@ impl Default for UiState {
             notifications: true,
             editor: Default::default(),
             welcome_done: false,
+            details: None,
         }
     }
 }
@@ -277,6 +281,7 @@ impl UiState {
             welcome_done: part("welcome_done")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false),
+            details: part("details").and_then(|v| v.as_bool()),
         }
         .sanitized()
     }

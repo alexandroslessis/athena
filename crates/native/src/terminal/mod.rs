@@ -17,11 +17,15 @@
 //!
 //! **Keys while a terminal has the focus** ([`bind`]): the terminal's key context, `Terminal`,
 //! lets every app shortcut through to the shell **except** the ones in [`RESERVED_IN_TERMINAL`]:
-//! `Ctrl+J` (the drawer, as t3code: its `terminal.toggle` has no `!terminalFocus`), `Ctrl+Alt+B`
-//! (the right panel, idem), `F6` / `Shift+F6` (leave the terminal by keyboard, t3code's focus
-//! cycling) and `Ctrl+Shift+P` (all actions; Windows Terminal's palette key). So `Ctrl+K`,
-//! `Ctrl+P`, `Ctrl+B`, `Ctrl+N`, `Ctrl+,`, `Tab` and `Shift+Tab` reach the shell (readline,
-//! PSReadLine, vim, tmux use them). The terminal's own keys follow Windows Terminal:
+//! the drawer's keys (`Ctrl+J`, as t3code: its `terminal.toggle` has no `!terminalFocus`; and
+//! `` Ctrl+` `` and `Alt+F12`, the JetBrains and Zed keys, CP8.2), `Ctrl+Alt+B` (the right
+//! panel, idem), `F6` / `Shift+F6` (leave the terminal by keyboard, t3code's focus cycling),
+//! `Ctrl+Shift+P` and `Ctrl+Shift+A` (all actions; Windows Terminal's palette key) and the other
+//! JetBrains tool-window keys (`Alt+1`, `Alt+0`, `Ctrl+Shift+E/G/N`, `Ctrl+Alt+S`), as the IDE's
+//! own terminal does; the cost is that `Alt+1` and `Alt+0` (readline's and PSReadLine's digit
+//! argument) do not reach the shell (`Alt+2` to `Alt+9` do). So
+//! `Ctrl+K`, `Ctrl+P`, `Ctrl+E`, `Ctrl+B`, `Ctrl+N`, `Ctrl+,`, `Tab` and `Shift+Tab` reach the
+//! shell (readline, PSReadLine, vim, tmux use them). The terminal's own keys follow Windows Terminal:
 //! `Ctrl+Shift+C` / `Ctrl+Shift+V` copy and paste, `Ctrl+C` copies only when something is
 //! selected (else ^C), `Ctrl+V` pastes, `Shift+PageUp/PageDown` scroll a page,
 //! `Ctrl+Shift+Home/End` jump to the top or bottom, `Ctrl+Shift+T` a new terminal,
@@ -66,7 +70,22 @@ gpui_kit::actions!(
 
 /// App shortcuts that keep working while a terminal has the focus (everything else bound
 /// globally reaches the shell).
-pub const RESERVED_IN_TERMINAL: &[&str] = &["ctrl-j", "ctrl-alt-b", "f6", "shift-f6", "ctrl-shift-p"];
+pub const RESERVED_IN_TERMINAL: &[&str] = &[
+    "ctrl-j",
+    "ctrl-`",
+    "alt-f12",
+    "ctrl-alt-b",
+    "f6",
+    "shift-f6",
+    "ctrl-shift-p",
+    "ctrl-shift-a",
+    "ctrl-shift-n",
+    "ctrl-shift-e",
+    "ctrl-shift-g",
+    "ctrl-alt-s",
+    "alt-1",
+    "alt-0",
+];
 
 /// Keys bound outside the app's command table that the terminal takes back for the shell: GPUI
 /// Kit's root focus cycling (`Tab`, `Shift+Tab`) and its inspector (`Ctrl+Shift+I`).
@@ -76,7 +95,7 @@ const KIT_KEYS: &[&str] = &["tab", "shift-tab", "ctrl-shift-i"];
 pub fn passed_through() -> Vec<&'static str> {
     crate::keymap::COMMANDS
         .iter()
-        .filter_map(|c| c.keys)
+        .flat_map(|c| c.keys.iter().copied())
         .filter(|k| !RESERVED_IN_TERMINAL.contains(k))
         .chain(KIT_KEYS.iter().copied())
         .collect()

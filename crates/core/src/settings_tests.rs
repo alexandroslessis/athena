@@ -230,6 +230,46 @@ async fn usage_counts_generation_speed_and_the_quota() {
     assert_eq!(insights.sessions, 1);
 }
 
+/// CP8.2, finding 17: "243k in" (a turn's total) and "25.1k" (the context meter) are different
+/// counts. The total adds every request's whole prompt; the context is the latest request's prompt
+/// from the turn loop, and the review's calls (stored under the same session) do not move it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_context_is_the_last_prompt_not_the_sum_of_a_turns_requests() {
+    use hermes_llm::conversation::token_usage::{ProviderUsage, Usage};
+    let f = fixture(TWO_LOCAL);
+    let id = session_on(&f, "a", "m1");
+    let store = f.core.runtime().store();
+    let call = |input: i32| ProviderUsage::new("m1".into(), Usage::new(Some(input), Some(780), None));
+    // Ten requests of one turn, each sending the whole conversation again: 24k to 25.1k.
+    for step in 0..10 {
+        store.record_usage(&id, &call(24_000 + step * 120)).unwrap();
+    }
+    // Writes go through the store's writer; wait until the rows are readable.
+    let wait_for = async |calls: i64| {
+        for _ in 0..300 {
+            if f.core.usage_snapshot(&id, None).totals.calls == calls {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("the store did not show {calls} calls");
+    };
+    wait_for(10).await;
+    // Both counts are honest: the sum is what the turn sent, the context is the latest prompt.
+    let snapshot = f.core.usage_snapshot(&id, None);
+    assert!(snapshot.totals.input_tokens > 240_000, "{:?}", snapshot.totals);
+    assert_eq!(snapshot.context.unwrap().used, 25_080);
+    // The turn loop reports its latest request; a background review then stores a call of its
+    // own (the conversation plus its instructions) under the same session: the meter stays.
+    f.core.note_context(&id, 25_100);
+    store.record_usage(&id, &call(31_000)).unwrap();
+    wait_for(11).await;
+    let snapshot = f.core.usage_snapshot(&id, None);
+    assert_eq!(snapshot.totals.calls, 11);
+    assert_eq!(snapshot.context.unwrap().used, 25_100);
+    assert_eq!(snapshot.totals.last_input_tokens, 31_000, "what the store alone would say");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_curator_reports_its_run_as_events_and_one_runs_at_a_time() {
     let f = fixture(TWO_LOCAL);

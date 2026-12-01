@@ -1072,8 +1072,7 @@ impl Sidebar {
         )
     }
 
-    fn footer(&self, paint: &Paint, cx: &mut Context<Self>) -> AnyElement {
-        let dark = paint.appearance.is_dark();
+    fn footer(&self, cx: &mut Context<Self>) -> AnyElement {
         div()
             .id("sidebar-footer")
             .flex()
@@ -1095,16 +1094,6 @@ impl Sidebar {
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(SidebarEvent::OpenUsage))),
             )
             .child(div().flex_1())
-            .child(
-                icon_button(
-                    "theme",
-                    if dark { IconName::Sun } else { IconName::Moon },
-                    if dark { "Light theme" } else { "Dark theme" },
-                )
-                .variant(Variant::GhostMuted)
-                .size(button::Size::Sm)
-                .on_click(cx.listener(|_, _, _, cx| cx.emit(SidebarEvent::ToggleTheme))),
-            )
             .probe()
             .into_any_element()
     }
@@ -1321,7 +1310,7 @@ impl Render for Sidebar {
         let confirm = self.confirm_card(&paint, cx);
         let header = self.header(cx);
         let search = self.search_row(cx);
-        let footer = self.footer(&paint, cx);
+        let footer = self.footer(cx);
 
         div()
             .id("sidebar")

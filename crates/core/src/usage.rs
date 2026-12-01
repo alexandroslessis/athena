@@ -211,6 +211,22 @@ impl Generation {
     }
 }
 
+/// The prompt size of each session's latest request made by the turn loop itself, in memory.
+///
+/// The store's `usage` table has one row per model call, but those include the calls of the
+/// background review and of subagents, which are recorded under the same session id and whose
+/// prompts are not the conversation's. The row written last is therefore not always the main
+/// loop's last request; this is what the context meter reads first (the store's last row is the
+/// fallback for a session no turn has run in since the app started).
+#[derive(Default)]
+pub(crate) struct LastContext(Mutex<HashMap<String, usize>>);
+
+impl LastContext {
+    fn get(&self, id: &str) -> Option<usize> {
+        self.0.lock().ok()?.get(id).copied()
+    }
+}
+
 /// How full a session's context is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ContextUse {
@@ -274,9 +290,20 @@ impl Core {
         }
     }
 
-    /// The status bar's usage: the session's token totals, how full the context is (the last
-    /// call's input tokens, `last_input`, against the model's window) and the average generation
-    /// speed.
+    /// Remembers that the turn loop's latest request for `id` sent `tokens` of prompt: what the
+    /// context holds now. Called as each request reports its usage.
+    pub fn note_context(&self, id: &str, tokens: usize) {
+        if let Ok(mut last) = self.context.0.lock() {
+            last.insert(id.to_string(), tokens);
+        }
+    }
+
+    /// The status bar's usage: the session's token totals, how full the context is (the turn
+    /// loop's last request's input tokens, `last_input` or what [`Core::note_context`] kept,
+    /// against the model's window; else the store's last row) and the average generation speed.
+    ///
+    /// `totals.input_tokens` is *not* the context: it adds up every request's whole prompt, so a
+    /// turn of ten requests counts the conversation ten times.
     pub fn usage_snapshot(&self, id: &str, last_input: Option<usize>) -> UsageSnapshot {
         let store = self.runtime.store();
         let totals = store.usage_totals(id).unwrap_or_default();
@@ -290,7 +317,9 @@ impl Core {
                     .unwrap_or(FALLBACK_CONTEXT)
             })
             .unwrap_or(0);
-        let used = last_input.unwrap_or(totals.last_input_tokens.max(0) as usize);
+        let used = last_input
+            .or_else(|| self.context.get(id))
+            .unwrap_or(totals.last_input_tokens.max(0) as usize);
         let used = if context_max > 0 {
             used.min(context_max)
         } else {

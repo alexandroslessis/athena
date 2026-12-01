@@ -52,9 +52,20 @@ fn rig(window: (f32, f32), sidebar_open: bool) -> Rig {
     rig_with(window, sidebar_open, |_, _| {})
 }
 
+/// The header's tests run with the details card off: the branch is a chip in the bar then (with the
+/// card on screen it is the card's, see the section on the card below).
 fn rig_with(
     window: (f32, f32),
     sidebar_open: bool,
+    tweak: impl FnOnce(&mut Snapshot, &FixtureBackend),
+) -> Rig {
+    rig_full(window, sidebar_open, Some(false), tweak)
+}
+
+fn rig_full(
+    window: (f32, f32),
+    sidebar_open: bool,
+    details: Option<bool>,
     tweak: impl FnOnce(&mut Snapshot, &FixtureBackend),
 ) -> Rig {
     let mut cx = headless_app();
@@ -83,6 +94,7 @@ fn rig_with(
     let root = app.clone();
     let mut state = UiState::default();
     state.sidebar.open = sidebar_open;
+    state.details = details;
     let handle = open_window(
         &mut cx,
         size(px(window.0), px(window.1)),
@@ -756,7 +768,7 @@ fn the_title_in_the_sidebar_follows_the_headers_rename() {
 fn the_toggles_work_the_panel_and_the_drawer_and_their_tooltips_name_the_shortcuts() {
     assert_eq!(
         crate::keymap::tooltip("terminal.toggle", "Toggle terminal drawer"),
-        "Toggle terminal drawer (Ctrl+J)"
+        "Toggle terminal drawer (Ctrl+`)"
     );
     assert_eq!(
         crate::keymap::tooltip("rightPanel.toggle", "Toggle right panel"),
@@ -1199,5 +1211,554 @@ mod core_backend {
         drop(runtime);
         drop(work);
         drop(config_dir);
+    }
+}
+
+// --- the thread details card (CP8.2) ---------------------------------------------------------------
+
+mod details {
+    use super::*;
+    use crate::keymap;
+    use crate::thread::details::{GAP, WIDTH, context_ratio, fits_beside_lane, open_label};
+    use crate::thread::header_data::BaseChanges;
+
+    fn branch_info() -> HeaderInfo {
+        info(GitState::Repo(GitSummary {
+            branch: Some("main".into()),
+            upstream: Some("origin/main".into()),
+            ahead: 2,
+            changed: 4,
+            unstaged: 4,
+            added: 30,
+            removed: 1,
+            vs_base: Some(BaseChanges {
+                base: "origin/main".into(),
+                added: 233,
+                removed: 2,
+            }),
+            ..GitSummary::default()
+        }))
+    }
+
+    /// A rig whose thread `t1` has the branch above, a context of 27k / 200k, and the card `shown`.
+    fn rig_card(window: (f32, f32), shown: Option<bool>) -> Rig {
+        rig_full(window, true, shown, |_, backend| {
+            backend.set_header("t1", branch_info());
+            backend.update_controls("t1", |c| c.context = Some((27_000, 200_000)));
+        })
+    }
+
+    fn details_shown(rig: &mut Rig) -> bool {
+        let ws = rig.workspace.clone();
+        rig.cx.update(|cx| ws.read(cx).details_shown())
+    }
+
+    fn card_entity(rig: &mut Rig) -> Entity<crate::thread::ThreadDetails> {
+        let ws = rig.workspace.clone();
+        rig.cx
+            .update(|cx| ws.read(cx).thread_details().cloned().expect("a details card"))
+    }
+
+    #[core::prelude::v1::test]
+    fn the_card_shows_when_the_lane_has_room_and_not_otherwise() {
+        // 736 (the lane) + 2 x (280 + 12): the lane stays where it is.
+        assert!(fits_beside_lane(1320.) && !fits_beside_lane(1319.));
+        let mut wide = rig_card(LARGE, None);
+        assert!(details_shown(&mut wide));
+        assert!(wide.layout().get("thread-details").is_ok());
+        let mut medium = rig_card(MEDIUM, None);
+        assert!(!details_shown(&mut medium));
+        assert!(medium.layout().get("thread-details").is_err());
+        // What the user chose wins over the width, either way.
+        let mut forced = rig_card(MEDIUM, Some(true));
+        assert!(forced.layout().get("thread-details").is_ok());
+        let mut off = rig_card(LARGE, Some(false));
+        assert!(off.layout().get("thread-details").is_err());
+    }
+
+    /// 280 px wide, 12 px from the thread area's top and right edges, over the timeline.
+    #[core::prelude::v1::test]
+    fn the_card_is_in_the_top_right_corner_of_the_thread_area() {
+        let mut rig = rig_card(LARGE, None);
+        let l = rig.layout();
+        let (card, main) = (l.bounds("thread-details"), l.bounds("main"));
+        assert!((card.size.width.as_f32() - WIDTH).abs() < 0.5, "{card:?}");
+        assert!(
+            ((main.right() - card.right()).as_f32() - GAP).abs() < 0.5,
+            "{card:?} {main:?}"
+        );
+        assert!(
+            ((card.top() - main.top()).as_f32() - GAP).abs() < 0.5,
+            "{card:?} {main:?}"
+        );
+        let mut check = l.check();
+        check
+            .inside("thread-details", "main")
+            .inside("details-open", "thread-details")
+            .inside("details-branch", "thread-details")
+            .inside("details-push", "thread-details")
+            .inside("details-changes", "thread-details")
+            .inside("details-context", "thread-details");
+        check.assert();
+    }
+
+    /// Rows are 32 px and keep their parts on one row; the context row is last.
+    #[core::prelude::v1::test]
+    fn the_rows_line_up_and_the_context_row_reads_27k_of_200k() {
+        let mut rig = rig_card(LARGE, None);
+        let l = rig.layout();
+        let h = |name: &str| l.bounds(name).size.height.as_f32();
+        for row in [
+            "details-open",
+            "details-branch",
+            "details-push",
+            "details-changes",
+        ] {
+            assert!((h(row) - 32.).abs() < 0.5, "{row}: {}", h(row));
+        }
+        let mut check = l.check();
+        check
+            .same_row("details-changes-title", "details-counts")
+            .same_row("details-added", "details-removed")
+            .same_row("context-title", "context-bar")
+            .same_row("context-bar", "context-numbers")
+            .inside("context-fill", "context-bar")
+            .no_overflow("details-open-label")
+            .no_overflow("details-changes-base")
+            .no_overflow("context-numbers");
+        check.assert();
+        let top = |name: &str| l.bounds(name).top().as_f32();
+        assert!(
+            top("details-open") < top("details-branch")
+                && top("details-branch") < top("details-push")
+                && top("details-push") < top("details-changes")
+                && top("details-changes") < top("details-context"),
+            "the t3code order: open, branch, push, changes, context"
+        );
+        // The share the bar fills: 27k of 200k.
+        let fill = l.bounds("context-fill").size.width.as_f32();
+        let bar = l.bounds("context-bar").size.width.as_f32();
+        assert!((fill / bar - 0.135).abs() < 0.02, "fill {fill} of {bar}");
+        assert_eq!(context_ratio(27_000, 200_000), 0.135);
+        assert_eq!(context_ratio(5, 0), 0.);
+        assert_eq!(context_ratio(300_000, 200_000), 1.);
+    }
+
+    #[core::prelude::v1::test]
+    fn the_changes_row_counts_against_the_base_or_head() {
+        let GitState::Repo(git) = branch_info().git else {
+            panic!("a repository")
+        };
+        let changes = git.changes_row();
+        assert_eq!(changes.against, "origin/main");
+        assert_eq!(changes.counts(), ("+233".to_string(), "-2".to_string()));
+        // No trunk to compare with: the working tree against HEAD.
+        let no_trunk = GitSummary {
+            added: 7,
+            removed: 1,
+            ..GitSummary::default()
+        };
+        assert_eq!(no_trunk.changes_row().against, "HEAD");
+        assert_eq!(
+            no_trunk.changes_row().counts(),
+            ("+7".to_string(), "-1".to_string())
+        );
+        let mut rig = rig_card(LARGE, None);
+        let l = rig.layout();
+        assert!(l.get("details-sync").is_ok(), "two commits ahead");
+        assert!(l.get("details-changes-base").is_ok());
+    }
+
+    #[core::prelude::v1::test]
+    fn the_toggle_shows_and_hides_the_card_and_remembers_the_choice() {
+        let mut rig = rig_card(MEDIUM, None);
+        assert!(rig.layout().get("toggle-details").is_ok(), "a thread is open");
+        assert!(rig.layout().get("thread-details").is_err());
+        rig.click("toggle-details");
+        assert!(rig.layout().get("thread-details").is_ok());
+        assert_eq!(rig.state(|s| s.details), Some(true));
+        rig.click("toggle-details");
+        assert!(rig.layout().get("thread-details").is_err());
+        assert_eq!(rig.state(|s| s.details), Some(false));
+        // The palette's command does the same, and it has no key.
+        assert!(keymap::shortcut_label(keymap::find("details.toggle").unwrap()).is_none());
+        let ws = rig.workspace.clone();
+        rig.cx
+            .update(|cx| ws.update(cx, |ws, cx| ws.toggle_details(cx)));
+        rig.settle();
+        assert!(rig.layout().get("thread-details").is_ok());
+        // No thread, no toggle.
+        let app = rig.app.clone();
+        rig.cx
+            .update(|cx| app.update(cx, |m, cx| m.clear_selection(cx)));
+        rig.settle();
+        assert!(rig.layout().get("toggle-details").is_err());
+        assert!(rig.layout().get("thread-details").is_err());
+    }
+
+    /// The branch is the card's while it is shown: no second chip in the title bar.
+    #[core::prelude::v1::test]
+    fn the_title_bar_has_the_git_chip_only_while_the_card_is_not_shown() {
+        let mut with_card = rig_card(LARGE, Some(true));
+        assert!(with_card.layout().get("header-git").is_err());
+        let mut without = rig_card(LARGE, Some(false));
+        assert!(without.layout().get("header-git").is_ok());
+    }
+
+    #[core::prelude::v1::test]
+    fn open_in_opens_the_folder_in_the_chosen_editor_or_another_one_once() {
+        use crate::settings::editor::Editor;
+        let mut rig = rig_card(LARGE, None);
+        rig.click("details-open");
+        assert_eq!(rig.backend.folder_ops(), ["open t1 auto"]);
+        // Another editor, once (the menu's entries): the setting stays.
+        let details = card_entity(&mut rig);
+        rig.cx.update(|cx| {
+            details.update(cx, |d, cx| d.open_with(Some(Editor::VsCode), cx))
+        });
+        rig.settle();
+        assert_eq!(rig.backend.folder_ops(), ["open t1 auto", "open t1 vscode"]);
+        assert_eq!(rig.backend.editor(), Editor::Auto);
+        // The label names the editor the user picked in Settings.
+        assert_eq!(open_label(&Editor::Zed), "Open in Zed");
+        assert_eq!(open_label(&Editor::VsCode), "Open in VS Code");
+        assert_eq!(open_label(&Editor::System), "Open in Explorer");
+        assert_eq!(open_label(&Editor::Auto), "Open in editor");
+        assert_eq!(open_label(&Editor::Custom("x".into())), "Open in editor");
+        // The menu arrow is there, beside the row.
+        rig.layout()
+            .check()
+            .same_row("details-open", "details-open-menu")
+            .assert();
+    }
+
+    #[core::prelude::v1::test]
+    fn push_pushes_says_how_it_went_and_reads_git_again() {
+        let mut rig = rig_card(LARGE, None);
+        let reads = rig.backend.header_reads();
+        let details = card_entity(&mut rig);
+        assert!(rig.layout().get("details-push-note").is_ok(), "2 commits");
+        // The first click only arms it: a push publishes, a mis-click must cost nothing.
+        rig.click("details-push");
+        assert!(rig.backend.folder_ops().is_empty(), "one click pushes nothing");
+        assert!(rig.cx.update(|cx| details.read(cx).push_armed()));
+        assert!(rig.layout().get("details-push-note").is_err(), "it asks instead");
+        rig.click("details-push");
+        assert_eq!(rig.backend.folder_ops(), ["push t1"]);
+        assert!(
+            rig.toasts()
+                .iter()
+                .any(|(k, t)| *k == toast::Kind::Success && t == "Pushed the branch."),
+            "{:?}",
+            rig.toasts()
+        );
+        assert!(
+            rig.backend.header_reads() > reads,
+            "the commits ahead are counted again"
+        );
+        // A refused push says why, and the row is usable again.
+        rig.backend.fail_push("rejected: non-fast-forward");
+        rig.click("details-push");
+        rig.click("details-push");
+        assert!(
+            rig.toasts().iter().any(|(k, _)| *k == toast::Kind::Error),
+            "{:?}",
+            rig.toasts()
+        );
+        assert!(!rig.cx.update(|cx| details.read(cx).pushing()));
+        assert_eq!(rig.backend.folder_ops(), ["push t1", "push t1"]);
+    }
+
+    /// An armed Push that is not confirmed in time goes back to rest: a later single click does
+    /// not push.
+    #[core::prelude::v1::test]
+    fn an_unconfirmed_push_disarms_after_a_while() {
+        let mut rig = rig_card(LARGE, None);
+        let details = card_entity(&mut rig);
+        rig.click("details-push");
+        assert!(rig.cx.update(|cx| details.read(cx).push_armed()));
+        rig.cx.advance_clock(
+            crate::thread::details::CONFIRM_WINDOW + std::time::Duration::from_millis(100),
+        );
+        rig.settle();
+        assert!(!rig.cx.update(|cx| details.read(cx).push_armed()));
+        rig.click("details-push");
+        assert!(rig.backend.folder_ops().is_empty(), "armed again, not pushed");
+    }
+
+    /// Push is disabled, and says why, without a branch, without an upstream and with nothing
+    /// ahead of it.
+    #[core::prelude::v1::test]
+    fn push_is_disabled_without_a_branch_an_upstream_or_commits_to_push() {
+        use crate::thread::header_data::PushState;
+        let cases = [
+            (
+                GitSummary {
+                    detached: true,
+                    ..GitSummary::default()
+                },
+                PushState::NoBranch,
+            ),
+            (
+                GitSummary {
+                    branch: Some("new-work".into()),
+                    ahead: 0,
+                    ..GitSummary::default()
+                },
+                PushState::NoUpstream,
+            ),
+            (
+                GitSummary {
+                    branch: Some("main".into()),
+                    upstream: Some("origin/main".into()),
+                    ..GitSummary::default()
+                },
+                PushState::UpToDate,
+            ),
+        ];
+        for (git, expected) in cases {
+            assert_eq!(git.push_state(), expected);
+            assert!(!expected.tooltip().is_empty());
+            let mut rig = rig_full(LARGE, true, Some(true), |_, backend| {
+                backend.set_header("t1", info(GitState::Repo(git.clone())));
+            });
+            assert!(rig.layout().get("details-push-note").is_ok(), "{expected:?} says why");
+            rig.click("details-push");
+            rig.click("details-push");
+            assert!(rig.backend.folder_ops().is_empty(), "{expected:?}: nothing was pushed");
+        }
+        let ready = GitSummary {
+            branch: Some("main".into()),
+            upstream: Some("origin/main".into()),
+            ahead: 1,
+            ..GitSummary::default()
+        };
+        assert_eq!(ready.push_state().note(), "1 commit");
+    }
+
+    #[core::prelude::v1::test]
+    fn changes_opens_the_diff_in_the_right_panel() {
+        let mut rig = rig_card(LARGE, None);
+        assert!(!rig.state(|s| s.right_panel.open));
+        rig.click("details-changes");
+        assert!(rig.state(|s| s.right_panel.open));
+        assert!(rig.layout().get("right-panel").is_ok());
+        let ws = rig.workspace.clone();
+        let tab = rig
+            .cx
+            .update(|cx| ws.read(cx).right_panel().read(cx).active_tab());
+        assert_eq!(tab, crate::panel::Tab::Diff);
+    }
+
+    /// A folder that is not a repository: the open row and the context. No folder and no context:
+    /// no card at all.
+    #[core::prelude::v1::test]
+    fn sections_leave_when_there_is_nothing_to_say() {
+        let mut no_git = rig_full(LARGE, true, Some(true), |_, backend| {
+            backend.set_header("t1", info(GitState::NoRepo));
+            backend.update_controls("t1", |c| c.context = Some((18_000, 200_000)));
+        });
+        let l = no_git.layout();
+        assert!(l.get("details-open").is_ok() && l.get("details-context").is_ok());
+        assert!(l.get("details-branch").is_err() && l.get("details-push").is_err());
+        let mut nothing = rig_full(LARGE, true, Some(true), |_, backend| {
+            backend.set_header(
+                "t1",
+                HeaderInfo {
+                    cwd: String::new(),
+                    ..info(GitState::NoRepo)
+                },
+            );
+        });
+        assert!(
+            nothing.layout().get("thread-details").is_err(),
+            "no empty box"
+        );
+        let mut missing = rig_full(LARGE, true, Some(true), |_, backend| {
+            backend.set_header("t1", info(GitState::NoFolder));
+        });
+        assert!(
+            missing.layout().get("details-open").is_err(),
+            "nowhere to open"
+        );
+    }
+
+    /// A branch and a base far too long for the card stay inside it.
+    #[core::prelude::v1::test]
+    fn long_names_stay_inside_the_card() {
+        let long = "feature/".to_string() + &"a-very-long-branch-name-".repeat(8);
+        let mut rig = rig_full(LARGE, true, Some(true), |_, backend| {
+            backend.set_header(
+                "t1",
+                info(GitState::Repo(GitSummary {
+                    branch: Some(long.clone()),
+                    ahead: 120,
+                    behind: 4,
+                    vs_base: Some(BaseChanges {
+                        base: format!("origin/{}", "trunk".repeat(20)),
+                        added: 1_234_567,
+                        removed: 89_012,
+                    }),
+                    ..GitSummary::default()
+                })),
+            );
+            backend.update_controls("t1", |c| c.context = Some((199_000, 200_000)));
+        });
+        let l = rig.layout();
+        let mut check = l.check();
+        check
+            .inside("details-branch", "thread-details")
+            .inside("details-sync", "details-branch")
+            .inside("details-counts", "details-changes")
+            .inside("details-changes-base", "details-changes")
+            .inside("context-numbers", "details-context")
+            .no_overflow("details-changes-base");
+        check.assert();
+        assert!((l.bounds("thread-details").size.width.as_f32() - WIDTH).abs() < 0.5);
+    }
+
+    /// Finding 17: the card's context is the last request's prompt from the controls (read again at
+    /// each request); the footer's "in" is the sum of the turn, and each says what it counts.
+    #[core::prelude::v1::test]
+    fn the_context_follows_the_controls_and_not_the_turns_sum() {
+        use crate::thread::work::Usage;
+        let mut rig = rig_card(LARGE, None);
+        rig.backend
+            .update_controls("t1", |c| c.context = Some((25_100, 200_000)));
+        rig.backend.emit(CoreEvent::Usage {
+            session_id: "t1".into(),
+            input_tokens: Some(25_100),
+            output_tokens: Some(780),
+        });
+        rig.settle();
+        let l = rig.layout();
+        let fill = l.bounds("context-fill").size.width.as_f32();
+        let bar = l.bounds("context-bar").size.width.as_f32();
+        assert!((fill / bar - 0.1255).abs() < 0.02, "fill {fill} of {bar}");
+        // Ten requests of 24.3k each are "243k in" in the footer, never the context.
+        let turn = Usage {
+            input: 243_000,
+            output: 7_800,
+            calls: 10,
+        };
+        assert_eq!(turn.label(), "243k in, 7.8k out over 10 requests");
+        assert!(crate::thread::details::context_tooltip(25_100, 200_000).contains("last request"));
+    }
+
+    /// `base_changes` against a real repository: the branch's commits and the working tree, against
+    /// the trunk (or its copy on `origin`), and the core's own push.
+    #[core::prelude::v1::test]
+    fn changes_against_the_trunk_count_commits_and_the_working_tree() {
+        use hermes_core::git::git;
+        let dir = tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        assert!(git(&repo, &["init", "-q", "-b", "main"]).0);
+        let commit = |msg: &str| {
+            assert!(git(&repo, &["add", "."]).0);
+            assert!(
+                git(
+                    &repo,
+                    &[
+                        "-c",
+                        "user.name=test",
+                        "-c",
+                        "user.email=test@example.com",
+                        "-c",
+                        "commit.gpgsign=false",
+                        "commit",
+                        "-q",
+                        "-m",
+                        msg,
+                    ]
+                )
+                .0
+            );
+        };
+        // No commit yet: nothing to compare with.
+        assert_eq!(crate::model::backend::base_changes(&repo), None);
+        std::fs::write(repo.join("a.txt"), "one\ntwo\n").unwrap();
+        commit("first");
+        assert!(git(&repo, &["checkout", "-q", "-b", "feature"]).0);
+        std::fs::write(repo.join("b.txt"), "1\n2\n3\n").unwrap();
+        commit("a branch commit");
+        // One line changed and one added in a tracked file, uncommitted; plus an untracked file of
+        // four lines.
+        std::fs::write(repo.join("a.txt"), "one\nTWO\nthree\n").unwrap();
+        std::fs::write(repo.join("c.txt"), "w\nx\ny\nz\n").unwrap();
+        let changes = crate::model::backend::base_changes(&repo).expect("a trunk");
+        assert_eq!(changes.base, "main");
+        // b.txt +3; a.txt +2 -1; c.txt +4.
+        assert_eq!((changes.added, changes.removed), (9, 1), "{changes:?}");
+
+        // With a remote that has the trunk the base is named after it.
+        let remote = dir.path().join("remote.git");
+        assert!(
+            git(
+                dir.path(),
+                &[
+                    "init",
+                    "-q",
+                    "--bare",
+                    "-b",
+                    "main",
+                    &remote.display().to_string()
+                ]
+            )
+            .0
+        );
+        assert!(
+            git(
+                &repo,
+                &["remote", "add", "origin", &remote.display().to_string()]
+            )
+            .0
+        );
+        assert!(git(&repo, &["push", "-q", "origin", "main"]).0);
+        assert!(git(&repo, &["fetch", "-q", "origin"]).0);
+        let changes = crate::model::backend::base_changes(&repo).expect("a trunk");
+        assert_eq!(changes.base, "origin/main");
+        assert_eq!((changes.added, changes.removed), (9, 1), "{changes:?}");
+        // `git_state` carries it.
+        let GitState::Repo(summary) =
+            crate::model::backend::git_state(&repo.display().to_string())
+        else {
+            panic!("a repository");
+        };
+        assert_eq!(summary.changes_row().against, "origin/main");
+
+        // The core's own push: the feature branch reaches the remote and takes its upstream.
+        let pushed = hermes_core::git_review::push(&repo);
+        assert!(pushed.is_ok(), "{pushed:?}");
+        assert!(
+            git(
+                &remote,
+                &["rev-parse", "--verify", "--quiet", "refs/heads/feature"]
+            )
+            .0
+        );
+        // The header now knows the upstream: level with it, nothing to push; one commit later the
+        // card's Push (`push_upstream`) sends it.
+        use crate::thread::header_data::PushState;
+        let state = |repo: &std::path::Path| match crate::model::backend::git_state(
+            &repo.display().to_string(),
+        ) {
+            GitState::Repo(summary) => summary.push_state(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(state(&repo), PushState::UpToDate);
+        commit("one more");
+        assert_eq!(
+            state(&repo),
+            PushState::Ready {
+                commits: 1,
+                upstream: "origin/feature".into()
+            }
+        );
+        assert_eq!(
+            hermes_core::git_review::push_upstream(&repo).as_deref(),
+            Ok("Pushed feature to origin/feature.")
+        );
+        assert_eq!(state(&repo), PushState::UpToDate);
     }
 }

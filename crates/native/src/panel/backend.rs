@@ -244,6 +244,27 @@ pub fn open_in_editor(
     launch_editor(&file, line, editor)
 }
 
+/// Opens the thread's folder in the editor (the details card's "Open in": Zed and VS Code take
+/// the folder as a project, the system's default shows it in Explorer); the name of what opened it.
+pub fn open_folder(core: &Core, session: &str, editor: &Editor) -> Result<String, String> {
+    let cwd = session_cwd(core, session)?;
+    if cwd.as_os_str().is_empty() || !cwd.is_dir() {
+        return Err(format!("The folder {} is not on disk.", cwd.display()));
+    }
+    launch_editor(&cwd, None, editor)
+}
+
+/// Pushes the thread's branch to the upstream it has (`hermes_core::git_review::push_upstream`:
+/// that branch alone, never forced, no tags, no new upstream, no prompt, a time limit). What
+/// happened, as a sentence; git's refusal (credentials in URLs masked) otherwise.
+pub fn push(core: &Core, session: &str) -> Result<String, String> {
+    let cwd = session_cwd(core, session)?;
+    if cwd.as_os_str().is_empty() || !cwd.is_dir() {
+        return Err(format!("The folder {} is not on disk.", cwd.display()));
+    }
+    git_review::push_upstream(&cwd)
+}
+
 /// Starts the editor on `file` (see [`open_in_editor`]); the name of what opened it.
 fn launch_editor(file: &Path, line: Option<u32>, editor: &Editor) -> Result<String, String> {
     let path_var = std::env::var_os("PATH").unwrap_or_default();

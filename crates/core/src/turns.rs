@@ -691,6 +691,9 @@ impl TurnRun {
                         .input_tokens
                         .map(|tokens| tokens.max(0) as usize);
                     call_started = Instant::now();
+                    if let Some(tokens) = last_input {
+                        self.core.note_context(&id, tokens);
+                    }
                     let session = id.clone();
                     self.blocking(move |_, hooks| {
                         hooks.generated(&session, output, seconds, last_input)

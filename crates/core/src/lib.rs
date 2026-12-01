@@ -107,6 +107,8 @@ pub struct Core {
     models: settings::ModelCache,
     /// Each session's generation speed (`usage.rs`).
     generation: usage::Generation,
+    /// Each session's last main-loop request's prompt size (`usage.rs`, how full the context is).
+    context: usage::LastContext,
     /// Background actions followed by name: the curator's run (`maintenance.rs`).
     actions: Arc<maintenance::Actions>,
     /// Branch → the session it was branched from (`branch.rs`).
@@ -142,6 +144,7 @@ impl Core {
             actions: Arc::default(),
             models: Default::default(),
             generation: usage::Generation::load(&data_dir),
+            context: usage::LastContext::default(),
             data_dir,
             events,
             questions,

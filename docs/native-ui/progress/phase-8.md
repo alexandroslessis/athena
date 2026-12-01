@@ -470,3 +470,252 @@ after the fixes below.
 toast heading on a real install; Narrator; real 150% / 200% DPI windows; the composer and sidebar rings and the
 pinned welcome foot on a live window (headless tests and the gallery only); the measurements (not re-taken). All of
 these are on the user's checklist above.
+
+### CP8.2 — Top-right box, token numbers, keys, frame
+Worktree: C:\Users\alexandros\repos\hermes-rs-n8   Branch: native/p8-trial   Model: Sonnet 5.5 (subagent)
+Uncommitted. Findings [4], [17], [1], [22], [21] of the user's trial.
+
+#### [17] The two numbers: what each counts (investigated first)
+- **"243k in, 7.8k out" (the turn footer)** adds up every model request of the turn. Each request sends the whole
+  conversation again (system prompt, history, tool results so far), and the provider reports that whole prompt as the
+  request's input tokens (cached tokens are a part of it, not extra). A turn of ten requests over a conversation of about
+  24k tokens is therefore "243k in". It is what the turn *cost in tokens*, and it is correct as a sum.
+- **"25.1k" (the context meter)** is the size of the *last* request's prompt against the model's window: what the next request
+  starts from. That is the right number for "how full is the context". So the user was right that 25.1k is the context, and
+  the footer was not wrong, only unlabelled: nothing said "all requests".
+- **One real inaccuracy found in the meter, fixed.** The meter read the store's *last usage row* of the session. The
+  background review and subagents record their calls under the same session id (their prompts are not the conversation's: the
+  review sends the conversation plus its instructions, a subagent only its goal), so after a turn the meter could show a review
+  row's size. `Core::note_context` now remembers the turn loop's own last request in memory as each `Usage` event arrives, and
+  `usage_snapshot` prefers it (the store's last row stays the fallback after a restart). Test
+  `hermes_core settings_tests::the_context_is_the_last_prompt_not_the_sum_of_a_turns_requests` (ten rows, then a bigger review row:
+  the context stays at the loop's 25,100 while the store's last row says 31,000). Compression needs nothing: the next request's
+  smaller prompt is what the meter then shows. The meter now also reads again at every request's `Usage` event (before, at the
+  turn's end only).
+- **Labels.** The footer reads "243k in, 7.8k out over 10 requests" (when more than one request), with a tooltip: "All 10 requests
+  of this turn added up: 243k input tokens (cached ones included), 7.8k output tokens. Each request sends the whole conversation
+  again, so the input counts it once per request. How full the context is now is in the thread details." The card's context row
+  tooltip: "Context 25.1k / 200k (13%). The size of the last request's prompt against the model's window: what the next request
+  starts from, not a sum of the turn's requests." Tests in `work.rs` and `header_tests.rs`.
+- I could not read the user's own thread, so "25.1k is the last request of a ten-request turn" is the reading that fits the
+  numbers (243k / 10 = 24.3k per request), not something measured on their data.
+
+#### What was built
+- **Thread details card** (`thread/details.rs`, gallery story `thread-details`; t3code `ThreadDetailsCard.tsx` and friends): a
+  280 px glass card 12 px from the top right of the thread area. Rows: **Open in <editor>** (the Settings editor: "Zed", "VS Code",
+  "Explorer", or "editor" for Automatic) with a menu arrow to open the folder in another editor once; the **branch** (with commits
+  ahead/behind); **Push** (new `Backend::git_push`; a toast says how it went and git is read again; *changed in review:* core
+  `git_review::push_upstream`, enabled only with an upstream and commits ahead, a second click confirms); **Changes vs origin/main +N -M** (branch commits plus working tree against the merge base with
+  the trunk, `model::backend::base_changes`; "vs HEAD" when there is no trunk), which opens the diff tab; **Context** bar and
+  `27k / 200k`, moved out of the composer's footer. Sections leave when empty; no folder and no context means no box.
+- **Left out, and why:** "Add project script" (this app has no project scripts); the branch picker chevron (the branch row is
+  read only); servers, automations, pull requests.
+- **Placement and toggle:** an overlay in the thread area. Shown by default when the area is wide enough to keep the 736 px
+  message lane clear of it (1320 px or more); otherwise only when the user turns it on (new "Thread details" button, first of the
+  title bar's toggles; palette command "Toggle thread details"; the choice is `details` in `native-ui.json`). While the card is
+  shown the title bar's git chip is hidden (no duplicate); with the card hidden the chip is as before.
+- **Header data:** `GitSummary` gained `vs_base`; `HeaderInfo` is read exactly as before (background, at open, turn end, window
+  activation). Two additive `Backend` methods (`open_folder`, `git_push`) with fixture implementations.
+- **[1]** theme button removed from the sidebar footer (with `toggle_theme` and `SidebarEvent::ToggleTheme`).
+- **[22]** the pane borders' hover fill removed (cursor and dragging unchanged).
+- **[21]** `keymap.rs` (table in its module header) is now Zed's JetBrains keymap over its Windows defaults, mapped onto our
+  actions; a command can have several keys (the first is shown). Terminal pass-through updated. New commands: Show project files,
+  Show changes, Toggle thread details. `keymap::bind_all` registers everything; test
+  `no_two_actions_share_a_key_in_the_same_context` runs it in a headless app and fails on a clash in one key context (Kit's own
+  bindings included). The Keybindings page lists "also ..." keys in each row's description; the palette and tooltips show the first.
+
+#### Keys that changed
+| Command | Before | Now (the first is shown) |
+|---|---|---|
+| Show all actions | Ctrl+Shift+P | **Ctrl+Shift+A**, Ctrl+Shift+P |
+| Toggle terminal drawer | Ctrl+J | **Ctrl+`**, **Alt+F12**, Ctrl+J |
+| Go to file | Ctrl+P | **Ctrl+Shift+N**, **Ctrl+E**, Ctrl+P |
+| Open settings | Ctrl+, | **Ctrl+Alt+S**, Ctrl+, |
+| Show project files (new) | | **Alt+1**, Ctrl+Shift+E (pressed again it closes the panel) |
+| Show changes (new) | | **Alt+0**, Ctrl+Shift+G (pressed again it closes the panel) |
+| Toggle thread details (new) | | no key |
+
+Unchanged (no JetBrains equivalent): Ctrl+K (palette), Ctrl+N (new thread), Ctrl+B, Ctrl+Alt+B, Ctrl+Alt+Shift+A, F6, Shift+F6.
+Not mapped (no action here): Shift Shift, Ctrl+Shift+F12, Shift+Escape, Ctrl+{ and Ctrl+}, Ctrl+Alt+Left/Right, Shift+F6 as rename
+(F2 stays), all editor, debug and run keys. In a terminal, Ctrl+`, Alt+F12, Alt+1, Alt+0, Ctrl+Shift+A/E/G/N and Ctrl+Alt+S go
+to the app; Ctrl+E, Ctrl+P, Ctrl+K and the rest still reach the shell.
+
+#### Tests
+All with `CARGO_TARGET_DIR=target/claude`.
+- `scripts/native/check.ps1` (no `-Update`): build and `cargo test -p hermes-native` pass (752 passed, 2 ignored); the snapshot step
+  **fails as intended on 26 images** (not accepted: no `-Update`, nothing copied): 2 new, 24 changed, all under
+  `target\claude\snapshots\<name>.diff.png` / `.actual.png`:
+  new `thread-details-t3-{light,dark}` (the card; looked at by me, both themes at 200%);
+  changed (each in `-t3-light` and `-t3-dark`): `palette` (Show all actions now Ctrl+Shift+A), `app-frame` and `sidebar`,
+  `sidebar-more`, `sidebar-waiting`, `empty-states` (the theme button gone from the sidebar footer; the frame also has the new
+  details toggle where it shows the title bar), `composer`, `composer-menus`, `composer-asks` (context meter gone from the
+  footer), `thread-live`, `thread-tools-footer` ("over 12 requests" in the usage label; one diff image looked at: only that
+  text), `panel-files` (3,100 pixels: not looked at; probably a shortcut label from the keymap).
+  They need the Haiku visual check.
+- `cargo test -p hermes_core`: 167 passed (one new). `cargo test -p hermes-desktop`: not run (no shared crate API changed).
+- `cargo build --workspace --locked`: ok (needs Hermes's `dist-webapp`: copied from the main checkout for the run, removed after).
+- `scripts/perf/native-thread-check.ps1`: ok. `native-approval-check.ps1`: ok.
+- `scripts/clean-test-temp.ps1`: dry run 17 folders (test folders only), then `-Delete` removed 17. No process of ours left.
+- Not run: `other_scales` pictures, clippy (pre-existing errors in `hermes_tools`), rustfmt.
+
+#### User checklist
+1. Open a thread in a repository, window maximised (1920 wide): a card at the top right with Open in ..., branch, Push, Changes vs
+   origin/main +N -M and the Context bar. Narrow the window below about 1300 px: it goes and the branch chip appears in the title
+   bar. Click the new first button at the right of the title bar: the card comes back over the thread; click again: it goes.
+2. Click "Open in ...": your editor opens the folder. The arrow offers Zed / VS Code / File Explorer once.
+3. Changes opens the diff tab (its scopes are the working tree, the turn and the thread; the row's count is against origin/main,
+   as its tooltip says). Push: try it only on a throwaway repository with a local remote, never a real one. In a terminal:
+   `git init --bare C:\tmp\remote.git`, `git clone C:\tmp\remote.git C:\tmp\play`, commit a file in `C:\tmp\play`, then
+   `git push -u origin HEAD`; start a thread in `C:\tmp\play`.
+   (a) Level with origin: the row is greyed and says "up to date".
+   (b) Commit one more file and bring the window to the front: the row says "1 commit". Click once: it says "Click again to push"
+   and nothing is pushed; wait 5 s: it is back to "Push".
+   (c) Click twice: a toast "Pushed main to origin/main." (or your branch's name), and the row says "up to date" again.
+   (d) `git checkout -b new`, commit: the row says "no upstream", greyed; its tooltip says how to publish the branch.
+   (e) `git checkout --detach`: "no branch", greyed.
+4. Run a turn with several tool calls. The context number grows request by request; the footer under the turn says "N in, M out
+   over K requests" and its tooltip explains. The card's number is the last prompt, not the footer's total.
+5. The sidebar's bottom left has Settings and Usage only. The theme is still in Settings > Appearance.
+6. Hover each border (sidebar, thread, right panel, drawer): no highlight; the cursor changes; dragging works; double click resets.
+7. Keys: Ctrl+` and Alt+F12 toggle the terminal (also while typing in it), Alt+1 shows the files tab and again hides the panel, Alt+0
+   the diff, Ctrl+Shift+A the actions, Ctrl+Shift+N and Ctrl+E the file finder, Ctrl+Alt+S settings. Settings > Keybindings lists them.
+8. At 150% and 200% scaling, light and dark: nothing in the card cut or overlapping.
+
+#### For the reviewer
+1. **Push** is a real `git push` from one click, with no confirmation (as t3code). It uses the core's `push` (upstream `origin`
+   the first time). It is enabled on any branch (the status cannot say whether there is an upstream or anything ahead), so it can
+   answer "Everything up-to-date". Consider a confirm.
+2. `base_changes` runs about five git processes per header read (open, turn end, window activation, after a push); not measured
+   on a large repository.
+3. Forced on in a narrow window the card overlaps the timeline (like t3code's popover mode); the lane is not moved.
+4. Visual: the open row's menu arrow is a Kit ghost button of 24 px in a 32 px row (t3code's fills the row height); the details
+   toggle uses the `Info` icon (t3code's glyph differs). I looked at the story pictures (200%, both themes) only; the 100% and
+   150% pictures (`--ignored other_scales`) were not looked at.
+5. t3code states not captured, which the orchestrator would have to take: the card's hover and popup-open row states, the open
+   "Open in" menu, a light-theme card.
+6. Keymap: `ctrl-`` on non-US layouts (the user types Greek) may not be where the backtick is; Alt+F12 and Ctrl+J are the fallbacks.
+   `ctrl-e` is bound globally, so it opens the finder from the composer too (no Kit input binding uses it here).
+7. `thread-live` and `thread-tools-footer` baselines change only because the recorded fixture has several requests per turn, now
+   read as "over 12 requests".
+8. The core change is small (`Core::note_context`, in memory only). `hermes-desktop` was not run: its page calls
+   `usage_snapshot(id, Some(..))` (unchanged); with `None` it now prefers the remembered value.
+
+### Visual check (Haiku 5.5, 2026-12-01)
+Pictures: `target\claude\snapshots\<name>.{actual,diff}.png`; baselines in `crates\native\snapshots\`. Cropped pairs
+(baseline above, actual below) were made from the diff boxes, and the new details card was compared with
+`docs\native-ui\reference\t3code\thread-details-card-dark.jpg` and `app-thread-details_open-maximized-dark.jpg`.
+
+Verdicts, one per image:
+- palette-t3-light: expected: "Show all actions" key Ctrl+Shift+P becomes Ctrl+Shift+A (single chip letter).
+- palette-t3-dark: expected: same as light.
+- app-frame-t3-light: expected: sidebar footer theme button removed; the rest unchanged.
+- app-frame-t3-dark: expected: same as light.
+- sidebar-t3-light: expected: theme button removed from the sidebar footer.
+- sidebar-t3-dark: expected: same as light.
+- sidebar-more-t3-light: expected: theme button removed.
+- sidebar-more-t3-dark: expected: theme button removed.
+- sidebar-waiting-t3-light: expected: theme button removed.
+- sidebar-waiting-t3-dark: expected: theme button removed.
+- empty-states-t3-light: expected: theme button removed.
+- empty-states-t3-dark: expected: theme button removed.
+- composer-t3-light: expected: context meter removed from the footer; the model label and stop button unchanged.
+- composer-t3-dark: expected: context meter removed.
+- composer-menus-t3-light: expected: context meter removed (the menu-open state is unchanged).
+- composer-menus-t3-dark: expected: context meter removed.
+- composer-asks-t3-light: expected: context meter removed (chunks 0, 3, 5, 7, 9 viewed).
+- composer-asks-t3-dark: expected: context meter removed.
+- thread-live-t3-light: expected: footer text "out" becomes "out over 12 requests".
+- thread-live-t3-dark: expected: same as light.
+- thread-tools-footer-t3-light: expected: "over 12 requests" in the usage label.
+- thread-tools-footer-t3-dark: expected: same as light.
+- panel-files-t3-light: expected: "Go to file" key chip Ctrl+P becomes Ctrl+Shift+N (the 3,100-pixel diff is this chip); no clipping at 200%.
+- panel-files-t3-dark: expected: same as light.
+- thread-details-t3-light (new, no baseline): expected: card layout and row content as specified; see findings 1 and 2.
+- thread-details-t3-dark (new, no baseline): expected: same as light; see findings 1 and 2.
+
+Counts: expected 26, unexpected 0.
+
+Findings, by severity:
+1. Low, thread-details (both themes): the t3code reference shows chevrons on the branch and Push rows (a branch picker and a push menu). Ours has none. This matches the deliberate omission in the CP8.2 notes (branch picker read-only), but the Push chevron is not documented as a deviation. Picture: `target\claude\snapshots\thread-details-t3-dark.actual.png`.
+2. Low, thread-details (light): the context bar track (about #ddd on near-white) is faint next to the card border; the bar stays legible. Picture: `target\claude\snapshots\thread-details-t3-light.actual.png`.
+3. Low, composer-t3-light (right-most card, chunk 1): with the meter gone, the model label appears truncated to "openro..." where the old meter sat. Designed ellipsis, but a truncated label is new in the footer at this width. Picture: `target\claude\snapshots\composer-t3-light.actual.png`, crop at x 6330-7330.
+4. Note: the "-0" deletion counts in the card render in red, as t3code does for zero; not a defect.
+
+Not verified: 100% and 150% scale pictures (not run); the Open-in menu and hover states (not captured); pixel-level colour values (judged by eye at 200%); composer-asks light chunks 1, 2, 4, 6, 8 and dark chunks 0-2, 4-8 (not viewed, same meter change by bbox); thread-tools-footer chunks 1-3 (not viewed, same text change); sidebar-more light chunk 0 (not viewed). Baselines were not accepted and no product code, commit or push was touched. Scratch crops are in the scratchpad vc folder.
+
+### Review (Claude Opus 5.5, 2026-12-01)
+Fresh reviewer; worked in the worktree only. Diff read whole; the points of the brief answered one by one.
+
+**Fixed**
+1. **Push (serious).** The row ran the core's `git_review::push` on one click: a plain `git push` that obeys the user's
+   `push.default` (with `matching` it pushes every branch), follows tags when `push.followTags` is set, and on a branch without an
+   upstream runs `git push -u origin <branch>`, publishing a new branch from a click; it was enabled on any branch, with nothing to
+   push; and git's error went to the toast as is (an `https://user:token@` remote URL would show its token). Now:
+   - new core `git_review::push_upstream` (additive; the Tauri app's push is unchanged): only a branch with an upstream;
+     `git -c push.default=simple push --no-follow-tags --recurse-submodules=check` (the current branch alone, to its same-named
+     upstream; a feature branch tracking `origin/main` is refused; never forced; no tags); no stdin, `GIT_TERMINAL_PROMPT=0`,
+     `GCM_INTERACTIVE=never` and the 30 s `GIT_TIMEOUT` kill (a credential prompt cannot hang the app); errors pass through the new
+     `mask_credentials`. Success says "Pushed main to origin/main.". It runs in `background_spawn`, never on the UI thread.
+   - core `RepoStatus.upstream` (additive, parsed from `# branch.upstream` of the status already run) feeds
+     `GitSummary.upstream` and `GitSummary::push_state()`: `Ready { commits, upstream }`, `UpToDate`, `NoUpstream`, `NoBranch`.
+     The row is enabled only for `Ready`; otherwise greyed with a note ("up to date", "no upstream", "no branch") and a tooltip
+     saying why and what to do.
+   - **Confirmation: added.** Decision: a push publishes and the app cannot take it back, and the row sits 32 px above "Changes",
+     so a mis-click must cost nothing. The first click arms the row ("Click again to push", accessible name "Confirm: push 2
+     commits to origin/main"); a second click within `CONFIRM_WINDOW` (5 s) pushes; otherwise it disarms. Lighter than a dialog
+     and keyboard-usable (Enter twice). Concurrent clicks: the `pushing` flag ignores clicks while one runs.
+   - **Chevron:** not added (t3code's Push menu holds commit and pull-request actions this card does not have); written in the
+     module header as a deviation.
+   - Tests: core `push_upstream_pushes_the_current_branch_to_its_upstream_and_nothing_else` (a local bare remote in a
+     `hermes_testdir` folder: no upstream refused; `matching` and `followTags` in the repository's config, yet only `main` moves
+     and no tag is pushed; a differently named upstream refused; detached refused) and `credentials_in_urls_are_masked`; native
+     `push_pushes_says_how_it_went_and_reads_git_again` (one click pushes nothing, the second does),
+     `an_unconfirmed_push_disarms_after_a_while`, `push_is_disabled_without_a_branch_an_upstream_or_commits_to_push`, and the
+     real-repository test now goes up to date, 1 commit, `push_upstream`, up to date. No test pushes to a real remote.
+2. **Changes row tooltip.** The row counts against `origin/main` but the diff tab it opens has only the working tree, turn and
+   thread scopes; the tooltip now says so (a "vs trunk" diff scope is left for CP8.8, the diff pane).
+3. **Keymap.** New test `no_text_field_or_list_takes_a_commands_key` lists every command key a narrower context binds again.
+   Result: none in text fields (Kit's input binds none of `Ctrl+E`, `Ctrl+P`, `Alt+1`, `Ctrl+Shift+N`; typed in the composer they
+   run the command, and none of them edits text on Windows); only the palette's and the finder's `Ctrl+N` / `Ctrl+P` list
+   navigation (allowed, pre-existing) and the terminal's pass-through. The terminal module's claim that no shell uses `Alt+1` /
+   `Alt+0` was wrong (readline's and PSReadLine's digit argument): its doc now states the trade-off (the IDE's own terminal does
+   the same). `Ctrl+E`, `Ctrl+P`, `Ctrl+K` still reach the shell (`terminal/view_tests.rs`).
+4. `git_review.rs` run through rustfmt (it was clean before; the crates as a whole are not, so nothing else was formatted).
+
+**Checked, no change**
+- [17] The cause holds: the footer sums the turn's `Usage` events (each request's whole prompt), the meter is one prompt. The
+  turn's event stream carries only the main loop's `Usage` (the review drains its own events, subagents fold theirs into their
+  summary, compression emits none), so `note_context` is fed by the main loop only. Keyed by session id: no cross-thread race and
+  no reset needed on a switch; a session not run since the start falls back to the store's last row (which can be a review's row:
+  the earlier behaviour). A manual compression leaves the meter at the last prompt until the next request (as before). The Tauri
+  app's `usage_snapshot(id, None)` (its session list) now prefers the remembered value too: an improvement. Labels and tooltips
+  are accurate.
+- `base_changes`: about 6 git processes; measured on this repository, ~0.3 s on top of ~0.15 s for the existing status read. It
+  runs only inside `header_info`, in `background_spawn`, coalesced (one read at a time), at open, turn end, after a push or revert,
+  and on window activation only when the last read is stale. Not per frame or per render: no caching added.
+- Theme: Settings > Appearance and the palette's "Cycle theme" (`Ctrl+Alt+Shift+A`) remain; `toggle_theme` and
+  `SidebarEvent::ToggleTheme` are gone with no other reference. Pane borders: cursor and drag intact (workspace test); there is
+  still no keyboard resize (known since CP8.1).
+- Visual-check findings: (1) chevron: decided above. (2) Light context track: decoration; the fill and the `27k / 200k` text
+  carry the value and are legible; left as t3code has it. (3) "openro..." in the composer footer: not reproduced. Every card in
+  `composer-t3-*` shows the full "fixture-model Medium", and the existing layout test asserts `no_overflow("model-chip/label")` at
+  three widths. (4) The "Go to file" chip now reads Ctrl+Shift+N: expected.
+
+**Snapshots accepted** (each looked at by me, cropped, baseline above actual): `palette` (Ctrl+Shift+A), `app-frame`, `sidebar`,
+`sidebar-more`, `sidebar-waiting`, `empty-states` (theme button gone), `composer`, `composer-menus`, `composer-asks` (meter gone,
+nothing else moved), `thread-live`, `thread-tools-footer` ("over 12 requests", fits), `panel-files` (Ctrl+Shift+N chip), each in
+`-t3-light` and `-t3-dark`; new `thread-details-t3-{light,dark}` after the Push change (notes "2 commits", "up to date", "no
+branch").
+
+**Checks** (`CARGO_TARGET_DIR=target/claude`): `cargo test -p hermes_core` 169 passed; `cargo test -p hermes-desktop` passed
+(needs Hermes's `dist-webapp`: copied from the main checkout for the run, removed after); `cargo test -p hermes-native` 754 passed,
+2 ignored; `cargo build --workspace --locked` ok; `scripts/native/check.ps1` all ok (final run without `-Update`, after accepting the 26 images below); `native-thread-check.ps1` ok; `native-approval-check.ps1` ok; `scripts/native/a11y-check.ps1` ok; `scripts/clean-test-temp.ps1`: dry run listed 13 `.tmp*` test folders (2.9 MB), `-Delete` removed 13. No process of ours left running.
+
+**Left, not verified**
+- `Ctrl+`` on the user's Greek layout, and AltGr: the headless tests parse keystrokes, they do not go through a keyboard layout.
+  On layouts where AltGr+S makes a character, `Ctrl+Alt+S` opens Settings instead (the same class as CP2's `Ctrl+Alt+B`).
+  `Ctrl+J` and `Alt+F12` remain for the drawer, `Ctrl+,` for settings.
+- A real push needing credentials (HTTPS credential manager, SSH passphrase): only the local bare remote was exercised. A prompt
+  is refused, or killed after 30 s, by design, so a remote needing an interactive login fails with git's message.
+- Tab order through the card and Narrator reading the armed Push on a live window; the 100% and 150% pictures.
+- The card observes the composer of the moment the thread opened (the frame makes both in the same update; fine today).

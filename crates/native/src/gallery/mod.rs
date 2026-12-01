@@ -12,6 +12,7 @@ mod button;
 mod composer;
 mod design;
 mod frame;
+mod details;
 mod header;
 mod hermes;
 mod panel;
@@ -154,6 +155,7 @@ register_stories![
     thread::TOOLS_GROUP,
     thread::TOOLS_FOOTER,
     header::THREAD_HEADER,
+    details::THREAD_DETAILS,
     panel::PANEL_DIFF,
     panel_files::PANEL_FILES,
     panel_files::FILE_FINDER,

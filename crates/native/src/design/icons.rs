@@ -23,6 +23,7 @@ icon_assets!(
         ChevronsDownUp,
         Columns2,
         ChartColumn,
+        CloudUpload,
         CircleDashed,
         CircleDot,
         CircleDotDashed,

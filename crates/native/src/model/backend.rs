@@ -62,7 +62,7 @@ use crate::thread::composer::data::{
 use crate::thread::composer::mention::{CommandOrigin, CommandSpec, Suggestion};
 use crate::thread::data::{Attachment, HistoryItem, HistoryPage, items_from_entries, page};
 use crate::terminal::{fixture::FixturePty, session::Pty};
-use crate::thread::header_data::{Exported, GitState, GitSummary, HeaderInfo};
+use crate::thread::header_data::{BaseChanges, Exported, GitState, GitSummary, HeaderInfo};
 use crate::thread::recording::Recording;
 
 /// The sidebar's view of the backend. Methods block; see the module docs.
@@ -104,6 +104,18 @@ pub trait Backend: Send + Sync + 'static {
     /// folder. Runs `git`, so it blocks.
     fn header_info(&self, _session: &str) -> Result<HeaderInfo, String> {
         Err("Thread details are not available here.".to_string())
+    }
+    /// Opens the thread's folder in `editor` (else the user's choice, Settings ▸ General); the
+    /// name of what opened it ("Zed"). The thread details' "Open in" row (CP8.2). Starts a
+    /// program: blocking.
+    fn open_folder(&self, _session: &str, _editor: Option<Editor>) -> Result<String, String> {
+        Err("Opening the folder is not available here.".to_string())
+    }
+    /// Pushes the thread's branch to the upstream it already has (that branch only, never forced,
+    /// no tags; see `hermes_core::git_review::push_upstream`); what happened, or why it failed. The thread details' "Push" row (CP8.2). Talks to the network:
+    /// blocking, and slow.
+    fn git_push(&self, _session: &str) -> Result<String, String> {
+        Err("Pushing is not available here.".to_string())
     }
     /// The thread as a file's content (Markdown or HTML), for the save dialog.
     fn export(
@@ -396,9 +408,44 @@ pub fn git_state(cwd: &str) -> GitState {
         return GitState::NoFolder;
     }
     match hermes_core::git::repo_status(folder) {
-        Some(status) => GitState::Repo(GitSummary::from_status(&status)),
+        Some(status) => {
+            let mut summary = GitSummary::from_status(&status);
+            summary.vs_base = base_changes(folder);
+            GitState::Repo(summary)
+        }
         None => GitState::NoRepo,
     }
+}
+
+/// The lines the folder's checkout differs from the repository's trunk by: the branch's commits
+/// and the working tree together (what the thread details' "Changes vs origin/main" counts).
+/// `None` when the repository has no trunk to compare with. A few `git` processes: blocking.
+pub fn base_changes(folder: &std::path::Path) -> Option<BaseChanges> {
+    let trunk = hermes_core::git_review::base_branches(folder)
+        .into_iter()
+        .find(|b| b.is_default)?
+        .name;
+    // The remote's copy of the trunk when there is one ("vs origin/main"): what the branch would
+    // be merged into; else the local branch.
+    let remote = format!("origin/{trunk}");
+    let trunk = if trunk.starts_with("origin/")
+        || !hermes_core::git::git(folder, &["rev-parse", "--verify", "--quiet", &remote]).0
+    {
+        trunk
+    } else {
+        remote
+    };
+    let base = hermes_core::git::git_line(folder, &["merge-base", "HEAD", &trunk]);
+    if base.is_empty() {
+        return None;
+    }
+    // "Since this commit, plus untracked files": the working tree against the merge base.
+    let list = hermes_core::git_review::review_list(folder, "lastTurn", Some(&base));
+    Some(BaseChanges {
+        base: trunk,
+        added: list.files.iter().map(|f| f.added).sum(),
+        removed: list.files.iter().map(|f| f.removed).sum(),
+    })
 }
 
 /// The composer's name for one of the runtime's modes.
@@ -1325,6 +1372,16 @@ impl Backend for CoreBackend {
         panel_backend::project_open(&self.core, session, path, line, &editor)
     }
 
+    fn open_folder(&self, session: &str, editor: Option<Editor>) -> Result<String, String> {
+        let editor = editor
+            .unwrap_or_else(|| self.editor.lock().unwrap_or_else(|e| e.into_inner()).clone());
+        panel_backend::open_folder(&self.core, session, &editor)
+    }
+
+    fn git_push(&self, session: &str) -> Result<String, String> {
+        panel_backend::push(&self.core, session)
+    }
+
     fn set_editor(&self, editor: Editor) {
         *self.editor.lock().unwrap_or_else(|e| e.into_inner()) = editor;
     }
@@ -1391,6 +1448,8 @@ pub struct FixtureBackend {
     /// [`FixtureBackend::default_header`]).
     headers: Mutex<HashMap<String, HeaderInfo>>,
     header_reads: Mutex<usize>,
+    /// How many times each thread's controls were read.
+    control_reads: Mutex<std::collections::HashMap<String, usize>>,
     exports: Mutex<Vec<(String, hermes_core::export::Format)>>,
     /// The composer's footer: each thread's controls (a thread without set ones gets the default).
     controls: Mutex<HashMap<String, Controls>>,
@@ -1421,6 +1480,10 @@ pub struct FixtureBackend {
     /// The editor the model handed over, and each editor a file was opened with.
     editor: Mutex<Editor>,
     editors_used: Mutex<Vec<Editor>>,
+    /// The thread details card's operations that reached the fixture: `open <session> <editor>`
+    /// and `push <session>`, and a failure the next push answers with.
+    folder_ops: Mutex<Vec<String>>,
+    push_failure: Mutex<Option<String>>,
     /// The settings screens' fake data and what was asked of it.
     settings: Arc<crate::settings::fixture::FixtureSettings>,
 }
@@ -1490,6 +1553,7 @@ impl FixtureBackend {
             thread_ops: Mutex::default(),
             headers: Mutex::default(),
             header_reads: Mutex::default(),
+            control_reads: Mutex::default(),
             exports: Mutex::default(),
             controls: Mutex::default(),
             choices: Mutex::new(Self::default_choices()),
@@ -1506,6 +1570,8 @@ impl FixtureBackend {
             quiet_terminals: std::sync::atomic::AtomicBool::new(false),
             editor: Mutex::default(),
             editors_used: Mutex::default(),
+            folder_ops: Mutex::default(),
+            push_failure: Mutex::default(),
             settings: Arc::new(crate::settings::fixture::FixtureSettings::sample()),
         })
     }
@@ -1518,6 +1584,17 @@ impl FixtureBackend {
     /// The editor the model last handed over.
     pub fn editor(&self) -> Editor {
         self.editor.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// The thread details' operations that reached the fixture, in order (`open t1 zed`,
+    /// `push t1`).
+    pub fn folder_ops(&self) -> Vec<String> {
+        self.folder_ops.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// The next push fails with `why`.
+    pub fn fail_push(&self, why: &str) {
+        *self.push_failure.lock().unwrap_or_else(|e| e.into_inner()) = Some(why.to_string());
     }
 
     /// The editor each opened file used, in order.
@@ -1695,6 +1772,15 @@ impl FixtureBackend {
     }
 
     /// How many times the header was read (the "not per frame" tests count it).
+    pub fn control_reads(&self, session: &str) -> usize {
+        self.control_reads
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(session)
+            .copied()
+            .unwrap_or(0)
+    }
+
     pub fn header_reads(&self) -> usize {
         *self.header_reads.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -1967,6 +2053,12 @@ impl Backend for FixtureBackend {
     }
 
     fn controls(&self, session: &str) -> Result<Controls, String> {
+        *self
+            .control_reads
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(session.to_string())
+            .or_default() += 1;
         Ok(self
             .controls
             .lock()
@@ -2300,6 +2392,26 @@ impl Backend for FixtureBackend {
         let editor = self.editor();
         self.editors_used.lock().unwrap_or_else(|e| e.into_inner()).push(editor);
         self.project().open(session, path, line)
+    }
+
+    fn open_folder(&self, session: &str, editor: Option<Editor>) -> Result<String, String> {
+        let editor = editor.unwrap_or_else(|| self.editor());
+        self.folder_ops
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(format!("open {session} {}", editor.key()));
+        Ok("the fixture editor".to_string())
+    }
+
+    fn git_push(&self, session: &str) -> Result<String, String> {
+        self.folder_ops
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(format!("push {session}"));
+        match self.push_failure.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            Some(why) => Err(why),
+            None => Ok("Pushed the branch.".to_string()),
+        }
     }
 
     fn set_editor(&self, editor: Editor) {

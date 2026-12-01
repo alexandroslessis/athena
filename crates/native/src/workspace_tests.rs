@@ -763,3 +763,88 @@ fn cycling_the_theme_repaints_and_is_remembered() {
     let after = layout(&mut cx, handle).color_of("sidebar");
     assert_ne!(before, after);
 }
+
+/// CP8.2, finding 21: Zed's JetBrains keymap. `Ctrl+`` and `Alt+F12` toggle the terminal drawer as
+/// `Ctrl+J` does; `Alt+1` is the files tool window and `Alt+0` the changes one (pressed again while
+/// they show, they close the panel); `Ctrl+Shift+A` and `Ctrl+Shift+P` open the actions; `Ctrl+E`
+/// and `Ctrl+Shift+N` the file finder (there is no thread open in this frame: it opens nothing but
+/// the key is bound); `Ctrl+Alt+S` the settings.
+#[core::prelude::v1::test]
+fn the_jetbrains_keys_work_the_drawer_the_tool_windows_the_actions_and_the_settings() {
+    let mut cx = headless_app();
+    let handle = open(&mut cx, MEDIUM, UiState::default());
+    // The drawer: all three keys.
+    for key in ["ctrl-`", "alt-f12", "ctrl-j"] {
+        press(&mut cx, handle, key);
+        assert!(layout(&mut cx, handle).get("drawer").is_ok(), "{key} opens");
+        press(&mut cx, handle, key);
+        assert!(layout(&mut cx, handle).get("drawer").is_err(), "{key} closes");
+    }
+    // The files tool window: opens the panel on Files, closes it when pressed again; the changes
+    // window likewise; from one to the other the panel stays open.
+    let tab = |cx: &mut HeadlessAppContext| {
+        with(cx, handle, |ws, _, cx| {
+            (ws.state().right_panel.open, ws.right_panel().read(cx).active_tab())
+        })
+    };
+    press(&mut cx, handle, "alt-1");
+    assert_eq!(tab(&mut cx), (true, crate::panel::Tab::Files));
+    press(&mut cx, handle, "alt-0");
+    assert_eq!(tab(&mut cx), (true, crate::panel::Tab::Diff));
+    press(&mut cx, handle, "alt-0");
+    assert!(!tab(&mut cx).0, "alt-0 again closes it");
+    press(&mut cx, handle, "ctrl-shift-e");
+    assert_eq!(tab(&mut cx), (true, crate::panel::Tab::Files));
+    press(&mut cx, handle, "ctrl-shift-e");
+    assert!(!tab(&mut cx).0);
+    press(&mut cx, handle, "ctrl-shift-g");
+    assert_eq!(tab(&mut cx), (true, crate::panel::Tab::Diff));
+    press(&mut cx, handle, "ctrl-shift-g");
+    // The actions palette: both keys, and the same one again closes it.
+    for key in ["ctrl-shift-a", "ctrl-shift-p"] {
+        press(&mut cx, handle, key);
+        assert!(with(&mut cx, handle, |ws, _, _| ws.palette_open()), "{key}");
+        press(&mut cx, handle, key);
+        assert!(!with(&mut cx, handle, |ws, _, _| ws.palette_open()), "{key} closes");
+    }
+    // The settings.
+    press(&mut cx, handle, "ctrl-alt-s");
+    assert!(with(&mut cx, handle, |ws, _, _| ws.settings().is_some()));
+}
+
+/// CP8.2, finding 22: the pointer over a pane's border changes nothing about how the border looks;
+/// it still drags and its cursor still shows.
+#[core::prelude::v1::test]
+fn a_border_is_not_highlighted_when_the_pointer_is_over_it_and_still_drags() {
+    let mut cx = headless_app();
+    let handle = open(&mut cx, LARGE, state_with(true, true, true));
+    let l = layout(&mut cx, handle);
+    for name in ["sidebar-handle", "right-handle", "drawer-handle"] {
+        let before = l.color_of(name);
+        let at = grab(&l, name);
+        cx.update_window(handle, |_, window, cx| window.pointer_move(at, None, cx))
+            .unwrap();
+        cx.run_until_parked();
+        draw(&mut cx, handle);
+        let over = layout(&mut cx, handle);
+        assert_eq!(over.color_of(name), before, "{name}: no hover fill");
+        assert_eq!(over.color_of(name), None, "{name} has no fill of its own");
+    }
+    // Dragging works as before: the right panel's border to the left grows it.
+    let (right0, main0) = (width(&l, "right-panel"), width(&l, "main"));
+    drag(&mut cx, handle, grab(&l, "right-handle"), point(px(1300.), px(300.)));
+    let l = layout(&mut cx, handle);
+    assert!(width(&l, "right-panel") > right0 && width(&l, "main") < main0);
+}
+
+/// CP8.2, finding 1: the sidebar's footer has settings and usage; the theme picker is gone (the
+/// theme stays in Settings ▸ Appearance and `Ctrl+Alt+Shift+A`).
+#[core::prelude::v1::test]
+fn the_sidebar_footer_has_no_theme_button() {
+    let mut cx = headless_app();
+    let handle = open(&mut cx, MEDIUM, UiState::default());
+    let l = layout(&mut cx, handle);
+    assert!(l.get("sidebar-footer").is_ok());
+    assert!(l.get("settings").is_ok() && l.get("usage").is_ok());
+    assert!(l.get("theme").is_err(), "no theme button in the sidebar");
+}

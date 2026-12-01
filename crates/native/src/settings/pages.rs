@@ -723,8 +723,13 @@ fn sandbox(ctx: &Ctx) -> Vec<GroupSpec> {
 fn keybindings() -> Vec<GroupSpec> {
     let mut groups: Vec<GroupSpec> = Vec::new();
     for command in crate::keymap::COMMANDS {
+        let labels = crate::keymap::shortcut_labels(command);
+        let also = match labels.get(1..) {
+            Some(rest) if !rest.is_empty() => format!("  ·  also {}", rest.join(", ")),
+            _ => String::new(),
+        };
         let row = RowSpec::new(format!("key:{}", command.id), command.title)
-            .describe(command.id)
+            .describe(format!("{}{also}", command.id))
             .control(match crate::keymap::shortcut_label(command) {
                 Some(label) => Control::Keys(label),
                 None => Control::Text {

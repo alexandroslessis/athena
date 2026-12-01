@@ -607,6 +607,73 @@ pub fn push(cwd: &Path) -> Outcome {
     Ok(())
 }
 
+/// Pushes the checked-out branch to the upstream it already has, and nothing else: the native
+/// thread details' Push (CP8.2; ours, not Hermes's). Stricter than [`push`]:
+/// - only a branch with an upstream (no `-u origin` publishing a new branch from a click);
+/// - `push.default=simple` for this call whatever the user's config says (a `matching` config
+///   would push every branch), so git pushes the current branch alone, and refuses when the
+///   upstream has another name (a feature branch tracking `origin/main` is not pushed to main);
+/// - no tags (`--no-follow-tags`), submodules only checked, never forced;
+/// - no prompt can wait for an answer: no stdin, `GIT_TERMINAL_PROMPT=0`, the credential
+///   manager non-interactive, and the call killed after [`GIT_TIMEOUT`] ([`run`]).
+///
+/// What happened, as a sentence; on failure git's message with any credentials in a URL masked.
+pub fn push_upstream(cwd: &Path) -> Outcome<String> {
+    let branch = git_line(cwd, &["symbolic-ref", "--quiet", "--short", "HEAD"]);
+    if branch.is_empty() {
+        return Err("HEAD is not on a branch: there is nothing to push.".into());
+    }
+    let upstream = git_line(
+        cwd,
+        &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"],
+    );
+    if upstream.is_empty() {
+        return Err(format!(
+            "The branch {branch} has no upstream yet: publish it once with `git push -u <remote> {branch}`."
+        ));
+    }
+    let args = [
+        "-c",
+        "push.default=simple",
+        "push",
+        "--no-follow-tags",
+        "--recurse-submodules=check",
+    ];
+    let (ok, out, err) = run("git", cwd, &args);
+    if !ok {
+        let why = [err.trim(), out.trim()]
+            .into_iter()
+            .find(|text| !text.is_empty())
+            .unwrap_or("git push failed");
+        return Err(mask_credentials(why));
+    }
+    Ok(format!("Pushed {branch} to {upstream}."))
+}
+
+/// `text` with the user and password of every `scheme://user:secret@host` URL in it replaced by
+/// `***` (a remote URL with a token in it, echoed in git's error, never reaches the screen).
+pub fn mask_credentials(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("://") {
+        let (head, tail) = rest.split_at(at + 3);
+        out.push_str(head);
+        // The authority ends at the first `/`, whitespace or quote; credentials end at its last `@`.
+        let end = tail
+            .find(|c: char| c == '/' || c.is_whitespace() || c == '\'' || c == '"')
+            .unwrap_or(tail.len());
+        match tail[..end].rfind('@') {
+            Some(user_end) => {
+                out.push_str("***");
+                rest = &tail[user_end..];
+            }
+            None => rest = tail,
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 /// The diff that will commit and the recent subjects, for
 /// drafting a message. Credential files are left out of the diff.
 pub fn commit_context(cwd: &Path) -> CommitContext {
@@ -1453,5 +1520,85 @@ mod tests {
         );
         assert!(branches(dir.path()).is_empty());
         assert_eq!(commit_context(dir.path()).diff, "");
+    }
+
+    /// CP8.2: the native Push goes to the existing upstream only, pushes the current branch alone
+    /// (even with `push.default=matching`), no tags, never a differently named upstream, and says
+    /// what it did. The remote is a local bare repository in the test's folder.
+    #[test]
+    fn push_upstream_pushes_the_current_branch_to_its_upstream_and_nothing_else() {
+        let dir = repo();
+        let cwd = dir.path();
+        let remote_dir = hermes_testdir::tempdir().unwrap();
+        let remote = remote_dir.path().join("remote.git");
+        let remote_arg = remote.display().to_string();
+        git_ok(cwd, &["init", "-q", "--bare", "-b", "main", &remote_arg]).unwrap();
+        git_ok(cwd, &["remote", "add", "origin", &remote_arg]).unwrap();
+        let on_remote =
+            |reference: &str| git_line(&remote, &["rev-parse", "--verify", "--quiet", reference]);
+        let commit = |file: &str| {
+            std::fs::write(cwd.join(file), file).unwrap();
+            git_ok(cwd, &["add", "-A"]).unwrap();
+            git_ok(cwd, &["commit", "-q", "-m", file]).unwrap();
+        };
+        // No upstream: refused, nothing published.
+        let refused = push_upstream(cwd).unwrap_err();
+        assert!(refused.contains("no upstream"), "{refused}");
+        assert!(on_remote("refs/heads/main").is_empty());
+        git_ok(cwd, &["push", "-q", "-u", "origin", "main"]).unwrap();
+        // Another branch with an upstream of its own, ahead too; the user's config would push
+        // every matching branch and follow tags.
+        git_ok(cwd, &["checkout", "-q", "-b", "other"]).unwrap();
+        git_ok(cwd, &["push", "-q", "-u", "origin", "other"]).unwrap();
+        commit("other.txt");
+        git_ok(cwd, &["checkout", "-q", "main"]).unwrap();
+        git_ok(cwd, &["config", "push.default", "matching"]).unwrap();
+        git_ok(cwd, &["config", "push.followTags", "true"]).unwrap();
+        commit("b.txt");
+        git_ok(cwd, &["tag", "-a", "v9", "-m", "a tag"]).unwrap();
+        let said = push_upstream(cwd).unwrap();
+        assert_eq!(said, "Pushed main to origin/main.");
+        assert_eq!(
+            on_remote("refs/heads/main"),
+            git_line(cwd, &["rev-parse", "main"])
+        );
+        assert_ne!(
+            on_remote("refs/heads/other"),
+            git_line(cwd, &["rev-parse", "other"]),
+            "the other branch stays where it was"
+        );
+        assert!(on_remote("refs/tags/v9").is_empty(), "no tags");
+        // A branch tracking an upstream of another name is not pushed there.
+        git_ok(
+            cwd,
+            &["checkout", "-q", "-b", "feature", "--track", "origin/main"],
+        )
+        .unwrap();
+        commit("c.txt");
+        let before = on_remote("refs/heads/main");
+        assert!(push_upstream(cwd).is_err());
+        assert_eq!(on_remote("refs/heads/main"), before, "main did not move");
+        // A detached HEAD has nothing to push.
+        git_ok(cwd, &["checkout", "-q", "--detach"]).unwrap();
+        assert!(push_upstream(cwd).unwrap_err().contains("not on a branch"));
+    }
+
+    #[test]
+    fn credentials_in_urls_are_masked() {
+        assert_eq!(
+            mask_credentials(
+                "fatal: unable to access 'https://user:ghp_secret@github.com/o/r.git/': 403"
+            ),
+            "fatal: unable to access 'https://***@github.com/o/r.git/': 403"
+        );
+        assert_eq!(
+            mask_credentials("To https://x-access-token:abc@host/r and http://plain.host/x"),
+            "To https://***@host/r and http://plain.host/x"
+        );
+        assert_eq!(mask_credentials("no url here"), "no url here");
+        assert_eq!(
+            mask_credentials("ssh://git@host:22/r"),
+            "ssh://***@host:22/r"
+        );
     }
 }

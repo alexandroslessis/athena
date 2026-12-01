@@ -616,6 +616,30 @@ prices) is `hermes_core`'s `usage` tests, the query `hermes_store`'s `usage_rows
 hermes-native-gallery`): every story in every state, with t3code's default / GPUI Kit / Zed One and
 light / dark switches, for a person to judge hover, press and focus by hand (the user's checklist).
 
+### The thread details card, the keys and the frame (CP8.2)
+
+- `thread/header_tests.rs`, `mod details` (the header's rig with the card on or off: `rig_full(.., details, ..)`; the header's own tests
+  run with it off, so the branch is a chip): the card at the top right of the thread area (280 px, 12 px from the corner) at 1920 and
+  not at 1100 unless the toggle says so; rows 32 px in the order open, branch, push, changes, context; the toggle in the title bar and
+  `native-ui.json`'s `details`; the git chip leaving while the card is up; Open in (`FixtureBackend::folder_ops`: `open t1 auto`,
+  `open t1 vscode`), Push (one click only arms it, the second pushes; unconfirmed it disarms after `CONFIRM_WINDOW`; a success and a
+  refused one as toasts, git read again; disabled with a reason without a branch, without an upstream, with nothing ahead), Changes
+  opening the diff tab, sections leaving with nothing to say, long names; and `base_changes`, the upstream in `git_state` and
+  `push_upstream` against real repositories made with `git init` in a `hermes_testdir` folder (a trunk, a feature branch, a bare
+  `origin`). `hermes_core` `git_review::tests::push_upstream_pushes_the_current_branch_to_its_upstream_and_nothing_else` (no
+  upstream refused, `push.default=matching` and `push.followTags` in the repository's config ignored, a differently named upstream
+  refused, a detached head refused; the remote is a local bare repository) and `credentials_in_urls_are_masked`. No test pushes
+  to a real remote.
+- `keymap.rs`: the JetBrains defaults, and **`no_two_actions_share_a_key_in_the_same_context`**, which registers every binding of the
+  app (`keymap::bind_all`, Kit's included) in a headless app and fails on two actions with one key sequence in one key context;
+  **`no_text_field_or_list_takes_a_commands_key`** fails when a narrower context (a text field, a list) binds a command's key, apart
+  from the terminal's pass-through and the palette's and finder's `Ctrl+N` / `Ctrl+P`.
+  `workspace_tests.rs`: the JetBrains keys at work (``Ctrl+` ``, `Alt+F12`, `Alt+1`, `Alt+0`, `Ctrl+Shift+A`, `Ctrl+Alt+S`) and the pane
+  borders having no hover fill. `terminal/view_tests.rs` checks every key of every command is either reserved for the app in the
+  terminal or passed to the shell.
+- `hermes_core` `settings_tests::the_context_is_the_last_prompt_not_the_sum_of_a_turns_requests`: the context is the turn loop's last
+  request, not the sum and not the review's row (finding 17).
+
 ### Accessibility, keyboard, scaling and first run (CP8.1)
 
 All headless, in `cargo test -p hermes-native` unless said:

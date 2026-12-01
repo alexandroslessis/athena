@@ -698,6 +698,9 @@ mod tests {
                 "Focus next region",
                 "Focus previous region",
                 "Open settings",
+                "Show project files",
+                "Show changes",
+                "Toggle thread details",
             ]
         );
         let first_five: Vec<Item> = items.into_iter().take(5).collect();

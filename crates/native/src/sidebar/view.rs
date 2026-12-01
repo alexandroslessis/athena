@@ -28,8 +28,6 @@ pub enum SidebarEvent {
     OpenPalette,
     OpenSettings,
     OpenUsage,
-    /// The footer's theme button.
-    ToggleTheme,
     /// The remembered part changed (a folder closed, a colour picked): write it down.
     PrefsChanged(Prefs),
 }

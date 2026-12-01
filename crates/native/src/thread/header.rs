@@ -17,7 +17,10 @@
 //!   opens the same menu. Entries that cannot be used now are disabled ([`menu_entries`]).
 //! - **The git branch and status** of the thread's folder: the branch (or "detached HEAD"), ahead
 //!   and behind arrows, `+N -M` for the uncommitted lines, a tooltip with the counts. Nothing for
-//!   a folder that is not a repository; "folder missing" for one that is gone.
+//!   a folder that is not a repository; "folder missing" for one that is gone. Since CP8.2 this
+//!   chip shows only while the thread details card ([`super::details`], which has the branch, the
+//!   changes against the trunk, Push and the context meter) is not on screen: the frame says so
+//!   ([`ThreadHeader::set_git_chip`]).
 //! - **The model in use**, read only (the picker is Phase 5).
 //!
 //! The data ([`HeaderInfo`]) is read by the thread model in the background when the thread opens,
@@ -39,7 +42,8 @@
 //! (the toggles). Gallery story: `thread-header`.
 //!
 //! Not copied: the menu opens from a chevron that is always visible (t3code's appears on hover and
-//! the whole title is the button); the git state is a chip in the bar (t3code has a details card);
+//! the whole title is the button); the git state is a chip in the bar while the details card is
+//! hidden (t3code has only the card);
 //! the parent-thread crumb and the guest-share indicator (we have neither); the menu lacks
 //! "Find in thread", "Settle", "Snooze", "Regenerate title", "Mark unread", "Project settings" and
 //! "Delete" (the sidebar's confirmed flow is the way to delete).
@@ -139,6 +143,9 @@ pub struct ThreadHeader {
     room: f32,
     /// The user's project colours (the sidebar's), set by the frame.
     colors: BTreeMap<String, String>,
+    /// Whether the git chip shows: not while the details card, which has the branch, is on screen
+    /// (set by the frame).
+    git_chip: bool,
     picker: SavePicker,
     _subscriptions: Vec<Subscription>,
 }
@@ -170,6 +177,7 @@ impl ThreadHeader {
             rename: None,
             room: f32::INFINITY,
             colors: BTreeMap::new(),
+            git_chip: true,
             picker: SavePicker::Dialog,
             _subscriptions: subscriptions,
         }
@@ -202,6 +210,11 @@ impl ThreadHeader {
         if &self.colors != colors {
             self.colors = colors.clone();
         }
+    }
+
+    /// Tells the header whether to show the git chip (the frame, every frame).
+    pub fn set_git_chip(&mut self, shown: bool) {
+        self.git_chip = shown;
     }
 
     /// Whether the title field is open.
@@ -774,8 +787,7 @@ impl Render for ThreadHeader {
             .child(separator)
             .child(title)
             .when_some(
-                chips
-                    .git
+                (chips.git && self.git_chip)
                     .then(|| info.as_ref().and_then(|i| self.git_chip(i, &palette)))
                     .flatten(),
                 |row, chip| row.child(chip),

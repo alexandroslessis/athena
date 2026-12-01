@@ -1,10 +1,38 @@
 //! Actions and keybindings. Every user-visible action is a GPUI action with a name; the one
-//! table here ([`COMMANDS`]) lists them with their title, their default shortcut and the t3code
+//! table here ([`COMMANDS`]) lists them with their title, their default shortcuts and the t3code
 //! command they follow, and is what the command palette lists and what [`bind`] registers.
-//! Shortcuts are t3code's defaults with `mod` read as `Ctrl` (`DEFAULT_KEYBINDINGS` in
-//! `packages/shared/src/keybindings.ts`), except where Windows already uses the key (see
-//! [`RESERVED`]); `Ctrl+Shift+P` is added for the palette (the VS Code habit). Later phases add
-//! commands to the table; a user keymap file is a later phase (README, "Zed's half").
+//!
+//! **The default keys are Zed's JetBrains keymap** (CP8.2, the user's request): Zed's
+//! `assets/keymaps/linux/jetbrains.json` laid over `default-windows.json`, read for which key each
+//! JetBrains action has, and mapped onto the actions *this* app has (the table below is ours,
+//! written from that reading; no Zed code). A command can have several keys: the first is the one
+//! the palette, the tooltips and the Keybindings page show, the others also work. Where JetBrains
+//! has no equivalent the key of earlier checkpoints (t3code's, `mod` read as `Ctrl`) stays:
+//! `Ctrl+K` and `Ctrl+N` are such (JetBrains uses them for the commit window and "Go to class",
+//! which this app does not have); `Ctrl+Shift+P`, `Ctrl+P` and `Ctrl+,` stay as second keys (Zed's
+//! own defaults, and what the earlier builds used). Keys Windows already uses are never bound
+//! (see [`RESERVED`]).
+//!
+//! | Command | Keys (the first is shown) | From |
+//! |---|---|---|
+//! | Show all actions | `Ctrl+Shift+A`, `Ctrl+Shift+P` | JetBrains "Find Action"; Zed default |
+//! | Open command palette (threads, projects, actions) | `Ctrl+K` | t3code |
+//! | New thread | `Ctrl+N` | t3code; Zed's agent panel |
+//! | Toggle sidebar | `Ctrl+B` | Zed left dock |
+//! | Toggle right panel | `Ctrl+Alt+B` | Zed right dock |
+//! | Toggle terminal drawer | ``Ctrl+` ``, `Alt+F12`, `Ctrl+J` | Zed default; JetBrains "Terminal"; t3code |
+//! | Show project files | `Alt+1`, `Ctrl+Shift+E` | JetBrains "Project"; Zed default |
+//! | Show changes | `Alt+0`, `Ctrl+Shift+G` | JetBrains "Git" window; Zed default |
+//! | Go to file | `Ctrl+Shift+N`, `Ctrl+E`, `Ctrl+P` | JetBrains "Go to File", "Recent Files"; Zed default |
+//! | Open settings | `Ctrl+Alt+S`, `Ctrl+,` | JetBrains "Settings"; Zed default |
+//! | Cycle theme | `Ctrl+Alt+Shift+A` | ours |
+//! | Focus next / previous region | `F6`, `Shift+F6` | t3code |
+//!
+//! JetBrains keys this app has no action for are not bound: Shift Shift (search everywhere; GPUI
+//! has no double tap of a modifier), `Ctrl+Shift+F12` (hide all tool windows), `Shift+Escape`
+//! (hide the active one), `Ctrl+{` and `Ctrl+}` (previous and next tab), `Ctrl+Alt+Left/Right`
+//! (back and forward), `Shift+F6` as rename (`F2` stays the sidebar's), every editor, debugger and
+//! run key.
 //!
 //! t3code: `packages/shared/src/keybindings.ts` (`DEFAULT_KEYBINDINGS`), `apps/web/src/keybindings.ts`
 //! (`formatShortcutKeyLabel`), `apps/web/src/shortcuts/commandPaletteCommands.ts` (what the
@@ -26,6 +54,9 @@ gpui_kit::actions!(
         CycleTheme,
         FocusNextRegion,
         FocusPreviousRegion,
+        ShowFilesTab,
+        ShowChangesTab,
+        ToggleDetails,
     ]
 );
 
@@ -37,11 +68,11 @@ pub struct CommandDef {
     pub title: &'static str,
     /// The palette group.
     pub group: &'static str,
-    /// The default shortcut in GPUI's spelling (`ctrl-b`), if any.
-    pub keys: Option<&'static str>,
+    /// The default shortcuts in GPUI's spelling (`ctrl-b`); the first is the one shown.
+    pub keys: &'static [&'static str],
     /// A GPUI action to dispatch.
     pub make: fn() -> Box<dyn Action>,
-    /// Builds the key binding for the shortcut.
+    /// Builds the key binding for one of the shortcuts.
     pub bind: fn(&'static str) -> KeyBinding,
 }
 
@@ -64,81 +95,98 @@ pub const COMMANDS: &[CommandDef] = &[
         "commandPalette.toggle",
         "Open command palette",
         "General",
-        Some("ctrl-k"),
+        &["ctrl-k"],
         OpenCommandPalette
     ),
     command!(
         "commandPalette.actions",
         "Show all actions",
         "General",
-        Some("ctrl-shift-p"),
+        &["ctrl-shift-a", "ctrl-shift-p"],
         OpenActionPalette
     ),
-    command!(
-        "chat.new",
-        "New thread",
-        "Threads",
-        Some("ctrl-n"),
-        NewThread
-    ),
+    command!("chat.new", "New thread", "Threads", &["ctrl-n"], NewThread),
     command!(
         "sidebar.toggle",
         "Toggle sidebar",
         "View",
-        Some("ctrl-b"),
+        &["ctrl-b"],
         ToggleSidebar
     ),
     command!(
         "rightPanel.toggle",
         "Toggle right panel",
         "View",
-        Some("ctrl-alt-b"),
+        &["ctrl-alt-b"],
         ToggleRightPanel
     ),
     command!(
         "terminal.toggle",
         "Toggle terminal drawer",
         "View",
-        Some("ctrl-j"),
+        &["ctrl-`", "alt-f12", "ctrl-j"],
         ToggleDrawer
     ),
     // After the panel toggles: the palette's first rows (and its gallery story, which shows the
-    // first five actions) stay the ones they were. `Ctrl+P` is bound globally; CP6.3's terminal
-    // must let it through to the shell while it has the focus (a context binding there).
+    // first five actions) stay the ones they were. `Ctrl+P` and `Ctrl+E` are bound globally; the
+    // terminal lets them through to the shell while it has the focus (a context binding there).
     command!(
         "files.find",
         "Go to file",
         "Files",
-        Some("ctrl-p"),
+        &["ctrl-shift-n", "ctrl-e", "ctrl-p"],
         OpenFileFinder
     ),
     command!(
         "appearance.cycle",
         "Cycle theme",
         "View",
-        Some("ctrl-alt-shift-a"),
+        &["ctrl-alt-shift-a"],
         CycleTheme
     ),
     command!(
         "workspace.focusNext",
         "Focus next region",
         "View",
-        Some("f6"),
+        &["f6"],
         FocusNextRegion
     ),
     command!(
         "workspace.focusPrevious",
         "Focus previous region",
         "View",
-        Some("shift-f6"),
+        &["shift-f6"],
         FocusPreviousRegion
     ),
     command!(
         "settings.open",
         "Open settings",
         "General",
-        Some("ctrl-,"),
+        &["ctrl-alt-s", "ctrl-,"],
         OpenSettings
+    ),
+    // CP8.2: JetBrains' tool-window keys. `Alt+1` opens the project (files) tool window and,
+    // pressed again while it shows, closes it, as the IDE does; `Alt+0` the same for changes.
+    command!(
+        "files.show",
+        "Show project files",
+        "View",
+        &["alt-1", "ctrl-shift-e"],
+        ShowFilesTab
+    ),
+    command!(
+        "changes.show",
+        "Show changes",
+        "View",
+        &["alt-0", "ctrl-shift-g"],
+        ShowChangesTab
+    ),
+    command!(
+        "details.toggle",
+        "Toggle thread details",
+        "View",
+        &[],
+        ToggleDetails
     ),
 ];
 
@@ -163,9 +211,25 @@ pub const RESERVED: &[&str] = &[
 pub fn bind(cx: &mut App) {
     let bindings: Vec<KeyBinding> = COMMANDS
         .iter()
-        .filter_map(|c| c.keys.map(|keys| (c.bind)(keys)))
+        .flat_map(|c| c.keys.iter().map(|keys| (c.bind)(keys)))
         .collect();
     cx.bind_keys(bindings);
+}
+
+/// Registers every key binding of the app in the order the app needs: the commands first, the
+/// contexts after them, the terminal last (it takes some global keys back for the shell). The app
+/// and the test that looks for clashes both call this.
+pub fn bind_all(cx: &mut App) {
+    bind(cx);
+    crate::palette::bind(cx);
+    crate::panel::files::bind(cx);
+    crate::panel::finder::bind(cx);
+    crate::sidebar::keys::bind(cx);
+    crate::settings::bind(cx);
+    crate::thread::header::bind(cx);
+    crate::thread::composer::view::bind(cx);
+    // After the global bindings: the terminal takes some of them back for the shell.
+    crate::terminal::bind(cx);
 }
 
 /// The command called `id`.
@@ -173,11 +237,20 @@ pub fn find(id: &str) -> Option<&'static CommandDef> {
     COMMANDS.iter().find(|c| c.id == id)
 }
 
-/// The shortcut of `command` as shown to the user (`Ctrl+Shift+P`).
+/// The shortcut of `command` as shown to the user (`Ctrl+Shift+A`): its first key.
 pub fn shortcut_label(command: &CommandDef) -> Option<String> {
-    let keys = command.keys?;
+    command.keys.first().and_then(|keys| label_of(keys))
+}
+
+/// The label of one key spelling (`ctrl-shift-p` is `Ctrl+Shift+P`).
+fn label_of(keys: &'static str) -> Option<String> {
     let keystroke = gpui_kit::Keystroke::parse(keys).ok()?;
     Some(crate::design::kbd::chord_label(&keystroke))
+}
+
+/// Every shortcut of `command` as shown to the user, the main one first.
+pub fn shortcut_labels(command: &CommandDef) -> Vec<String> {
+    command.keys.iter().filter_map(|k| label_of(k)).collect()
 }
 
 /// A tooltip for the control that runs command `id`: `text` and the shortcut in parentheses
@@ -192,7 +265,7 @@ pub fn tooltip(id: &str, text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashSet;
+    use std::collections::{BTreeMap, HashSet};
 
     use super::*;
 
@@ -200,16 +273,17 @@ mod tests {
     fn every_default_shortcut_parses_and_is_unique() {
         let mut seen = HashSet::new();
         for command in COMMANDS {
-            let Some(keys) = command.keys else { continue };
-            let parsed = gpui_kit::Keystroke::parse(keys)
-                .unwrap_or_else(|e| panic!("{}: {keys:?} does not parse: {e}", command.id));
-            // Normalised, so `ctrl-shift-p` and `shift-ctrl-p` count as one.
-            let label = crate::design::kbd::chord_label(&parsed);
-            assert!(
-                seen.insert(label.clone()),
-                "{label} is bound twice ({})",
-                command.id
-            );
+            for keys in command.keys {
+                let parsed = gpui_kit::Keystroke::parse(keys)
+                    .unwrap_or_else(|e| panic!("{}: {keys:?} does not parse: {e}", command.id));
+                // Normalised, so `ctrl-shift-p` and `shift-ctrl-p` count as one.
+                let label = crate::design::kbd::chord_label(&parsed);
+                assert!(
+                    seen.insert(label.clone()),
+                    "{label} is bound twice ({})",
+                    command.id
+                );
+            }
         }
     }
 
@@ -228,7 +302,7 @@ mod tests {
             .map(|k| crate::design::kbd::chord_label(&gpui_kit::Keystroke::parse(k).unwrap()))
             .collect();
         for command in COMMANDS {
-            if let Some(label) = shortcut_label(command) {
+            for label in shortcut_labels(command) {
                 assert!(!reserved.contains(&label), "{} binds {label}", command.id);
                 // The Windows key belongs to the shell.
                 assert!(!label.contains("Win"), "{} binds {label}", command.id);
@@ -236,19 +310,120 @@ mod tests {
         }
     }
 
-    /// The defaults are t3code's with `mod` as Ctrl: sidebar Ctrl+B, terminal Ctrl+J, right panel
-    /// Ctrl+Alt+B, palette Ctrl+K, new thread Ctrl+N, F6 to cycle focus.
+    /// The defaults are Zed's JetBrains keymap where it has the action, t3code's where it has not
+    /// (CP8.2; the table is in the module's header).
     #[core::prelude::v1::test]
-    fn the_defaults_follow_t3code() {
-        let label = |id: &str| shortcut_label(find(id).unwrap()).unwrap();
-        assert_eq!(label("sidebar.toggle"), "Ctrl+B");
-        assert_eq!(label("terminal.toggle"), "Ctrl+J");
-        assert_eq!(label("rightPanel.toggle"), "Ctrl+Alt+B");
-        assert_eq!(label("commandPalette.toggle"), "Ctrl+K");
-        assert_eq!(label("commandPalette.actions"), "Ctrl+Shift+P");
-        assert_eq!(label("chat.new"), "Ctrl+N");
-        assert_eq!(label("workspace.focusNext"), "F6");
-        assert_eq!(label("workspace.focusPrevious"), "Shift+F6");
+    fn the_defaults_follow_the_jetbrains_keymap() {
+        let labels = |id: &str| shortcut_labels(find(id).unwrap());
+        assert_eq!(labels("terminal.toggle"), ["Ctrl+`", "Alt+F12", "Ctrl+J"]);
+        assert_eq!(labels("files.show"), ["Alt+1", "Ctrl+Shift+E"]);
+        assert_eq!(labels("changes.show"), ["Alt+0", "Ctrl+Shift+G"]);
+        assert_eq!(labels("commandPalette.actions"), ["Ctrl+Shift+A", "Ctrl+Shift+P"]);
+        assert_eq!(labels("files.find"), ["Ctrl+Shift+N", "Ctrl+E", "Ctrl+P"]);
+        assert_eq!(labels("settings.open"), ["Ctrl+Alt+S", "Ctrl+,"]);
+        // No JetBrains equivalent: the keys of the earlier builds (t3code's), unchanged.
+        assert_eq!(labels("sidebar.toggle"), ["Ctrl+B"]);
+        assert_eq!(labels("rightPanel.toggle"), ["Ctrl+Alt+B"]);
+        assert_eq!(labels("commandPalette.toggle"), ["Ctrl+K"]);
+        assert_eq!(labels("chat.new"), ["Ctrl+N"]);
+        assert_eq!(labels("workspace.focusNext"), ["F6"]);
+        assert_eq!(labels("workspace.focusPrevious"), ["Shift+F6"]);
+        assert_eq!(labels("appearance.cycle"), ["Ctrl+Alt+Shift+A"]);
+        // The first key is the one shown.
+        assert_eq!(
+            shortcut_label(find("terminal.toggle").unwrap()).as_deref(),
+            Some("Ctrl+`")
+        );
+        assert_eq!(
+            tooltip("terminal.toggle", "Toggle terminal drawer"),
+            "Toggle terminal drawer (Ctrl+`)"
+        );
+    }
+
+    /// CP8.2: two actions on one key in one key context would make the later registration silently
+    /// win. Registers every binding of the app (the Kit's own included) in a headless app and
+    /// groups them by key sequence and context.
+    #[test]
+    fn no_two_actions_share_a_key_in_the_same_context() {
+        let mut cx = crate::testing::headless_app();
+        cx.update(bind_all);
+        let seen: BTreeMap<(String, String), Vec<&'static str>> = cx.update(|cx| {
+            let keymap = cx.key_bindings();
+            let keymap = keymap.borrow();
+            let mut seen: BTreeMap<(String, String), Vec<&'static str>> = BTreeMap::new();
+            for binding in keymap.bindings() {
+                let keys = binding
+                    .keystrokes()
+                    .iter()
+                    .map(|k| crate::design::kbd::chord_label(k.inner()))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let context = binding
+                    .predicate()
+                    .map_or_else(|| "(global)".to_string(), |p| format!("{p:?}"));
+                seen.entry((context, keys))
+                    .or_default()
+                    .push(binding.action().name());
+            }
+            seen
+        });
+        let clashes: Vec<String> = seen
+            .iter()
+            .filter(|(_, actions)| {
+                let distinct: HashSet<_> = actions.iter().collect();
+                distinct.len() > 1
+            })
+            .map(|((context, keys), actions)| format!("{keys} in {context}: {actions:?}"))
+            .collect();
+        assert!(clashes.is_empty(), "keys with two actions:\n{}", clashes.join("\n"));
+        // The test sees the bindings: a table that bound nothing would pass for nothing.
+        assert!(seen.len() > COMMANDS.len());
+    }
+
+    /// CP8.2: a command's key bound again in a narrower context (a text field, the finder, the
+    /// terminal) is taken there before the command sees it. Lists every such shadowing; the only
+    /// ones allowed are the terminal's (its pass-through to the shell, on purpose).
+    #[test]
+    fn no_text_field_or_list_takes_a_commands_key() {
+        let mut cx = crate::testing::headless_app();
+        cx.update(bind_all);
+        let ours: HashSet<String> = COMMANDS
+            .iter()
+            .flat_map(|c| shortcut_labels(c))
+            .collect();
+        let shadowed: Vec<String> = cx.update(|cx| {
+            let keymap = cx.key_bindings();
+            let keymap = keymap.borrow();
+            keymap
+                .bindings()
+                .filter_map(|binding| {
+                    let keys = binding
+                        .keystrokes()
+                        .iter()
+                        .map(|k| crate::design::kbd::chord_label(k.inner()))
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    let context = format!("{:?}", binding.predicate()?);
+                    (ours.contains(&keys) && !context.contains("Terminal"))
+                        .then(|| format!("{keys} in {context}: {}", binding.action().name()))
+                })
+                .collect()
+        });
+        // The palette's and the finder's list keys (next and previous row while the list is open,
+        // as in Zed and VS Code). Text fields take none: `Ctrl+E`, `Ctrl+P`, `Alt+1` typed in the
+        // composer run their command (none of them edits text on Windows).
+        let allowed = [
+            r#"Ctrl+N in Identifier("CommandPalette"): command_palette::SelectNext"#,
+            r#"Ctrl+P in Identifier("CommandPalette"): command_palette::SelectPrevious"#,
+            r#"Ctrl+N in Identifier("FileFinder"): command_palette::SelectNext"#,
+            r#"Ctrl+P in Identifier("FileFinder"): command_palette::SelectPrevious"#,
+        ];
+        let unexpected: Vec<&String> = shadowed
+            .iter()
+            .filter(|s| !allowed.contains(&s.as_str()))
+            .collect();
+        assert!(unexpected.is_empty(), "command keys taken by a context:\n{unexpected:#?}");
+        assert_eq!(shadowed.len(), allowed.len(), "{shadowed:#?}");
     }
 
     #[core::prelude::v1::test]

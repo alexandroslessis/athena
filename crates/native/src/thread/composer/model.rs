@@ -5,7 +5,7 @@
 //! What it keeps: the thread's controls as the core last reported them ([`Controls`]: the model,
 //! effort and mode, whether a turn runs, the queue of prompts waiting behind it, how full the
 //! context is), read in the background and read again when the core says something changed
-//! (`TurnStarted`, `TurnEnded`, `Idle`, `QueueChanged`, `QueuedFailed` events, forwarded by the
+//! (`TurnStarted`, `TurnEnded`, `Idle`, `QueueChanged`, `QueuedFailed`, and a request's `Usage`, events, forwarded by the
 //! app model); the model list the endpoints offer (asked when the picker opens); and, for a new
 //! thread, the picks that have no session to apply to yet.
 //!
@@ -450,7 +450,10 @@ impl ComposerModel {
                 cx.notify();
                 self.invalidate(cx);
             }
-            CoreEvent::TurnEnded { .. } | CoreEvent::QueueChanged { .. } => self.invalidate(cx),
+            // Each request of a turn tells how big its prompt was: the context meter follows.
+            CoreEvent::TurnEnded { .. }
+            | CoreEvent::QueueChanged { .. }
+            | CoreEvent::Usage { .. } => self.invalidate(cx),
             CoreEvent::QueuedFailed {
                 admission_id,
                 error,

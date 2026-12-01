@@ -1252,6 +1252,7 @@ impl ThreadModel {
                     let usage = live.usage.get_or_insert_with(Usage::default);
                     usage.input += input_tokens.unwrap_or(0).max(0);
                     usage.output += output_tokens.unwrap_or(0).max(0);
+                    usage.calls += 1;
                 }
             }
             CoreEvent::Status { text, .. } => {

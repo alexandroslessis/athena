@@ -987,10 +987,8 @@ fn the_card_is_the_lane_wide_centred_and_its_footer_is_one_row_at_three_window_w
             .inside("composer-send", "composer")
             .inside("mode-chip", "composer-footer")
             .inside("model-chip", "composer-footer")
-            .inside("context-meter", "composer-footer")
             .same_row("mode-chip", "model-chip")
             .same_row("model-chip", "composer-send")
-            .same_row("context-meter", "composer-send")
             .no_overflow("mode-chip/label")
             .no_overflow("model-chip/label");
         check.assert();
@@ -1129,15 +1127,28 @@ fn the_menus_open_above_the_card_inside_the_window() {
     check.assert();
 }
 
+/// CP8.2: the context meter left the footer for the thread details card.
 #[core::prelude::v1::test]
-fn the_context_meter_is_there_only_when_the_core_knows_how_full_the_context_is() {
-    let mut rig = rig();
-    assert!(
-        !rig.present("context-meter"),
-        "nothing is known before a call"
-    );
+fn the_context_meter_is_not_in_the_composer_any_more() {
     let mut rig = running_rig(Vec::new());
-    assert!(rig.present("context-meter"));
+    assert!(!rig.present("context-meter"), "it is in the thread details");
+    assert!(rig.present("composer-footer"));
+}
+
+/// Each request of a turn reports its usage: the controls (and the meter that reads them) are read
+/// again, not only at the turn's end.
+#[core::prelude::v1::test]
+fn a_request_reporting_its_usage_reads_the_context_again() {
+    let mut rig = running_rig(Vec::new());
+    rig.settle();
+    let before = rig.backend.control_reads("t1");
+    rig.emit(CoreEvent::Usage {
+        session_id: "t1".into(),
+        input_tokens: Some(25_100),
+        output_tokens: Some(780),
+    });
+    rig.settle();
+    assert!(rig.backend.control_reads("t1") > before);
 }
 
 mod input;

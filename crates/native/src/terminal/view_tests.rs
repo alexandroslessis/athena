@@ -513,17 +513,29 @@ fn keys_reach_the_shell_and_app_shortcuts_pass_through_except_the_reserved_ones(
 fn the_reserved_and_passed_through_sets_cover_every_global_shortcut() {
     let through = super::passed_through();
     for command in crate::keymap::COMMANDS {
-        let Some(keys) = command.keys else { continue };
-        let reserved = super::RESERVED_IN_TERMINAL.contains(&keys);
-        assert!(
-            reserved != through.contains(&keys),
-            "{keys} is either reserved or passed through"
-        );
+        for keys in command.keys {
+            let reserved = super::RESERVED_IN_TERMINAL.contains(keys);
+            assert!(
+                reserved != through.contains(keys),
+                "{keys} is either reserved or passed through"
+            );
+        }
     }
-    for keys in ["ctrl-k", "ctrl-p", "ctrl-b", "ctrl-n", "tab", "shift-tab"] {
+    for keys in ["ctrl-k", "ctrl-p", "ctrl-e", "ctrl-b", "ctrl-n", "tab", "shift-tab"] {
         assert!(through.contains(&keys), "{keys}");
     }
-    for keys in ["ctrl-j", "ctrl-alt-b", "f6", "shift-f6", "ctrl-shift-p"] {
+    for keys in [
+        "ctrl-j",
+        "ctrl-`",
+        "alt-f12",
+        "ctrl-alt-b",
+        "f6",
+        "shift-f6",
+        "ctrl-shift-p",
+        "ctrl-shift-a",
+        "alt-1",
+        "alt-0",
+    ] {
         assert!(super::RESERVED_IN_TERMINAL.contains(&keys));
     }
 }

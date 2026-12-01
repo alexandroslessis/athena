@@ -1053,6 +1053,7 @@ pub fn footer_row(model: &Entity<ThreadModel>, row: &Row, footer: &Footer, cx: &
     let hidden = rows.len().saturating_sub(MAX_TREE);
     let toggle_all = model.clone();
     let open_all = OpenDiffTab { path: None };
+    let usage_tip: Option<SharedString> = footer.usage.map(|u| u.tooltip().into());
     let usage = [
         footer.usage.map(|u| u.label()),
         footer.elapsed_ms.map(duration_label),
@@ -1208,6 +1209,11 @@ pub fn footer_row(model: &Entity<ThreadModel>, row: &Row, footer: &Footer, cx: &
                         div()
                             .id(("footer-usage", key as usize))
                             .ml(px(8.))
+                            .when_some(usage_tip.clone(), |d, tip| {
+                                d.tooltip(move |window, cx| {
+                                    crate::design::tooltip::view(tip.clone(), None, window, cx)
+                                })
+                            })
                             .child(usage.clone())
                             .probe(),
                     )

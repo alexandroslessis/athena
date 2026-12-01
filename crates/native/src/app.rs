@@ -24,7 +24,6 @@ use crate::{
     design::{AppAssets, Appearance},
     keymap,
     model::{AppModel, CoreBackend, FixtureBackend, fixture},
-    palette, sidebar,
     theme::{self, DesignTheme as _, Themes},
     thread::recording::Recording,
     ui_state::{MIN_WINDOW, UiState},
@@ -125,16 +124,8 @@ pub fn run(options: Options) {
             gpui_kit::init(cx);
             #[cfg(feature = "dev")]
             crate::dev::install(cx);
-            keymap::bind(cx);
-            palette::bind(cx);
-            crate::panel::files::bind(cx);
-            crate::panel::finder::bind(cx);
-            sidebar::keys::bind(cx);
-            crate::settings::bind(cx);
-            crate::thread::header::bind(cx);
-            crate::thread::composer::view::bind(cx);
-            // After the global bindings: the terminal takes some of them back for the shell.
-            crate::terminal::bind(cx);
+            // The commands, the contexts' keys, then (last) the terminal's: see `keymap::bind_all`.
+            keymap::bind_all(cx);
 
             let state = data_dir.as_deref().map(UiState::load).unwrap_or_default();
 

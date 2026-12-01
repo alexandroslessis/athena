@@ -296,6 +296,9 @@ pub struct RepoStatus {
     pub branch: Option<String>,
     pub default_branch: Option<String>,
     pub detached: bool,
+    /// The branch's upstream (`origin/main`, `# branch.upstream`); `None` without one. Additive
+    /// (CP8.2): the native thread details' Push needs to know there is somewhere to push to.
+    pub upstream: Option<String>,
     pub ahead: i64,
     pub behind: i64,
     /// Every changed path (the page shows the first [`RepoStatus::FILE_CAP`]).
@@ -325,10 +328,13 @@ pub fn repo_status(cwd: &Path) -> Option<RepoStatus> {
         return None;
     }
     let (mut branch, mut detached, mut ahead, mut behind) = (None, false, 0i64, 0i64);
+    let mut upstream = None;
     for record in raw.split('\0') {
         if let Some(head) = record.strip_prefix("# branch.head ") {
             detached = head == "(detached)";
             branch = (!detached).then(|| head.to_string());
+        } else if let Some(name) = record.strip_prefix("# branch.upstream ") {
+            upstream = Some(name.to_string());
         } else if let Some(counts) = record.strip_prefix("# branch.ab ") {
             for token in counts.split_whitespace() {
                 if let Some(n) = token.strip_prefix('+') {
@@ -366,6 +372,7 @@ pub fn repo_status(cwd: &Path) -> Option<RepoStatus> {
         branch,
         default_branch: default_branch(cwd),
         detached,
+        upstream,
         ahead,
         behind,
         files,

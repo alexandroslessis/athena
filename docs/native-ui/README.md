@@ -1,7 +1,7 @@
 # Hermes native: a Rust UI in the shape of t3code
 
 Status: planned 2026-11-17; **Phases 0 to 7 built** (2026-12-01), Phase 8's CP8.1 (first run,
-accessibility, scaling, installer) built and reviewed on branch `native/p8-polish`; the phase stays open until the
+accessibility, scaling, installer) built, reviewed, merged and released in v0.4.5 as a preview; the phase stays open until the
 user's trial. This folder is the plan and the reference:
 read it before changing the code, and keep it true.
 

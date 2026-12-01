@@ -101,8 +101,8 @@ ACP mode (`--acp`, [docs/acp/](acp/README.md)):
   (add `--with <pkg>` when needed).
 - **Node isn't on PATH.** `tools/node/node.exe`. The installer build needs it on PATH:
   `$env:PATH = "$PWD\tools\node;$env:PATH"`.
-- **No `gh`.** GitHub work goes through plain `git` (see RELEASING.md for pushing a branch made
-  with plumbing).
+- **`gh` is for releases** (installed and signed in since 2026-12-01; publish only when the user
+  asks, see RELEASING.md). Everything else on GitHub goes through plain `git`.
 - **sed / heredocs corrupt Rust and regexes.** Escapes in char literals (`'\\'`), `\r\n`, `$`
   and backticks get mangled. Use the Edit tool for source changes. A `node -e` replace script
   that throws writes nothing — check its output.

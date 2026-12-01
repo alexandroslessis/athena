@@ -536,7 +536,7 @@ turn, review, curator, side jobs).
 
 ## Phase 8 — First run, polish, accessibility, installer (M)
 
-**Status (CP8.1, 2026-12-01):** steps 1 to 5 built and reviewed (Opus 5.5) on `native/p8-polish` (not merged); details,
+**Status (CP8.1, 2026-12-01):** steps 1 to 5 built and reviewed (Opus 5.5), merged 2026-12-01, released in v0.4.5 as a preview; details,
 measurements, deferred items, the review and the user checklist in `progress/phase-8.md`. **Phase 8 is not
 done:** the user's trial is pending; it ends when the user has used the app for real work for a few days and what
 they hit is worked through.

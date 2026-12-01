@@ -279,12 +279,10 @@ checkpoint)
 
 **G. Installer** (hand only; it installs over your current Hermes)
 22. Back up the data folder as in step 2, and keep the installer of the version you have now (v0.4.0 from the
-    GitHub release) to go back with. Build: `powershell -File scripts\build-installer.ps1` (needs the frontend
-    built: `scripts\build-hermes-webapp.ps1`). It is version 0.4.0, the same number as the published release: raise
-    the version first if you mean to keep or share it.
+    GitHub release) to go back with. Use the v0.4.5 setup from the GitHub release, or build it:
+    `powershell -File scripts\build-installer.ps1` (needs the frontend built: `scripts\build-hermes-webapp.ps1`).
 23. Close every Hermes window (Tauri app, native app, Zed's `hermes-acp`). With your current version installed, run
-    the new setup. With the same version number it says "Already Installed": choose "Add/Reinstall components", not
-    "Uninstall Hermes". It installs into the same folder (`%LOCALAPPDATA%\Hermes`). Start menu has **Hermes** and
+    the new setup. It installs into the same folder (`%LOCALAPPDATA%\Hermes`). Start menu has **Hermes** and
     **Hermes (native)**; both start; starting the second while the first runs says "Hermes is already open". No
     console window opens beside the native app. Settings ▸ Apps shows one "Hermes".
     Run the setup once more while the native app is open: it offers to close it first.
@@ -305,11 +303,15 @@ items")
 - No font size or density setting; Windows' "Text size" setting is not followed (display scaling is).
 - Borders between panes resize with the mouse only.
 - Notifications are headed "Windows PowerShell" when the app runs from `target\`; "Hermes" only once installed.
-- The native app's About page says 0.4.0 (its own version is not bumped yet).
 - A selected thread row with its hover buttons shown cuts the title without an ellipsis; text fields show only the
   caret (no ring) when reached with Tab; a few icons are blank (the `/init`-style built-in command rows, the
   `/usage` card's header).
 - The terminal has no scrollbar when scrolled up (the "N lines below" pill and Shift+PageUp instead), no split panes.
+
+### Released as 0.4.5 (2026-12-01)
+The user asked for this branch to be released as v0.4.5: merged into `main`, both apps' version raised (the notes
+above that say 0.4.0 describe the build before that). The native app ships as a preview beside the Tauri app; Phase 8
+stays open until the trial below.
 
 ### Visual check (Sonnet 5.5, 2026-12-01)
 

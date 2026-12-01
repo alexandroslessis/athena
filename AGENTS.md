@@ -40,7 +40,7 @@ A Windows desktop app that runs **Hermes** (NousResearch's agent, `../hermes-age
 | Backend v2 (request-frugal agent, self-improvement, security, Rust cleanup) | [docs/backend/PHASES.md](docs/backend/PHASES.md) — planned 2026-11-11; phase by phase, with checkpoints |
 | ACP (using the agent from Zed / t3code: `hermes-acp.exe`) | [docs/acp/README.md](docs/acp/README.md), then [docs/acp/PHASES.md](docs/acp/PHASES.md) — built 2026-11-10 (Zed; t3code later) |
 | opencode plugin (Hermes memory, skills, self-improvement inside opencode: `hermes-opencode.exe` + TS shim) | [docs/opencode/README.md](docs/opencode/README.md), then [docs/opencode/PHASES.md](docs/opencode/PHASES.md) — planned 2026-11-11, not built |
-| Native UI (a Rust/GPUI app in t3code's shape, replacing the Tauri frontend: `hermes-native.exe`) | [docs/native-ui/README.md](docs/native-ui/README.md), then [docs/native-ui/PHASES.md](docs/native-ui/PHASES.md) — planned 2026-11-17; Phases 0–7 done (spike and dev loop, `hermes_core`, design system and app frame, sidebar, thread view, composer incl. approvals and questions, right panel: diff, files, terminal; the Hermes screens: settings, memory, skills, staging, review results, usage, 2026-12-01, Phase 7 merged), Phase 8 CP8.1 built and reviewed (first run, accessibility, scaling, the installer with both apps; 2026-12-01, branch `native/p8-polish`, not yet merged); the phase stays open: the user's trial (real work for a few days, checklist in `docs/native-ui/progress/phase-8.md`) is pending; ships as v0.5 |
+| Native UI (a Rust/GPUI app in t3code's shape, replacing the Tauri frontend: `hermes-native.exe`) | [docs/native-ui/README.md](docs/native-ui/README.md), then [docs/native-ui/PHASES.md](docs/native-ui/PHASES.md) — planned 2026-11-17; Phases 0–7 done (spike and dev loop, `hermes_core`, design system and app frame, sidebar, thread view, composer incl. approvals and questions, right panel: diff, files, terminal; the Hermes screens: settings, memory, skills, staging, review results, usage, 2026-12-01, Phase 7 merged), Phase 8 CP8.1 built and reviewed (first run, accessibility, scaling, the installer with both apps; 2026-12-01, merged; released in v0.4.5 as a preview beside the Tauri app); the phase stays open: the user's trial (real work for a few days, checklist in `docs/native-ui/progress/phase-8.md`) is pending; ships as v0.5 |
 
 `PLAN.md` and `FEATURES.md` are from the GPUI era (2026-10/11). `FEATURES.md`'s keep/later/drop
 scope still holds; `PLAN.md`'s milestones are history. `GAPS.md` is the live to-do list.
@@ -138,7 +138,7 @@ powershell -File scripts/perf/perf.ps1 -Do stop
 
 Tools on this machine: Node 26 in `tools/node` (not on PATH: call `tools/node/node.exe`); Python
 via `~/.local/bin/uv.exe run --no-project ...` (`python` on PATH is the Microsoft Store stub);
-`git`; no `gh`. Package names: `hermes-desktop`, `hermes_runtime`, `hermes_tools`,
+`git`; `gh` (signed in; releases only, when the user asks). Package names: `hermes-desktop`, `hermes_runtime`, `hermes_tools`,
 `hermes_memory`, `hermes_store`, `hermes_prompts`, `hermes_llm`, `hermes_agent`, `hermes-native`,
 `hermes_core`.
 

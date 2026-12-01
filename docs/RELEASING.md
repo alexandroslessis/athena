@@ -8,12 +8,10 @@ The app ships as an NSIS installer built by Tauri's CLI and published as a **Git
 `installer` branch is gone; installers are no longer stored in git history. Build and publish only
 when the user asks for it.
 
-**Publishing needs the GitHub CLI (`gh`), which is not installed on the machine agents usually work
-on** (no `gh` here, no GitHub credentials for it). The user publishes from a computer where `gh` is
-signed in, with `scripts/release.ps1`; the step-by-step is
-[INSTALLER-TUTORIAL.md](INSTALLER-TUTORIAL.md). An agent's part is to leave `main` pushed, the
-version bumped (`scripts/bump-version.ps1`) and the docs true, and to build an installer for a smoke
-test when asked.
+**Publishing uses the GitHub CLI (`gh`)** with `scripts/release.ps1`; the step-by-step is
+[INSTALLER-TUTORIAL.md](INSTALLER-TUTORIAL.md). Since 2026-12-01 `gh` is installed and signed in on
+the machine agents work on. An agent bumps the version (`scripts/bump-version.ps1`), leaves the docs
+true, and pushes and publishes only when the user asks for it.
 
 ## Build
 
@@ -69,9 +67,8 @@ same folder): it adds the new files and the shortcut.
 `<data>\app.lock`: the second one to start says "Hermes is already open" and exits.
 `hermes-acp.exe` does not take the lock.
 
-**Versions.** `hermes-native`'s own package version is not what the installer shows; it appears in
-the native app's About page. `scripts/bump-version.ps1` does not change it yet (proposed for
-Phase 9, `docs/native-ui/progress/phase-8.md`).
+**Versions.** The installer shows the Tauri app's version; `hermes-native`'s own package version
+appears in the native app's About page. `scripts/bump-version.ps1` sets both (since 0.4.5).
 
 **Custom NSIS template** (`nsis/installer.nsi`, set by `bundle ▸ windows ▸ nsis ▸ template`): the
 desktop shortcut is removed from the installer — no "Add desktop shortcut" checkbox on the finish

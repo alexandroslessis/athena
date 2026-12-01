@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.4.5 (2026-12-01): Native app preview
+
+The installer now also installs **Hermes (native)**, a new app written in Rust that replaces the web
+page with its own window. It is a preview: **Hermes** stays as it was, and both read the same data
+folder, one at a time. Back up `%APPDATA%\hermes-rs` before trying the new one.
+
+### Hermes (native)
+- Projects and threads in a sidebar; a conversation view with streaming replies, tool cards and
+  per-turn footers.
+- A message box with `@` file mentions, `/` commands, attachments, a message queue, model, effort and
+  mode pickers, and approvals and questions (with a taskbar flash and a notification).
+- A right panel with the diff, a file browser and viewer, and a built-in terminal.
+- Settings, memory, skills, changes waiting for review, and usage.
+- A welcome page for a first run, keyboard navigation, and names for screen readers.
+- It starts faster and uses much less memory than the web app.
+
+### Known limits of the preview
+- The installer's new parts (second shortcut, notifications, update over 0.4.0, uninstall) have not
+  been tried on a real install yet.
+- Narrator reads the controls but not message or terminal text.
+- No font size or density setting.
+- If `config.json` is broken, saving in Settings > Providers overwrites it.
+
 ## 0.4.0 (2026-11-17): Backend v2
 
 A new agent backend: it uses far fewer model requests, improves itself without being asked every

@@ -4,6 +4,10 @@
 //! call the core: they read one [`Data`] snapshot and send [`Op`]s through the app model's backend
 //! ([`crate::model::Backend::settings`]).
 //!
+//! CP7.2's pages (memory, skills, staged writes, review results) have their own reads below,
+//! each made when its page is shown: a skills walk or a git log is not part of every
+//! [`SettingsApi::read`].
+//!
 //! Every method blocks (the config record, `config.json`, the store, a network probe): the views
 //! call them from GPUI's background executor (ground rule 7), never from a handler or `render`.
 //!
@@ -24,6 +28,8 @@ use hermes_core::endpoints::{Current, EndpointInfo};
 use hermes_core::maintenance::CuratorStatus;
 use hermes_core::toolsets::Toolset;
 use serde_json::Value;
+
+use super::hermes::data::{EntryRef, Learned, Overview, Queue, SkillDetail, SkillsData, Staged};
 
 /// Everything the settings pages show, read at once.
 #[derive(Clone, Debug, PartialEq)]
@@ -196,6 +202,33 @@ pub enum Op {
     ImportAll,
     /// Every thread as Markdown files in this folder.
     ExportAll(PathBuf),
+    /// The user's rewrite of a memory entry (scanned and bounded like the agent's write).
+    MemoryRewrite { at: EntryRef, text: String },
+    /// The user's removal of a memory entry (erased).
+    MemoryDelete(EntryRef),
+    SkillEnabled { name: String, enabled: bool },
+    SkillPinned { name: String, pinned: bool },
+    SkillArchive(String),
+    SkillRestore(String),
+    SkillCreate {
+        name: String,
+        category: String,
+        content: String,
+    },
+    /// A new SKILL.md for a skill; `seen` is the text the editor opened with (refused if the
+    /// file is no longer that).
+    SkillEdit {
+        name: String,
+        seen: String,
+        content: String,
+    },
+    /// Applies a waiting write; `seen_diff` is what the user looked at (refused if it changed).
+    StagedApply {
+        queue: Queue,
+        id: String,
+        seen_diff: String,
+    },
+    StagedDiscard { queue: Queue, id: String },
 }
 
 /// A folder of the app the screens can open.
@@ -222,4 +255,18 @@ pub trait SettingsApi: Send + Sync + 'static {
     fn scan_import(&self) -> Result<ImportScan, String>;
     /// Opens a folder of the app in Explorer.
     fn open_folder(&self, which: Folder) -> Result<(), String>;
+    /// Everything the agent remembers, by tier.
+    fn memory(&self) -> Result<Overview, String>;
+    /// The long-form note of a project or archive entry.
+    fn memory_note(&self, at: &EntryRef) -> Result<String, String>;
+    /// The installed and the archived skills.
+    fn skills(&self) -> Result<SkillsData, String>;
+    /// One skill's text, files and curator record.
+    fn skill(&self, name: &str) -> Result<SkillDetail, String>;
+    /// One supporting file of a skill.
+    fn skill_file(&self, name: &str, relative: &str) -> Result<String, String>;
+    /// The writes waiting for the user, oldest first.
+    fn staged(&self) -> Result<Vec<Staged>, String>;
+    /// The learned skills, the memory's size and the skills history.
+    fn learned(&self) -> Result<Learned, String>;
 }

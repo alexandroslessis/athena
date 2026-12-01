@@ -144,7 +144,7 @@ copies a layout cites its source in its header, like the Hermes port map
 | Right panel | `components/RightPanelTabs.tsx`, `rightPanelStore.ts`, `DiffPanel.tsx`, `components/diffs/*`, `components/files/*` | `panel/` (CP6.1: `mod.rs` the strip and `RightPanel`, `diff.rs` the diff tab, `data.rs`, `backend.rs`, `fixture.rs`; CP6.2: `files.rs`, `tree.rs`, `viewer.rs`, `finder.rs`, `fs.rs`, `fixture_files.rs` the Files tab; CP6.3: the Terminal tab and the "+" surface chooser in `mod.rs`) |
 | Terminal drawer | `components/ThreadTerminalDrawer.tsx` | `terminal/` (CP6.3: `emulator.rs` over `alacritty_terminal` =0.26.0, `session.rs` pump, `view.rs` renderer, `group.rs` drawer / panel groups, `fixture.rs`) |
 | Command palette | `components/CommandPalette*.tsx` | `palette.rs` |
-| Settings | `routes/_chat.settings.*.tsx`, `components/settings/*` | `settings/` (CP7.1: `mod.rs` the screen and its state, `pages.rs`, `spec.rs`, `render.rs`, `api.rs` + `backend.rs` + `fixture.rs`, `schema.rs`, `editor.rs`) |
+| Settings | `routes/_chat.settings.*.tsx`, `components/settings/*` | `settings/` (CP7.1: `mod.rs` the screen and its state, `pages.rs`, `spec.rs`, `render.rs`, `api.rs` + `backend.rs` + `fixture.rs`, `schema.rs`, `editor.rs`; CP7.2: `hermes/` = Memory, Skills, Staging, Review results) |
 | Usage | `components/usage/*` | `settings/usage.rs` |
 | Empty and first-run states | `NoProjectsHero.tsx`, `NoActiveThreadState.tsx`, `onboarding/*` | `onboarding.rs` |
 | Tokens (colours, radius, sizes) | `index.css` (`:root`, `.dark`), `components/ui/button.tsx` (size scale) | `design/tokens.rs` |

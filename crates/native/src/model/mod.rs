@@ -81,7 +81,7 @@ pub enum ModelEvent {
     /// A notice to show; `open` is a thread its action opens.
     Toast {
         spec: ToastSpec,
-        open: Option<String>,
+        open: Option<ToastLink>,
     },
     /// A thread began to wait for the user (an approval or a question): the frame decides whether
     /// to flash the taskbar and show a notification (`crate::notify`). Said once per request.
@@ -89,6 +89,48 @@ pub enum ModelEvent {
     /// A thread waits no more (its last request was answered or settled).
     Resumed { session: String },
 }
+
+/// What a toast's action opens.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ToastLink {
+    Thread(String),
+    /// A page of the settings (`crate::thread::OpenScreen`'s `screen` and `target`).
+    Screen { screen: String, target: String },
+}
+
+impl ToastLink {
+    fn screen(screen: &str) -> Self {
+        Self::Screen {
+            screen: screen.to_string(),
+            target: String::new(),
+        }
+    }
+}
+
+/// A background review that finished while the app ran (the core keeps no list of them).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReviewNote {
+    pub session_id: String,
+    /// The thread's title when the review ended.
+    pub title: String,
+    /// One line per change, as the core says it.
+    pub actions: Vec<String>,
+    /// Asked for with `/refine`.
+    pub requested: bool,
+    pub at_ms: i64,
+}
+
+impl ReviewNote {
+    /// Something it made waits for the user's approval.
+    pub fn waiting(&self) -> bool {
+        self.actions
+            .iter()
+            .any(|a| a.contains("waiting for your approval"))
+    }
+}
+
+/// The reviews kept for the Review results page.
+const REVIEWS_KEPT: usize = 50;
 
 /// The projects and threads, the selection and the marks.
 pub struct AppModel {
@@ -132,6 +174,10 @@ pub struct AppModel {
     /// The skills curator's run, from the core's `CuratorStarted` and `CuratorFinished` events
     /// (Settings ▸ Maintenance shows it).
     curator: CuratorRun,
+    /// The reviews that finished in this run, newest first.
+    reviews: Vec<ReviewNote>,
+    /// Counts what changed memory or skills behind the screens' back (a review, a curator run).
+    learning_revision: u64,
 }
 
 /// What the app knows of the curator's latest run in this session.
@@ -185,6 +231,8 @@ impl AppModel {
             open_when_listed: None,
             editor: Editor::default(),
             curator: CuratorRun::default(),
+            reviews: Vec::new(),
+            learning_revision: 0,
         }
     }
 
@@ -281,6 +329,16 @@ impl AppModel {
     /// The editor in use.
     pub fn editor(&self) -> &Editor {
         &self.editor
+    }
+
+    /// The reviews that finished since the app started, newest first.
+    pub fn reviews(&self) -> &[ReviewNote] {
+        &self.reviews
+    }
+
+    /// Changes whenever a review or a curator run ends.
+    pub fn learning_revision(&self) -> u64 {
+        self.learning_revision
     }
 
     /// The curator's latest run (Settings ▸ Maintenance).
@@ -665,7 +723,7 @@ impl AppModel {
 
     // --- events -----------------------------------------------------------------------------
 
-    fn toast(&mut self, spec: ToastSpec, open: Option<String>, cx: &mut Context<Self>) {
+    fn toast(&mut self, spec: ToastSpec, open: Option<ToastLink>, cx: &mut Context<Self>) {
         cx.emit(ModelEvent::Toast { spec, open });
     }
 
@@ -774,7 +832,7 @@ impl AppModel {
                         })
                         .action("Open thread");
                     spec.ttl = None;
-                    self.toast(spec, Some(session_id.clone()), cx);
+                    self.toast(spec, Some(ToastLink::Thread(session_id.clone())), cx);
                 } else if status == TurnStatus::Completed
                     && self.open_thread() != Some(session_id.as_str())
                 {
@@ -806,7 +864,7 @@ impl AppModel {
                 let spec = ToastSpec::new(Kind::Warning, "A queued prompt could not start")
                     .description(format!("{title}: {error}"))
                     .action("Open thread");
-                self.toast(spec, Some(session_id), cx);
+                self.toast(spec, Some(ToastLink::Thread(session_id)), cx);
             }
             CoreEvent::CuratorStarted => {
                 self.curator.running = true;
@@ -817,6 +875,7 @@ impl AppModel {
                     running: false,
                     last: Some((ok, lines.clone())),
                 };
+                self.learning_revision += 1;
                 cx.notify();
                 let summary = lines.first().cloned().unwrap_or_default();
                 let spec = if ok {
@@ -824,12 +883,21 @@ impl AppModel {
                 } else {
                     ToastSpec::new(Kind::Error, "The skills curator failed")
                 };
+                // What it proposed waits in Staging; otherwise the skills are what changed.
+                let proposed = lines
+                    .iter()
+                    .any(|l| l.contains("proposed") || l.contains("staged"));
+                let (action, screen) = if proposed {
+                    ("Review changes", "staging")
+                } else {
+                    ("Open skills", "skills")
+                };
                 let spec = if summary.is_empty() {
                     spec
                 } else {
                     spec.description(summary)
                 };
-                self.toast(spec, None, cx);
+                self.toast(spec.action(action), Some(ToastLink::screen(screen)), cx);
             }
             CoreEvent::ReviewFinished {
                 session_id,
@@ -843,9 +911,26 @@ impl AppModel {
                     } else {
                         actions.join("; ")
                     };
+                    let note = ReviewNote {
+                        session_id,
+                        title: title.clone(),
+                        actions,
+                        requested,
+                        at_ms: self.now_ms(),
+                    };
+                    let (action, screen) = if note.waiting() {
+                        ("Review changes", "staging")
+                    } else {
+                        ("What was learned", "learned")
+                    };
+                    self.reviews.insert(0, note);
+                    self.reviews.truncate(REVIEWS_KEPT);
+                    self.learning_revision += 1;
                     let spec = ToastSpec::new(Kind::Success, "Review finished")
-                        .description(format!("{title}: {what}"));
-                    self.toast(spec, Some(session_id), cx);
+                        .description(format!("{title}: {what}"))
+                        .action(action);
+                    self.toast(spec, Some(ToastLink::screen(screen)), cx);
+                    cx.notify();
                 }
             }
             _ => {}

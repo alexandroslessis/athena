@@ -67,6 +67,10 @@ fn render_story(
                     )
                 })
                 .expect("read the story window");
+            // Closed once rendered: hundreds of open windows exhaust the GPU's textures.
+            cx.update_window(window, |_, window, _| window.remove_window())
+                .expect("close the story window");
+            cx.run_until_parked();
             let image = image.expect("render the story off-screen");
             crop(&image, bounds, scale)
         })

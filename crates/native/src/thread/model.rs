@@ -222,6 +222,9 @@ pub struct ThreadModel {
     /// against), read in the background; `turn_generation` drops a read that arrives late.
     turn_base: Option<String>,
     turn_generation: u64,
+    /// The footer of a turn that ended before its base commit was read (a short turn, a slow
+    /// git): refined when the base arrives.
+    refine_waiting: Option<u64>,
 }
 
 /// A prompt the composer sent: what its row shows once its turn starts.
@@ -310,6 +313,7 @@ impl ThreadModel {
             expected: Vec::new(),
             turn_base: None,
             turn_generation: 0,
+            refine_waiting: None,
         };
         model.load_page(None, Load::First, cx);
         model.refresh_header(cx);
@@ -1565,6 +1569,7 @@ impl ThreadModel {
     /// Reads, in the background, the commit `HEAD` is at as a turn starts.
     fn read_turn_base(&mut self, cx: &mut Context<Self>) {
         self.turn_base = None;
+        self.refine_waiting = None;
         self.turn_generation += 1;
         let generation = self.turn_generation;
         let (backend, session) = (self.backend.clone(), self.session.clone());
@@ -1572,9 +1577,12 @@ impl ThreadModel {
             let base = cx
                 .background_spawn(async move { backend.head_commit(&session) })
                 .await;
-            let _ = this.update(cx, |this, _| {
+            let _ = this.update(cx, |this, cx| {
                 if this.turn_generation == generation {
                     this.turn_base = base;
+                    if let Some(key) = this.refine_waiting.take() {
+                        this.refine_footer(key, cx);
+                    }
                 }
             });
         })
@@ -1587,6 +1595,9 @@ impl ThreadModel {
     /// cards' list stays.
     fn refine_footer(&mut self, key: u64, cx: &mut Context<Self>) {
         let Some(base) = self.turn_base.clone() else {
+            // Not read yet: done when it arrives (`read_turn_base`). Without this a turn that
+            // ended first kept the cards' list for good (the flaky CP6.1 real test, under load).
+            self.refine_waiting = Some(key);
             return;
         };
         let Some(ix) = self.index_of(key) else {

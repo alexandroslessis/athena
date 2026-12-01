@@ -173,6 +173,15 @@ ACP mode (`--acp`, [docs/acp/](acp/README.md)):
 
 ## Native UI (`crates/native`, GPUI Kit; [docs/native-ui/](native-ui/README.md))
 
+- **Two kinds of waiting writes.** Tainted sessions stage into `staging/`; `memory.write_approval` /
+  `skills.write_approval` (and a review's unattended memory removals) queue in the stores' own `pending/` folders. A
+  screen that lists only `staging::list` hides the second kind: use `hermes_core::staging::waiting`.
+- **A skill that is switched off is invisible to `SkillStore::find`** (`find_any` sees it). The user's archive
+  uses `find_any`; the curator's does not.
+- **`thread::diff::parse_unified` drops everything before the first hunk**: a memory write's staged diff has no hunk.
+  Staging parses with `settings::hermes::diff::parse`, which keeps every line.
+- **A multi-line field is a `TextareaState`**, not an `InputState` (`settings::FieldState` holds either).
+
 - **The terminal must answer ConPTY's first question (CP6.3).** A pseudo-console prints `ESC[6n` (where is the
   cursor?) when it starts and the shell shows nothing until it gets the answer. The emulator answers (its `PtyWrite`
   events, written back by the pump); a front end that only displays output sees an empty terminal forever.

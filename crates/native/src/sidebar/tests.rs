@@ -647,7 +647,11 @@ fn core_events_set_the_marks_and_a_few_become_toasts() {
     else {
         panic!("a toast");
     };
-    assert_eq!(open.as_deref(), Some("t2"), "its action opens the thread");
+    assert_eq!(
+        *open,
+        Some(crate::model::ToastLink::Thread("t2".into())),
+        "its action opens the thread"
+    );
 }
 
 #[core::prelude::v1::test]

@@ -641,6 +641,7 @@ fn body_inner(
                     target.clone(),
                 ),
                 Screen::Skill(name) => ("skill", name.clone()),
+                Screen::Staging => ("staging", String::new()),
             };
             let action = OpenScreen {
                 screen: screen.to_string(),
@@ -937,6 +938,29 @@ pub fn diff_lines(
     palette: &Palette,
     mono: &SharedString,
 ) -> AnyElement {
+    draw_diff(id, diff, max, from_args, false, palette, mono)
+}
+
+/// A whole diff with its long lines wrapped (a staged write the user approves: nothing is cut,
+/// neither at the end nor at the side).
+pub fn diff_lines_wrapped(
+    id: ElementId,
+    diff: &Diff,
+    palette: &Palette,
+    mono: &SharedString,
+) -> AnyElement {
+    draw_diff(id, diff, usize::MAX, false, true, palette, mono)
+}
+
+fn draw_diff(
+    id: ElementId,
+    diff: &Diff,
+    max: usize,
+    from_args: bool,
+    wrap: bool,
+    palette: &Palette,
+    mono: &SharedString,
+) -> AnyElement {
     let (add, del) = diff_colors(palette);
     let muted = palette.muted_foreground.hsla();
     let shown = diff.lines.len().min(max);
@@ -960,7 +984,8 @@ pub fn diff_lines(
             };
             div()
                 .flex()
-                .h(px(LINE_H))
+                .when(!wrap, |d| d.h(px(LINE_H)))
+                .when(wrap, |d| d.min_h(px(LINE_H)).w_full())
                 .when_some(tint, |d, tint| d.bg(tint))
                 .text_color(color.unwrap_or(palette.foreground.hsla().opacity(0.8)))
                 .child(
@@ -977,8 +1002,8 @@ pub fn diff_lines(
                 .child(
                     div()
                         .min_w_0()
-                        .whitespace_nowrap()
-                        .overflow_hidden()
+                        .when(!wrap, |d| d.whitespace_nowrap().overflow_hidden())
+                        .when(wrap, |d| d.flex_1())
                         .child(line.text.clone()),
                 )
         }))

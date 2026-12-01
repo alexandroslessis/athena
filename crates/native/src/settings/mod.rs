@@ -14,8 +14,9 @@
 //!   core's text under the row and changes nothing. Nothing blocks the UI thread.
 //! - Native-only preferences (notifications, the editor, the theme) are the workspace's: the view
 //!   says so with a [`SettingsEvent`] and the workspace keeps them in `native-ui.json`.
-//! - CP7.2 and CP7.3 plug in by giving a [`Section`] with `is_built()` a page; until then their
-//!   entries (Memory, Skills, Staging, Usage) say which checkpoint brings them.
+//! - CP7.2's pages (Memory, Skills, Staging, Review results) are in [`hermes`]; they read their
+//!   own data when shown. CP7.3 plugs in the same way (give a [`Section`] with `is_built()` a
+//!   page); until then Usage says which checkpoint brings it.
 //!
 //! t3code: `apps/web/src/routes/_chat.settings.tsx` (the page), `components/settings/
 //! SettingsSidebarNav.tsx` (the section list: 240 px, an icon rail below `md`, the search box with
@@ -27,6 +28,7 @@ pub mod api;
 pub mod backend;
 pub mod editor;
 pub mod fixture;
+pub mod hermes;
 pub mod pages;
 pub mod redact;
 pub mod render;
@@ -44,7 +46,8 @@ use std::sync::Arc;
 use gpui_kit::{
     App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding,
     PathPromptOptions, ScrollHandle, Subscription, Window, actions, assets::IconName,
-    component::input::{InputEvent, InputState},
+    component::input::{InputEvent, InputState, TextareaState},
+    component::text::TextViewState,
 };
 use serde_json::{Value, json};
 
@@ -102,12 +105,14 @@ pub enum Section {
     Memory,
     Skills,
     Staging,
+    /// What the reviews learned.
+    Learning,
     /// CP7.3.
     Usage,
 }
 
 impl Section {
-    pub const ALL: [Section; 16] = [
+    pub const ALL: [Section; 17] = [
         Section::General,
         Section::Appearance,
         Section::Providers,
@@ -123,6 +128,7 @@ impl Section {
         Section::Memory,
         Section::Skills,
         Section::Staging,
+        Section::Learning,
         Section::Usage,
     ];
 
@@ -143,6 +149,7 @@ impl Section {
             Section::Memory => "Memory",
             Section::Skills => "Skills",
             Section::Staging => "Staging",
+            Section::Learning => "Review results",
             Section::Usage => "Usage",
         }
     }
@@ -164,6 +171,7 @@ impl Section {
             Section::Memory => "memory",
             Section::Skills => "skills",
             Section::Staging => "staging",
+            Section::Learning => "learned",
             Section::Usage => "usage",
         }
     }
@@ -185,24 +193,27 @@ impl Section {
             Section::Memory => IconName::Brain,
             Section::Skills => IconName::Lightbulb,
             Section::Staging => IconName::Inbox,
+            Section::Learning => IconName::Sparkles,
             Section::Usage => IconName::ChartColumn,
         }
     }
 
-    /// Whether it has a page. The last four are other checkpoints' screens (reserved here).
+    /// Whether it has a page. Usage is another checkpoint's screen (reserved here).
     pub fn is_built(self) -> bool {
-        !matches!(
+        self != Section::Usage
+    }
+
+    /// One of the pages that read their own data ([`hermes`]).
+    pub fn is_hermes(self) -> bool {
+        matches!(
             self,
-            Section::Memory | Section::Skills | Section::Staging | Section::Usage
+            Section::Memory | Section::Skills | Section::Staging | Section::Learning
         )
     }
 
     /// Which checkpoint brings a section that is not built.
     pub fn arrives_in(self) -> &'static str {
-        match self {
-            Section::Usage => "CP7.3",
-            _ => "CP7.2",
-        }
+        "CP7.3"
     }
 
     /// The nav group: 0 the settings, 1 the Hermes screens.
@@ -237,6 +248,8 @@ pub enum SettingsEvent {
     Editor(Editor),
     /// The theme picked; `None` follows the system.
     Theme(Option<String>),
+    /// Leave the settings for this thread (a review's "Open thread").
+    OpenThread(String),
 }
 
 impl EventEmitter<SettingsEvent> for SettingsView {}
@@ -249,9 +262,40 @@ pub enum Load {
     Failed(String),
 }
 
+/// A field's input: one line, or several ([`FieldKind::Multiline`]).
+#[derive(Clone)]
+pub(crate) enum FieldState {
+    Line(Entity<InputState>),
+    Lines(Entity<TextareaState>),
+}
+
+impl FieldState {
+    pub fn value(&self, cx: &App) -> String {
+        match self {
+            FieldState::Line(s) => s.read(cx).value().to_string(),
+            FieldState::Lines(s) => s.read(cx).value().to_string(),
+        }
+    }
+
+    pub fn set_value(&self, text: impl Into<String>, window: &mut Window, cx: &mut App) {
+        let text = text.into();
+        match self {
+            FieldState::Line(s) => s.update(cx, |s, cx| s.set_value(text, window, cx)),
+            FieldState::Lines(s) => s.update(cx, |s, cx| s.set_value(text, window, cx)),
+        }
+    }
+
+    pub fn focused(&self, window: &Window, cx: &App) -> bool {
+        match self {
+            FieldState::Line(s) => s.read(cx).focus_handle(cx).is_focused(window),
+            FieldState::Lines(s) => s.read(cx).focus_handle(cx).is_focused(window),
+        }
+    }
+}
+
 /// A text field of the page.
 pub(crate) struct Field {
-    pub state: Entity<InputState>,
+    pub state: FieldState,
     /// What the core had when the text was last set from it: the text is "unsaved" while it
     /// differs.
     pub committed: String,
@@ -278,6 +322,10 @@ pub(crate) enum Then {
     CloseForm,
     ClearField,
     ScanAgain,
+    /// Say what happened in a toast with this title (the row it happened to may be gone).
+    Notice(&'static str),
+    /// Close the editor and say so (the toast's title).
+    CloseEditor(&'static str),
 }
 
 /// The search result list.
@@ -311,6 +359,10 @@ pub struct SettingsView {
     /// Why the endpoints' models could not be listed.
     pub(crate) models_error: Option<String>,
     pub(crate) scan: ScanState,
+    /// The Memory, Skills, Staging and Review results pages' data and state.
+    pub(crate) hermes: hermes::Hermes,
+    /// The rendered markdown of the shown blocks, by block id.
+    pub(crate) markdown: HashMap<String, (String, Entity<TextViewState>)>,
     pub(crate) query: Entity<InputState>,
     pub(crate) hits: Vec<Hit>,
     pub(crate) hit: usize,
@@ -347,8 +399,16 @@ impl SettingsView {
                 InputEvent::PressEnter { .. } => this.open_hit(cx),
                 _ => {}
             }),
-            // The curator's run is the app's: the page follows it.
-            cx.observe(&app, |_, _, cx| cx.notify()),
+            // The curator's run is the app's: the page follows it. A review or a curator run
+            // that ended changed what the Hermes pages show.
+            cx.observe(&app, |this: &mut Self, app, cx| {
+                let revision = app.read(cx).learning_revision();
+                if this.hermes.revision != revision {
+                    this.hermes.revision = revision;
+                    this.load_hermes(this.section, cx);
+                }
+                cx.notify();
+            }),
         ];
         let mut view = Self {
             app,
@@ -356,7 +416,7 @@ impl SettingsView {
             data: None,
             load: Load::Loading,
             reads: 0,
-            section: if section.is_built() { section } else { Section::General },
+            section,
             native,
             rows: HashMap::new(),
             fields: HashMap::new(),
@@ -369,6 +429,8 @@ impl SettingsView {
             models_asked: false,
             models_error: None,
             scan: ScanState::Idle,
+            hermes: hermes::Hermes::default(),
+            markdown: HashMap::new(),
             query,
             hits: Vec::new(),
             hit: 0,
@@ -385,7 +447,9 @@ impl SettingsView {
             _subs: subs,
         };
         view.section = section;
+        view.hermes.revision = view.app.read(cx).learning_revision();
         view.reload(cx);
+        view.load_hermes(section, cx);
         view
     }
 
@@ -454,6 +518,13 @@ impl SettingsView {
         self.open_select = None;
         self.nav_open = false;
         self.scroll_to = Some(0);
+        // "Skills" means the list, unless an editor of a skill is open.
+        if section == Section::Skills && self.hermes.editing.is_none() {
+            self.hermes.open_skill = None;
+            self.hermes.detail = None;
+            self.hermes.files.clear();
+        }
+        self.load_hermes(section, cx);
         cx.notify();
     }
 
@@ -563,6 +634,20 @@ impl SettingsView {
 
     /// The groups of `section`'s page now (nothing before the first read).
     pub fn groups(&self, section: Section, cx: &App) -> Vec<GroupSpec> {
+        if section.is_hermes() {
+            let query = self.text_of("skills.search", cx);
+            let typed = self.text_of("edit.text", cx);
+            return hermes::pages::page(
+                section,
+                &hermes::pages::Ctx {
+                    hermes: &self.hermes,
+                    reviews: self.app.read(cx).reviews(),
+                    now_ms: self.now_ms,
+                    query: &query,
+                    typed: &typed,
+                },
+            );
+        }
         let Some(data) = &self.data else {
             return Vec::new();
         };
@@ -645,6 +730,9 @@ impl SettingsView {
     }
 
     pub(crate) fn pick_hit(&mut self, hit: &Hit, cx: &mut Context<Self>) {
+        if hit.section != self.section {
+            self.load_hermes(hit.section, cx);
+        }
         self.section = hit.section;
         self.target = Some(hit.row.clone());
         self.scroll_to = Some(usize::MAX);
@@ -676,13 +764,13 @@ impl SettingsView {
         spec: &spec::FieldSpec,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Entity<InputState> {
+    ) -> FieldState {
         if let Some(field) = self.fields.get_mut(id) {
             if field.committed != spec.value {
                 let state = field.state.clone();
-                let typed = state.read(cx).value().to_string();
+                let typed = state.value(cx);
                 if typed == field.committed && spec.kind != FieldKind::Secret {
-                    state.update(cx, |s, cx| s.set_value(spec.value.clone(), window, cx));
+                    state.set_value(spec.value.clone(), window, cx);
                 }
                 field.committed = spec.value.clone();
             }
@@ -690,21 +778,38 @@ impl SettingsView {
         }
         let secret = spec.kind == FieldKind::Secret;
         let placeholder = spec.placeholder.clone();
-        let state = cx.new(|cx| {
-            let state = InputState::new(window, cx).placeholder(placeholder);
-            if secret { state.masked(true) } else { state }
-        });
+        let state = if spec.kind == FieldKind::Multiline {
+            FieldState::Lines(cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .auto_grow(3, 18)
+                    .placeholder(placeholder)
+            }))
+        } else {
+            FieldState::Line(cx.new(|cx| {
+                let state = InputState::new(window, cx).placeholder(placeholder);
+                if secret { state.masked(true) } else { state }
+            }))
+        };
         if !spec.value.is_empty() {
-            state.update(cx, |s, cx| s.set_value(spec.value.clone(), window, cx));
+            state.set_value(spec.value.clone(), window, cx);
         }
         let key = id.to_string();
-        let sub = cx.subscribe_in(&state, window, move |this, _, event: &InputEvent, window, cx| {
-            match event {
-                InputEvent::PressEnter { .. } | InputEvent::Blur => this.field_done(&key, window, cx),
-                InputEvent::Change => cx.notify(),
-                _ => {}
-            }
-        });
+        let changed = move |this: &mut Self,
+                            event: &InputEvent,
+                            window: &mut Window,
+                            cx: &mut Context<Self>| match event {
+            InputEvent::PressEnter { .. } | InputEvent::Blur => this.field_done(&key, window, cx),
+            InputEvent::Change => cx.notify(),
+            _ => {}
+        };
+        let sub = match &state {
+            FieldState::Line(s) => cx.subscribe_in(s, window, move |this, _, event, window, cx| {
+                changed(this, event, window, cx)
+            }),
+            FieldState::Lines(s) => cx.subscribe_in(s, window, move |this, _, event, window, cx| {
+                changed(this, event, window, cx)
+            }),
+        };
         self.fields.insert(
             id.to_string(),
             Field {
@@ -721,14 +826,14 @@ impl SettingsView {
     pub fn text_of(&self, id: &str, cx: &App) -> String {
         self.fields
             .get(id)
-            .map(|f| f.state.read(cx).value().to_string())
+            .map(|f| f.state.value(cx))
             .unwrap_or_default()
     }
 
     /// Types into field `id` (tests) without saving.
     pub fn type_into(&mut self, id: &str, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(field) = self.fields.get(id) {
-            field.state.update(cx, |s, cx| s.set_value(text.to_string(), window, cx));
+            field.state.set_value(text, window, cx);
             cx.notify();
         }
     }
@@ -737,7 +842,7 @@ impl SettingsView {
     pub fn is_dirty(&self, id: &str, cx: &App) -> bool {
         self.fields
             .get(id)
-            .is_some_and(|f| f.auto && f.state.read(cx).value() != f.committed.as_str())
+            .is_some_and(|f| f.auto && f.state.value(cx) != f.committed)
     }
 
     /// Enter in a field, or leaving it: an auto field with new text is saved.
@@ -748,7 +853,7 @@ impl SettingsView {
         if !field.auto {
             return;
         }
-        let text = field.state.read(cx).value().to_string();
+        let text = field.state.value(cx);
         if text == field.committed {
             return;
         }
@@ -759,7 +864,7 @@ impl SettingsView {
     pub fn revert_field(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(field) = self.fields.get(id) {
             let committed = field.committed.clone();
-            field.state.update(cx, |s, cx| s.set_value(committed, window, cx));
+            field.state.set_value(committed, window, cx);
         }
         self.rows.remove(id);
         cx.notify();
@@ -768,10 +873,8 @@ impl SettingsView {
     /// The id of the focused auto field that holds unsaved text.
     fn focused_dirty(&self, window: &Window, cx: &App) -> Option<String> {
         self.fields.iter().find_map(|(id, f)| {
-            (f.auto
-                && f.state.read(cx).value() != f.committed.as_str()
-                && f.state.read(cx).focus_handle(cx).is_focused(window))
-            .then(|| id.clone())
+            (f.auto && f.state.value(cx) != f.committed && f.state.focused(window, cx))
+                .then(|| id.clone())
         })
     }
 
@@ -799,7 +902,17 @@ impl SettingsView {
     /// Closes the screen (Escape, the back button), asking first when the endpoint form holds
     /// changes that would be lost. Other text fields save when they lose the focus.
     pub fn request_close(&mut self, cx: &mut Context<Self>) {
-        if self.form_dirty(cx) {
+        if self.editor_dirty(cx) {
+            self.confirm = Some(Confirm {
+                title: "Discard what you wrote?".into(),
+                detail: "The editor holds changes that are not saved.".into(),
+                accept: "Discard".into(),
+                danger: true,
+                row: "edit.actions".into(),
+                op: None,
+            });
+            cx.notify();
+        } else if self.form_dirty(cx) {
             self.confirm = Some(Confirm {
                 title: "Discard the endpoint's changes?".into(),
                 detail: "The form has changes that are not saved.".into(),
@@ -871,10 +984,22 @@ impl SettingsView {
                             this.pending_clear = Some(row.clone());
                         }
                         Then::ScanAgain => this.scan = ScanState::Idle,
+                        Then::Notice(title) => {
+                            this.notice(Kind::Success, title, &redact::shown(&done.message), cx)
+                        }
+                        Then::CloseEditor(title) => {
+                            this.close_editor();
+                            this.notice(Kind::Success, title, &redact::shown(&done.message), cx)
+                        }
                     }
                     this.reload(cx);
+                    this.load_hermes(this.section, cx);
                 }
-                Err(why) => this.failed(&row, redact::shown(&why), cx),
+                Err(why) => {
+                    this.failed(&row, redact::shown(&why), cx);
+                    // What was refused may have changed underneath (a stale entry or item).
+                    this.load_hermes(this.section, cx);
+                }
             });
         })
         .detach();
@@ -913,6 +1038,9 @@ impl SettingsView {
     /// What the user did to a control. Every change of a setting is made here.
     pub fn press(&mut self, row: &str, press: Press, window: &mut Window, cx: &mut Context<Self>) {
         self.open_select = None;
+        if self.section.is_hermes() {
+            return self.press_hermes(row, press, window, cx);
+        }
         match (row, press) {
             ("native.notifications", Press::Toggle(on)) => {
                 self.native.notifications = on;
@@ -1228,11 +1356,18 @@ impl SettingsView {
         };
         match c.op {
             Some(op) => {
-                let then = if op == Op::ImportAll { Then::ScanAgain } else { Then::Nothing };
+                let then = match &op {
+                    Op::ImportAll => Then::ScanAgain,
+                    Op::MemoryDelete(_) => Then::Notice("Memory deleted"),
+                    Op::SkillArchive(_) => Then::Notice("Skill archived"),
+                    Op::StagedDiscard { .. } => Then::Notice("Change discarded"),
+                    _ => Then::Nothing,
+                };
                 self.write(&c.row, op, then, cx);
             }
             None => {
                 self.close_form();
+                self.close_editor();
                 cx.emit(SettingsEvent::Close);
             }
         }
@@ -1434,7 +1569,7 @@ impl SettingsView {
         if let Some(id) = self.pending_clear.take()
             && let Some(f) = self.fields.get(&id)
         {
-            f.state.update(cx, |s, cx| s.set_value("", window, cx));
+            f.state.set_value("", window, cx);
         }
         if let Some((id, text, commit)) = self.pending_text.take() {
             if self.fields.contains_key(&id) {

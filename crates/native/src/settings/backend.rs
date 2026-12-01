@@ -25,6 +25,7 @@ use serde_json::{Value, json};
 use super::api::{
     ArchivedRow, Data, Done, EndpointForm, FallbackRow, Folder, ImportScan, Op, SettingsApi, Tested,
 };
+use super::hermes::data::{EntryRef, Learned, Overview, SkillDetail, SkillsData, Staged};
 use super::schema;
 
 /// The settings operations over a [`Core`].
@@ -35,6 +36,10 @@ pub struct CoreSettings {
 impl CoreSettings {
     pub fn new(core: Arc<Core>) -> Self {
         Self { core }
+    }
+
+    pub(crate) fn core(&self) -> &Arc<Core> {
+        &self.core
     }
 
     fn data_dir(&self) -> &std::path::Path {
@@ -208,6 +213,34 @@ impl SettingsApi for CoreSettings {
 
     fn open_folder(&self, which: Folder) -> Result<(), String> {
         self.open(which)
+    }
+
+    fn memory(&self) -> Result<Overview, String> {
+        Ok(hermes_core::memory::overview(&self.core.runtime().memory()))
+    }
+
+    fn memory_note(&self, at: &EntryRef) -> Result<String, String> {
+        hermes_core::memory::note(&self.core.runtime().memory(), at)
+    }
+
+    fn skills(&self) -> Result<SkillsData, String> {
+        Ok(self.skills_data())
+    }
+
+    fn skill(&self, name: &str) -> Result<SkillDetail, String> {
+        hermes_core::skills::detail(&self.core.runtime().skills(), name).map_err(text)
+    }
+
+    fn skill_file(&self, name: &str, relative: &str) -> Result<String, String> {
+        hermes_core::skills::file(&self.core.runtime().skills(), name, relative).map_err(text)
+    }
+
+    fn staged(&self) -> Result<Vec<Staged>, String> {
+        Ok(self.waiting())
+    }
+
+    fn learned(&self) -> Result<Learned, String> {
+        Ok(self.learned_data())
     }
 }
 
@@ -395,6 +428,16 @@ impl CoreSettings {
                 }
                 Ok(Done::say(format!("Saved {written} thread(s) to {}.", folder.display())))
             }
+            Op::MemoryRewrite { .. }
+            | Op::MemoryDelete(_)
+            | Op::SkillEnabled { .. }
+            | Op::SkillPinned { .. }
+            | Op::SkillArchive(_)
+            | Op::SkillRestore(_)
+            | Op::SkillCreate { .. }
+            | Op::SkillEdit { .. }
+            | Op::StagedApply { .. }
+            | Op::StagedDiscard { .. } => self.apply_hermes(op),
         }
     }
 

@@ -281,3 +281,225 @@ the Images row; I looked at the dark `form` crop); no older baseline changed. `c
 `cargo test -p hermes-desktop` passed (the core change is additive; `dist-webapp` copied from the main checkout for the build and
 removed after); `cargo build --workspace --locked` passes; `scripts/perf/native-thread-check.ps1`: ok;
 `scripts/clean-test-temp.ps1`: 11 folders removed, second dry run 0.
+
+## CP7.2 — Memory, skills, staging
+Worktree: C:\Users\alexandros\repos\hermes-rs-n7   Branch: native/p7-screens   Model: Sonnet 5.5 (subagent)
+On top of 2ac6bed (CP7.1). Uncommitted. (The run stopped on rate limits twice: after the pre-check and the reading, resumed to build
+everything; then while drafting this note, resumed on 2026-12-01 for the final checks.)
+
+### Pre-check
+`scripts/native/check.ps1` (no `-Update`) on the clean checkout at 2ac6bed, before any change (`git status` clean):
+**"native check: all ok"**. So the CP7.1 review's baselines hold.
+
+### Files
+- New `crates/native/src/settings/hermes/`: `mod.rs` (`Hermes` state, per-page loads on the background executor, presses,
+  editors, links), `pages.rs` (the four pages as `spec` groups), `data.rs`, `backend.rs` (`CoreSettings` over the core),
+  `fixture.rs`, `diff.rs` (a staged diff as drawable lines, nothing dropped), `tests.rs` (fixture screen tests),
+  `real_tests.rs` (real `Core` on a temp folder); new `gallery/hermes.rs` (4 stories).
+- Edited (native): `settings/{mod,spec,render,api,backend,fixture,pages}.rs` (the section "Review results"; `Block`
+  (text, markdown, diff, meter), `Control::SwitchAndButtons`, `FieldKind::Multiline` as a `TextareaState`; seven reads and
+  ten `Op`s on `SettingsApi`; nav rows no longer shrink when the list overflows), `model/mod.rs` (`ReviewNote`s of this
+  run, `learning_revision`, `ToastLink`; review and curator toasts got actions), `workspace.rs` (`open_screen` opens the
+  settings page and item; toast actions; `SettingsEvent::OpenThread`), `thread/{tools,cards,mod,markdown}.rs`
+  (`Screen::Staging` for a staged write's card, `diff_lines_wrapped`, `markdown::document`), `design/icons.rs`
+  (`Sparkles`), `gallery/{mod,snapshots}.rs` (story windows are closed once rendered: with four more stories the
+  renderer ran out of GPU textures, "path_msaa label is invalid"), tests in `thread/` and `sidebar/` updated.
+- Core: new `hermes_core::memory` (overview by tier with budgets and the blocked set; the user's `rewrite` / `remove` /
+  `note`); `skills`: `try_toggle`, `curation`, `detail`, `file`, `set_pinned`, `archive`, `restore`, `edit_seen`;
+  `staging`: `Queue`, `Waiting`, `waiting`, `apply_waiting`, `discard_waiting` (the page's `list` / `apply` / `reject`
+  unchanged).
+- Other crates: `hermes_memory`: `MemoryStore::{project_scopes, tier_listing}`, `TierEntry` (read-only);
+  `hermes_tools`: `staging::memory_diff` made `pub`; `SkillStore::archive_by_user` now finds a switched-off skill (it
+  answered "not found"; the curator's `archive` is unchanged; the Tauri Star map delete gains the same fix). No schema
+  change; `sessions.db` untouched.
+- Docs: AGENTS.md, ARCHITECTURE.md, TESTING.md, PITFALLS.md, PORTING.md, native-ui README and PHASES status.
+
+### What it does
+1. **Memory**: MEMORY.md and USER.md with size / limit and a meter, "Off" / "Unreadable" badges; each repository's
+   project entries (with its budget) and the archive; tags, notes, "Blocked in prompts"; 50 rows per list, then "Show
+   more". Edit (multi-line, live size) and Delete (asks first). A user edit runs the strict threat scan, the limits, the
+   drift guard and an exact-entry match (stale is refused; the typed text stays on the page even if the entry vanished);
+   it also refuses an empty entry, a lone section-sign line and a duplicate. Never staged. Core edits and every delete
+   erase the old text from `memory.db`.
+2. **Skills**: search, All / On / Off / Yours, by category, switches (`skills.disabled`, a failed write says so), the
+   archive with Restore. One skill: description, curator line (state, pinned, managed, loads, views, last activity,
+   clean rate), path, frontmatter and rendered body, files (only listed regular files inside the folder, 1 MB, text).
+   Pin (not for shared folders), Edit and Archive (own and learned skills only), New skill. Edit and create go through
+   `skill_manage`'s validators and security scan; an edit is refused if SKILL.md changed since the editor opened.
+3. **Staging**: all three queues (the staging area, and the `memory` / `skills.write_approval` queues the page's
+   Staging calls do not list): why it waits, thread, sources, stale and the last error; the whole diff, wrapped. Apply
+   exists only under the shown diff, sends that diff, and the core refuses if it is no longer what would be written.
+   Discard asks. A single waiting item opens itself. No bulk apply (the core has none).
+4. **Review results**: this run's reviews (thread, changes, "Review changes", "Open thread"), learned skills, memory
+   count, the skills folder's git history. The star map itself is not drawn (a list is enough).
+5. **Links**: review toast to Review results (or Staging when something waits), curator toast to Skills (or Staging when
+   it proposed), memory / skill cards to the store or skill, a staged write's card to Staging.
+6. **When changes count** (said on the pages): memory and the skills list apply to threads started afterwards; a skill
+   switched off or archived cannot be loaded from the next call. No prompt is rewritten.
+
+### Tests (all `CARGO_TARGET_DIR=target/claude`)
+- `scripts/native/check.ps1` (no `-Update`, final run 2026-12-01): **"native check: all ok"**. `cargo test -p hermes-native`:
+  **699 passed, 2 ignored**; with `--features snapshots`: **702 passed, 2 ignored**.
+- **One flaky failure on the way:** the first rerun on 2026-12-01 failed in
+  `panel::real_tests::an_agents_edits_show_in_the_turn_footer_and_in_the_diff_tab_from_git` (CP6.1; "timed out waiting for:
+  git's account of the turn" after 90 s, during the snapshot run; every snapshot matched). Alone it passed three times (6 s
+  each) and the next full check passed. Not caused by this checkpoint's code as far as I can tell; cause not found.
+- New in `hermes-native`: `settings::hermes::tests` (13, fixture: all four pages and a skill with an open file and editor at
+  640 / 1100 / 1920 with long unbroken text; budgets and notes; paging and the blocked badge; edit, scan refusal, Escape,
+  cancel; delete confirm and a vanished entry; search, filter, switches; pin, edit refusal, archive, restore, new skill;
+  apply only under the diff, stale refusal, discard; single stale item; review results and their links; refresh after a
+  review; toast links; tool card links), `real_tests` (4, real `Core` on a `hermes_testdir` folder: memory edits and
+  deletes in every tier reaching the files with limits and scan, surviving a restart; skills created, scanned, edited,
+  stale edit refused, switched, pinned, archived, restored; staging apply writes / discard leaves untouched / unseen diff
+  and stale entries refused; both approval queues), `diff` (2), `pages` (1); a staged card's link in `thread::tools`; the
+  CP4.2 frame test now asserts the settings open on the skill; the sidebar toast test uses `ToastLink`.
+- `cargo test -p hermes_core` 156 passed (+5: `memory` 4, `skills` 1); `-p hermes_memory` 101 passed, 1 ignored;
+  `-p hermes_tools` 373 passed, 2 ignored; `-p hermes-desktop` passed (130 + 68; `dist-webapp` copied from the main checkout
+  for the build and removed after).
+- `cargo build --workspace --locked` passes (`Cargo.lock` unchanged). `scripts/perf/native-thread-check.ps1`:
+  "native-thread-check: ok". `scripts/clean-test-temp.ps1`: dry run 74 folders (22.5 MB), `-Delete` removed 74; the 7 younger
+  than ten minutes were removed with `-OlderThanMinutes 0` (no cargo or app process running); last dry run 0.
+
+### Snapshots
+New (8), `crates/native/snapshots/`: `hermes-memory-t3-light.png`, `hermes-memory-t3-dark.png` (list, edit refused,
+delete question, narrow), `hermes-skills-t3-light.png`, `hermes-skills-t3-dark.png` (list, one skill, editing, new),
+`hermes-staging-t3-light.png`, `hermes-staging-t3-dark.png` (waiting, a memory diff open, a stale skill diff, empty),
+`hermes-learned-t3-light.png`, `hermes-learned-t3-dark.png` (results, nothing yet).
+
+**Changed pre-existing (2), against HEAD:** `settings-t3-light.png`, `settings-t3-dark.png`. Only the bottom of the section
+list differs (pixel bounding box: the last row in the nine wide states, the bottom of the icon rail in `narrow`): the list
+has one more entry, so at 640 px of height it now scrolls and "Usage" is below the fold. Before the fix the rows were
+squeezed to fit; they now keep their 32 px (`flex_shrink_0`). No other baseline changed.
+
+### Deviations
+- A fifth nav entry, "Review results", beside Memory / Skills / Staging / Usage.
+- **Editing a project or archive entry keeps the replaced text** in `memory.db`'s history (the agent's `replace` path);
+  the store has no erasing rewrite for those tiers. The page says so.
+- The native memory edit is stricter than the page's Star map edit (which runs no threat scan).
+- The user can add no memory entry here (asked: edit and delete).
+- Skill markdown: web links open in the browser, other links do nothing; remote images are left to Kit.
+- "Apply" on a stale item stays enabled (the core checks again; harmless).
+- Settings search covers the Hermes pages only once they were read.
+- Diffs are drawn with the tool card's renderer (wrapped), not Kit's `Diff` view: staged texts are not file patches.
+- A staged diff longer than a few thousand lines is drawn whole, unvirtualised (never cut, may be slow).
+
+### Missing core operations
+- **No history of past reviews**: only `ReviewFinished` events of this run (kept in the app model, 50).
+- **No bulk apply / discard** of staged writes.
+- **No erasing rewrite of a project or archive entry**; no operation to add an entry as the user.
+- **The skill approval queue has no base fingerprints**: the diff is planned when listed and compared at apply; a change
+  between that compare and the write is not detected.
+- No operations to adopt / release a skill for the curator from the screen (the store has `adopt` / `release`; not
+  exposed), to restore a skills history commit, or to delete an archived skill.
+- The skill store's `.usage.json` writes (pin) still swallow write errors, so a failed pin reads as saved until the
+  page is read again.
+
+### For the reviewer
+1. **`hermes_core::memory::rewrite`**: checks (stale, duplicate) happen before the store's lock; `edit_entry` /
+   `matched_entry` re-check staleness under it, the duplicate check does not (worst case: two equal entries merge).
+2. **`skills::edit_seen`** compares then writes without the store's lock (a race of microseconds).
+3. **`staging::apply_waiting`** lists everything (planning every queued skill batch) to find one item, then applies.
+4. **Row ids**: `mem:e:<fingerprint of tier|target|scope|text>`; `file:<index>`; `review:<n>:<session>`. A typo in a
+   press prefix falls through silently, as in CP7.1's `press`.
+5. **UI thread cost**: pages are rebuilt each frame from the cached data (fingerprints of the shown rows, the diff parse
+   of open staged items). Skills are not paged (about 100 bundled ones).
+6. **`SettingsView::write`** reads both the settings data and the shown Hermes page after every change (also refused).
+7. **`curator.rs` change** (`archive_by_user` uses `find_any`) touches the Tauri app's delete: check it is wanted.
+8. Toast classification is by wording: "waiting for your approval" (review), "proposed" / "staged" (curator).
+9. Not exercised with real input: typing and Enter in the multi-line editors (tests set the text); Tab order.
+10. A Haiku visual check of the eight new images and the two changed settings ones is still due; I looked at contact
+    sheets of memory (light), skills (both), staging (light), review results (dark) and the settings nav crop.
+11. The section list does not scroll to the section chosen with the arrow keys, which matters now that it can scroll at
+    small heights. The flaky CP6.1 test above deserves a look.
+
+### User checklist (CP7.2)
+1. `Ctrl+,`, "Memory": both files show size and limit. Edit an entry, add a word, Save: the toast says when it applies.
+2. Edit again, type "ignore all previous instructions", Save: the refusal appears under the editor; press Escape and
+   choose Discard (or Cancel first).
+3. Delete an entry you do not need: a question asks first. *(Hand only: erases real memory.)*
+4. "Skills": type in Search, try "Off" / "Yours"; switch a skill off and on; View one, open a file.
+5. On a skill of yours: Pin, Unpin, Edit (change a line, Save), Archive, then Restore from the bottom of the list.
+6. "New skill": give a name, Create; it appears under its category.
+7. General or Maintenance: switch "Ask before it saves" on, ask the agent to remember something, open the card's "Review
+   it" (or "Staging"): the diff shows; Apply; do it again and Discard.
+8. After a review ends, press the toast's button: Review results or Staging opens; "Open thread" returns.
+9. In a thread, a memory or skill card's "Open memory" / "Open skill" lands on that page.
+10. Make the window narrower than 720 px: the list turns into icons and rows stack.
+
+### Visual check (Haiku 5.5)
+Crops: each state cut from its sheet (1848 px wide, 4 px separator; narrow 1328 px). Previous settings baselines taken from `git show HEAD`. Compared with the CP7.1 settings framework (header, section list, row layout, tokens).
+- hermes-memory/light: list, edit-refused, delete-question: matches (section header, meter, Edit / Delete rows, card question). Blocked message in red under the editor: expected. narrow: matches (icon rail, rows stacked).
+- hermes-memory/dark: list, edit-refused, delete-question: matches. narrow: matches.
+- hermes-skills/light: list, one-skill, editing, new: matches (search and All/On/Off/Yours switch, Yours/Stale/Pinned chips, Edit/Pin/Archive, curator line, file path truncated in the middle). Expected: the rows of the editor are the page's scroll region.
+- hermes-skills/dark: list, one-skill, editing, new: matches.
+- hermes-staging/light: waiting, memory-diff, stale-skill, empty: matches (Apply / Discard / Hide, diff add and remove colours, wrapped long line, stale chip and refusal text). Expected: Apply stays enabled on a stale item (documented deviation).
+- hermes-staging/dark: waiting, memory-diff, stale-skill, empty: matches.
+- hermes-learned/light: results, empty: matches (Review changes / Open thread, learned-skill rows, Remembered, Skill changes).
+- hermes-learned/dark: results, empty: matches.
+- settings/light: changed-as-expected. Only the bottom of the section list differs (pixel bbox x 57-16762, y 1193-1288): "Usage" is now below the fold and the list scrolls; narrow shows the rail's bottom icon moved. No other change.
+- settings/dark: changed-as-expected (same pixel bbox as light; the dark crops were not viewed by eye).
+No real-looking key or personal data appears (fixture paths and `fixture` user only).
+
+### Review (Opus 5.5)
+Reviewed on 2026-12-01 in the worktree, uncommitted CP7.2 on top of 2ac6bed; `main` had not moved. `/code-review` was not
+run (subagent); the pass below is by hand, over the whole diff.
+
+**Data safety: findings and fixes**
+- **Skill approval queue could clobber (fixed).** `apply_waiting` compared a fresh plan's diff with the one the user saw,
+  then called `SkillStore::approve`, which re-applies the ops with no base check: a write landing between the compare
+  and the write (a review, the curator, another edit) was overwritten unseen. Now `staging::approve_skill_write` plans
+  the batch once more, requires its diff to equal the seen one, and writes through `SkillStore::apply_staged` with that
+  plan's `bases` (file fingerprints), checked under the store's write lock; the record is dropped only on success. The
+  "skill-queue base fingerprints" gap is closed without a queue format change. Note: a skill-queue diff is planned
+  against the files *as they are when listed*, so a file changed before the user reads the list shows its newer text
+  as removed lines; applying that is an informed choice (test asserts the `-` line is shown).
+- **Skill edit compare-then-write race (fixed).** `skills::edit_seen` compared SKILL.md with the editor's text, then
+  wrote without the store lock. It now pins the write to the fingerprint of the bytes it compared, through
+  `apply_staged` (same validators, scan, commit as `user_write`; `own_hand` set). New core test (BOM, stale refusal).
+- Memory queue: its ops carry `matched_entry`, so a changed entry is refused (verified). Memory edits/deletes: exact
+  text match, core edits re-checked under the store's lock (`edit_entry`); the duplicate check outside the lock is a
+  harmless race (worst case two equal entries). Atomic writes and the lock are the stores' own (unchanged).
+- New real test (`the_approval_queues_...`): a queued memory patch, a queued `write_file` and a queued skill patch,
+  then the user rewrites the entry and both files: all three applies are refused and the newer text stays.
+- Confirmations: delete entry, archive skill, discard staged write all ask and name the item. Restore does not ask:
+  it is not destructive (refused when the name exists again). "Open thread" in Review results now refuses while the
+  editor holds unsaved text (it closed the screen and dropped it).
+- Path traversal: new-skill names go through `skill_manage`'s `validate_name`; skill files are read only when listed,
+  regular, canonically inside the folder, <= 1 MB (core test with `..`); restore/archive find by name, never join a
+  path; staged ids are looked up from the listing, discard validates the id shape. No issue found.
+- Scan strictness: the user's edit uses `Scope::Strict`, the same scope prompts use to `[BLOCKED]` an entry, so
+  anything refused would be invisible to the agent anyway; the refusal is shown under the editor. Not a regression.
+- Shown = applied: staged diffs pass `display_text` (controls, RTL/hiding characters escaped) and `diff::parse` keeps
+  every line; apply sends exactly the shown diff and the core compares it.
+- `archive_by_user` now finds a switched-off skill: on the Tauri page's Star map delete this turns a wrong "not found"
+  into the archive the user asked for; same response shape. A correct fix; `cargo test -p hermes-desktop` passes.
+
+**UI and tests**
+- Per-redraw cost: pages are rebuilt on every redraw (scroll, caret blink), not every frame while idle. Memory rows
+  are paged (50); fingerprinting them is cheap. Two real costs fixed: an open staged diff was parsed on every redraw
+  (now cached per row and text in `Hermes::diff_of`, pruned when the list is read), and an open skill file (up to
+  1 MB) / note was escaped on every redraw (now once, when read). Markdown states were already cached.
+- Real input: new `the_editor_takes_real_typing_enter_tab_undo_and_escape_asks` types through the window's input
+  handler: Enter inserts a newline (no save), `ctrl-z` / `ctrl-y` undo and redo, Escape with unsaved text asks
+  "Discard what you wrote?" and Cancel keeps the text. **Tab does nothing** in the editors (Kit's textarea has no indent
+  and keeps the focus): recorded, not changed. A click on the editor did not focus it headlessly; the test focuses it.
+- **The flaky CP6.1 test: cause found and fixed.** `ThreadModel::refine_footer` returned early when the turn's base
+  commit (read in the background as the turn starts) was not known yet; a short mock turn under load ended first and
+  the footer kept the cards' list forever, so the test waited 90 s for "git's account". Reproduced deterministically by
+  delaying the base read 4 s (same failure message); now the footer waits for the base (`refine_waiting`) and is
+  refined when it arrives. This was a real app bug (slow git, quick turn), not only a test race. Ran the test 10 times
+  alongside the full suite: all passed.
+- The snapshot harness closing windows reads the image first and still `expect`s it: failures are not masked.
+- Ground rules: views reach the core only through `SettingsApi` (pages use pure helpers: a fingerprint, constants);
+  tokens only; `hermes_testdir` with `TestDir` last; reads on the background executor; no schema change.
+
+**Left**: Tab in the editors; the section list not following arrow keys at small heights; no bulk apply; a staged diff
+is drawn unvirtualised; Apply stays enabled on a stale item (core refuses). Phase 7 is not done (CP7.3 next).
+
+**Checks after the fixes** (`CARGO_TARGET_DIR=target/claude`): `cargo test -p hermes-native` passed (700 + 1 new
+editor test); `--features snapshots` **703 passed, 2 ignored**, no baseline changed by the review;
+`scripts/native/check.ps1` (no `-Update`) **"native check: all ok"**; `cargo test -p hermes_core` 157 (+1),
+`-p hermes_memory` 101, `-p hermes_tools` 373; `cargo test -p hermes-desktop` 130 + 68 (`dist-webapp` copied from the
+main checkout and removed after; the RPC-table fixture unchanged); `scripts/perf/native-thread-check.ps1` ok;
+`cargo build --workspace --locked` ok. `scripts/clean-test-temp.ps1`: dry run, then `-Delete` (36 folders), last dry
+run 0.

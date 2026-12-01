@@ -668,9 +668,13 @@ impl SkillStore {
         name: &str,
         curator: bool,
     ) -> Result<(String, std::path::PathBuf), String> {
-        let skill = self
-            .find(name)
-            .ok_or_else(|| format!("Skill '{name}' not found."))?;
+        // The user may archive a skill that is switched off; the curator only sees enabled ones.
+        let skill = if curator {
+            self.find(name)
+        } else {
+            self.find_any(name)
+        }
+        .ok_or_else(|| format!("Skill '{name}' not found."))?;
         if skill.external {
             return Err(format!(
                 "'{name}' lives in an external folder and is read-only here."

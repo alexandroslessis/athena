@@ -112,6 +112,17 @@ impl Extras {
     }
 }
 
+/// A live entry of the `project` or `archive` tier as a memory screen lists it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TierEntry {
+    pub target: Target,
+    pub text: String,
+    pub tags: Vec<String>,
+    pub links: Vec<String>,
+    /// The entry links a note the store wrote ([`MemoryStore::read_note`] returns it).
+    pub has_note: bool,
+}
+
 /// Which store a batch writes.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Place {
@@ -391,6 +402,56 @@ impl MemoryStore {
         };
         db::tier_rows(db.conn(), tier.name(), &scope, Some(target.kind()))
             .map(|rows| rows.into_iter().map(|r| r.text).collect())
+            .unwrap_or_default()
+    }
+
+    /// The scope keys of the repositories that hold live project entries, sorted. Empty when
+    /// `memory.db` can't be used. (For a memory screen: an agent's session only ever reads its
+    /// own repository's.)
+    pub fn project_scopes(&self) -> Vec<String> {
+        let mut inner = self.lock_inner();
+        let Some(db) = inner.db(self.db_path(), false) else {
+            return Vec::new();
+        };
+        let Ok(mut statement) = db.conn().prepare_cached(
+            "SELECT DISTINCT scope FROM entry
+             WHERE tier = 'project' AND removed IS NULL AND superseded_by IS NULL
+             ORDER BY scope",
+        ) else {
+            return Vec::new();
+        };
+        let Ok(rows) = statement.query_map([], |r| r.get::<_, String>(0)) else {
+            return Vec::new();
+        };
+        rows.filter_map(Result::ok).collect()
+    }
+
+    /// Every live entry of the `project` tier of `scope`, or of the archive, both targets
+    /// (the agent's notes first), in their order. Empty for `core` (see [`Self::entries`]), for
+    /// a project without a scope, and when `memory.db` can't be used.
+    pub fn tier_listing(&self, tier: Tier, scope: Option<&str>) -> Vec<TierEntry> {
+        if tier == Tier::Core {
+            return Vec::new();
+        }
+        let Some(scope) = Self::scope_of(tier, scope) else {
+            return Vec::new();
+        };
+        let mut inner = self.lock_inner();
+        let Some(db) = inner.db(self.db_path(), false) else {
+            return Vec::new();
+        };
+        db::tier_rows(db.conn(), tier.name(), &scope, None)
+            .map(|rows| {
+                rows.into_iter()
+                    .map(|row| TierEntry {
+                        target: if row.kind == "user" { Target::User } else { Target::Memory },
+                        has_note: !db::note_slugs(&row.links).is_empty(),
+                        tags: parse_list(&row.tags),
+                        links: parse_list(&row.links),
+                        text: row.text,
+                    })
+                    .collect()
+            })
             .unwrap_or_default()
     }
 

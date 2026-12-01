@@ -57,7 +57,7 @@ use crate::{
     dev::ProbeExt as _,
     keymap::{self, *},
     notify::{self, Attention, Notifier, Policy},
-    model::{AppModel, ModelEvent, Selection, fixture},
+    model::{AppModel, ModelEvent, Selection, ToastLink, fixture},
     palette::{self, Item, Kind, Mode, Palette, PaletteEvent},
     settings::{Section, SettingsEvent, SettingsView, pages::Native},
     panel::{RightPanel, RightPanelEvent, finder::{FileFinder, FinderEvent}},
@@ -252,8 +252,8 @@ pub struct Workspace {
     save_task: Option<Task<()>>,
     model: Entity<AppModel>,
     sidebar: Entity<Sidebar>,
-    /// The thread a toast's action opens.
-    toast_threads: HashMap<ToastId, String>,
+    /// What a toast's action opens.
+    toast_links: HashMap<ToastId, ToastLink>,
     /// The open thread's view (made when the model opens a thread).
     thread_view: Option<Entity<ThreadView>>,
     /// The open thread's header, in the title bar (made and dropped with the view).
@@ -351,7 +351,7 @@ impl Workspace {
             save_task: None,
             model,
             sidebar,
-            toast_threads: HashMap::new(),
+            toast_links: HashMap::new(),
             thread_view: None,
             thread_header: None,
             header_subscription: None,
@@ -608,18 +608,19 @@ impl Workspace {
         }
     }
 
-    /// A memory or skill write card asked for its screen (Phase 7).
-    pub fn open_screen(&mut self, screen: &OpenScreen, cx: &mut Context<Self>) {
-        let what = match screen.screen.as_str() {
-            "skill" => format!("Skill {}", screen.target),
-            "user" => "Your profile".to_string(),
-            _ => "Memory".to_string(),
+    /// A memory or skill write card, or a toast, asked for its page of the settings.
+    pub fn open_screen(&mut self, screen: &OpenScreen, window: &mut Window, cx: &mut Context<Self>) {
+        let (section, target) = match screen.screen.as_str() {
+            "skill" | "skills" => (Section::Skills, screen.target.as_str()),
+            "staging" => (Section::Staging, ""),
+            "learned" => (Section::Learning, ""),
+            "user" => (Section::Memory, "user"),
+            _ => (Section::Memory, "memory"),
         };
-        self.push_toast(
-            ToastSpec::new(toast::Kind::Info, what)
-                .description("This screen arrives in Phase 7.".to_string()),
-            cx,
-        );
+        self.open_settings(Some(section), window, cx);
+        if let Some(view) = self.settings.clone() {
+            view.update(cx, |v, cx| v.open_target(section, target, cx));
+        }
     }
 
     /// The settings screen, while open.
@@ -681,6 +682,11 @@ impl Workspace {
     fn on_settings_event(&mut self, event: &SettingsEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             SettingsEvent::Close => self.close_settings(window, cx),
+            SettingsEvent::OpenThread(thread) => {
+                self.close_settings(window, cx);
+                let thread = thread.clone();
+                self.model.update(cx, |m, cx| m.open(&thread, cx));
+            }
             SettingsEvent::Notice(spec) => {
                 self.push_toast(spec.clone(), cx);
             }
@@ -764,8 +770,8 @@ impl Workspace {
         match event {
             ModelEvent::Toast { spec, open } => {
                 let id = self.push_toast(spec.clone(), cx);
-                if let Some(thread) = open {
-                    self.toast_threads.insert(id, thread.clone());
+                if let Some(link) = open {
+                    self.toast_links.insert(id, link.clone());
                 }
             }
             ModelEvent::Waiting { session } => self.hold_announcement(session, window, cx),
@@ -1101,10 +1107,15 @@ impl Workspace {
         id
     }
 
-    /// A toast's action button: opens the thread the notice is about, and the notice goes.
-    fn run_toast_action(&mut self, id: ToastId, cx: &mut Context<Self>) {
-        if let Some(thread) = self.toast_threads.remove(&id) {
-            self.model.update(cx, |m, cx| m.open(&thread, cx));
+    /// A toast's action button: opens what the notice is about (a thread, a settings page),
+    /// and the notice goes.
+    pub fn run_toast_action(&mut self, id: ToastId, window: &mut Window, cx: &mut Context<Self>) {
+        match self.toast_links.remove(&id) {
+            Some(ToastLink::Thread(thread)) => self.model.update(cx, |m, cx| m.open(&thread, cx)),
+            Some(ToastLink::Screen { screen, target }) => {
+                self.open_screen(&OpenScreen { screen, target }, window, cx)
+            }
+            None => {}
         }
         self.dismiss_toast(id, cx);
     }
@@ -1135,7 +1146,7 @@ impl Workspace {
     }
 
     fn dismiss_toast(&mut self, id: ToastId, cx: &mut Context<Self>) {
-        self.toast_threads.remove(&id);
+        self.toast_links.remove(&id);
         self.toasts.dismiss(id);
         self.arm_toast_timer(cx);
         cx.notify();
@@ -1594,8 +1605,8 @@ impl Render for Workspace {
                     },
                     move |id| {
                         let this = this.clone();
-                        std::rc::Rc::new(move |_, _, cx| {
-                            this.update(cx, |this, cx| this.run_toast_action(id, cx));
+                        std::rc::Rc::new(move |_, window, cx| {
+                            this.update(cx, |this, cx| this.run_toast_action(id, window, cx));
                         })
                     },
                 ))
@@ -1701,7 +1712,9 @@ impl Render for Workspace {
                 }),
             )
             .on_action(cx.listener(|this, diff: &OpenDiffTab, _, cx| this.open_diff_tab(diff, cx)))
-            .on_action(cx.listener(|this, screen: &OpenScreen, _, cx| this.open_screen(screen, cx)))
+            .on_action(cx.listener(|this, screen: &OpenScreen, window, cx| {
+                this.open_screen(screen, window, cx)
+            }))
             .on_action(cx.listener(|_, _: &FocusNextRegion, window, cx| window.focus_next(cx)))
             .on_action(cx.listener(|_, _: &FocusPreviousRegion, window, cx| window.focus_prev(cx)))
             .on_drag_move(

@@ -55,6 +55,7 @@ pub mod hermes_import;
 pub mod learning;
 pub mod lock;
 pub mod maintenance;
+pub mod memory;
 pub mod open_file;
 pub mod paths;
 pub mod profiles;

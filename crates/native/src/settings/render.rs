@@ -9,18 +9,25 @@
 //! `SettingsSection`), `SettingsGroup.tsx`, `ui/switch.tsx`, `ui/select.tsx`.
 
 use gpui_kit::{
-    AnyElement, App, Context, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    AnyElement, App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _,
+    IntoElement, MouseButton, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
     assets::IconName,
-    component::{ActiveTheme as _, Icon, Sizable as _, Size as KitSize, input::Input, switch::Switch},
+    component::{
+        ActiveTheme as _, Icon, Sizable as _, Size as KitSize,
+        input::{Input, Textarea},
+        switch::Switch,
+        text::{TextView, TextViewState},
+    },
     div,
     prelude::FluentBuilder as _,
     px,
 };
 
-use super::spec::{ButtonSpec, Control, FieldKind, GroupSpec, Look, Opt, Press, RowSpec, RowState, Tone};
+use super::spec::{
+    Block, ButtonSpec, Control, FieldKind, GroupSpec, Look, Opt, Press, RowSpec, RowState, Tone,
+};
 use super::{
-    CloseSettings, COMPACT_BELOW, FocusSearch, Load, NAV_WIDTH, NavNext, NavPrevious, PAGE_MAX,
+    CloseSettings, COMPACT_BELOW, FieldState, FocusSearch, Load, NAV_WIDTH, NavNext, NavPrevious, PAGE_MAX,
     RAIL_WIDTH, Section, SearchNext, SearchPrevious, SettingsView,
 };
 use crate::design::{
@@ -80,6 +87,8 @@ impl SettingsView {
             .items_center()
             .gap(px(8.))
             .h(px(32.))
+            // A list taller than the window scrolls; its rows are never squeezed.
+            .flex_shrink_0()
             .px(px(8.))
             .rounded(radius::LG)
             .cursor_pointer()
@@ -162,6 +171,7 @@ impl SettingsView {
                     list.push(
                         div()
                             .id("nav-hermes-heading")
+                            .flex_shrink_0()
                             .px(px(8.))
                             .pt(px(12.))
                             .pb(px(4.))
@@ -378,6 +388,44 @@ impl SettingsView {
                 let state = self.field(&row.id, spec, window, cx);
                 let dirty = self.is_dirty(&row.id, cx);
                 let failed = matches!(self.rows.get(&row.id), Some(RowState::Failed(_)));
+                if spec.kind == FieldKind::Multiline {
+                    let lines = match &state {
+                        FieldState::Lines(lines) => Some(lines.clone()),
+                        FieldState::Line(_) => None,
+                    };
+                    return Some(
+                        div()
+                            .id(id(format!("field:{}", row.id)))
+                            .w_full()
+                            .child(
+                                div()
+                                    .id(id(format!("input:{}", row.id)))
+                                    .w_full()
+                                    .min_w_0()
+                                    .px(px(10.))
+                                    .py(px(6.))
+                                    .rounded(radius::LG)
+                                    .border_1()
+                                    .border_color(if failed {
+                                        palette.error.hsla()
+                                    } else {
+                                        palette.input.hsla()
+                                    })
+                                    .bg(palette.background.hsla())
+                                    .font_family(cx.theme().mono_font_family.clone())
+                                    .text_size(text::XS.size)
+                                    .when_some(lines.clone(), |d, lines| {
+                                        d.child(Textarea::new(&lines).appearance(false))
+                                    })
+                                    .probe(),
+                            )
+                            .probe()
+                            .into_any_element(),
+                    );
+                }
+                let FieldState::Line(state) = state else {
+                    return None;
+                };
                 let wide = !matches!(spec.kind, FieldKind::Number);
                 let border = if failed {
                     palette.error.hsla()
@@ -458,6 +506,24 @@ impl SettingsView {
                     shown.child(value.clone()).probe_text(value.clone()).into_any_element()
                 }
             }
+            Control::SwitchAndButtons { on, buttons } => {
+                let switch = Switch::new(id(format!("switch:{}", row.id)))
+                    .checked(*on)
+                    .accessibility_label(row.title.clone())
+                    .on_click(cx.listener(move |this, checked: &bool, window, cx| {
+                        this.press(&key, Press::Toggle(*checked), window, cx)
+                    }));
+                div()
+                    .id(id(format!("buttons:{}", row.id)))
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(8.))
+                    .children(buttons.iter().map(|b| self.button(&row.id, b, cx)))
+                    .child(switch)
+                    .probe()
+                    .into_any_element()
+            }
             Control::Keys(chord) => div()
                 .id(id(format!("keys:{}", row.id)))
                 .child(KbdGroup::new(chord))
@@ -466,13 +532,107 @@ impl SettingsView {
         })
     }
 
+    // --- blocks -------------------------------------------------------------------------------
+
+    /// The text view of a markdown block, made once and given the new text when it changes.
+    fn markdown_state(&mut self, key: &str, text: &str, cx: &mut Context<Self>) -> Entity<TextViewState> {
+        if let Some((shown, state)) = self.markdown.get(key)
+            && shown == text
+        {
+            return state.clone();
+        }
+        let state = cx.new(|cx| TextViewState::markdown(text, cx).selectable(true));
+        self.markdown
+            .insert(key.to_string(), (text.to_string(), state.clone()));
+        state
+    }
+
+    fn block(&mut self, key: &str, block: &Block, palette: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let mono = cx.theme().mono_font_family.clone();
+        let frame = div()
+            .id(id(key.to_string()))
+            .w_full()
+            .min_w_0()
+            .mt(px(8.));
+        match block {
+            Block::Text { text: value, mono: is_mono } => frame
+                .text_size(text::XS.size)
+                .line_height(px(18.))
+                .when(*is_mono, |d| {
+                    d.font_family(mono)
+                        .p(px(8.))
+                        .rounded(radius::MD)
+                        .border_1()
+                        .border_color(fade(palette.border, 153).hsla())
+                })
+                .child(value.clone())
+                .probe()
+                .into_any_element(),
+            Block::Markdown(source) => {
+                let state = self.markdown_state(key, source, cx);
+                frame
+                    .overflow_hidden()
+                    .text_size(text::SM.size)
+                    .child(crate::thread::markdown::document(TextView::new(&state), cx))
+                    .probe()
+                    .into_any_element()
+            }
+            Block::Diff(diff) => frame
+                .text_size(text::XS.size)
+                .rounded(radius::MD)
+                .border_1()
+                .border_color(fade(palette.border, 153).hsla())
+                .overflow_hidden()
+                .child(crate::thread::cards::diff_lines_wrapped(
+                    id(format!("diff:{key}")).into(),
+                    diff,
+                    palette,
+                    &mono,
+                ))
+                .probe()
+                .into_any_element(),
+            Block::Meter { used, limit } => {
+                let part = if *limit == 0 {
+                    0.
+                } else {
+                    (*used as f32 / *limit as f32).min(1.)
+                };
+                let color = if part >= 0.9 { palette.warning } else { palette.primary };
+                frame
+                    .h(px(4.))
+                    .rounded_full()
+                    .bg(palette.muted.hsla())
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .id(id(format!("fill:{key}")))
+                            .h_full()
+                            .w(gpui_kit::relative(part))
+                            .bg(color.hsla())
+                            .probe(),
+                    )
+                    .probe()
+                    .into_any_element()
+            }
+        }
+    }
+
     // --- rows and groups ----------------------------------------------------------------------
 
     fn row(&mut self, spec: &RowSpec, nested: bool, first: bool, stacked: bool, palette: &Palette, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let state = self.rows.get(&spec.id).cloned();
         let targeted = self.target.as_deref() == Some(spec.id.as_str());
         let dirty = self.is_dirty(&spec.id, cx);
-        let control = self.control(spec, stacked, palette, window, cx);
+        // A multi-line editor takes the row's width.
+        let stacked_control = stacked
+            || matches!(&spec.control, Control::Field(f) if f.kind == FieldKind::Multiline);
+        let control = self.control(spec, stacked_control, palette, window, cx);
+        let blocks: Vec<AnyElement> = spec
+            .blocks
+            .iter()
+            .enumerate()
+            .map(|(at, block)| self.block(&format!("block:{}:{at}", spec.id), block, palette, cx))
+            .collect();
         let open_options = match (&spec.control, self.open_select.as_deref() == Some(spec.id.as_str())) {
             (Control::Select { options, value, .. }, true) => Some(self.options_list(spec, options, value, palette, cx)),
             _ => None,
@@ -492,6 +652,14 @@ impl SettingsView {
             .map(|(at, child)| self.row(child, true, at == 0, stacked, palette, window, cx))
             .collect();
         let rid = spec.id.clone();
+        // A Hermes page's row of buttons or blocks only (an editor, a document): no empty title
+        // line above it.
+        let bare = self.section.is_hermes()
+            && spec.title.is_empty()
+            && spec.badges.is_empty()
+            && spec.description.is_empty()
+            && spec.note.is_none()
+            && status.is_none();
         div()
             .id(id(format!("row:{}", spec.id)))
             .flex()
@@ -505,20 +673,21 @@ impl SettingsView {
                 div()
                     .id(id(format!("main:{}", spec.id)))
                     .flex()
-                    .gap(px(if stacked { 12. } else { 32. }))
-                    .when(stacked, |d| d.flex_col())
-                    .when(!stacked, |d| d.items_center())
-                    .child(
+                    .gap(px(if stacked_control { 12. } else { 32. }))
+                    .when(stacked_control, |d| d.flex_col())
+                    .when(!stacked_control, |d| d.items_center())
+                    .when(!bare, |d| d.child(
                         div()
                             .id(id(format!("text:{}", spec.id)))
                             .flex()
                             .flex_col()
-                            .flex_1()
+                            .when(!stacked_control, |d| d.flex_1())
                             .min_w_0()
                             .gap(px(4.))
                             .child(
                                 div()
                                     .flex()
+                                    .flex_wrap()
                                     .items_center()
                                     .gap(px(6.))
                                     .min_h(px(20.))
@@ -578,15 +747,15 @@ impl SettingsView {
                                 )
                             })
                             .probe(),
-                    )
+                    ))
                     .when_some(control, |d, control| {
                         d.child(
                             div()
                                 .id(id(format!("control:{rid}")))
                                 .flex()
                                 .items_center()
-                                .when(!stacked, |d| d.flex_shrink_0().justify_end())
-                                .when(stacked, |d| d.w_full())
+                                .when(!stacked_control, |d| d.flex_shrink_0().justify_end())
+                                .when(stacked_control, |d| d.w_full())
                                 .child(control)
                                 .probe(),
                         )
@@ -594,12 +763,14 @@ impl SettingsView {
                     .probe(),
             )
             .when_some(open_options, |d, list| d.child(list))
+            .children(blocks)
             .children(children)
             .probe()
             .into_any_element()
     }
 
     fn group(&mut self, spec: &GroupSpec, stacked: bool, palette: &Palette, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        // A group without a title continues the one above.
         let rows: Vec<AnyElement> = spec
             .rows
             .iter()
@@ -739,8 +910,21 @@ impl SettingsView {
             self.load_models(cx);
         }
         let section = self.section;
+        // The pages that read their own data, until it is there (or when it failed).
+        let hermes_waiting = section.is_hermes().then(|| {
+            let h = &self.hermes;
+            let state = match section {
+                Section::Memory => h.memory.as_ref().map(|r| r.as_ref().err().cloned()),
+                Section::Skills if h.open_skill.is_some() => Some(None),
+                Section::Skills => h.skills.as_ref().map(|r| r.as_ref().err().cloned()),
+                Section::Staging => h.staged.as_ref().map(|r| r.as_ref().err().cloned()),
+                _ => h.learned.as_ref().map(|r| r.as_ref().err().cloned()),
+            };
+            state
+        });
         let mut body: Vec<AnyElement> = Vec::new();
         let mut scroll_to = None;
+        let ready = !matches!(hermes_waiting, Some(None));
         if !section.is_built() {
             body.push(
                 EmptyState::new("not-built", section.label())
@@ -749,17 +933,23 @@ impl SettingsView {
                     .into_any_element(),
             );
         } else {
-            match self.load.clone() {
+            let load = match &hermes_waiting {
+                Some(None) => Load::Loading,
+                Some(Some(Some(why))) => Load::Failed(why.clone()),
+                Some(Some(None)) => Load::Ready,
+                None => self.load.clone(),
+            };
+            match load {
                 Load::Loading => body.push(
                     div()
                         .id("loading")
                         .text_size(text::SM.size)
                         .text_color(palette.muted_foreground.hsla())
-                        .child("Loading the settings…")
+                        .child(if section.is_hermes() { "Loading…" } else { "Loading the settings…" })
                         .into_any_element(),
                 ),
                 Load::Failed(why) => body.push(
-                    EmptyState::new("load-failed", "The settings could not be read")
+                    EmptyState::new("load-failed", if section.is_hermes() { "This page could not be read" } else { "The settings could not be read" })
                         .icon(IconName::CircleAlert)
                         .description(why)
                         .into_any_element(),
@@ -777,7 +967,8 @@ impl SettingsView {
                 }
             }
         }
-        if self.scroll_to.take().is_some() {
+        // A link's scroll waits until the page's data is there.
+        if ready && self.scroll_to.take().is_some() {
             // The header is the page's first child.
             self.scroll.scroll_to_item(scroll_to.map_or(0, |ix| ix + 1));
         }

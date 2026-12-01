@@ -987,7 +987,7 @@ fn in_the_frame_branching_opens_the_new_thread_and_the_diff_and_screen_actions_a
         cx.update(|cx| model.read(cx).selected().clone()),
         Selection::Thread("t1-branch".into())
     );
-    // The diff tab opens the right panel (CP6.1); a screen is Phase 7: a toast says so.
+    // The diff tab opens the right panel (CP6.1); a screen opens the settings page (CP7.2).
     cx.update_window(handle, |root, window, cx| {
         let workspace = root.downcast::<crate::workspace::Workspace>().unwrap();
         workspace.update(cx, |w, cx| w.focus(window, cx));
@@ -1000,25 +1000,24 @@ fn in_the_frame_branching_opens_the_new_thread_and_the_diff_and_screen_actions_a
             }),
             cx,
         );
+    })
+    .unwrap();
+    settle(&mut cx);
+    let shown = layout(&mut cx, handle);
+    assert!(shown.get("right-panel").is_ok(), "the right panel opened");
+    assert!(shown.get("diff-panel").is_ok(), "on the diff tab");
+    cx.update_window(handle, |_, window, cx| {
         window.dispatch_action(
             Box::new(OpenScreen {
                 screen: "skill".into(),
-                target: "deploy".into(),
+                target: "release-checklist".into(),
             }),
             cx,
         );
     })
     .unwrap();
     settle(&mut cx);
-    let layout = layout(&mut cx, handle);
-    let toasts: Vec<String> = layout
-        .dump()
-        .entries
-        .iter()
-        .filter(|e| e.path.last().is_some_and(|n| n.starts_with("toast")))
-        .map(|e| e.path.last().unwrap().clone())
-        .collect();
-    assert!(!toasts.is_empty(), "a toast for the screen: {toasts:?}");
-    assert!(layout.get("right-panel").is_ok(), "the right panel opened");
-    assert!(layout.get("diff-panel").is_ok(), "on the diff tab");
+    let shown = layout(&mut cx, handle);
+    assert!(shown.get("settings-page").is_ok(), "the settings opened");
+    assert!(shown.get("row:skill.md").is_ok(), "on that skill");
 }

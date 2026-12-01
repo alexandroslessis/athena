@@ -19,7 +19,7 @@ pub use store::{
     ENTRY_DELIMITER, MemoryConfig, MemorySnapshot, MemoryStore, Operation, Target, TurnFailures,
 };
 pub use tiers::{
-    Extras, PROJECT_LIMIT_DEFAULT, PROJECT_LIMIT_MAX, PROJECT_LIMIT_MIN, Tier,
+    Extras, PROJECT_LIMIT_DEFAULT, PROJECT_LIMIT_MAX, PROJECT_LIMIT_MIN, Tier, TierEntry,
 };
 pub use retrieval::{
     ArchiveRow, CoreRow, HitRef, IndexRow, PINNED_TAG, RowStats, STALE_DAYS, StaleEntry,

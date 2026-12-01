@@ -10,9 +10,21 @@
 //!   threat scan and checks that what it was reviewed against is unchanged. When it can't be
 //!   applied the item stays listed with the error.
 //! - An unknown id, or one that can't be a staged item's, is [`Failure::Missing`].
+//!
+//! **The two older approval queues.** With `memory.write_approval` (or `skills.write_approval`)
+//! on, and for a background review's unattended removals, the memory and skill stores hold a
+//! write in their own `pending/` queue instead of the staging area. [`waiting`] lists all three
+//! so a screen can show everything that waits; [`apply_waiting`] and [`discard_waiting`] act on
+//! one. Their diff is made when listed (the memory ops are pinned to the entry they were made
+//! against; a skill batch is planned against the files as they are now), and an apply is refused
+//! when that diff is no longer the one the user saw. A skill batch is then written pinned to the
+//! files that diff was made from, checked under the skill store's write lock, so nothing written
+//! after the user's diff is overwritten. The page's `staging.*` calls ([`list`],
+//! [`apply`], [`reject`]) are unchanged and know the staging area only. Hermes:
+//! `tools/write_approval.py` (the old queue).
 
 use hermes_runtime::Runtime;
-use hermes_tools::staging::{Applied, StagedItem, display_line, display_text};
+use hermes_tools::staging::{Applied, StagedItem, display_line, display_text, memory_diff};
 
 /// Why a staging request failed.
 #[derive(Debug, PartialEq, Eq)]
@@ -64,6 +76,203 @@ fn view(item: &StagedItem) -> Item {
         status: item.status.name(),
         error: item.error.as_deref().map(display_text),
     }
+}
+
+/// Which queue a waiting write is in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Queue {
+    /// The staging area (tainted sessions, the review, the curator).
+    Staging,
+    /// The memory store's approval queue.
+    MemoryApproval,
+    /// The skill store's approval queue.
+    SkillApproval,
+}
+
+/// A waiting write and the queue it is in.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Waiting {
+    pub queue: Queue,
+    pub item: Item,
+}
+
+fn queued_memory(write: &hermes_memory::PendingWrite) -> Item {
+    Item {
+        id: write.id.clone(),
+        kind: "memory",
+        summary: display_line(&format!(
+            "{} {}",
+            write
+                .operations
+                .iter()
+                .map(|o| o.action.as_str())
+                .collect::<Vec<_>>()
+                .join(", "),
+            write.target.label()
+        )),
+        diff: display_text(&memory_diff(
+            write.target,
+            &write.operations,
+            &write.extras,
+        )),
+        reason: "held for your approval".into(),
+        session_id: String::new(),
+        sources: Vec::new(),
+        created: write.created_at,
+        status: "pending",
+        error: None,
+    }
+}
+
+fn queued_skill(runtime: &Runtime, write: &hermes_tools::PendingSkillWrite) -> Item {
+    let summary = display_line(&format!(
+        "skill: {}",
+        write
+            .operations
+            .iter()
+            .map(|o| format!("{} {}", o.action, o.name))
+            .collect::<Vec<_>>()
+            .join(", ")
+    ));
+    // Planned against the files now: what applying would write, or why it cannot.
+    let (diff, status, error) = match runtime.skills().plan(&write.operations) {
+        Ok(plan) => (plan.diff, "pending", None),
+        Err(why) => (write.summary.clone(), "stale", Some(display_text(&why))),
+    };
+    Item {
+        id: write.id.clone(),
+        kind: "skill",
+        summary,
+        diff: display_text(&diff),
+        reason: "held for your approval".into(),
+        session_id: String::new(),
+        sources: Vec::new(),
+        created: write.created_at,
+        status,
+        error,
+    }
+}
+
+/// Everything that waits for the user, in all three queues, oldest first. Blocking (files).
+pub fn waiting(runtime: &Runtime) -> Vec<Waiting> {
+    let mut all: Vec<Waiting> = runtime
+        .staging()
+        .list()
+        .iter()
+        .map(|item| Waiting {
+            queue: Queue::Staging,
+            item: view(item),
+        })
+        .collect();
+    all.extend(runtime.memory().pending().iter().map(|write| Waiting {
+        queue: Queue::MemoryApproval,
+        item: queued_memory(write),
+    }));
+    all.extend(runtime.skills().pending().iter().map(|write| Waiting {
+        queue: Queue::SkillApproval,
+        item: queued_skill(runtime, write),
+    }));
+    all.sort_by(|a, b| {
+        a.item
+            .created
+            .cmp(&b.item.created)
+            .then_with(|| a.item.id.cmp(&b.item.id))
+    });
+    all
+}
+
+const CHANGED: &str = "What this change would write is no longer what was shown. Read it again, then apply it.";
+
+/// Applies a waiting write of any queue. `seen_diff` is the diff the user approved: an apply
+/// whose diff is another one by now is refused. Blocking work runs off the async workers.
+pub async fn apply_waiting(
+    runtime: &std::sync::Arc<Runtime>,
+    queue: Queue,
+    id: &str,
+    seen_diff: &str,
+) -> Result<Done, Failure> {
+    let (shared, owned) = (runtime.clone(), id.to_string());
+    let found = tokio::task::spawn_blocking(move || {
+        waiting(&shared)
+            .into_iter()
+            .find(|w| w.queue == queue && w.item.id == owned)
+    })
+    .await
+    .ok()
+    .flatten()
+    .ok_or_else(|| missing(id))?;
+    if found.item.diff != seen_diff {
+        return Err(Failure::Conflict(CHANGED.into()));
+    }
+    if queue == Queue::Staging {
+        return apply(runtime, id).await;
+    }
+    let (shared, owned, seen) = (runtime.clone(), id.to_string(), seen_diff.to_string());
+    let result = tokio::task::spawn_blocking(move || match queue {
+        // The memory queue's ops are pinned to the entries they were made against.
+        Queue::MemoryApproval => Ok(shared.memory().approve(&owned)),
+        _ => approve_skill_write(&shared, &owned, &seen),
+    })
+    .await
+    .map_err(|e| Failure::Conflict(format!("The write did not finish: {e}.")))??;
+    if result["success"] == true {
+        Ok(Done {
+            id: found.item.id,
+            kind: found.item.kind,
+            message: result["message"].as_str().unwrap_or_default().to_string(),
+        })
+    } else {
+        Err(Failure::Conflict(format!(
+            "Could not apply this change: {} It stays in the list; discard it if it is no longer wanted.",
+            result["error"].as_str().unwrap_or("the write failed.")
+        )))
+    }
+}
+
+/// Applies a write of the skill approval queue (`skills.write_approval`). The queue keeps no base
+/// fingerprints, so the batch is planned once more here: its diff must still be the one the user
+/// saw, and the files that plan read are pinned and checked again under the skill store's write
+/// lock (`SkillStore::apply_staged`). A skill file changed by anyone after that diff was made is
+/// refused, never overwritten.
+fn approve_skill_write(
+    runtime: &Runtime,
+    id: &str,
+    seen_diff: &str,
+) -> Result<serde_json::Value, Failure> {
+    let skills = runtime.skills();
+    let record = skills
+        .pending()
+        .into_iter()
+        .find(|r| r.id == id)
+        .ok_or_else(|| missing(id))?;
+    let plan = skills
+        .plan(&record.operations)
+        .map_err(|why| Failure::Conflict(display_text(&why)))?;
+    if display_text(&plan.diff) != seen_diff {
+        return Err(Failure::Conflict(CHANGED.into()));
+    }
+    let result = skills
+        .apply_staged(&record.operations, record.origin, &plan.bases)
+        .map_err(|hermes_tools::StagedSkillError::Stale(why)| {
+            Failure::Conflict(format!("{CHANGED} ({})", display_text(&why)))
+        })?;
+    if result["success"] == true {
+        skills.discard(id);
+    }
+    Ok(result)
+}
+
+/// Drops a waiting write of any queue without applying it. Blocking.
+pub fn discard_waiting(runtime: &Runtime, queue: Queue, id: &str) -> Result<(), Failure> {
+    if !hermes_tools::staging::valid_id(id) && !(id.len() == 8 && id.bytes().all(|b| b.is_ascii_hexdigit())) {
+        return Err(missing(id));
+    }
+    let gone = match queue {
+        Queue::Staging => runtime.staging().reject(id).is_some(),
+        Queue::MemoryApproval => runtime.memory().discard(id),
+        Queue::SkillApproval => runtime.skills().discard(id),
+    };
+    gone.then_some(()).ok_or_else(|| missing(id))
 }
 
 /// A write that went through.

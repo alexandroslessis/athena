@@ -59,6 +59,7 @@ icon_assets!(
         ShieldCheck,
         ShieldOff,
         ShieldQuestionMark,
+        Sparkles,
         SquarePen,
         Trash,
         Undo2,

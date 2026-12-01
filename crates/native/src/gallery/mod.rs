@@ -13,6 +13,7 @@ mod composer;
 mod design;
 mod frame;
 mod header;
+mod hermes;
 mod panel;
 mod panel_files;
 mod settings;
@@ -155,6 +156,10 @@ register_stories![
     panel_files::PANEL_FILES,
     panel_files::FILE_FINDER,
     settings::SETTINGS,
+    hermes::HERMES_MEMORY,
+    hermes::HERMES_SKILLS,
+    hermes::HERMES_STAGING,
+    hermes::HERMES_LEARNED,
     terminal::TERMINAL,
     terminal::PANEL_TERMINAL,
 ];

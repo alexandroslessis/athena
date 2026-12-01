@@ -15,6 +15,8 @@ use serde_json::{Value, json};
 use super::api::{
     ArchivedRow, Data, Done, EndpointForm, FallbackRow, Folder, ImportScan, Op, SettingsApi, Tested,
 };
+use super::hermes::data::{EntryRef, Learned, Overview, SkillDetail, SkillsData, Staged};
+use super::hermes::fixture::FixtureHermes;
 use super::schema;
 
 /// The mask the real core makes of a key (`hermes_tools::redact::mask`), for a fake one.
@@ -32,6 +34,8 @@ pub struct FixtureSettings {
     opened: Mutex<usize>,
     folders: Mutex<Vec<Folder>>,
     reads: Mutex<usize>,
+    /// The memory, skills, staged writes and review results (CP7.2).
+    hermes: Mutex<FixtureHermes>,
     /// Test results by base URL; a URL without one is reached with three models.
     unreachable: Mutex<Vec<String>>,
 }
@@ -153,6 +157,7 @@ impl FixtureSettings {
             folders: Mutex::default(),
             reads: Mutex::default(),
             unreachable: Mutex::default(),
+            hermes: Mutex::new(FixtureHermes::sample()),
         }
     }
 
@@ -194,6 +199,16 @@ impl FixtureSettings {
     /// Changes the data directly (a test sets the scene).
     pub fn update(&self, f: impl FnOnce(&mut Data)) {
         f(&mut self.data.lock().unwrap_or_else(|e| e.into_inner()));
+    }
+
+    /// The CP7.2 pages' data as it stands.
+    pub fn hermes(&self) -> FixtureHermes {
+        self.hermes.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Changes the CP7.2 data directly (a test sets the scene).
+    pub fn update_hermes(&self, f: impl FnOnce(&mut FixtureHermes)) {
+        f(&mut self.hermes.lock().unwrap_or_else(|e| e.into_inner()));
     }
 
     /// What looking for Hermes sessions finds.
@@ -364,6 +379,18 @@ impl SettingsApi for FixtureSettings {
             Op::ExportAll(folder) => {
                 return Ok(Done::say(format!("Saved 3 thread(s) to {}.", folder.display())));
             }
+            Op::MemoryRewrite { .. }
+            | Op::MemoryDelete(_)
+            | Op::SkillEnabled { .. }
+            | Op::SkillPinned { .. }
+            | Op::SkillArchive(_)
+            | Op::SkillRestore(_)
+            | Op::SkillCreate { .. }
+            | Op::SkillEdit { .. }
+            | Op::StagedApply { .. }
+            | Op::StagedDiscard { .. } => {
+                return self.hermes.lock().unwrap_or_else(|e| e.into_inner()).apply(op);
+            }
         }
         Ok(Done::default())
     }
@@ -412,6 +439,41 @@ impl SettingsApi for FixtureSettings {
         self.folders.lock().unwrap_or_else(|e| e.into_inner()).push(which);
         *self.opened.lock().unwrap_or_else(|e| e.into_inner()) += 1;
         Ok(())
+    }
+
+    fn memory(&self) -> Result<Overview, String> {
+        Ok(self.hermes().memory)
+    }
+
+    fn memory_note(&self, at: &EntryRef) -> Result<String, String> {
+        Ok(format!(
+            "# Note\n\nThe long form of: {}\n\n- written by the fixture",
+            at.text
+        ))
+    }
+
+    fn skills(&self) -> Result<SkillsData, String> {
+        Ok(self.hermes().skills)
+    }
+
+    fn skill(&self, name: &str) -> Result<SkillDetail, String> {
+        self.hermes().detail(name)
+    }
+
+    fn skill_file(&self, name: &str, relative: &str) -> Result<String, String> {
+        self.hermes()
+            .files
+            .get(&format!("{name}/{relative}"))
+            .cloned()
+            .ok_or_else(|| format!("'{relative}' could not be read."))
+    }
+
+    fn staged(&self) -> Result<Vec<Staged>, String> {
+        Ok(self.hermes().staged)
+    }
+
+    fn learned(&self) -> Result<Learned, String> {
+        Ok(self.hermes().learned)
     }
 }
 

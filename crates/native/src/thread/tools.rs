@@ -130,13 +130,16 @@ impl Output {
     }
 }
 
-/// The screen a memory or skill write links to (the screens are Phase 7).
+/// The screen a memory or skill write links to (the settings screen's Memory, Skills and
+/// Staging pages).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Screen {
     /// `target`: `memory` or `user`.
     Memory(String),
     /// The skill's name.
     Skill(String),
+    /// The write waits for the user's review.
+    Staging,
 }
 
 impl Screen {
@@ -145,6 +148,7 @@ impl Screen {
             Screen::Memory(target) if target == "user" => "Open your profile".to_string(),
             Screen::Memory(_) => "Open memory".to_string(),
             Screen::Skill(name) => format!("Open skill {name}"),
+            Screen::Staging => "Review it".to_string(),
         }
     }
 }
@@ -522,10 +526,12 @@ impl ToolCard {
                     .and_then(|v| str_of(v, "message").or_else(|| str_of(v, "error")))
                     .unwrap_or(result)
                     .to_string();
-                self.detail = Detail::Write {
-                    message,
-                    link: self.link(),
-                };
+                // A staged write is reviewed on the Staging page, not where it would land.
+                let staged = json
+                    .as_ref()
+                    .is_some_and(|v| v.get("staged") == Some(&Value::Bool(true)));
+                let link = if staged { Screen::Staging } else { self.link() };
+                self.detail = Detail::Write { message, link };
             }
             ToolKind::Generic => {
                 if let Detail::Generic { result: out, .. } = &mut self.detail {
@@ -1498,6 +1504,15 @@ mod tests {
             panic!()
         };
         assert_eq!(link, &Screen::Skill("deploy".into()));
+        let staged = done(
+            "memory",
+            json!({"target": "memory", "operations": [{"action": "add", "content": "x"}]}),
+            json!({"success": true, "staged": true, "message": "Saved for review by the user."}),
+        );
+        let Detail::Write { link, .. } = &staged.detail else {
+            panic!()
+        };
+        assert_eq!((link, link.label().as_str()), (&Screen::Staging, "Review it"));
         let failed = done(
             "memory",
             json!({"target": "memory", "operations": [{"action": "add", "content": "x"}]}),

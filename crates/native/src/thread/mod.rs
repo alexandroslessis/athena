@@ -53,8 +53,9 @@ pub struct OpenDiffTab {
     pub path: Option<String>,
 }
 
-/// Open a Hermes screen from a memory or skill write card: `screen` is `memory`, `user` or
-/// `skill`, `target` the skill's name. The screens are Phase 7; until then the workspace says so.
+/// Open a Hermes screen (a memory or skill write card, a toast): `screen` is `memory`, `user`,
+/// `skill` (`target`: the skill's name), `skills`, `staging` or `learned` (the review results).
+/// The workspace opens the settings on that page.
 #[derive(Action, Clone, Debug, PartialEq, Eq, Deserialize)]
 #[action(namespace = thread, no_json)]
 pub struct OpenScreen {

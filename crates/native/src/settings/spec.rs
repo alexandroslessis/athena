@@ -6,7 +6,9 @@
 //!
 //! This is the framework CP7.2 and CP7.3 plug their screens into: a page is a `Vec<GroupSpec>`;
 //! the controls are the six t3code's settings use (a switch, a segmented choice, a select, a
-//! text-like field, buttons, plain text).
+//! text-like field, buttons, plain text), plus a switch beside buttons (a skill's row). A row may
+//! also hold full-width [`Block`]s under its title line (CP7.2: an entry's text, a skill's
+//! markdown, a staged write's diff, a size meter).
 //!
 //! t3code: `apps/web/src/components/settings/settingsLayout.tsx` (`SettingsSection`,
 //! `SettingsRow`: title, description, status line, control at the right), `SettingsGroup.tsx`.
@@ -36,6 +38,8 @@ pub enum FieldKind {
     Path,
     /// A secret: drawn as dots, never filled with a stored value, never shown.
     Secret,
+    /// Several lines (a memory entry, a SKILL.md): full width, Enter starts a new line.
+    Multiline,
 }
 
 /// A text-like field.
@@ -132,6 +136,21 @@ pub enum Control {
     Text { text: String, mono: bool },
     /// A shortcut, drawn as keys.
     Keys(String),
+    /// A switch (pressed as a toggle) after some buttons.
+    SwitchAndButtons { on: bool, buttons: Vec<ButtonSpec> },
+}
+
+/// Something drawn full width under a row's title line.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Block {
+    /// Wrapped text, whole (`mono`: a file's source).
+    Text { text: String, mono: bool },
+    /// Rendered markdown; web links open, other links do nothing.
+    Markdown(String),
+    /// A diff, whole and wrapped: what the user approves is never cut.
+    Diff(std::sync::Arc<crate::thread::diff::Diff>),
+    /// How full a store is.
+    Meter { used: usize, limit: usize },
 }
 
 /// A small label beside a title.
@@ -156,6 +175,8 @@ pub struct RowSpec {
     pub control: Control,
     /// Rows nested under this one (an endpoint's form), drawn under it inside the same group.
     pub children: Vec<RowSpec>,
+    /// Full-width content under the title line.
+    pub blocks: Vec<Block>,
     /// More words the search matches.
     pub keywords: String,
 }
@@ -170,6 +191,7 @@ impl RowSpec {
             badges: Vec::new(),
             control: Control::None,
             children: Vec::new(),
+            blocks: Vec::new(),
             keywords: String::new(),
         }
     }
@@ -202,6 +224,15 @@ impl RowSpec {
     pub fn children(mut self, rows: Vec<RowSpec>) -> Self {
         self.children = rows;
         self
+    }
+
+    pub fn block(mut self, block: Block) -> Self {
+        self.blocks.push(block);
+        self
+    }
+
+    pub fn switch_and_buttons(self, on: bool, buttons: Vec<ButtonSpec>) -> Self {
+        self.control(Control::SwitchAndButtons { on, buttons })
     }
 
     pub fn toggle(self, on: bool) -> Self {

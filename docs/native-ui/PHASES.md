@@ -513,6 +513,9 @@ export, import from Hermes), About.
 
 ### CP7.2 — Memory, skills, staging (M)
 
+**Status (CP7.2, 2026-11-26):** built by the implementer on `native/p7-screens`, awaiting review (not committed);
+`settings/hermes/`, details and deviations in `progress/phase-7.md`.
+
 Memory (MEMORY.md and USER.md entries by tier, notes, edit and delete as the user), Skills (list,
 search, enable, view a skill, curator status per skill), Staging (writes waiting for the user:
 review the diff, apply, discard), review results (what the background review learned, linked from

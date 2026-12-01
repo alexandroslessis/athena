@@ -631,7 +631,7 @@ fn refusal(error: impl Into<String>) -> Value {
 
 /// What the user reviews for a memory write: entries added (`+`), removed (`-`), changed (both).
 /// Every line of an entry carries the marker, so a multi-line entry can't fake a `- ` line.
-fn memory_diff(target: Target, ops: &[Operation], extras: &[Extras]) -> String {
+pub fn memory_diff(target: Target, ops: &[Operation], extras: &[Extras]) -> String {
     let mut out = format!("# {}\n", target.file_name());
     // A write to the project or archive tier says so (and what is attached): the user approves
     // exactly what they read here.

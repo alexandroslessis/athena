@@ -213,6 +213,22 @@ pub fn preview(view: TextView, cx: &App, folder: String) -> TextView {
         .selectable(true)
 }
 
+/// `view` set up as a document outside a thread (a skill on the settings screen): a message's
+/// style and extensions; web links open in the browser, every other link does nothing (there is
+/// no project to open a file from).
+pub fn document(view: TextView, cx: &App) -> TextView {
+    let extensions = EXTENSIONS.with(Clone::clone);
+    view.style(style(cx))
+        .markdown_extensions(extensions)
+        .code_block_actions(code_header)
+        .on_link_click(|url, _, _, cx| {
+            if let LinkAction::OpenUrl(url) = link_action(url) {
+                cx.open_url(&url);
+            }
+        })
+        .selectable(true)
+}
+
 /// What a click on `url` in a markdown file of `folder` does: [`link_action`], with a relative
 /// file link read from `folder` (`../README.md` in `docs/guide` is `docs/README.md`). A link that
 /// climbs out of the project keeps its `..`, which the backend refuses.

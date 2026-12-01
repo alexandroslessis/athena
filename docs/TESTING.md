@@ -561,6 +561,16 @@ app's quit). `hermes_core::terminal`'s own test does the same at the core level.
 
 **The settings screen (CP7.1).** `settings/tests.rs` drives the workspace over the fixture backend's `FixtureSettings` (fake data that validates with the same `schema::check` as the core and records every `Op`): the screen at 640 / 1100 / 1920 (rail or list, rows with label and control on one line or stacked, long paths and refusals inside their rows), the search, every control kind reaching the right operation, a refusal shown under the row with nothing changed, the masked key, the confirmations, the curator's run followed through `CuratorStarted` / `CuratorFinished`, the import's dry run, `Ctrl+,` / Escape / the palette / the footer, the arrow keys, and the editor reaching the backend. **`settings/real_tests.rs` is the live check:** a real `Core` on a `hermes_testdir` folder (each setting round-trips through the core and survives a restart, refusals carry the core's text, endpoints, fallbacks, archived threads, the allowlist, the curator, export, testing an endpoint against wiremock). It does not store an API key (Credential Manager is the user's) and does not look for Hermes sessions (it reads this machine's Hermes folders); `panel/real_tests.rs` checks the panel's open-in-editor obeys the chosen editor. Story: `settings` (ten states).
 
+**The Memory, Skills, Staging and Review results pages (CP7.2).** `settings/hermes/tests.rs` drives the workspace over
+the fixture (`settings/hermes/fixture.rs`, which applies each change with the core's threat scan and limits): every page at
+640 / 1100 / 1920 with long unbroken text and names (nothing sticks out sideways), edit / delete / confirm, refusals under
+their rows with the typed text kept, the skill detail with files, staged diffs applied only while shown, the toasts' and
+tool cards' links. **`settings/hermes/real_tests.rs` is the live check:** a real `Core` on a `hermes_testdir` folder
+(memory edits reaching the files in their tiers with the limits and the scan, skills surviving a restart, the security
+scan, staged writes applied / discarded / refused when stale, the `write_approval` queues). The rules themselves are unit
+tested in `hermes_core` (`memory.rs`, `skills.rs`). Stories: `hermes-memory`, `hermes-skills`, `hermes-staging`,
+`hermes-learned`.
+
 **The Files tab (CP6.2).** `panel/files_tests.rs` drives the workspace over the fixture backend's *virtual* project
 (`panel/fixture_files.rs`: a Rust-ish project with an ignored `target/`, a credentials file, a link that leaves the
 project, a binary, a picture, an SVG, a non-UTF-8 file, a file claimed to be 34 MB) and, where `.gitignore` files or the

@@ -43,7 +43,7 @@ Sizes: S ≈ a day, M ≈ 2–4 days, L ≈ a week or more (agent-days, rough).
 | 5 | Composer: input, mentions, commands, attachments, model, approvals, questions — ✅ 2026-11-25 | L | 4 |
 | 6 | Right panel: diff, files, terminal — ✅ 2026-11-25 | L | 1, 4 |
 | 7 | Hermes screens: settings, memory, skills, staging, usage, import — ✅ 2026-12-01 | L | 1, 2 |
-| 8 | First run, polish, accessibility, installer — CP8.1 built and reviewed 2026-12-01; the user's trial pending | M | 3–7 |
+| 8 | First run, polish, accessibility, installer — CP8.1 built, reviewed and released (v0.4.5) 2026-12-01; the user's trial found 39 things, planned as CP8.2 to CP8.9 | M | 3–7 |
 | 9 | Switch over and retire `crates/app` and `vendor/zed` | S–M | 8 + user's decision |
 
 Phases 0 and 1 are independent and can run at the same time (different crates). Phases 6 and 7
@@ -120,7 +120,15 @@ Opus, and the reviewer is a fresh Opus by default.
 | CP7.1 Settings | Sonnet | Opus | |
 | CP7.2 Memory, skills, staging | Sonnet | Opus | |
 | CP7.3 Usage | Haiku | Sonnet | One page over existing core calls and design components |
-| CP8.1 First run, polish, accessibility (Phase 8 is one checkpoint) | Sonnet | Opus | |
+| CP8.1 First run, polish, accessibility | Sonnet | Opus | Done |
+| CP8.2 Top-right box, token numbers, keys, frame | Sonnet | Opus | |
+| CP8.3 Projects as containers | **Opus** | Opus | New data model beside a frozen schema, shared with the Tauri app |
+| CP8.4 Timeline: scrolling, folding, navigator, retry | **Opus** | Opus | The virtual list's anchoring; a core call that deletes messages |
+| CP8.5 Tool cards and activity indicators | Sonnet | Opus | |
+| CP8.6 Selection, copy and context menus | Sonnet | Opus | |
+| CP8.7 Composer and attachments | Sonnet | Opus | |
+| CP8.8 The diff pane | **Opus** | Opus | Lazy loading and performance, ideas read from Zed's checkout |
+| CP8.9 Settings window, font size, cleanups | Sonnet | Opus | Last of the batch: Sonnet visual check, docs |
 | CP9.1 Switch over | Sonnet | Opus | |
 | CP9.2 Delete the old code | Haiku | Sonnet | Deletions; `cargo build --workspace` pins the result |
 | CP9.3 Docs for the new app | Sonnet | Opus | |
@@ -554,6 +562,220 @@ they hit is worked through.
 
 **Done:** the user uses it for real work for a few days; a list of what they hit becomes the last
 checkpoint's work.
+
+### The trial list becomes CP8.2 to CP8.9 (planned 2026-12-01)
+
+The user used v0.4.5 on another machine for real work and sent 39 findings and requests. They are
+grouped below by the code they touch, so each checkpoint is one coherent change that one implementer
+can hold in their head. The numbers in brackets are the finding's number in the table at the end of
+this section. Every checkpoint is run like the others: a fresh implementer, a Haiku visual check
+where snapshots change, a fresh Opus reviewer, an entry in `progress/phase-8.md` (append under the
+checkpoint's heading), a commit `native p8 cp8.<n>: …`, and a numbered checklist for the user.
+Worktree `..\hermes-rs-n8`, branch `native/p8-trial` (cut from `main`); merging and releasing wait for
+the user's yes, per checkpoint or after several.
+
+Rules for all of them:
+- Fix what the user described, in the shape of t3code where it has the thing (screenshots in
+  `reference/t3code/`; the implementer may take more from the installed t3code under the README's
+  rules). Where the finding is a guess ("I believe", "if it's a bug"), investigate first, write the
+  cause in the note, then fix or report why not.
+- The protocol rules do not apply (no page), but **the shared store schema stays frozen** (ground
+  rule 6): new per-project or per-session data goes in a side file in the data folder, and the Tauri
+  app must still open the data afterwards.
+- "Study Zed" means read the Zed checkout at `C:\Users\alexandros\repos\zed` (read-only; `vendor/zed`
+  holds only the few crates the frozen GPUI app builds) for how it solves the problem, and write our
+  own code; no Zed code is copied into `crates/native` or `hermes_core` (README, *Rules*).
+- Each checkpoint adds layout assertions or tests for what it fixes (a hover state, a fold, a
+  keybinding) and updates the snapshots it intends to change; never `-Update` blindly.
+- The user's earlier "no performance work" stands, except where a finding asks for it (the diff
+  pane, CP8.8, and the scroll bugs, CP8.4).
+
+### CP8.2 — Top-right box, token numbers, keys, frame (M)
+
+The thread header and the frame's loose ends.
+- [4] A box at the top right of the thread like t3code's: context window, open in editor (Zed), diff
+  toggle, and the rest t3code shows there (`ChatHeader.tsx`, `app-thread-dark.png`). The context
+  meter leaves the composer and lives here.
+- [17] The numbers disagree: after a turn the footer said "243k in, 7.8k out" while the meter said
+  25.1k tokens (permission mode Auto). Find what each counts (prompt size of the last request, sum of
+  all requests of the turn, cached tokens, compression), say which is right for "context used", and
+  make both honest and labelled. This feeds the header box, so it comes first.
+- [1] Remove the theme picker from the bottom left of the sidebar (the theme stays in Settings).
+- [22] No highlight when the pointer is over a pane's border; the border still drags.
+- [21] Zed's **JetBrains keymap** as the default key bindings (read `assets/keymaps/linux/jetbrains.json` and `default-windows.json` in the Zed checkout):
+  `Ctrl+`` toggles the terminal, `Alt+1` the file tree, and so on, for every action we have. The
+  Keybindings page and the palette show the new keys; a test lists keys that clash.
+Check: layout tests for the box, a keymap test, `check.ps1`.
+
+### CP8.3 — Projects as containers (L)
+
+- [5] "New project" creates an **empty project** that can hold sessions. Folders are added later with
+  the project's edit button (several folders per project), and the project can have an **icon** (a
+  picture the user picks, or a glyph). A session in a project without a folder works as a plain chat:
+  tools that need a folder say so. Open design questions the implementer settles and writes down: where
+  folders and icon are stored (a side file such as `projects.json`, not the frozen schema), what the
+  working directory of a session is when a project has several folders, how the Tauri app sees such a
+  project (it must not break; it may show the first folder).
+- [28] Hover highlight on every button and row in the sidebar's projects and sessions.
+- [29] Renaming a session must look editable: copy the look of Zed's file rename in its project panel
+  (`crates/project_panel` in the Zed checkout; an inset field with a border and a selected name, Escape to cancel, Enter to accept, the same in
+  the title bar's rename).
+Check: core tests for the project container and its persistence, a restart test, the Tauri app still
+opens a data folder written by it.
+
+### CP8.4 — Timeline: scrolling, folding, navigator, retry (L)
+
+The thread view's virtual list is the risky part: bugs here are the most annoying ones.
+- [33] Scrolling a session with open tool calls or thinking blocks jumps to the top or bottom or skips
+  turns, more often with long prompts. Reproduce it with a fixture (long prompts, open and closing
+  blocks while scrolled up, streaming at the bottom), fix the cause (height estimates, anchor
+  correction when a row above changes size), and keep a regression test. Fold **long user prompts**
+  into a block past 10 lines, with "Show more" and "Show less".
+- [23] The **message navigator** at the left of the thread: a thin column of marks, one per user
+  message, hover for the first words, click to jump (t3code and the Tauri page both have it).
+- [37] A **Retry** button on each user prompt: it deletes every response after that prompt (messages,
+  tool cards, the turn footers, in the store too) and sends the prompt again as a new turn; the thread
+  shows exactly that. Not a `/retry` command. No "restore files" (t3code's extra), no file revert.
+  Needs a `hermes_core` call that truncates a session after a message; the store schema stays, rows
+  are deleted. Not offered while a turn runs.
+- [14] The "Scroll to end" button is transparent: give it its ground and border from the theme.
+- [35] Over that button the cursor is a caret (the text under it is selectable): it is a pointer.
+- [30] A turn that edited nothing still shows a "changed files" card (the working-tree changes, not
+  the turn's). The card shows the **turn's** changes only, and nothing when there are none.
+Check: a long-scroll test with fixtures, a retry test with a real core, layout tests, `check.ps1`.
+
+### CP8.5 — Tool cards and activity indicators (M)
+
+- [12] A long command line in a tool card leaks out of the card: wrap or clip with an ellipsis and
+  show the whole text on expand.
+- [13] **Live tool output.** A running command's output is shown as it arrives, not at the end. Look
+  at the runtime's events first (`hermes_core` events for tool progress); add the missing additive
+  event if there is none, and show it in the card (capped, with the tail visible).
+- [11] The ring that shows a running tool call turns.
+- [9] "Thinking" has a shine (shimmer) animation, as in t3code.
+- [36] A visible sign that the model is still producing a reply (a quiet pulse or dots under the last
+  message, until the turn ends), also when no text arrives for a while.
+- [10] Optional, skip if it needs more than a flag in the turn state: the "Working Xs" timer stops
+  while the agent waits for the user (an approval or a question).
+- [31] The language tag of a code block ("python", "rust") gets padding.
+Animations pause when the window is hidden and respect Windows' "Show animations" setting; they must
+not keep the GPU busy at idle (check `first-frame` and idle CPU did not regress).
+
+### CP8.6 — Selection, copy and context menus (M)
+
+- [16] The contents of tool calls (command, output) can be selected and copied.
+- [19] Right-click on selected text anywhere shows our own small menu with **Copy**; right-click on a
+  message adds **Copy message** (the message's text as markdown).
+- [20] The file preview's right-click menu is the editor widget's own Windows-styled one with "Go to
+  Definition", "Show Code Actions" and more. Replace it with our menu in the app's theme, with only what
+  works: Copy, Select all, Open in editor, Copy path. Hover colours of the menu match our menus.
+- [32] A **Copy contents** button beside "Copy path" in the file preview copies the whole file (a
+  large-file limit with a message, not a freeze).
+- [18] The copy buttons (end of message and elsewhere) change colour while pressed, as they do on hover.
+Check: tests for the menu items per target, a clipboard test, layout tests for the menu.
+
+### CP8.7 — Composer and attachments (M)
+
+- [6] Panes are see-through where they should not be: the composer's top border shows behind the
+  model picker. Find every popover and overlay that lacks a ground (the "Scroll to end" one is CP8.4),
+  fix the bug cases, and use the theme's colour for the ones that are meant to blend.
+- [7] The permissions picker's description follows a fast pointer wrongly (landing on "Yolo" still
+  shows "Accept edits"): the description follows the item under the pointer now, also after fast
+  moves and with the keyboard.
+- [39] The **git branch** under the composer, as in t3code's footer (current branch, a detached HEAD
+  shown as such; nothing when the folder is not a repository).
+- [15] A vision model reports "the current model has no vision support" when an image is attached:
+  find how the app decides (the model list's capability flag, the endpoint's metadata) and why it is
+  wrong for the user's model; allow a per-model override in Settings ▸ Models if the endpoint does not
+  say.
+- [38] Drag and drop **anywhere in the thread** attaches the file (not only on the composer), with a
+  drop target shown while dragging; the limit rises to **1 GB**, and a big file is never read into
+  memory whole (stream or pass the path; find how the runtime uses an attachment first and report if
+  1 GB is not sensible for a model request); attachments that are not pictures (PDF, text) show in the
+  sent user message as a chip with name and size, as pictures show a thumbnail.
+Check: tests for the picker description, the branch line, the vision decision and the size rule; a real
+drag and drop is a hand check.
+
+### CP8.8 — The diff pane (M)
+
+- [25, 34] The diff opens **all collapsed** and fast, also for a large diff and for a single README
+  with +100 lines. Study Zed's git diff view (the Zed checkout: `crates/git_ui` project diff,
+  `crates/buffer_diff`) for how it avoids work, then load and highlight **only expanded files**, compute stats
+  without reading hunks, keep the work off the UI thread (ground rule 7) and show the file list first.
+  Measure the open time before and after on a fixture of 200 files and report the numbers.
+- [25] A click anywhere on a file's row expands or collapses it; the arrow is removed; the whole row is
+  highlighted on hover.
+- [24] The active scope ("This turn", "This thread", "Working tree") is highlighted in the switcher.
+Check: a test that a collapsed file's hunks are not computed, the timing in the note, layout tests.
+
+### CP8.9 — Settings: window, usage button, font size, cleanups (S–M)
+
+- [3] Settings open as a **pop-up window**. The implementer decides between a large modal over the
+  app (the plan's assumption: simplest, keeps focus handling, works with the keyboard) and a separate
+  operating-system window, writes the reason in the note, and keeps Escape, the section list, search
+  and deep links (the usage button opens it at Usage) working.
+- [2] The usage button at the bottom left opens the usage page (it says "comes in phase 7").
+- [8] A **font size setting** (and density, deferred since CP7.1) in Appearance: the UI and the code
+  font scale, applied at once, kept in `native-ui.json`; layout tests at the smallest and largest
+  step.
+- [26] Sandbox settings has the old approvals choice (Manual / Smart / Off) beside the composer's new
+  mode picker: keep only the composer's modes (the setting is removed from the page, and the old
+  value is mapped once, so nobody loses their choice).
+- [27] Maintenance ▸ Skill curator ▸ "Last run": a readable format ("2 hours ago", "yesterday 14:05"),
+  with the exact time on hover.
+This is the last checkpoint of this batch: the **Sonnet visual check** looks at every changed screen
+(both themes), `docs/native-ui/README.md`, `AGENTS.md` and the Phase 8 note are brought up to date,
+the user's checklist is rewritten for the whole batch, and the version for the next release is
+proposed (not changed). The phase stays open: the trial goes on, and further findings become CP8.10 and
+on.
+
+### Where each finding went
+
+| # | Finding | CP |
+|---|---|---|
+| 1 | Remove the theme picker (bottom left) | 8.2 |
+| 2 | Usage button does not open usage | 8.9 |
+| 3 | Settings as a pop-up window | 8.9 |
+| 4 | Top-right box with context, editor, diff; token count moves | 8.2 |
+| 5 | New project is an empty container, folders and icon later | 8.3 |
+| 6 | Transparent panes (composer border behind the picker) | 8.7 |
+| 7 | Permissions picker hover shows the wrong description | 8.7 |
+| 8 | Font size setting | 8.9 |
+| 9 | Shine on "Thinking" | 8.5 |
+| 10 | "Working Xs" stops while waiting for the user (optional) | 8.5 |
+| 11 | Tool call loading ring not animated | 8.5 |
+| 12 | Long tool call lines leak out | 8.5 |
+| 13 | No live tool output | 8.5 |
+| 14 | "Scroll to end" is transparent | 8.4 |
+| 15 | Vision model reported as having no vision | 8.7 |
+| 16 | Tool call contents not selectable | 8.6 |
+| 17 | Footer tokens (243k / 7.8k) and meter (25.1k) disagree | 8.2 |
+| 18 | Copy button has no pressed colour | 8.6 |
+| 19 | Right-click Copy, Copy message | 8.6 |
+| 20 | File preview's Windows context menu | 8.6 |
+| 21 | Zed JetBrains keybindings | 8.2 |
+| 22 | Pane border highlights on hover | 8.2 |
+| 23 | Message navigator on the left | 8.4 |
+| 24 | Diff scope switcher shows the active one | 8.8 |
+| 25 | Diff collapsed on open, whole row clickable, lazy | 8.8 |
+| 26 | Sandbox page's duplicate approvals | 8.9 |
+| 27 | Curator "Last run" format | 8.9 |
+| 28 | Hover highlight in projects and sessions | 8.3 |
+| 29 | Rename session looks editable (Zed's rename) | 8.3 |
+| 30 | Changed-files card after a turn without edits | 8.4 |
+| 31 | Padding on code block language tags | 8.5 |
+| 32 | Copy contents in the file preview | 8.6 |
+| 33 | Scroll bugs; fold long prompts | 8.4 |
+| 34 | Diff slow to open | 8.8 |
+| 35 | Cursor over the scroll button | 8.4 |
+| 36 | A sign that the model is still generating | 8.5 |
+| 37 | Retry on each user prompt | 8.4 |
+| 38 | Drop anywhere, 1 GB, non-picture attachments shown | 8.7 |
+| 39 | Git branch under the composer | 8.7 |
+
+Order: 8.2 first (its token numbers feed the header box and are the most likely wrong answer on
+screen), then 8.4 and 8.3 (the two largest and riskiest), then 8.5 to 8.9. They share
+`crates/native` and the thread and sidebar files, so they run one after another in the one worktree.
 
 ---
 

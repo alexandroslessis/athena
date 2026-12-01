@@ -6,15 +6,191 @@
 //! Typed; the page's `session.usage` / `requests.status` / `insights.get` JSON is
 //! `crates/desktop/src/gateway/usage.rs`.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::Mutex;
 
-use hermes_runtime::ledger::Usage as RequestUsage;
-use hermes_store::UsageTotals;
+use hermes_llm::observer::Purpose;
+use hermes_runtime::ledger::{Snapshot, Usage as RequestUsage, day_key};
+use hermes_store::{UsageRow, UsageTotals};
 
 use crate::Core;
 use crate::settings::FALLBACK_CONTEXT;
+
+/// The usage page's window: the last this many days, today included.
+pub const REPORT_DAYS: i64 = 30;
+
+/// The sums of some model calls (a day, a model, the whole window). `input_tokens` is the whole
+/// prompt; the cache counts are parts of it (`hermes_llm`'s `Usage`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Bucket {
+    pub calls: u64,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub cache_write_tokens: u64,
+    /// The sum of the prices the provider gave. `None` when no call in the bucket has one: the
+    /// page says "unknown" then, never 0.
+    pub cost: Option<f64>,
+    /// How many of the calls have a price.
+    pub priced: u64,
+}
+
+impl Bucket {
+    fn add(&mut self, row: &UsageRow) {
+        // A negative count or price is a provider's nonsense: counted as 0, priced as unknown.
+        let add = |sum: &mut u64, n: i64| *sum = sum.saturating_add(n.max(0) as u64);
+        self.calls += 1;
+        add(&mut self.input_tokens, row.input_tokens);
+        add(&mut self.output_tokens, row.output_tokens);
+        add(&mut self.cache_read_tokens, row.cache_read_tokens);
+        add(&mut self.cache_write_tokens, row.cache_write_tokens);
+        if let Some(cost) = row.cost.filter(|c| c.is_finite() && *c >= 0.0) {
+            self.cost = Some(self.cost.unwrap_or(0.0) + cost);
+            self.priced += 1;
+        }
+    }
+}
+
+/// One day's calls (`day` is `YYYY-MM-DD` in the machine's zone).
+#[derive(Debug, Clone, PartialEq)]
+pub struct DayRow {
+    pub day: String,
+    pub bucket: Bucket,
+}
+
+/// One model's calls over the window.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ModelRow {
+    pub model: String,
+    pub bucket: Bucket,
+}
+
+/// The request ledger's requests of one purpose over the window (`Purpose::as_str`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PurposeRow {
+    pub purpose: String,
+    pub requests: u64,
+}
+
+/// A provider with a daily request limit: today's requests against it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QuotaRow {
+    pub provider: String,
+    pub used: u64,
+    pub limit: u32,
+    /// When today's count starts over, unix seconds.
+    pub resets_at: i64,
+}
+
+/// What the usage page shows: the model calls of the session database and the request ledger's
+/// requests, over the last [`REPORT_DAYS`] days.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct UsageReport {
+    pub days: i64,
+    pub totals: Bucket,
+    /// Newest day first.
+    pub per_day: Vec<DayRow>,
+    /// Most calls first, then by name.
+    pub per_model: Vec<ModelRow>,
+    /// In the order of `Purpose::ALL`; purposes with no request are left out. The ledger keeps
+    /// requests, not prices, so there is no cost here.
+    pub per_purpose: Vec<PurposeRow>,
+    /// Requests the providers answered with HTTP 429 in the window (also counted by purpose).
+    pub rate_limited: u64,
+    pub quotas: Vec<QuotaRow>,
+}
+
+/// The first second of the window of `days` days ending today (midnight at the start of its
+/// first day), unix seconds, in a zone that is `offset_at(t)` minutes east of UTC at unix time
+/// `t`. The offset is asked for the first day itself, so a daylight saving change inside the
+/// window does not move its start. (Where a zone skips midnight, it is an hour off.)
+pub fn window_start(now_secs: i64, offset_at: impl Fn(i64) -> i32, days: i64) -> i64 {
+    let seconds = |t: i64| i64::from(offset_at(t)) * 60;
+    let today = (now_secs + seconds(now_secs)).div_euclid(86_400);
+    let midnight = (today - (days - 1)) * 86_400;
+    midnight - seconds(midnight - seconds(midnight))
+}
+
+/// The machine's zone: minutes east of UTC at unix time `secs` (daylight saving included).
+fn local_offset_minutes(secs: i64) -> i32 {
+    chrono::DateTime::from_timestamp(secs, 0)
+        .map(|t| t.with_timezone(&chrono::Local).offset().local_minus_utc() / 60)
+        .unwrap_or(0)
+}
+
+/// The usage report from the model calls `rows` (already limited to the window) and the ledger's
+/// `history`. Each call's day is its date in the zone `offset_at` describes (the machine's), at
+/// the offset that held at the time of the call; the request ledger's days follow each provider's
+/// own reset zone, as it keeps them. Quotas are not in here (they need the ledger's live state;
+/// see [`Core::usage_report`]).
+pub fn summarize(
+    rows: &[UsageRow],
+    history: &Snapshot,
+    offset_at: impl Fn(i64) -> i32,
+    now_ms: i64,
+    days: i64,
+) -> UsageReport {
+    let mut report = UsageReport {
+        days,
+        ..Default::default()
+    };
+    let mut per_day: BTreeMap<String, Bucket> = BTreeMap::new();
+    let mut per_model: BTreeMap<&str, Bucket> = BTreeMap::new();
+    for row in rows {
+        report.totals.add(row);
+        let secs = row.at.div_euclid(1000);
+        let day = day_key(secs, offset_at(secs));
+        per_day.entry(day).or_default().add(row);
+        per_model.entry(row.model.as_str()).or_default().add(row);
+    }
+    report.per_day = per_day
+        .into_iter()
+        .rev()
+        .map(|(day, bucket)| DayRow { day, bucket })
+        .collect();
+    let mut models: Vec<ModelRow> = per_model
+        .into_iter()
+        .map(|(model, bucket)| ModelRow {
+            model: model.to_string(),
+            bucket,
+        })
+        .collect();
+    models.sort_by(|a, b| {
+        b.bucket
+            .calls
+            .cmp(&a.bucket.calls)
+            .then_with(|| a.model.cmp(&b.model))
+    });
+    report.per_model = models;
+
+    let now_secs = now_ms.div_euclid(1000);
+    let mut by_purpose: BTreeMap<&str, u64> = BTreeMap::new();
+    for entry in history.providers.values() {
+        let offset = entry.reset_offset_minutes;
+        let first = day_key(window_start(now_secs, |_| offset, days), offset);
+        for (day, counts) in &entry.days {
+            if day.as_str() < first.as_str() {
+                continue;
+            }
+            report.rate_limited += counts.rate_limited;
+            for (purpose, n) in &counts.by_purpose {
+                *by_purpose.entry(purpose.as_str()).or_insert(0) += n;
+            }
+        }
+    }
+    report.per_purpose = Purpose::ALL
+        .iter()
+        .filter_map(|p| {
+            let requests = *by_purpose.get(p.as_str())?;
+            (requests > 0).then(|| PurposeRow {
+                purpose: p.as_str().to_string(),
+                requests,
+            })
+        })
+        .collect();
+    report
+}
 
 /// Each session's generated tokens and generation seconds (the status bar's tokens per second),
 /// in the data folder.
@@ -157,6 +333,36 @@ impl Core {
         self.runtime.ledger().usage(provider)
     }
 
+    /// The usage page's report at `now_ms` (milliseconds): the model calls of the last
+    /// [`REPORT_DAYS`] days from the session database (one row per call, read-only) and the request
+    /// ledger's requests, plus today's quota of each provider that has a daily limit. Blocking.
+    pub fn usage_report(&self, now_ms: i64) -> Result<UsageReport, String> {
+        let now_secs = now_ms.div_euclid(1000);
+        let since_ms = window_start(now_secs, local_offset_minutes, REPORT_DAYS) * 1000;
+        let rows = self
+            .runtime
+            .store()
+            .usage_rows_since(since_ms)
+            .map_err(|error| format!("{error:#}"))?;
+        let ledger = self.runtime.ledger();
+        let history = ledger.history();
+        let mut report = summarize(&rows, &history, local_offset_minutes, now_ms, REPORT_DAYS);
+        report.quotas = history
+            .providers
+            .keys()
+            .filter_map(|provider| {
+                let today = ledger.usage_at(provider, now_secs);
+                Some(QuotaRow {
+                    provider: provider.clone(),
+                    used: today.used,
+                    limit: today.limit.filter(|limit| *limit > 0)?,
+                    resets_at: today.resets_at,
+                })
+            })
+            .collect();
+        Ok(report)
+    }
+
     /// Activity over the last `days`: sessions touched and their messages. Blocking (every
     /// session and its message count).
     pub fn insights(&self, days: i64) -> Insights {
@@ -181,6 +387,211 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Unix seconds of a UTC date and time.
+    fn utc(y: i32, mo: u32, d: u32, h: u32, mi: u32) -> i64 {
+        chrono::NaiveDate::from_ymd_opt(y, mo, d)
+            .and_then(|date| date.and_hms_opt(h, mi, 0))
+            .map(|t| t.and_utc().timestamp())
+            .unwrap()
+    }
+
+    fn call(at_secs: i64, model: &str, input: i64, cost: Option<f64>) -> UsageRow {
+        UsageRow {
+            at: at_secs * 1000,
+            model: model.into(),
+            input_tokens: input,
+            output_tokens: 10,
+            cache_read_tokens: 0,
+            cache_write_tokens: 0,
+            cost,
+        }
+    }
+
+    #[test]
+    fn window_starts_at_midnight_of_its_first_day() {
+        let now = utc(2026, 11, 30, 12, 0);
+        assert_eq!(window_start(now, |_| 0, 30), utc(2026, 11, 1, 0, 0));
+        // In a zone 60 minutes east, 23:30 UTC on the 30th is already the 1st: the window
+        // starts on the 2nd.
+        let late = utc(2026, 11, 30, 23, 30);
+        assert_eq!(window_start(late, |_| 60, 30), utc(2026, 11, 1, 23, 0));
+        // And west of UTC, 00:30 UTC on the 30th is still the 29th.
+        let early = utc(2026, 11, 30, 0, 30);
+        assert_eq!(window_start(early, |_| -60, 30), utc(2026, 10, 31, 1, 0));
+    }
+
+    /// A zone like Lisbon's in autumn 2026: UTC+1 until 25 October 01:00 UTC, UTC after.
+    fn autumn(secs: i64) -> i32 {
+        if secs < utc(2026, 10, 25, 1, 0) { 60 } else { 0 }
+    }
+
+    #[test]
+    fn a_daylight_saving_change_inside_the_window_keeps_each_calls_own_day() {
+        let now = utc(2026, 11, 10, 12, 0);
+        // The window starts on 12 October, still summer time: its midnight is 23:00 UTC.
+        assert_eq!(window_start(now, autumn, 30), utc(2026, 10, 11, 23, 0));
+        let rows = [
+            // 00:30 local on the 20th (summer time): the 20th, although "now" has offset 0.
+            call(utc(2026, 10, 19, 23, 30), "m", 1, None),
+            // 23:30 local on the 26th (winter time).
+            call(utc(2026, 10, 26, 23, 30), "m", 1, None),
+        ];
+        let report = summarize(&rows, &Snapshot::default(), autumn, now * 1000, 30);
+        let days: Vec<&str> = report.per_day.iter().map(|d| d.day.as_str()).collect();
+        assert_eq!(days, ["2026-10-26", "2026-10-20"]);
+    }
+
+    #[test]
+    fn days_split_at_midnight_in_the_zone() {
+        let rows = [
+            call(utc(2026, 11, 29, 23, 30), "m", 1, None),
+            call(utc(2026, 11, 30, 0, 30), "m", 1, None),
+        ];
+        let now = utc(2026, 11, 30, 12, 0) * 1000;
+        let utc_days = summarize(&rows, &Snapshot::default(), |_| 0, now, 30).per_day;
+        let days: Vec<&str> = utc_days.iter().map(|d| d.day.as_str()).collect();
+        assert_eq!(days, ["2026-11-30", "2026-11-29"], "newest first");
+        // One hour east, both calls are on the 30th.
+        let east = summarize(&rows, &Snapshot::default(), |_| 60, now, 30).per_day;
+        assert_eq!(east.len(), 1);
+        assert_eq!(east[0].bucket.calls, 2);
+    }
+
+    #[test]
+    fn models_are_sorted_by_calls_and_summed() {
+        let rows = [
+            call(utc(2026, 11, 30, 1, 0), "small", 5, None),
+            call(utc(2026, 11, 30, 2, 0), "big", 100, Some(0.5)),
+            call(utc(2026, 11, 30, 3, 0), "big", 200, Some(0.25)),
+            call(utc(2026, 11, 30, 4, 0), "big", 300, None),
+            call(utc(2026, 11, 30, 5, 0), "alpha", 1, None),
+        ];
+        let report = summarize(&rows, &Snapshot::default(), |_| 0, utc(2026, 11, 30, 6, 0) * 1000, 30);
+        let names: Vec<&str> = report.per_model.iter().map(|m| m.model.as_str()).collect();
+        assert_eq!(names, ["big", "alpha", "small"]);
+        let big = &report.per_model[0].bucket;
+        assert_eq!((big.calls, big.input_tokens, big.priced), (3, 600, 2));
+        assert_eq!(big.cost, Some(0.75));
+        assert_eq!(report.totals.calls, 5);
+    }
+
+    #[test]
+    fn purposes_count_only_the_window_and_keep_the_order() {
+        use hermes_runtime::ledger::{DayCounts, ProviderDays};
+        let counts = |main: u64, review: u64, limited: u64| DayCounts {
+            by_purpose: [("main".to_string(), main), ("review".to_string(), review)].into(),
+            rate_limited: limited,
+        };
+        let history = Snapshot {
+            version: 1,
+            providers: [(
+                "p".to_string(),
+                ProviderDays {
+                    days: [
+                        ("2026-10-01".to_string(), counts(100, 0, 9)),
+                        ("2026-11-01".to_string(), counts(2, 0, 0)),
+                        ("2026-11-30".to_string(), counts(3, 1, 1)),
+                    ]
+                    .into(),
+                    ..Default::default()
+                },
+            )]
+            .into(),
+        };
+        let report = summarize(&[], &history, |_| 0, utc(2026, 11, 30, 12, 0) * 1000, 30);
+        let got: Vec<(&str, u64)> = report
+            .per_purpose
+            .iter()
+            .map(|p| (p.purpose.as_str(), p.requests))
+            .collect();
+        assert_eq!(got, [("main", 5), ("review", 1)]);
+        assert_eq!(report.rate_limited, 1, "October's 429 is outside the window");
+    }
+
+    #[test]
+    fn every_purpose_is_counted_over_providers_each_in_its_own_zone() {
+        use hermes_runtime::ledger::{DayCounts, ProviderDays};
+        let day = |date: &str| {
+            let counts = DayCounts {
+                by_purpose: Purpose::ALL
+                    .iter()
+                    .enumerate()
+                    .map(|(at, p)| (p.as_str().to_string(), at as u64 + 1))
+                    .collect(),
+                rate_limited: 0,
+            };
+            (date.to_string(), counts)
+        };
+        // 23:30 UTC on 30 November: UTC's window starts on 1 November, the zone one hour east
+        // is already on 1 December and its window starts on the 2nd.
+        let now = utc(2026, 11, 30, 23, 30) * 1000;
+        let provider = |offset: i32| ProviderDays {
+            reset_offset_minutes: offset,
+            days: [day("2026-11-01")].into(),
+            ..Default::default()
+        };
+        let history = Snapshot {
+            version: 1,
+            providers: [
+                ("utc".to_string(), provider(0)),
+                ("east".to_string(), provider(60)),
+            ]
+            .into(),
+        };
+        let report = summarize(&[], &history, |_| 0, now, 30);
+        let got: Vec<(&str, u64)> = report
+            .per_purpose
+            .iter()
+            .map(|p| (p.purpose.as_str(), p.requests))
+            .collect();
+        let all: Vec<(&str, u64)> = Purpose::ALL
+            .iter()
+            .enumerate()
+            .map(|(at, p)| (p.as_str(), at as u64 + 1))
+            .collect();
+        assert_eq!(got, all, "only the UTC provider's day is inside its window");
+    }
+
+    #[test]
+    fn an_empty_ledger_is_empty_and_its_cost_unknown() {
+        let report = summarize(&[], &Snapshot::default(), |_| 0, utc(2026, 11, 30, 12, 0) * 1000, 30);
+        assert_eq!(report.totals, Bucket::default());
+        assert_eq!(report.totals.cost, None, "unknown, not 0");
+        assert!(report.per_day.is_empty() && report.per_model.is_empty());
+        assert!(report.per_purpose.is_empty() && report.quotas.is_empty());
+    }
+
+    #[test]
+    fn unpriced_calls_leave_the_cost_unknown_or_partial() {
+        let only_unpriced = [call(utc(2026, 11, 30, 1, 0), "m", 1, None)];
+        let none = summarize(&only_unpriced, &Snapshot::default(), |_| 0, 0, 30);
+        assert_eq!((none.totals.calls, none.totals.cost), (1, None));
+        assert_eq!(none.totals.priced, 0);
+
+        let mixed = [
+            call(utc(2026, 11, 30, 1, 0), "m", 1, Some(0.1)),
+            call(utc(2026, 11, 30, 2, 0), "m", 1, None),
+            call(utc(2026, 11, 30, 3, 0), "m", 1, Some(f64::NAN)),
+            call(utc(2026, 11, 30, 4, 0), "m", 1, Some(-2.0)),
+        ];
+        let partial = summarize(&mixed, &Snapshot::default(), |_| 0, 0, 30);
+        assert_eq!(partial.totals.calls, 4);
+        assert_eq!(partial.totals.priced, 1, "a NaN or negative price is no price");
+        assert_eq!(partial.totals.cost, Some(0.1));
+    }
+
+    #[test]
+    fn large_token_counts_add_up_without_overflow() {
+        let big = 3_000_000_000_000_i64;
+        let rows = [
+            call(utc(2026, 11, 30, 1, 0), "m", big, None),
+            call(utc(2026, 11, 30, 2, 0), "m", big, None),
+            call(utc(2026, 11, 30, 3, 0), "m", -5, None),
+        ];
+        let report = summarize(&rows, &Snapshot::default(), |_| 0, 0, 30);
+        assert_eq!(report.totals.input_tokens, 6_000_000_000_000);
+    }
 
     #[test]
     fn context_percent_is_capped() {

@@ -265,20 +265,16 @@ fn search_matches_descriptions_and_every_word() {
 // --- the sections --------------------------------------------------------------------------------------
 
 #[test]
-fn every_section_draws_its_groups_and_the_not_yet_built_ones_say_which_checkpoint() {
+fn every_section_draws_its_groups() {
     let mut rig = rig(MEDIUM);
     rig.open();
     for section in Section::ALL {
         rig.show(section);
         rig.layout().check().inside("settings-page", "settings").assert();
-        if section.is_built() {
-            let groups = rig.with(move |v, _, cx| v.groups(section, cx));
-            assert!(!groups.is_empty(), "{section:?}");
-            for g in groups {
-                assert!(rig.has(&format!("group:{}", g.id)), "{section:?} {}", g.id);
-            }
-        } else {
-            assert!(rig.has("not-built"), "{section:?}");
+        let groups = rig.with(move |v, _, cx| v.groups(section, cx));
+        assert!(!groups.is_empty(), "{section:?}");
+        for g in groups {
+            assert!(rig.has(&format!("group:{}", g.id)), "{section:?} {}", g.id);
         }
     }
 }

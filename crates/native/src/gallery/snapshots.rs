@@ -148,6 +148,14 @@ fn output_dir() -> PathBuf {
     target.join("snapshots")
 }
 
+/// One line per image, straight to stderr (the test harness captures `eprintln!`, not this): the
+/// run takes minutes, and without it a slow run looks like a hung one and a hung one does not say
+/// where.
+fn progress(name: &str) {
+    use std::io::Write as _;
+    let _ = writeln!(std::io::stderr(), "snapshot: {name}");
+}
+
 #[core::prelude::v1::test]
 fn every_story_matches_its_snapshot() {
     let update = std::env::var("UPDATE_SNAPSHOTS").is_ok_and(|v| v == "1");
@@ -158,6 +166,7 @@ fn every_story_matches_its_snapshot() {
     for story in all() {
         for theme in story.themes.pair() {
             let name = format!("{}-{}", story.name, theme.slug());
+            progress(&name);
             let actual = render_story(&mut cx, story, theme);
             let baseline_path = baseline_dir().join(format!("{name}.png"));
             let actual_path = out.join(format!("{name}.actual.png"));

@@ -19,6 +19,7 @@ mod panel_files;
 mod settings;
 mod sidebar;
 mod terminal;
+mod usage;
 #[cfg(all(test, feature = "snapshots"))]
 mod snapshots;
 mod thread;
@@ -160,6 +161,7 @@ register_stories![
     hermes::HERMES_SKILLS,
     hermes::HERMES_STAGING,
     hermes::HERMES_LEARNED,
+    usage::USAGE_PAGE,
     terminal::TERMINAL,
     terminal::PANEL_TERMINAL,
 ];

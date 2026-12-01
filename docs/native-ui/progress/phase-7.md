@@ -503,3 +503,191 @@ editor test); `--features snapshots` **703 passed, 2 ignored**, no baseline chan
 main checkout and removed after; the RPC-table fixture unchanged); `scripts/perf/native-thread-check.ps1` ok;
 `cargo build --workspace --locked` ok. `scripts/clean-test-temp.ps1`: dry run, then `-Delete` (36 folders), last dry
 run 0.
+
+## CP7.3 — Usage
+Worktree: C:\Users\alexandros\repos\hermes-rs-n7   Branch: native/p7-screens   Model: Haiku 5.5 (subagent)
+On top of 2f7b384 (CP7.2). Uncommitted.
+
+### Files
+- New `crates/native/src/settings/usage/`: `mod.rs` (`Usage` state, `load_usage` / `show_usage` on `SettingsView`, `page` = the groups as data, formatting `thousands` / `money`, `purpose_label`, `sample()` for the fixture and gallery), `tests.rs` (fixture screen tests), `real_tests.rs` (real `Core` on a `hermes_testdir` folder). New `gallery/usage.rs` (story `usage`, 4 states: populated, loading, empty, failed).
+- Core (additive, read-only, no schema change): `crates/core/src/usage.rs` (`UsageReport`, `Bucket`, `DayRow`, `ModelRow`, `PurposeRow`, `QuotaRow`, `REPORT_DAYS` = 30, `window_start`, `summarize` (pure), `Core::usage_report(now_ms)`), `crates/store/src/lib.rs` (`UsageRow`, `Store::usage_rows_since`), `crates/runtime/src/ledger.rs` (`Ledger::history()`, a copy of the shared counts).
+- Edited (native): `settings/api.rs` (`SettingsApi::usage`), `settings/backend.rs`, `settings/fixture.rs`, `settings/mod.rs` (`Section::Usage` is built now: `is_built` / `arrives_in` and the "not built" placeholder are gone; `reads_own_data()`; `load_own`), `settings/render.rs` (the placeholder branch removed; loading and failure states of Usage), `settings/pages.rs`, `settings/tests.rs` (the "not built" test became "every section draws its groups"), `gallery/mod.rs`.
+- Docs: `docs/native-ui/README.md` (Usage row), `docs/native-ui/PHASES.md` (CP7.3 status line).
+
+### What it does
+Totals (calls, tokens, cost or "Unknown", rate-limited count), daily request quota for each provider with a limit (a bar), per day (newest first, bar = share of calls), per model (most calls first, long names wrap), per purpose (requests from the ledger: main turn, review, curator, titles, approval judge, compression, delegated agents, /btw; a bar each). Cost is shown only from prices the provider gave: "$0.35 on 36 of 75 calls", "unknown" when none. Loading, empty ("No model calls in this window.") and failed states.
+
+### Tests (`CARGO_TARGET_DIR=target/claude`)
+- `cargo test -p hermes_core --lib usage`: 9 passed (aggregation: per day across midnight in two zones, per model sorting and sums, per purpose inside the window with the 429 count, empty ledger, unknown prices partial and none, large token counts, window start; plus the existing 2).
+- `cargo test -p hermes-native usage`: 10 passed (formatting, purposes, empty report, loading/failed pages, sample, widths 640/1100/1920 with the long model name, states drawn, real core).
+- real core (`settings::usage::real_tests`): model calls via `Store::record_usage`, requests via `Ledger::record_at` and `set_limit` on a temp folder; read back through `SettingsApi::usage`.
+- `cargo test -p hermes-native` (full, before the snapshot step): 709 passed, 2 ignored.
+- Snapshots: `usage-t3-light.png`, `usage-t3-dark.png` (new). The snapshot run listed only these two as differing (no baseline); all existing baselines matched. Accepted with `UPDATE_SNAPSHOTS=1` for the same test; `git status` shows only these two PNGs added under `crates/native/snapshots/`. Looked at the light image: totals, quota bar, loading, empty and failed states draw as intended.
+
+### Gaps
+- No time-range selector (fixed 30 days; `REPORT_DAYS`). Cheap to add later, not done.
+- No cost by purpose: the ledger keeps counts, not prices.
+- Two sources, labelled on the page: model calls and costs come from the `usage` table (per call, machine's zone); purposes and quotas from the request ledger (provider zone, a rate-limited count per day).
+- `usage` has no index on `at`; the 30-day read scans the table. Fine at this size; not measured.
+- No price table or overrides (t3code has them); unpriced calls stay unknown.
+
+### For the reviewer
+1. `summarize` takes the machine offset for days and the window, and each provider's own reset offset for the ledger's days; they can disagree near midnight for providers with another zone.
+2. `usage_rows_since` reads every row since the window start into memory (30 days of calls).
+3. `Ledger::history()` clones the shared counts (small: 31 days per provider).
+4. The page reads on every show, not on a timer (the curator and reviews do not refresh it).
+5. Visual check by eye: the light snapshot only (dark not viewed).
+
+### User checklist
+The complete, corrected Phase 7 checklist is at the end of this file (after the review).
+
+### Final checks
+See the report below (added after the run).
+
+### Final checks (status at hand-off)
+- `scripts/native/check.ps1` (full): the build step and the `tests` step passed (`cargo test -p hermes-native`: 709 passed, 2 ignored). The `snapshots` step stalled in the full suite run with `--features snapshots` (about 720 log lines, the same point as an earlier aborted run); it was stopped by hand, so the script's final line is not "all ok".
+- Snapshot test alone (`every_story_matches_its_snapshot`): earlier run listed only `usage-t3-light` and `usage-t3-dark` as new; all existing baselines matched. Those two were accepted with `UPDATE_SNAPSHOTS=1` (same test). A confirming run without the update flag was started and was still running at hand-off.
+- Not run yet: `cargo test -p hermes_core` (full crate; the usage tests pass), `cargo test -p hermes-desktop` (core changed), `cargo build --workspace --locked`, `scripts/perf/native-thread-check.ps1`, `scripts/clean-test-temp.ps1` (dry run, then -Delete).
+
+### Visual check (Sonnet 5.5)
+Read: t3code `apps/web/src/components/usage/UsagePage.tsx` (lines 500-1060, class search of the rest); `UsageShareBar.tsx`
+and `UsageProviderChart.tsx` not read. Ours for context: `settings/usage/mod.rs`, `gallery/usage.rs`. Compared by eye with
+the `settings-t3-*` framework. No test run, nothing accepted.
+
+Usage:
+- usage-t3-light/populated: differs — no large headline figure, daily chart, five-column totals grid, share bar or tables with column headers (stacked setting rows instead); full integers, not compact token counts; raw ISO day (`2027-01-15`), not a short date. unexpected — the quota bar's empty track is nearly invisible (250 on 253); the selected "Usage" row is below the section list's fold (only a faint sliver at the bottom edge), so no selection is visible.
+- usage-t3-dark/populated: differs — as light. unexpected — selected "Usage" row off-screen (sliver only).
+- usage-t3-light/loading, usage-t3-dark/loading: differs — plain "Loading..." text, t3code draws a skeleton. expected (but no selected row, as above).
+- usage-t3-light/empty, usage-t3-dark/empty: differs — a card per group with its message; t3code keeps the table and centres "No activity in this window." expected ("Set one in Budget" names the section "Budget and limits" shortly; cost reads "unknown" with 0 calls).
+- usage-t3-light/failed, usage-t3-dark/failed: differs — icon, heading and reason; t3code shows muted text lines only. expected.
+- Totals and quota numbers: right-aligned, vertically centred, thousands separators, both themes legible: expected.
+- Not covered by any baseline: per-day rows past the first date, per-model and per-purpose rows, their bars, partial/unknown cost per row and long model names (all below the 640 px fold). Not visually checked.
+
+Earlier Phase 7 baselines (only differs/unexpected):
+- hermes-skills-t3-light/edit-refused, hermes-skills-t3-dark/edit-refused: unexpected — the refusal the state is named for is not in the picture (the editor runs past the fold).
+- All other `settings-t3-*` and `hermes-{memory,skills,staging,learned}-t3-*` states: expected. The earlier form-state findings (clipped key placeholder, light grey nested rows in dark) are not visible now.
+
+### Review (Sonnet 5.5)
+2026-12-01, in the worktree, uncommitted CP7.3 on top of 2f7b384; `main` had not moved (b786425, Phase 6, merged and
+pushed). `/code-review` was not run (subagent); the pass is by hand over the whole diff.
+
+**The "stall": not a hang.** Reproduced on the untouched CP7.3 tree: `check.ps1` ended "native check: all ok" in 374 s.
+Its second step ran the whole suite again with the feature (712 tests, 255 s then, about 350 s for the snapshot test
+alone later), and `every_story_matches_its_snapshot` renders and compares more than a hundred images in a debug build
+with nothing printed (libtest captures its output). The implementer's log stops about two minutes into that silence.
+Nothing in the usage code or story caused it. Fixed so it cannot read as a hang again: the harness writes
+`snapshot: <name>` to stderr for each image (a real hang now names where it is), `check.ps1` says where to look, runs
+only `gallery::snapshots` in the second step (the feature adds nothing else), and fails if the comparison did not run.
+
+**Core, store, ledger.** Additive and read-only; no schema change (only a `SELECT`, parameterised; no `CREATE` /
+`ALTER` in the diff). The read runs on GPUI's background executor.
+- Fixed: daylight saving. Every call was bucketed at *today's* offset, so calls on the other side of a change could
+  land on the neighbouring day and the window's start was an hour off. `summarize` / `window_start` now take the offset
+  as a function of the instant (machine zone: `chrono::Local` per call). Test over a Lisbon-like change.
+- Fixed: sums saturate; a negative price is unknown, not subtracted.
+- Added tests: all eight purposes over two providers in different reset zones; a negative price; the store query
+  (inclusive bound, every session, cache columns, missing usage and price, a deleted thread's rows gone). The
+  implementer's tests asserted real behaviour; the UI ones were thin (see below).
+- Honest labels: the `usage` table holds only agent turns, delegated agents and reviews, `input_tokens` includes
+  cached input, and deleting a thread deletes its calls. The page said "calls the session database recorded"; it now
+  says which, and that the purpose table comes from the ledger (every request, no prices, provider days). "Refused for
+  the daily limit" was wrong for any 429: "Rate limited (429)". "Set one in Budget" names "Budget and limits".
+
+**The page (the visual check's findings).**
+- (a) The selected section is now scrolled into the list, for arrow keys, links and a screen opened on the section.
+  GPUI drops a scroll request on a list's first frame; it is asked again on the next. Tests for both.
+- (b) The meter's track is the `border` token (`muted` is 250 on 253 in light). This also changes the Memory baselines.
+- (c) Rebuilt after t3code's `UsagePage.tsx`, as data in the settings framework (new `spec::Block`s `Headline`,
+  `Stats`, `Table`, `Note`, `Message`): a headline (the cost, marked partial when some calls have no price; the tokens
+  when none has one, never $0.00), a totals grid, tables per day, model and purpose with headings, right-aligned
+  columns, a bar under each name, "Mon 30 Nov" dates, grouped digits (compact from ten million), muted centred
+  loading / empty / failed text, and a refresh button (new: there was no way to read again without leaving).
+- (d) `hermes-skills` "edit-refused" now shows the refusal (the story keeps the page at its end).
+- (e) New states `whole` and `whole-narrow` (900 and 640 px, tall): every table, a long model name, partial and
+  unknown costs.
+- Tests: figures and tables with mixed prices; headline without prices; empty and ledger-only reports; columns lined
+  up with one-line figures at 640 / 1100 / 1920 with huge numbers and a 200-character model name; refresh.
+
+**Baselines changed by the review:** `usage-t3-{light,dark}` (new page, six states), `hermes-memory-t3-{light,dark}`
+(meter track only), `hermes-skills-t3-{light,dark}` (the "edit-refused" state). Looked at: usage light sheet, dark
+`populated` and `whole`, light `whole-narrow`; skills light; memory light diff. No other baseline differs.
+
+**Left, and why.**
+- No daily chart (`UsageProviderChart.tsx`; no chart library wanted, the day table's bars show the shape), no shares
+  by token type (`UsageShareBar.tsx`; the grid has the figures), no period or metric toggle (fixed 30 days), no price
+  overrides, no cost by purpose (the ledger keeps none). Days without calls are left out of the day table.
+- `usage` has no index on `at`, so the read scans the table; an index is a schema change (frozen). Not measured (no
+  performance work asked).
+- The page reads when shown and on refresh, not on events. The ledger of another process (ACP) is not in this
+  process's counts until it restarts (the core's design). ("Resets in" was counted from the time the settings were
+  opened; fixed to the app's clock.)
+- A quota shows only for providers the ledger knows with a limit (set, or learned from a 429).
+- The page's own link scroll has the same first-frame limit as the list had; links wait for data, so it does not show.
+  A very narrow window wraps a long model name over several lines.
+- From CP7.2, unchanged: Tab in the editors, no bulk apply, staged diffs unvirtualised.
+
+**Phase 7 against the plan.** CP7.1: every listed section exists except fonts and density (Phase 8, reason in the
+CP7.1 review). CP7.2: memory by tier, notes, edit and delete; skills with search, switches, view, curator record;
+staging; review results, which hold this run's reviews only (the core keeps no history). CP7.3: requests per day,
+model and purpose with costs where priced; purposes have no cost; t3code's chart and toggles are not taken. "Import"
+(the phase map) is Data in CP7.1. No real-input walk of Tab order (Phase 8).
+
+**Final checks (review)**, `CARGO_TARGET_DIR=target/claude`:
+- `scripts/native/check.ps1` (no `-Update`): **"native check: all ok"** twice in a row (424 s and 369 s), and once
+  more as the final native run. `cargo test -p hermes-native` in it: 713 passed, 2 ignored; its snapshot step: 3 passed
+  (247 s). The baselines above were accepted by copying the reviewed `.actual.png` files, not with `-Update`.
+- `cargo test -p hermes-native --features snapshots` (whole): 716 passed, 3 ignored (303 s; the counts include the
+  doctest).
+- `cargo test -p hermes_core` 166 passed; `-p hermes_store` 35; `-p hermes_runtime --test turns` 258 passed, 7
+  ignored; `-p hermes_runtime --lib` 265; `-p hermes-desktop` 198 (`dist-webapp` copied from the main checkout and
+  removed after; no desktop file or RPC-table fixture changed).
+- `cargo build --workspace --locked` ok. `scripts/perf/native-thread-check.ps1`: "native-thread-check: ok".
+- `scripts/clean-test-temp.ps1`: dry run, then `-Delete`; the younger folders removed with `-OlderThanMinutes 0` while
+  no cargo or app process ran; the last dry run found 0.
+
+### Phase 7 user checklist
+Hand only = it touches your real data or credentials, so no automated check ran it. Run `hermes-native.exe`.
+
+Settings
+1. `Ctrl+,` (or the sidebar footer gear, the palette's "Open settings", or `/settings`): the settings replace the
+   thread. Escape or the back arrow returns.
+2. Click each section; at a small window height the list scrolls and the chosen row stays visible (try the arrow keys
+   with the list focused). Type "sandbox" in the search box and press Enter: Sandbox opens with the row outlined.
+3. General: switch Notifications off and on; pick an editor and open a changed file from the diff tab. "Custom
+   command" with a wrong program: the row says why.
+4. Appearance: Light, Dark, System; pick a theme; "Open folder". Fonts are text only.
+5. Providers *(hand only: Windows Credential Manager)*: edit an endpoint and "Test connection" (server running); add
+   one with a key; reopen it: the key field is empty. Change a field and press Escape: it asks before discarding.
+6. Models: change the default model; give "Thread titles" its own; add a fallback.
+7. Budget and limits: change the profile; type 0 in "Steps per turn": refused under the row; set a daily request
+   limit for an endpoint.
+8. Sandbox: change "Dangerous commands"; Revoke an always-allowed command (it asks, naming it).
+9. Archived threads: archive a thread in the sidebar, restore it here; archive again and Delete (it asks) *(hand
+   only: deletes a thread)*.
+10. Maintenance: "Run now" shows running, then the result. Data: "Open folder" opens Explorer; "Look for sessions"
+    only counts. *(Hand only: "Import N" and "Export all…" write real files.)*
+11. About shows the version and notices. Narrow the window below 720 px: the list becomes icons.
+
+Memory, skills, staging
+12. Memory: both files show size, limit and a visible bar. Edit an entry, add a word, Save: it says when it applies.
+13. Edit again, type "ignore all previous instructions", Save: refused under the editor; Escape asks before
+    discarding. Delete an entry you do not need: it asks. *(Hand only: erases real memory.)*
+14. Skills: search, "Off" / "Yours"; switch one off and on; View one and open a file.
+15. On a skill of yours: Pin, Unpin, Edit and Save, Archive, then Restore from the bottom of the list. "New skill"
+    creates one. *(Hand only: writes real skill files.)*
+16. Maintenance: switch "Ask before it saves" on, ask the agent to remember something, open the card's "Review it" (or
+    Staging): the diff shows; Apply; do it again and Discard. *(Hand only: real memory writes.)*
+17. After a review ends, press the toast's button: Review results or Staging opens; "Open thread" returns. A memory or
+    skill card's "Open memory" / "Open skill" lands on that page.
+
+Usage
+18. Usage: the headline is the cost ("Partial cost" when some calls have no price) or, with no prices at all, the
+    token total with "Cost unknown". The grid shows calls, total, cached, uncached and output tokens.
+19. "Per day" (your time zone), "Per model" and "Requests by purpose" are tables with aligned columns; a model with no
+    price says "unknown". Compare a day you remember.
+20. With a daily limit set (step 7), "Daily request quota" shows a bar and "Resets in".
+21. Run a turn, come back (or press the refresh arrow at the top right): the figures grew. Narrow the window: the
+    columns stay inside the page.
+22. A data folder with no calls in 30 days says "No model calls in the last 30 days." *(Hand only: do not delete
+    anything to see it.)*
+

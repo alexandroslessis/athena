@@ -27,6 +27,7 @@ use hermes_core::aux_models::AuxList;
 use hermes_core::endpoints::{Current, EndpointInfo};
 use hermes_core::maintenance::CuratorStatus;
 use hermes_core::toolsets::Toolset;
+use hermes_core::usage::UsageReport;
 use serde_json::Value;
 
 use super::hermes::data::{EntryRef, Learned, Overview, Queue, SkillDetail, SkillsData, Staged};
@@ -269,4 +270,6 @@ pub trait SettingsApi: Send + Sync + 'static {
     fn staged(&self) -> Result<Vec<Staged>, String>;
     /// The learned skills, the memory's size and the skills history.
     fn learned(&self) -> Result<Learned, String>;
+    /// The usage page: the last 30 days of model calls and the request ledger (CP7.3).
+    fn usage(&self) -> Result<UsageReport, String>;
 }

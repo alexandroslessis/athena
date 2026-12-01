@@ -8,6 +8,7 @@ use std::sync::Mutex;
 
 use hermes_core::aux_models::{AuxList, TaskRow};
 use hermes_core::endpoints::{Current, EndpointInfo};
+use hermes_core::usage::UsageReport;
 use hermes_core::maintenance::CuratorStatus;
 use hermes_core::toolsets;
 use serde_json::{Value, json};
@@ -474,6 +475,10 @@ impl SettingsApi for FixtureSettings {
 
     fn learned(&self) -> Result<Learned, String> {
         Ok(self.hermes().learned)
+    }
+
+    fn usage(&self) -> Result<UsageReport, String> {
+        Ok(super::usage::sample())
     }
 }
 

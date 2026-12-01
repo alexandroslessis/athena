@@ -17,6 +17,7 @@
 
 use std::sync::Arc;
 
+use hermes_core::usage::UsageReport;
 use hermes_core::{
     Core, aux_models, endpoints, fallback, hermes_import, maintenance, providers, toolsets,
 };
@@ -241,6 +242,10 @@ impl SettingsApi for CoreSettings {
 
     fn learned(&self) -> Result<Learned, String> {
         Ok(self.learned_data())
+    }
+
+    fn usage(&self) -> Result<UsageReport, String> {
+        self.core.usage_report(crate::model::system_now_ms())
     }
 }
 

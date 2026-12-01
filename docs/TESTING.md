@@ -385,7 +385,8 @@ compared with `crates/native/snapshots/<story>-<theme>.png` (a pixel counts as c
 channel moves by more than 8). On a difference the test writes `<name>.actual.png` and
 `<name>.diff.png` (changed pixels red over the faded baseline) to `target/claude/snapshots/` and
 fails; a story with no baseline writes only `.actual.png`. Images are at scale 2 (the test
-window's). Run alone: `cargo test -p hermes-native --features snapshots`.
+window's). Run alone: `cargo test -p hermes-native --features snapshots --lib gallery::snapshots`. It takes minutes;
+progress is one `snapshot: <name>` line per image on stderr.
 
 To accept: look at (or have a subagent look at) the `.actual.png`, then `check.ps1 -Update` (or
 `UPDATE_SNAPSHOTS=1` on the cargo command) and commit the changed files in
@@ -604,6 +605,12 @@ a file, writes a new one and changes a third with a terminal command: the footer
 not the untracked file that was already there), the diff tab shows them, and a revert from the panel changes the
 disk only after its confirmation. `hermes_core::git` has the timeout tests (a hung child is killed; a fake
 `git` script whose helper keeps the pipes open still returns).
+
+**The Usage page (CP7.3).** `settings/usage/tests.rs` (what the figures and tables say with partial, unknown and no
+prices; columns lining up and one-line figures at 640 / 1100 / 1920 with huge numbers and a 200-character model name;
+loading, empty, failed and refresh; the section list scrolling to the chosen row) and `real_tests.rs` (a real `Core` on
+a temp folder). The counting itself (days across midnight and daylight saving, purposes in each provider's zone, unknown
+prices) is `hermes_core`'s `usage` tests, the query `hermes_store`'s `usage_rows_since` test.
 
 **The gallery** (`hermes-native-gallery.exe`, `cargo run -p hermes-native --bin
 hermes-native-gallery`): every story in every state, with t3code's default / GPUI Kit / Zed One and

@@ -635,6 +635,11 @@ pub mod text {
         size: px(24.),
         line_height: px(32.),
     };
+    /// 36 px, line 40: a page's headline figure (`text-4xl`).
+    pub const XL4: TextSize = TextSize {
+        size: px(36.),
+        line_height: px(40.),
+    };
     /// The interface's body text.
     pub const BODY: TextSize = SM;
     /// Code and paths: 13 px, line 20.

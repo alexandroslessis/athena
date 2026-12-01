@@ -126,7 +126,7 @@ pub fn page(section: Section, ctx: &Ctx) -> Vec<GroupSpec> {
         Section::Maintenance => maintenance(ctx),
         Section::Data => data(ctx),
         Section::About => about(ctx),
-        // Memory, skills, staging and review results are `hermes::pages`; usage is CP7.3's.
+        // Memory, skills, staging and review results are `hermes::pages`; usage is `usage::page`.
         Section::Memory
         | Section::Skills
         | Section::Staging
@@ -992,7 +992,7 @@ mod tests {
         }];
         let ctx = ctx_for(&data, &native, &[], &models, &curator, &scan);
         let mut ids = std::collections::HashSet::new();
-        for section in Section::ALL.iter().filter(|s| s.is_built() && !s.is_hermes()) {
+        for section in Section::ALL.iter().filter(|s| !s.reads_own_data()) {
             let groups = page(*section, &ctx);
             assert!(!groups.is_empty(), "{section:?} has no groups");
             for group in &groups {

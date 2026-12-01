@@ -42,7 +42,7 @@ Sizes: S ≈ a day, M ≈ 2–4 days, L ≈ a week or more (agent-days, rough).
 | 4 | Thread view: timeline, markdown, tool calls, streaming — ✅ 2026-11-24 | L | 3 |
 | 5 | Composer: input, mentions, commands, attachments, model, approvals, questions — ✅ 2026-11-25 | L | 4 |
 | 6 | Right panel: diff, files, terminal — ✅ 2026-11-25 | L | 1, 4 |
-| 7 | Hermes screens: settings, memory, skills, staging, usage, import | L | 1, 2 |
+| 7 | Hermes screens: settings, memory, skills, staging, usage, import — ✅ 2026-12-01 | L | 1, 2 |
 | 8 | First run, polish, accessibility, installer | M | 3–7 |
 | 9 | Switch over and retire `crates/app` and `vendor/zed` | S–M | 8 + user's decision |
 
@@ -513,8 +513,8 @@ export, import from Hermes), About.
 
 ### CP7.2 — Memory, skills, staging (M)
 
-**Status (CP7.2, 2026-11-26):** built by the implementer on `native/p7-screens`, awaiting review (not committed);
-`settings/hermes/`, details and deviations in `progress/phase-7.md`.
+**Status (CP7.2, 2026-12-01):** ✅ built and reviewed (Opus), committed on `native/p7-screens` (not merged);
+`settings/hermes/`, details, deviations and the review in `progress/phase-7.md`.
 
 Memory (MEMORY.md and USER.md entries by tier, notes, edit and delete as the user), Skills (list,
 search, enable, view a skill, curator status per skill), Staging (writes waiting for the user:
@@ -522,6 +522,12 @@ review the diff, apply, discard), review results (what the background review lea
 the toasts).
 
 ### CP7.3 — Usage (S)
+
+**Status (CP7.3, 2026-12-01):** ✅ built (Haiku) and reviewed (Sonnet 5.5), committed on `native/p7-screens` (not
+merged); `settings/usage/`, details, the review and the Phase 7 user checklist in `progress/phase-7.md`. **Phase 7
+done.** Left out: t3code's daily chart, shares by token type, period / metric toggles and price overrides (the page
+has no cost by purpose: the ledger keeps no prices); fonts and density (CP7.1) move to Phase 8; review results are
+this run's only.
 
 The request ledger and costs, t3code's usage page layout: per day, per model, per purpose (main
 turn, review, curator, side jobs).

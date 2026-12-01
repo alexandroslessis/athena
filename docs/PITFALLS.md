@@ -173,6 +173,17 @@ ACP mode (`--acp`, [docs/acp/](acp/README.md)):
 
 ## Native UI (`crates/native`, GPUI Kit; [docs/native-ui/](native-ui/README.md))
 
+- **The snapshot run is silent for minutes; it has not hung.** `every_story_matches_its_snapshot` renders and
+  compares every image in a debug build (about 4 minutes in 2026-12), and the test harness captures its output. A CP7.3
+  run was stopped by hand for this. The harness now writes `snapshot: <name>` straight to stderr (the last such line in
+  `target/claude/native-check/snapshots.log` is where it is), and `check.ps1`'s second step runs only
+  `gallery::snapshots`. Give the script more than a 2-minute tool timeout, or run it in the background.
+- **Usage has two sources that do not add up.** The `usage` table (tokens, cost) holds only the calls stored with a
+  thread (turns, delegated agents, reviews; deleted with the thread); the request ledger counts every request, by
+  provider day, without prices. `input_tokens` includes the cached ones. A call's day is bucketed at the machine's
+  offset *at the time of the call* (daylight saving), not at today's.
+- **`ScrollHandle::scroll_to_item` is how a list follows a keyboard selection** (the settings' section list scrolls at
+  small heights): track the handle on the scrolling element and ask when the selection changes, not on every draw.
 - **Two kinds of waiting writes.** Tainted sessions stage into `staging/`; `memory.write_approval` /
   `skills.write_approval` (and a review's unattended memory removals) queue in the stores' own `pending/` folders. A
   screen that lists only `staging::list` hides the second kind: use `hermes_core::staging::waiting`.

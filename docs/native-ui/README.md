@@ -1,7 +1,8 @@
 # Hermes native: a Rust UI in the shape of t3code
 
-Status: **planned (2026-11-17), nothing built.** This folder is the plan and, once built, the
-reference: read it before changing the code, and keep it true.
+Status: planned 2026-11-17; **Phases 0 to 7 built** (2026-12-01; Phase 7 on branch
+`native/p7-screens`, not yet merged), Phase 8 next. This folder is the plan and the reference:
+read it before changing the code, and keep it true.
 
 | File | What it is |
 |---|---|
@@ -145,7 +146,7 @@ copies a layout cites its source in its header, like the Hermes port map
 | Terminal drawer | `components/ThreadTerminalDrawer.tsx` | `terminal/` (CP6.3: `emulator.rs` over `alacritty_terminal` =0.26.0, `session.rs` pump, `view.rs` renderer, `group.rs` drawer / panel groups, `fixture.rs`) |
 | Command palette | `components/CommandPalette*.tsx` | `palette.rs` |
 | Settings | `routes/_chat.settings.*.tsx`, `components/settings/*` | `settings/` (CP7.1: `mod.rs` the screen and its state, `pages.rs`, `spec.rs`, `render.rs`, `api.rs` + `backend.rs` + `fixture.rs`, `schema.rs`, `editor.rs`; CP7.2: `hermes/` = Memory, Skills, Staging, Review results) |
-| Usage | `components/usage/*` | `settings/usage.rs` |
+| Usage | `components/usage/*` | `settings/usage/` (CP7.3: `mod.rs` the page and its sample, `tests.rs`, `real_tests.rs`; the report is `hermes_core::usage`) |
 | Empty and first-run states | `NoProjectsHero.tsx`, `NoActiveThreadState.tsx`, `onboarding/*` | `onboarding.rs` |
 | Tokens (colours, radius, sizes) | `index.css` (`:root`, `.dark`), `components/ui/button.tsx` (size scale) | `design/tokens.rs` |
 

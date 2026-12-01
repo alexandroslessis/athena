@@ -130,12 +130,16 @@ fn scene(section: Section, name: &str, view: &mut SettingsView, cx: &mut gpui_ki
             row: pages::entry_id(&entry),
             op: None,
         }),
-        (Section::Skills, "edit-refused") => view.preset_state(
-            "edit.actions",
-            RowState::Failed(
-                "Security scan blocked this skill (SKILL.md): Blocked: content matches threat pattern 'exfil_curl'.".into(),
-            ),
-        ),
+        (Section::Skills, "edit-refused") => {
+            view.preset_state(
+                "edit.actions",
+                RowState::Failed(
+                    "Security scan blocked this skill (SKILL.md): Blocked: content matches threat pattern 'exfil_curl'.".into(),
+                ),
+            );
+            // The refusal is under the editor and its buttons, at the end of the page.
+            view.pin_page_to_end();
+        }
         _ => {}
     }
 }

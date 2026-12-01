@@ -91,6 +91,20 @@ pub struct NewSession {
     pub system_prompt: String,
 }
 
+/// One model call's row of the `usage` table, as the usage page reads it (every session).
+#[derive(Debug, Clone, PartialEq)]
+pub struct UsageRow {
+    /// When the call was recorded, milliseconds since the epoch.
+    pub at: i64,
+    pub model: String,
+    pub input_tokens: i64,
+    pub output_tokens: i64,
+    pub cache_read_tokens: i64,
+    pub cache_write_tokens: i64,
+    /// `None` when the provider gave no price for the call.
+    pub cost: Option<f64>,
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct UsageTotals {
     pub calls: i64,
@@ -500,6 +514,29 @@ impl Store {
         })
     }
 
+    /// Every model call recorded at or after `since_ms` (milliseconds), oldest first, across
+    /// sessions. Read-only (the usage page's ledger, `hermes_core::usage`).
+    pub fn usage_rows_since(&self, since_ms: i64) -> Result<Vec<UsageRow>> {
+        let conn = self.read();
+        let mut statement = conn.prepare(
+            "SELECT at, model, input_tokens, output_tokens, cache_read_tokens,
+                    cache_write_tokens, cost
+             FROM usage WHERE at >= ?1 ORDER BY at, rowid",
+        )?;
+        let rows = statement.query_map([since_ms], |row| {
+            Ok(UsageRow {
+                at: row.get(0)?,
+                model: row.get(1)?,
+                input_tokens: row.get(2)?,
+                output_tokens: row.get(3)?,
+                cache_read_tokens: row.get(4)?,
+                cache_write_tokens: row.get(5)?,
+                cost: row.get(6)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn usage_totals(&self, session_id: &str) -> Result<UsageTotals> {
         Ok(self.read().query_row(
             "SELECT COUNT(*), COALESCE(SUM(input_tokens), 0), COALESCE(SUM(output_tokens), 0),
@@ -654,6 +691,53 @@ mod tests {
             })
             .unwrap();
         (store, session)
+    }
+
+    #[test]
+    fn usage_rows_since_reads_every_session_from_the_given_instant() {
+        use hermes_llm::conversation::token_usage::Usage;
+        let store = Store::open_in_memory().unwrap();
+        let session = || {
+            store
+                .create_session(NewSession {
+                    cwd: "c".into(),
+                    provider: "p".into(),
+                    model: "m".into(),
+                    system_prompt: "s".into(),
+                })
+                .unwrap()
+        };
+        let (a, b) = (session(), session());
+        let mut priced = ProviderUsage::new(
+            "m1".into(),
+            Usage::new(Some(100), Some(7), None).with_cache_tokens(Some(40), Some(5)),
+        );
+        priced.cost = Some(0.5);
+        store.record_usage(&a.id, &priced).unwrap();
+        let bare = ProviderUsage::new("m2".into(), Usage::new(None, None, None));
+        store.record_usage(&b.id, &bare).unwrap();
+
+        let rows = store.usage_rows_since(0).unwrap();
+        assert_eq!(rows.len(), 2);
+        let first = &rows[0];
+        assert_eq!(
+            (first.model.as_str(), first.input_tokens, first.output_tokens),
+            ("m1", 100, 7)
+        );
+        assert_eq!((first.cache_read_tokens, first.cache_write_tokens), (40, 5));
+        assert_eq!(first.cost, Some(0.5));
+        assert_eq!((rows[1].input_tokens, rows[1].cost), (0, None));
+        // The bound is inclusive.
+        assert_eq!(
+            store.usage_rows_since(rows[1].at).unwrap().last(),
+            rows.last()
+        );
+        assert!(store.usage_rows_since(rows[1].at + 1).unwrap().is_empty());
+        // A deleted thread takes its calls with it (the usage page says so).
+        store.delete_session(&a.id).unwrap();
+        let left = store.usage_rows_since(0).unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].model, "m2");
     }
 
     #[test]

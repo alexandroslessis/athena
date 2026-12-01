@@ -24,7 +24,8 @@ use gpui_kit::{
 };
 
 use super::spec::{
-    Block, ButtonSpec, Control, FieldKind, GroupSpec, Look, Opt, Press, RowSpec, RowState, Tone,
+    Block, ButtonSpec, Control, FieldKind, GroupSpec, Look, Opt, Press, RowSpec, RowState, Table,
+    Tone,
 };
 use super::{
     CloseSettings, COMPACT_BELOW, FieldState, FocusSearch, Load, NAV_WIDTH, NavNext, NavPrevious, PAGE_MAX,
@@ -166,6 +167,23 @@ impl SettingsView {
                 );
             }
         } else {
+            if self.nav_reveal {
+                // GPUI drops a scroll request on a list's very first frame (it does not know
+                // yet that the list scrolls): ask again on the next one.
+                if self.nav_scroll.bounds().size.height > px(0.) {
+                    self.nav_reveal = false;
+                    // The list's children are the sections in order, with the "Hermes" heading
+                    // before the second group.
+                    let at = Section::ALL
+                        .iter()
+                        .position(|s| *s == self.section)
+                        .unwrap_or(0);
+                    self.nav_scroll
+                        .scroll_to_item(at + usize::from(self.section.group() == 1));
+                } else {
+                    cx.on_next_frame(window, |_, _, cx| cx.notify());
+                }
+            }
             for group in 0..2 {
                 if group == 1 {
                     list.push(
@@ -209,6 +227,7 @@ impl SettingsView {
                     .variant(Variant::GhostMuted)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.nav_open = true;
+                        this.nav_reveal = true;
                         cx.notify();
                     }))
                     .into_any_element()
@@ -244,14 +263,12 @@ impl SettingsView {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
+                    .track_scroll(&self.nav_scroll)
                     .children(list)
                     .probe(),
             )
             .probe()
             .into_any_element()
-            .tap(|_| {
-                let _ = window;
-            })
     }
 
     // --- controls -----------------------------------------------------------------------------
@@ -601,7 +618,8 @@ impl SettingsView {
                 frame
                     .h(px(4.))
                     .rounded_full()
-                    .bg(palette.muted.hsla())
+                    // `muted` all but vanishes on a light card; the border tone reads as a track.
+                    .bg(palette.border.hsla())
                     .overflow_hidden()
                     .child(
                         div()
@@ -614,7 +632,197 @@ impl SettingsView {
                     .probe()
                     .into_any_element()
             }
+            Block::Headline { value, caption } => frame
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .child(
+                    div()
+                        .id(id(format!("figure:{key}")))
+                        .text_size(text::XL4.size)
+                        .line_height(text::XL4.line_height)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(value.clone())
+                        .probe_text(value.clone()),
+                )
+                .child(
+                    div()
+                        .id(id(format!("caption:{key}")))
+                        .text_size(text::XS.size)
+                        .text_color(palette.muted_foreground.hsla())
+                        .child(caption.clone())
+                        .probe(),
+                )
+                .probe()
+                .into_any_element(),
+            Block::Stats(stats) => frame
+                .flex()
+                .flex_wrap()
+                .gap_x(px(24.))
+                .gap_y(px(16.))
+                .py(px(4.))
+                .children(stats.iter().enumerate().map(|(at, stat)| {
+                    div()
+                        .id(id(format!("stat:{key}:{at}")))
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w(px(112.))
+                        .gap(px(2.))
+                        .child(
+                            div()
+                                .text_size(text::XS.size)
+                                .text_color(palette.muted_foreground.hsla())
+                                .child(stat.label.clone()),
+                        )
+                        .child(
+                            div()
+                                .id(id(format!("value:{key}:{at}")))
+                                .text_size(text::BASE.size)
+                                .line_height(text::BASE.line_height)
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(stat.value.clone())
+                                .probe_text(stat.value.clone()),
+                        )
+                        .probe()
+                }))
+                .probe()
+                .into_any_element(),
+            Block::Table(table) => frame
+                .child(self.table(table, palette))
+                .probe()
+                .into_any_element(),
+            Block::Note(note) => frame
+                .text_size(text::XS.size)
+                .line_height(px(18.))
+                .text_color(palette.muted_foreground.hsla())
+                .child(note.clone())
+                .probe()
+                .into_any_element(),
+            Block::Message(lines) => frame
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(4.))
+                .py(px(24.))
+                .text_center()
+                .text_color(palette.muted_foreground.hsla())
+                .children(lines.iter().map(|line| div().max_w_full().child(line.clone())))
+                .probe()
+                .into_any_element(),
         }
+    }
+
+    /// A [`Table`]: the heading row, then a hairline above each row.
+    fn table(&self, table: &Table, palette: &Palette) -> AnyElement {
+        const GAP: f32 = 12.;
+        let name = &table.id;
+        let right = |element: String, width: u16| {
+            div()
+                .id(id(element))
+                .flex()
+                .flex_col()
+                .items_end()
+                .flex_shrink_0()
+                .w(px(f32::from(width)))
+        };
+        let head = div()
+            .id(id(format!("thead:{name}")))
+            .flex()
+            .gap(px(GAP))
+            .pb(px(6.))
+            .text_size(text::XS.size)
+            .text_color(palette.muted_foreground.hsla())
+            .child(div().flex_1().min_w_0().child(table.name.clone()))
+            .children(table.columns.iter().enumerate().map(|(column, (label, width))| {
+                right(format!("th:{name}:{column}"), *width)
+                    .child(label.clone())
+                    .probe()
+            }))
+            .probe();
+        let rows = table.rows.iter().enumerate().map(|(at, row)| {
+            let bar = row.share.filter(|(part, whole)| *part > 0 && *whole > 0);
+            div()
+                .id(id(format!("tr:{name}:{at}")))
+                .flex()
+                .items_start()
+                .gap(px(GAP))
+                .py(px(8.))
+                .border_t_1()
+                .border_color(fade(palette.border, 128).hsla())
+                .child(
+                    div()
+                        .id(id(format!("name:{name}:{at}")))
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(px(6.))
+                        .child(div().w_full().child(row.name.clone()))
+                        .when_some(bar, |d, (part, whole)| {
+                            let part = (part as f64 / whole as f64).min(1.) as f32;
+                            d.child(
+                                div().w_full().max_w(px(192.)).h(px(2.)).child(
+                                    div()
+                                        .id(id(format!("share:{name}:{at}")))
+                                        .h_full()
+                                        .min_w(px(8.))
+                                        .w(gpui_kit::relative(part))
+                                        .rounded_full()
+                                        .bg(palette.primary.hsla())
+                                        .probe(),
+                                ),
+                            )
+                        })
+                        .probe(),
+                )
+                .children(row.cells.iter().zip(&table.columns).enumerate().map(
+                    |(column, (cell, (_, width)))| {
+                        right(format!("td:{name}:{at}:{column}"), *width)
+                            .child(
+                                div()
+                                    .id(id(format!("cell:{name}:{at}:{column}")))
+                                    .child(cell.text.clone())
+                                    .probe_text(cell.text.clone()),
+                            )
+                            .when_some(cell.note.clone(), |d, note| {
+                                d.child(
+                                    div()
+                                        .id(id(format!("cellnote:{name}:{at}:{column}")))
+                                        .text_size(text::XXS2.size)
+                                        .line_height(text::XXS2.line_height)
+                                        .text_color(palette.muted_foreground.hsla())
+                                        .child(note.clone())
+                                        .probe_text(note),
+                                )
+                            })
+                            .probe()
+                    },
+                ))
+                .probe()
+        });
+        div()
+            .id(id(format!("table:{name}")))
+            .flex()
+            .flex_col()
+            .w_full()
+            .child(head)
+            .children(rows)
+            .when(table.rows.is_empty(), |d| {
+                d.child(
+                    div()
+                        .id(id(format!("table-empty:{name}")))
+                        .py(px(24.))
+                        .border_t_1()
+                        .border_color(fade(palette.border, 128).hsla())
+                        .text_center()
+                        .text_color(palette.muted_foreground.hsla())
+                        .child(table.empty.clone())
+                        .probe(),
+                )
+            })
+            .probe()
+            .into_any_element()
     }
 
     // --- rows and groups ----------------------------------------------------------------------
@@ -652,9 +860,9 @@ impl SettingsView {
             .map(|(at, child)| self.row(child, true, at == 0, stacked, palette, window, cx))
             .collect();
         let rid = spec.id.clone();
-        // A Hermes page's row of buttons or blocks only (an editor, a document): no empty title
-        // line above it.
-        let bare = self.section.is_hermes()
+        // A Hermes or Usage page's row of buttons or blocks only (an editor, a table): no empty
+        // title line above it.
+        let bare = self.section.reads_own_data()
             && spec.title.is_empty()
             && spec.badges.is_empty()
             && spec.description.is_empty()
@@ -911,13 +1119,14 @@ impl SettingsView {
         }
         let section = self.section;
         // The pages that read their own data, until it is there (or when it failed).
-        let hermes_waiting = section.is_hermes().then(|| {
+        let hermes_waiting = section.reads_own_data().then(|| {
             let h = &self.hermes;
             let state = match section {
                 Section::Memory => h.memory.as_ref().map(|r| r.as_ref().err().cloned()),
                 Section::Skills if h.open_skill.is_some() => Some(None),
                 Section::Skills => h.skills.as_ref().map(|r| r.as_ref().err().cloned()),
                 Section::Staging => h.staged.as_ref().map(|r| r.as_ref().err().cloned()),
+                Section::Usage => self.usage.waiting(),
                 _ => h.learned.as_ref().map(|r| r.as_ref().err().cloned()),
             };
             state
@@ -925,31 +1134,44 @@ impl SettingsView {
         let mut body: Vec<AnyElement> = Vec::new();
         let mut scroll_to = None;
         let ready = !matches!(hermes_waiting, Some(None));
-        if !section.is_built() {
-            body.push(
-                EmptyState::new("not-built", section.label())
-                    .icon(section.icon())
-                    .description(format!("{} arrives in {}.", section.label(), section.arrives_in()))
-                    .into_any_element(),
-            );
-        } else {
+        {
             let load = match &hermes_waiting {
                 Some(None) => Load::Loading,
                 Some(Some(Some(why))) => Load::Failed(why.clone()),
                 Some(Some(None)) => Load::Ready,
                 None => self.load.clone(),
             };
+            // The Usage page says both in muted text in the middle (t3code's usage page).
+            let usage = section == Section::Usage;
             match load {
                 Load::Loading => body.push(
                     div()
                         .id("loading")
+                        .when(usage, |d| d.w_full().py(px(48.)).text_center())
                         .text_size(text::SM.size)
                         .text_color(palette.muted_foreground.hsla())
-                        .child(if section.is_hermes() { "Loading…" } else { "Loading the settings…" })
+                        .child(if section.reads_own_data() { "Loading…" } else { "Loading the settings…" })
+                        .probe()
+                        .into_any_element(),
+                ),
+                Load::Failed(why) if usage => body.push(
+                    div()
+                        .id("load-failed")
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap(px(8.))
+                        .w_full()
+                        .py(px(48.))
+                        .text_center()
+                        .text_color(palette.muted_foreground.hsla())
+                        .child("Usage could not be read.")
+                        .child(div().max_w_full().child(why))
+                        .probe()
                         .into_any_element(),
                 ),
                 Load::Failed(why) => body.push(
-                    EmptyState::new("load-failed", if section.is_hermes() { "This page could not be read" } else { "The settings could not be read" })
+                    EmptyState::new("load-failed", if section.reads_own_data() { "This page could not be read" } else { "The settings could not be read" })
                         .icon(IconName::CircleAlert)
                         .description(why)
                         .into_any_element(),
@@ -966,6 +1188,9 @@ impl SettingsView {
                     }
                 }
             }
+        }
+        if self.pin_end {
+            self.scroll.scroll_to_bottom();
         }
         // A link's scroll waits until the page's data is there.
         if ready && self.scroll_to.take().is_some() {
@@ -992,6 +1217,14 @@ impl SettingsView {
                     .child(section.label())
                     .probe(),
             )
+            .when(section == Section::Usage, |d| {
+                d.child(div().flex_1()).child(
+                    icon_button("usage-refresh", IconName::RefreshCw, "Read the usage again")
+                        .variant(Variant::GhostMuted)
+                        .size(button::Size::Sm)
+                        .on_click(cx.listener(|this, _, _, cx| this.load_usage(cx))),
+                )
+            })
             .probe();
         div()
             .id("settings-page")
@@ -1011,16 +1244,6 @@ impl SettingsView {
             .into_any_element()
     }
 }
-
-/// `x.tap(f)`: runs `f` on a reference and gives `x` back (keeps `window` used in `nav`).
-trait Tap: Sized {
-    fn tap(self, f: impl FnOnce(&Self)) -> Self {
-        f(&self);
-        self
-    }
-}
-
-impl<T> Tap for T {}
 
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {

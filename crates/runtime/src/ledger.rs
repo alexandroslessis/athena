@@ -357,6 +357,12 @@ impl Ledger {
         });
     }
 
+    /// Every provider's kept days and their counts, as the shared state holds them now (the
+    /// usage page's history). Read without waiting for the ledger thread, as [`Self::usage`].
+    pub fn history(&self) -> Snapshot {
+        self.inner.shared.read().clone()
+    }
+
     /// Today's usage of `provider`, read without waiting for the ledger thread (it may lag the
     /// latest few requests by a moment).
     pub fn usage(&self, provider: &str) -> Usage {

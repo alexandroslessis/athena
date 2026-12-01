@@ -15,8 +15,7 @@
 //! - Native-only preferences (notifications, the editor, the theme) are the workspace's: the view
 //!   says so with a [`SettingsEvent`] and the workspace keeps them in `native-ui.json`.
 //! - CP7.2's pages (Memory, Skills, Staging, Review results) are in [`hermes`]; they read their
-//!   own data when shown. CP7.3 plugs in the same way (give a [`Section`] with `is_built()` a
-//!   page); until then Usage says which checkpoint brings it.
+//!   own data when shown. CP7.3's Usage page is in [`usage`], the same way.
 //!
 //! t3code: `apps/web/src/routes/_chat.settings.tsx` (the page), `components/settings/
 //! SettingsSidebarNav.tsx` (the section list: 240 px, an icon rail below `md`, the search box with
@@ -34,6 +33,7 @@ pub mod redact;
 pub mod render;
 pub mod schema;
 pub mod spec;
+pub mod usage;
 
 #[cfg(test)]
 mod real_tests;
@@ -198,11 +198,6 @@ impl Section {
         }
     }
 
-    /// Whether it has a page. Usage is another checkpoint's screen (reserved here).
-    pub fn is_built(self) -> bool {
-        self != Section::Usage
-    }
-
     /// One of the pages that read their own data ([`hermes`]).
     pub fn is_hermes(self) -> bool {
         matches!(
@@ -211,9 +206,10 @@ impl Section {
         )
     }
 
-    /// Which checkpoint brings a section that is not built.
-    pub fn arrives_in(self) -> &'static str {
-        "CP7.3"
+    /// Whether the page reads its own data when shown (the Hermes pages and Usage), so it has a
+    /// loading and a failed state of its own.
+    pub fn reads_own_data(self) -> bool {
+        self.is_hermes() || self == Section::Usage
     }
 
     /// The nav group: 0 the settings, 1 the Hermes screens.
@@ -361,6 +357,8 @@ pub struct SettingsView {
     pub(crate) scan: ScanState,
     /// The Memory, Skills, Staging and Review results pages' data and state.
     pub(crate) hermes: hermes::Hermes,
+    /// The Usage page's report (CP7.3).
+    pub(crate) usage: usage::Usage,
     /// The rendered markdown of the shown blocks, by block id.
     pub(crate) markdown: HashMap<String, (String, Entity<TextViewState>)>,
     pub(crate) query: Entity<InputState>,
@@ -369,6 +367,12 @@ pub struct SettingsView {
     /// The row a search result named: scrolled to and outlined once.
     pub(crate) target: Option<String>,
     pub(crate) scroll_to: Option<usize>,
+    /// The section list's scrolling, and whether the next draw brings the chosen section into
+    /// view (at small heights the list scrolls).
+    pub(crate) nav_scroll: ScrollHandle,
+    pub(crate) nav_reveal: bool,
+    /// The page stays scrolled to its end (stories: an editor grows after the first frame).
+    pub(crate) pin_end: bool,
     /// The width the frame gives the screen.
     pub(crate) width: f32,
     /// The section list shown over the page in compact mode.
@@ -430,12 +434,16 @@ impl SettingsView {
             models_error: None,
             scan: ScanState::Idle,
             hermes: hermes::Hermes::default(),
+            usage: usage::Usage::default(),
             markdown: HashMap::new(),
             query,
             hits: Vec::new(),
             hit: 0,
             target: None,
             scroll_to: None,
+            nav_scroll: ScrollHandle::new(),
+            nav_reveal: true,
+            pin_end: false,
             width: 1100.,
             nav_open: false,
             focus: cx.focus_handle(),
@@ -449,8 +457,17 @@ impl SettingsView {
         view.section = section;
         view.hermes.revision = view.app.read(cx).learning_revision();
         view.reload(cx);
-        view.load_hermes(section, cx);
+        view.load_own(section, cx);
         view
+    }
+
+    /// Reads a section's own data when it has some: the Hermes pages, or the Usage page (CP7.3).
+    pub(crate) fn load_own(&mut self, section: Section, cx: &mut Context<Self>) {
+        if section == Section::Usage {
+            self.load_usage(cx);
+        } else {
+            self.load_hermes(section, cx);
+        }
     }
 
     /// Opens on a section of the Hermes group too (a card's "Open memory").
@@ -495,6 +512,11 @@ impl SettingsView {
         self.width = width;
     }
 
+    /// Keeps the page scrolled to its end (stories).
+    pub fn pin_page_to_end(&mut self) {
+        self.pin_end = true;
+    }
+
     /// The clock the ages are told from (fixtures: a fixed one).
     pub fn set_now(&mut self, now_ms: i64) {
         self.now_ms = now_ms;
@@ -518,13 +540,14 @@ impl SettingsView {
         self.open_select = None;
         self.nav_open = false;
         self.scroll_to = Some(0);
+        self.nav_reveal = true;
         // "Skills" means the list, unless an editor of a skill is open.
         if section == Section::Skills && self.hermes.editing.is_none() {
             self.hermes.open_skill = None;
             self.hermes.detail = None;
             self.hermes.files.clear();
         }
-        self.load_hermes(section, cx);
+        self.load_own(section, cx);
         cx.notify();
     }
 
@@ -634,6 +657,10 @@ impl SettingsView {
 
     /// The groups of `section`'s page now (nothing before the first read).
     pub fn groups(&self, section: Section, cx: &App) -> Vec<GroupSpec> {
+        if section == Section::Usage {
+            // The app's clock, not the screen's opening time: "Resets in" counts down.
+            return usage::page(self.usage.report(), self.app.read(cx).now_ms());
+        }
         if section.is_hermes() {
             let query = self.text_of("skills.search", cx);
             let typed = self.text_of("edit.text", cx);
@@ -684,7 +711,7 @@ impl SettingsView {
         self.hit = 0;
         if !words.is_empty() {
             let mut hits = Vec::new();
-            for section in Section::ALL.iter().copied().filter(|s| s.is_built()) {
+            for section in Section::ALL.iter().copied() {
                 for group in self.groups(section, cx) {
                     for row in group.all_rows() {
                         if !row.title.is_empty() && row.matches(&words) {
@@ -731,11 +758,12 @@ impl SettingsView {
 
     pub(crate) fn pick_hit(&mut self, hit: &Hit, cx: &mut Context<Self>) {
         if hit.section != self.section {
-            self.load_hermes(hit.section, cx);
+            self.load_own(hit.section, cx);
         }
         self.section = hit.section;
         self.target = Some(hit.row.clone());
         self.scroll_to = Some(usize::MAX);
+        self.nav_reveal = true;
         self.hits.clear();
         self.nav_open = false;
         cx.notify();

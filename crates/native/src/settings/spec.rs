@@ -151,6 +151,65 @@ pub enum Block {
     Diff(std::sync::Arc<crate::thread::diff::Diff>),
     /// How full a store is.
     Meter { used: usize, limit: usize },
+    /// A page's large figure and what it counts (the Usage page).
+    Headline { value: String, caption: String },
+    /// Labelled figures side by side, wrapping when narrow.
+    Stats(Vec<Stat>),
+    /// A table with a heading row.
+    Table(Table),
+    /// A muted explanation.
+    Note(String),
+    /// Muted lines in the middle of the card (nothing to show).
+    Message(Vec<String>),
+}
+
+/// One figure of [`Block::Stats`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Stat {
+    pub label: String,
+    pub value: String,
+}
+
+/// A table: a first column that takes the room left (a name, which wraps), then columns of fixed
+/// width with their text at the right.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Table {
+    /// Names the elements: `table:<id>`, `th:<id>:<column>`, `td:<id>:<row>:<column>`.
+    pub id: String,
+    /// The first column's heading.
+    pub name: String,
+    /// The other columns: heading and width in pixels.
+    pub columns: Vec<(String, u16)>,
+    pub rows: Vec<TableRow>,
+    /// Said instead of rows when there are none.
+    pub empty: String,
+}
+
+/// One row of a [`Table`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TableRow {
+    pub name: String,
+    /// One for each of the table's columns.
+    pub cells: Vec<Cell>,
+    /// A thin bar under the name: this part of that whole.
+    pub share: Option<(u64, u64)>,
+}
+
+/// One figure of a [`TableRow`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Cell {
+    pub text: String,
+    /// A smaller line under it ("36 of 75 priced").
+    pub note: Option<String>,
+}
+
+impl Cell {
+    pub fn new(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            note: None,
+        }
+    }
 }
 
 /// A small label beside a title.

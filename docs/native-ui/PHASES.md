@@ -121,14 +121,15 @@ Opus, and the reviewer is a fresh Opus by default.
 | CP7.2 Memory, skills, staging | Sonnet | Opus | |
 | CP7.3 Usage | Haiku | Sonnet | One page over existing core calls and design components |
 | CP8.1 First run, polish, accessibility | Sonnet | Opus | Done |
-| CP8.2 Top-right box, token numbers, keys, frame | Sonnet | Opus | |
+| CP8.2 Top-right box, token numbers, keys, frame | Sonnet | Opus | Done |
+| CP8.2.5 The details card, as t3code has it | Sonnet | Opus | User follow-up, small |
 | CP8.3 Projects as containers | **Opus** | Opus | New data model beside a frozen schema, shared with the Tauri app |
 | CP8.4 Timeline: scrolling, folding, navigator, retry | **Opus** | Opus | The virtual list's anchoring; a core call that deletes messages |
 | CP8.5 Tool cards and activity indicators | Sonnet | Opus | |
 | CP8.6 Selection, copy and context menus | Sonnet | Opus | |
 | CP8.7 Composer and attachments | Sonnet | Opus | |
 | CP8.8 The diff pane | **Opus** | Opus | Lazy loading and performance, ideas read from Zed's checkout |
-| CP8.9 Settings window, font size, cleanups | **Opus** | Opus | A second GPUI window without a taskbar button (Win32 details); last of the batch: Sonnet visual check, docs |
+| CP8.9 Settings modal, font size, cleanups | Sonnet | Opus | Last of the batch: Sonnet visual check, docs |
 | CP9.1 Switch over | Sonnet | Opus | |
 | CP9.2 Delete the old code | Haiku | Sonnet | Deletions; `cargo build --workspace` pins the result |
 | CP9.3 Docs for the new app | Sonnet | Opus | |
@@ -611,6 +612,44 @@ Check: layout tests for the box, a keymap test, `check.ps1`.
 
 **Built and reviewed 2026-12-01** (branch `native/p8-trial`, not merged): see `progress/phase-8.md`, *CP8.2* and its review (Push now confirms with a second click and pushes only to an existing upstream).
 
+### CP8.2.5 — The details card, as t3code has it (S–M)
+
+A follow-up the user asked for on 2026-12-01 after using CP8.2 (merged or not, it builds on
+`thread/details.rs`). Reference: the six screenshots in `reference/t3code/` named
+`details-*` (the user's own grey-theme capture of our card, and t3code's dark card in five states) and
+t3code's source (`apps/web`: the thread details card, its split "Open in" button, git actions
+control, the changes row and its tooltip; find them with `grep -rn "Open in" apps/web/src`). Replicate as
+close as possible.
+- **Never over the text.** The card must not overlap the thread's text column. It is shown only when
+  the space to the right of the text column (the column's max width centred in the thread area, plus its
+  margin) fits the card and its margin; with no room it hides by itself, and reappears by itself when
+  panes are resized and there is room again. This replaces the fixed 1320 px rule. The title-bar toggle
+  stays as a manual "hide" (t3code has it); a manual hide survives resizing. A layout test resizes the
+  window and the right panel across the threshold both ways.
+- **Hover shapes.** A row is **one long rounded rectangle** over the whole row, chevron included:
+  hovering anywhere lightens the whole rectangle a little, and the part under the pointer (the label
+  area or the chevron area) is lighter still. Applies to the editor, branch, Push / Commit and Changes
+  rows. The split "Open in …" button is the same shape: label part and chevron part inside one rounded
+  rectangle, each part highlighting on hover, not a separate small rounded box around the chevron.
+- **Open in Zed.** The button reads "Open in <editor>" with that editor's **icon** (Zed's logo for Zed;
+  t3code's `Icons` for the others; icons we copy come with their licence in `licenses/`), not
+  "Open in editor". The editor is the first detected one, or the one the user chose. Its chevron has a
+  tooltip "Choose editor" and opens a menu listing the detected editors, each with its icon and, for the
+  default one, its shortcut (`Ctrl+O`), and **File Explorer** (folder icon). The menu is our own
+  (themed, hover as above).
+- **Tooltips as t3code's.** Hovering the branch row, the Push (t3code: Commit) row and the Changes row
+  shows t3code's tooltips (see `details-changes-hover`, `details-commit-hover`): the Changes tooltip is a
+  small table (Code, Tests, Generated, Total; green additions, red deletions) over the diff stat, and
+  the Changes row's secondary text reads "Uncommitted" (the working tree's changes; our card is not
+  comparing with origin/main, so the old "vs origin/main" label goes). Find in t3code's source how
+  it sorts files into Code, Tests and Generated and port the rule (our own code, cite the file).
+- Keep what CP8.2's review fixed: Push's two-click confirmation, its disabled reasons, the context
+  bar. A "Commit" row is out of scope (we have no commit action): if t3code shows it where we show
+  Push, keep Push and say so in the note.
+Check: layout tests for the hover shapes (the highlighted rectangle spans the row), the resize
+rule, the editor menu entries; snapshots of the card in both themes with a hovered row and an open
+menu; `check.ps1`.
+
 ### CP8.3 — Projects as containers (L)
 
 - [5] "New project" creates an **empty project** that can hold sessions. Folders are added later with
@@ -712,19 +751,19 @@ drag and drop is a hand check.
 - [24] The active scope ("This turn", "This thread", "Working tree") is highlighted in the switcher.
 Check: a test that a collapsed file's hunks are not computed, the timing in the note, layout tests.
 
-### CP8.9 — Settings: window, usage button, font size, cleanups (S–M)
+### CP8.9 — Settings: modal, usage button, font size, cleanups (S–M)
 
-- [3] Settings open in their own **floating window**, as in Zed and t3code (user, 2026-12-01): drawn
-  in the app's style (our own title bar and an **X at the top right**, no Windows caption), **movable**
-  by dragging its title bar, resizable, and **not a normal Windows window**: no taskbar button, no Alt+Tab
-  entry, always above the main window, closed when the app closes. Not a dim-the-app modal. One at a
-  time (opening it again brings it forward), Escape and the X close it, it remembers its place and size
-  in `native-ui.json` (and comes back on screen if a monitor is gone), and every opener works: the
+- [3] Settings open as t3code's **large modal** (user, 2026-12-01: "large modal is fine, just replicate
+  t3code"; this replaces the floating-window wish of the same day). t3code's `AppRouteModal.tsx` is the
+  reference: the Settings and Usage routes open in a centred panel over a dimmed backdrop (at most
+  80 rem by 60 rem, rounded corners, a border and a deep shadow, padded from the window edge), with a
+  close button at the top right ("Close (Esc)" tooltip); **Esc, the close button and a click on the
+  backdrop** close it (a text selection that ends on the backdrop does not), focus is trapped inside while
+  it is open and goes back sensibly on close. Not movable, not a separate window. Every opener works: the
   sidebar's settings button, the palette, deep links (the usage button opens it at Usage), the toasts'
-  "open review results". The implementer finds the GPUI way (an owned, tool-style secondary window with
-  client-side decoration; the dev loop's layout dump and snapshots must be able to see it) and writes
-  the choice and what did not work in the note. If GPUI cannot do a window without a taskbar button, it
-  stops and reports instead of settling for something else.
+  "open review results". It remembers the last section. Below a narrow window width it fills the window
+  (as t3code does under `sm`). Read `AppRouteModal.tsx` and the existing modal layer (`Modal`, the
+  question card, the palette) before building; the dev loop's layout dump and snapshots must see it.
 - [2] The usage button at the bottom left opens the usage page (it says "comes in phase 7").
 - [8] A **font size setting** (and density, deferred since CP7.1) in Appearance: the UI and the code
   font scale, applied at once, kept in `native-ui.json`; layout tests at the smallest and largest
@@ -746,7 +785,7 @@ on.
 |---|---|---|
 | 1 | Remove the theme picker (bottom left) | 8.2 |
 | 2 | Usage button does not open usage | 8.9 |
-| 3 | Settings as a floating window (movable, own X, no taskbar button) | 8.9 |
+| 3 | Settings as t3code's large modal (backdrop, close button, Esc) | 8.9 |
 | 4 | Top-right box with context, editor, diff; token count moves | 8.2 |
 | 5 | New project is an empty container, folders and icon later | 8.3 |
 | 6 | Transparent panes (composer border behind the picker) | 8.7 |

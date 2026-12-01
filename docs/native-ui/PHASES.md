@@ -121,7 +121,8 @@ Opus, and the reviewer is a fresh Opus by default.
 | CP7.2 Memory, skills, staging | Sonnet | Opus | |
 | CP7.3 Usage | Haiku | Sonnet | One page over existing core calls and design components |
 | CP8.1 First run, polish, accessibility | Sonnet | Opus | Done |
-| CP8.2 Top-right box, token numbers, keys, frame | Sonnet | Opus | |
+| CP8.2 Top-right box, token numbers, keys, frame | Sonnet | Opus | Done |
+| CP8.2.5 The details card, as t3code has it | Sonnet | Opus | User follow-up, small |
 | CP8.3 Projects as containers | **Opus** | Opus | New data model beside a frozen schema, shared with the Tauri app |
 | CP8.4 Timeline: scrolling, folding, navigator, retry | **Opus** | Opus | The virtual list's anchoring; a core call that deletes messages |
 | CP8.5 Tool cards and activity indicators | Sonnet | Opus | |
@@ -608,6 +609,44 @@ The thread header and the frame's loose ends.
   `Ctrl+`` toggles the terminal, `Alt+1` the file tree, and so on, for every action we have. The
   Keybindings page and the palette show the new keys; a test lists keys that clash.
 Check: layout tests for the box, a keymap test, `check.ps1`.
+
+### CP8.2.5 — The details card, as t3code has it (S–M)
+
+A follow-up the user asked for on 2026-12-01 after using CP8.2 (merged or not, it builds on
+`thread/details.rs`). Reference: the six screenshots in `reference/t3code/` named
+`details-*` (the user's own grey-theme capture of our card, and t3code's dark card in five states) and
+t3code's source (`apps/web`: the thread details card, its split "Open in" button, git actions
+control, the changes row and its tooltip; find them with `grep -rn "Open in" apps/web/src`). Replicate as
+close as possible.
+- **Never over the text.** The card must not overlap the thread's text column. It is shown only when
+  the space to the right of the text column (the column's max width centred in the thread area, plus its
+  margin) fits the card and its margin; with no room it hides by itself, and reappears by itself when
+  panes are resized and there is room again. This replaces the fixed 1320 px rule. The title-bar toggle
+  stays as a manual "hide" (t3code has it); a manual hide survives resizing. A layout test resizes the
+  window and the right panel across the threshold both ways.
+- **Hover shapes.** A row is **one long rounded rectangle** over the whole row, chevron included:
+  hovering anywhere lightens the whole rectangle a little, and the part under the pointer (the label
+  area or the chevron area) is lighter still. Applies to the editor, branch, Push / Commit and Changes
+  rows. The split "Open in …" button is the same shape: label part and chevron part inside one rounded
+  rectangle, each part highlighting on hover, not a separate small rounded box around the chevron.
+- **Open in Zed.** The button reads "Open in <editor>" with that editor's **icon** (Zed's logo for Zed;
+  t3code's `Icons` for the others; icons we copy come with their licence in `licenses/`), not
+  "Open in editor". The editor is the first detected one, or the one the user chose. Its chevron has a
+  tooltip "Choose editor" and opens a menu listing the detected editors, each with its icon and, for the
+  default one, its shortcut (`Ctrl+O`), and **File Explorer** (folder icon). The menu is our own
+  (themed, hover as above).
+- **Tooltips as t3code's.** Hovering the branch row, the Push (t3code: Commit) row and the Changes row
+  shows t3code's tooltips (see `details-changes-hover`, `details-commit-hover`): the Changes tooltip is a
+  small table (Code, Tests, Generated, Total; green additions, red deletions) over the diff stat, and
+  the Changes row's secondary text reads "Uncommitted" (the working tree's changes; our card is not
+  comparing with origin/main, so the old "vs origin/main" label goes). Find in t3code's source how
+  it sorts files into Code, Tests and Generated and port the rule (our own code, cite the file).
+- Keep what CP8.2's review fixed: Push's two-click confirmation, its disabled reasons, the context
+  bar. A "Commit" row is out of scope (we have no commit action): if t3code shows it where we show
+  Push, keep Push and say so in the note.
+Check: layout tests for the hover shapes (the highlighted rectangle spans the row), the resize
+rule, the editor menu entries; snapshots of the card in both themes with a hovered row and an open
+menu; `check.ps1`.
 
 ### CP8.3 — Projects as containers (L)
 

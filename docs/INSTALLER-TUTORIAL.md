@@ -100,8 +100,8 @@ What it does, and where it stops with a plain message if something is wrong:
 1. Checks `gh` is installed and signed in, the working tree is clean, you are on `main`, `main` is
    pushed, the three version numbers agree, and the tag doesn't exist yet. All of this happens
    *before* the long build.
-2. Builds Hermes's frontend (`scripts\build-hermes-webapp.ps1`), then the app and the installer.
-   The first build takes 10+ minutes; later ones are faster.
+2. Builds Hermes's frontend (`scripts\build-hermes-webapp.ps1`), then both apps and the installer
+   (`scripts\build-installer.ps1`). The first build takes 20+ minutes; later ones are faster.
 3. Writes `Hermes_<version>_x64-setup.exe.sha256` next to the installer, and creates the release
    `v<version>` on GitHub with both files attached.
 
@@ -117,7 +117,8 @@ again with `-SkipBuild`: it publishes the installer that is already built.
 2. Close the app if it's running, double-click the installer and click through it. It installs for
    your user only (no administrator prompt) and has no desktop-shortcut checkbox.
 3. Start **Hermes** from the Start menu and check: your sessions are there, Settings ▸ Providers
-   lists your endpoint, a short message gets an answer.
+   lists your endpoint, a short message gets an answer. Close it, start **Hermes (native)** and
+   check the same (only one of the two runs at a time: the second says "Hermes is already open").
 
 Installing over an existing copy updates it in place. Your settings and sessions live in
 `%APPDATA%\hermes-rs`, outside the install folder, so installing, updating and uninstalling never
@@ -125,7 +126,8 @@ touch them.
 
 ## Part 3: install it on another computer
 
-The installer puts two programs in `%LOCALAPPDATA%\Hermes`: `hermes-desktop.exe` (the app) and
+The installer puts three programs in `%LOCALAPPDATA%\Hermes`: `hermes-desktop.exe` (the app),
+`hermes-native.exe` (the native app, Start menu **Hermes (native)**; use either, one at a time) and
 `hermes-acp.exe` (what an editor such as Zed starts to use Hermes; see
 [acp/ZED.md](acp/ZED.md) for the Zed settings: `command` is the full path of `hermes-acp.exe`,
 no arguments).
@@ -147,16 +149,12 @@ does:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-hermes-webapp.ps1
-$env:CARGO_TARGET_DIR = "$PWD\target\release-build"
-$env:PATH = "$PWD\tools\node;$env:PATH"
-Push-Location crates\desktop
-npx -y @tauri-apps/cli@2 build
-Pop-Location
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-installer.ps1
 ```
 
-The installer is `target\release-build\release\bundle\nsis\Hermes_<version>_x64-setup.exe`. (Any
-`CARGO_TARGET_DIR` works; use a folder other than the one a running copy of the app was built into,
-or the build can't overwrite its exe.)
+The installer is `target\release-build\release\bundle\nsis\Hermes_<version>_x64-setup.exe`.
+(`-TargetDir <folder>` builds elsewhere; use a folder other than the one a running copy of the app
+was built into, or the build can't overwrite its exe.)
 
 ## If something goes wrong
 

@@ -43,7 +43,7 @@ Sizes: S ≈ a day, M ≈ 2–4 days, L ≈ a week or more (agent-days, rough).
 | 5 | Composer: input, mentions, commands, attachments, model, approvals, questions — ✅ 2026-11-25 | L | 4 |
 | 6 | Right panel: diff, files, terminal — ✅ 2026-11-25 | L | 1, 4 |
 | 7 | Hermes screens: settings, memory, skills, staging, usage, import — ✅ 2026-12-01 | L | 1, 2 |
-| 8 | First run, polish, accessibility, installer | M | 3–7 |
+| 8 | First run, polish, accessibility, installer — CP8.1 built and reviewed 2026-12-01; the user's trial pending | M | 3–7 |
 | 9 | Switch over and retire `crates/app` and `vendor/zed` | S–M | 8 + user's decision |
 
 Phases 0 and 1 are independent and can run at the same time (different crates). Phases 6 and 7
@@ -535,6 +535,11 @@ turn, review, curator, side jobs).
 ---
 
 ## Phase 8 — First run, polish, accessibility, installer (M)
+
+**Status (CP8.1, 2026-12-01):** steps 1 to 5 built and reviewed (Opus 5.5) on `native/p8-polish` (not merged); details,
+measurements, deferred items, the review and the user checklist in `progress/phase-8.md`. **Phase 8 is not
+done:** the user's trial is pending; it ends when the user has used the app for real work for a few days and what
+they hit is worked through.
 
 1. First run: no endpoint configured → the endpoint setup (t3code's welcome page layout); no
    project → add a folder.

@@ -18,3 +18,24 @@ license files next to each font.
 
 Files copied from these projects keep any copyright headers they had. Modified files are noted in
 the commit history.
+
+## The native app (`hermes-native.exe`)
+
+Ordinary dependencies from crates.io (not copied; versions are in `Cargo.lock`) and files bundled
+in `crates/native/assets/`. The installer puts this file and the license texts in its `notices`
+folder.
+
+| Component | What it is | License | License text |
+|---|---|---|---|
+| [GPUI Kit](https://github.com/longbridge/gpui-kit) (`gpui-kit`, `gpui-base`, `gpui-component`, `gpui-kit-assets`), © Longbridge | The component library | Apache-2.0 | `licenses/Apache-2.0.txt` |
+| [GPUI](https://github.com/zed-industries/zed) as the `gpui-pre*` snapshot crates, © Zed Industries, Inc. | The UI framework | Apache-2.0 | `licenses/Apache-2.0.txt` |
+| [Alacritty](https://github.com/alacritty/alacritty) (`alacritty_terminal`, `vte`) | The terminal emulator | Apache-2.0 (`vte`: Apache-2.0 OR MIT) | `licenses/Apache-2.0.txt` |
+| [AccessKit](https://github.com/AccessKit/accesskit) | The accessibility tree | Apache-2.0 OR MIT | `licenses/Apache-2.0.txt` |
+| [syntect](https://github.com/trishume/syntect) | Code highlighting | MIT | (its crate) |
+| [Lucide](https://lucide.dev) icons, © Lucide Icons and Contributors; some derived from Feather, © Cole Bemis | The icons (through `gpui-kit-assets`) | ISC and MIT | `licenses/ISC-lucide.txt` |
+| [Inter](https://github.com/rsms/inter), © The Inter Project Authors | The interface font | SIL OFL 1.1 | `crates/native/assets/fonts/inter/OFL.txt` (installed: `notices/native/Inter-OFL.txt`) |
+| One theme, © 2014 GitHub Inc. (Zed's port of Atom's One) | A color theme | MIT | `crates/native/assets/themes/one/LICENSE` |
+| Ayu theme, © 2016 Ike Ku | A color theme | MIT | `crates/native/assets/themes/ayu/LICENSE` |
+
+The layout of the native app follows t3code (MIT, © T3 Tools Inc.) as structure, sizes and colour
+values; no code of it is included.

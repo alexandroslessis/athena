@@ -8,13 +8,15 @@
 //! t3code: `components/settings/SettingsSidebarNav.tsx`, `settingsLayout.tsx` (`SettingsRow`,
 //! `SettingsSection`), `SettingsGroup.tsx`, `ui/switch.tsx`, `ui/select.tsx`.
 
+use crate::design::a11y::AccessibleExt as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _,
     IntoElement, MouseButton, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
     assets::IconName,
     component::{
         ActiveTheme as _, Icon, Sizable as _, Size as KitSize,
-        input::{Input, Textarea},
+        FocusTrapElement as _,
+        input::{IndentInline, Input, OutdentInline, Textarea},
         switch::Switch,
         text::{TextView, TextViewState},
     },
@@ -49,11 +51,14 @@ fn id(text: String) -> SharedString {
     SharedString::from(text)
 }
 
-/// `color` at `by`/255 of its own opacity: Tailwind's `bg-card/40` (`color-mix` with
-/// transparent). `with_alpha` would *set* the opacity, which turns the dark theme's translucent
-/// tokens (`muted` is white at 3%, `border` white at 8%) into light grey.
-fn fade(color: crate::design::tokens::Color, by: u8) -> crate::design::tokens::Color {
-    color.with_alpha((u16::from(color.a) * u16::from(by) / 255) as u8)
+/// What a screen reader calls a row's text field: the row's title, or (an editor that fills a
+/// row of its own has none) "Text editor".
+fn field_name(row: &RowSpec) -> String {
+    if row.title.is_empty() {
+        "Text editor".to_string()
+    } else {
+        row.title.clone()
+    }
 }
 
 fn look(look: Look) -> Variant {
@@ -84,6 +89,9 @@ impl SettingsView {
         let hover = palette.sidebar_row_hover.hsla();
         div()
             .id(id(format!("nav:{}", section.slug())))
+            .named(gpui_kit::Role::Tab, section.label())
+            .aria_selected(active)
+            .when(active, |d| d.aria_active_descendant())
             .flex()
             .items_center()
             .gap(px(8.))
@@ -134,6 +142,11 @@ impl SettingsView {
                 list.push(
                     div()
                         .id(id(format!("hit:{at}")))
+                        .named(
+                            gpui_kit::Role::ListBoxOption,
+                            format!("{}, {}", hit.title, hit.section.label()),
+                        )
+                        .aria_selected(selected)
                         .flex()
                         .flex_col()
                         .px(px(8.))
@@ -208,6 +221,8 @@ impl SettingsView {
         }
         div()
             .id("settings-nav")
+            .probe()
+            .control(gpui_kit::Role::TabList, "Settings sections", palette.ring.hsla())
             .key_context("SettingsNav")
             .track_focus(&self.nav_focus)
             .on_action(cx.listener(|this, _: &NavNext, _, cx| this.step_section(1, cx)))
@@ -250,7 +265,7 @@ impl SettingsView {
                             .with_size(KitSize::Size(px(16.)))
                             .text_color(palette.icon_muted.hsla()),
                     )
-                    .child(div().flex_1().min_w_0().child(Input::new(&self.query).appearance(false)))
+                    .child(div().flex_1().min_w_0().child(Input::new(&self.query).aria_label("Search settings").appearance(false)))
                     .probe()
                     .into_any_element()
             })
@@ -267,7 +282,6 @@ impl SettingsView {
                     .children(list)
                     .probe(),
             )
-            .probe()
             .into_any_element()
     }
 
@@ -320,6 +334,7 @@ impl SettingsView {
 
     fn options_list(&self, row: &RowSpec, options: &[Opt], value: &str, palette: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let hover = palette.accent.hsla();
+        let ring = palette.ring.hsla();
         div()
             .id(id(format!("options:{}", row.id)))
             .flex()
@@ -338,6 +353,8 @@ impl SettingsView {
                 let selected = option.value == value;
                 div()
                     .id(id(format!("option:{}:{at}", row.id)))
+                    .control(gpui_kit::Role::MenuItem, option.label.clone(), ring)
+                    .aria_selected(selected)
                     .flex()
                     .items_center()
                     .gap(px(8.))
@@ -431,8 +448,23 @@ impl SettingsView {
                                     .bg(palette.background.hsla())
                                     .font_family(cx.theme().mono_font_family.clone())
                                     .text_size(text::XS.size)
+                                    // A text editor: Tab indents by two spaces (SKILL.md's YAML),
+                                    // Shift+Tab goes back to the control before, F6 to the next.
                                     .when_some(lines.clone(), |d, lines| {
-                                        d.child(Textarea::new(&lines).appearance(false))
+                                        let editor = lines.clone();
+                                        d.capture_action(move |_: &IndentInline, window, cx| {
+                                            editor.update(cx, |e, cx| e.insert("  ", window, cx));
+                                            cx.stop_propagation();
+                                        })
+                                        .capture_action(|_: &OutdentInline, window, cx| {
+                                            window.focus_prev(cx);
+                                            cx.stop_propagation();
+                                        })
+                                        .child(
+                                            Textarea::new(&lines)
+                                                .aria_label(field_name(row))
+                                                .appearance(false),
+                                        )
                                     })
                                     .probe(),
                             )
@@ -471,7 +503,7 @@ impl SettingsView {
                             .border_1()
                             .border_color(border)
                             .bg(palette.background.hsla())
-                            .child(div().flex_1().min_w_0().child(Input::new(&state).appearance(false)))
+                            .child(div().flex_1().min_w_0().child(Input::new(&state).aria_label(field_name(row)).appearance(false)))
                             .probe(),
                     )
                     .when_some(spec.unit.clone(), |d, unit| {
@@ -580,7 +612,7 @@ impl SettingsView {
                         .p(px(8.))
                         .rounded(radius::MD)
                         .border_1()
-                        .border_color(fade(palette.border, 153).hsla())
+                        .border_color(palette.border.fade(153).hsla())
                 })
                 .child(value.clone())
                 .probe()
@@ -598,7 +630,7 @@ impl SettingsView {
                 .text_size(text::XS.size)
                 .rounded(radius::MD)
                 .border_1()
-                .border_color(fade(palette.border, 153).hsla())
+                .border_color(palette.border.fade(153).hsla())
                 .overflow_hidden()
                 .child(crate::thread::cards::diff_lines_wrapped(
                     id(format!("diff:{key}")).into(),
@@ -749,7 +781,7 @@ impl SettingsView {
                 .gap(px(GAP))
                 .py(px(8.))
                 .border_t_1()
-                .border_color(fade(palette.border, 128).hsla())
+                .border_color(palette.border.fade(128).hsla())
                 .child(
                     div()
                         .id(id(format!("name:{name}:{at}")))
@@ -814,7 +846,7 @@ impl SettingsView {
                         .id(id(format!("table-empty:{name}")))
                         .py(px(24.))
                         .border_t_1()
-                        .border_color(fade(palette.border, 128).hsla())
+                        .border_color(palette.border.fade(128).hsla())
                         .text_center()
                         .text_color(palette.muted_foreground.hsla())
                         .child(table.empty.clone())
@@ -827,7 +859,7 @@ impl SettingsView {
 
     // --- rows and groups ----------------------------------------------------------------------
 
-    fn row(&mut self, spec: &RowSpec, nested: bool, first: bool, stacked: bool, palette: &Palette, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn row(&mut self, spec: &RowSpec, nested: bool, first: bool, stacked: bool, palette: &Palette, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let state = self.rows.get(&spec.id).cloned();
         let targeted = self.target.as_deref() == Some(spec.id.as_str());
         let dirty = self.is_dirty(&spec.id, cx);
@@ -874,8 +906,8 @@ impl SettingsView {
             .flex_col()
             .px(px(16.))
             .py(px(12.))
-            .when(!first || nested, |d| d.border_t_1().border_color(fade(palette.border, 128).hsla()))
-            .when(nested, |d| d.bg(fade(palette.muted, 51).hsla()))
+            .when(!first || nested, |d| d.border_t_1().border_color(palette.border.fade(128).hsla()))
+            .when(nested, |d| d.bg(palette.muted.fade(51).hsla()))
             .when(targeted, |d| d.border_1().border_color(palette.ring.hsla()))
             .child(
                 div()
@@ -1019,8 +1051,8 @@ impl SettingsView {
                     .flex_col()
                     .rounded(radius::XL)
                     .border_1()
-                    .border_color(fade(palette.border, 153).hsla())
-                    .bg(fade(palette.card, 102).hsla())
+                    .border_color(palette.border.fade(153).hsla())
+                    .bg(palette.card.fade(102).hsla())
                     .overflow_hidden()
                     .when(rows.is_empty(), |d| {
                         d.child(
@@ -1046,6 +1078,7 @@ impl SettingsView {
         Some(
             div()
                 .id("confirm-layer")
+                // a11y: the backdrop; Escape and Cancel do the same.
                 .absolute()
                 .inset_0()
                 .flex()
@@ -1058,6 +1091,7 @@ impl SettingsView {
                 .child(
                     div()
                         .id("confirm")
+                        .named(gpui_kit::Role::AlertDialog, confirm.title.clone())
                         .flex()
                         .flex_col()
                         .gap(px(12.))
@@ -1103,7 +1137,8 @@ impl SettingsView {
                                         .on_click(cx.listener(|this, _, _, cx| this.accept_confirm(cx))),
                                 ),
                         )
-                        .probe(),
+                        .probe()
+                        .focus_trap("confirm", &self.modal.handle),
                 )
                 .probe()
                 .into_any_element(),
@@ -1249,6 +1284,30 @@ impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.apply_pending(window, cx);
         let palette = cx.design_theme().palette;
+        if self.welcome {
+            let page = self.welcome_page(window, cx);
+            self.modal
+            .sync(self.confirm.is_some(), &self.focus, window, cx);
+            let confirm = self.confirm_card(&palette, cx);
+            return div()
+                .id("settings")
+                .key_context("Settings")
+                .track_focus(&self.focus)
+                .on_action(
+                    cx.listener(|this, _: &CloseSettings, window, cx| this.escape(window, cx)),
+                )
+                .relative()
+                .size_full()
+                .overflow_hidden()
+                .bg(palette.background.hsla())
+                .text_color(palette.foreground.hsla())
+                .text_size(text::SM.size)
+                .line_height(text::SM.line_height)
+                .child(page)
+                .children(confirm)
+                .probe()
+                .into_any_element();
+        }
         let compact = self.width < COMPACT_BELOW;
         let nav = if compact && !self.nav_open {
             self.nav(true, window, cx)
@@ -1265,6 +1324,8 @@ impl Render for SettingsView {
             self.nav(false, window, cx)
         };
         let page = self.page(window, cx);
+        self.modal
+            .sync(self.confirm.is_some(), &self.focus, window, cx);
         let confirm = self.confirm_card(&palette, cx);
         div()
             .id("settings")
@@ -1287,6 +1348,7 @@ impl Render for SettingsView {
             .child(page)
             .children(confirm)
             .probe()
+            .into_any_element()
     }
 }
 

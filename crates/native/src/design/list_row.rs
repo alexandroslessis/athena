@@ -26,6 +26,7 @@ use gpui_kit::{
 };
 
 use super::{
+    a11y::AccessibleExt as _,
     middle_truncate::MiddleTruncate,
     tokens::{Color, Palette, radius, text},
 };
@@ -108,6 +109,7 @@ impl RenderOnce for ListRow {
         let palette = cx.design_theme().palette;
         let hover = palette.sidebar_row_hover.hsla();
         let on_click = self.on_click;
+        let (name, ring) = (self.label.clone(), palette.ring.hsla());
         div()
             .id(self.id)
             .flex()
@@ -126,6 +128,7 @@ impl RenderOnce for ListRow {
             .when(!self.selected, |d| d.hover(move |s| s.bg(hover)))
             .when_some(on_click, |d, f| {
                 d.on_click(move |_, window, cx| f(window, cx))
+                    .control(gpui_kit::Role::Button, name, ring)
                     .cursor_pointer()
             })
             .when_some(self.icon, |d, icon| {

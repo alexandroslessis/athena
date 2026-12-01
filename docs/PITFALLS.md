@@ -173,6 +173,23 @@ ACP mode (`--acp`, [docs/acp/](acp/README.md)):
 
 ## Native UI (`crates/native`, GPUI Kit; [docs/native-ui/](native-ui/README.md))
 
+- **A key binding of a container takes Enter from the buttons inside it.** The sidebar binds Enter
+  in its key context, so Enter on any of its buttons opened the row under the cursor and Del could
+  ask to delete it (found by the CP8.1 keyboard tests). A container's handler acts only when the
+  container (or its own text field) has the focus and calls `cx.propagate()` otherwise
+  (`Sidebar::keys_are_ours`, the files tree); then the button's click runs.
+- **`tab_index` on a `div` with `track_focus` does nothing**: GPUI applies the element's tab stop
+  only to a handle it makes itself. A tracked handle says it at creation:
+  `cx.focus_handle().tab_stop(true)`.
+- **Kit's test observation does not see a focus handle GPUI made** (a `control`'s). The dump reads
+  focus from the painted ring instead (`ProbeFacts::ring`); probe an element *before*
+  `track_focus` for its own handle to be seen.
+- **A `div` without both an id and a role is not in the accessibility tree at all** (a screen
+  reader then announces the window). `design::a11y`.
+- **`Color::with_alpha` sets the opacity; Tailwind's `bg-x/40` multiplies it** (`Color::fade`). On
+  the dark theme's translucent tokens `with_alpha` gives light grey.
+- **Windows drops a toast under an AppUserModelID it does not know.** Ours is registered by the
+  installer only, so the app uses it only when `uninstall.exe` lies beside it (`app_id.rs`).
 - **The snapshot run is silent for minutes; it has not hung.** `every_story_matches_its_snapshot` renders and
   compares every image in a debug build (about 4 minutes in 2026-12), and the test harness captures its output. A CP7.3
   run was stopped by hand for this. The harness now writes `snapshot: <name>` straight to stderr (the last such line in

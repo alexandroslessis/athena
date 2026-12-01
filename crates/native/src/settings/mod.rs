@@ -246,6 +246,10 @@ pub enum SettingsEvent {
     Theme(Option<String>),
     /// Leave the settings for this thread (a review's "Open thread").
     OpenThread(String),
+    /// The welcome page's "Start" (or "Start without a model"): not shown again.
+    WelcomeDone,
+    /// The welcome page's "Add folder".
+    AddProject,
 }
 
 impl EventEmitter<SettingsEvent> for SettingsView {}
@@ -340,6 +344,8 @@ pub struct SettingsView {
     pub(crate) load: Load,
     reads: usize,
     pub(crate) section: Section,
+    /// The screen is the first-run welcome page (`onboarding.rs`).
+    pub(crate) welcome: bool,
     pub(crate) native: Native,
     pub(crate) rows: HashMap<String, RowState>,
     pub(crate) fields: HashMap<String, Field>,
@@ -348,6 +354,8 @@ pub struct SettingsView {
     /// The discover switch of the endpoint form (not a text field).
     pub(crate) draft_discover: bool,
     pub(crate) confirm: Option<Confirm>,
+    /// The question card's keyboard.
+    pub(crate) modal: crate::design::a11y::Modal,
     pub(crate) models: Vec<ModelOpt>,
     pub(crate) models_loaded: bool,
     /// The models were asked for (once per opening of the screen).
@@ -421,6 +429,7 @@ impl SettingsView {
             load: Load::Loading,
             reads: 0,
             section,
+            welcome: false,
             native,
             rows: HashMap::new(),
             fields: HashMap::new(),
@@ -428,6 +437,7 @@ impl SettingsView {
             draft: None,
             draft_discover: true,
             confirm: None,
+            modal: crate::design::a11y::Modal::new(cx),
             models: Vec::new(),
             models_loaded: false,
             models_asked: false,
@@ -447,7 +457,7 @@ impl SettingsView {
             width: 1100.,
             nav_open: false,
             focus: cx.focus_handle(),
-            nav_focus: cx.focus_handle(),
+            nav_focus: cx.focus_handle().tab_stop(true),
             scroll: ScrollHandle::new(),
             now_ms: crate::model::system_now_ms(),
             pending_clear: None,
@@ -459,6 +469,23 @@ impl SettingsView {
         view.reload(cx);
         view.load_own(section, cx);
         view
+    }
+
+    /// The first-run welcome page: the providers' rows and a folder, with its form already open
+    /// when there is no endpoint ([`crate::onboarding`]).
+    pub fn welcome(
+        app: Entity<AppModel>,
+        native: Native,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut view = Self::new(app, Section::Providers, native, window, cx);
+        view.welcome = true;
+        view
+    }
+
+    pub fn is_welcome(&self) -> bool {
+        self.welcome
     }
 
     /// Reads a section's own data when it has some: the Hermes pages, or the Usage page (CP7.3).
@@ -576,8 +603,14 @@ impl SettingsView {
                 }
                 match read {
                     Ok(data) => {
+                        let first = this.data.is_none();
+                        let none = data.endpoints.is_empty();
                         this.data = Some(data);
                         this.load = Load::Ready;
+                        // The first thing a new user needs is the form.
+                        if this.welcome && first && none && this.draft.is_none() {
+                            this.open_new_endpoint("", cx);
+                        }
                     }
                     Err(why) => {
                         if this.data.is_none() {
@@ -922,7 +955,8 @@ impl SettingsView {
         } else if self.nav_open {
             self.nav_open = false;
             cx.notify();
-        } else {
+        } else if !self.welcome {
+            // Escape never skips the welcome page: its buttons do.
             self.request_close(cx);
         }
     }
@@ -1484,6 +1518,11 @@ impl SettingsView {
 
     /// Opens the form for endpoint `id` (empty: a new one).
     pub fn open_form(&mut self, id: &str, _window: &mut Window, cx: &mut Context<Self>) {
+        self.open_new_endpoint(id, cx);
+    }
+
+    /// [`Self::open_form`] where there is no window (the first read of the welcome page).
+    fn open_new_endpoint(&mut self, id: &str, cx: &mut Context<Self>) {
         self.drop_form_fields();
         let found = self.data.as_ref().and_then(|d| d.endpoints.iter().find(|e| e.id == id)).cloned();
         let initial = match &found {
@@ -1554,7 +1593,12 @@ impl SettingsView {
 
     fn save_form(&mut self, cx: &mut Context<Self>) {
         match self.form_values(cx) {
-            Ok(form) => self.write("form.actions", Op::SaveEndpoint(form), Then::CloseForm, cx),
+            Ok(mut form) => {
+                // The first endpoint of the welcome page is the one new threads use.
+                form.make_default =
+                    self.welcome && self.data.as_ref().is_some_and(|d| d.endpoints.is_empty());
+                self.write("form.actions", Op::SaveEndpoint(form), Then::CloseForm, cx)
+            }
             Err(why) => self.failed("form.actions", why, cx),
         }
     }

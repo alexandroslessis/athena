@@ -27,6 +27,7 @@
 use std::ops::Range;
 use std::sync::Arc;
 
+use crate::design::a11y::AccessibleExt as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
@@ -500,6 +501,8 @@ impl FileFinder {
             .collect();
         div()
             .id(("found", ix))
+            .named(gpui_kit::Role::ListBoxOption, hit.path.clone())
+            .aria_selected(selected)
             .flex()
             .items_center()
             .gap(px(8.))
@@ -640,9 +643,11 @@ impl Render for FileFinder {
                             .text_color(palette.muted_foreground.hsla()),
                     )
                     .child(
-                        div()
-                            .flex_1()
-                            .child(Input::new(&self.query).appearance(false)),
+                        div().flex_1().child(
+                            Input::new(&self.query)
+                                .aria_label("Go to file")
+                                .appearance(false),
+                        ),
                     )
                     .probe(),
             )

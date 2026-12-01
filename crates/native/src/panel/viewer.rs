@@ -1058,6 +1058,7 @@ fn code_view(editor: &Entity<EditorState>) -> AnyElement {
         .min_h_0()
         .child(
             Editor::new(editor)
+                .aria_label("File contents")
                 .readonly(true)
                 .appearance(false)
                 .bordered(false)

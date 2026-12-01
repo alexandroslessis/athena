@@ -267,7 +267,15 @@ impl CoreSettings {
                 Ok(Done::say("New threads use it."))
             }
             Op::SaveEndpoint(form) => {
-                endpoints::save(dir, &self.endpoint_input(form)).map_err(text)?;
+                let id = endpoints::save(dir, &self.endpoint_input(form)).map_err(text)?;
+                // Made the default without a model named: ask the server which it starts with
+                // (the endpoint is saved either way; the welcome page does this).
+                if form.make_default && form.model.trim().is_empty() {
+                    self.core
+                        .handle()
+                        .block_on(endpoints::activate(dir, &id))
+                        .map_err(text)?;
+                }
                 Ok(Done::default())
             }
             Op::EndpointLimit { id, limit } => {

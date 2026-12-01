@@ -74,6 +74,14 @@ impl Color {
         Self { a, ..self }
     }
 
+    /// The colour at `by`/255 of its own opacity: Tailwind's `bg-x/40` (`color-mix` with
+    /// transparent). Use this on a token: [`Self::with_alpha`] *sets* the opacity, which turns
+    /// the dark theme's translucent tokens (`muted` and `accent` white at 3% and 4%, `border`
+    /// white at 8%) into light grey.
+    pub const fn fade(self, by: u8) -> Self {
+        self.with_alpha((self.a as u16 * by as u16 / 255) as u8)
+    }
+
     /// `#rrggbb`, or `#rrggbbaa` when not opaque (the spelling Zed's theme files and GPUI Kit's
     /// theme config use).
     pub fn hex(self) -> String {

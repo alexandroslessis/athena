@@ -17,6 +17,7 @@
 //! run to take one (progress note); gallery story: `palette`. Not copied: the thread preview
 //! pane, the theme and add-project sub-pages (later phases).
 
+use crate::design::a11y::AccessibleExt as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
     FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
@@ -358,6 +359,8 @@ impl Palette {
         let title = highlighted(&item.title, &hit.positions);
         div()
             .id(("result", ix))
+            .named(gpui_kit::Role::ListBoxOption, item.title.clone())
+            .aria_selected(selected)
             .flex()
             .items_center()
             .gap(px(8.))
@@ -496,9 +499,11 @@ impl Render for Palette {
                             .text_color(palette.muted_foreground.hsla()),
                     )
                     .child(
-                        div()
-                            .flex_1()
-                            .child(Input::new(&self.query).appearance(false)),
+                        div().flex_1().child(
+                            Input::new(&self.query)
+                                .aria_label("Search commands, threads and projects")
+                                .appearance(false),
+                        ),
                     )
                     .probe(),
             )

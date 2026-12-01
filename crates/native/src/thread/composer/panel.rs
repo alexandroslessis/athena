@@ -33,6 +33,7 @@
 //! Hermes (Tauri page): `apps/desktop/src/components/assistant-ui/tool/approval.tsx` (Run / Deny,
 //! the queue's "1 / 2"), `lib/keybinds/approval-keys.ts`.
 
+use crate::design::a11y::AccessibleExt as _;
 use gpui_kit::{
     AnyElement, Context, ElementId, Focusable as _, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
@@ -604,6 +605,11 @@ impl ComposerView {
                 };
                 div()
                     .id(ElementId::Name(format!("ask-choice-{ix}").into()))
+                    .named(
+                        if multi { gpui_kit::Role::CheckBox } else { gpui_kit::Role::RadioButton },
+                        label.clone(),
+                    )
+                    .aria_toggled(picked.into())
                     .flex()
                     .items_start()
                     .gap(px(10.))
@@ -683,7 +689,10 @@ impl ComposerView {
                 window.focus(&this.ask_focus, cx);
                 cx.stop_propagation();
             }))
-            .child(Textarea::new(&self.answer_input).appearance(false).bordered(false))
+            .child(Textarea::new(&self.answer_input)
+                .aria_label("Your answer")
+                .appearance(false)
+                .bordered(false))
             .probe();
         let actions = div()
             .id("ask-actions")

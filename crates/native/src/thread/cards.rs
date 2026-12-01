@@ -21,6 +21,7 @@
 use std::ops::Range;
 use std::sync::Arc;
 
+use crate::design::a11y::AccessibleExt as _;
 use gpui_kit::{
     AnyElement, App, ClipboardItem, ElementId, Entity, FontStyle, FontWeight, HighlightStyle, Hsla,
     InteractiveElement as _, IntoElement, ParentElement as _, ScrollStrategy, SharedString,
@@ -120,6 +121,8 @@ pub fn work_row(model: &Entity<ThreadModel>, row: &Row, group: &WorkGroup, cx: &
     let hover_ink = palette.foreground.hsla();
     let header = div()
         .id(("work-head", key as usize))
+        .control(gpui_kit::Role::Button, summary.label.clone(), palette.ring.hsla())
+        .aria_expanded(group.open)
         .flex()
         .items_center()
         .gap(px(4.))
@@ -317,6 +320,8 @@ pub fn entry_view(
         .rounded(px(6.))
         .when(expandable, |d| {
             d.cursor_pointer()
+                .control(gpui_kit::Role::Button, card.title.clone(), palette.ring.hsla())
+                .aria_expanded(e.open)
                 .hover(|s| s.bg(palette.accent.hsla()))
                 .on_click(move |_, _, cx| {
                     toggle.update(cx, |m, cx| m.toggle_entry(row_key, entry_key, cx))
@@ -738,6 +743,8 @@ fn subtask_view(
         .child(
             div()
                 .id(id2("subtask-head", entry as usize, i))
+                .control(gpui_kit::Role::Button, format!("Delegated task {}", task.goal), palette.ring.hsla())
+                .aria_expanded(task.open)
                 .flex()
                 .items_center()
                 .gap(px(6.))
@@ -1245,7 +1252,9 @@ fn tree_row(
         } => {
             let toggle = model.clone();
             let path = path.clone();
-            base.on_click(move |_, _, cx| toggle.update(cx, |m, cx| m.toggle_dir(key, &path, cx)))
+            base.control(gpui_kit::Role::TreeItem, format!("Folder {name}"), palette.ring.hsla())
+                .aria_expanded(row.open)
+                .on_click(move |_, _, cx| toggle.update(cx, |m, cx| m.toggle_dir(key, &path, cx)))
                 .child(div().text_color(muted).child(sized(
                     if row.open {
                         IconName::ChevronDown
@@ -1286,7 +1295,8 @@ fn tree_row(
             let action = OpenDiffTab {
                 path: Some(path.clone()),
             };
-            base.on_click(move |_, window, cx| window.dispatch_action(Box::new(action.clone()), cx))
+            base.control(gpui_kit::Role::TreeItem, path.clone(), palette.ring.hsla())
+                .on_click(move |_, window, cx| window.dispatch_action(Box::new(action.clone()), cx))
                 // t3code's spacer under the folders' chevrons, only in a tree with folders.
                 .when(has_dirs || row.depth > 0, |d| d.child(div().w(px(14.)).flex_shrink_0()))
                 .child(div().text_color(muted).child(sized(IconName::File, 14.)))

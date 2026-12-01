@@ -616,6 +616,29 @@ prices) is `hermes_core`'s `usage` tests, the query `hermes_store`'s `usage_rows
 hermes-native-gallery`): every story in every state, with t3code's default / GPUI Kit / Zed One and
 light / dark switches, for a person to judge hover, press and focus by hand (the user's checklist).
 
+### Accessibility, keyboard, scaling and first run (CP8.1)
+
+All headless, in `cargo test -p hermes-native` unless said:
+
+- `a11y_tests.rs`: every observed element of every gallery story that is a control (by its role)
+  has a name; every `.on_click` / `.on_mouse_down` in a view is on a design or Kit control, says
+  `.control(` / `.named(`, or has `// a11y: <why>` above it. A new clickable `div` takes
+  `design::a11y::AccessibleExt`.
+- `keyboard_tests.rs` (the frame under Kit's `Root`, as in the app): Tab and Shift+Tab go round
+  every control and back, each stop named; Enter presses the focused one; the terminal keeps Tab
+  and F6 leaves it; a question and the palette hold the focus and give it back.
+- `scale_tests.rs`: no story gets a cut label at 100% or 150% that it does not have at 200%; the
+  frame and every settings page fit a maximised 1920 x 1080 screen at 100/150/200%. Pictures to
+  look at (not baselines): `cargo test -p hermes-native --features snapshots -- --ignored
+  other_scales` writes `<target>/snapshots/scale-100/` and `scale-150/`.
+- `onboarding/tests.rs`: the first run on an empty temp data folder with a real core.
+- `scripts/native/a11y-check.ps1` (not in `check.ps1`: it opens a window of our own instance):
+  starts `hermes-native --fixture` from `target\claude` with its data in `target\native-test` and
+  reads the tree Windows UI Automation gets from that process; fails on a nameless control.
+
+The headless window builds no AccessKit tree (GPUI asks the platform to switch it on); what the
+tests read is each element's own role and name (Kit's test support). Narrator is checked by hand.
+
 ## Before you commit
 
 ```powershell

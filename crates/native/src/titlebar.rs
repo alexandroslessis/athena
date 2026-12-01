@@ -26,6 +26,7 @@
 //! caption buttons) and `button-sidebar_toggle-hover.png` (caption buttons, a hovered ghost
 //! toggle with its tooltip). Gallery story: `title-bar`.
 
+use crate::design::a11y::AccessibleExt as _;
 use gpui_kit::{
     AnyElement, App, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce,
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, WindowControlArea,
@@ -72,8 +73,16 @@ fn caption(
 ) -> AnyElement {
     let palette = cx.design_theme().palette;
     let fg = palette.foreground;
+    // Windows presses these (its own hit test, below): a screen reader only needs their names.
+    let name = match id {
+        "minimize" => "Minimize",
+        "maximize" => "Maximize",
+        "restore" => "Restore",
+        _ => "Close",
+    };
     div()
         .id(id)
+        .named(gpui_kit::Role::Button, name)
         .flex()
         .items_center()
         .justify_center()

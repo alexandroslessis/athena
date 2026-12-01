@@ -8,6 +8,7 @@
 //! story in the gallery with all its states. Each module's header names the t3code source it
 //! copies and the reference screenshot it was checked against.
 
+pub mod a11y;
 pub mod badge;
 pub mod button;
 pub mod empty_state;

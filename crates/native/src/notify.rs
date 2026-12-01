@@ -19,9 +19,10 @@
 //! FLASHW_TIMERNOFG` (the taskbar button flashes until the window is brought to the front, and
 //! Windows stops it then) from the `windows` crate already in `Cargo.lock`, and a toast through
 //! `tauri-winrt-notification`, also already in `Cargo.lock` (the Tauri app's notification stack).
-//! A toast needs an application id the shell knows: until the installer registers ours
-//! (Phase 8) it is Windows PowerShell's, so the toast is headed with that name; its own title
-//! therefore starts "Hermes:" and its text never holds the command, the path or the question
+//! A toast needs an application id the shell knows: an installed app uses its own, which the
+//! installer names "Hermes" ([`crate::app_id`]); a build run from `target/` uses Windows
+//! PowerShell's, so its toast is headed with that name. Its own title therefore starts
+//! "Hermes:", and its text never holds the command, the path or the question
 //! (a lock screen shows it; a command line may carry a token). Clicking the
 //! toast sends the thread's id on a channel the frame reads, and the frame opens the thread and
 //! brings the window to the front.
@@ -68,8 +69,8 @@ impl Attention {
         })
     }
 
-    /// The toast's heading: says it is Hermes (the toast is shown under Windows PowerShell's
-    /// name until Phase 8 registers ours, so it must not read as a shell's or the system's
+    /// The toast's heading: says it is Hermes (a build that is not installed shows its toast
+    /// under Windows PowerShell's name, so it must not read as a shell's or the system's
     /// prompt), then the thread's title, cut short.
     pub fn heading(&self) -> String {
         format!("Hermes: {}", super::thread::composer::ask::one_line(&self.title, 60))
@@ -193,7 +194,14 @@ impl Notifier for OsNotifier {
         let spawned = std::thread::Builder::new()
             .name("hermes-toast".into())
             .spawn(move || {
-                let shown = Toast::new(Toast::POWERSHELL_APP_ID)
+                // Installed, our own id (the toast is headed "Hermes"); else PowerShell's,
+                // since Windows drops a toast under an id it does not know.
+                let app_id = if crate::app_id::is_installed() {
+                    crate::app_id::APP_USER_MODEL_ID
+                } else {
+                    Toast::POWERSHELL_APP_ID
+                };
+                let shown = Toast::new(app_id)
                     .title(&heading)
                     .text1(&text)
                     .on_activated(move |_| {

@@ -676,8 +676,54 @@ Section WebView2
   ${EndIf}
 SectionEnd
 
+; hermes-rs: the native app, installed beside the Tauri one when the bundle carries it
+; (crates/desktop/tauri.native.conf.json, scripts/build-installer.ps1). Everything below does
+; nothing in a bundle without it. Its AppUserModelID is the one the app sets for itself
+; (crates/native/src/app_id.rs): the Start menu shortcut carries it, and the registry entry names
+; it "Hermes", which is what a notification is headed with.
+!define NATIVE_EXE "hermes-native.exe"
+!define NATIVE_AUMID "com.hermes-rs.native"
+!define NATIVE_LNK "Hermes (native).lnk"
+!define NATIVE_AUMID_KEY "Software\Classes\AppUserModelId\${NATIVE_AUMID}"
+Var NativeWasInstalled
+
+; Tauri's SetLnkAppUserModelId (utils.nsh) writes ${BUNDLEID}; this one takes the id.
+!macro HermesSetLnkAppUserModelId shortcut aumid
+  !insertmacro ComHlpr_CreateInProcInstance ${CLSID_ShellLink} ${IID_IShellLink} r0 ""
+  ${If} $0 P<> 0
+    ${IUnknown::QueryInterface} $0 '("${IID_IPersistFile}",.r1)'
+    ${If} $1 P<> 0
+      ${IPersistFile::Load} $1 '("${shortcut}", ${STGM_READWRITE})'
+      ${IUnknown::QueryInterface} $0 '("${IID_IPropertyStore}",.r2)'
+      ${If} $2 P<> 0
+        System::Call 'Oleaut32::SysAllocString(w "${aumid}") i.r3'
+        System::Call '*${SYSSTRUCT_PROPERTYKEY}(${PKEY_AppUserModel_ID})p.r4'
+        System::Call '*${SYSSTRUCT_PROPVARIANT}(${VT_BSTR},,&i4 $3)p.r5'
+        ${IPropertyStore::SetValue} $2 '($4,$5)'
+
+        System::Call 'Oleaut32::SysFreeString($3)'
+        System::Free $4
+        System::Free $5
+        ${IPropertyStore::Commit} $2 ""
+        ${IUnknown::Release} $2 ""
+        ${IPersistFile::Save} $1 '("${shortcut}",1)'
+      ${EndIf}
+      ${IUnknown::Release} $1 ""
+    ${EndIf}
+    ${IUnknown::Release} $0 ""
+  ${EndIf}
+!macroend
+
 Section Install
   SetOutPath $INSTDIR
+
+  ; Whether an earlier install already had the native app (an update must not bring back a
+  ; shortcut the user removed).
+  StrCpy $NativeWasInstalled 0
+  ${If} ${FileExists} "$INSTDIR\${NATIVE_EXE}"
+    StrCpy $NativeWasInstalled 1
+    !insertmacro CheckIfAppIsRunning "$INSTDIR\${NATIVE_EXE}" "${PRODUCTNAME} (native)"
+  ${EndIf}
 
   !ifmacrodef NSIS_HOOK_PREINSTALL
     !insertmacro NSIS_HOOK_PREINSTALL
@@ -764,6 +810,19 @@ Section Install
     Call CreateOrUpdateStartMenuShortcut
   !insertmacro MUI_STARTMENU_WRITE_END
 
+  ; hermes-rs: the native app's shortcut and notification name.
+  ${If} ${FileExists} "$INSTDIR\${NATIVE_EXE}"
+    WriteRegStr SHCTX "${NATIVE_AUMID_KEY}" "DisplayName" "${PRODUCTNAME}"
+    WriteRegStr SHCTX "${NATIVE_AUMID_KEY}" "IconUri" "$INSTDIR\hermes.ico"
+    ${If} $NoShortcutMode <> 1
+      ${If} $UpdateMode <> 1
+      ${OrIf} $NativeWasInstalled = 0
+        CreateShortcut "$SMPROGRAMS\${NATIVE_LNK}" "$INSTDIR\${NATIVE_EXE}"
+        !insertmacro HermesSetLnkAppUserModelId "$SMPROGRAMS\${NATIVE_LNK}" "${NATIVE_AUMID}"
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
+
   !ifmacrodef NSIS_HOOK_POSTINSTALL
     !insertmacro NSIS_HOOK_POSTINSTALL
   !endif
@@ -814,6 +873,9 @@ Section Uninstall
   !endif
 
   !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+  ${If} ${FileExists} "$INSTDIR\${NATIVE_EXE}"
+    !insertmacro CheckIfAppIsRunning "$INSTDIR\${NATIVE_EXE}" "${PRODUCTNAME} (native)"
+  ${EndIf}
 
   ; Delete the app directory and its content from disk
   ; Copy main executable
@@ -856,6 +918,15 @@ Section Uninstall
   ; Remove shortcuts if not updating
   ${If} $UpdateMode <> 1
     !insertmacro DeleteAppUserModelId
+
+    ; hermes-rs: the native app's shortcut (only if it still points here) and notification name.
+    !insertmacro IsShortcutTarget "$SMPROGRAMS\${NATIVE_LNK}" "$INSTDIR\${NATIVE_EXE}"
+    Pop $0
+    ${If} $0 = 1
+      !insertmacro UnpinShortcut "$SMPROGRAMS\${NATIVE_LNK}"
+      Delete "$SMPROGRAMS\${NATIVE_LNK}"
+    ${EndIf}
+    DeleteRegKey SHCTX "${NATIVE_AUMID_KEY}"
 
     ; Remove start menu shortcut
     !insertmacro MUI_STARTMENU_GETFOLDER Application $AppStartMenuFolder

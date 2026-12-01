@@ -23,6 +23,7 @@
 //! 46rem`). References: `app-thread-dark.png` (the thread), `app-hover_reply_closeup-dark.png`
 //! (the reply's hover footer: copy, time), `app-codeblock_closeup-dark.png` (code).
 
+use crate::design::a11y::AccessibleExt as _;
 use gpui_kit::{
     AnyElement, App, Context, Entity, FocusHandle, Focusable, ImageSource, InteractiveElement as _,
     IntoElement, ObjectFit, ParentElement as _, Render, SharedString,
@@ -340,7 +341,7 @@ fn user_row(
                     .rounded(px(8.))
                     .overflow_hidden()
                     .border_1()
-                    .border_color(palette.border.with_alpha(204).hsla())
+                    .border_color(palette.border.fade(204).hsla())
                     .bg(palette.background.with_alpha(178).hsla())
                     .child(
                         img(ImageSource::Image(thumb.image.clone()))
@@ -428,6 +429,12 @@ fn reasoning_row(
         .child(
             div()
                 .id(("reasoning-toggle", key as usize))
+                .control(
+                    gpui_kit::Role::Button,
+                    reasoning_label(live, duration_ms),
+                    palette.ring.hsla(),
+                )
+                .aria_expanded(open)
                 .flex()
                 .items_center()
                 .gap(px(6.))
@@ -472,6 +479,7 @@ fn reasoning_row(
 /// quiet card with the command above its text, in the mono font so a table stays a table.
 fn command_row(row: &Row, command: &SharedString, text_: &SharedString, cx: &App) -> AnyElement {
     let palette = cx.design_theme().palette;
+    let dark = cx.design_theme().appearance.is_dark();
     let mono = cx.theme().mono_font_family.clone();
     let key = row.key as usize;
     div()
@@ -485,8 +493,22 @@ fn command_row(row: &Row, command: &SharedString, text_: &SharedString, cx: &App
         .py(px(10.))
         .rounded(px(12.))
         .border_1()
-        .border_color(palette.border.with_alpha(128).hsla())
-        .bg(palette.muted.with_alpha(32).hsla())
+        // The dark theme's `border` and `muted` are already translucent (white 8% and 3%):
+        // taken whole there, or the card is not seen on black.
+        .border_color(
+            if dark {
+                palette.border
+            } else {
+                palette.border.fade(128)
+            }
+            .hsla(),
+        )
+        .bg(if dark {
+            palette.muted
+        } else {
+            palette.muted.fade(32)
+        }
+        .hsla())
         .child(
             div()
                 .id(("command-name", key))

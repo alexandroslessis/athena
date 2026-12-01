@@ -248,6 +248,8 @@ pub struct Button {
     on_click: Option<ClickHandler>,
     /// The key that does the same, quietly after the label (the approval panel's `1`, `Esc`).
     hint: Option<SharedString>,
+    /// Reached with Tab.
+    tab_stop: bool,
 }
 
 impl Button {
@@ -265,7 +267,15 @@ impl Button {
             tooltip: None,
             on_click: None,
             hint: None,
+            tab_stop: true,
         }
+    }
+
+    /// Not reached with Tab: a button that shows on a hovered list row, whose list has keys for
+    /// it (the sidebar's F2 and Del). It keeps its name for a screen reader.
+    pub fn pointer_only(mut self) -> Self {
+        self.tab_stop = false;
+        self
     }
 
     /// A key hint after the label (`1`, `Esc`, `↵`), drawn at 60%.
@@ -384,7 +394,7 @@ impl RenderOnce for Button {
             });
 
         let mut button = base::Button::new(self.id.clone())
-            .tab_stop(true)
+            .tab_stop(self.tab_stop)
             .disabled(self.disabled)
             .selected(self.selected)
             .relative()
@@ -420,6 +430,7 @@ impl RenderOnce for Button {
                 )
             });
         if let Some(on_click) = self.on_click {
+            // a11y: Kit's button above, named from the tooltip or the label.
             button = button.on_click(move |event, window, cx| on_click(event, window, cx));
         }
         if let Some(label) = self.tooltip.clone().filter(|_| self.icon_only) {

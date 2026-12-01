@@ -32,6 +32,7 @@ use std::collections::HashSet;
 use std::ops::Range;
 use std::sync::Arc;
 
+use crate::design::a11y::AccessibleExt as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, ElementId, Entity, EventEmitter, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
@@ -905,6 +906,8 @@ impl DiffPanel {
         let refreshing = self.phase == Phase::Loading;
         let summary = div()
             .id("diff-summary")
+            .control(gpui_kit::Role::Button, "Changed files", palette.ring.hsla())
+            .aria_expanded(self.list_open)
             .flex()
             .items_center()
             .gap(px(6.))
@@ -1378,6 +1381,8 @@ fn list_row(
         } => {
             let (panel, path) = (panel.clone(), path.clone());
             base.pl(px(10. + *depth as f32 * 14.))
+                .control(gpui_kit::Role::TreeItem, format!("Folder {name}"), palette.ring.hsla())
+                .aria_expanded(*open)
                 .on_click(move |_, _, cx| panel.update(cx, |p, cx| p.toggle_folder(&path, cx)))
                 .child(div().text_color(muted).child(sized(
                     if *open {
@@ -1426,6 +1431,7 @@ fn list_row(
             let (panel, path) = (panel.clone(), e.path.clone());
             let name = e.path.rsplit('/').next().unwrap_or(&e.path).to_string();
             base.pl(px(10. + *depth as f32 * 14.))
+                .control(gpui_kit::Role::TreeItem, e.path.clone(), palette.ring.hsla())
                 .on_click(move |_, _, cx| panel.update(cx, |p, cx| p.reveal(&path, cx)))
                 .child(letter_box(id2("diff-letter", ix), e.status, palette, mono))
                 .child(if *full_path {

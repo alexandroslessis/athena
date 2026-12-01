@@ -48,6 +48,7 @@ mod tests;
 pub mod tree;
 pub mod viewer;
 
+use crate::design::a11y::AccessibleExt as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, FontWeight,
     SharedString,
@@ -494,6 +495,7 @@ impl RightPanel {
         let rows = Tab::CHOOSER.into_iter().map(|tab| {
             div()
                 .id(SharedString::from(format!("surface-{}", tab.label().to_lowercase())))
+                .control(gpui_kit::Role::Button, tab.label(), palette.ring.hsla())
                 .flex()
                 .items_center()
                 .gap(px(10.))
@@ -502,7 +504,7 @@ impl RightPanel {
                 .rounded(radius::LG)
                 .cursor_pointer()
                 .text_size(text::SM.size)
-                .hover(move |s| s.bg(palette.accent.with_alpha(153).hsla()))
+                .hover(move |s| s.bg(palette.accent.fade(153).hsla()))
                 .on_click(cx.listener(move |this, _, window, cx| this.choose(tab, window, cx)))
                 .child(icon(tab.icon()).with_size(KitSize::Size(px(16.))))
                 .child(div().flex_1().min_w_0().child(tab.label()))
@@ -600,6 +602,7 @@ fn tab_strip(
         let panel = panel.clone();
         div()
             .id("panel-tab-new")
+            .control(gpui_kit::Role::Button, "Open a surface", palette.ring.hsla())
             .flex()
             .items_center()
             .justify_center()
@@ -637,6 +640,8 @@ fn tab_strip(
             let closable = tab == Tab::Terminal;
             div()
                 .id(tab.id())
+                .control(gpui_kit::Role::Tab, label.clone(), palette.ring.hsla())
+                .aria_selected(active)
                 .flex()
                 .items_center()
                 .gap(px(4.))
@@ -685,6 +690,7 @@ fn tab_strip(
                     d.child(
                         div()
                             .id("panel-tab-terminal-close")
+                            .control(gpui_kit::Role::Button, "Close the terminal tab", palette.ring.hsla())
                             .flex()
                             .items_center()
                             .justify_center()

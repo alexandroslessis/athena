@@ -89,6 +89,8 @@ fn stop(level: rfd::MessageLevel, message: &str) -> ! {
 /// folder (the lock), exactly as the desktop app owns the curator's schedule; only the ACP agent,
 /// which runs beside another app, passes `false`.
 pub fn run(options: Options) {
+    let started = std::time::Instant::now();
+    crate::app_id::set_for_this_process();
     let data_dir = theme::folder::data_dir();
     let _lock = if options.fixture {
         None
@@ -176,6 +178,11 @@ pub fn run(options: Options) {
                 },
                 cx,
                 move |window, cx| {
+                    // Start-up, for measurements (counted from here in `run`, not the
+                    // process's own start), as `--spike` prints it.
+                    window.on_next_frame(move |_, _| {
+                        eprintln!("first-frame-ms={}", started.elapsed().as_millis());
+                    });
                     // The remembered theme, else the system's light or dark.
                     let themes = Themes::global(cx);
                     let def = wanted_theme
@@ -219,6 +226,10 @@ pub fn run(options: Options) {
                     }
                     let workspace =
                         cx.new(|cx| Workspace::with_model(state, data_dir, model, window, cx));
+                    // The developer flags bring their own provider: no first-run page.
+                    if dev || options.dev_provider.is_some() {
+                        workspace.update(cx, |w, _| w.skip_welcome());
+                    }
                     workspace.update(cx, |w, cx| w.focus(window, cx));
                     // A waiting thread flashes the taskbar and shows a notification (not in a
                     // fixture, and not in the live check that answers by itself).

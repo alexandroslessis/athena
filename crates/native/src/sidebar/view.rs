@@ -83,6 +83,8 @@ pub struct Sidebar {
     pub(super) filter: Option<Filter>,
     pub(super) rename: Option<Rename>,
     pub(super) confirm: Option<Confirm>,
+    /// The question card's keyboard.
+    pub(super) modal: crate::design::a11y::Modal,
     _model: Subscription,
     _clock: Task<()>,
 }
@@ -112,7 +114,8 @@ impl Sidebar {
         });
         Self {
             model,
-            focus: cx.focus_handle(),
+            // A Tab stop: the list, with the arrow keys.
+            focus: cx.focus_handle().tab_stop(true),
             scroll: ScrollHandle::new(),
             prefs,
             expanded: HashSet::new(),
@@ -121,6 +124,7 @@ impl Sidebar {
             filter: None,
             rename: None,
             confirm: None,
+            modal: crate::design::a11y::Modal::new(cx),
             _model: observed,
             _clock: clock,
         }
@@ -780,7 +784,24 @@ impl Sidebar {
         }
     }
 
+    /// Whether the list's keys are the sidebar's: the list, the question card itself or one of
+    /// its text fields has the keyboard. With a button of the sidebar focused the key is the
+    /// button's (Enter presses it; Del must not delete the row under the cursor), so the action
+    /// is passed on.
+    fn keys_are_ours(&self, window: &Window, cx: &mut Context<Self>) -> bool {
+        let ours = self.focus.is_focused(window)
+            || self.modal.handle.is_focused(window)
+            || self.typing(window, cx);
+        if !ours {
+            cx.propagate();
+        }
+        ours
+    }
+
     pub(super) fn on_activate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.keys_are_ours(window, cx) {
+            return;
+        }
         if self.confirm.is_some() {
             self.accept_confirm(cx);
         } else if !self.typing(window, cx) {
@@ -789,6 +810,9 @@ impl Sidebar {
     }
 
     pub(super) fn on_move(&mut self, down: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.keys_are_ours(window, cx) {
+            return;
+        }
         if self.confirm.is_some() || self.rename.is_some() {
             return;
         }
@@ -800,12 +824,18 @@ impl Sidebar {
     }
 
     pub(super) fn on_jump(&mut self, last: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.keys_are_ours(window, cx) {
+            return;
+        }
         if self.confirm.is_none() && !self.typing(window, cx) {
             self.jump_cursor(last, cx);
         }
     }
 
     pub(super) fn on_fold(&mut self, closed: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.keys_are_ours(window, cx) {
+            return;
+        }
         if self.confirm.is_some() || self.typing(window, cx) {
             return;
         }
@@ -815,12 +845,18 @@ impl Sidebar {
     }
 
     pub(super) fn on_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.keys_are_ours(window, cx) {
+            return;
+        }
         if self.confirm.is_none() && !self.typing(window, cx) {
             self.rename_cursor(window, cx);
         }
     }
 
     pub(super) fn on_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.keys_are_ours(window, cx) {
+            return;
+        }
         if self.confirm.is_none() && !self.typing(window, cx) {
             self.delete_cursor(cx);
         }

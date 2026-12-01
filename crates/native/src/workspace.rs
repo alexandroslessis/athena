@@ -40,6 +40,7 @@ use std::{
 };
 
 use gpui_kit::{
+    component::FocusTrapElement as _,
     Action, AnyElement, App, AppContext as _, Bounds, Context, DragMoveEvent, Entity, FocusHandle,
     Focusable, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels,
     Render, Size, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window,
@@ -48,6 +49,7 @@ use gpui_kit::{
 
 use crate::{
     design::{
+        a11y::AccessibleExt as _,
         Button, EmptyState, Panel, Toasts,
         button::{self, Variant, icon_button},
         panel::Edge,
@@ -234,6 +236,13 @@ pub struct Workspace {
     started: Instant,
     toast_timer: Option<Task<()>>,
     palette: Option<Entity<Palette>>,
+    /// The settings' endpoints are being read to see whether this is the first run, or were.
+    first_run_checked: bool,
+    /// The focus traps of the palette and the finder (both modal).
+    palette_trap: FocusHandle,
+    /// What had the focus when the palette opened.
+    palette_return: Option<FocusHandle>,
+    finder_trap: FocusHandle,
     palette_subscription: Option<Subscription>,
     /// What had the focus when the finder opened: closing gives it back.
     finder_return: Option<FocusHandle>,
@@ -328,10 +337,11 @@ impl Workspace {
             // The palette's list, the title and the open thread follow the model.
             cx.observe_in(&model, window, |this, _, window, cx| {
                 this.sync_thread_view(window, cx);
+                this.check_first_run(window, cx);
                 cx.notify();
             }),
         ];
-        Self {
+        let mut this = Self {
             state,
             data_dir,
             maximized: window.is_maximized(),
@@ -339,6 +349,10 @@ impl Workspace {
             started: Instant::now(),
             toast_timer: None,
             palette: None,
+            palette_trap: cx.focus_handle(),
+            palette_return: None,
+            first_run_checked: false,
+            finder_trap: cx.focus_handle(),
             palette_subscription: None,
             finder: None,
             finder_subscription: None,
@@ -367,7 +381,10 @@ impl Workspace {
             drawer_toggled: false,
             _bounds: bounds,
             _subscriptions: subscriptions,
-        }
+        };
+        // A backend that is there from the start (not the real app, whose core comes later).
+        this.check_first_run(window, cx);
+        this
     }
 
     /// The composer of the open thread or of the new-thread screen.
@@ -638,9 +655,80 @@ impl Workspace {
         }
     }
 
+    /// Once the core is there: with no endpoint configured (and the page not passed before),
+    /// shows the welcome page ([`crate::onboarding`]). Reads in the background, once.
+    pub fn check_first_run(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.first_run_checked || self.state.welcome_done {
+            return;
+        }
+        let model = self.model.read(cx);
+        if *model.phase() != crate::model::Phase::Ready {
+            return;
+        }
+        let Some(api) = model.backend().and_then(|b| b.settings()) else {
+            return;
+        };
+        self.first_run_checked = true;
+        let dir = self.data_dir.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let (read, unreadable) = cx
+                .background_spawn(async move {
+                    // A `config.json` that is there but does not parse reads as "no endpoint",
+                    // and saving one from the page would write a new file over it: no page.
+                    let unreadable = dir.as_deref().is_some_and(crate::onboarding::config_unreadable);
+                    (api.read(), unreadable)
+                })
+                .await;
+            // A read that failed is no first run: Settings says why when opened.
+            if !unreadable && read.is_ok_and(|data| data.endpoints.is_empty()) {
+                let _ = this.update_in(cx, |this, window, cx| this.open_welcome(window, cx));
+            }
+        })
+        .detach();
+    }
+
+    /// No welcome page in this run (the developer flags, which bring their own provider).
+    pub fn skip_welcome(&mut self) {
+        self.first_run_checked = true;
+    }
+
+    fn open_welcome(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings.is_some() {
+            return;
+        }
+        self.settings_return = None;
+        self.settings_selection = self.model.read(cx).selected().clone();
+        let (app, native) = (self.model.clone(), self.native_prefs(cx));
+        let view = cx.new(|cx| SettingsView::welcome(app, native, window, cx));
+        self.show_screen(view, window, cx);
+    }
+
+    /// Puts a settings screen (or the welcome page) in the main area and gives it the keyboard.
+    fn show_screen(
+        &mut self,
+        view: Entity<SettingsView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings_subscription = Some(cx.subscribe_in(
+            &view,
+            window,
+            |this, _, event: &SettingsEvent, window, cx| this.on_settings_event(event, window, cx),
+        ));
+        let focus = view.read(cx).focus_handle_root();
+        self.settings = Some(view);
+        window.focus(&focus, cx);
+        cx.notify();
+    }
+
     /// Shows the settings in the main area (on `section`, or where they were left), or brings
     /// the open ones forward.
     pub fn open_settings(&mut self, section: Option<Section>, window: &mut Window, cx: &mut Context<Self>) {
+        // The welcome page gives way to the settings (it comes back at the next start unless
+        // passed).
+        if self.settings.as_ref().is_some_and(|v| v.read(cx).is_welcome()) {
+            self.close_settings(window, cx);
+        }
         if let Some(view) = self.settings.clone() {
             view.update(cx, |v, cx| {
                 if let Some(section) = section {
@@ -655,15 +743,7 @@ impl Workspace {
         self.settings_selection = self.model.read(cx).selected().clone();
         let (app, native) = (self.model.clone(), self.native_prefs(cx));
         let view = cx.new(|cx| SettingsView::new(app, section.unwrap_or(Section::General), native, window, cx));
-        self.settings_subscription = Some(cx.subscribe_in(
-            &view,
-            window,
-            |this, _, event: &SettingsEvent, window, cx| this.on_settings_event(event, window, cx),
-        ));
-        let focus = view.read(cx).focus_handle_root();
-        self.settings = Some(view);
-        window.focus(&focus, cx);
-        cx.notify();
+        self.show_screen(view, window, cx);
     }
 
     /// Closes the settings and gives the focus back.
@@ -682,6 +762,15 @@ impl Workspace {
     fn on_settings_event(&mut self, event: &SettingsEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             SettingsEvent::Close => self.close_settings(window, cx),
+            SettingsEvent::WelcomeDone => {
+                self.state.welcome_done = true;
+                self.changed(cx);
+                self.close_settings(window, cx);
+            }
+            SettingsEvent::AddProject => {
+                self.sidebar
+                    .update(cx, |s, cx| s.add_project_dialog(cx));
+            }
             SettingsEvent::OpenThread(thread) => {
                 self.close_settings(window, cx);
                 let thread = thread.clone();
@@ -1122,9 +1211,10 @@ impl Workspace {
 
     /// The title bar's text: the open thread's project and name (t3code's breadcrumb), the new
     /// thread's project, or "No active thread".
-    fn topbar_title(&self, cx: &App) -> String {
-        if self.settings.is_some() {
-            return "Settings".to_string();
+    pub(crate) fn topbar_title(&self, cx: &App) -> String {
+        if let Some(view) = &self.settings {
+            // The welcome page lives in a settings view, but is not the settings.
+            return if view.read(cx).is_welcome() { "Welcome" } else { "Settings" }.to_string();
         }
         let model = self.model.read(cx);
         let snapshot = model.snapshot();
@@ -1236,11 +1326,15 @@ impl Workspace {
                 PaletteEvent::Dismiss => this.close_palette(window, cx),
                 PaletteEvent::Run(item) => {
                     let item = item.clone();
+                    // What runs may take away what had the keyboard (another thread, a
+                    // collapsed sidebar): the frame gets it, and the command moves it on.
+                    this.palette_return = None;
                     this.close_palette(window, cx);
                     this.run_item(&item, window, cx);
                 }
             },
         ));
+        self.palette_return = window.focused(cx);
         palette.update(cx, |p, cx| p.focus_input(window, cx));
         self.palette = Some(palette);
         cx.notify();
@@ -1250,7 +1344,11 @@ impl Workspace {
     pub fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.palette = None;
         self.palette_subscription = None;
-        window.focus(&self.focus, cx);
+        // Back to what had the keyboard (the frame, if that is gone).
+        match self.palette_return.take() {
+            Some(back) => window.focus(&back, cx),
+            None => window.focus(&self.focus, cx),
+        }
         cx.notify();
     }
 
@@ -1465,6 +1563,7 @@ impl Workspace {
     ) -> gpui_kit::Stateful<gpui_kit::Div> {
         let palette = cx.design_theme().palette;
         let line = palette.ring.with_alpha(160).hsla();
+        // a11y: a border dragged with the pointer; no keyboard resize (progress/phase-8.md).
         div()
             .id(id)
             .absolute()
@@ -1614,6 +1713,7 @@ impl Render for Workspace {
         });
 
         let palette_layer = self.palette.clone().map(|p| {
+            // a11y: the backdrop (Escape closes the palette) and the box that keeps its clicks.
             div()
                 .id("palette-layer")
                 .absolute()
@@ -1637,14 +1737,18 @@ impl Render for Workspace {
                     cx.listener(|this, _, window, cx| this.close_palette(window, cx)),
                 )
                 .child(
+                    // a11y: no action, it keeps the backdrop from closing.
                     div()
                         .id("palette-box")
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .child(p),
+                        .named(gpui_kit::Role::Dialog, "Command palette")
+                        .child(p)
+                        .focus_trap("palette-box", &self.palette_trap),
                 )
         });
 
         let finder_layer = self.finder.clone().map(|f| {
+            // a11y: the backdrop (Escape closes the finder) and the box that keeps its clicks.
             div()
                 .id("finder-layer")
                 .probe()
@@ -1667,10 +1771,13 @@ impl Render for Workspace {
                     cx.listener(|this, _, window, cx| this.close_finder(window, cx)),
                 )
                 .child(
+                    // a11y: no action, it keeps the backdrop from closing.
                     div()
                         .id("finder-box")
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .child(f),
+                        .named(gpui_kit::Role::Dialog, "Go to file")
+                        .child(f)
+                        .focus_trap("finder-box", &self.finder_trap),
                 )
         });
 

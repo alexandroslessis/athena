@@ -19,6 +19,8 @@
 //!
 //! Gallery stories: `sidebar`, `sidebar-more`, `empty-states`.
 
+use crate::design::a11y::AccessibleExt as _;
+use gpui_kit::component::FocusTrapElement as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Div, FontWeight, InteractiveElement as _,
     IntoElement, MouseButton, ParentElement as _, Render, SharedString, Stateful,
@@ -237,7 +239,11 @@ impl Sidebar {
                 // The field's own padding pulled back so the text stays where the name was
                 // (t3code's rename input: `-mx-1 px-1`).
                 .ml(-RENAME_PAD)
-                .child(Input::new(input).appearance(false))
+                .child(
+                    Input::new(input)
+                        .aria_label("Thread title")
+                        .appearance(false),
+                )
                 .probe()
                 .into_any_element(),
             None => div()
@@ -354,6 +360,9 @@ impl Sidebar {
 
         let row = div()
             .id("row")
+            .named(gpui_kit::Role::TreeItem, thread.display_title().to_string())
+            .aria_selected(open)
+            .when(cursor, |d| d.aria_active_descendant())
             .group(group)
             .relative()
             .flex()
@@ -538,6 +547,7 @@ impl Sidebar {
         on_click: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Button {
         icon_button(id, icon, tip)
+            .pointer_only()
             .variant(Variant::GhostMuted)
             .size(button::Size::Micro)
             .on_click(on_click)
@@ -567,7 +577,11 @@ impl Sidebar {
                 // The field's own padding pulled back so the text stays where the name was
                 // (t3code's rename input: `-mx-1 px-1`).
                 .ml(-RENAME_PAD)
-                .child(Input::new(input).appearance(false))
+                .child(
+                    Input::new(input)
+                        .aria_label("Project name")
+                        .appearance(false),
+                )
                 .probe()
                 .into_any_element(),
             None => div()
@@ -627,6 +641,7 @@ impl Sidebar {
                     IconName::SquarePen,
                     format!("New thread in {}", project.name),
                 )
+                .pointer_only()
                 .variant(Variant::GhostMuted)
                 .size(button::Size::Xs)
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -652,6 +667,12 @@ impl Sidebar {
         };
         let header = div()
             .id("header")
+            .named(
+                gpui_kit::Role::TreeItem,
+                format!("Project {}", project.name),
+            )
+            .aria_expanded(!group.collapsed)
+            .when(cursor, |d| d.aria_active_descendant())
             .group(group_name)
             .relative()
             .flex()
@@ -819,6 +840,11 @@ impl Sidebar {
         let id = project.to_string();
         div()
             .id(dom_id("more", project))
+            .named(
+                gpui_kit::Role::TreeItem,
+                format!("Show {hidden} more threads"),
+            )
+            .when(cursor, |d| d.aria_active_descendant())
             .relative()
             .flex()
             .items_center()
@@ -924,13 +950,16 @@ impl Sidebar {
             .into_any_element()
     }
 
-    /// The fade over the top or the bottom edge of the list (12 px, the sidebar's colour).
+    /// The fade over the top or the bottom edge of the list (12 px, the sidebar's colour). It
+    /// stops short of the sides by the focus ring's width, so the ring the list shows when it has
+    /// the keyboard is not painted over (the rows start 8 px in: nothing shows past the fade).
     fn fade(sidebar: Color, bottom: bool) -> Div {
         let (from, to) = (sidebar.with_alpha(0).hsla(), sidebar.hsla());
+        let ring = crate::design::a11y::RING_WIDTH;
         div()
             .absolute()
-            .left_0()
-            .right_0()
+            .left(px(ring))
+            .right(px(ring))
             .h(px(12.))
             .map(|d| if bottom { d.bottom_0() } else { d.top_0() })
             .bg(if bottom {
@@ -1019,7 +1048,11 @@ impl Sidebar {
                                 .id("filter-input")
                                 .flex_1()
                                 .min_w_0()
-                                .child(Input::new(&filter.input).appearance(false))
+                                .child(
+                                    Input::new(&filter.input)
+                                        .aria_label("Filter threads")
+                                        .appearance(false),
+                                )
                                 .probe(),
                         )
                         .child(
@@ -1084,6 +1117,7 @@ impl Sidebar {
         Some(
             div()
                 .id("confirm-layer")
+                // a11y: the backdrop; Escape and Cancel do the same.
                 .absolute()
                 .inset_0()
                 .flex()
@@ -1099,6 +1133,7 @@ impl Sidebar {
                 .child(
                     div()
                         .id("confirm")
+                        .named(gpui_kit::Role::AlertDialog, confirm.title.clone())
                         .flex()
                         .flex_col()
                         .gap(px(12.))
@@ -1151,7 +1186,8 @@ impl Sidebar {
                                         ),
                                 ),
                         )
-                        .probe(),
+                        .probe()
+                        .focus_trap("confirm", &self.modal.handle),
                 )
                 .probe()
                 .into_any_element(),
@@ -1173,6 +1209,8 @@ impl Render for Sidebar {
             )
         };
         let tree: Tree = self.tree(cx);
+        self.modal
+            .sync(self.confirm.is_some(), &self.focus, window, cx);
         let keyboard = window.last_input_was_keyboard() && self.focus.contains_focused(window, cx);
         let paint = Paint {
             palette,
@@ -1287,8 +1325,15 @@ impl Render for Sidebar {
 
         div()
             .id("sidebar")
+            // Before `track_focus`, so the dump sees the focus (as for the other lists).
+            .probe()
             .key_context(keys::CONTEXT)
             .track_focus(&self.focus)
+            .control(
+                gpui_kit::Role::Tree,
+                "Projects and threads",
+                palette.ring.hsla(),
+            )
             .on_action(
                 cx.listener(|this, _: &keys::NextRow, window, cx| this.on_move(true, window, cx)),
             )
@@ -1368,6 +1413,5 @@ impl Render for Sidebar {
             )
             .child(footer)
             .children(confirm)
-            .probe()
     }
 }

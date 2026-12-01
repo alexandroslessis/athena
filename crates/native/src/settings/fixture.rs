@@ -162,6 +162,13 @@ impl FixtureSettings {
         }
     }
 
+    /// No endpoint and no default: what a new install reads (the welcome page).
+    pub fn without_endpoints(&self) {
+        let mut data = self.data.lock().unwrap_or_else(|e| e.into_inner());
+        data.endpoints.clear();
+        data.current = Current::default();
+    }
+
     /// Every change that reached it, in order.
     pub fn ops(&self) -> Vec<Op> {
         self.ops.lock().unwrap_or_else(|e| e.into_inner()).clone()

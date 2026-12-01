@@ -6,19 +6,27 @@
 //! element dump), `testing` (layout checks, in tests and with `--features dev`), and the gallery's
 //! snapshot tests (`cargo test -p hermes-native --features snapshots`).
 
+#[cfg(test)]
+mod a11y_tests;
 pub mod app;
+pub mod app_id;
 pub mod design;
 pub mod dev;
 pub mod dev_send;
 pub mod fake;
 pub mod gallery;
+#[cfg(test)]
+mod keyboard_tests;
 pub mod keymap;
 pub mod model;
 pub mod notify;
 #[cfg(test)]
 mod notify_tests;
+pub mod onboarding;
 pub mod palette;
 pub mod panel;
+#[cfg(test)]
+mod scale_tests;
 pub mod settings;
 pub mod sidebar;
 pub mod spike;

@@ -117,6 +117,8 @@ pub struct UiState {
     pub sidebar: PaneState,
     /// The right panel (closed by default).
     pub right_panel: PaneState,
+    /// The first-run welcome page was passed (`onboarding.rs`).
+    pub welcome_done: bool,
     /// The bottom drawer (closed by default).
     pub drawer: PaneState,
     /// The theme's name (`None`: follow the system's light or dark).
@@ -153,6 +155,7 @@ impl Default for UiState {
             drafts: Drafts::default(),
             notifications: true,
             editor: Default::default(),
+            welcome_done: false,
         }
     }
 }
@@ -271,6 +274,9 @@ impl UiState {
             editor: part("editor")
                 .and_then(|v| serde_json::from_value(v).ok())
                 .unwrap_or_default(),
+            welcome_done: part("welcome_done")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
         }
         .sanitized()
     }

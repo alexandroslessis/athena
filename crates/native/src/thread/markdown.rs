@@ -180,7 +180,7 @@ fn style(cx: &App) -> TextViewStyle {
     } else {
         // `bg-secondary border-border/70`
         code.bg(palette.secondary.hsla())
-            .border_color(palette.border.with_alpha(179).hsla())
+            .border_color(palette.border.fade(179).hsla())
     };
     let mut table = StyleRefinement::default().rounded(radius::LG);
     table.overflow.x = Some(Overflow::Scroll);

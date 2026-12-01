@@ -31,6 +31,7 @@
 
 use std::ops::Range;
 
+use crate::design::a11y::AccessibleExt as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, ElementId, Entity, EventEmitter, FocusHandle,
     Focusable, InteractiveElement as _, IntoElement, ParentElement as _, Render, ScrollStrategy,
@@ -180,7 +181,7 @@ impl FilesPanel {
             view,
             mode: Mode::Tree,
             scroll: UniformListScrollHandle::new(),
-            focus: cx.focus_handle(),
+            focus: cx.focus_handle().tab_stop(true),
             visible: false,
             generation: 0,
             reveal: None,
@@ -502,6 +503,7 @@ impl FilesPanel {
             .child(
                 div()
                     .id("files-search")
+                    .control(gpui_kit::Role::Button, "Search files", palette.ring.hsla())
                     .flex()
                     .items_center()
                     .gap(px(8.))
@@ -575,6 +577,10 @@ impl FilesPanel {
                     palette.foreground.hsla()
                 };
                 base.cursor_pointer()
+                    .named(gpui_kit::Role::TreeItem, super::fs::shown_name(&row.name))
+                    .aria_selected(selected)
+                    .when(is_dir, |d| d.aria_expanded(open))
+                    .when(selected, |d| d.aria_active_descendant())
                     .when(selected, |d| d.bg(palette.accent.hsla()))
                     .hover(move |s| s.bg(palette.accent.hsla().opacity(0.6)))
                     .on_click(cx.listener(move |this, _, window, cx| this.click(ix, window, cx)))
@@ -723,8 +729,11 @@ impl Render for FilesPanel {
         let palette = cx.design_theme().palette;
         let root = div()
             .id("files-panel")
+            .probe()
             .key_context(CONTEXT)
             .track_focus(&self.focus)
+            .control(gpui_kit::Role::Tree, "Project files", palette.ring.hsla())
+            // With a button of the toolbar focused, Enter and Space are the button's.
             .on_action(cx.listener(|this, _: &TreeDown, _, cx| this.key(Step::Down, cx)))
             .on_action(cx.listener(|this, _: &TreeUp, _, cx| this.key(Step::Up, cx)))
             .on_action(cx.listener(|this, _: &TreeFirst, _, cx| this.key(Step::First, cx)))
@@ -732,7 +741,13 @@ impl Render for FilesPanel {
             .on_action(cx.listener(|this, _: &TreeExpand, _, cx| this.key(Step::Expand, cx)))
             .on_action(cx.listener(|this, _: &TreeCollapse, _, cx| this.key(Step::Collapse, cx)))
             .on_action(
-                cx.listener(|this, _: &TreeActivate, window, cx| this.key_activate(window, cx)),
+                cx.listener(|this, _: &TreeActivate, window, cx| {
+                    if !this.focus.is_focused(window) {
+                        cx.propagate();
+                        return;
+                    }
+                    this.key_activate(window, cx)
+                }),
             )
             .flex()
             .flex_col()
@@ -740,11 +755,8 @@ impl Render for FilesPanel {
             .min_h_0()
             .text_color(palette.foreground.hsla());
         match self.mode {
-            Mode::File => root.child(self.view.clone()).probe(),
-            Mode::Tree => root
-                .child(self.toolbar(cx))
-                .child(self.tree_body(cx))
-                .probe(),
+            Mode::File => root.child(self.view.clone()),
+            Mode::Tree => root.child(self.toolbar(cx)).child(self.tree_body(cx)),
         }
     }
 }

@@ -7,8 +7,9 @@
 #   1. Checks: the GitHub CLI (`gh`) is installed and signed in; the working tree is clean; you are
 #      on `main` and everything is pushed; the version in tauri.conf.json, crates/desktop/Cargo.toml
 #      and Cargo.lock agree; the tag `v<version>` doesn't exist yet.
-#   2. Builds Hermes's frontend (scripts/build-hermes-webapp.ps1) and the installer (Tauri's NSIS
-#      bundle), into -TargetDir (default target\release-build; theirs never locks a running app).
+#   2. Builds Hermes's frontend (scripts/build-hermes-webapp.ps1) and the installer with both apps
+#      (scripts/build-installer.ps1: Tauri's NSIS bundle plus hermes-native.exe), into -TargetDir
+#      (default target\release-build; theirs never locks a running app).
 #   3. Writes a SHA-256 file next to the installer and creates the release `v<version>` on the
 #      commit you are on, with both files attached. Release notes: -Notes <file>, else GitHub's
 #      generated list of what changed since the last release.
@@ -84,17 +85,9 @@ if ($SkipBuild) {
     Step 'Building Hermes''s frontend'
     & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'build-hermes-webapp.ps1')
     if ($LASTEXITCODE -ne 0) { Fail 'The frontend build failed.' }
-    Step 'Building the app and the installer (the first build takes 10+ minutes)'
-    $env:CARGO_TARGET_DIR = $TargetDir
-    $nodeDir = Join-Path $root 'tools\node'
-    if (Test-Path $nodeDir) { $env:PATH = "$nodeDir;$env:PATH" }
-    Push-Location (Join-Path $root 'crates\desktop')
-    try {
-        npx -y '@tauri-apps/cli@2' build
-        if ($LASTEXITCODE -ne 0) { Fail 'The installer build failed.' }
-    } finally {
-        Pop-Location
-    }
+    Step 'Building both apps and the installer (the first build takes 20+ minutes)'
+    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'build-installer.ps1') -TargetDir $TargetDir
+    if ($LASTEXITCODE -ne 0) { Fail 'The installer build failed.' }
     if (-not (Test-Path $installer)) { Fail "The build finished but $installer is not there." }
 }
 

@@ -37,6 +37,7 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use crate::design::a11y::AccessibleExt as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClickEvent, ClipboardEntry, Context, ElementId, Entity,
     EntityInputHandler as _, EventEmitter, ExternalPaths, FocusHandle, Focusable, FontWeight,
@@ -49,6 +50,7 @@ use gpui_kit::{
         Icon, Sizable as _, Size as KitSize,
         input::{
             Enter, Escape, IndentInline, Input, InputContent, InputEvent, InputState, MoveDown,
+            OutdentInline,
             MoveUp, Paste, Textarea, TextareaState,
         },
     },
@@ -834,10 +836,17 @@ impl Render for ComposerView {
                                     cx.stop_propagation();
                                 }
                             }))
+                            // Tab accepts a suggestion; with none open it moves on, as in
+                            // every other control (the message box is not a focus trap).
                             .capture_action(cx.listener(|this, _: &IndentInline, window, cx| {
-                                if this.suggest_key(Key::Tab, window, cx) {
-                                    cx.stop_propagation();
+                                if !this.suggest_key(Key::Tab, window, cx) {
+                                    window.focus_next(cx);
                                 }
+                                cx.stop_propagation();
+                            }))
+                            .capture_action(cx.listener(|_, _: &OutdentInline, window, cx| {
+                                window.focus_prev(cx);
+                                cx.stop_propagation();
                             }))
                             .capture_action(cx.listener(|this, _: &Escape, window, cx| {
                                 if this.suggest_key(Key::Escape, window, cx) || this.escape_ask(window, cx) {
@@ -851,6 +860,7 @@ impl Render for ComposerView {
                             }))
                             .child(
                                 Textarea::new(&self.input)
+                                    .aria_label("Message")
                                     .token(strip::chip_element)
                                     .appearance(false)
                                     .bordered(false),
@@ -959,10 +969,14 @@ impl ComposerView {
         let view = cx.entity();
         let tip: SharedString = tip.to_string().into();
         let tip_view = tip.clone();
+        // The button's ground is the ring's colour (`primary`): its ring is drawn in the icon's.
+        let ring = palette.message_action_foreground.hsla();
         div()
             .child(
                 base::Button::new(id)
                     .tab_stop(true)
+                    // The keyboard's ring (`design::a11y`), inside the round button.
+                    .focus_visible(move |s| s.shadow(crate::design::a11y::ring(ring)))
                     .disabled(disabled)
                     .flex()
                     .items_center()
@@ -1192,6 +1206,12 @@ impl ComposerView {
             let selected = mode == current;
             div()
                 .id(ElementId::Name(format!("mode-option-{}", mode.id()).into()))
+                .control(
+                    gpui_kit::Role::MenuItem,
+                    format!("Mode: {}", mode.label()),
+                    palette.ring.hsla(),
+                )
+                .aria_selected(selected)
                 .flex()
                 .flex_1()
                 .items_center()
@@ -1371,6 +1391,12 @@ impl ComposerView {
                 let (pick_provider, pick_model) = (provider.clone(), model.clone());
                 div()
                     .id(ElementId::Name(format!("model-option-{ix}").into()))
+                    .control(
+                        gpui_kit::Role::MenuItem,
+                        format!("{model}, {provider}"),
+                        palette.ring.hsla(),
+                    )
+                    .aria_selected(selected)
                     .flex()
                     .items_center()
                     .gap(px(8.))
@@ -1416,6 +1442,8 @@ impl ComposerView {
             let selected = id == picked;
             div()
                 .id(ElementId::Name(format!("effort-{id}").into()))
+                .control(gpui_kit::Role::MenuItem, format!("Effort {label}"), palette.ring.hsla())
+                .aria_selected(selected)
                 .flex()
                 .items_center()
                 .justify_between()
@@ -1469,7 +1497,10 @@ impl ComposerView {
                             .py(px(6.))
                             .border_b_1()
                             .border_color(palette.border.hsla())
-                            .child(Input::new(&self.search).appearance(false).bordered(false))
+                            .child(Input::new(&self.search)
+                                    .aria_label("Search models")
+                                    .appearance(false)
+                                    .bordered(false))
                             .probe(),
                     )
                     .child(
@@ -1575,8 +1606,11 @@ fn chip(
         palette.foreground.hsla(),
     );
     let tip: SharedString = tooltip.into();
+    let ring = palette.ring.hsla();
     base::Button::new(id)
         .tab_stop(true)
+        // The keyboard's ring, as every other control's (`design::a11y`).
+        .focus_visible(move |s| s.shadow(crate::design::a11y::ring(ring)))
         .selected(selected)
         .flex()
         .items_center()

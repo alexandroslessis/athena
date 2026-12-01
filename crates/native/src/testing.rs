@@ -210,7 +210,7 @@ impl Checks<'_> {
             // inside them may run past their top or bottom, never past their sides.
             let vertical_only = child.path[entry.path.len()..child.path.len() - 1]
                 .iter()
-                .any(|s| matches!(s.as_str(), "settings-page" | "settings-sections"));
+                .any(|s| matches!(s.as_str(), "settings-page" | "settings-sections" | "welcome-scroll"));
             if vertical_only {
                 let (outer, inner) = (&entry.bounds, &child.bounds);
                 if inner.origin.x + px(SLACK) < outer.origin.x
@@ -428,6 +428,7 @@ mod tests {
             focused: None,
             disabled: false,
             label: None,
+            role: None,
         }
     }
 

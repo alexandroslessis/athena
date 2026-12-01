@@ -54,9 +54,26 @@ fn render_story(
     story: &'static Story,
     theme: ThemeChoice,
 ) -> RgbaImage {
+    render_story_at(cx, story, theme, None)
+}
+
+/// [`render_story`] as a display at `scale` would draw it (`None`: the test window's own, 2).
+fn render_story_at(
+    cx: &mut HeadlessAppContext,
+    story: &'static Story,
+    theme: ThemeChoice,
+    scale: Option<f32>,
+) -> RgbaImage {
     let crops: Vec<RgbaImage> = (0..story.states.len())
         .map(|state| {
             let window = open_story(cx, story, state, theme);
+            if let Some(scale) = scale {
+                cx.update_window(window, |_, window, _| window.set_scale_factor(scale))
+                    .expect("scale the story window");
+                cx.run_until_parked();
+                crate::testing::draw(cx, window);
+                crate::testing::draw(cx, window);
+            }
             let (image, bounds, scale) = cx
                 .update_window(window, |_, window, _| {
                     let image = window.render_to_image();
@@ -215,6 +232,27 @@ fn every_story_matches_its_snapshot() {
         failures.len(),
         failures.join("\n  ")
     );
+}
+
+/// Every story at 100% and 150%, for a person to look at (`<target>/snapshots/scale-<percent>/`):
+/// not baselines (`scale_tests.rs` has the checks). Run with `--ignored other_scales`.
+#[core::prelude::v1::test]
+#[ignore = "writes pictures to look at, a few minutes; run with --ignored other_scales"]
+fn other_scales_are_rendered_for_review() {
+    let mut cx = rendering_app();
+    for scale in [1., 1.5] {
+        let out = output_dir().join(format!("scale-{}", (scale * 100.) as u32));
+        std::fs::create_dir_all(&out).expect("create the output folder");
+        for story in all() {
+            for theme in story.themes.pair() {
+                let name = format!("{}-{}", story.name, theme.slug());
+                progress(&format!("{name} at {scale}"));
+                render_story_at(&mut cx, story, theme, Some(scale))
+                    .save(out.join(format!("{name}.png")))
+                    .expect("write the picture");
+            }
+        }
+    }
 }
 
 /// The same story rendered twice gives the same pixels, so a difference means a change.

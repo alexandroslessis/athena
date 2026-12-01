@@ -25,6 +25,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use crate::design::a11y::AccessibleExt as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, EntityId, EventEmitter, FocusHandle,
     Focusable, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
@@ -312,6 +313,7 @@ impl TerminalGroup {
         let palette = cx.design_theme().palette;
         div()
             .id(id)
+            .control(gpui_kit::Role::Button, tooltip, palette.ring.hsla())
             .flex()
             .items_center()
             .justify_center()
@@ -336,7 +338,7 @@ impl TerminalGroup {
             div()
                 .w(px(1.))
                 .h(px(16.))
-                .bg(palette.border.with_alpha(204).hsla())
+                .bg(palette.border.fade(204).hsla())
         };
         div()
             .id("terminal-toolbar")
@@ -349,7 +351,7 @@ impl TerminalGroup {
             .overflow_hidden()
             .rounded(radius::MD)
             .border_1()
-            .border_color(palette.border.with_alpha(204).hsla())
+            .border_color(palette.border.fade(204).hsla())
             .bg(palette.background.hsla())
             .child(self.tool_button(
                 "terminal-new",
@@ -380,7 +382,7 @@ impl TerminalGroup {
             .h(px(HEADER_HEIGHT))
             .flex_shrink_0()
             .border_b_1()
-            .border_color(palette.border.with_alpha(179).hsla())
+            .border_color(palette.border.fade(179).hsla())
             .child(self.tool_button(
                 "terminal-new",
                 IconName::Plus,
@@ -388,12 +390,7 @@ impl TerminalGroup {
                 |this, window, cx| this.new_terminal(window, cx),
                 cx,
             ))
-            .child(
-                div()
-                    .w(px(1.))
-                    .h_full()
-                    .bg(palette.border.with_alpha(179).hsla()),
-            )
+            .child(div().w(px(1.)).h_full().bg(palette.border.fade(179).hsla()))
             .child(self.tool_button(
                 "terminal-close",
                 IconName::Trash,
@@ -408,6 +405,8 @@ impl TerminalGroup {
             let id = terminal.entity_id();
             div()
                 .id(SharedString::from(format!("terminal-row:{ix}")))
+                .control(gpui_kit::Role::Tab, label.clone(), palette.ring.hsla())
+                .aria_selected(active)
                 .flex()
                 .items_center()
                 .gap(px(4.))
@@ -423,7 +422,7 @@ impl TerminalGroup {
                     palette.muted_foreground.hsla()
                 })
                 .when(active, |d| d.bg(palette.accent.hsla()))
-                .hover(move |s| s.bg(palette.accent.with_alpha(179).hsla()))
+                .hover(move |s| s.bg(palette.accent.fade(179).hsla()))
                 .on_click(cx.listener(move |this, _, window, cx| this.activate(ix, window, cx)))
                 .child(icon(IconName::SquareTerminal).size(px(12.)).flex_shrink_0())
                 .child(
@@ -438,6 +437,11 @@ impl TerminalGroup {
                 .child(
                     div()
                         .id(SharedString::from(format!("terminal-row-close:{ix}")))
+                        .control(
+                            gpui_kit::Role::Button,
+                            format!("Close terminal {}", ix + 1),
+                            palette.ring.hsla(),
+                        )
                         .flex_shrink_0()
                         .rounded(radius::SM)
                         .text_color(palette.muted_foreground.hsla())
@@ -459,8 +463,8 @@ impl TerminalGroup {
             .flex_shrink_0()
             .h_full()
             .border_1()
-            .border_color(palette.border.with_alpha(179).hsla())
-            .bg(palette.muted.with_alpha(26).hsla())
+            .border_color(palette.border.fade(179).hsla())
+            .bg(palette.muted.fade(26).hsla())
             .child(header)
             .child(
                 div()

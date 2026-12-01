@@ -80,6 +80,9 @@ mod imp {
         pub hovered: Option<bool>,
         /// The width its text needs on one line, for `.probe_text(..)`.
         pub text_width: Option<Pixels>,
+        /// It draws the focus ring of [`crate::design::a11y::ring`]: it holds the keyboard
+        /// (Kit's observation does not see a focus handle GPUI made for a `control`).
+        pub ring: bool,
     }
 
     type WindowKey = usize;
@@ -192,6 +195,10 @@ mod imp {
                     text_color: text_style.color,
                     hovered: hitbox.as_ref().map(|hitbox| hitbox.is_hovered(window)),
                     text_width,
+                    ring: style.box_shadow.iter().any(|shadow| {
+                        shadow.inset
+                            && shadow.spread_radius.as_f32() == crate::design::a11y::RING_WIDTH
+                    }),
                 };
                 let key = (window_key(window), global_id.to_vec());
                 FACTS.with(|facts| facts.borrow_mut().insert(key, recorded));

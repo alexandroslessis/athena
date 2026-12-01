@@ -30,6 +30,10 @@
 //! It prints `first-frame-ms=<n>` on stderr once the first frame has been drawn, counted from
 //! the start of `main` (the process's own start-up before `main` is not included).
 
+// A release build is a window program: no console opens beside it from the Start menu. (Output
+// redirected to a file or a pipe, as the live checks do, still arrives.)
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 use std::time::{Duration, Instant};
 
 use gpui_kit::*;

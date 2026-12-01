@@ -313,11 +313,18 @@ fn the_editor_takes_real_typing_enter_tab_undo_and_escape_asks() {
     rig.keys("ctrl-y");
     let redone = typed(&mut rig);
     assert_eq!(redone, "first line\nsecond line", "redo");
-    // Tab neither inserts a character nor saves; the caret stays in the editor (Kit's textarea
-    // has no indent on Tab; the review recorded it).
+    // Tab indents by two spaces and the caret stays (CP8.1); F6 leaves the editor, Shift+Tab
+    // goes back a control; nothing saves.
     rig.keys("tab");
-    assert_eq!(typed(&mut rig), redone);
+    let indented = format!("{redone}  ");
+    assert_eq!(typed(&mut rig), indented);
     assert!(focused(&mut rig));
+    rig.keys("f6");
+    assert!(!focused(&mut rig), "F6 leaves the editor");
+    focus(&mut rig);
+    rig.keys("shift-tab");
+    assert!(!focused(&mut rig), "Shift+Tab leaves it too");
+    assert_eq!(typed(&mut rig), indented, "and neither changes the text");
     assert!(rig.fixture().ops().is_empty());
     // Escape with unsaved text asks first, wherever the focus is.
     focus(&mut rig);

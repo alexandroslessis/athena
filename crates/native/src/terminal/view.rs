@@ -37,6 +37,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
+use crate::design::a11y::AccessibleExt as _;
 use alacritty_terminal::grid::Scroll;
 use alacritty_terminal::index::Side;
 use alacritty_terminal::selection::SelectionType;
@@ -274,7 +275,8 @@ impl TerminalView {
     ) -> Self {
         let colors = TermColors::of(cx.design_theme());
         let emulator = Emulator::new(usize::from(cols), usize::from(rows), colors);
-        let focus = cx.focus_handle();
+        // A Tab stop: F6 and Shift+F6 walk to it (Tab itself is the shell's).
+        let focus = cx.focus_handle().tab_stop(true);
         let subscriptions = vec![
             cx.on_focus(&focus, window, |this, _, cx| this.focus_changed(true, cx)),
             cx.on_blur(&focus, window, |this, _, cx| this.focus_changed(false, cx)),
@@ -918,6 +920,7 @@ impl TerminalView {
         Some(
             div()
                 .id("terminal-scrolled")
+                .named(gpui_kit::Role::Button, "Scroll to the bottom")
                 .absolute()
                 .right(px(12.))
                 .bottom(px(8.))
@@ -1028,6 +1031,14 @@ impl Render for TerminalView {
         let has_link = self.hover_link.is_some();
         div()
             .id(SharedString::from(format!("terminal-{}", self.number)))
+            .named(
+                gpui_kit::Role::Terminal,
+                format!(
+                    "Terminal {}. Tab goes to the shell; F6 leaves the terminal.",
+                    self.number
+                ),
+            )
+            .probe()
             .key_context(CONTEXT)
             .track_focus(&self.focus)
             .relative()
@@ -1066,7 +1077,6 @@ impl Render for TerminalView {
             .child(grid)
             .children(self.status_overlay(cx))
             .children(self.scrolled_indicator(cx))
-            .probe()
     }
 }
 

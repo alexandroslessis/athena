@@ -47,6 +47,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use crate::design::a11y::AccessibleExt as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClickEvent, ClipboardItem, Context, Entity, EventEmitter,
     FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
@@ -646,6 +647,7 @@ impl Render for ThreadHeader {
             let app = self.app.clone();
             div()
                 .id("header-project")
+                .control(gpui_kit::Role::Button, hint.clone(), palette.ring.hsla())
                 .flex()
                 .items_center()
                 .gap(px(6.))
@@ -691,7 +693,11 @@ impl Render for ThreadHeader {
                 .border_color(palette.ring.hsla())
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(palette.foreground.hsla())
-                .child(Input::new(&rename.input).appearance(false))
+                .child(
+                    Input::new(&rename.input)
+                        .aria_label("Thread title")
+                        .appearance(false),
+                )
                 .probe()
                 .into_any_element(),
             None => {
@@ -712,6 +718,10 @@ impl Render for ThreadHeader {
                     .child(
                         div()
                             .id("header-title")
+                            .named(
+                                gpui_kit::Role::Button,
+                                format!("Thread title: {}", crumbs.title),
+                            )
                             .min_w_0()
                             .overflow_hidden()
                             .whitespace_nowrap()

@@ -71,6 +71,9 @@ pub struct Entry {
     pub disabled: bool,
     /// Its accessible label, when it has one.
     pub label: Option<String>,
+    /// Its accessible role (`Button`, `TreeItem`), when it has one: without one it is not in the
+    /// accessibility tree.
+    pub role: Option<String>,
 }
 
 impl Entry {
@@ -158,9 +161,13 @@ impl Dump {
                         .map(Color::from),
                     text_width: probe.as_ref().and_then(|p| p.text_width),
                     hovered,
-                    focused: focused(&snapshot),
+                    focused: match probe.as_ref().is_some_and(|p| p.ring) {
+                        true => Some(true),
+                        false => focused(&snapshot),
+                    },
                     disabled: snapshot.disabled() == Some(true),
                     label: snapshot.label().map(str::to_string),
+                    role: snapshot.role().map(|role| format!("{role:?}")),
                 }
             })
             .collect();

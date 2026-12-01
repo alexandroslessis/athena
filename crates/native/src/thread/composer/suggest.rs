@@ -23,6 +23,7 @@
 
 use std::ops::Range;
 
+use crate::design::a11y::AccessibleExt as _;
 use gpui_kit::{
     AnyElement, App, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Window,
@@ -393,6 +394,8 @@ impl ComposerView {
             let (glyph, label, description, badge) = entry_parts(entry);
             div()
                 .id(("suggest-item", ix))
+                .named(gpui_kit::Role::ListBoxOption, label.clone())
+                .aria_selected(active)
                 .flex()
                 .flex_shrink_0()
                 .items_center()

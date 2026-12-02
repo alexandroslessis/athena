@@ -24,6 +24,7 @@
 //!
 //! Not copied: the preview pane and the "Back" footer.
 
+use crate::menu::FieldMenu as _;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -297,7 +298,9 @@ impl FileFinder {
     }
 
     fn new_idle(app: Entity<AppModel>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let query = cx.new(|cx| InputState::new(window, cx).placeholder("Search files..."));
+        let query = cx.new(|cx| InputState::new(window, cx)
+            .context_menu(false)
+            .placeholder("Search files..."));
         let subscription =
             cx.subscribe_in(
                 &query,
@@ -643,7 +646,7 @@ impl Render for FileFinder {
                             .text_color(palette.muted_foreground.hsla()),
                     )
                     .child(
-                        div().flex_1().child(
+                        div().flex_1().field_menu(&self.query).child(
                             Input::new(&self.query)
                                 .aria_label("Go to file")
                                 .appearance(false),

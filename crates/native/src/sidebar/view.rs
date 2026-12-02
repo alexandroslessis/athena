@@ -336,7 +336,9 @@ impl Sidebar {
     }
 
     fn make_filter(window: &mut Window, cx: &mut Context<Self>) -> Filter {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Filter threads"));
+        let input = cx.new(|cx| InputState::new(window, cx)
+                .context_menu(false)
+                .placeholder("Filter threads"));
         let subscription = cx.subscribe_in(
             &input,
             window,
@@ -490,7 +492,7 @@ impl Sidebar {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Rename {
-        let input = cx.new(|cx| InputState::new(window, cx));
+        let input = cx.new(|cx| InputState::new(window, cx).context_menu(false));
         input.update(cx, |input, cx| {
             input.set_value(current, window, cx);
             input.select_all(window, cx);
@@ -502,7 +504,9 @@ impl Sidebar {
                 InputEvent::PressEnter { .. } => this.commit_rename(window, cx),
                 // Zed's project panel: a click elsewhere in the window keeps the name; the window
                 // losing the focus (Alt+Tab) leaves the field open.
-                InputEvent::Blur if window.is_window_active() => this.commit_rename(window, cx),
+                InputEvent::Blur if window.is_window_active() && !crate::menu::is_open(window, cx) => {
+                    this.commit_rename(window, cx)
+                }
                 _ => {}
             },
         );

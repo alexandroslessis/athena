@@ -15,6 +15,7 @@ mod frame;
 mod details;
 mod header;
 mod hermes;
+mod menus;
 mod panel;
 mod panel_files;
 mod settings;
@@ -133,6 +134,8 @@ register_stories![
     design::TOOLTIP,
     design::TOAST,
     design::EMPTY_STATE,
+    menus::CONTEXT_MENUS,
+    menus::TOOL_SELECTION,
     design::MIDDLE_TRUNCATE,
     frame::TITLE_BAR,
     frame::PALETTE,

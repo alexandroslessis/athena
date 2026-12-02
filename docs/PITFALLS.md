@@ -428,6 +428,14 @@ ACP mode (`--acp`, [docs/acp/](acp/README.md)):
 - **Interactive content cannot sit inside the title bar's drag zone** (CP4.3): Windows' hit test answers
   "caption" for the whole zone, so a button or field inside would never get its click. The thread header is a
   *sibling* of the drag zone (`TitleBar::header`), which keeps at least 24 px; only plain text goes inside.
+- **Every Kit text field brings a native Windows menu** (`Input`, `Textarea`, `Editor`; on a code
+  editor with "Go to Definition" and "Show Code Actions"). Make the state with `.context_menu(false)`
+  and put `.field_menu(&state)` (`menu::FieldMenu`) on the box around it. Our menu takes the focus:
+  a blur handler that commits must ignore a blur while `menu::is_open`, and an `on_mouse_down_out`
+  that closes a popover must ignore the press too.
+- **Kit's window selection cannot cover a virtual list** (it is dropped when an endpoint's element
+  leaves the window). Tool content uses `select::Block` instead; new text in a card goes through it
+  (`block.text` / `block.row`) or it cannot be selected.
 - **`gpui_kit::test`'s `pointer_down` always sends `click_count: 1`**: a double click is two
   `MouseDownEvent`/`MouseUpEvent` pairs dispatched by hand with `click_count` 1 then 2 (`header_tests.rs`).
 - **A Kit `dropdown_menu` needs Kit's own `Button`** (`DropdownMenu` is implemented for it only), so the header's

@@ -19,6 +19,7 @@
 //!
 //! Gallery stories: `sidebar`, `sidebar-more`, `empty-states`.
 
+use crate::menu::FieldMenu as _;
 use crate::design::a11y::AccessibleExt as _;
 use gpui_kit::component::FocusTrapElement as _;
 use gpui_kit::{
@@ -60,6 +61,11 @@ pub const ROW_HEIGHT: f32 = 36.;
 pub const ROW_INSET: f32 = 36.;
 /// The side padding of a row (`px-2.5`).
 pub const ROW_PAD: f32 = 10.;
+/// For a rename field's menu: the name is kept when the menu is left for somewhere else.
+fn commit_rename(sidebar: gpui_kit::Entity<Sidebar>) -> impl Fn(&mut Window, &mut App) {
+    move |window, cx| sidebar.update(cx, |s, cx| s.commit_rename(window, cx))
+}
+
 /// The left padding of Kit's (medium) input, which the rename field pulls back.
 const RENAME_PAD: gpui_kit::Pixels = gpui_kit::px(10.);
 
@@ -299,6 +305,7 @@ impl Sidebar {
         let title: AnyElement = match self.renaming_thread(&id) {
             Some(input) => div()
                 .id(dom_id("rename", &id))
+                .field_menu_then(input, commit_rename(sidebar.clone()))
                 .flex_1()
                 .min_w_0()
                 // Zed's rename (`project_panel`): an inset field with a border, on the
@@ -649,6 +656,7 @@ impl Sidebar {
         let name: AnyElement = match self.renaming_project(&id) {
             Some(input) => div()
                 .id(dom_id("rename", &id))
+                .field_menu_then(input, commit_rename(cx.entity()))
                 .flex_1()
                 .min_w_0()
                 // Zed's rename (`project_panel`): an inset field with a border, on the
@@ -1165,6 +1173,7 @@ impl Sidebar {
                                 .id("filter-input")
                                 .flex_1()
                                 .min_w_0()
+                                .field_menu(&filter.input)
                                 .child(
                                     Input::new(&filter.input)
                                         .aria_label("Filter threads")

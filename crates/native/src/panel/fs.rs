@@ -45,6 +45,9 @@ pub const LIST_LIMIT: usize = 10_000;
 pub const HIGHLIGHT_MAX: u64 = 2 * 1024 * 1024;
 /// A file larger than this is not opened (the editor is offered instead).
 pub const OPEN_MAX: u64 = 20 * 1024 * 1024;
+/// "Copy contents" copies a file up to this size (the clipboard and the programs pasted into take
+/// a few megabytes well; more is a job for the editor).
+pub const COPY_MAX: u64 = 5 * 1024 * 1024;
 /// The finder indexes at most this many files.
 pub const INDEX_LIMIT: usize = 200_000;
 /// The finder's index grows in batches of this many paths.
@@ -678,8 +681,81 @@ pub fn classify(name: &str, bytes: Vec<u8>, size: u64) -> Content {
     })
 }
 
+/// What "Copy contents" puts on the clipboard.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Copied {
+    /// The whole text: no cut lines, no byte order mark.
+    pub text: String,
+    /// The bytes were not all valid UTF-8; the wrong ones were replaced with U+FFFD.
+    pub lossy: bool,
+}
+
+/// The text of the file called `name` with these bytes, or why it is not copied.
+pub fn copyable(rel: &str, name: &str, bytes: Vec<u8>) -> Result<Copied, String> {
+    let size = bytes.len() as u64;
+    if size > COPY_MAX {
+        return Err(too_large_to_copy(rel, size));
+    }
+    // An SVG is a picture whose file is text.
+    if language_of(name) != "svg" {
+        if is_image_name(name) {
+            return Err(format!("{rel} is a picture, not text."));
+        }
+        if looks_binary(&bytes) {
+            return Err(format!("{rel} is not a text file."));
+        }
+    }
+    let lossy = std::str::from_utf8(&bytes).is_err();
+    let mut text = match String::from_utf8(bytes) {
+        Ok(text) => text,
+        Err(e) => String::from_utf8_lossy(e.as_bytes()).into_owned(),
+    };
+    if text.starts_with('\u{FEFF}') {
+        text.drain(..'\u{FEFF}'.len_utf8());
+    }
+    Ok(Copied { text, lossy })
+}
+
+pub fn too_large_to_copy(rel: &str, size: u64) -> String {
+    format!(
+        "{rel} is {}; files over {} are not copied. Open it in your editor to copy from there.",
+        human_size(size),
+        human_size(COPY_MAX)
+    )
+}
+
+/// The file `asked` names, whole, for the clipboard: read anew from the disk with the view's rules
+/// (inside the folder, no credentials, no link out), at most [`COPY_MAX`] bytes. Blocks.
+pub fn copy_file(root: &Path, asked: &str) -> Result<Copied, String> {
+    let (at, bytes) = read_bounded(root, asked, COPY_MAX).map_err(|refused| match refused {
+        Refused::TooLarge { path, size } => too_large_to_copy(&path, size),
+        other => other.message(),
+    })?;
+    copyable(&at.rel, &file_name(&at), bytes)
+}
+
+fn file_name(at: &Located) -> String {
+    at.abs
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
 /// Reads the file `asked` names (see [`locate`]), at most [`OPEN_MAX`] bytes of it.
 pub fn read_file(root: &Path, asked: &str) -> Result<FileRead, Refused> {
+    let (at, bytes) = read_bounded(root, asked, OPEN_MAX)?;
+    let size = bytes.len() as u64;
+    let name = file_name(&at);
+    Ok(FileRead {
+        content: classify(&name, bytes, size),
+        rel: at.rel,
+        name,
+        size,
+    })
+}
+
+/// The bytes of the file `asked` names, at most `max` of them (more is [`Refused::TooLarge`]).
+fn read_bounded(root: &Path, asked: &str, max: u64) -> Result<(Located, Vec<u8>), Refused> {
     use std::io::Read as _;
     let at = locate(root, asked)?;
     // A folder cannot be opened as a file on Windows: say what it is first.
@@ -687,7 +763,7 @@ pub fn read_file(root: &Path, asked: &str) -> Result<FileRead, Refused> {
     if !meta.is_file() {
         return Err(Refused::NotAFile(at.rel));
     }
-    if meta.len() > OPEN_MAX {
+    if meta.len() > max {
         return Err(Refused::TooLarge {
             path: at.rel,
             size: meta.len(),
@@ -701,26 +777,16 @@ pub fn read_file(root: &Path, asked: &str) -> Result<FileRead, Refused> {
     if !meta.is_file() {
         return Err(Refused::NotAFile(at.rel));
     }
-    let mut bytes = Vec::with_capacity(meta.len().min(OPEN_MAX) as usize);
+    let mut bytes = Vec::with_capacity(meta.len().min(max) as usize);
     (&file)
-        .take(OPEN_MAX + 1)
+        .take(max + 1)
         .read_to_end(&mut bytes)
         .map_err(|e| io_refusal(&e, asked))?;
     let size = bytes.len() as u64;
-    if size > OPEN_MAX {
+    if size > max {
         return Err(Refused::TooLarge { path: at.rel, size });
     }
-    let name = at
-        .abs
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    Ok(FileRead {
-        content: classify(&name, bytes, size),
-        rel: at.rel,
-        name,
-        size,
-    })
+    Ok((at, bytes))
 }
 
 /// Checks what a handle opened by `at` really is: a file on a disk (not a device or a pipe), whose
@@ -1465,6 +1531,55 @@ pub(crate) mod tests {
             Content::Text(text) => text,
             other => panic!("not text: {other:?}"),
         }
+    }
+
+    #[core::prelude::v1::test]
+    fn copy_contents_takes_the_whole_text_or_says_why_not() {
+        let dir = hermes_testdir::tempdir().unwrap();
+        let put = |name: &str, bytes: &[u8]| std::fs::write(dir.path().join(name), bytes).unwrap();
+        // A line the view cuts is copied whole; the byte order mark is not part of the text.
+        let long = format!("\u{FEFF}first\n{}\nlast\n", "x".repeat(LINE_MAX + 50));
+        put("long.txt", long.as_bytes());
+        let copied = copy_file(dir.path(), "long.txt").unwrap();
+        assert_eq!(copied.text, long.trim_start_matches('\u{FEFF}'));
+        assert!(!copied.lossy);
+        put("old.txt", &[b'c', b'a', b'f', 0xE9]);
+        let copied = copy_file(dir.path(), "old.txt").unwrap();
+        assert!(copied.lossy && copied.text == "caf\u{FFFD}");
+        put("logo.svg", b"<svg/>");
+        assert_eq!(copy_file(dir.path(), "logo.svg").unwrap().text, "<svg/>");
+        put("blob.bin", &[0, 1, 2, 0]);
+        assert_eq!(
+            copy_file(dir.path(), "blob.bin").unwrap_err(),
+            "blob.bin is not a text file."
+        );
+        put("pic.png", b"not really");
+        assert_eq!(
+            copy_file(dir.path(), "pic.png").unwrap_err(),
+            "pic.png is a picture, not text."
+        );
+        // At the limit it is copied; a byte over it is not read.
+        let file = std::fs::File::create(dir.path().join("big.log")).unwrap();
+        file.set_len(COPY_MAX + 1).unwrap();
+        drop(file);
+        let why = copy_file(dir.path(), "big.log").unwrap_err();
+        assert!(
+            why.contains("big.log is 5.0 MB") && why.contains("are not copied"),
+            "{why}"
+        );
+        put("fits.log", &vec![b'a'; COPY_MAX as usize]);
+        assert_eq!(
+            copy_file(dir.path(), "fits.log").unwrap().text.len(),
+            COPY_MAX as usize
+        );
+        // The view's path rules hold.
+        put(".env", b"KEY=1");
+        assert_eq!(
+            copy_file(dir.path(), ".env").unwrap_err(),
+            Refused::Sensitive.message()
+        );
+        assert!(copy_file(dir.path(), "../outside.txt").is_err());
+        assert!(copy_file(dir.path(), "missing.txt").is_err());
     }
 
     #[core::prelude::v1::test]

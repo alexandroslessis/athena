@@ -685,6 +685,36 @@ fn copy_message_puts_its_markdown_on_the_clipboard() {
     assert_eq!(rig.clipboard(), "Copy *me*, please.");
 }
 
+/// CP8.6 ([18]): a button held down is not drawn as it is only hovered.
+#[core::prelude::v1::test]
+fn a_copy_button_changes_colour_while_it_is_held_down() {
+    let items = vec![HistoryItem::Assistant {
+        text: "Copy me.".into(),
+        at_ms: NOW_MS,
+    }];
+    let mut rig = rig("press", Some(items), PAGE);
+    let reply = rig.key_of(0);
+    let button = format!("copy-message:{reply}");
+    rig.hover(&format!("assistant-body:{reply}"));
+    rig.hover(&button);
+    let palette = rig.cx.update(|cx| cx.design_theme().palette);
+    let hover = palette.accent;
+    let held = crate::design::button::pressed_fill(hover, palette.foreground, &palette);
+    assert_ne!(hover, held);
+    let is = |rig: &mut Rig, fill: crate::design::Color| {
+        let layout = rig.layout();
+        let mut check = layout.check();
+        check.background(&button, fill.hsla());
+        check.assert();
+    };
+    is(&mut rig, hover);
+    let at = rig.layout().bounds(&button).center();
+    rig.with_window(|window, cx| window.pointer_down(at, MouseButton::Left, cx));
+    is(&mut rig, held);
+    rig.with_window(|window, cx| window.pointer_up(at, MouseButton::Left, cx));
+    is(&mut rig, hover);
+}
+
 /// Selection runs in GPUI Kit's `TestAppContext` (fixed-width fake text): under the headless app
 /// with the real DirectWrite text system a drag selects nothing (docs/PITFALLS.md).
 #[gpui_kit::test]

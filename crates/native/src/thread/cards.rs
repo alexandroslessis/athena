@@ -9,6 +9,11 @@
 //! opened group draws its last 150 calls. Nothing here reads the core: clicks call the thread
 //! model, and "open the diff" / "open the screen" are actions the workspace answers.
 //!
+//! **Selecting** (CP8.6): what an opened card and a running card's preview show can be selected
+//! and copied (`crate::select`: one block per card body, one per preview; the heads are the
+//! open/close buttons and are not selectable). While a selection is in a running output the lines
+//! it was made in are held, and the card says so.
+//!
 //! t3code: `apps/web/src/components/chat/WorkLog.tsx` (the row: a 24 px line, a 16 px icon in a
 //! 24 px box, `text-sm` in `--secondary-label`, a 12 px chevron, `ms-7` details),
 //! `TimelineWorkGroupRows.tsx` (the group header), `TimelineWorkEntryRow.tsx`, `CommandBlock.tsx`
@@ -25,7 +30,7 @@ use crate::design::a11y::AccessibleExt as _;
 use gpui_kit::{
     AnyElement, App, ClipboardItem, ElementId, Entity, FontStyle, FontWeight, HighlightStyle, Hsla,
     InteractiveElement as _, IntoElement, ParentElement as _, ScrollStrategy, SharedString,
-    StatefulInteractiveElement as _, Styled as _, StyledText, UnderlineStyle,
+    StatefulInteractiveElement as _, Styled as _, UnderlineStyle,
     UniformListScrollHandle,
     assets::IconName,
     component::{ActiveTheme as _, Sizable as _, Size as KitSize},
@@ -49,6 +54,7 @@ use crate::design::{
     tokens::{radius, text},
 };
 use crate::dev::ProbeExt as _;
+use crate::select::Block;
 use crate::theme::DesignTheme as _;
 
 /// One line of output.
@@ -456,19 +462,31 @@ pub fn entry_view(
             d.child(body(model, row_key, e, &palette, dark, cx))
         })
         .when(!(e.open && expandable), |d| {
-            d.children(live_preview(e, &palette, dark, &mono))
+            d.children(live_preview(model, e, &palette, dark, &mono, cx))
         })
         .probe()
         .into_any_element()
 }
 
+/// The selectable text of a card (`kind`: its body, or its running preview).
+fn card_block(model: &Entity<ThreadModel>, kind: &str, entry: u64, cx: &App) -> Block {
+    let read = model.read(cx);
+    let started = model.clone();
+    Block::new(format!("{kind}:{}:{entry}", read.session()))
+        .home(read.selection_home())
+        .on_begin(move |_, cx| started.update(cx, |m, cx| m.selection_started(cx)))
+        .build(cx)
+}
+
 /// The end of a running command's output under its closed card, so it is seen as it arrives
 /// (finding 13); opening the card shows the whole tail the core sends.
 fn live_preview(
+    model: &Entity<ThreadModel>,
     e: &ToolEntry,
     palette: &Palette,
     dark: bool,
     mono: &SharedString,
+    cx: &App,
 ) -> Option<AnyElement> {
     if e.card.status != Status::Running {
         return None;
@@ -476,7 +494,9 @@ fn live_preview(
     let Detail::Command { output, .. } = &e.card.detail else {
         return None;
     };
-    let lines = output.lines()?;
+    let block = card_block(model, "live", e.key, cx);
+    // With a selection here these are the lines it was made in, not the newest.
+    let (part, lines, held) = block.lines("output", output.lines()?.clone());
     let end = lines.iter().rposition(|l| !l.text.trim().is_empty())? + 1;
     let start = end.saturating_sub(PREVIEW_LINES);
     let key = e.key as usize;
@@ -493,10 +513,10 @@ fn live_preview(
                     .overflow_hidden()
                     .font_family(mono.clone())
                     .children(
-                        lines[start..end]
-                            .iter()
-                            .map(|l| line_view(l, palette, dark)),
+                        (start..end)
+                            .map(|ix| line_view(&lines[ix], palette, dark, &block, part, ix)),
                     )
+                    .when(held, |d| d.child(held_note(("live-held", key), palette, cx)))
                     .probe(),
             )
             .probe()
@@ -504,8 +524,25 @@ fn live_preview(
     )
 }
 
+/// Under an output that a selection holds still while the command goes on writing.
+fn held_note(id: (&'static str, usize), palette: &Palette, cx: &App) -> AnyElement {
+    div()
+        .id(id)
+        .font_family(cx.theme().font_family.clone())
+        .text_color(palette.muted_foreground.hsla())
+        .child("New output is waiting: it shows when the selection is gone.")
+        .probe()
+        .into_any_element()
+}
+
 /// A call's text in full, wrapped, in a box that scrolls when it is very tall (finding 12).
-fn call_box(id: (&'static str, usize), text: &str, palette: &Palette, mono: &SharedString) -> AnyElement {
+fn call_box(
+    id: (&'static str, usize),
+    text: &str,
+    block: &Block,
+    palette: &Palette,
+    mono: &SharedString,
+) -> AnyElement {
     surface(id, palette)
         .font_family(mono.clone())
         .child(
@@ -514,7 +551,7 @@ fn call_box(id: (&'static str, usize), text: &str, palette: &Palette, mono: &Sha
                 .min_w_0()
                 .max_h(px(CALL_H))
                 .overflow_y_scroll()
-                .child(super::tools::capped(text)),
+                .child(block.text("call", super::tools::capped(text))),
         )
         .probe()
         .into_any_element()
@@ -596,6 +633,7 @@ fn body(
     dark: bool,
     cx: &App,
 ) -> AnyElement {
+    let block = card_block(model, "card", e.key, cx);
     div()
         .id(("entry-body", e.key as usize))
         .ml(px(INDENT))
@@ -608,9 +646,9 @@ fn body(
         // What the head's line could not hold.
         .when_some(e.card.call.clone(), |d, call| {
             let mono = cx.theme().mono_font_family.clone();
-            d.child(call_box(("call", e.key as usize), &call, palette, &mono))
+            d.child(call_box(("call", e.key as usize), &call, &block, palette, &mono))
         })
-        .child(body_inner(model, row_key, e, palette, dark, cx))
+        .child(body_inner(model, row_key, e, &block, palette, dark, cx))
         .probe()
         .into_any_element()
 }
@@ -619,6 +657,7 @@ fn body_inner(
     model: &Entity<ThreadModel>,
     row_key: u64,
     e: &ToolEntry,
+    block: &Block,
     palette: &Palette,
     dark: bool,
     cx: &App,
@@ -645,14 +684,22 @@ fn body_inner(
                             .items_start()
                             .gap(px(6.))
                             .child(div().text_color(muted).child("$"))
-                            .child(div().min_w_0().flex_1().child(command.clone()))
+                            .child(
+                                div()
+                                    .id(("command-text", key))
+                                    .min_w_0()
+                                    .flex_1()
+                                    .child(block.text("command", command.clone()))
+                                    .probe(),
+                            )
                             .child(copy_button(("copy-output", key), command, output)),
                     )
                     .when_some(cwd.clone(), |d, cwd| {
-                        d.child(div().text_color(muted).child(cwd))
+                        d.child(div().text_color(muted).child(block.text("cwd", cwd)))
                     })
                     .child(output_block(
                         ("output", key),
+                        block,
                         output,
                         &e.scroll,
                         running,
@@ -665,7 +712,7 @@ fn body_inner(
                             div()
                                 .font_family(cx.theme().font_family.clone())
                                 .text_color(muted)
-                                .child(note),
+                                .child(block.text("note", note)),
                         )
                     })
                     .probe(),
@@ -702,7 +749,7 @@ fn body_inner(
                                         .min_w_0()
                                         .flex_1()
                                         .font_family(mono.clone())
-                                        .child(path.clone())
+                                        .child(block.text("path", path.clone()))
                                         .probe(),
                                 )
                                 .child(
@@ -715,7 +762,7 @@ fn body_inner(
                                         }),
                                 ),
                         )
-                        .child(diff_view(key, diff, *from_args, palette, &mono))
+                        .child(diff_view(key, block, diff, *from_args, palette, &mono))
                         .probe(),
                 )
                 .into_any_element()
@@ -726,6 +773,7 @@ fn body_inner(
                     .font_family(mono.clone())
                     .child(output_block(
                         ("output", key),
+                        block,
                         output,
                         &e.scroll,
                         false,
@@ -750,7 +798,7 @@ fn body_inner(
                             // A single task is the whole call: its goal is not cut once the
                             // card is open.
                             let alone = tasks.len() == 1;
-                            subtask_view(model, row_key, e.key, i, t, alone, palette, cx)
+                            subtask_view(model, row_key, e.key, i, t, alone, block, palette, cx)
                         }),
                     )
                     .probe(),
@@ -781,7 +829,7 @@ fn body_inner(
                                 .min_w_0()
                                 .text_size(text::XS.size)
                                 .text_color(muted)
-                                .child(message.clone()),
+                                .child(block.text("message", message.clone())),
                         )
                         .child(
                             Button::new(("open-screen", key), link.label())
@@ -808,12 +856,13 @@ fn body_inner(
                                     .min_w_0()
                                     .max_h(px(CALL_H))
                                     .overflow_y_scroll()
-                                    .child(super::tools::capped(args))
+                                    .child(block.text("args", super::tools::capped(args)))
                                     .probe(),
                             )
                         })
                         .child(output_block(
                             ("output", key),
+                            block,
                             result,
                             &e.scroll,
                             false,
@@ -836,6 +885,7 @@ fn subtask_view(
     i: usize,
     task: &Subtask,
     alone: bool,
+    block: &Block,
     palette: &Palette,
     cx: &App,
 ) -> AnyElement {
@@ -933,23 +983,23 @@ fn subtask_view(
                     .gap(px(2.))
                     .text_size(text::XS.size)
                     .text_color(muted)
-                    .children(task.tools.iter().map(|t| {
-                        div()
-                            .flex()
-                            .gap(px(6.))
-                            .font_family(mono.clone())
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .text_color(if t.failed {
-                                        palette.destructive.hsla()
-                                    } else {
-                                        palette.secondary_label.hsla()
-                                    })
-                                    .child(t.name.clone()),
-                            )
-                            .child(div().min_w_0().flex_1().child(t.preview.clone()))
+                    .children(task.tools.iter().enumerate().map(|(j, t)| {
+                        // One piece of text (the tool's name coloured), so that a selection
+                        // copies the line as it reads.
+                        let line = format!("{}  {}", t.name, t.preview);
+                        let name = HighlightStyle {
+                            color: Some(if t.failed {
+                                palette.destructive.hsla()
+                            } else {
+                                palette.secondary_label.hsla()
+                            }),
+                            ..Default::default()
+                        };
+                        div().font_family(mono.clone()).min_w_0().child(
+                            block
+                                .text(format!("task:{i}:{j}"), line)
+                                .highlights(vec![(0..t.name.len(), name)]),
+                        )
                     }))
                     .when(!task.summary.is_empty(), |d| {
                         d.child(
@@ -957,7 +1007,7 @@ fn subtask_view(
                                 .pt(px(4.))
                                 .text_size(text::SM.size)
                                 .text_color(palette.foreground.hsla().opacity(0.85))
-                                .child(task.summary.clone()),
+                                .child(block.text(format!("task:{i}"), task.summary.clone())),
                         )
                     })
                     .probe(),
@@ -969,8 +1019,16 @@ fn subtask_view(
 
 // --- output -----------------------------------------------------------------------------------
 
-/// One line as styled text: the line's runs are highlights over its text.
-fn line_view(line: &ansi::Line, palette: &Palette, dark: bool) -> AnyElement {
+/// One line as styled text: the line's runs are highlights over its text. Row `ix` of part
+/// `part` of `block`.
+fn line_view(
+    line: &ansi::Line,
+    palette: &Palette,
+    dark: bool,
+    block: &Block,
+    part: usize,
+    ix: usize,
+) -> AnyElement {
     let base = palette.muted_foreground.hsla();
     let highlights: Vec<(Range<usize>, HighlightStyle)> = line
         .spans
@@ -1006,13 +1064,18 @@ fn line_view(line: &ansi::Line, palette: &Palette, dark: bool) -> AnyElement {
         .min_w_0()
         .truncate()
         .text_color(base)
-        .child(StyledText::new(SharedString::from(line.text.clone())).with_highlights(highlights))
+        .child(
+            block
+                .row(part, ix, SharedString::from(line.text.clone()))
+                .highlights(highlights),
+        )
         .into_any_element()
 }
 
 /// The lines of `output` in a virtual list at most [`MAX_LINES`] tall.
 fn output_block(
     id: (&'static str, usize),
+    block: &Block,
     output: &Output,
     scroll: &UniformListScrollHandle,
     follow: bool,
@@ -1028,6 +1091,7 @@ fn output_block(
             .child("...")
             .into_any_element();
     };
+    let (part, lines, held) = block.lines("output", lines);
     if lines.is_empty() {
         return div()
             .text_color(palette.muted_foreground.hsla())
@@ -1039,16 +1103,19 @@ fn output_block(
             .into_any_element();
     }
     let n = lines.len();
-    if follow {
+    // Under a selection the list stays where the reader has it.
+    if follow && !block.is_selected() {
         scroll.scroll_to_item(n - 1, ScrollStrategy::Bottom);
     }
+    block.scrolls(part, scroll.clone());
     let palette = *palette;
     let rows: Arc<Vec<ansi::Line>> = lines;
+    let row_block = block.clone();
     div()
         .child(
             uniform_list(id, n, move |range, _, _| {
                 range
-                    .map(|ix| line_view(&rows[ix], &palette, dark))
+                    .map(|ix| line_view(&rows[ix], &palette, dark, &row_block, part, ix))
                     .collect::<Vec<_>>()
             })
             .track_scroll(scroll)
@@ -1056,6 +1123,15 @@ fn output_block(
             .font_family(mono.clone())
             .probe(),
         )
+        .when(held && follow, |d| {
+            d.child(
+                div()
+                    .id(("output-held", id.1))
+                    .text_color(palette.muted_foreground.hsla())
+                    .child("New output is waiting: it shows when the selection is gone.")
+                    .probe(),
+            )
+        })
         .into_any_element()
 }
 
@@ -1063,6 +1139,7 @@ fn output_block(
 
 fn diff_view(
     key: usize,
+    block: &Block,
     diff: &Diff,
     from_args: bool,
     palette: &Palette,
@@ -1070,7 +1147,8 @@ fn diff_view(
 ) -> AnyElement {
     // Long lines wrap inside the card, as t3code's opened tool body does (`whitespace-pre-wrap
     // break-words`); they ran to the card's edge and were cut there (CP8.5 review).
-    draw_diff(("diff-lines", key).into(), diff, MAX_DIFF, from_args, true, palette, mono)
+    let id = ("diff-lines", key).into();
+    draw_diff(id, diff, MAX_DIFF, from_args, true, Some(block), palette, mono)
 }
 
 /// The lines of a diff (`max` at most, then "N more lines"), as a card shows them; the approval
@@ -1083,7 +1161,20 @@ pub fn diff_lines(
     palette: &Palette,
     mono: &SharedString,
 ) -> AnyElement {
-    draw_diff(id, diff, max, from_args, false, palette, mono)
+    draw_diff(id, diff, max, from_args, false, None, palette, mono)
+}
+
+/// [`diff_lines`] whose lines can be selected, as part of `block` (the approval panel's).
+pub fn diff_lines_selectable(
+    id: ElementId,
+    block: &Block,
+    diff: &Diff,
+    max: usize,
+    from_args: bool,
+    palette: &Palette,
+    mono: &SharedString,
+) -> AnyElement {
+    draw_diff(id, diff, max, from_args, false, Some(block), palette, mono)
 }
 
 /// A whole diff with its long lines wrapped (a staged write the user approves: nothing is cut,
@@ -1094,7 +1185,7 @@ pub fn diff_lines_wrapped(
     palette: &Palette,
     mono: &SharedString,
 ) -> AnyElement {
-    draw_diff(id, diff, usize::MAX, false, true, palette, mono)
+    draw_diff(id, diff, usize::MAX, false, true, None, palette, mono)
 }
 
 fn draw_diff(
@@ -1103,6 +1194,7 @@ fn draw_diff(
     max: usize,
     from_args: bool,
     wrap: bool,
+    block: Option<&Block>,
     palette: &Palette,
     mono: &SharedString,
 ) -> AnyElement {
@@ -1116,7 +1208,7 @@ fn draw_diff(
         .border_t_1()
         .border_color(palette.border.hsla())
         .font_family(mono.clone())
-        .children(diff.lines.iter().take(max).map(|line| {
+        .children(diff.lines.iter().take(max).enumerate().map(|(i, line)| {
             let (marker, color, tint) = match line.kind {
                 DiffKind::Add => ("+", Some(add), Some(add.opacity(0.12))),
                 DiffKind::Del => ("-", Some(del), Some(del.opacity(0.12))),
@@ -1149,7 +1241,12 @@ fn draw_diff(
                         .min_w_0()
                         .when(!wrap, |d| d.truncate())
                         .when(wrap, |d| d.flex_1().pr(px(8.)))
-                        .child(line.text.clone()),
+                        .child(match block {
+                            Some(block) => block
+                                .text(format!("diff:{i}"), line.text.clone())
+                                .into_any_element(),
+                            None => line.text.clone().into_any_element(),
+                        }),
                 )
         }))
         .when(diff.lines.len() > shown, |d| {

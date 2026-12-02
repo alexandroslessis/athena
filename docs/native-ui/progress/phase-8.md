@@ -1615,3 +1615,200 @@ check described): the 14 changed `thread-*` images and the new `thread-tools-lon
 
 **User checklist addition**: 11. Ask for an edit that changes one very long line: the opened card's diff wraps inside the
 card; a very long line of command output ends in "…".
+
+### CP8.6 — Selection, copy and context menus
+
+Worktree: C:\Users\alexandros\repos\hermes-rs-n8   Branch: native/p8-trial   Model: subagent (implementer)
+Built 2026-12-02; not reviewed. Findings 16, 19, 20, 32, 18. t3code (read only): `files/FilePreviewPanel.tsx` ("Copy
+contents" beside the path).
+
+#### Causes
+- **16, tool contents not selectable.** They were plain styled text. Kit's window selection (what messages use) cannot serve
+  them: it is anchored on the elements it painted and is dropped when an endpoint's element leaves the window, which a virtual
+  output list does on every scroll.
+- **19, no menu on a selection or a message.** There was none. (Kit's `context_menu` wrapper takes the focus even for an empty
+  menu, so it was not used.)
+- **20, the foreign menu.** Every GPUI Kit `Input`, `Textarea` and `Editor` builds by default a *native Win32* popup menu
+  (`gpui-component` `input/input.rs`, `native_menu/windows.rs`); on a code editor it adds "Go to Definition" and "Show Code
+  Actions". So it was on **every** field of the app, not only the file preview.
+- **32.** The file view only copied the path, and the text it holds can have cut lines or replaced bytes.
+- **18.** The design button drew the held-down state in the hover colour, so a press under the pointer showed nothing.
+
+#### What changed
+- `menu.rs` (new): one menu (Kit's `PopupMenu`: the sidebar menus' look and keys) in a layer mounted as a Kit root plugin
+  (`menu::init`, before any window). Items per target: selected text anywhere (Copy); a user's or the assistant's message
+  (Copy with a selection, Copy message = its markdown); the file view (Copy, Select all for source, Copy path, Open in editor
+  where allowed); a text field (Cut, Copy, Paste, Select all); the terminal (Copy, Paste; a program that takes the mouse still
+  gets the click, Shift+right-click gives the menu); the diff tab with lines selected (Copy). Nothing to offer: no menu.
+- Every field state is made with `.context_menu(false)` and wrapped with `menu::FieldMenu`. The blur handlers that commit
+  (the two renames, a settings field) and the composer's outside-click close ignore a blur or press while our menu is up; a
+  rename left for elsewhere through the menu is kept.
+- `select.rs` (new): our own selection for tool content, anchored on the text (part, line, byte). Drag, double click (word),
+  triple click (line), Shift+click, Ctrl+C and the menu; a drag held past a list's edge scrolls it; lines out of view are
+  copied. Wired into the opened card's body (call, command, folder, output, note, path, diff lines, arguments and result, a
+  delegated task's tool lines and summary, the memory/skill message), a running command's preview, and the approval panel
+  (command, diff, reason). While output arrives under a selection the card keeps the lines it had and says "New output is
+  waiting"; the timeline stops following the tail while a selection starts during a turn.
+- File preview: "Copy contents" button (`panel/fs.rs` `copy_file`: read anew off the UI thread with the view's path rules,
+  whole, up to 5 MB; larger, binary and picture files say why in a toast). "Copy the path" now wears the link icon, so the two
+  differ.
+- `design/button.rs` `pressed_fill`: held down is the hover fill with 12% of the text colour over it. It applies to **every**
+  design button, not only the copy buttons (Kit's own buttons are unchanged).
+
+#### What a selection cannot span, and other limits
+- Two blocks: two cards, a card and a message, a running card's preview and its opened body, the approval panel and a card.
+- A card's head line and a delegated task's goal line (they are the open/close buttons; open the card, its full call is
+  selectable). In the approval panel, the edited file's path (shortened in the middle). Question panels' text.
+- One selection at a time; a left press anywhere drops it (the scrollbar too). It takes the keyboard focus to the thread, so
+  typing afterwards needs a click in the composer.
+- A message's selection is Kit's and still drops when its row leaves the screen (unchanged; see the review: a scroll
+  that keeps the row on screen keeps it).
+- A cut output row ("...") copies the whole line when the selection reaches the ellipsis.
+- Right-click in a field does not move the caret. The rendered form of a markdown file has no "Select all".
+
+#### Tests
+`menu_tests.rs` (Kit's test app under a real `Root`, test clipboard only): items per target; a drag in an opened card past its
+visible lines without closing it; live output held; the menu at the pointer and inside the window, Esc, arrows and Enter, a
+pointer click; Copy message; a field's menu; a rename under the menu; the approval command; the terminal's Paste; the file
+view's menu and "Copy contents". `panel/fs.rs`: the copy limit and refusals. `thread/tests.rs`: the pressed fill. Stories
+`context-menus` and `tool-selection`. The accessibility walk lets through one shape of Kit's: its menu separators,
+which it gives the role of a menu item with no name (only a hairline-high entry inside a popup menu).
+
+#### Results (2026-12-02)
+- `cargo test -p hermes-native`: all pass (853 in the library, 2 ignored; run again by `check.ps1` after the icon fix).
+- `cargo build --workspace --locked` (with the built webapp copied in for the run and removed after),
+  `native-approval-check.ps1`, `native-thread-check.ps1`, `a11y-check.ps1`: ok. `clean-test-temp.ps1`: nothing left.
+- `check.ps1` without `-Update`: build and tests pass; 16 snapshot images differ, all meant, **not accepted**:
+  `button-{default,outline,ghost,ghost-muted,destructive}` x light and dark (the pressed cell), `panel-files` x 2 (the
+  "Copy contents" button, the link icon on "Copy the path"), and new `context-menus` x 2 and `tool-selection` x 2.
+- Found by looking at those images: Lucide icons outside Kit's bundle draw as blanks, and four of the new ones were not
+  compiled in (`Link`, `TextCursor`, `Scissors`, `ClipboardPaste`). Added to `design/icons.rs` and to its load test.
+
+#### Not verified
+- Nothing was tried in a real window with a real mouse: the native menu's absence, drag feel, autoscroll speed, the pressed
+  colour by eye in the app, IME and touch, a screen reader on the menu.
+- Selection geometry is tested with the test platform's fixed-width text; with real fonts only the snapshot shows it.
+
+#### User checklist
+1. Open a command card; drag across some output lines: they highlight, the card stays open. Ctrl+C, paste elsewhere.
+2. Drag from the first line to below the output box and hold: it scrolls; release and paste: all passed lines are there.
+3. While a long command runs, select a line in its preview: the preview stands still and says new output is waiting; click
+   elsewhere: it catches up.
+4. Right-click the selection: a small menu with "Copy". Esc closes it.
+5. Right-click one of your messages, then a reply: "Copy message" gives the markdown; with text selected there is "Copy" too.
+6. Open a file in the Files tab, right-click: Copy, Select all, Copy path, Open in editor, in the app's colours (no Windows
+   menu, no "Go to Definition").
+7. Press "Copy contents" in the file's header: a notice, and the clipboard holds the whole file. Try a picture (no button).
+8. Right-click in the composer, a search field and a thread rename: Cut, Copy, Paste, Select all; the rename stays open.
+9. Right-click in the terminal: Copy, Paste.
+10. Hold the mouse down on the copy button under a reply: its fill changes while held (and on a blue primary button in
+    the dark themes it darkens, so the white label stays readable).
+11. At an approval request, select part of the command and copy it; the approval keys still work.
+12. (review) Open a right-click menu, then turn the mouse wheel: the menu closes. Open it again and press the key that
+    opens the palette: the menu closes.
+13. (review) Select output in a running command's preview and wait until the command ends: the selection goes with the
+    preview; Ctrl+C then copies nothing stale. Select in a card, switch to another thread and back: no selection is
+    left.
+14. (review) Known limit: select a few words in a short reply, then scroll until that reply has left the screen: the
+    selection is gone (GPUI Kit drops a message selection whose text is no longer drawn). A small scroll that keeps the
+    reply on screen keeps it. A selection cannot run from a message into a tool card or across two cards; copy each.
+15. (review) "Copy contents", then open another file at once: the notice names the file that was copied.
+
+### Visual check (Haiku 5.5)
+
+Checked the 16 images in `target/claude/snapshots` (diffs and actuals against the approved baselines). Result: 16 expected, 0 unexpected.
+
+- button-default-t3-light: expected — pressed cell (third of five: normal, hover, pressed, focus, disabled) is darker blue than hover; white text readable; other cells unchanged.
+- button-default-t3-dark: expected — pressed cell lighter blue than hover; white text readable.
+- button-outline-t3-light: expected — pressed cell grey fill clearly darker than hover; dark text readable.
+- button-outline-t3-dark: expected — pressed grey fill lighter than hover; text readable.
+- button-ghost-t3-light: expected — pressed grey fill distinct from hover; text readable.
+- button-ghost-t3-dark: expected — pressed fill lighter than hover; text readable.
+- button-ghost-muted-t3-light: expected — pressed grey fill darker than hover; muted text readable.
+- button-ghost-muted-t3-dark: expected — pressed fill lighter than hover; muted grey text readable.
+- button-destructive-t3-light: expected — pressed cell darker red than hover; white text readable.
+- button-destructive-t3-dark: expected — pressed cell lighter red than hover; text readable.
+- panel-files-t3-light: expected — diff confined to the header icons: "Copy contents" beside the path on text files, link icon on "Copy the path" on every file view; all icons drawn, none blank.
+- panel-files-t3-dark: expected — same header-icon change; icons visible.
+- context-menus-t3-light: expected — five menus (Copy; Copy and Copy message; Copy, Select all, Copy path, Open in editor; Cut, Copy, Paste, Select all; Copy, Paste) fully inside their cells, not clipped or overlapping; icons drawn; disabled items greyed; text readable.
+- context-menus-t3-dark: expected — same five menus on dark; light text readable; icons drawn.
+- tool-selection-t3-light: expected — highlight sits on the text of "test -p halo", "test parse", "test write" with edges matching the text; text readable.
+- tool-selection-t3-dark: expected — navy highlight aligned to the text; light grey text readable.
+
+No change was made to code, snapshots or baselines; nothing was rebuilt or rerun; nothing committed.
+
+### Review (Opus 5.5)
+Read the whole CP8.6 diff and the four new files; read GPUI Kit's selection, `PopupMenu` and input sources (0.10.0) and
+GPUI's `list` to settle what is ours to fix. `main` had nothing the branch lacked. No `hermes_core`, `hermes-desktop` or
+other crate is touched (only `crates/native` and docs), so their suites were not needed; `PORTING.md` (it maps
+`hermes_core` and Hermes ports) and `scripts/perf/README.md` (no new live check) are not stale.
+
+**Fixed**
+1. **Stale selection copied.** A tool selection lived on after its text left: a running command's preview that ended, a
+   card closed with a key, a retry that removed the card, an answered approval, a thread switched by key. Ctrl+C and the
+   menu then copied text nobody saw. `select::begin_frame` now drops a selection whose block the frame before did not
+   build (cards within the timeline's 2048 px overdraw are built, so scrolling a little keeps it); the workspace also clears
+   it and closes the menu on a thread switch. Test `a_selection_whose_text_is_gone_from_the_screen_is_dropped`.
+2. **Part places shifted under a held selection.** A block numbered its parts in the order of each frame; a delegated task
+   that gained a tool line while a selection held the card moved every later part, so the highlight and the copied text
+   (from the held snapshot) disagreed. A held block now keeps the held places and puts new pieces after them; a drag or a
+   Shift+click into such a new piece is ignored. Test `a_held_block_keeps_the_places_of_its_parts`.
+3. **The menu did not close on the wheel or when the focus left** (Kit's `PopupMenu` closes on Esc and an outside press
+   only): a wheel turned anywhere, and the focus leaving the menu (a key that opens the palette or switches the thread)
+   now close it, with the same focus return and rename-commit rule as a dismissal (`MenuLayer::close_menu`, `menu::close`).
+   Test `the_menu_closes_on_the_wheel_and_when_the_focus_goes_elsewhere`.
+4. **Pressed fill hurt the label.** Laying the text colour over the hover fill lowers the label's contrast by design;
+   measured over all six themes it fell below AA for the filled primary button in Kit's and t3code's dark themes (5.5 to
+   4.5) and under 3 for the red outlined button in Zed's themes. `pressed_fill(hover, label, palette)` keeps the usual ink
+   where the label stays at least as readable as on hover or at 4.5, and otherwise lays black or white, whichever reads
+   better. Test `a_pressed_button_stays_readable_in_every_theme` (every theme and variant).
+5. "Copy contents" names the file in its notice (the read can finish after another file was opened; the clipboard then
+   holds what the user asked for, and the notice says which).
+6. Clippy on the new code (two redundant clones, a `last()`); the GAPS row had CP8.6's text after the size column (and
+   CP8.5 still "not yet reviewed").
+
+**Checked, no change**
+- Selection maths: UTF-8 (positions floored to character boundaries everywhere they slice), reversed drags (`min`/`max`),
+  wrapped text (copied from the source, so no newline is added or lost), cut lines (the ellipsis stands for the rest of
+  the line: what is copied is the real line), highlights that would not fit a held row are dropped, not sliced. Per-frame
+  work is the painted rows only (the output list is virtual); a held part compares by `Arc` pointer first.
+- Live output: a held selection shows and copies the lines it was made in; the 4 KB tail moving on cannot change them;
+  the list stops following while a selection is in it.
+- Ctrl+C: a field's own copy wins (focused first); a selection in a card moves the focus to the thread (or the approval
+  panel's), so the composer does not keep Ctrl+C; the terminal keeps its own `CopyOrInterrupt`, and a press in it drops
+  our selection. A drag stops at the row (no card toggles), a plain click on the head still toggles (tests).
+- Fields: every `InputState`/`TextareaState`/`EditorState` the app makes has `.context_menu(false)` and a `FieldMenu`
+  (only the frozen spike's does not). A masked field (an API key) offers no Cut or Copy (Kit's `is_copyable` is false when
+  masked), nothing is logged. IME is untouched (the menu opens on the right button's release, no key handling).
+- Terminal: before CP8.6 a right press did nothing; now it opens Copy and Paste unless the program takes the mouse
+  (Shift+right-click then), as in Zed. Paste goes through the same `paste` as Ctrl+V (bracketed paste unchanged).
+- Copy contents: off the UI thread (`background_spawn`), the size checked from the metadata and the read capped with
+  `take(max + 1)` (a huge file is not read), the viewer's `locate` rules (outside, credentials, links out), binary and
+  pictures refused, a missing file says so. Tests write the test platform's clipboard only; no script touches it.
+- Copy message: the row's own text (the user's prompt as sent and shown, the reply's markdown), never reasoning, tool
+  content or attachments.
+- The a11y exemption: role `MenuItem`, no name, inside `popup-menu`, at most 4 px high: Kit's separator only. Our entries
+  carry their labels.
+- No Zed code; t3code cited (`menu.tsx`, `FilePreviewPanel.tsx`); views reach the core through the app model
+  (`Backend::project_copy`).
+
+**Left (written in the user checklist)**
+- A message selection still ends once the row holding one of its ends leaves the screen: GPUI Kit sweeps a selection
+  participant that was not painted, and GPUI's list paints only rows on screen (it lays out the overdraw without painting
+  it; it keeps a focused row, not a selected one). Kit has no public way to keep it; fixing it means drawing such rows off
+  screen or a change in Kit, beyond this checkpoint. Test `a_message_selection_survives_a_scroll_that_keeps_its_row_on_screen`
+  pins the part that works (a small scroll).
+- Finding 19's "any highlighted text": a selection cannot span two blocks (messages and cards, two cards) or include a card
+  head or question panel text; each piece can be copied on its own. A cross-block selection would need one selection model
+  for Kit's text and ours.
+
+**Snapshots accepted**: the 16 the visual check called expected. Changed by this review and looked at myself (crops): the
+pressed cell of `button-default-t3-dark` and `button-destructive-t3-dark` now darkens instead of lightening (the white
+label reads better); the ghost and outline cells are as the visual check saw them. `tool-selection-*` still shows its
+selection under the new frame rule. `-Update` also rewrote `thread-t3-dark` and `thread-navigator-t3-dark` within the
+tolerance; those were put back.
+
+**Results (2026-12-02, `CARGO_TARGET_DIR=target/claude`)**: `cargo test -p hermes-native` 858 passed, 2 ignored;
+`cargo build --workspace --locked` ok (Hermes's built webapp copied in for the run and removed after);
+`check.ps1` without `-Update` all ok; `native-thread-check.ps1`, `native-approval-check.ps1`, `a11y-check.ps1` ok;
+clippy on the changed files clean (older lints elsewhere left); `clean-test-temp.ps1`: nothing left.

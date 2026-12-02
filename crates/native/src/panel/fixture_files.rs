@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use super::fs::{
-    self, BATCH, Entry, FileRead, INDEX_LIMIT, IndexSummary, LIST_LIMIT, Listing, OPEN_MAX,
+    self, BATCH, Copied, Entry, FileRead, INDEX_LIMIT, IndexSummary, LIST_LIMIT, Listing, OPEN_MAX,
     Refused, classify,
 };
 
@@ -154,6 +154,20 @@ impl VirtualProject {
         })
     }
 
+    pub fn copy(&self, asked: &str) -> Result<Copied, String> {
+        let rel = self.normalize(asked).map_err(|r| r.message())?;
+        if let Some(size) = self.claimed.get(&rel).copied().filter(|s| *s > fs::COPY_MAX) {
+            return Err(fs::too_large_to_copy(&rel, size));
+        }
+        let bytes = self
+            .files
+            .get(&rel)
+            .cloned()
+            .ok_or_else(|| Refused::NotFound(rel.clone()).message())?;
+        let name = rel.rsplit('/').next().unwrap_or(&rel).to_string();
+        fs::copyable(&rel, &name, bytes)
+    }
+
     pub fn index(&self, emit: &mut dyn FnMut(Vec<String>) -> bool) -> IndexSummary {
         let all: Vec<String> = self
             .files
@@ -196,6 +210,8 @@ pub struct FixtureFiles {
     pub read: Vec<(String, String)>,
     /// How many times the finder asked for the index.
     pub indexed: usize,
+    /// Every "Copy contents": `(session, path)`.
+    pub copied: Vec<(String, String)>,
     /// Every open in the editor: `(session, path, line)`.
     pub opened: Vec<(String, String, Option<u32>)>,
     /// The next listing / read fails with this text.
@@ -216,6 +232,7 @@ impl FixtureFiles {
             read: Vec::new(),
             indexed: 0,
             opened: Vec::new(),
+            copied: Vec::new(),
             failure: None,
         }
     }
@@ -249,6 +266,14 @@ impl FixtureFiles {
         match &self.source {
             Source::Virtual(project) => project.read(path),
             Source::Disk(root) => fs::read_file(root, path),
+        }
+    }
+
+    pub fn copy(&mut self, session: &str, path: &str) -> Result<Copied, String> {
+        self.copied.push((session.to_string(), path.to_string()));
+        match &self.source {
+            Source::Virtual(project) => project.copy(path),
+            Source::Disk(root) => fs::copy_file(root, path),
         }
     }
 

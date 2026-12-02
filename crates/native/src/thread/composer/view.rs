@@ -34,6 +34,7 @@
 //! the branch is in the header), the stash menu. The context meter is not here: it moved to the
 //! thread details card, as in t3code (CP8.2, [`crate::thread::details`]).
 
+use crate::menu::FieldMenu as _;
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -204,6 +205,7 @@ impl ComposerView {
     ) -> Self {
         let input = cx.new(|cx| {
             TextareaState::new(window, cx)
+                .context_menu(false)
                 .auto_grow(MIN_ROWS, MAX_ROWS)
                 .submit_on_enter(true)
                 .placeholder(PLACEHOLDER)
@@ -214,9 +216,12 @@ impl ComposerView {
                 input.set_value(content_of(&draft), window, cx)
             });
         }
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search models..."));
+        let search = cx.new(|cx| InputState::new(window, cx)
+                .context_menu(false)
+                .placeholder("Search models..."));
         let answer_input = cx.new(|cx| {
             TextareaState::new(window, cx)
+                .context_menu(false)
                 .auto_grow(1, 4)
                 .submit_on_enter(true)
                 .placeholder(super::panel::FIELD_HINT)
@@ -667,7 +672,16 @@ impl ComposerView {
         }
     }
 
-    fn close_by_outside_click(&mut self, down: &MouseDownEvent, cx: &mut Context<Self>) {
+    fn close_by_outside_click(
+        &mut self,
+        down: &MouseDownEvent,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        // A press on a right-click menu of ours (the model search field's) is not "outside".
+        if crate::menu::is_open(window, cx) {
+            return;
+        }
         if let Some(menu) = self.menu.take() {
             self.closed_by_outside = Some((menu, down.position));
             self.preview = None;
@@ -855,6 +869,7 @@ impl Render for ComposerView {
                                     cx.stop_propagation();
                                 }
                             }))
+                            .field_menu(&self.input)
                             .child(
                                 Textarea::new(&self.input)
                                     .aria_label("Message")
@@ -1250,8 +1265,8 @@ impl ComposerView {
             .key_context(MENU_CONTEXT)
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &CloseMenu, window, cx| this.close_menu(window, cx)))
-            .on_mouse_down_out(move |down: &MouseDownEvent, _, cx| {
-                out.update(cx, |this, cx| this.close_by_outside_click(down, cx))
+            .on_mouse_down_out(move |down: &MouseDownEvent, window, cx| {
+                out.update(cx, |this, cx| this.close_by_outside_click(down, window, cx))
             })
             .occlude()
             .absolute()
@@ -1463,8 +1478,8 @@ impl ComposerView {
             .id("model-panel")
             .key_context(MENU_CONTEXT)
             .on_action(cx.listener(|this, _: &CloseMenu, window, cx| this.close_menu(window, cx)))
-            .on_mouse_down_out(move |down: &MouseDownEvent, _, cx| {
-                out.update(cx, |this, cx| this.close_by_outside_click(down, cx))
+            .on_mouse_down_out(move |down: &MouseDownEvent, window, cx| {
+                out.update(cx, |this, cx| this.close_by_outside_click(down, window, cx))
             })
             .occlude()
             .absolute()
@@ -1490,6 +1505,7 @@ impl ComposerView {
                     .child(
                         div()
                             .id("model-search")
+                            .field_menu(&self.search)
                             .px(px(8.))
                             .py(px(6.))
                             .border_b_1()

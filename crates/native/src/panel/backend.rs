@@ -394,6 +394,11 @@ pub fn project_read(core: &Core, session: &str, path: &str) -> Result<fs::FileRe
     fs::read_file(&project_root(core, session)?, path)
 }
 
+/// A file of the thread's folder, whole, for the clipboard (see [`fs::copy_file`]).
+pub fn project_copy(core: &Core, session: &str, path: &str) -> Result<fs::Copied, String> {
+    fs::copy_file(&project_root(core, session).map_err(|r| r.message())?, path)
+}
+
 /// The finder's index (see [`fs::index_files`]).
 pub fn project_index(
     core: &Core,

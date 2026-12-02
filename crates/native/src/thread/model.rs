@@ -291,6 +291,9 @@ pub struct ThreadModel {
     retry_ask: Option<u64>,
     /// A retry was sent and the core has not answered yet: no other Retry meanwhile.
     retrying: bool,
+    /// Where a selection in a card puts the focus (the view's), so that Ctrl+C is not a text
+    /// field's.
+    selection_home: Option<gpui_kit::FocusHandle>,
     /// The user row a retry re-sent: the new turn's prompt (its stored row comes with the turn's
     /// end), taken by the next `TurnStarted`.
     retried: Option<u64>,
@@ -412,6 +415,7 @@ impl ThreadModel {
             expanded_rows: Default::default(),
             retry_ask: None,
             retrying: false,
+            selection_home: None,
             retried: None,
             start: 0,
             loading_older: false,
@@ -948,6 +952,22 @@ impl ThreadModel {
     fn toggled(&self, ix: usize, cx: &mut Context<Self>) {
         self.scroller.update(cx, |list, cx| list.pause_following(cx));
         self.remeasure(ix, cx);
+    }
+
+    pub fn set_selection_home(&mut self, home: gpui_kit::FocusHandle) {
+        self.selection_home = Some(home);
+    }
+
+    pub fn selection_home(&self) -> Option<gpui_kit::FocusHandle> {
+        self.selection_home.clone()
+    }
+
+    /// A selection started in a card. While a turn runs the list stops following the newest row,
+    /// so that the text does not move away under the pointer.
+    pub fn selection_started(&mut self, cx: &mut Context<Self>) {
+        if self.live.is_some() {
+            self.scroller.update(cx, |list, cx| list.pause_following(cx));
+        }
     }
 
     /// Opens or closes a reasoning row.

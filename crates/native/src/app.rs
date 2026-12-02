@@ -122,6 +122,7 @@ pub fn run(options: Options) {
         .with_assets(AppAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
+            crate::menu::init(cx);
             #[cfg(feature = "dev")]
             crate::dev::install(cx);
             // The commands, the contexts' keys, then (last) the terminal's: see `keymap::bind_all`.

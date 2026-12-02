@@ -13,6 +13,7 @@
 //! touched"), `settings/ProjectIconPickerDialog.tsx` and `projectIconOptions.ts` (the popular glyph
 //! grid, the kinds). Emoji icons and favicons are not offered (see the CP8.3 note).
 
+use crate::menu::FieldMenu as _;
 use std::path::{Path, PathBuf};
 
 use gpui_kit::component::FocusTrapElement as _;
@@ -130,7 +131,9 @@ impl ProjectDialog {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder("Project name"));
+        let name = cx.new(|cx| InputState::new(window, cx)
+                .context_menu(false)
+                .placeholder("Project name"));
         if let Some(project) = project {
             let current = project.name.clone();
             name.update(cx, |input, cx| input.set_value(current, window, cx));
@@ -700,7 +703,11 @@ impl Render for ProjectDialog {
                     .flex_col()
                     .gap(px(6.))
                     .child(Self::label("name-label", "Name"))
-                    .child(Input::new(&self.name).aria_label("Project name"))
+                    .child(
+                        div()
+                            .field_menu(&self.name)
+                            .child(Input::new(&self.name).aria_label("Project name")),
+                    )
                     .probe(),
             )
             .child(icon)

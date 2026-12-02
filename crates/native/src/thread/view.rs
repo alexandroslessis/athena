@@ -33,6 +33,8 @@
 
 use crate::design::a11y::AccessibleExt as _;
 use gpui_kit::{
+    MouseDownEvent,
+    MouseButton,
     AnyElement, App, Bounds, Context, Entity, FocusHandle, Focusable, ImageSource,
     InteractiveElement as _, IntoElement, KeyDownEvent, MouseMoveEvent, ObjectFit,
     ParentElement as _, Pixels, Render, Role, SharedString, StatefulInteractiveElement as _,
@@ -118,9 +120,11 @@ impl ThreadView {
                 scroller.update(cx, |list, cx| list.remeasure(cx));
             }),
         ];
+        let focus = cx.focus_handle();
+        model.update(cx, |model, _| model.set_selection_home(focus.clone()));
         Self {
             model,
-            focus: cx.focus_handle(),
+            focus,
             composer,
             area: Bounds::default(),
             nav_active: None,
@@ -512,6 +516,8 @@ impl Render for ThreadView {
         div()
             .id("thread")
             .track_focus(&self.focus)
+            // a11y: a right click, which only opens our menu (its entries have buttons or keys of their own).
+            .on_mouse_down(MouseButton::Right, crate::menu::on_selection)
             .flex()
             .flex_col()
             .size_full()
@@ -835,6 +841,8 @@ fn user_row(
         .child(
             div()
                 .id(("user-bubble", key))
+                // a11y: a right click, which only opens our menu (its entries have buttons or keys of their own).
+                .on_mouse_down(MouseButton::Right, message_menu(model, row.key))
                 .max_w(relative(0.8))
                 .min_w_0()
                 .p(px(12.))
@@ -925,6 +933,8 @@ fn assistant_row(
         .child(
             div()
                 .id(("assistant-body", key))
+                // a11y: a right click, which only opens our menu (its entries have buttons or keys of their own).
+                .on_mouse_down(MouseButton::Right, message_menu(model, row.key))
                 .min_w_0()
                 .child(body_view(body, held.as_ref(), ("message", key), cx))
                 .probe(),
@@ -939,6 +949,20 @@ fn assistant_row(
         ))
         .probe()
         .into_any_element()
+}
+
+/// Right-click on a message: Copy for a selection, and Copy message (its markdown).
+fn message_menu(
+    model: &Entity<ThreadModel>,
+    key: u64,
+) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static + use<> {
+    let model = model.clone();
+    move |event, window, cx| {
+        let markdown = model.read(cx).copy_text(key, cx);
+        let selected = crate::menu::selected_anywhere(window, cx);
+        let items = crate::menu::message_items(selected, markdown);
+        crate::menu::at_press(items, event, window, cx);
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -44,6 +44,7 @@ fn rendering_app() -> HeadlessAppContext {
         },
     );
     cx.update(gpui_kit::init);
+    cx.update(crate::menu::init);
     // Spinners, the shine and the dots are drawn at one phase: pictures must not depend on time.
     cx.update(|cx| crate::design::motion::freeze(Some(0.4), cx));
     cx

@@ -40,6 +40,7 @@ fn main() {
 
     gpui_kit::application().run(move |cx| {
         gpui_kit::init(cx);
+        hermes_native::menu::init(cx);
         #[cfg(feature = "dev")]
         hermes_native::dev::install(cx);
         apply_theme(theme, cx);

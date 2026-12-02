@@ -48,6 +48,7 @@
 //! "Find in thread", "Settle", "Snooze", "Regenerate title", "Mark unread", "Project settings" and
 //! "Delete" (the sidebar's confirmed flow is the way to delete).
 
+use crate::menu::FieldMenu as _;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -271,7 +272,7 @@ impl ThreadHeader {
         let Some(crumbs) = self.crumbs(cx) else {
             return;
         };
-        let input = cx.new(|cx| InputState::new(window, cx));
+        let input = cx.new(|cx| InputState::new(window, cx).context_menu(false));
         input.update(cx, |input, cx| input.set_value(crumbs.title, window, cx));
         let subscription = cx.subscribe_in(
             &input,
@@ -280,7 +281,9 @@ impl ThreadHeader {
                 InputEvent::PressEnter { .. } => this.commit_rename(window, cx),
                 // As the sidebar's (Zed's project panel): a click elsewhere keeps the title; the
                 // window losing the focus leaves the field open.
-                InputEvent::Blur if window.is_window_active() => this.commit_rename(window, cx),
+                InputEvent::Blur if window.is_window_active() && !crate::menu::is_open(window, cx) => {
+                    this.commit_rename(window, cx)
+                }
                 _ => {}
             },
         );
@@ -709,6 +712,10 @@ impl Render for ThreadHeader {
         let title: AnyElement = match &self.rename {
             Some(rename) => div()
                 .id("header-title-field")
+                .field_menu_then(&rename.input, {
+                    let header = this.clone();
+                    move |window, cx| header.update(cx, |h, cx| h.commit_rename(window, cx))
+                })
                 .flex_1()
                 .min_w(px(120.))
                 .max_w(px(FIELD_WIDTH))

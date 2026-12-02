@@ -725,6 +725,8 @@ not keep the GPU busy at idle (check `first-frame` and idle CPU did not regress)
 - [18] The copy buttons (end of message and elsewhere) change colour while pressed, as they do on hover.
 Check: tests for the menu items per target, a clipboard test, layout tests for the menu.
 
+**Built and reviewed 2026-12-02** (branch `native/p8-trial`, not merged): see `progress/phase-8.md`, *CP8.6* and its review (a selection whose text left the screen is dropped, the menu closes on the wheel and when the focus leaves, a pressed button keeps its label readable in every theme; a message selection still ends when its row leaves the screen, a GPUI Kit limit).
+
 ### CP8.7 — Composer and attachments (M)
 
 - [6] Panes are see-through where they should not be: the composer's top border shows behind the

@@ -251,6 +251,67 @@ pub fn variant_colors(variant: Variant, palette: &Palette, dark: bool) -> Varian
     }
 }
 
+/// How much of the text colour is laid over the hover fill while the button is held down.
+const PRESSED_INK: f32 = 0.12;
+
+/// The fill while a button is held down: `ink` (the palette's text colour) at [`PRESSED_INK`] over
+/// the hover fill, so a press shows on a button already under the pointer (CP8.6, [18]; t3code's
+/// hover and press share a fill). Translucent when the hover fill is, so it sits right on any
+/// surface.
+///
+/// Where the text colour over the fill would make the label `label` hard to read (below the
+/// hover's contrast or AA's 4.5, whichever is lower: a filled primary button in a dark theme, a
+/// red outlined one in Zed's themes), black or white is laid instead, whichever reads better
+/// (CP8.6 review).
+pub fn pressed_fill(hover: Color, label: Color, palette: &Palette) -> Color {
+    let ground = palette.background;
+    let reads = |fill: Color| contrast(label, fill.over(ground));
+    let usual = ink_over(hover, palette.foreground);
+    if reads(usual) >= reads(hover).min(4.5) {
+        return usual;
+    }
+    let (black, white) = (
+        ink_over(hover, Color::rgb(0x000000)),
+        ink_over(hover, Color::rgb(0xffffff)),
+    );
+    if reads(black) >= reads(white) { black } else { white }
+}
+
+/// WCAG relative luminance.
+pub(crate) fn luminance(c: Color) -> f32 {
+    let lin = |v: u8| {
+        let v = f32::from(v) / 255.;
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b)
+}
+
+/// WCAG contrast of two opaque colours.
+pub(crate) fn contrast(a: Color, b: Color) -> f32 {
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// `ink` at [`PRESSED_INK`] over `hover`.
+fn ink_over(hover: Color, ink: Color) -> Color {
+    let top = PRESSED_INK;
+    let below = f32::from(hover.a) / 255. * (1. - top);
+    let alpha = top + below;
+    let mix = |ink: u8, hover: u8| {
+        ((f32::from(ink) * top + f32::from(hover) * below) / alpha).round() as u8
+    };
+    Color {
+        r: mix(ink.r, hover.r),
+        g: mix(ink.g, hover.g),
+        b: mix(ink.b, hover.b),
+        a: (alpha * 255.).round() as u8,
+    }
+}
+
 type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 /// A button with an optional icon and label.
@@ -390,6 +451,7 @@ impl RenderOnce for Button {
         let icon_color = colors.icon;
         let hover_bg = self.hover_fill.unwrap_or(colors.hover_background);
         let hover_fg = colors.hover_foreground;
+        let pressed_bg = pressed_fill(hover_bg, hover_fg, &palette);
 
         let content = div()
             .flex()
@@ -440,7 +502,7 @@ impl RenderOnce for Button {
             .text_size(size.text().size)
             .when(!self.disabled, |b| {
                 b.hover(move |s| s.bg(hover_bg.hsla()).text_color(hover_fg.hsla()))
-                    .active(move |s| s.bg(hover_bg.hsla()).text_color(hover_fg.hsla()))
+                    .active(move |s| s.bg(pressed_bg.hsla()).text_color(hover_fg.hsla()))
             })
             .styles(move |s| {
                 s.selected(move |s| s.bg(hover_bg.hsla()).text_color(hover_fg.hsla()))
@@ -526,5 +588,39 @@ mod tests {
             assert_eq!(default.hover_background.a, 230);
             assert_eq!(default.background, palette.primary);
         }
+    }
+
+    /// CP8.6 ([18]): the held-down fill shows, and keeps the label readable (WCAG contrast over
+    /// the theme's background: at least the hover's or 4.5, whichever is lower), in every shipped
+    /// theme and variant.
+    #[gpui_kit::test]
+    fn a_pressed_button_stays_readable_in_every_theme(cx: &mut gpui_kit::TestAppContext) {
+        use crate::theme::{DesignTheme as _, ThemeChoice};
+        cx.update(gpui_kit::init);
+        let mut bad = Vec::new();
+        for choice in ThemeChoice::ALL {
+            let (palette, dark) = cx.update(|cx| {
+                crate::theme::apply_theme(choice, cx);
+                (cx.design_theme().palette, choice.is_dark())
+            });
+            let ground = palette.background;
+            for variant in Variant::ALL {
+                let c = variant_colors(variant, &palette, dark);
+                let hover = c.hover_background.over(ground);
+                let pressed =
+                    pressed_fill(c.hover_background, c.hover_foreground, &palette).over(ground);
+                assert_ne!(hover, pressed, "{choice:?} {variant:?}: the press shows");
+                let (was, is) = (
+                    contrast(c.hover_foreground, hover),
+                    contrast(c.hover_foreground, pressed),
+                );
+                if is < was.min(4.5) - 0.01 {
+                    bad.push(format!(
+                        "{choice:?} {variant:?}: label contrast {was:.2} on hover, {is:.2} pressed"
+                    ));
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{bad:#?}");
     }
 }

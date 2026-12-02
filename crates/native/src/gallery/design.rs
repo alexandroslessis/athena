@@ -589,9 +589,15 @@ mod tests {
                             .text_color("label", color(colors.hover_foreground))
                             .state("button", Some(true), Some(false), Some(false));
                     }
+                    // Held down: a step past the hover (CP8.6, [18]).
                     "pressed" => {
+                        let held = crate::design::button::pressed_fill(
+                            colors.hover_background,
+                            colors.hover_foreground,
+                            palette,
+                        );
                         check
-                            .background("button", color(colors.hover_background))
+                            .background("button", color(held))
                             .state("button", Some(true), None, Some(false));
                     }
                     "focused" => {

@@ -62,6 +62,14 @@ pub(crate) fn problem(entry: &Entry) -> Option<String> {
     {
         return None;
     }
+    // GPUI Kit's menu separators: it gives the hairline the role of a menu item, with no name.
+    // Only that shape is let through (a real entry is a row of text high).
+    if role == "MenuItem"
+        && entry.path.iter().any(|segment| segment == "popup-menu")
+        && entry.bounds.size.height <= gpui_kit::px(4.)
+    {
+        return None;
+    }
     (INTERACTIVE.contains(&role) && !named)
         .then(|| format!("{}: a {role} without a name", entry.name()))
 }

@@ -18,6 +18,7 @@ pub mod gallery;
 #[cfg(test)]
 mod keyboard_tests;
 pub mod keymap;
+pub mod menu;
 pub mod model;
 pub mod notify;
 #[cfg(test)]
@@ -27,6 +28,7 @@ pub mod palette;
 pub mod panel;
 #[cfg(test)]
 mod scale_tests;
+pub mod select;
 pub mod settings;
 pub mod sidebar;
 pub mod spike;

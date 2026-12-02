@@ -17,6 +17,7 @@
 //! run to take one (progress note); gallery story: `palette`. Not copied: the thread preview
 //! pane, the theme and add-project sub-pages (later phases).
 
+use crate::menu::FieldMenu as _;
 use crate::design::a11y::AccessibleExt as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
@@ -264,10 +265,12 @@ impl Palette {
     /// A palette over `items` (the commands first, then threads and projects), in `mode`.
     pub fn new(mode: Mode, items: Vec<Item>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let query = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(match mode {
-                Mode::All => "Search actions, threads and projects",
-                Mode::Actions => "Search actions",
-            })
+            InputState::new(window, cx)
+                .context_menu(false)
+                .placeholder(match mode {
+                    Mode::All => "Search actions, threads and projects",
+                    Mode::Actions => "Search actions",
+                })
         });
         let subscription =
             cx.subscribe_in(
@@ -499,7 +502,7 @@ impl Render for Palette {
                             .text_color(palette.muted_foreground.hsla()),
                     )
                     .child(
-                        div().flex_1().child(
+                        div().flex_1().field_menu(&self.query).child(
                             Input::new(&self.query)
                                 .aria_label("Search commands, threads and projects")
                                 .appearance(false),

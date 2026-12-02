@@ -66,6 +66,11 @@ icon_assets!(
         Undo2,
         TextWrap,
         Wrench,
+        // The right-click menus and the file view's "Copy path" (CP8.6).
+        ClipboardPaste,
+        Link,
+        Scissors,
+        TextCursor,
         // A project's glyph icons (CP8.3, `hermes_core::project_data::GLYPHS`; the rest of the
         // list is in Kit's bundle or above) and the edit dialog's buttons.
         Code,
@@ -186,6 +191,13 @@ mod tests {
             IconName::CircleDashed,
             IconName::CircleDot,
             IconName::CircleDotDashed,
+            // The menus' and the file view's (CP8.6): one not bundled draws as a blank.
+            IconName::Copy,
+            IconName::ClipboardPaste,
+            IconName::ExternalLink,
+            IconName::Link,
+            IconName::Scissors,
+            IconName::TextCursor,
             // From GPUI Kit's own bundle.
             IconName::Settings,
             IconName::PanelLeft,

@@ -375,6 +375,7 @@ pub fn headless_app() -> HeadlessAppContext {
     let mut cx =
         HeadlessAppContext::with_asset_source(text_system(), Arc::new(crate::design::AppAssets));
     cx.update(gpui_kit::init);
+    cx.update(crate::menu::init);
     cx
 }
 

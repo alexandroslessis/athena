@@ -460,6 +460,9 @@ impl Workspace {
         if thread == current {
             return;
         }
+        // A menu or a selection of the thread left behind is not this one's.
+        crate::menu::close(window, cx);
+        crate::select::clear(cx);
         let composer = self.composer_view.clone();
         self.thread_view = thread
             .clone()
@@ -1942,6 +1945,9 @@ impl Render for Workspace {
         let handle_edge = px(HANDLE / 2.);
         div()
             .id("workspace")
+            // Right-click on selected text where nothing else answers: Copy.
+            // a11y: a right click, which only opens our menu (its entries have buttons or keys of their own).
+            .on_mouse_down(gpui_kit::MouseButton::Right, crate::menu::on_selection)
             .key_context("Workspace")
             .track_focus(&self.focus)
             .relative()

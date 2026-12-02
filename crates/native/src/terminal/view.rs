@@ -503,9 +503,26 @@ impl TerminalView {
     }
 
     fn on_paste(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
+        self.paste_clipboard(cx);
+    }
+
+    fn paste_clipboard(&mut self, cx: &mut Context<Self>) {
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
             self.paste(&text, cx);
         }
+    }
+
+    /// Right-click: Copy (the terminal's own selection) and Paste.
+    fn context_menu(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let selected = self.shared.emulator.lock().selection_text();
+        let this = cx.weak_entity();
+        let items = crate::menu::terminal_items(
+            selected,
+            std::rc::Rc::new(move |_, cx| {
+                let _ = this.update(cx, |view, cx| view.paste_clipboard(cx));
+            }),
+        );
+        crate::menu::at_press(items, event, window, cx);
     }
 
     pub fn scroll(&mut self, scroll: Scroll, cx: &mut Context<Self>) {
@@ -768,6 +785,11 @@ impl TerminalView {
         if self.report(button, MouseAction::Press, event.position, mods) {
             self.reported_button = Some(button);
             cx.stop_propagation();
+            return;
+        }
+        if button == MouseButton::Right {
+            // The program has not taken the mouse (or Shift is held): our menu.
+            self.context_menu(event, window, cx);
             return;
         }
         if button != MouseButton::Left {

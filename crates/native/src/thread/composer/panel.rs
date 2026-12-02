@@ -33,6 +33,7 @@
 //! Hermes (Tauri page): `apps/desktop/src/components/assistant-ui/tool/approval.tsx` (Run / Deny,
 //! the queue's "1 / 2"), `lib/keybinds/approval-keys.ts`.
 
+use crate::menu::FieldMenu as _;
 use crate::design::a11y::AccessibleExt as _;
 use gpui_kit::{
     AnyElement, Context, ElementId, Focusable as _, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent,
@@ -58,7 +59,7 @@ use crate::design::{
     tokens::{Palette, radius, text},
 };
 use crate::dev::ProbeExt as _;
-use crate::thread::cards::diff_lines;
+use crate::thread::cards::diff_lines_selectable;
 
 /// How far the drawer is inset from the card's sides (`--chat-composer-drawer-inset`).
 pub const INSET: f32 = 12.;
@@ -254,6 +255,11 @@ impl ComposerView {
             Subject::Edit { path, .. } => path.as_str(),
         };
         let (_, escaped) = visible(shown_text);
+        // The command, the diff and the reason can be selected and copied (CP8.6); Ctrl+C is the
+        // panel's while a selection is here.
+        let block = crate::select::Block::new(format!("ask:{}", request.prompt_id))
+            .home(Some(self.ask_focus.clone()))
+            .build(cx);
         let warning = match (escaped, non_ascii(shown_text)) {
             (true, _) => Some("Holds hidden or control characters, shown as \\x.. and \\u{..} escapes"),
             (false, true) => Some("Holds characters outside ASCII: check for lookalike letters"),
@@ -274,7 +280,7 @@ impl ComposerView {
                 .font_family(mono.clone())
                 .text_size(text::XS.size)
                 .line_height(px(20.))
-                .child(SharedString::from(visible(command).0))
+                .child(block.text("command", visible(command).0))
                 .probe()
                 .into_any_element(),
             Subject::Edit { tool, path } => {
@@ -338,8 +344,9 @@ impl ComposerView {
                                 .border_color(palette.border.hsla())
                                 .overflow_hidden()
                                 .text_size(text::XS.size)
-                                .child(diff_lines(
+                                .child(diff_lines_selectable(
                                     "approval-diff-lines".into(),
+                                    &block,
                                     &diff,
                                     DIFF_LINES,
                                     from_args,
@@ -367,7 +374,7 @@ impl ComposerView {
             .child(
                 div()
                     .min_w_0()
-                    .child(SharedString::from(visible(&approval.reason).0)),
+                    .child(block.text("reason", visible(&approval.reason).0)),
             )
             .probe();
         let warning = warning.map(|words| {
@@ -689,6 +696,7 @@ impl ComposerView {
                 window.focus(&this.ask_focus, cx);
                 cx.stop_propagation();
             }))
+            .field_menu(&self.answer_input)
             .child(Textarea::new(&self.answer_input)
                 .aria_label("Your answer")
                 .appearance(false)

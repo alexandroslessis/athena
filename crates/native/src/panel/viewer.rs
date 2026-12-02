@@ -15,6 +15,12 @@
 //! rules ([`crate::thread::markdown::link_action`]): web links open in the browser, a relative
 //! link opens that file here (resolved against the file's own folder), anything else does nothing.
 //!
+//! **Copying** (CP8.6): "Copy contents" in the header reads the file anew off the UI thread
+//! ([`super::fs::copy_file`]: whole, up to [`super::fs::COPY_MAX`], with the view's path rules)
+//! and puts it on the clipboard; a picture, a binary or a larger file says why not. The right
+//! click is our menu ([`crate::menu`]: Copy, Select all, Copy path, Open in editor), the editor's
+//! own (a native Windows one) is off.
+//!
 //! **Jump to line** (`path:line` from a link): the line is selected and scrolled into view
 //! (a few rows of context above it).
 //!
@@ -27,10 +33,11 @@
 //! Not copied: editing and saving, PDF / office / audio / font / notebook / table previews, the
 //! breadcrumb menus, comments on lines.
 
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::{
-    AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, EventEmitter, FontWeight,
+    MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, EventEmitter, FontWeight,
     InteractiveElement as _, IntoElement, ObjectFit, ParentElement as _, Render, RenderImage,
     SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window,
     assets::IconName,
@@ -614,6 +621,110 @@ impl FileView {
         .detach();
     }
 
+    /// "Copy contents": the file read anew off the UI thread and put on the clipboard whole; a
+    /// notice says so, or why not.
+    pub fn copy_contents(&mut self, cx: &mut Context<Self>) {
+        let (Some(session), Some(backend)) = (self.session.clone(), self.app.read(cx).backend())
+        else {
+            return;
+        };
+        let Some(path) = self.shown().map(str::to_string) else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let read = {
+                let path = path.clone();
+                cx.background_spawn(async move { backend.project_copy(&session, &path) })
+                    .await
+            };
+            let _ = this.update(cx, |_, cx| {
+                let notice = match read {
+                    Ok(copied) => {
+                        // The file's name: the read can end after another file was opened.
+                        let size = format!("{path}, {}", human_size(copied.text.len() as u64));
+                        let about = if copied.lossy {
+                            format!("{size}; bytes that are not UTF-8 were replaced")
+                        } else {
+                            size
+                        };
+                        cx.write_to_clipboard(ClipboardItem::new_string(copied.text));
+                        ToastSpec::new(toast::Kind::Info, "Contents copied").description(about)
+                    }
+                    Err(why) => ToastSpec::new(toast::Kind::Error, "Could not copy the file")
+                        .description(why),
+                };
+                cx.emit(ViewEvent::Notice(notice));
+            });
+        })
+        .detach();
+    }
+
+    /// Whether the file shown has a text to copy.
+    fn has_text(&self) -> bool {
+        matches!(
+            &self.phase,
+            Phase::Ready(shown) if !matches!(shown.body, Body::Picture(_) | Body::Binary)
+        )
+    }
+
+    /// The source editor on screen, if the body is one.
+    fn editor_shown(&self) -> Option<Entity<EditorState>> {
+        let Phase::Ready(shown) = &self.phase else {
+            return None;
+        };
+        match &shown.body {
+            Body::Code(editor) => Some(editor.clone()),
+            Body::Markdown { source, .. } | Body::Svg { source, .. } => {
+                source.clone().filter(|_| self.mode == ViewMode::Source)
+            }
+            Body::Picture(_) | Body::Binary => None,
+        }
+    }
+
+    /// Right-click on the file: our menu (`crate::menu`), with what works on what is shown.
+    fn context_menu(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.asked().is_none() {
+            return;
+        }
+        let editor = self.editor_shown();
+        let selected = match &editor {
+            Some(editor) => {
+                let text = editor.read(cx).selected_value();
+                (!text.is_empty()).then(|| text.to_string())
+            }
+            None => crate::menu::selected_anywhere(window, cx),
+        };
+        let can_edit = match &self.phase {
+            Phase::Ready(_) => true,
+            Phase::Failed { refused, .. } => refused.can_open_in_editor(),
+            _ => false,
+        };
+        let select_all = editor.map(|editor| {
+            Rc::new(move |window: &mut Window, cx: &mut App| {
+                editor.update(cx, |state, cx| {
+                    state.focus(window, cx);
+                    state.select_all(window, cx);
+                });
+            }) as Rc<dyn Fn(&mut Window, &mut App)>
+        });
+        let (path, open) = (cx.weak_entity(), cx.weak_entity());
+        let items = crate::menu::file_items(crate::menu::FileMenu {
+            selected,
+            select_all,
+            copy_path: Rc::new(move |_, cx| {
+                let _ = path.update(cx, |this, cx| this.copy_path(cx));
+            }),
+            open_in_editor: can_edit.then(|| {
+                Rc::new(move |_: &mut Window, cx: &mut App| {
+                    let _ = open.update(cx, |this, cx| this.open_in_editor(cx));
+                }) as Rc<dyn Fn(&mut Window, &mut App)>
+            }),
+        });
+        if crate::menu::show(items, at, window, cx) {
+            cx.stop_propagation();
+        }
+    }
+
     fn copy_path(&mut self, cx: &mut Context<Self>) {
         if let Some(path) = self.asked() {
             cx.write_to_clipboard(ClipboardItem::new_string(path.to_string()));
@@ -634,6 +745,7 @@ fn code_editor(
 ) -> Entity<EditorState> {
     cx.new(|cx| {
         EditorState::new(window, cx)
+            .context_menu(false)
             .language(language.to_string())
             .line_number(true)
             .soft_wrap(false)
@@ -741,9 +853,17 @@ impl FileView {
                         })),
                 )
             })
+            .when(self.has_text(), |d| {
+                d.child(
+                    icon_button("file-copy-contents", IconName::Copy, "Copy contents")
+                        .variant(Variant::GhostMuted)
+                        .size(Size::Xs)
+                        .on_click(cx.listener(|this, _, _, cx| this.copy_contents(cx))),
+                )
+            })
             .when(shown || failed, |d| {
                 d.child(
-                    icon_button("file-copy-path", IconName::Copy, "Copy the path")
+                    icon_button("file-copy-path", IconName::Link, "Copy the path")
                         .variant(Variant::GhostMuted)
                         .size(Size::Xs)
                         .on_click(cx.listener(|this, _, _, cx| this.copy_path(cx))),
@@ -1098,7 +1218,37 @@ impl Render for FileView {
             .child(self.header(cx))
             .children(self.subbar(cx))
             .children(self.notes(cx))
-            .child(self.body(window, cx))
+            .child({
+                // The editor keeps its own pointer state until the button is up, so its menu
+                // opens on the release; the rest opens on the press, as everywhere.
+                let source = self.editor_shown().is_some();
+                div()
+                    .id("file-body")
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .when(source, |d| {
+                        // a11y: a right click, which only opens our menu (its entries have buttons or keys of their own).
+                        d.on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                            .on_mouse_up(
+                                MouseButton::Right,
+                                cx.listener(|this, event: &MouseUpEvent, window, cx| {
+                                    this.context_menu(event.position, window, cx)
+                                }),
+                            )
+                    })
+                    .when(!source, |d| {
+                        // a11y: a right click, which only opens our menu (its entries have buttons or keys of their own).
+                        d.on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                                this.context_menu(event.position, window, cx)
+                            }),
+                        )
+                    })
+                    .child(self.body(window, cx))
+            })
             .probe()
     }
 }

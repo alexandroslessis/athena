@@ -1,0 +1,876 @@
+//! The right-click menus and the selection in tool content (CP8.6): what each target offers; a
+//! drag that selects in a card's output (past its visible lines, while output arrives, without
+//! opening or closing anything); Copy through the menu with the pointer and the keys; Copy
+//! message; a text field's menu (and that it is not "leaving the field"); the file view's.
+//!
+//! These run in GPUI Kit's `TestAppContext` under a real `Root` (the menu layer is a root plugin,
+//! and it follows the drag), with its fixed-width fake text; the clipboard is the test platform's,
+//! never the user's.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::Duration;
+
+use core::prelude::v1::test;
+use gpui_kit::{
+    AppContext as _, Bounds, ClipboardItem, Context, Entity, IntoElement,
+    Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point,
+    Render, Subscription, TestAppContext, VisualTestContext, Window, WindowBounds,
+    WindowOptions,
+    component::input::{Input, InputEvent, InputState},
+    div, point, px, size,
+    test::TestEventExt as _,
+};
+use hermes_core::CoreEvent;
+use serde_json::json;
+
+use super::*;
+use crate::model::{
+    AppModel, FixtureBackend,
+    fixture::{self, NOW_MS},
+};
+use crate::testing::Layout;
+use crate::theme::ThemeChoice;
+use crate::thread::ThreadView;
+use crate::thread::data::{HistoryItem, PAGE};
+use crate::thread::model::ThreadModel;
+
+fn nothing() -> Run {
+    Rc::new(|_, _| {})
+}
+
+fn labels(items: &[Item]) -> Vec<String> {
+    items.iter().map(Item::describe).collect()
+}
+
+// --- what each target offers --------------------------------------------------------------------
+
+#[test]
+fn a_selection_offers_copy_and_nothing_selected_offers_nothing() {
+    assert_eq!(labels(&selection_items(Some("x".into()))), ["Copy"]);
+    assert!(selection_items(None).is_empty());
+}
+
+#[test]
+fn a_message_offers_copy_message_and_copy_too_with_a_selection() {
+    assert_eq!(
+        labels(&message_items(None, Some("**hi**".into()))),
+        ["Copy message"]
+    );
+    assert_eq!(
+        labels(&message_items(Some("hi".into()), Some("**hi**".into()))),
+        ["Copy", "Copy message"]
+    );
+    assert!(message_items(None, Some(String::new())).is_empty());
+}
+
+#[test]
+fn the_file_view_offers_only_what_works_on_what_it_shows() {
+    let source = file_items(FileMenu {
+        selected: None,
+        select_all: Some(nothing()),
+        copy_path: nothing(),
+        open_in_editor: Some(nothing()),
+    });
+    assert_eq!(
+        labels(&source),
+        ["Copy (off)", "Select all", "---", "Copy path", "Open in editor"]
+    );
+    // A picture or a refused path: nothing to select, perhaps nothing to open.
+    let refused = file_items(FileMenu {
+        selected: None,
+        select_all: None,
+        copy_path: nothing(),
+        open_in_editor: None,
+    });
+    assert_eq!(labels(&refused), ["Copy (off)", "---", "Copy path"]);
+}
+
+#[test]
+fn the_terminal_offers_copy_and_paste() {
+    assert_eq!(
+        labels(&terminal_items(None, nothing())),
+        ["Copy (off)", "Paste"]
+    );
+    assert_eq!(
+        labels(&terminal_items(Some("ls".into()), nothing())),
+        ["Copy", "Paste"]
+    );
+}
+
+#[gpui_kit::test]
+fn a_text_field_offers_cut_copy_paste_and_select_all(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        let focus = cx.focus_handle();
+        assert_eq!(
+            labels(&field_items(true, true, true, focus.clone())),
+            ["Cut", "Copy", "Paste", "---", "Select all"]
+        );
+        // Nothing selected in an empty field; then a read-only one.
+        assert_eq!(
+            labels(&field_items(false, true, false, focus.clone())),
+            ["Cut (off)", "Copy (off)", "Paste", "---", "Select all (off)"]
+        );
+        assert_eq!(
+            labels(&field_items(true, false, true, focus)),
+            ["Cut (off)", "Copy", "Paste (off)", "---", "Select all"]
+        );
+    });
+}
+
+// --- the rig ------------------------------------------------------------------------------------
+
+fn init(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::menu::init(cx);
+        crate::keymap::bind_all(cx);
+        crate::theme::apply_theme(ThemeChoice::T3Dark, cx);
+    });
+}
+
+fn open<V: Render + 'static>(
+    cx: &mut TestAppContext,
+    build: impl FnOnce(&mut Window, &mut gpui_kit::App) -> Entity<V> + 'static,
+) -> VisualTestContext {
+    let (window, _) = cx.update(|cx| {
+        gpui_kit::open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds {
+                    origin: Point::default(),
+                    size: size(px(800.), px(700.)),
+                })),
+                ..Default::default()
+            },
+            cx,
+            build,
+        )
+        .unwrap()
+    });
+    let mut cx = VisualTestContext::from_window(window, cx);
+    frame(&mut cx);
+    frame(&mut cx);
+    cx
+}
+
+fn frame(cx: &mut VisualTestContext) {
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+    });
+    cx.run_until_parked();
+}
+
+fn bounds(cx: &mut VisualTestContext, name: &str) -> Bounds<Pixels> {
+    cx.update(|window, _| Layout::of(window).bounds(name))
+}
+
+fn there(cx: &mut VisualTestContext, name: &str) -> bool {
+    cx.update(|window, _| Layout::of(window).get(name).is_ok())
+}
+
+fn first(cx: &mut VisualTestContext, prefix: &str) -> String {
+    cx.update(|window, _| {
+        Layout::of(window)
+            .dump()
+            .entries
+            .iter()
+            .find_map(|e| e.path.last().filter(|n| n.starts_with(prefix)).cloned())
+    })
+    .unwrap_or_else(|| panic!("nothing called {prefix}... is painted"))
+}
+
+fn at_row(cx: &mut VisualTestContext, text: &str, byte: usize) -> Point<Pixels> {
+    cx.update(|_, cx| crate::select::point_of(text, byte, cx))
+        .unwrap_or_else(|| panic!("no selectable row {text:?} is painted"))
+}
+
+fn visible_row(cx: &mut VisualTestContext, text: &str) -> bool {
+    cx.update(|_, cx| crate::select::point_of(text, 0, cx).is_some())
+}
+
+fn click(cx: &mut VisualTestContext, at: Point<Pixels>) {
+    cx.update(|window, cx| {
+        window.pointer_move(at, None, cx);
+        window.pointer_down(at, MouseButton::Left, cx);
+        window.pointer_up(at, MouseButton::Left, cx);
+    });
+    frame(cx);
+}
+
+fn drag(cx: &mut VisualTestContext, from: Point<Pixels>, to: Point<Pixels>) {
+    cx.update(|window, cx| {
+        window.pointer_down(from, MouseButton::Left, cx);
+        window.pointer_move(to, Some(MouseButton::Left), cx);
+        window.pointer_up(to, MouseButton::Left, cx);
+    });
+    frame(cx);
+}
+
+fn right_click(cx: &mut VisualTestContext, at: Point<Pixels>) {
+    cx.simulate_event(MouseDownEvent {
+        position: at,
+        button: MouseButton::Right,
+        modifiers: Modifiers::default(),
+        click_count: 1,
+        first_mouse: false,
+    });
+    cx.simulate_event(MouseUpEvent {
+        position: at,
+        button: MouseButton::Right,
+        modifiers: Modifiers::default(),
+        click_count: 1,
+    });
+    frame(cx);
+}
+
+fn keys(cx: &mut VisualTestContext, keystrokes: &str) {
+    cx.simulate_keystrokes(keystrokes);
+    frame(cx);
+}
+
+fn menu_up(cx: &mut VisualTestContext) -> bool {
+    cx.update(|window, cx| is_open(window, cx))
+}
+
+fn selected(cx: &mut VisualTestContext) -> Option<String> {
+    cx.update(|_, cx| crate::select::selected_text(cx))
+}
+
+fn set_clipboard(cx: &mut VisualTestContext, text: &str) {
+    let text = text.to_string();
+    cx.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string(text)));
+}
+
+fn clipboard(cx: &mut VisualTestContext) -> String {
+    cx.update(|_, cx| {
+        cx.read_from_clipboard()
+            .and_then(|i| i.text())
+            .unwrap_or_default()
+    })
+}
+
+fn thread(
+    cx: &mut TestAppContext,
+    items: Vec<HistoryItem>,
+) -> (VisualTestContext, Entity<ThreadModel>) {
+    init(cx);
+    let backend = FixtureBackend::new(fixture::snapshot());
+    backend.set_history("s", items);
+    let model = cx.update(|cx| {
+        cx.new(|cx| ThreadModel::with_page_size("s", backend, PAGE, cx).with_clock(|| NOW_MS))
+    });
+    let root = model.clone();
+    let cx = open(cx, move |window, cx| {
+        cx.new(|cx| ThreadView::new(root, None, window, cx))
+    });
+    (cx, model)
+}
+
+fn emit(cx: &mut VisualTestContext, model: &Entity<ThreadModel>, event: CoreEvent) {
+    cx.update(|_, cx| model.update(cx, |m, cx| m.on_event(&event, cx)));
+    frame(cx);
+}
+
+fn numbered(n: usize) -> String {
+    (1..=n)
+        .map(|i| format!("line {i:02}"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn command_call(cx: &mut VisualTestContext, model: &Entity<ThreadModel>) {
+    emit(
+        cx,
+        model,
+        CoreEvent::TurnStarted {
+            session_id: "s".into(),
+            admission_id: "a".into(),
+        },
+    );
+    emit(
+        cx,
+        model,
+        CoreEvent::ToolStarted {
+            session_id: "s".into(),
+            tool_id: "t".into(),
+            name: "terminal".into(),
+            args: json!({"command": "make all"}),
+        },
+    );
+}
+
+fn output(cx: &mut VisualTestContext, model: &Entity<ThreadModel>, text: &str) {
+    emit(
+        cx,
+        model,
+        CoreEvent::ToolProgress {
+            session_id: "s".into(),
+            tool_id: "t".into(),
+            name: "terminal".into(),
+            progress: 0.,
+            message: text.into(),
+        },
+    );
+}
+
+fn finished(cx: &mut VisualTestContext, model: &Entity<ThreadModel>, text: &str) {
+    emit(
+        cx,
+        model,
+        CoreEvent::ToolCompleted {
+            session_id: "s".into(),
+            tool_id: "t".into(),
+            name: "terminal".into(),
+            text: json!({"output": text, "exit_code": 0, "error": null}).to_string(),
+            is_error: false,
+        },
+    );
+}
+
+// --- selecting in a card ------------------------------------------------------------------------
+
+#[gpui_kit::test]
+fn a_drag_in_an_opened_cards_output_selects_and_copies_without_closing_the_card(
+    cx: &mut TestAppContext,
+) {
+    let (mut cx, model) = thread(cx, Vec::new());
+    command_call(&mut cx, &model);
+    finished(&mut cx, &model, &numbered(40));
+    let head = first(&mut cx, "entry-head:");
+    let at = bounds(&mut cx, &head).center();
+    click(&mut cx, at);
+    let body = head.replace("entry-head", "entry-body");
+    assert!(there(&mut cx, &body), "the card opened");
+
+    let from = at_row(&mut cx, "line 02", 0);
+    let to = at_row(&mut cx, "line 04", 4);
+    drag(&mut cx, from, to);
+    assert_eq!(selected(&mut cx).as_deref(), Some("line 02\nline 03\nline"));
+    assert!(there(&mut cx, &body), "a drag does not toggle the card");
+    set_clipboard(&mut cx, "NOTHING COPIED");
+    // Ctrl+C itself.
+    keys(&mut cx, "ctrl-c");
+    assert_eq!(clipboard(&mut cx), "line 02\nline 03\nline");
+
+    // A press elsewhere drops it.
+    click(&mut cx, point(px(780.), px(660.)));
+    assert_eq!(selected(&mut cx), None);
+
+    // Held below the list, it scrolls, and what is copied includes lines that were never on
+    // screen together.
+    let from = at_row(&mut cx, "line 01", 0);
+    let list = bounds(&mut cx, &head.replace("entry-head", "output"));
+    let below = point(list.left() + px(300.), list.bottom() + px(60.));
+    cx.update(|window, cx| {
+        window.pointer_down(from, MouseButton::Left, cx);
+        window.pointer_move(below, Some(MouseButton::Left), cx);
+    });
+    for _ in 0..60 {
+        cx.executor().advance_clock(Duration::from_millis(70));
+        frame(&mut cx);
+    }
+    cx.update(|window, cx| window.pointer_up(below, MouseButton::Left, cx));
+    frame(&mut cx);
+    let text = selected(&mut cx).expect("a selection");
+    assert!(text.starts_with("line 01\n"), "{text:?}");
+    assert!(text.ends_with("line 40"), "{text:?}");
+    assert_eq!(text.lines().count(), 40, "every line between, once");
+}
+
+#[gpui_kit::test]
+fn selected_live_output_is_held_and_a_preview_row_does_not_open_the_card(cx: &mut TestAppContext) {
+    let (mut cx, model) = thread(cx, Vec::new());
+    command_call(&mut cx, &model);
+    output(&mut cx, &model, "line 01\nline 02\nline 03");
+    let head = first(&mut cx, "entry-head:");
+    let body = head.replace("entry-head", "entry-body");
+    let held = head.replace("entry-head", "live-held");
+
+    let from = at_row(&mut cx, "line 02", 0);
+    let to = at_row(&mut cx, "line 03", 7);
+    drag(&mut cx, from, to);
+    assert_eq!(selected(&mut cx).as_deref(), Some("line 02\nline 03"));
+    assert!(!there(&mut cx, &body), "selecting in the preview opens nothing");
+    assert!(!there(&mut cx, &held), "nothing new has arrived");
+
+    output(&mut cx, &model, &numbered(30));
+    assert_eq!(selected(&mut cx).as_deref(), Some("line 02\nline 03"));
+    assert!(visible_row(&mut cx, "line 02"), "the selected lines stay");
+    assert!(!visible_row(&mut cx, "line 30"), "the new ones wait");
+    assert!(there(&mut cx, &held), "and the card says so");
+
+    click(&mut cx, point(px(780.), px(660.)));
+    assert_eq!(selected(&mut cx), None);
+    assert!(visible_row(&mut cx, "line 30"), "the newest lines are back");
+    assert!(!there(&mut cx, &held));
+}
+
+#[gpui_kit::test]
+fn a_selection_whose_text_is_gone_from_the_screen_is_dropped(cx: &mut TestAppContext) {
+    let (mut cx, model) = thread(cx, Vec::new());
+    command_call(&mut cx, &model);
+    output(&mut cx, &model, "line 01\nline 02\nline 03");
+    let from = at_row(&mut cx, "line 01", 0);
+    let to = at_row(&mut cx, "line 02", 7);
+    drag(&mut cx, from, to);
+    assert_eq!(selected(&mut cx).as_deref(), Some("line 01\nline 02"));
+    // The command ends: its running preview (where the selection was) goes away. Ctrl+C must
+    // not copy text nobody sees any more.
+    finished(&mut cx, &model, "line 01\nline 02\nline 03");
+    frame(&mut cx);
+    assert_eq!(selected(&mut cx), None);
+    set_clipboard(&mut cx, "NOTHING COPIED");
+    keys(&mut cx, "ctrl-c");
+    assert_eq!(clipboard(&mut cx), "NOTHING COPIED");
+}
+
+// --- the menu -----------------------------------------------------------------------------------
+
+#[gpui_kit::test]
+fn the_menu_closes_on_the_wheel_and_when_the_focus_goes_elsewhere(cx: &mut TestAppContext) {
+    let (mut cx, model) = thread(cx, Vec::new());
+    // Focus events are sent in the active window only.
+    cx.update(|window, _| window.activate_window());
+    command_call(&mut cx, &model);
+    output(&mut cx, &model, "line 01\nline 02\nline 03");
+    let from = at_row(&mut cx, "line 01", 0);
+    let to = at_row(&mut cx, "line 02", 7);
+    drag(&mut cx, from, to);
+    right_click(&mut cx, to);
+    assert!(menu_up(&mut cx));
+    cx.simulate_event(gpui_kit::ScrollEvent {
+        position: from,
+        delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-30.))),
+        modifiers: Modifiers::default(),
+        touch_phase: gpui_kit::TouchPhase::Moved,
+        source: Default::default(),
+    });
+    frame(&mut cx);
+    assert!(!menu_up(&mut cx), "a turn of the wheel");
+
+    right_click(&mut cx, to);
+    assert!(menu_up(&mut cx));
+    let in_menu = cx.update(|window, cx| {
+        use gpui_kit::Focusable as _;
+        open_menu(window, cx).map(|m| m.focus_handle(cx).contains_focused(window, cx))
+    });
+    assert_eq!(in_menu, Some(true), "the menu has the focus");
+    // The thread view's own focus: what a key that switches the view would focus.
+    let elsewhere = cx.update(|_, cx| model.read(cx).selection_home().expect("the view's focus"));
+    cx.update(|window, cx| window.focus(&elsewhere, cx));
+    frame(&mut cx);
+    assert!(!menu_up(&mut cx), "the focus went elsewhere (a key that opens the palette)");
+    assert!(selected(&mut cx).is_some(), "the selection stays");
+}
+
+#[gpui_kit::test]
+fn right_click_on_a_selection_offers_copy_with_the_pointer_and_the_keys(cx: &mut TestAppContext) {
+    let (mut cx, model) = thread(cx, Vec::new());
+    command_call(&mut cx, &model);
+    output(&mut cx, &model, "line 01\nline 02\nline 03");
+    // Nothing selected: no menu.
+    let on = at_row(&mut cx, "line 02", 2);
+    right_click(&mut cx, on);
+    assert!(!menu_up(&mut cx));
+
+    let from = at_row(&mut cx, "line 01", 0);
+    let to = at_row(&mut cx, "line 02", 7);
+    drag(&mut cx, from, to);
+    right_click(&mut cx, on);
+    assert!(menu_up(&mut cx));
+    assert_eq!(selected(&mut cx).as_deref(), Some("line 01\nline 02"));
+    // The menu opens at the pointer, whole, inside the window.
+    let menu = bounds(&mut cx, "context-menu");
+    assert!((menu.left() - on.x).abs() <= px(2.), "{menu:?} at {on:?}");
+    assert!((menu.top() - on.y).abs() <= px(2.), "{menu:?} at {on:?}");
+    assert!(menu.right() <= px(800.) && menu.bottom() <= px(700.));
+    assert!(menu.size.width >= px(100.) && menu.size.height >= px(24.));
+
+    set_clipboard(&mut cx, "NOTHING COPIED");
+    keys(&mut cx, "escape");
+    assert!(!menu_up(&mut cx));
+    assert_eq!(clipboard(&mut cx), "NOTHING COPIED");
+    assert!(selected(&mut cx).is_some(), "Esc keeps the selection");
+
+    right_click(&mut cx, on);
+    keys(&mut cx, "down enter");
+    assert!(!menu_up(&mut cx));
+    assert_eq!(clipboard(&mut cx), "line 01\nline 02");
+
+    // The pointer: a press on the item copies what was selected.
+    set_clipboard(&mut cx, "NOTHING COPIED");
+    right_click(&mut cx, on);
+    let item = bounds(&mut cx, "context-menu").center();
+    click(&mut cx, item);
+    assert!(!menu_up(&mut cx));
+    assert_eq!(clipboard(&mut cx), "line 01\nline 02");
+
+    // At the window's corner it is moved to stay inside.
+    let from = at_row(&mut cx, "line 01", 0);
+    drag(&mut cx, from, to);
+    right_click(&mut cx, point(px(798.), px(698.)));
+    assert!(menu_up(&mut cx));
+    let menu = bounds(&mut cx, "context-menu");
+    assert!(menu.right() <= px(800.) && menu.bottom() <= px(700.), "{menu:?}");
+}
+
+#[gpui_kit::test]
+fn right_click_on_a_message_offers_copy_message(cx: &mut TestAppContext) {
+    let (mut cx, _) = thread(
+        cx,
+        vec![
+            HistoryItem::User {
+                text: "Say *it*, please.".into(),
+                images: Vec::new(),
+                at_ms: NOW_MS,
+                row: None,
+            },
+            HistoryItem::Assistant {
+                text: "It **is** said.".into(),
+                at_ms: NOW_MS,
+            },
+        ],
+    );
+    for (prefix, markdown) in [
+        ("user-bubble:", "Say *it*, please."),
+        ("assistant-body:", "It **is** said."),
+    ] {
+        let name = first(&mut cx, prefix);
+        let at = bounds(&mut cx, &name).center();
+        set_clipboard(&mut cx, "NOTHING COPIED");
+        right_click(&mut cx, at);
+        assert!(menu_up(&mut cx), "{prefix}");
+        keys(&mut cx, "down enter");
+        assert_eq!(clipboard(&mut cx), markdown, "{prefix}");
+        assert!(!menu_up(&mut cx));
+    }
+}
+
+#[gpui_kit::test]
+fn a_message_selection_survives_a_scroll_that_keeps_its_row_on_screen(cx: &mut TestAppContext) {
+    let mut items = Vec::new();
+    for i in 0..30 {
+        items.push(HistoryItem::User {
+            text: format!("Question {i}"),
+            images: Vec::new(),
+            at_ms: NOW_MS,
+            row: None,
+        });
+        items.push(HistoryItem::Assistant {
+            text: format!("Answer number {i} with a few words to select in it."),
+            at_ms: NOW_MS,
+        });
+    }
+    let (mut cx, model) = thread(cx, items);
+    let last = cx.update(|window, _| {
+        Layout::of(window)
+            .dump()
+            .entries
+            .iter()
+            .filter_map(|e| e.path.last().filter(|n| n.starts_with("assistant-body:")).cloned())
+            .next_back()
+    });
+    let name = last.expect("an assistant row");
+    let body = bounds(&mut cx, &name);
+    let y = body.top() + px(8.);
+    drag(&mut cx, point(body.left() + px(2.), y), point(body.left() + px(120.), y));
+    let got = |cx: &mut VisualTestContext| cx.update(|window, cx| selected_anywhere(window, cx));
+    let before = got(&mut cx).expect("a selection in the message");
+    let scroll = |cx: &mut VisualTestContext, by: f32| {
+        cx.update(|_, cx| {
+            let s = model.read(cx).scroller().clone();
+            s.read(cx).list_state().scroll_by(px(by));
+        });
+        frame(cx);
+        frame(cx);
+    };
+    scroll(&mut cx, -20.);
+    assert!(there(&mut cx, &name), "the row is still on screen");
+    assert_eq!(got(&mut cx).as_deref(), Some(before.as_str()), "after a small scroll");
+    // Known limit (GPUI Kit): once the row with an end of the selection leaves the screen, Kit
+    // drops the selection (its text is no longer painted). Written down in phase-8.md, CP8.6.
+}
+
+// --- a text field -------------------------------------------------------------------------------
+
+/// A field as the app makes them, which notes whether a menu was up whenever it lost the focus.
+struct Field {
+    state: Entity<InputState>,
+    blurred_with_menu: Rc<RefCell<Vec<bool>>>,
+    _blur: Subscription,
+}
+
+impl Field {
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let state = cx.new(|cx| InputState::new(window, cx).context_menu(false));
+        let blurred_with_menu: Rc<RefCell<Vec<bool>>> = Rc::default();
+        let seen = blurred_with_menu.clone();
+        let blur = cx.subscribe_in(&state, window, move |_, _, event: &InputEvent, window, cx| {
+            if matches!(event, InputEvent::Blur) {
+                seen.borrow_mut().push(is_open(window, cx));
+            }
+        });
+        state.update(cx, |s, cx| s.focus(window, cx));
+        Self {
+            state,
+            blurred_with_menu,
+            _blur: blur,
+        }
+    }
+}
+
+impl Render for Field {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        use crate::dev::ProbeExt as _;
+        div().size_full().p(px(20.)).child(
+            div()
+                .id("field")
+                .w(px(300.))
+                .field_menu(&self.state)
+                .child(Input::new(&self.state))
+                .probe(),
+        )
+    }
+}
+
+#[gpui_kit::test]
+fn a_fields_menu_is_ours_works_with_the_keys_and_is_not_leaving_the_field(cx: &mut TestAppContext) {
+    init(cx);
+    let made: Rc<RefCell<Option<Entity<Field>>>> = Rc::default();
+    let keep = made.clone();
+    let mut cx = open(cx, move |window, cx| {
+        let field = cx.new(|cx| Field::new(window, cx));
+        *keep.borrow_mut() = Some(field.clone());
+        field
+    });
+    let field = made.borrow().clone().unwrap();
+    let state = cx.update(|_, cx| field.read(cx).state.clone());
+    cx.simulate_input("abc");
+    frame(&mut cx);
+    let at = bounds(&mut cx, "field").center();
+    let value = |cx: &mut VisualTestContext| cx.update(|_, cx| state.read(cx).value().to_string());
+    let focused = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            use gpui_kit::Focusable as _;
+            state.focus_handle(cx).is_focused(window)
+        })
+    };
+
+    right_click(&mut cx, at);
+    assert!(menu_up(&mut cx));
+    keys(&mut cx, "escape");
+    assert!(!menu_up(&mut cx));
+    assert!(focused(&mut cx), "Esc gives the field its focus back");
+
+    // Nothing is selected: Cut and Copy are greyed out and the keys pass over them to Paste.
+    set_clipboard(&mut cx, "xyz");
+    right_click(&mut cx, at);
+    keys(&mut cx, "down enter");
+    assert_eq!(value(&mut cx), "abcxyz");
+    assert!(focused(&mut cx));
+    // Select all is the last one; then Copy is the second.
+    right_click(&mut cx, at);
+    keys(&mut cx, "up enter");
+    set_clipboard(&mut cx, "NOTHING COPIED");
+    right_click(&mut cx, at);
+    keys(&mut cx, "down down enter");
+    assert_eq!(clipboard(&mut cx), "abcxyz");
+
+    let blurred = cx.update(|_, cx| field.read(cx).blurred_with_menu.borrow().clone());
+    assert!(
+        blurred.iter().all(|menu| *menu),
+        "every blur happened under the menu, which a field's blur handler ignores: {blurred:?}"
+    );
+}
+
+// --- the file view ------------------------------------------------------------------------------
+
+#[gpui_kit::test]
+fn the_file_views_menu_selects_all_and_copies_and_copy_contents_copies_the_file(
+    cx: &mut TestAppContext,
+) {
+    init(cx);
+    let snapshot = fixture::snapshot();
+    let backend = FixtureBackend::new(snapshot.clone());
+    let app = {
+        let backend = backend.clone();
+        cx.update(|cx| {
+            cx.new(|cx| AppModel::with_snapshot(backend, snapshot, cx).with_clock(|| NOW_MS))
+        })
+    };
+    let mut cx = open(cx, move |window, cx| {
+        let view = cx.new(|_| crate::panel::viewer::FileView::new(app));
+        view.update(cx, |v, cx| {
+            v.set_session(Some("t1".into()), cx);
+            v.open("docs/notes.txt", None, window, cx);
+        });
+        view
+    });
+    frame(&mut cx);
+    let whole = "Plain notes.\nA second line.\n";
+    let at = bounds(&mut cx, "file-code").center();
+    set_clipboard(&mut cx, "NOTHING COPIED");
+    right_click(&mut cx, at);
+    assert!(menu_up(&mut cx));
+    // Copy is greyed out with nothing selected: the first the keys reach is Select all.
+    keys(&mut cx, "down enter");
+    assert_eq!(clipboard(&mut cx), "NOTHING COPIED");
+    right_click(&mut cx, at);
+    keys(&mut cx, "down enter");
+    assert_eq!(clipboard(&mut cx), whole);
+
+    set_clipboard(&mut cx, "NOTHING COPIED");
+    let button = bounds(&mut cx, "file-copy-contents").center();
+    click(&mut cx, button);
+    frame(&mut cx);
+    assert_eq!(clipboard(&mut cx), whole);
+    assert_eq!(
+        backend.project().copied,
+        [("t1".to_string(), "docs/notes.txt".to_string())]
+    );
+}
+
+// --- renames, the approval panel, the terminal ----------------------------------------------------
+
+fn app_model(cx: &mut TestAppContext) -> (Entity<AppModel>, std::sync::Arc<FixtureBackend>) {
+    let snapshot = fixture::snapshot();
+    let backend = FixtureBackend::new(snapshot.clone());
+    let app = {
+        let backend = backend.clone();
+        cx.update(|cx| {
+            cx.new(|cx| AppModel::with_snapshot(backend, snapshot, cx).with_clock(|| NOW_MS))
+        })
+    };
+    (app, backend)
+}
+
+#[gpui_kit::test]
+fn a_rename_survives_its_fields_menu_and_is_kept_when_the_menu_is_left(cx: &mut TestAppContext) {
+    init(cx);
+    let (app, _) = app_model(cx);
+    let made: Rc<RefCell<Option<Entity<crate::sidebar::Sidebar>>>> = Rc::default();
+    let keep = made.clone();
+    let mut cx = open(cx, move |_, cx| {
+        let sidebar = cx.new(|cx| crate::sidebar::Sidebar::new(app, Default::default(), cx));
+        *keep.borrow_mut() = Some(sidebar.clone());
+        sidebar
+    });
+    let sidebar = made.borrow().clone().unwrap();
+    cx.update(|window, cx| {
+        // Blur commits only in the active window.
+        window.activate_window();
+        sidebar.update(cx, |s, cx| s.start_rename_thread("t1", window, cx))
+    });
+    frame(&mut cx);
+    let field = "rename-t1".to_string();
+    let at = bounds(&mut cx, &field).center();
+
+    right_click(&mut cx, at);
+    assert!(menu_up(&mut cx), "the field's menu, not the row's");
+    assert!(there(&mut cx, &field), "still renaming under the menu");
+    keys(&mut cx, "escape");
+    assert!(there(&mut cx, &field), "and after it");
+
+    right_click(&mut cx, at);
+    click(&mut cx, point(px(780.), px(660.)));
+    assert!(!menu_up(&mut cx));
+    assert!(!there(&mut cx, &field), "a press elsewhere keeps the name");
+}
+
+struct Framed {
+    app: Entity<AppModel>,
+    backend: std::sync::Arc<FixtureBackend>,
+    workspace: Entity<crate::workspace::Workspace>,
+}
+
+/// The app's frame over the fixture, the side panels and the drawer closed.
+fn frame_of_the_app(cx: &mut TestAppContext) -> (VisualTestContext, Framed) {
+    let (app, backend) = app_model(cx);
+    let root = app.clone();
+    let mut state = crate::ui_state::UiState::default();
+    state.sidebar.open = false;
+    state.right_panel.open = false;
+    state.drawer.open = false;
+    let made: Rc<RefCell<Option<Entity<crate::workspace::Workspace>>>> = Rc::default();
+    let keep = made.clone();
+    let cx = open(cx, move |window, cx| {
+        let workspace =
+            cx.new(|cx| crate::workspace::Workspace::with_model(state, None, root, window, cx));
+        *keep.borrow_mut() = Some(workspace.clone());
+        workspace
+    });
+    let workspace = made.borrow().clone().expect("the workspace");
+    (
+        cx,
+        Framed {
+            app,
+            backend,
+            workspace,
+        },
+    )
+}
+
+#[gpui_kit::test]
+fn the_approval_panels_command_can_be_selected_and_copied(cx: &mut TestAppContext) {
+    init(cx);
+    let (mut cx, framed) = frame_of_the_app(cx);
+    let Framed {
+        app,
+        backend,
+        workspace: _,
+    } = framed;
+    cx.update(|_, cx| app.update(cx, |m, cx| m.open("t1", cx)));
+    frame(&mut cx);
+    backend.ask(CoreEvent::ApprovalRequested {
+        session_id: "t1".into(),
+        prompt_id: "p".into(),
+        command: "rm -r build".into(),
+        description: "recursive delete".into(),
+        choices: vec!["once", "deny"],
+    });
+    frame(&mut cx);
+    frame(&mut cx);
+    let from = at_row(&mut cx, "rm -r build", 0);
+    let to = at_row(&mut cx, "rm -r build", 5);
+    drag(&mut cx, from, to);
+    assert_eq!(selected(&mut cx).as_deref(), Some("rm -r"));
+    set_clipboard(&mut cx, "NOTHING COPIED");
+    keys(&mut cx, "ctrl-c");
+    assert_eq!(clipboard(&mut cx), "rm -r");
+    assert!(there(&mut cx, "approval-command"), "nothing was answered");
+
+    set_clipboard(&mut cx, "NOTHING COPIED");
+    right_click(&mut cx, from);
+    keys(&mut cx, "down enter");
+    assert_eq!(clipboard(&mut cx), "rm -r");
+}
+
+#[gpui_kit::test]
+fn the_terminals_right_click_pastes(cx: &mut TestAppContext) {
+    init(cx);
+    let (mut cx, framed) = frame_of_the_app(cx);
+    let Framed {
+        app,
+        backend,
+        workspace,
+    } = framed;
+    cx.update(|_, cx| app.update(cx, |m, cx| m.open("t1", cx)));
+    frame(&mut cx);
+    cx.update(|_, cx| workspace.update(cx, |w, cx| w.toggle_drawer(cx)));
+    frame(&mut cx);
+    frame(&mut cx);
+    let pty = backend.ptys().last().cloned().expect("a shell");
+    pty.emit(b"ready> ");
+    frame(&mut cx);
+    pty.clear_written();
+    let at = bounds(&mut cx, "terminal-area").center();
+    set_clipboard(&mut cx, "echo hi");
+    right_click(&mut cx, at);
+    assert!(menu_up(&mut cx));
+    // Nothing is selected, so Copy is greyed out.
+    keys(&mut cx, "down enter");
+    assert_eq!(pty.written(), b"echo hi");
+}

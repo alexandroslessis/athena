@@ -34,6 +34,8 @@ use std::sync::Arc;
 
 use crate::design::a11y::AccessibleExt as _;
 use gpui_kit::{
+    MouseDownEvent,
+    MouseButton,
     AnyElement, App, AppContext as _, Context, ElementId, Entity, EventEmitter, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, UniformListScrollHandle, Window,
@@ -1340,6 +1342,19 @@ impl DiffPanel {
                     .id("diff-code")
                     .flex_1()
                     .min_h_0()
+                    // a11y: a right click, which only opens our menu (its entries have buttons or keys of their own).
+                    .on_mouse_down(MouseButton::Right, {
+                        // Right-click: Copy for the selected lines.
+                        let lines = self.diff.clone();
+                        move |event: &MouseDownEvent, window, cx| {
+                            let text = lines.read(cx).selected_text(cx);
+                            let selected = (!text.is_empty())
+                                .then_some(text)
+                                .or_else(|| crate::menu::selected_anywhere(window, cx));
+                            let items = crate::menu::selection_items(selected);
+                            crate::menu::at_press(items, event, window, cx);
+                        }
+                    })
                     .child(diff.size_full())
                     .probe(),
             )

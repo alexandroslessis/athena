@@ -55,7 +55,7 @@ use crate::sidebar::data::{
 use crate::panel::{
     backend as panel_backend,
     data::{DiffData, DiffRequest},
-    fs::{FileRead, IndexSummary, Listing, Refused},
+    fs::{Copied, FileRead, IndexSummary, Listing, Refused},
 };
 use crate::thread::composer::ask::{Answer, Choice};
 use crate::thread::composer::attach::{self, Prepared, Refusal};
@@ -276,6 +276,11 @@ pub trait Backend: Send + Sync + 'static {
         Err(Refused::Unreadable(
             "The file view is not available here.".to_string(),
         ))
+    }
+    /// The file view's "Copy contents": the whole file as text, or why not (too large, not text,
+    /// refused). Blocks.
+    fn project_copy(&self, _session: &str, _path: &str) -> Result<Copied, String> {
+        Err("Copying a file is not available here.".to_string())
     }
     /// The finder's index: every file of the thread's folder that git does not ignore, in
     /// batches handed to `emit` (it returns `false` to stop). Blocks until the walk ends.
@@ -1451,6 +1456,10 @@ impl Backend for CoreBackend {
         panel_backend::project_read(&self.core, session, path)
     }
 
+    fn project_copy(&self, session: &str, path: &str) -> Result<Copied, String> {
+        panel_backend::project_copy(&self.core, session, path)
+    }
+
     fn project_index(
         &self,
         session: &str,
@@ -2493,6 +2502,10 @@ impl Backend for FixtureBackend {
 
     fn project_read(&self, session: &str, path: &str) -> Result<FileRead, Refused> {
         self.project().read(session, path)
+    }
+
+    fn project_copy(&self, session: &str, path: &str) -> Result<Copied, String> {
+        self.project().copy(session, path)
     }
 
     fn project_index(

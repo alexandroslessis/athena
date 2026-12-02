@@ -687,6 +687,19 @@ light / dark switches, for a person to judge hover, press and focus by hand (the
   `a_turn_base_is_taken_with_no_commit_yet_and_in_a_conflicted_merge`: the two cases `git stash create` had no base for.
 - Stories `thread-timeline` (folded, expanded, Retry on hover, the confirmation) and `thread-navigator` (rest, hover), both themes.
 
+### Selection, copy and menus (CP8.6)
+
+- `menu_tests.rs`: what each right-click target offers; drags in a card's output (past the visible
+  lines, under live output), the menu with pointer and keys, Copy message, a field's menu, a rename
+  under the menu, the approval command, the terminal, the file view and "Copy contents". These need
+  Kit's `TestAppContext` under a real `Root` (`gpui_kit::open_window` after `menu::init`): the menu
+  layer is a root plugin and also follows the drag. The headless app (`testing::open_window`) has no
+  `Root`, so no menu opens there.
+- Aim a drag with `select::point_of(<the row's whole text>, byte)`.
+- The clipboard in tests is the test platform's. Never write the real one from a test or script.
+- `panel/fs.rs` `copy_contents_takes_the_whole_text_or_says_why_not`; `thread/tests.rs`
+  `a_copy_button_changes_colour_while_it_is_held_down`. Stories `context-menus`, `tool-selection`.
+
 ### Tool cards and activity indicators (CP8.5)
 
 - `thread/tests/activity.rs`: every card kind with a very long command, token and path at 420 and 900 px: the head and its icon

@@ -404,7 +404,9 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) -> Self {
         let api = app.read(cx).backend().and_then(|b| b.settings());
-        let query = cx.new(|cx| InputState::new(window, cx).placeholder("Search settings"));
+        let query = cx.new(|cx| InputState::new(window, cx)
+                .context_menu(false)
+                .placeholder("Search settings"));
         let subs = vec![
             cx.subscribe_in(&query, window, |this, _, event: &InputEvent, _, cx| match event {
                 InputEvent::Change => this.search_changed(cx),
@@ -842,12 +844,15 @@ impl SettingsView {
         let state = if spec.kind == FieldKind::Multiline {
             FieldState::Lines(cx.new(|cx| {
                 TextareaState::new(window, cx)
+                    .context_menu(false)
                     .auto_grow(3, 18)
                     .placeholder(placeholder)
             }))
         } else {
             FieldState::Line(cx.new(|cx| {
-                let state = InputState::new(window, cx).placeholder(placeholder);
+                let state = InputState::new(window, cx)
+                    .context_menu(false)
+                    .placeholder(placeholder);
                 if secret { state.masked(true) } else { state }
             }))
         };
@@ -859,7 +864,10 @@ impl SettingsView {
                             event: &InputEvent,
                             window: &mut Window,
                             cx: &mut Context<Self>| match event {
-            InputEvent::PressEnter { .. } | InputEvent::Blur => this.field_done(&key, window, cx),
+            InputEvent::PressEnter { .. } => this.field_done(&key, window, cx),
+            InputEvent::Blur if !crate::menu::is_open(window, cx) => {
+                this.field_done(&key, window, cx)
+            }
             InputEvent::Change => cx.notify(),
             _ => {}
         };

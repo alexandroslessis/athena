@@ -1,0 +1,1099 @@
+//! Selecting text in what a tool call shows (CP8.6, finding 16): the command, its output, a diff,
+//! the other result bodies and the approval panel's command.
+//!
+//! GPUI Kit's window selection (what messages use) is anchored on the elements it painted: it is
+//! dropped as soon as an endpoint's element leaves the window, which a virtual list does on every
+//! scroll. This selection is anchored on the *text* instead: a position is (part, line, byte) of a
+//! [`Block`], a block being the text of one card body (or one running card's preview, or one
+//! approval). Rows register what they painted each frame; the mouse is mapped to a position through
+//! those rows, and copying reads the block's own lines, so lines that are not on screen are copied
+//! too.
+//!
+//! - **Live output.** A block with a selection (or a drag) shows the lines it had when the drag
+//!   started, until the selection goes: the 4 KB tail a running command sends moves under a
+//!   selection otherwise, and soon drops the selected lines. The card says so.
+//! - **What a selection cannot span:** two blocks (so two cards, a card and a message, a card and
+//!   its closed preview), and a card's head (it is the open/close button).
+//! - **Cut lines.** An output row that ends in an ellipsis copies the whole line when the
+//!   selection reaches the ellipsis.
+//! - **One selection at a time**, shared with Kit's: a left press anywhere drops this one (Kit's
+//!   layer drops its own), unless it extends it with Shift or a context menu is open.
+//! - **Gone text is not copied** (CP8.6 review): a frame that does not build the selection's block
+//!   drops it (the card was closed with a key, the command ended and its preview went, a retry
+//!   removed the card, the approval was answered, the thread was left, or the card is beyond the
+//!   timeline's 2048 px overdraw).
+//!
+//! Ctrl+C: Kit's root copies its own selection and passes the action on when it has none; the
+//! global handler here ([`init`]) then copies this one.
+//!
+//! The mouse: a press on a row starts the selection and goes no further (so no click reaches what
+//! is around it, and Kit's selection does not start); the driver ([`driver`], mounted by the
+//! context-menu layer above the window's content) follows the drag and the release.
+
+use std::cell::RefCell;
+use std::ops::Range;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+
+use gpui_kit::{
+    App, Bounds, CursorStyle, Element, ElementId, FocusHandle, Global, GlobalElementId,
+    HighlightStyle, Hitbox, HitboxBehavior, Hsla, InspectorElementId, IntoElement, LayoutId,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollStrategy,
+    SharedString, Style, Styled as _, StyledText, TextLayout, UniformListScrollHandle, Window, WindowId, canvas,
+    component::ActiveTheme as _, fill, point, px, relative,
+};
+
+use crate::thread::ansi;
+
+/// How often a drag held above or below a list scrolls it by a line.
+const SCROLL_EVERY: Duration = Duration::from_millis(60);
+/// How far a selection that goes on past a row's end is drawn beyond its text.
+const PAST_END: f32 = 4.;
+
+/// A run of a block's lines.
+#[derive(Clone)]
+pub enum Part {
+    /// One piece of text (it may wrap, and may hold newlines).
+    Text(SharedString),
+    /// A command's or a tool's output, one line per row.
+    Lines(Arc<Vec<ansi::Line>>),
+}
+
+impl Part {
+    fn len(&self) -> usize {
+        match self {
+            Part::Text(_) => 1,
+            Part::Lines(lines) => lines.len(),
+        }
+    }
+
+    fn line(&self, ix: usize) -> &str {
+        match self {
+            Part::Text(text) => text,
+            Part::Lines(lines) => lines.get(ix).map_or("", |l| l.text.as_str()),
+        }
+    }
+
+    /// Whether the two hold the same text.
+    fn same(&self, other: &Part) -> bool {
+        match (self, other) {
+            (Part::Text(a), Part::Text(b)) => a == b,
+            (Part::Lines(a), Part::Lines(b)) => Arc::ptr_eq(a, b) || a == b,
+            _ => false,
+        }
+    }
+}
+
+/// A place in a block: which part, which of its lines, which byte of that line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Pos {
+    pub part: usize,
+    pub line: usize,
+    pub byte: usize,
+}
+
+impl Pos {
+    pub fn new(part: usize, line: usize, byte: usize) -> Self {
+        Self { part, line, byte }
+    }
+}
+
+/// The text between two places of `parts`, lines joined by newlines.
+fn text_between(parts: &[(SharedString, Part)], a: Pos, b: Pos) -> String {
+    let (from, to) = (a.min(b), a.max(b));
+    let mut out = String::new();
+    let mut first = true;
+    for (p, (_, part)) in parts.iter().enumerate().take(to.part + 1).skip(from.part) {
+        let start = if p == from.part { from.line } else { 0 };
+        let end = if p == to.part {
+            to.line + 1
+        } else {
+            part.len()
+        };
+        for l in start..end.min(part.len()) {
+            let line = part.line(l);
+            let s = if (p, l) == (from.part, from.line) {
+                floor(line, from.byte)
+            } else {
+                0
+            };
+            let e = if (p, l) == (to.part, to.line) {
+                floor(line, to.byte)
+            } else {
+                line.len()
+            };
+            if !first {
+                out.push('\n');
+            }
+            first = false;
+            out.push_str(&line[s.min(e)..e]);
+        }
+    }
+    out
+}
+
+/// `byte` moved down to a character boundary of `text`.
+fn floor(text: &str, byte: usize) -> usize {
+    let mut b = byte.min(text.len());
+    while !text.is_char_boundary(b) {
+        b -= 1;
+    }
+    b
+}
+
+/// The word (or run of spaces, or single other character) at `byte`.
+pub fn word_at(text: &str, byte: usize) -> Range<usize> {
+    #[derive(PartialEq)]
+    enum Class {
+        Word,
+        Space,
+        Other,
+    }
+    let class = |c: char| {
+        if c.is_alphanumeric() || c == '_' {
+            Class::Word
+        } else if c.is_whitespace() {
+            Class::Space
+        } else {
+            Class::Other
+        }
+    };
+    let mut at = floor(text, byte);
+    if at >= text.len() {
+        at = text.char_indices().next_back().map_or(0, |(i, _)| i);
+    }
+    let Some(here) = text[at..].chars().next() else {
+        return 0..0;
+    };
+    let kind = class(here);
+    if kind == Class::Other {
+        return at..at + here.len_utf8();
+    }
+    let start = text[..at]
+        .char_indices()
+        .rev()
+        .take_while(|(_, c)| class(*c) == kind)
+        .last()
+        .map_or(at, |(i, _)| i);
+    let end = text[at..]
+        .char_indices()
+        .find(|(_, c)| class(*c) != kind)
+        .map_or(text.len(), |(i, _)| at + i);
+    start..end
+}
+
+/// The selection there is.
+struct Selected {
+    block: SharedString,
+    window: WindowId,
+    /// The block's text when the drag started: what is shown and copied while this lasts.
+    parts: Vec<(SharedString, Part)>,
+    anchor: Pos,
+    head: Pos,
+    /// The word or line a double or triple click selected: a drag extends from its far end.
+    unit: Option<(Pos, Pos)>,
+    dragging: bool,
+    scroll: Option<Scroller>,
+    /// Made by [`set`] before its block was drawn: not dropped for missing the frame before.
+    fresh: bool,
+}
+
+impl Selected {
+    fn is_empty(&self) -> bool {
+        self.anchor == self.head
+    }
+
+    /// Moves the dragged end to `at`; `true` when something changed.
+    fn extend(&mut self, at: Pos) -> bool {
+        let (anchor, head) = match self.unit {
+            Some((start, end)) if at < start => (end, at),
+            Some((start, end)) => (start, at.max(end)),
+            None => (self.anchor, at),
+        };
+        let changed = (anchor, head) != (self.anchor, self.head);
+        (self.anchor, self.head) = (anchor, head);
+        changed
+    }
+
+    fn text(&self) -> String {
+        text_between(&self.parts, self.anchor, self.head)
+    }
+}
+
+/// A virtual list a drag scrolls when it is held beyond its edge: which part its rows are.
+#[derive(Clone)]
+struct Scroller {
+    part: usize,
+    handle: UniformListScrollHandle,
+}
+
+/// One row as it was painted this frame.
+struct Painted {
+    block: SharedString,
+    window: WindowId,
+    part: usize,
+    line: usize,
+    layout: TextLayout,
+    text: SharedString,
+    /// The row, as wide as the box it sits in.
+    row: Bounds<Pixels>,
+    /// What of the window the row could be seen in (a list's or the timeline's clip).
+    clip: Bounds<Pixels>,
+}
+
+#[derive(Default)]
+struct State {
+    selected: Option<Selected>,
+    rows: Vec<Painted>,
+    /// A timer is scrolling a list under a held drag.
+    scrolling: bool,
+    /// The blocks built since the selection's window began its last frame.
+    built: std::collections::HashSet<SharedString>,
+}
+
+#[derive(Clone, Default)]
+struct Store(Rc<RefCell<State>>);
+
+impl Global for Store {}
+
+fn store(cx: &App) -> Option<Store> {
+    cx.try_global::<Store>().cloned()
+}
+
+fn store_or_new(cx: &mut App) -> Store {
+    if let Some(store) = store(cx) {
+        return store;
+    }
+    let new = Store::default();
+    cx.set_global(new.clone());
+    new
+}
+
+/// Registers the Ctrl+C handler of this selection. Once per application.
+pub fn init(cx: &mut App) {
+    store_or_new(cx);
+    cx.on_action(|_: &gpui_kit::component::input::Copy, cx| {
+        if let Some(text) = selected_text(cx) {
+            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
+        } else {
+            cx.propagate();
+        }
+    });
+}
+
+/// The text selected in a tool's content, if any.
+pub fn selected_text(cx: &App) -> Option<String> {
+    let store = store(cx)?;
+    let state = store.0.borrow();
+    let selected = state.selected.as_ref().filter(|s| !s.is_empty())?;
+    Some(selected.text()).filter(|t| !t.is_empty())
+}
+
+/// Drops the selection.
+pub fn clear(cx: &mut App) {
+    if let Some(store) = store(cx) {
+        store.0.borrow_mut().selected = None;
+    }
+}
+
+/// Selects from `from` to `to` in the block `id` over `parts`, as a finished drag would: the
+/// gallery's and the snapshots' way to show a selection.
+pub fn set(id: &str, parts: Vec<Part>, from: Pos, to: Pos, window: &Window, cx: &mut App) {
+    let parts = parts
+        .into_iter()
+        .enumerate()
+        .map(|(i, p)| (SharedString::from(format!("part-{i}")), p))
+        .collect::<Vec<_>>();
+    store_or_new(cx).0.borrow_mut().selected = Some(Selected {
+        block: SharedString::from(id.to_string()),
+        window: window.window_handle().window_id(),
+        parts,
+        anchor: from,
+        head: to,
+        unit: None,
+        dragging: false,
+        scroll: None,
+        fresh: true,
+    });
+}
+
+/// Forgets the rows of `window` painted in the frame before (the layer calls it as a frame
+/// starts), and drops a selection of this window whose block that frame did not build: its card
+/// was closed or removed (a retry), its thread left, its approval answered, or it is far off
+/// screen (the timeline builds rows within its overdraw, 2048 px). Ctrl+C and the menu would
+/// otherwise copy text nobody sees.
+pub fn begin_frame(window: &Window, cx: &mut App) {
+    if let Some(store) = store(cx) {
+        let id = window.window_handle().window_id();
+        let state = &mut *store.0.borrow_mut();
+        state.rows.retain(|r| r.window != id);
+        let gone = match state.selected.as_mut() {
+            Some(s) if s.window == id && s.fresh => {
+                s.fresh = false;
+                false
+            }
+            Some(s) if s.window == id => !s.dragging && !state.built.contains(&s.block),
+            _ => false,
+        };
+        if gone {
+            state.selected = None;
+        }
+        if state.selected.as_ref().is_none_or(|s| s.window == id) {
+            state.built.clear();
+        }
+    }
+}
+
+type OnBegin = Rc<dyn Fn(&mut Window, &mut App)>;
+
+struct Inner {
+    id: SharedString,
+    /// The parts in reading order, as built this frame.
+    parts: RefCell<Vec<(SharedString, Part)>>,
+    /// The parts held by a selection of this block, as it was when the frame was built.
+    held: Option<Vec<(SharedString, Part)>>,
+    scroll: RefCell<Option<Scroller>>,
+    home: Option<FocusHandle>,
+    on_begin: Option<OnBegin>,
+}
+
+/// The selectable text of one thing on screen, built anew each frame: every piece is added in
+/// reading order and drawn by a [`Line`].
+#[derive(Clone)]
+pub struct Block(Rc<Inner>);
+
+/// What [`Block::new`] is made with.
+pub struct BlockBuilder {
+    id: SharedString,
+    home: Option<FocusHandle>,
+    on_begin: Option<OnBegin>,
+}
+
+impl BlockBuilder {
+    /// The focus a selection here takes, so that a text field does not keep Ctrl+C: a handle that
+    /// stays on screen when the block scrolls away.
+    pub fn home(mut self, home: Option<FocusHandle>) -> Self {
+        self.home = home;
+        self
+    }
+
+    /// Called when a selection starts here.
+    pub fn on_begin(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_begin = Some(Rc::new(f));
+        self
+    }
+
+    pub fn build(self, cx: &App) -> Block {
+        let held = store(cx).and_then(|store| {
+            let mut state = store.0.borrow_mut();
+            state.built.insert(self.id.clone());
+            let selected = state.selected.as_ref()?;
+            (selected.block == self.id).then(|| selected.parts.clone())
+        });
+        Block(Rc::new(Inner {
+            id: self.id,
+            // A held block keeps the places of its parts: a piece that came since (a delegated
+            // task's new tool line) goes after them, so a place means the same text in both.
+            parts: RefCell::new(held.clone().unwrap_or_default()),
+            held,
+            scroll: RefCell::new(None),
+            home: self.home,
+            on_begin: self.on_begin,
+        }))
+    }
+}
+
+impl Block {
+    /// A block named `id`: unique in the window and the same from frame to frame.
+    pub fn new(id: impl Into<SharedString>) -> BlockBuilder {
+        BlockBuilder {
+            id: id.into(),
+            home: None,
+            on_begin: None,
+        }
+    }
+
+    /// Adds the part `key`; returns its place and what to show (the held text while selected).
+    fn add(&self, key: SharedString, part: Part) -> (usize, Part) {
+        if let Some(held) = &self.0.held
+            && let Some(ix) = held.iter().position(|(k, _)| *k == key)
+        {
+            return (ix, held[ix].1.clone());
+        }
+        let mut parts = self.0.parts.borrow_mut();
+        parts.push((key, part.clone()));
+        (parts.len() - 1, part)
+    }
+
+    /// One piece of text, as an element.
+    pub fn text(&self, key: impl Into<SharedString>, text: impl Into<SharedString>) -> Line {
+        let (part, shown) = self.add(key.into(), Part::Text(text.into()));
+        let text = match shown {
+            Part::Text(text) => text,
+            Part::Lines(_) => SharedString::default(),
+        };
+        Line::new(self.clone(), part, 0, text)
+    }
+
+    /// Output lines: returns their part and the lines to show, and whether those are held back
+    /// from newer ones. Each row is drawn with [`Block::row`].
+    pub fn lines(
+        &self,
+        key: impl Into<SharedString>,
+        lines: Arc<Vec<ansi::Line>>,
+    ) -> (usize, Arc<Vec<ansi::Line>>, bool) {
+        let (part, shown) = self.add(key.into(), Part::Lines(lines.clone()));
+        let incoming = Part::Lines(lines.clone());
+        let held = !shown.same(&incoming);
+        let shown = match shown {
+            Part::Lines(shown) => shown,
+            Part::Text(_) => lines,
+        };
+        (part, shown, held)
+    }
+
+    /// Row `line` of the lines part `part`.
+    pub fn row(&self, part: usize, line: usize, text: SharedString) -> Line {
+        Line::new(self.clone(), part, line, text)
+    }
+
+    /// The virtual list that shows the lines part `part`: a drag held beyond its edge scrolls it.
+    pub fn scrolls(&self, part: usize, handle: UniformListScrollHandle) {
+        *self.0.scroll.borrow_mut() = Some(Scroller { part, handle });
+    }
+
+    /// Whether a drag or a selection is in this block.
+    pub fn is_selected(&self) -> bool {
+        self.0.held.is_some()
+    }
+}
+
+/// One selectable row: the text of one line of a block, drawn as wide as its box.
+pub struct Line {
+    block: Block,
+    part: usize,
+    line: usize,
+    text: SharedString,
+    styled: StyledText,
+}
+
+impl Line {
+    fn new(block: Block, part: usize, line: usize, text: SharedString) -> Self {
+        Self {
+            block,
+            part,
+            line,
+            styled: StyledText::new(text.clone()),
+            text,
+        }
+    }
+
+    /// Colours and styles over ranges of the text.
+    pub fn highlights(mut self, highlights: Vec<(Range<usize>, HighlightStyle)>) -> Self {
+        // A held row can have other text than the one the ranges were made for.
+        let fits = highlights.iter().all(|(r, _)| {
+            r.end <= self.text.len()
+                && self.text.is_char_boundary(r.start)
+                && self.text.is_char_boundary(r.end)
+        });
+        if fits {
+            self.styled = self.styled.with_highlights(highlights);
+        }
+        self
+    }
+}
+
+/// How many bytes of `source` are on screen when it was cut to an ellipsis, and whether it was.
+fn shown_len(layout: &TextLayout, source: &str) -> (usize, usize, bool) {
+    let shown = layout.text();
+    if shown == source {
+        return (source.len(), source.len(), false);
+    }
+    let prefix = shown
+        .char_indices()
+        .zip(source.chars())
+        .find(|((_, a), b)| a != b)
+        .map_or_else(|| shown.len().min(source.len()), |((i, _), _)| i);
+    (floor(source, prefix), shown.len(), true)
+}
+
+/// The byte of a row's text nearest `at` (the caret before the character under the pointer's
+/// left half, after it on the right half). Past a cut line's ellipsis it is the end of the line.
+fn byte_at(row: &Painted, at: Point<Pixels>) -> usize {
+    let bounds = row.layout.bounds();
+    let y = at.y.min(bounds.bottom() - px(0.5)).max(bounds.top());
+    let at = point(at.x, y);
+    let (visible, shown, cut) = shown_len(&row.layout, &row.text);
+    let mut ix = match row.layout.index_for_position(at) {
+        Ok(ix) => ix,
+        Err(ix) => ix,
+    };
+    if at.x < bounds.left() {
+        // The start of the pointer's row.
+        ix = match row.layout.index_for_position(point(bounds.left(), at.y)) {
+            Ok(ix) => ix,
+            Err(ix) => ix,
+        };
+    }
+    if cut && (ix >= visible || ix >= shown) {
+        return row.text.len();
+    }
+    let ix = floor(&row.text, ix);
+    let Some(next) = row.text[ix..].chars().next().map(|c| ix + c.len_utf8()) else {
+        return ix;
+    };
+    match (
+        row.layout.position_for_index(ix),
+        row.layout.position_for_index(next.min(shown)),
+    ) {
+        (Some(a), Some(b)) if a.y == b.y && at.x > (a.x + b.x) / 2. && at.x >= bounds.left() => next,
+        _ => ix,
+    }
+}
+
+/// The place in `block` the pointer at `at` means, from the rows on screen.
+fn place(rows: &[Painted], block: &str, window: WindowId, at: Point<Pixels>) -> Option<Pos> {
+    let mut seen: Vec<&Painted> = rows
+        .iter()
+        .filter(|r| {
+            r.window == window
+                && r.block == block
+                && r.row.top() < r.clip.bottom()
+                && r.row.bottom() > r.clip.top()
+        })
+        .collect();
+    seen.sort_by_key(|r| (r.part, r.line));
+    let row = seen.iter().find(|r| at.y < r.row.bottom().min(r.clip.bottom()));
+    Some(match row {
+        Some(r) if at.y < r.row.top().max(r.clip.top()) => Pos::new(r.part, r.line, 0),
+        Some(r) => Pos::new(r.part, r.line, byte_at(r, at)),
+        None => {
+            let r = seen.last()?;
+            Pos::new(r.part, r.line, r.text.len())
+        }
+    })
+}
+
+/// Which way a drag at `at` asks the block's list to scroll: -1 up, 1 down.
+fn beyond(rows: &[Painted], s: &Selected, at: Point<Pixels>) -> Option<(i32, usize)> {
+    let part = s.scroll.as_ref()?.part;
+    let lines: Vec<&Painted> = rows
+        .iter()
+        .filter(|r| r.window == s.window && r.block == s.block && r.part == part)
+        .collect();
+    let clip = lines.first()?.clip;
+    let whole = |r: &&&Painted| r.row.top() >= r.clip.top() && r.row.bottom() <= r.clip.bottom();
+    if at.y < clip.top() {
+        let first = lines.iter().filter(whole).map(|r| r.line).min()?;
+        (first > 0).then(|| (-1, first - 1))
+    } else if at.y > clip.bottom() {
+        let last = lines.iter().filter(whole).map(|r| r.line).max()?;
+        let total = s.parts.get(part).map_or(0, |(_, p)| p.len());
+        (last + 1 < total).then(|| (1, last + 1))
+    } else {
+        None
+    }
+}
+
+/// Follows a drag to `at`; `true` when the selection changed.
+fn drag_to(store: &Store, window: WindowId, at: Point<Pixels>) -> bool {
+    let state = &mut *store.0.borrow_mut();
+    let Some(s) = state
+        .selected
+        .as_mut()
+        .filter(|s| s.dragging && s.window == window)
+    else {
+        return false;
+    };
+    match place(&state.rows, &s.block, window, at) {
+        // A piece that came after the selection began is not in its text.
+        Some(pos) if pos.part < s.parts.len() => s.extend(pos),
+        _ => false,
+    }
+}
+
+/// One step of scrolling under a held drag; `false` when there is nothing more to scroll to.
+fn scroll_step(store: &Store, window: WindowId, at: Point<Pixels>) -> bool {
+    let state = store.0.borrow();
+    let Some(s) = state
+        .selected
+        .as_ref()
+        .filter(|s| s.dragging && s.window == window)
+    else {
+        return false;
+    };
+    let Some((way, line)) = beyond(&state.rows, s, at) else {
+        return false;
+    };
+    let Some(scroll) = s.scroll.as_ref() else {
+        return false;
+    };
+    scroll.handle.scroll_to_item(
+        line,
+        if way < 0 {
+            ScrollStrategy::Top
+        } else {
+            ScrollStrategy::Bottom
+        },
+    );
+    true
+}
+
+fn keep_scrolling(store: Store, window: &mut Window, cx: &mut App) {
+    {
+        let mut state = store.0.borrow_mut();
+        if state.scrolling {
+            return;
+        }
+        let id = window.window_handle().window_id();
+        let at = window.mouse_position();
+        let wanted = state
+            .selected
+            .as_ref()
+            .filter(|s| s.dragging && s.window == id)
+            .is_some_and(|s| beyond(&state.rows, s, at).is_some());
+        if !wanted {
+            return;
+        }
+        state.scrolling = true;
+    }
+    window
+        .spawn(cx, async move |cx| {
+            loop {
+                cx.background_executor().timer(SCROLL_EVERY).await;
+                let more = cx.update(|window, _| {
+                    let id = window.window_handle().window_id();
+                    let more = scroll_step(&store, id, window.mouse_position());
+                    if more {
+                        window.refresh();
+                    }
+                    more
+                });
+                if !matches!(more, Ok(true)) {
+                    break;
+                }
+            }
+            store.0.borrow_mut().scrolling = false;
+        })
+        .detach();
+}
+
+/// The window listeners of the selection: the press that drops it, the drag and the release. The
+/// element takes no room; mount it above the window's content, once per window.
+/// `menu_open` tells whether a context menu is up (a press on it keeps the selection).
+pub fn driver(menu_open: bool) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |_, _, window, cx| {
+            let Some(store) = store(cx) else {
+                return;
+            };
+            let id = window.window_handle().window_id();
+            // Rows that moved under a held pointer (a wheel, new output, a list scrolled by the
+            // drag) change what the pointer means.
+            if drag_to(&store, id, window.mouse_position()) {
+                window.refresh();
+            }
+            let down = store.clone();
+            window.on_mouse_event(move |event: &MouseDownEvent, phase, window, _| {
+                if !phase.capture() || event.button != MouseButton::Left || menu_open {
+                    return;
+                }
+                if event.modifiers.shift && event.click_count == 1 {
+                    return;
+                }
+                let had = {
+                    let mut state = down.0.borrow_mut();
+                    let had = state.selected.as_ref().is_some_and(|s| s.window == id);
+                    if had {
+                        state.selected = None;
+                    }
+                    had
+                };
+                if had {
+                    window.refresh();
+                }
+            });
+            let moved = store.clone();
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                if !phase.bubble() {
+                    return;
+                }
+                if event.pressed_button != Some(MouseButton::Left) {
+                    finish(&moved, window);
+                    return;
+                }
+                if drag_to(&moved, id, event.position) {
+                    window.refresh();
+                }
+                keep_scrolling(moved.clone(), window, cx);
+            });
+            let up = store;
+            window.on_mouse_event(move |event: &MouseUpEvent, phase, window, _| {
+                if phase.bubble() && event.button == MouseButton::Left {
+                    finish(&up, window);
+                }
+            });
+        },
+    )
+    .size_0()
+}
+
+/// Ends a drag; a press that selected nothing leaves no selection.
+fn finish(store: &Store, window: &mut Window) {
+    let changed = {
+        let mut state = store.0.borrow_mut();
+        let id = window.window_handle().window_id();
+        match state.selected.as_mut() {
+            Some(s) if s.dragging && s.window == id => {
+                s.dragging = false;
+                if s.is_empty() {
+                    state.selected = None;
+                }
+                true
+            }
+            _ => false,
+        }
+    };
+    if changed {
+        window.refresh();
+    }
+}
+
+/// A left press on a row: starts a selection, or extends the block's one with Shift.
+fn press(
+    store: &Store,
+    block: &Block,
+    part: usize,
+    line: usize,
+    event: &MouseDownEvent,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let id = window.window_handle().window_id();
+    {
+        let state = &mut *store.0.borrow_mut();
+        let Some(row) = state.rows.iter().find(|r| {
+            r.window == id && r.block == block.0.id && r.part == part && r.line == line
+        }) else {
+            return;
+        };
+        let at = Pos::new(part, line, byte_at(row, event.position));
+        let extends = event.modifiers.shift
+            && event.click_count == 1
+            && state
+                .selected
+                .as_ref()
+                .is_some_and(|s| s.block == block.0.id && s.window == id);
+        if extends {
+            if let Some(s) = state.selected.as_mut().filter(|s| at.part < s.parts.len()) {
+                s.dragging = true;
+                s.unit = None;
+                s.head = at;
+            }
+        } else {
+            let unit = match event.click_count {
+                1 => None,
+                n => {
+                    let range = if n == 2 {
+                        let raw = match row.layout.index_for_position(event.position) {
+                            Ok(i) | Err(i) => i,
+                        };
+                        word_at(&row.text, raw)
+                    } else {
+                        0..row.text.len()
+                    };
+                    Some((
+                        Pos::new(part, line, range.start),
+                        Pos::new(part, line, range.end),
+                    ))
+                }
+            };
+            let (anchor, head) = unit.unwrap_or((at, at));
+            state.selected = Some(Selected {
+                block: block.0.id.clone(),
+                window: id,
+                parts: block.0.parts.borrow().clone(),
+                anchor,
+                head,
+                unit,
+                dragging: true,
+                scroll: block.0.scroll.borrow().clone(),
+                fresh: false,
+            });
+        }
+    }
+    if let Some(home) = &block.0.home {
+        window.focus(home, cx);
+    }
+    if let Some(begin) = &block.0.on_begin {
+        begin(window, cx);
+    }
+    window.refresh();
+}
+
+/// The quads of the selected bytes `range` of `layout`, one per wrapped row.
+fn quads(layout: &TextLayout, range: Range<usize>, past: bool) -> Vec<Bounds<Pixels>> {
+    let (Some(start), Some(end)) = (
+        layout.position_for_index(range.start),
+        layout.position_for_index(range.end),
+    ) else {
+        return Vec::new();
+    };
+    let height = layout.line_height();
+    let bounds = layout.bounds();
+    let extra = if past { px(PAST_END) } else { px(0.) };
+    let quad = |x0: Pixels, y0: Pixels, x1: Pixels, y1: Pixels| {
+        Bounds::from_corners(point(x0, y0), point(x1, y1))
+    };
+    if start.y == end.y {
+        if end.x + extra <= start.x {
+            return Vec::new();
+        }
+        return vec![quad(start.x, start.y, end.x + extra, start.y + height)];
+    }
+    let mut out = vec![quad(start.x, start.y, bounds.right(), start.y + height)];
+    if end.y > start.y + height {
+        out.push(quad(bounds.left(), start.y + height, bounds.right(), end.y));
+    }
+    out.push(quad(bounds.left(), end.y, end.x + extra, end.y + height));
+    out
+}
+
+impl IntoElement for Line {
+    type Element = Self;
+
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl Element for Line {
+    type RequestLayoutState = LayoutId;
+    type PrepaintState = Hitbox;
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        inspector: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, LayoutId) {
+        let (text, ()) = self.styled.request_layout(id, inspector, window, cx);
+        let mut style = Style::default();
+        style.size.width = relative(1.).into();
+        style.flex_direction = gpui_kit::FlexDirection::Column;
+        (window.request_layout(style, [text], cx), text)
+    }
+
+    fn prepaint(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        inspector: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        text: &mut LayoutId,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Hitbox {
+        let inner = window.layout_bounds(*text);
+        self.styled
+            .prepaint(id, inspector, inner, &mut (), window, cx);
+        window.insert_hitbox(bounds, HitboxBehavior::Normal)
+    }
+
+    fn paint(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        inspector: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut LayoutId,
+        hitbox: &mut Hitbox,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let store = store_or_new(cx);
+        let layout = self.styled.layout().clone();
+        let window_id = window.window_handle().window_id();
+        let clip = window.content_mask().bounds;
+        store.0.borrow_mut().rows.push(Painted {
+            block: self.block.0.id.clone(),
+            window: window_id,
+            part: self.part,
+            line: self.line,
+            layout: layout.clone(),
+            text: self.text.clone(),
+            row: bounds,
+            clip,
+        });
+        let marked = {
+            let state = store.0.borrow();
+            state
+                .selected
+                .as_ref()
+                .filter(|s| s.block == self.block.0.id && s.window == window_id && !s.is_empty())
+                .and_then(|s| {
+                    let (from, to) = (s.anchor.min(s.head), s.anchor.max(s.head));
+                    let here = (self.part, self.line);
+                    if here < (from.part, from.line) || here > (to.part, to.line) {
+                        return None;
+                    }
+                    let start = if here == (from.part, from.line) {
+                        from.byte
+                    } else {
+                        0
+                    };
+                    let past = here < (to.part, to.line);
+                    let end = if past { self.text.len() } else { to.byte };
+                    Some((start, end, past))
+                })
+        };
+        if let Some((start, end, past)) = marked {
+            let (visible, shown, cut) = shown_len(&layout, &self.text);
+            // On a cut line the ellipsis stands for everything after what is shown.
+            let on_screen = |b: usize| {
+                if cut && b > visible {
+                    shown
+                } else {
+                    floor(&self.text, b)
+                }
+            };
+            let color: Hsla = cx.theme().selection;
+            for quad in quads(&layout, on_screen(start)..on_screen(end), past) {
+                window.paint_quad(fill(quad, color));
+            }
+        }
+        window.set_cursor_style(CursorStyle::IBeam, hitbox);
+        let (block, part, line, hitbox) = (self.block.clone(), self.part, self.line, hitbox.clone());
+        window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+            if phase.bubble() && event.button == MouseButton::Left && hitbox.is_hovered(window) {
+                press(&store, &block, part, line, event, window, cx);
+                // No click for what is around the text, and no selection of Kit's from here.
+                cx.stop_propagation();
+                window.prevent_default();
+            }
+        });
+        self.styled
+            .paint(id, inspector, self.styled.layout().bounds(), &mut (), &mut (), window, cx);
+    }
+}
+
+/// Where the caret before byte `byte` of the painted row whose whole text is `text` is (tests
+/// aim their drags with it).
+#[cfg(test)]
+pub(crate) fn point_of(text: &str, byte: usize, cx: &App) -> Option<Point<Pixels>> {
+    let store = store(cx)?;
+    let state = store.0.borrow();
+    let row = state.rows.iter().rev().find(|r| r.text == text)?;
+    let at = row.layout.position_for_index(byte)?;
+    Some(point(at.x, at.y + row.layout.line_height() / 2.))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lines(texts: &[&str]) -> Part {
+        Part::Lines(Arc::new(ansi::parse(&texts.join("\n"))))
+    }
+
+    fn parts() -> Vec<(SharedString, Part)> {
+        vec![
+            ("command".into(), Part::Text("cargo test".into())),
+            ("output".into(), lines(&["running 2 tests", "ok one", "ok two"])),
+        ]
+    }
+
+    #[test]
+    fn the_text_between_two_places_spans_parts_and_lines_either_way() {
+        let parts = parts();
+        let from = Pos::new(0, 0, 6);
+        let to = Pos::new(1, 1, 2);
+        assert_eq!(text_between(&parts, from, to), "test\nrunning 2 tests\nok");
+        assert_eq!(text_between(&parts, to, from), "test\nrunning 2 tests\nok");
+        assert_eq!(
+            text_between(&parts, Pos::new(1, 2, 3), Pos::new(1, 2, 6)),
+            "two"
+        );
+        assert_eq!(text_between(&parts, from, from), "");
+    }
+
+    #[test]
+    fn a_place_inside_a_character_is_moved_to_its_start() {
+        let parts = vec![("t".into(), Part::Text("a\u{e9}b".into()))];
+        assert_eq!(
+            text_between(&parts, Pos::new(0, 0, 2), Pos::new(0, 0, 4)),
+            "\u{e9}b"
+        );
+    }
+
+    #[test]
+    fn a_double_click_takes_a_word_a_run_of_spaces_or_one_sign() {
+        let text = "let a_1 =  b;";
+        assert_eq!(&text[word_at(text, 5)], "a_1");
+        assert_eq!(&text[word_at(text, 8)], "=");
+        assert_eq!(&text[word_at(text, 9)], "  ");
+        assert_eq!(&text[word_at(text, 12)], ";");
+        assert_eq!(&text[word_at(text, 99)], ";");
+        assert_eq!(word_at("", 3), 0..0);
+    }
+
+    /// A piece that came while a selection held its block (a delegated task's new tool line) goes
+    /// after the held ones: the places of the selection still mean the same text.
+    #[gpui_kit::test]
+    fn a_held_block_keeps_the_places_of_its_parts(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            let store = store_or_new(cx);
+            store.0.borrow_mut().selected = Some(Selected {
+                block: "b".into(),
+                window: WindowId::default(),
+                parts: vec![
+                    ("a".into(), Part::Text("first".into())),
+                    ("c".into(), Part::Text("third".into())),
+                ],
+                anchor: Pos::new(0, 0, 0),
+                head: Pos::new(1, 0, 5),
+                unit: None,
+                dragging: false,
+                scroll: None,
+                fresh: false,
+            });
+            let block = Block::new("b").build(cx);
+            let place = |key: &str, text: &str| block.add(key.into(), Part::Text(text.into())).0;
+            assert_eq!(place("a", "first, changed"), 0);
+            assert_eq!(place("new", "second"), 2);
+            assert_eq!(place("c", "third"), 1);
+            // Another block is built as it comes.
+            let other = Block::new("o").build(cx);
+            assert_eq!(other.add("x".into(), Part::Text("x".into())).0, 0);
+            assert_eq!(other.add("y".into(), Part::Text("y".into())).0, 1);
+        });
+    }
+
+    #[test]
+    fn a_drag_from_a_double_click_keeps_the_word_whichever_way_it_goes() {
+        let mut s = Selected {
+            block: "b".into(),
+            window: WindowId::default(),
+            parts: parts(),
+            anchor: Pos::new(1, 0, 8),
+            head: Pos::new(1, 0, 9),
+            unit: Some((Pos::new(1, 0, 8), Pos::new(1, 0, 9))),
+            dragging: true,
+            scroll: None,
+            fresh: false,
+        };
+        s.extend(Pos::new(1, 0, 0));
+        assert_eq!(s.text(), "running 2");
+        s.extend(Pos::new(1, 1, 2));
+        assert_eq!(s.text(), "2 tests\nok");
+    }
+}

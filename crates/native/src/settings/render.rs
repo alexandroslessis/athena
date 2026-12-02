@@ -8,6 +8,7 @@
 //! t3code: `components/settings/SettingsSidebarNav.tsx`, `settingsLayout.tsx` (`SettingsRow`,
 //! `SettingsSection`), `SettingsGroup.tsx`, `ui/switch.tsx`, `ui/select.tsx`.
 
+use crate::menu::FieldMenu as _;
 use crate::design::a11y::AccessibleExt as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _,
@@ -265,7 +266,7 @@ impl SettingsView {
                             .with_size(KitSize::Size(px(16.)))
                             .text_color(palette.icon_muted.hsla()),
                     )
-                    .child(div().flex_1().min_w_0().child(Input::new(&self.query).aria_label("Search settings").appearance(false)))
+                    .child(div().flex_1().min_w_0().field_menu(&self.query).child(Input::new(&self.query).aria_label("Search settings").appearance(false)))
                     .probe()
                     .into_any_element()
             })
@@ -460,6 +461,7 @@ impl SettingsView {
                                             window.focus_prev(cx);
                                             cx.stop_propagation();
                                         })
+                                        .field_menu(&lines)
                                         .child(
                                             Textarea::new(&lines)
                                                 .aria_label(field_name(row))
@@ -503,7 +505,7 @@ impl SettingsView {
                             .border_1()
                             .border_color(border)
                             .bg(palette.background.hsla())
-                            .child(div().flex_1().min_w_0().child(Input::new(&state).aria_label(field_name(row)).appearance(false)))
+                            .child(div().flex_1().min_w_0().field_menu(&state).child(Input::new(&state).aria_label(field_name(row)).appearance(false)))
                             .probe(),
                     )
                     .when_some(spec.unit.clone(), |d, unit| {

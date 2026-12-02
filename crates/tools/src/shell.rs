@@ -49,11 +49,62 @@ const RELAY_INTERVAL: Duration = Duration::from_millis(500);
 /// row shows the output growing without flooding the socket on a chatty build.
 const RELAY_TAIL_CHARS: usize = 4_096;
 
-/// The relay's state across a command's captured chunks.
+/// The relay's state across a command's captured chunks: the output's tail, throttled to one
+/// event per [`RELAY_INTERVAL`] with a trailing one, so what a command printed just before it
+/// went quiet is not held until it prints again.
+#[derive(Default)]
 struct Relay {
     last: Option<Instant>,
     text: String,
     bytes: u64,
+    /// Something arrived since the last event.
+    dirty: bool,
+}
+
+impl Relay {
+    /// Adds a (masked) chunk. The text is cut back now and then, not at every line: a command
+    /// printing a million lines would else pay for the whole tail a million times.
+    fn push(&mut self, masked: &str, bytes: usize) {
+        self.text.push_str(masked);
+        if self.text.len() > 8 * RELAY_TAIL_CHARS {
+            self.cut();
+        }
+        self.bytes += bytes as u64;
+        self.dirty = true;
+    }
+
+    /// Keeps the last [`RELAY_TAIL_CHARS`] characters, from the start of a line when one starts
+    /// in them (a cut line, or a cut colour escape, would head the tail).
+    fn cut(&mut self) {
+        let Some((at, _)) = self.text.char_indices().rev().nth(RELAY_TAIL_CHARS - 1) else {
+            return;
+        };
+        if at == 0 {
+            return;
+        }
+        let at = match self.text[at..].find('\n') {
+            _ if self.text.as_bytes()[at - 1] == b'\n' => at,
+            Some(end) if at + end + 1 < self.text.len() => at + end + 1,
+            _ => at,
+        };
+        self.text.drain(..at);
+    }
+
+    /// The event to send now (the bytes so far and the tail): something is new and the interval
+    /// has passed.
+    fn due(&mut self, now: Instant) -> Option<(u64, String)> {
+        if !self.dirty
+            || self
+                .last
+                .is_some_and(|last| now.duration_since(last) < RELAY_INTERVAL)
+        {
+            return None;
+        }
+        self.cut();
+        self.dirty = false;
+        self.last = Some(now);
+        Some((self.bytes, self.text.clone()))
+    }
 }
 const HEAD_CHARS: usize = 10_000;
 const TAIL_CHARS: usize = 18_000;
@@ -1011,52 +1062,56 @@ pub async fn terminal(
     // shows the output growing. Throttled to one per 500 ms (Hermes's `tool.progress`
     // `_MIN_INTERVAL_S`); the finished result's masking still runs on the whole output, so
     // a secret split across chunk boundaries can only flash in the relay, never in the result.
-    let relay = live.map(|(tool_call_id, emit)| {
-        let state = std::sync::Mutex::new(Relay {
-            last: None,
-            text: String::new(),
-            bytes: 0,
-        });
-        let command = args.command.clone();
-        (tool_call_id, emit, state, command)
-    });
-    let on_chunk = |chunk: &str| {
-        let Some((tool_call_id, emit, state, command)) = &relay else {
+    let relay = std::sync::Mutex::new(Relay::default());
+    let flush = || {
+        let Some((tool_call_id, emit)) = live else {
             return;
         };
-        let masked = crate::redact::redact_terminal_output(chunk, command);
-        let mut relay = state.lock().unwrap_or_else(|e| e.into_inner());
-        relay.text.push_str(&masked);
-        let chars = relay.text.chars().count();
-        if chars > RELAY_TAIL_CHARS {
-            relay.text = relay.text.chars().skip(chars - RELAY_TAIL_CHARS).collect();
+        let due = relay
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .due(Instant::now());
+        if let Some((bytes, message)) = due {
+            emit.emit(hermes_agent::events::AgentEvent::ToolProgress {
+                tool_call_id: tool_call_id.to_string(),
+                name: "terminal".to_string(),
+                progress: bytes as f64,
+                message,
+            });
         }
-        relay.bytes += chunk.len() as u64;
-        let now = Instant::now();
-        if relay
-            .last
-            .is_some_and(|last| now.duration_since(last) < RELAY_INTERVAL)
-        {
+    };
+    let on_chunk = |chunk: &str| {
+        if live.is_none() {
             return;
         }
-        relay.last = Some(now);
-        emit.emit(hermes_agent::events::AgentEvent::ToolProgress {
-            tool_call_id: tool_call_id.to_string(),
-            name: "terminal".to_string(),
-            progress: relay.bytes as f64,
-            message: relay.text.clone(),
-        });
+        let masked = crate::redact::redact_terminal_output(chunk, &args.command);
+        relay
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(&masked, chunk.len());
+        flush();
     };
-    let result = tools
-        .shell
-        .run(
-            &args.command,
-            workdir.as_deref(),
-            timeout,
-            live.map(|(_, emit)| emit.cancel_token()),
-            &on_chunk,
-        )
-        .await;
+    let run = tools.shell.run(
+        &args.command,
+        workdir.as_deref(),
+        timeout,
+        live.map(|(_, emit)| emit.cancel_token()),
+        &on_chunk,
+    );
+    // The trailing flush: while the command runs, what the throttle held back goes out within
+    // two intervals even if the command then prints nothing for minutes.
+    let result = {
+        tokio::pin!(run);
+        let mut tick = tokio::time::interval(RELAY_INTERVAL);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tokio::select! {
+                biased;
+                result = &mut run => break result,
+                _ = tick.tick(), if live.is_some() => flush(),
+            }
+        }
+    };
     // Secrets are masked before the output is trimmed or saved (Hermes redacts the spill too).
     let output = crate::redact::redact_terminal_output(&result.output, &args.command);
     let cancel = live.map(|(_, emit)| emit.cancel_token());
@@ -1340,6 +1395,73 @@ mod tests {
             "{:?}",
             result.output
         );
+    }
+
+    /// What a command printed just before it went quiet reaches the card while it still runs
+    /// (native CP8.5, finding 13: the throttle held it until the next line).
+    #[tokio::test]
+    async fn live_output_held_by_the_throttle_goes_out_while_the_command_is_quiet() {
+        let (_dir, tools) = tools_in();
+        if !bash_available(&tools) {
+            return;
+        }
+        let (events, mut received) = tokio::sync::mpsc::unbounded_channel();
+        let emit = Emitter::new(events, tokio_util::sync::CancellationToken::new());
+        let command = "echo one; echo two; echo three; sleep 8; echo four";
+        let run = terminal(&tools, json!({"command": command}), Some(("call", &emit)));
+        tokio::pin!(run);
+        let mut seen = String::new();
+        let waited = tokio::time::timeout(Duration::from_secs(30), async {
+            while !seen.contains("three") {
+                tokio::select! {
+                    biased;
+                    Some(event) = received.recv() => {
+                        if let hermes_agent::events::AgentEvent::ToolProgress { message, .. } = event
+                        {
+                            seen = message;
+                        }
+                    }
+                    out = &mut run => panic!("the command ended first: {:?}", out.value),
+                }
+            }
+        })
+        .await;
+        assert!(waited.is_ok(), "only {seen:?} was relayed");
+        assert!(!seen.contains("four"), "{seen:?}");
+        let out = run.await;
+        assert!(out.value["output"].as_str().unwrap().ends_with("four"));
+        tools.shutdown().await;
+    }
+
+    #[test]
+    fn the_relay_throttles_keeps_a_tail_of_whole_lines_and_has_a_trailing_event() {
+        let mut relay = Relay::default();
+        let start = Instant::now();
+        assert_eq!(relay.due(start), None, "nothing yet");
+        relay.push("a\n", 2);
+        assert_eq!(relay.due(start), Some((2, "a\n".to_string())));
+        relay.push("b\n", 2);
+        assert_eq!(relay.due(start + RELAY_INTERVAL / 2), None, "throttled");
+        assert_eq!(
+            relay.due(start + RELAY_INTERVAL),
+            Some((4, "a\nb\n".to_string())),
+            "the trailing event"
+        );
+        assert_eq!(relay.due(start + RELAY_INTERVAL * 3), None, "nothing new");
+        for n in 0..20_000 {
+            let line = format!("line {n} é\n");
+            relay.push(&line, line.len());
+        }
+        assert!(relay.text.len() <= 9 * RELAY_TAIL_CHARS, "bounded");
+        let (_, tail) = relay.due(start + RELAY_INTERVAL * 9).unwrap();
+        assert!(tail.chars().count() <= RELAY_TAIL_CHARS);
+        assert!(tail.starts_with("line "), "{:?}", tail.lines().next());
+        assert!(tail.ends_with("line 19999 é\n"));
+        // One line longer than the tail: cut inside it.
+        let long = "x".repeat(10 * RELAY_TAIL_CHARS);
+        relay.push(&long, long.len());
+        let (_, tail) = relay.due(start + RELAY_INTERVAL * 20).unwrap();
+        assert_eq!(tail.chars().count(), RELAY_TAIL_CHARS);
     }
 
     /// The PowerShell path (no Git Bash on the machine) relays its live output too: whole

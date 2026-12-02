@@ -130,6 +130,9 @@ impl Output {
     }
 }
 
+/// The subtitle of a stored call that has no result.
+const NO_RESULT: &str = "No result was stored (the turn was stopped)";
+
 /// The screen a memory or skill write links to (the settings screen's Memory, Skills and
 /// Staging pages).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -219,6 +222,28 @@ pub struct ToolCard {
     pub exit_code: Option<i64>,
     pub duration_ms: Option<u64>,
     pub detail: Detail,
+    /// The call in full, for the opened card, when the head's one line may not hold it
+    /// (finding 12). `None` for commands (their card shows the command), edits (the diff's
+    /// header shows the path) and delegations (each task shows its goal).
+    pub call: Option<Arc<str>>,
+}
+
+/// A call text longer than this (in characters) may be cut by the head's one line in a narrow
+/// window.
+const LINE_FITS: usize = 36;
+/// The most of a call's text a card draws.
+const MAX_CALL: usize = 20_000;
+
+/// `text`, cut at [`MAX_CALL`] characters with a note of how much is left out.
+pub fn capped(text: &str) -> String {
+    match text.char_indices().nth(MAX_CALL) {
+        Some((at, _)) => format!(
+            "{}\n[... {} more characters not shown ...]",
+            &text[..at],
+            text[at..].chars().count()
+        ),
+        None => text.to_string(),
+    }
 }
 
 fn str_of<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
@@ -262,8 +287,10 @@ impl ToolCard {
             exit_code: None,
             duration_ms: None,
             detail: Detail::None,
+            call: None,
         };
         card.describe_call();
+        card.describe_whole_call();
         card
     }
 
@@ -275,10 +302,19 @@ impl ToolCard {
             Some(result) => card.finish(result, is_error),
             None => {
                 card.status = Status::Failed;
-                card.subtitle = "No result was stored (the turn was stopped)".to_string();
+                card.subtitle = NO_RESULT.to_string();
             }
         }
         card
+    }
+
+    /// A stored call without a result whose turn turns out to be still running (the thread was
+    /// opened during it): it runs, so its progress and its result land on it.
+    pub fn resume(&mut self) {
+        if self.status == Status::Failed && self.subtitle == NO_RESULT {
+            // Running, as the arguments describe it (a read's range, a search's folder).
+            *self = Self::started(&self.name, &self.args);
+        }
     }
 
     /// The turn ended with this call unfinished (it was stopped): it stops spinning.
@@ -296,12 +332,16 @@ impl ToolCard {
 
     /// Whether the card has something to open.
     pub fn expandable(&self) -> bool {
+        if self.call.is_some() {
+            return true;
+        }
         match &self.detail {
             Detail::None => false,
-            Detail::Command { output, note, .. } => {
-                !output.is_empty() || note.is_some() || self.status == Status::Running
+            // The head's line may cut the command: it can always be read in full.
+            Detail::Command { .. } => true,
+            Detail::Edit { diff, .. } => {
+                !diff.lines.is_empty() || self.title.chars().count() > LINE_FITS
             }
-            Detail::Edit { diff, .. } => !diff.lines.is_empty(),
             Detail::Text(output) => !output.is_empty(),
             Detail::Delegate(tasks) => !tasks.is_empty(),
             Detail::Write { message, .. } => !message.is_empty(),
@@ -319,14 +359,64 @@ impl ToolCard {
     }
 
     /// The live output of a running command: the tail so far (each progress event carries the
-    /// whole tail). `open` parses it now.
-    pub fn progress(&mut self, tail: &str, open: bool) {
+    /// whole tail, a few kilobytes, at most twice a second). It is parsed at once: the closed
+    /// card shows its end too.
+    pub fn progress(&mut self, tail: &str) {
+        if self.status != Status::Running {
+            return;
+        }
         if let Detail::Command { output, .. } = &mut self.detail {
             *output = Output::new(tail);
-            if open {
-                output.ensure();
-            }
+            output.ensure();
         }
+    }
+
+    /// Sets [`Self::call`] from the arguments, when the call's text is long or has more lines
+    /// than the head shows.
+    fn describe_whole_call(&mut self) {
+        let args = &self.args;
+        let joined = |key: &str| {
+            args.get(key).and_then(Value::as_array).map(|all| {
+                all.iter()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            })
+        };
+        let owned = |key: &str| str_of(args, key).map(str::to_string);
+        let text = match self.kind {
+            ToolKind::Command | ToolKind::Edit | ToolKind::Delegate => None,
+            ToolKind::Read => joined("paths")
+                .filter(|p| !p.is_empty())
+                .or_else(|| owned("path")),
+            ToolKind::Search => {
+                let mut text = owned("pattern")
+                    .or_else(|| owned("query"))
+                    .unwrap_or_default();
+                if let Some(path) = str_of(args, "path").filter(|p| !p.is_empty() && *p != ".") {
+                    text = format!("{text}\nin {path}");
+                }
+                Some(text)
+            }
+            ToolKind::Web => owned("query").or_else(|| joined("urls")),
+            ToolKind::Memory => args.get("operations").and_then(Value::as_array).map(|ops| {
+                ops.iter()
+                    .filter_map(|op| str_of(op, "content").or_else(|| str_of(op, "old_text")))
+                    .collect::<Vec<_>>()
+                    .join("\n\n")
+            }),
+            ToolKind::Skill => skill_name(args),
+            ToolKind::Generic => Some(self.name.clone()),
+        };
+        self.call = text
+            .filter(|t| {
+                let t = t.trim();
+                // A memory entry's later lines are in no head at all.
+                !t.is_empty()
+                    && (t.chars().count() > LINE_FITS
+                        || (self.kind == ToolKind::Memory && t.contains('\n')))
+            })
+            .map(Into::into);
     }
 
     fn describe_call(&mut self) {
@@ -335,6 +425,9 @@ impl ToolCard {
             ToolKind::Command => {
                 let command = str_of(args, "command").unwrap_or_default();
                 self.title = first_line(command);
+                if command.lines().filter(|l| !l.trim().is_empty()).count() > 1 {
+                    self.title.push_str(" \u{2026}");
+                }
                 let background = args.get("background").and_then(Value::as_bool) == Some(true);
                 self.detail = Detail::Command {
                     command: command.to_string(),
@@ -1248,7 +1341,8 @@ mod tests {
         assert_eq!(card.kind, ToolKind::Command);
         assert_eq!(
             (card.title.as_str(), card.exit_code, card.duration_ms),
-            ("cargo test", Some(101), Some(1200))
+            // The head says there are more lines.
+            ("cargo test \u{2026}", Some(101), Some(1200))
         );
         assert_eq!(
             card.status,
@@ -1308,19 +1402,64 @@ mod tests {
     }
 
     #[test]
-    fn progress_replaces_the_live_output_and_parses_it_only_when_open() {
+    fn progress_replaces_the_live_output_while_the_call_runs() {
         let mut card = ToolCard::started("terminal", &json!({"command": "make"}));
-        card.progress("step 1\n", false);
-        let Detail::Command { output, .. } = &card.detail else {
-            panic!()
-        };
-        assert!(output.lines().is_none());
-        card.progress("step 1\nstep 2\n", true);
+        card.progress("step 1\n");
+        card.progress("step 1\nstep 2\n");
         let Detail::Command { output, .. } = &card.detail else {
             panic!()
         };
         assert_eq!(output.lines().unwrap().len(), 2);
         assert_eq!(card.status, Status::Running);
+        // A late progress event does not replace the result.
+        card.finish(r#"{"output": "done", "exit_code": 0, "error": null}"#, false);
+        card.progress("late\n");
+        let Detail::Command { output, .. } = &card.detail else {
+            panic!()
+        };
+        assert!(output.raw.contains("done"));
+    }
+
+    #[test]
+    fn a_call_the_head_cannot_hold_is_kept_whole_for_the_opened_card() {
+        let short = ToolCard::started("read_file", &json!({"path": "a.rs"}));
+        assert_eq!(short.call, None);
+        let path = format!("C:/{}/main.rs", "very-long-folder/".repeat(6));
+        let read = ToolCard::started("read_file", &json!({ "path": path }));
+        assert_eq!(read.call.as_deref(), Some(path.as_str()));
+        assert!(read.expandable(), "before it has a result");
+        let tool = format!("mcp__server__{}", "x".repeat(60));
+        let other = ToolCard::started(&tool, &json!({}));
+        assert_eq!(other.call.as_deref(), Some(tool.as_str()));
+        let search = ToolCard::started("search_files", &json!({"pattern": "p".repeat(60), "path": "src"}));
+        assert!(search.call.unwrap().ends_with("\nin src"));
+        let memory = ToolCard::started(
+            "memory",
+            &json!({"operations": [{"action": "add", "content": "one\ntwo"}]}),
+        );
+        assert_eq!(memory.call.as_deref(), Some("one\ntwo"));
+        // A command's card shows the command; its head says there is more, and it always opens.
+        let command = ToolCard::from_stored(
+            "terminal",
+            &json!({"command": "echo a\necho b"}),
+            Some(r#"{"output": "", "exit_code": 0, "error": null}"#),
+            false,
+        );
+        assert_eq!(command.title, "echo a \u{2026}");
+        assert!(command.expandable());
+        assert!(capped(&"y".repeat(MAX_CALL + 5)).ends_with("[... 5 more characters not shown ...]"));
+    }
+
+    #[test]
+    fn a_stored_call_without_a_result_runs_again_when_its_turn_does() {
+        let mut card = ToolCard::from_stored("terminal", &json!({"command": "make"}), None, false);
+        assert_eq!(card.status, Status::Failed);
+        card.resume();
+        assert_eq!(card.status, Status::Running);
+        assert_eq!(card.subtitle, "");
+        let mut done = ToolCard::from_stored("read_file", &json!({"path": "a"}), Some("x"), true);
+        done.resume();
+        assert_eq!(done.status, Status::Failed, "it has a result");
     }
 
     #[test]

@@ -136,6 +136,11 @@ pub trait Backend: Send + Sync + 'static {
     ) -> Result<Exported, String> {
         Err("Exporting is not available here.".to_string())
     }
+    /// Whether a turn of this thread is running now (a thread opened during one shows it).
+    /// Reads the core's session state only; cheap.
+    fn is_running(&self, _session: &str) -> bool {
+        false
+    }
     /// What the composer's footer shows about a thread: its model, effort and mode, the queue
     /// behind a running turn and how full the context is. Reads the store and the core's
     /// session state, so it blocks.
@@ -1068,6 +1073,10 @@ impl Backend for CoreBackend {
         core.submit(session, turn, hooks)
             .map(|_| ())
             .map_err(|e| e.message().to_string())
+    }
+
+    fn is_running(&self, session: &str) -> bool {
+        self.core.is_live(session) || self.core.runtime().is_running(session)
     }
 
     fn controls(&self, session: &str) -> Result<Controls, String> {
@@ -2164,6 +2173,14 @@ impl Backend for FixtureBackend {
             });
         }
         Ok(())
+    }
+
+    fn is_running(&self, session: &str) -> bool {
+        self.controls
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(session)
+            .is_some_and(|c| c.running)
     }
 
     fn controls(&self, session: &str) -> Result<Controls, String> {

@@ -32,7 +32,9 @@ use gpui_kit::{
     component::Sizable as _,
     component::Size as KitSize,
     component::text::{MarkdownExtensions, TextView, TextViewStyle},
-    div, px,
+    div,
+    prelude::FluentBuilder as _,
+    px,
 };
 
 use super::OpenFileInPanel;
@@ -272,12 +274,16 @@ fn join_folder(folder: &str, path: &str) -> String {
 fn code_header(block: &CodeBlock, _: &mut Window, cx: &mut App) -> AnyElement {
     let palette = cx.design_theme().palette;
     let code = block.code();
+    let lang = block.lang().filter(|l| !l.is_empty());
     div()
         .id("code-header")
         .flex()
         .items_center()
         .gap(px(6.))
-        .children(block.lang().filter(|l| !l.is_empty()).map(|lang| {
+        // The box behind the header (the kit's) has no padding of its own: the tag sat on its
+        // edge (finding 31).
+        .when(lang.is_some(), |d| d.pl(px(8.)))
+        .children(lang.map(|lang| {
             // `font-mono text-2xs`
             div()
                 .id("code-lang")

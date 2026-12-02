@@ -527,12 +527,16 @@ impl AppModel {
         self.thread = match (wanted, self.backend.clone()) {
             (Some(id), Some(backend)) => {
                 let clock = self.thread_clock;
+                let waiting: Vec<String> =
+                    self.asks.of(&id).map(|r| r.prompt_id.clone()).collect();
                 Some(cx.new(|cx| {
                     let model = ThreadModel::new(&id, backend, cx);
-                    match clock {
+                    let mut model = match clock {
                         Some(clock) => model.with_clock(clock),
                         None => model,
-                    }
+                    };
+                    model.wait_on(waiting, cx);
+                    model
                 }))
             }
             _ => None,

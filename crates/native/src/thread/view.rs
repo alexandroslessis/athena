@@ -53,6 +53,7 @@ use crate::design::{
     Button, EmptyState,
     button::{self, Variant, icon_button},
     icons::icon,
+    motion,
     tokens::text,
 };
 use crate::dev::ProbeExt as _;
@@ -80,8 +81,8 @@ pub struct ThreadView {
     /// The navigator strip's Tab stop.
     nav_focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
-    /// Redraws once a second while a work group counts its seconds.
-    _ticker: Task<()>,
+    /// Redraws once a second while a work group counts its seconds; there is none otherwise.
+    ticker: Option<Task<()>>,
 }
 
 impl Focusable for ThreadView {
@@ -100,7 +101,10 @@ impl ThreadView {
     ) -> Self {
         let scroller = model.read(cx).scroller().clone();
         let subscriptions = vec![
-            cx.observe(&model, |_, _, cx| cx.notify()),
+            cx.observe(&model, |this, _, cx| {
+                this.tick(cx);
+                cx.notify();
+            }),
             // The list notifies on every scroll: redraw (the jump button) and load older rows
             // when the top comes near.
             cx.observe(&scroller, |this, _, cx| {
@@ -114,21 +118,6 @@ impl ThreadView {
                 scroller.update(cx, |list, cx| list.remeasure(cx));
             }),
         ];
-        let ticker = cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor()
-                    .timer(std::time::Duration::from_secs(1))
-                    .await;
-                let alive = this.update(cx, |this, cx| {
-                    if this.model.read(cx).counting() {
-                        cx.notify();
-                    }
-                });
-                if alive.is_err() {
-                    break;
-                }
-            }
-        });
         Self {
             model,
             focus: cx.focus_handle(),
@@ -137,8 +126,45 @@ impl ThreadView {
             nav_active: None,
             nav_focus: cx.focus_handle().tab_stop(true),
             _subscriptions: subscriptions,
-            _ticker: ticker,
+            ticker: None,
         }
+        .ticking_from_the_start(cx)
+    }
+
+    fn ticking_from_the_start(mut self, cx: &mut Context<Self>) -> Self {
+        self.tick(cx);
+        self
+    }
+
+    /// Starts the once-a-second redraw when a clock on screen counts; it ends itself with the
+    /// counting, so an idle thread has no timer.
+    fn tick(&mut self, cx: &mut Context<Self>) {
+        if self.ticker.is_some() || !self.model.read(cx).counting() {
+            return;
+        }
+        self.ticker = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(1))
+                    .await;
+                let more = this.update(cx, |this, cx| {
+                    cx.notify();
+                    let counting = this.model.read(cx).counting();
+                    if !counting {
+                        this.ticker = None;
+                    }
+                    counting
+                });
+                if !matches!(more, Ok(true)) {
+                    break;
+                }
+            }
+        }));
+    }
+
+    /// Whether the once-a-second redraw runs (tests).
+    pub fn ticking(&self) -> bool {
+        self.ticker.is_some()
     }
 
     /// The navigator's mark highlighted now (tests).
@@ -550,6 +576,8 @@ fn render_row(
         focus: actions_focus,
         shown: actions_shown,
     };
+    // The sign that the reply is still being produced, under the newest row (finding 36).
+    let producing = model.read(cx).activity_row() == Some(row.key);
     let content = match &row.kind {
         RowKind::User {
             text,
@@ -581,6 +609,17 @@ fn render_row(
                 .max_w(px(LANE))
                 .min_w_0()
                 .child(content)
+                .when(producing, |d| {
+                    let color = cx.design_theme().palette.muted_foreground.hsla();
+                    d.child(
+                        div()
+                            .id("activity")
+                            .flex()
+                            .pt(px(8.))
+                            .child(motion::dots("activity-dots", color))
+                            .probe(),
+                    )
+                })
                 .probe(),
         )
         .probe()
@@ -940,7 +979,18 @@ fn reasoning_row(
                 .text_color(muted)
                 .hover(|s| s.text_color(palette.foreground.hsla()))
                 .child(icon(IconName::Brain).with_size(KitSize::Size(px(14.))))
-                .child(reasoning_label(live, duration_ms))
+                .child(if live {
+                    // t3code's shine sweeps the label while the model thinks.
+                    motion::shimmer(
+                        ("reasoning-shine", key as usize),
+                        reasoning_label(live, duration_ms),
+                        muted,
+                        palette.foreground.hsla(),
+                    )
+                    .into_any_element()
+                } else {
+                    reasoning_label(live, duration_ms).into_any_element()
+                })
                 .child(
                     icon(if open {
                         IconName::ChevronDown

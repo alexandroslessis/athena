@@ -31,6 +31,7 @@ use crate::theme::{DesignTheme as _, ThemeChoice};
 struct Rig {
     cx: HeadlessAppContext,
     window: AnyWindowHandle,
+    view: Entity<ThreadView>,
     backend: Arc<FixtureBackend>,
     model: Entity<ThreadModel>,
 }
@@ -66,8 +67,10 @@ fn rig_sized(
     let window = open_window(&mut cx, size(px(w), px(h)), move |window, cx| {
         cx.new(|cx| ThreadView::new(root, None, window, cx))
     });
+    let view = cx.update(|cx| window.entity(cx).expect("the thread view"));
     let mut rig = Rig {
         cx,
+        view,
         window: window.into(),
         backend,
         model,
@@ -1129,6 +1132,7 @@ fn the_core_backend_reads_a_stored_thread_a_page_at_a_time() {
     drop(runtime);
 }
 
+mod activity;
 mod timeline;
 mod tools;
 

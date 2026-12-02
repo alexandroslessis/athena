@@ -161,10 +161,20 @@ instance with `HERMES_HOME` set to it.
 `native-approval-check.ps1` is Phase 5's: our `hermes-native --dev --dev-send --dev-answer` against `mock_llm.py` on :47902 ("please ask": a clarify question, then a flagged `chmod 777`), run twice (allowed, denied); both panels must show in the element dump and the reply must carry the outcome (docs/TESTING.md section 6). It builds `hermes-native --features dev` itself.
 
 `native-thread-check.ps1` is the native UI's live turn (Phase 4): our `hermes-native --dev --dev-send` on a
-seeded synthetic folder (`target
-ative-live`) against `mock_llm.py` on :47901; the streamed reply and the same reply
+seeded synthetic folder (`target/native-live`) against `mock_llm.py` on :47901; the streamed reply and the same reply
 read back from the store must hold the mock's text (docs/TESTING.md §6). It needs `cargo build -p hermes-native --bins`
 in `target/claude`; no page, no DevTools port.
+
+The native UI's CPU, 2026-12-02 (native CP8.5; release without LTO, the app's own process time over 15 s, % of one core;
+the running turn is `--dev-send` against `mock_llm.py --tps 0.5`): idle 0.1 to 0.4 before and 0.2 to 0.3 after;
+`first-frame-ms` 268 to 280 before, 264 to 278 after; a running turn that streams almost nothing 1.6 to 2.3 before and
+4.3 to 5.1 after (the activity dots at 6 frames a second, each redrawing the window); the same minimized after: 0.7 to
+1.2. A debug build costs several times more per frame (a running turn: about 12 before, 39 after at 10 frames a second).
+The CP8.5 review (same method, its own seeded folder and `mock_llm.py` with the slow command as `sleep 600`): a quiet
+running command (ring and dots) 10.7 to 11.0 as first built (each animation had its own GPUI timer) and 6.7 to 7.2 with
+the shared clock at 12 frames a second; the dots alone 12.3 before the fix and 7.1 to 7.9 after; minimized 0.6; idle
+(`--fixture`) 0.4 to 0.6; `first-frame-ms` 272. A redraw of the whole window costs about 6 ms of CPU: caching the views
+that do not move (sidebar, composer) is the next step if this is too much.
 
 `aux-models-check.mjs` checks Settings ▸ Model ▸ Auxiliary (the four jobs, refused assignments,
 a title and a compression model with its own and an inherited effort reaching their requests,

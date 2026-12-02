@@ -45,6 +45,7 @@ use crate::design::{
     Palette,
     button::{self, Button, Variant},
     icons::icon,
+    motion,
     tokens::{radius, text},
 };
 use crate::dev::ProbeExt as _;
@@ -58,6 +59,14 @@ pub const MAX_LINES: usize = 16;
 pub const MAX_DIFF: usize = 60;
 /// An opened group draws its last calls only.
 pub const MAX_ENTRIES: usize = 150;
+/// A closed card of a running command shows the last lines of its output.
+pub const PREVIEW_LINES: usize = 5;
+/// A folded group shows at most this many of its running calls under its header.
+const PREVIEW_CALLS: usize = 3;
+/// A subtitle this short keeps its room; the title gives way first.
+const SHORT_SUBTITLE: usize = 24;
+/// The tallest a call's own text gets before it scrolls.
+const CALL_H: f32 = 240.;
 /// The footer's tree draws this many rows.
 pub const MAX_TREE: usize = 250;
 /// t3code's `ms-7`: what is under a row starts under its label.
@@ -178,6 +187,23 @@ pub fn work_row(model: &Entity<ThreadModel>, row: &Row, group: &WorkGroup, cx: &
         .text_size(text::SM.size)
         .line_height(text::SM.line_height)
         .child(header)
+        // t3code keeps the running call on screen under a folded run: its line (with the ring)
+        // and the end of its output.
+        .when(!group.open && summary.running, |d| {
+            let running: Vec<&ToolEntry> = group
+                .entries
+                .iter()
+                .rev()
+                .filter(|e| e.card.status == Status::Running)
+                .take(PREVIEW_CALLS)
+                .collect();
+            d.children(
+                running
+                    .into_iter()
+                    .rev()
+                    .map(|e| entry_view(model, key, e, cx)),
+            )
+        })
         .when(group.open, |d| {
             d.child(
                 div()
@@ -290,17 +316,15 @@ pub fn entry_view(
     };
     let title: AnyElement = if card.kind == ToolKind::Command {
         div()
+            .flex()
             .min_w_0()
-            .truncate()
             .font_family(mono.clone())
             .text_size(text::XS.size)
             .text_color(secondary)
-            .child(
-                div()
-                    .flex()
-                    .child(div().mr(px(6.)).text_color(muted).child("$"))
-                    .child(card.title.clone()),
-            )
+            .child(div().flex_shrink_0().mr(px(6.)).text_color(muted).child("$"))
+            // The text itself truncates (a truncated box around the row cut it mid-letter,
+            // without an ellipsis).
+            .child(div().min_w_0().truncate().child(card.title.clone()))
             .into_any_element()
     } else {
         div()
@@ -329,25 +353,37 @@ pub fn entry_view(
         })
         .child(
             div()
+                .id(("entry-icon", key))
                 .w(px(24.))
+                // A long line must not squeeze the icon's column (the icons of a list stay
+                // under each other).
+                .flex_shrink_0()
                 .flex()
                 .justify_center()
                 .text_color(icon_color)
-                .child(sized(
-                    if running {
-                        IconName::LoaderCircle
-                    } else {
-                        tool_icon(card.kind)
-                    },
-                    16.,
-                )),
+                .child(if running {
+                    motion::spinner(("entry-ring", key), 16.).into_any_element()
+                } else {
+                    sized(tool_icon(card.kind), 16.).into_any_element()
+                })
+                .probe(),
         )
-        .child(div().min_w_0().flex_shrink_1().child(title))
+        .child(
+            div()
+                .id(("entry-title", key))
+                .min_w_0()
+                .flex_shrink_1()
+                .child(title)
+                .probe(),
+        )
         .when(!card.subtitle.is_empty(), |d| {
+            let short = card.subtitle.chars().count() <= SHORT_SUBTITLE;
             d.child(
                 div()
+                    .id(("entry-subtitle", key))
                     .min_w_0()
-                    .flex_shrink_1()
+                    .when(short, |d| d.flex_shrink_0())
+                    .when(!short, |d| d.flex_shrink_1())
                     .truncate()
                     .text_size(text::XS.size)
                     .text_color(if failed {
@@ -355,7 +391,8 @@ pub fn entry_view(
                     } else {
                         muted
                     })
-                    .child(card.subtitle.clone()),
+                    .child(card.subtitle.clone())
+                    .probe(),
             )
         })
         .child(div().flex_1())
@@ -392,6 +429,7 @@ pub fn entry_view(
             d.child(
                 div()
                     .w(px(16.))
+                    .flex_shrink_0()
                     .flex()
                     .justify_center()
                     .text_color(palette.icon_muted.hsla())
@@ -417,6 +455,67 @@ pub fn entry_view(
         .when(e.open && expandable, |d| {
             d.child(body(model, row_key, e, &palette, dark, cx))
         })
+        .when(!(e.open && expandable), |d| {
+            d.children(live_preview(e, &palette, dark, &mono))
+        })
+        .probe()
+        .into_any_element()
+}
+
+/// The end of a running command's output under its closed card, so it is seen as it arrives
+/// (finding 13); opening the card shows the whole tail the core sends.
+fn live_preview(
+    e: &ToolEntry,
+    palette: &Palette,
+    dark: bool,
+    mono: &SharedString,
+) -> Option<AnyElement> {
+    if e.card.status != Status::Running {
+        return None;
+    }
+    let Detail::Command { output, .. } = &e.card.detail else {
+        return None;
+    };
+    let lines = output.lines()?;
+    let end = lines.iter().rposition(|l| !l.text.trim().is_empty())? + 1;
+    let start = end.saturating_sub(PREVIEW_LINES);
+    let key = e.key as usize;
+    Some(
+        div()
+            .id(("entry-live", key))
+            .ml(px(INDENT))
+            .mt(px(2.))
+            .mb(px(4.))
+            .min_w_0()
+            .child(
+                surface(("live", key), palette)
+                    .gap(px(0.))
+                    .overflow_hidden()
+                    .font_family(mono.clone())
+                    .children(
+                        lines[start..end]
+                            .iter()
+                            .map(|l| line_view(l, palette, dark)),
+                    )
+                    .probe(),
+            )
+            .probe()
+            .into_any_element(),
+    )
+}
+
+/// A call's text in full, wrapped, in a box that scrolls when it is very tall (finding 12).
+fn call_box(id: (&'static str, usize), text: &str, palette: &Palette, mono: &SharedString) -> AnyElement {
+    surface(id, palette)
+        .font_family(mono.clone())
+        .child(
+            div()
+                .id((id.0, id.1 + (1 << 32)))
+                .min_w_0()
+                .max_h(px(CALL_H))
+                .overflow_y_scroll()
+                .child(super::tools::capped(text)),
+        )
         .probe()
         .into_any_element()
 }
@@ -503,6 +602,14 @@ fn body(
         .mt(px(2.))
         .mb(px(6.))
         .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(px(4.))
+        // What the head's line could not hold.
+        .when_some(e.card.call.clone(), |d, call| {
+            let mono = cx.theme().mono_font_family.clone();
+            d.child(call_box(("call", e.key as usize), &call, palette, &mono))
+        })
         .child(body_inner(model, row_key, e, palette, dark, cx))
         .probe()
         .into_any_element()
@@ -564,6 +671,10 @@ fn body_inner(
                     .probe(),
             )
             .into_any_element(),
+        // The call is shown above; an empty surface under it would say nothing.
+        Detail::Text(output) if output.is_empty() && card.call.is_some() => {
+            wrapper.into_any_element()
+        }
         Detail::Edit {
             path,
             diff,
@@ -587,11 +698,12 @@ fn body_inner(
                                 .py(px(4.))
                                 .child(
                                     div()
+                                        .id(("diff-path", key))
                                         .min_w_0()
                                         .flex_1()
-                                        .truncate()
                                         .font_family(mono.clone())
-                                        .child(path.clone()),
+                                        .child(path.clone())
+                                        .probe(),
                                 )
                                 .child(
                                     Button::new(("open-diff", key), "Open diff")
@@ -634,7 +746,12 @@ fn body_inner(
                         tasks
                             .iter()
                             .enumerate()
-                            .map(|(i, t)| subtask_view(model, row_key, e.key, i, t, palette, cx)),
+                            .map(|(i, t)| {
+                            // A single task is the whole call: its goal is not cut once the
+                            // card is open.
+                            let alone = tasks.len() == 1;
+                            subtask_view(model, row_key, e.key, i, t, alone, palette, cx)
+                        }),
                     )
                     .probe(),
             )
@@ -685,9 +802,15 @@ fn body_inner(
                     surface(("generic", key), palette)
                         .font_family(mono.clone())
                         .when(!args.is_empty(), |d| {
-                            d.child(div().children(args.lines().take(12).map(|l| {
-                                div().h(px(LINE_H)).whitespace_nowrap().child(l.to_string())
-                            })))
+                            d.child(
+                                div()
+                                    .id(("args", key))
+                                    .min_w_0()
+                                    .max_h(px(CALL_H))
+                                    .overflow_y_scroll()
+                                    .child(super::tools::capped(args))
+                                    .probe(),
+                            )
                         })
                         .child(output_block(
                             ("output", key),
@@ -712,6 +835,7 @@ fn subtask_view(
     entry: u64,
     i: usize,
     task: &Subtask,
+    alone: bool,
     palette: &Palette,
     cx: &App,
 ) -> AnyElement {
@@ -719,9 +843,16 @@ fn subtask_view(
     let muted = palette.muted_foreground.hsla();
     let mono = cx.theme().mono_font_family.clone();
     let status_icon = match task.status {
-        Status::Running => IconName::LoaderCircle,
-        Status::Done => IconName::Check,
-        Status::Failed => IconName::Close,
+        Status::Running => motion::spinner(id2("subtask-ring", entry as usize, i), 14.)
+            .into_any_element(),
+        Status::Done => sized(IconName::Check, 14.).into_any_element(),
+        Status::Failed => sized(IconName::Close, 14.).into_any_element(),
+    };
+    let whole = task.open || alone;
+    let goal = if whole {
+        super::tools::capped(task.goal.trim())
+    } else {
+        task.goal.lines().next().unwrap_or_default().to_string()
     };
     let status_color = match task.status {
         Status::Failed => palette.destructive.hsla(),
@@ -760,15 +891,17 @@ fn subtask_view(
                     div()
                         .w(px(16.))
                         .text_color(status_color)
-                        .child(sized(status_icon, 14.)),
+                        .child(status_icon),
                 )
                 .child(
                     div()
+                        .id(id2("subtask-goal", entry as usize, i))
                         .min_w_0()
                         .flex_1()
-                        .truncate()
+                        .when(!whole, |d| d.truncate())
                         .text_color(palette.secondary_label.hsla())
-                        .child(task.goal.lines().next().unwrap_or_default().to_string()),
+                        .child(goal)
+                        .probe(),
                 )
                 .child(
                     div()
@@ -805,9 +938,10 @@ fn subtask_view(
                             .flex()
                             .gap(px(6.))
                             .font_family(mono.clone())
+                            .min_w_0()
                             .child(
                                 div()
-                                    .flex_shrink_0()
+                                    .min_w_0()
                                     .text_color(if t.failed {
                                         palette.destructive.hsla()
                                     } else {
@@ -815,7 +949,7 @@ fn subtask_view(
                                     })
                                     .child(t.name.clone()),
                             )
-                            .child(div().min_w_0().truncate().child(t.preview.clone()))
+                            .child(div().min_w_0().flex_1().child(t.preview.clone()))
                     }))
                     .when(!task.summary.is_empty(), |d| {
                         d.child(
@@ -865,10 +999,12 @@ fn line_view(line: &ansi::Line, palette: &Palette, dark: bool) -> AnyElement {
             (span.range.clone(), style)
         })
         .collect();
+    // One line each (the list is uniform): a line wider than the card ends in an ellipsis instead
+    // of being cut mid-letter at the edge (CP8.5 review).
     div()
         .h(px(LINE_H))
-        .whitespace_nowrap()
-        .overflow_hidden()
+        .min_w_0()
+        .truncate()
         .text_color(base)
         .child(StyledText::new(SharedString::from(line.text.clone())).with_highlights(highlights))
         .into_any_element()
@@ -932,7 +1068,9 @@ fn diff_view(
     palette: &Palette,
     mono: &SharedString,
 ) -> AnyElement {
-    diff_lines(("diff-lines", key).into(), diff, MAX_DIFF, from_args, palette, mono)
+    // Long lines wrap inside the card, as t3code's opened tool body does (`whitespace-pre-wrap
+    // break-words`); they ran to the card's edge and were cut there (CP8.5 review).
+    draw_diff(("diff-lines", key).into(), diff, MAX_DIFF, from_args, true, palette, mono)
 }
 
 /// The lines of a diff (`max` at most, then "N more lines"), as a card shows them; the approval
@@ -1009,8 +1147,8 @@ fn draw_diff(
                 .child(
                     div()
                         .min_w_0()
-                        .when(!wrap, |d| d.whitespace_nowrap().overflow_hidden())
-                        .when(wrap, |d| d.flex_1())
+                        .when(!wrap, |d| d.truncate())
+                        .when(wrap, |d| d.flex_1().pr(px(8.)))
                         .child(line.text.clone()),
                 )
         }))

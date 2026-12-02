@@ -222,6 +222,8 @@ pub fn run(options: Options) {
                         workspace.update(cx, |w, _| w.skip_welcome());
                     }
                     workspace.update(cx, |w, cx| w.focus(window, cx));
+                    // Windows' "Show animations" and a hidden window stop the moving things.
+                    workspace.update(cx, |_, cx| crate::design::motion::follow_system(window, cx));
                     // A waiting thread flashes the taskbar and shows a notification (not in a
                     // fixture, and not in the live check that answers by itself).
                     #[cfg(windows)]

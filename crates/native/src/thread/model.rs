@@ -299,6 +299,14 @@ pub struct ThreadModel {
     loading_older: bool,
     page_size: usize,
     live: Option<LiveTurn>,
+    /// The approvals and questions the running turn waits on (their prompt ids): meanwhile it
+    /// produces nothing, so no activity sign is shown and the work clock stands (CP8.5).
+    waiting: Vec<String>,
+    /// A turn's start or end arrived since the thread was (re)read: what the backend said before
+    /// it about a running turn is old, and a turn whose start was seen is this model's own (the
+    /// unfinished calls of the history are an older, stopped turn's; the review found them
+    /// spinning when a prompt was sent before the history was read).
+    ended_seen: bool,
     next_key: u64,
     clock: fn() -> i64,
     /// History's reasoning rows start open (the gallery's "reasoning open" state).
@@ -409,6 +417,8 @@ impl ThreadModel {
             loading_older: false,
             page_size: page_size.max(1),
             live: None,
+            waiting: Vec::new(),
+            ended_seen: false,
             next_key: 0,
             clock: crate::model::system_now_ms,
             open_reasoning: false,
@@ -765,6 +775,9 @@ impl ThreadModel {
         }
         self.retrying = false;
         self.phase = ThreadPhase::Ready;
+        if load == Load::First && !self.ended_seen && self.backend.is_running(&self.session) {
+            self.resume_running(cx);
+        }
         cx.notify();
     }
 
@@ -908,6 +921,10 @@ impl ThreadModel {
             && let Some(live) = &mut self.live
         {
             live.work = None;
+        }
+        // The dots move from the old newest row to this one: both are measured.
+        if let Some(ix) = self.activity_row().and_then(|key| self.index_of(key)) {
+            self.remeasure(ix, cx);
         }
         let key = self.key();
         self.rows.push(Row::new(key, kind, at_ms));
@@ -1113,6 +1130,89 @@ impl ThreadModel {
         };
         self.index_of(key)
             .is_some_and(|ix| matches!(&self.rows[ix].kind, RowKind::Work(g) if g.running()))
+    }
+
+    /// The row the "still producing" dots sit under: the newest one, while a turn runs and does
+    /// not wait for the user. A reasoning row being streamed into says so itself (its shine).
+    pub fn activity_row(&self) -> Option<u64> {
+        if self.live.is_none() || !self.waiting.is_empty() {
+            return None;
+        }
+        let row = self.rows.last()?;
+        (!matches!(row.kind, RowKind::Reasoning { live: true, .. })).then_some(row.key)
+    }
+
+    /// The approvals and questions already open when the model was made (the thread was opened
+    /// while its turn waited).
+    pub fn wait_on(&mut self, prompts: Vec<String>, cx: &mut Context<Self>) {
+        let before = self.activity_row();
+        for prompt in prompts {
+            if !self.waiting.contains(&prompt) {
+                self.waiting.push(prompt);
+            }
+        }
+        self.sync_wait((self.clock)());
+        self.activity_moved(before, cx);
+    }
+
+    /// Stops or restarts the clocks of the running turn's work groups, as it waits or not.
+    fn sync_wait(&mut self, now_ms: i64) {
+        let waiting = !self.waiting.is_empty();
+        let keys = self
+            .live
+            .as_ref()
+            .map(|live| live.work_rows.clone())
+            .unwrap_or_default();
+        for key in keys {
+            if let Some(ix) = self.index_of(key)
+                && let RowKind::Work(group) = &mut self.rows[ix].kind
+            {
+                group.set_waiting(waiting, now_ms);
+            }
+        }
+    }
+
+    /// Measures again the rows that gained or lost the dots.
+    fn activity_moved(&self, before: Option<u64>, cx: &mut Context<Self>) {
+        let after = self.activity_row();
+        if before == after {
+            return;
+        }
+        for ix in [before, after]
+            .into_iter()
+            .flatten()
+            .filter_map(|key| self.index_of(key))
+        {
+            self.remeasure(ix, cx);
+        }
+        cx.notify();
+    }
+
+    /// The thread was opened while its turn runs: the turn is live (its end reads it back from
+    /// the store), and the calls stored without a result are the ones running.
+    fn resume_running(&mut self, cx: &mut Context<Self>) {
+        let from = self
+            .rows
+            .iter()
+            .rposition(|row| matches!(row.kind, RowKind::User { .. }))
+            .map_or(0, |ix| ix + 1);
+        let live = self.live.get_or_insert_with(LiveTurn::partial);
+        for row in &mut self.rows[from..] {
+            let RowKind::Work(group) = &mut row.kind else {
+                continue;
+            };
+            for entry in &mut group.entries {
+                entry.card.resume();
+                if entry.card.status == Status::Running {
+                    live.tools.entry(entry.call_id.clone()).or_insert(row.key);
+                    if !live.work_rows.contains(&row.key) {
+                        live.work_rows.push(row.key);
+                    }
+                }
+            }
+        }
+        self.sync_wait((self.clock)());
+        self.scroller.update(cx, |list, cx| list.remeasure(cx));
     }
 
     // --- retry and branch ---------------------------------------------------------------------
@@ -1391,6 +1491,8 @@ impl ThreadModel {
         self.generation += 1;
         self.rows.clear();
         self.live = None;
+        self.waiting.clear();
+        self.ended_seen = false;
         self.retry_ask = None;
         self.retried = None;
         self.start = 0;
@@ -1554,8 +1656,37 @@ impl ThreadModel {
         if event.session_id() != self.session {
             return;
         }
+        let before = self.activity_row();
+        self.apply_event(event, now_ms, cx);
+        self.sync_wait(now_ms);
+        self.activity_moved(before, cx);
+    }
+
+    fn apply_event(&mut self, event: &CoreEvent, now_ms: i64, cx: &mut Context<Self>) {
         match event {
+            CoreEvent::ApprovalRequested { prompt_id, .. }
+            | CoreEvent::ClarifyRequested { prompt_id, .. } => {
+                if !self.waiting.contains(prompt_id) {
+                    self.waiting.push(prompt_id.clone());
+                    cx.notify();
+                }
+            }
+            CoreEvent::Settled { prompt_id, .. } => {
+                self.waiting.retain(|p| p != prompt_id);
+                cx.notify();
+            }
+            // Everything is done; a turn still shown as running missed its end.
+            CoreEvent::Idle { .. } => {
+                self.waiting.clear();
+                if self.live.is_some() && self.phase == ThreadPhase::Ready && !self.replaying {
+                    let keep_from = self.rows.len();
+                    self.live = None;
+                    self.reload(keep_from, cx);
+                    cx.notify();
+                }
+            }
             CoreEvent::TurnStarted { admission_id, .. } => {
+                self.ended_seen = true;
                 // The composer's prompt: its row is shown now that its turn has begun (unless
                 // the history is not read yet: the store has the prompt and the end reconciles).
                 let prompt = self
@@ -1605,10 +1736,7 @@ impl ThreadModel {
                 tool_id, message, ..
             } => {
                 if let Some((ix, entry)) = self.entry_of(tool_id) {
-                    self.with_entry(ix, entry, |e| {
-                        let open = e.open;
-                        e.card.progress(message, open);
-                    });
+                    self.with_entry(ix, entry, |e| e.card.progress(message));
                     self.remeasure(ix, cx);
                     cx.notify();
                 }
@@ -1664,6 +1792,9 @@ impl ThreadModel {
                 }
             }
             CoreEvent::TurnEnded { end, .. } => {
+                self.ended_seen = true;
+                self.waiting.clear();
+                self.sync_wait(now_ms);
                 self.end_reasoning(now_ms, cx);
                 let streamed = self.live.as_ref().is_some_and(|live| live.text.is_some());
                 // A turn not seen whole (or not seen at all: its end alone) is read back from

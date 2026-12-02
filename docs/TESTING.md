@@ -687,6 +687,25 @@ light / dark switches, for a person to judge hover, press and focus by hand (the
   `a_turn_base_is_taken_with_no_commit_yet_and_in_a_conflicted_merge`: the two cases `git stash create` had no base for.
 - Stories `thread-timeline` (folded, expanded, Retry on hover, the confirmation) and `thread-navigator` (rest, hover), both themes.
 
+### Tool cards and activity indicators (CP8.5)
+
+- `thread/tests/activity.rs`: every card kind with a very long command, token and path at 420 and 900 px: the head and its icon
+  column stay put, the opened card shows the call wrapped inside the lane; a finished command without output still opens; a
+  running command's output under its closed card (capped at `PREVIEW_LINES`, gone when done, not doubled when opened) and under
+  a folded run; the activity dots and how many animations ask for frames in each state (none when idle, over, or with
+  animations off); the once-a-second redraw only while a clock counts; the work clock standing while an approval or a question
+  waits; room beside a code block's language tag; a thread opened during its turn.
+- `design/motion.rs`: a hidden window, "Show animations" off and a frozen phase draw still; the Windows setting is readable;
+  every moving thing shares one clock (`probe::take_ticks`: ticks a second at the fastest pace drawn, none once still). The
+  review added `a_running_turn_redraws_at_the_pace_of_what_moves`, `a_long_diff_line_wraps_inside_the_card` and
+  `a_stopped_call_of_an_older_turn_does_not_run_again_when_a_new_turn_starts` to `thread/tests/activity.rs`.
+- `hermes_tools` `shell::tests`: the live relay's trailing event (output printed just before a command goes quiet arrives
+  while it runs) and its bounded, whole-line tail.
+- Stories `thread-activity` (thinking, producing, running, folded) and `thread-tools-long`. The snapshot harness holds every
+  animation at phase 0.4 (`motion::freeze`).
+- One story alone while working on it: `SNAPSHOT_ONLY=<part of its name>` with the snapshot test (a Bash environment
+  variable); the full run (`check.ps1`) must not have it set.
+
 ### Accessibility, keyboard, scaling and first run (CP8.1)
 
 All headless, in `cargo test -p hermes-native` unless said:

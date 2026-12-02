@@ -16,6 +16,7 @@ pub mod icons;
 pub mod kbd;
 pub mod list_row;
 pub mod middle_truncate;
+pub mod motion;
 pub mod panel;
 pub mod section_header;
 pub mod toast;

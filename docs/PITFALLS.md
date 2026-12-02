@@ -545,6 +545,19 @@ ACP mode (`--acp`, [docs/acp/](acp/README.md)):
   `TextViewState` per row (`Row::held`) so a row scrolled back into view is not parsed again. Opening or closing a block while
   the list follows the end must `pause_following` first, or the block jumps to the end. A width change wipes every height;
   `KeepAnchor` turns the anchor proportional for that frame.
+- **Nothing moves by itself** (CP8.5, `design/motion.rs`). `IconName::LoaderCircle` is a still picture; a spinner has to be
+  animated. Use `motion::spinner` / `shimmer` / `dots` (or `motion::Animated`), not `with_animation` or Kit's `ShimmerText`
+  directly: ours are still, and ask for no frame, when the window is hidden or minimized (GPUI keeps drawing those), when
+  Windows' "Show animations" is off (neither GPUI nor Kit reads it; `follow_system` copies it into `reduce_motion`) and in
+  snapshots (`motion::freeze`). Every tick redraws the whole window (about 6 ms of CPU in release, CP8.5 review), so they
+  share one clock (one timer at the fastest pace drawn, 12 a second); GPUI's `with_animation(..).with_max_fps(..)` gives each
+  element its own unsynchronised timer (a quiet command measured 11 % of a core that way, 7 % shared). Draw them only while
+  their work is in progress. A repeating timer must end itself when there is nothing to count
+  (`ThreadView::tick`).
+- **The live output relay needs a trailing event** (CP8.5, `tools/src/shell.rs`): a throttle that only fires on new output
+  holds the last lines of a command that then goes quiet. A program that buffers its output into a pipe (Python without
+  `-u` / `PYTHONUNBUFFERED`) still shows nothing until it flushes, and a progress bar redrawn with `\r` alone shows when a
+  newline comes.
 - **The cursor style cannot be asserted in a test**: GPUI keeps the cursor request crate-private and the element dump has no
   hover state of another element. A pointer cursor (`cursor_pointer()` with `occlude()` so the text under it does not win) goes
   on the user checklist.

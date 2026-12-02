@@ -159,6 +159,8 @@ register_stories![
     thread::TOOLS_LOOKUP,
     thread::TOOLS_AGENT,
     thread::TOOLS_GROUP,
+    thread::TOOLS_LONG,
+    thread::ACTIVITY,
     thread::TOOLS_FOOTER,
     header::THREAD_HEADER,
     details::THREAD_DETAILS,

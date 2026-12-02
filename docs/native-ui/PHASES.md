@@ -710,6 +710,8 @@ Check: a long-scroll test with fixtures, a retry test with a real core, layout t
 Animations pause when the window is hidden and respect Windows' "Show animations" setting; they must
 not keep the GPU busy at idle (check `first-frame` and idle CPU did not regress).
 
+**Built and reviewed 2026-12-02** (branch `native/p8-trial`, not merged): see `progress/phase-8.md`, *CP8.5* and its review (one shared animation clock at 12 frames a second, long diff lines wrap and output lines end in an ellipsis).
+
 ### CP8.6 — Selection, copy and context menus (M)
 
 - [16] The contents of tool calls (command, output) can be selected and copied.

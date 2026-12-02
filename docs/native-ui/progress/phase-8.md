@@ -1418,3 +1418,200 @@ tokens are unchanged), `list-row`, `thread-row`, `section-header`, `sidebar` (li
 - **For the user**: the scratch folder instead of "plain chat" (deviation 1).
 
 **Not verified**: Narrator on the dialog, 100 % / 150 % pictures, a live IME rename, the Tauri page by eye.
+
+### CP8.5 — Tool cards and activity indicators
+
+Worktree: C:\Users\alexandros\repos\hermes-rs-n8   Branch: native/p8-trial   Model: subagent (implementer)
+Built and reviewed 2026-12-02 (review below; its fixes change the frame caps and the lines described here). Findings 12, 13, 11, 9, 36, 10, 31. t3code sources (read only): `apps/web/src/index.css`
+(`live-activity-focus`, `visible-animate-spin`, `status-pulse`), `lib/visibleAnimation.ts`.
+
+#### Causes
+- **12, a long call leaked.** The command head put `truncate` on a box around a flex row (`$` and the text), so the text was cut
+  mid-letter with no ellipsis; the generic (MCP) card drew each argument line `whitespace_nowrap` without clipping, so it ran
+  out of the card; ellipsized paths, patterns, URLs, tool names and goals were shown whole nowhere; a finished command without
+  output could not be opened; the icon column could shrink, so icons of long rows moved left. The approval panel did not leak.
+- **13, no live output.** The event path already existed (terminal tool, `ToolProgress`, core, thread model; no new event). Two
+  things hid it: the relay's throttle had no trailing event (lines printed within 500 ms of the last event were held until the
+  command printed again), and the native card is closed by default and showed nothing of the output until opened.
+- **11, the ring did not turn.** `IconName::LoaderCircle` is a still icon; nothing animated it.
+- **9 / 36.** There was no animation and no "still producing" sign at all.
+- **10.** The thread model ignored the approval, question and settled events.
+- **31.** Kit's code-block actions box has a background and rounded corners but no padding, and our tag had none.
+
+#### What changed
+- `design/motion.rs` (new): `spinner`, `shimmer`, `dots` over one `Animated` element. It moves only while drawn, in a visible
+  window (GPUI keeps drawing a hidden or minimized one), with Windows' "Show animations" on. Neither GPUI nor Kit reads that
+  setting: we read `SPI_GETCLIENTAREAANIMATION` into GPUI's `reduce_motion` at start and on window activation (so Kit's own
+  transitions follow it too). Frame caps 20 / 15 / 6 per second. Snapshots hold phase 0.4.
+- Cards: the command head truncates with an ellipsis and ends in "…" when the command has more lines; every command card
+  opens; a call longer than 36 characters (read, search, web, generic, memory, skill) is shown whole, wrapped, at the top of the
+  opened card (scrolls past 240 px, capped at 20,000 characters); the diff's path and generic arguments wrap; a single delegated
+  task shows its whole goal; short subtitles and the icon columns keep their room.
+- Live output: the relay (`tools/src/shell.rs`) flushes what the throttle held while the command is quiet, keeps a 4 KB tail from
+  a line start, and does not rebuild it per chunk. A closed running card shows the last 5 lines; a folded run shows its running
+  calls (3 at most) under the header. The model's result, the stored rows and the event's shape are unchanged, so the Tauri page
+  and ACP get the same `tool.progress`, only also while a command is quiet.
+- "Thinking" shines while streamed. Three pulsing dots sit under the newest row while a turn runs, except while it waits for the
+  user, and under a live thinking row (its shine is the sign).
+- **10 was done** (a list of open prompt ids and two fields on the work group): "Working Xs" stands during an approval or a
+  question, and "Worked for" does not count that time. The footer's turn time is unchanged (wall time).
+- Beyond the findings: a thread opened while its turn runs now shows the dots and its unfinished stored calls as running (they
+  read "No result was stored" before), with `Backend::is_running`; an `Idle` event ends a turn whose end was missed; the thread
+  view's once-a-second redraw task now exists only while a clock counts (it woke every second forever).
+- 31: 8 px left of the tag, inside the box.
+
+#### Tests
+- `thread/tests/activity.rs` (10), `design/motion.rs` (4), `thread/tools.rs` (3 new or rewritten), `shell::tests` (2 new): see
+  `docs/TESTING.md`, "Tool cards and activity indicators (CP8.5)". One expected change in an old test: a multi-line command's
+  title now ends in "…".
+
+#### Results
+All `CARGO_TARGET_DIR=target/claude`.
+- `scripts/native/check.ps1` without `-Update`: build ok, `cargo test -p hermes-native` ok (829 passed, 2 ignored; run again
+  after a last two-line cleanup in `ToolCard::resume`), snapshots **fail on 18 images, none accepted** (below).
+- `cargo test -p hermes_core` 184 passed; `-p hermes-desktop` 131 + 68 passed; `-p hermes_runtime --test turns` 259 passed,
+  7 ignored; `cargo test -p hermes_tools --no-fail-fast` 373 passed, 2 ignored. One earlier `hermes_tools` run failed
+  `sandbox::tests::msys_programs_do_not_start_at_low` (an MSYS program did run at Low integrity); it then passed alone, in the
+  full run and on a build of `HEAD`. Its code was not touched; it looks dependent on what else runs on the machine.
+- `cargo build --workspace --locked` ok (Hermes's `dist-webapp` copied from the main checkout for the build and the desktop
+  tests, removed after).
+- `native-thread-check.ps1` ok, `native-approval-check.ps1` ok, `a11y-check.ps1` ok. `clean-test-temp.ps1`: dry run and
+  `-Delete` found nothing. No process of ours left.
+- **CPU and first frame** (our own instance with synthetic data, a window opened for 30 s each; the app's process time over
+  15 s; release without LTO; baseline a release build of `HEAD`):
+
+  | | before | after |
+  |---|---|---|
+  | idle (`--fixture`), % of one core, 3 runs | 0.1 to 0.4 | 0.2 to 0.3 |
+  | `first-frame-ms`, idle runs | 268 to 280 | 264 to 278 |
+  | a running turn that streams almost nothing (`mock_llm.py --tps 0.5`), 2 runs | 1.6 to 2.3 | 4.3 to 5.1 |
+  | the same, window minimized | not measured | 0.7 to 1.2 |
+
+  The cost while running is the dots: each of their 6 frames a second redraws the window. A debug build costs much more per
+  frame (about 12 % before, 39 % after at the first caps of 30 / 20 / 10, which were then lowered to 20 / 15 / 6). A running
+  tool's ring (20 frames a second) was not measured (the mock calls no tool); by the dots' cost per frame, expect roughly
+  10 to 15 % of one core in release while a command runs and its card is on screen.
+
+#### Snapshots (none accepted)
+New, no baseline: `thread-activity-t3-{light,dark}`, `thread-tools-long-t3-{light,dark}`. Changed:
+- `thread-tools-command`: "…" on the multi-line command, the ring at another angle, dots (the story's turn has not ended).
+- `thread-tools-edit`, `thread-tools-lookup`: dots; the blocked web fetch is unchanged in its head.
+- `thread-tools-agent`: dots; the memory entry is shown whole in a box; generic arguments are no longer cut at 12 lines.
+- `thread-tools-group`: dots; the folded or open running command shows its output; "…" in its title.
+- `thread-tools-footer`: "…" only.
+- `thread-live`: "streaming" shows the running call under the folded run and the dots; "error" gives the stopped command a
+  chevron and "…".
+- The code tag's padding is visible but **not reported** by the `thread` story: the box colour differs from the code block by
+  less than the harness's per-pixel threshold. Its baseline is therefore slightly stale until the next accepted change.
+
+#### Not verified
+- No live look at the running app: motion itself (how the ring, shine and dots look moving), the Windows setting switched in
+  Settings, a really minimized window. Tests drive GPUI's test window; the snapshots are one frozen phase.
+- A program that buffers its output into a pipe (Python without `-u`) still shows nothing until it flushes; setting
+  `PYTHONUNBUFFERED` for foreground commands was left alone (Hermes sets it for background ones only). A progress bar redrawn
+  with `\r` alone shows nothing until a newline.
+- The dots have no accessible name (a screen reader is not told the turn runs, as before).
+- The Tauri app was not run live. Clippy and rustfmt not run.
+
+#### User checklist
+1. Ask the agent to run `for i in $(seq 1 30); do echo line $i; sleep 1; done`. Under the closed card the last 5 lines appear and
+   move on while it runs; the ring turns; "Working Xs" counts. Click the card: the whole tail, following the end.
+2. Ask for two commands in a row: under the folded "Working" header the running one and its output show.
+3. Ask for a very long single-line command (a long `echo` of one word): the head ends in "…" inside the column; open it: the
+   whole command, wrapped. The same for reading a file with a very long path.
+4. Send any prompt: three small dots pulse under the last message until the reply is finished, also while a command is silent.
+   While the model thinks, a light sweeps over "Thinking".
+5. In Manual mode, ask for a command that needs approval and wait: no dots, "Working Xs" stands; answer: both go on.
+6. Windows Settings, Accessibility, Visual effects: turn "Animation effects" off, click back into the app, run a turn: the ring,
+   the dots and "Thinking" are still. Turn it on again.
+7. During a long command minimize the window and watch Task Manager: the app's CPU drops to about zero; restore: all goes on.
+8. During a long command open another thread and come back: the call still shows as running, with the dots.
+9. Look at a reply with a code block: "python" or "rust" has room left of it.
+10. With nothing running, Task Manager shows the app at about 0 % CPU.
+
+### Visual check (Haiku 5.5)
+
+Checked the 18 differing images in `target/claude/snapshots` (diff, actual and the baseline where useful). Nothing was rebuilt, rerun or accepted.
+
+- thread-live-t3-light: expected | dots under the newest row; running ring on "Read notes.md"; "Stopped before it finished" moved on the command row; nothing outside the card.
+- thread-live-t3-dark: expected | same as light, in dark colors.
+- thread-tools-command-t3-light: expected | "…" after the multi-line command title; dots below the card; the running card's ring at another angle; closed card shows the last lines.
+- thread-tools-command-t3-dark: expected | same as light, in dark colors.
+- thread-tools-edit-t3-light: expected | dots only under the cards; card content unchanged.
+- thread-tools-edit-t3-dark: expected | same as light, in dark colors.
+- thread-tools-lookup-t3-light: expected | dots only under the cards.
+- thread-tools-lookup-t3-dark: expected | same as light, in dark colors.
+- thread-tools-agent-t3-light: expected | memory entry now in its own box under "Remembered"; JSON result card scrolls; dots below.
+- thread-tools-agent-t3-dark: expected | same as light, in dark colors.
+- thread-tools-group-t3-light: expected | running command's output ("pass 12 tests / running 1 more...") under the group header; dots; "…" on the title.
+- thread-tools-group-t3-dark: expected | same as light, in dark colors.
+- thread-tools-footer-t3-light: expected | "…" on the command title only.
+- thread-tools-footer-t3-dark: expected | same as light, in dark colors.
+- thread-tools-long-t3-light (new): unexpected | the Edited diff rows and the Read "1|AAAA..." line run to the card's right edge and are cut mid-letter with no ellipsis (around x 1298 of 2000 in the overview); the rest wraps inside its card.
+- thread-tools-long-t3-dark (new): unexpected | same clipping as light: diff rows and the Read line cut at the card's right edge, no ellipsis.
+- thread-activity-t3-light (new): expected | "Thinking" row with its icon; the "Build it" turn shows dots; running ring on "cargo build" and "cargo test"; dots under the newest rows; nothing outside the cards.
+- thread-activity-t3-dark (new): expected | same as light, in dark colors.
+
+Count: 16 expected, 2 unexpected (thread-tools-long light and dark: long diff and Read lines cut at the card edge with no ellipsis).
+
+### Review (Claude Opus 5.5, 2026-12-02)
+Read the whole CP8.5 diff and the new files; measured our own release instance; fixed what was real, with tests.
+
+**Fixed**
+1. **Animations cost too much.** Measured (release, our seeded folder, `mock_llm.py` with the slow command as `sleep 600`,
+   process time over 15 s): a quiet running command with its ring and the dots took **10.7 to 11.0 %** of one core, the dots
+   alone 12.3 %. Cause: GPUI's `with_animation(..).with_max_fps(..)` gives every animated element its own timer, each timer
+   redraws the whole window (no view is cached: sidebar, thread, composer and details all render again, about 6 ms of CPU a
+   frame), and the timers are not in step, so N moving things made N times the frames. `design/motion.rs` now has one
+   `Clock`: the animations drawn in a frame register their view, one timer at the fastest pace drawn redraws those views,
+   phases come from one epoch; nothing drawn moving means no timer. Ring and shine lowered to 12 frames a second (dots 6).
+   After: **6.7 to 7.2 %** with a running command, 7.1 to 7.9 % for the dots alone, **0.6 % minimized**, idle (`--fixture`)
+   0.4 to 0.6 % against 0.4 as first built, `first-frame-ms` 272. Tests: `all_moving_things_share_one_clock` (five rings and
+   the dots tick 12 times a second; none once stopped) and `a_running_turn_redraws_at_the_pace_of_what_moves` (the dots 6,
+   three rings and the dots 12, none after the turn).
+2. **Lines cut mid-letter** (the visual check's two unexpected images). An edit card's diff now wraps its long lines, as
+   t3code's opened tool body does (`TimelineWorkEntryRow.tsx`: `whitespace-pre-wrap break-words`), with a right inset; a
+   command's or a read's output line (one row each: the list is uniform, so it cannot wrap) and the approval panel's mini
+   diff end in an ellipsis. Looked at both themes' crops myself. Test `a_long_diff_line_wraps_inside_the_card`.
+3. **Old stopped calls spun again.** A prompt sent before the thread's history was read (the composer is quick, or
+   `--dev-send`) made `resume_running` see a running turn and turn the history's unfinished calls of an older, stopped turn
+   into running ones until the turn ended. A seen `TurnStarted` now counts like a seen end: the turn is this model's own.
+   Test `a_stopped_call_of_an_older_turn_does_not_run_again_when_a_new_turn_starts` (fails without the guard).
+
+**Checked, no change**
+- `shell.rs` relay: `cut` only cuts at char boundaries (`char_indices`), prefers a line start, keeps a non-empty tail; the lock
+  is dropped before `emit`; the event's shape and the model's result (masked from the whole output, not the relay) are
+  unchanged; the trailing flush runs in the same task (`select!` with the command's future), no blocking call added, nothing
+  after the command ends (the result replaces the live output); a late `ToolProgress` after the result is ignored by
+  `ToolCard::progress`; events are keyed by call id and session. Each event is the whole tail, so nothing is doubled.
+- `msys_programs_do_not_start_at_low` calls `Shell::run` directly, not `terminal()`: the relay is not on its path. In this
+  review it failed every time, also with `HEAD`'s `shell.rs` put back (MSYS `echo` ran at Low: it depends on the machine's
+  MSYS state); unrelated to CP8.5, left for the user.
+- Nine `hermes_tools` skill and index tests fail when `TEMP` is the 8.3 short path (`C:\Users\ALEXAN~1\...`, which this
+  agent's shell had); with the long `TEMP` they pass. Pre-existing, unrelated; noted for whoever runs the suite from such a
+  shell. `git_review::push_upstream_...` (core) failed once under load and passed on the rerun.
+- Clippy on the changed native files: clean (`--no-deps`; older warnings elsewhere). `hermes_tools` has its known
+  pre-existing clippy errors (CONVENTIONS), none in the changed `shell.rs` lines.
+- "Working" pause: several prompts (a list of ids), a settle, a stop and `TurnEnded`/`Idle` clear the list; a thread opened
+  while one waits gets the open ids from the app model (`wait_on`); views reach the core only through the model.
+- Formatting: the shell.rs changes are rustfmt-clean (`hermes_tools` has older unformatted code, not touched). `hermes-native`
+  is not in the formatted set and has many older differences; not reformatted here (a formatting-only change is its own commit).
+- `PYTHONUNBUFFERED`: left alone. Hermes sets it only for background processes (`process_registry.py`); for foreground
+  commands it would change how stdout and stderr interleave in what the model sees and slow programs that print a lot.
+  **For the user**: a Python script's output shows live only with `python -u` (or the variable set in the user's own
+  environment).
+
+**Left**
+- A redraw of the whole window still costs about 6 ms, so a running command costs about 7 % of a core (2 % before CP8.5).
+  The next step, if that is too much, is caching the views that do not move (`AnyView::cached`), a change across the app.
+- The dots-alone case ticked about 9 to 10 times a second in release, more than the dots' 6: something else drawn moving
+  (likely the shine of a reasoning row, or a ring) shares the clock; not chased further.
+- A progress bar redrawn with `\r` alone shows when a newline comes (the shell reader is line based); the dots have no
+  accessible name.
+
+**Snapshots accepted** (viewed: `thread-tools-long` both themes after the fix, `thread-tools-group`; the rest as the visual
+check described): the 14 changed `thread-*` images and the new `thread-tools-long-t3-*` and `thread-activity-t3-*`;
+`hermes-staging-t3-*` (viewed: the wrapped diff's new right inset moves one word to the next line).
+
+**User checklist addition**: 11. Ask for an edit that changes one very long line: the opened card's diff wraps inside the
+card; a very long line of command output ends in "…".

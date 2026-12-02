@@ -44,6 +44,8 @@ fn rendering_app() -> HeadlessAppContext {
         },
     );
     cx.update(gpui_kit::init);
+    // Spinners, the shine and the dots are drawn at one phase: pictures must not depend on time.
+    cx.update(|cx| crate::design::motion::freeze(Some(0.4), cx));
     cx
 }
 
@@ -180,7 +182,9 @@ fn every_story_matches_its_snapshot() {
     std::fs::create_dir_all(&out).expect("create the snapshot output folder");
     let mut cx = rendering_app();
     let mut failures = Vec::new();
-    for story in all() {
+    // `SNAPSHOT_ONLY=<substring>` renders only the stories whose name holds it (a change in work).
+    let only = std::env::var("SNAPSHOT_ONLY").unwrap_or_default();
+    for story in all().iter().filter(|s| s.name.contains(&only)) {
         for theme in story.themes.pair() {
             let name = format!("{}-{}", story.name, theme.slug());
             progress(&name);

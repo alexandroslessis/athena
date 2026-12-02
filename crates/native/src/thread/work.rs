@@ -59,6 +59,10 @@ pub struct WorkGroup {
     pub open: bool,
     /// The span of a group read from the store (see the module docs).
     pub stored_span_ms: Option<u64>,
+    /// Time its running calls spent waiting for the user (an approval, a question): not counted.
+    paused_ms: u64,
+    /// The wait going on now, since when.
+    paused_since: Option<i64>,
 }
 
 /// What a group's header says.
@@ -84,14 +88,30 @@ impl WorkGroup {
             .any(|e| e.card.status == Status::Running)
     }
 
+    /// Stops the group's clock while the agent waits for the user, and starts it again (finding
+    /// 10). Only a running group stops.
+    pub fn set_waiting(&mut self, waiting: bool, now_ms: i64) {
+        match self.paused_since {
+            None if waiting && self.running() => self.paused_since = Some(now_ms),
+            Some(since) if !waiting => {
+                self.paused_ms += now_ms.saturating_sub(since).max(0) as u64;
+                self.paused_since = None;
+            }
+            _ => {}
+        }
+    }
+
     /// The header at time `now_ms`.
     pub fn summary(&self, now_ms: i64) -> Summary {
         let running = self.running();
         let started = self.entries.iter().filter_map(|e| e.started_ms).min();
         let ended = self.entries.iter().filter_map(|e| e.ended_ms).max();
+        let counted = |from: i64, to: i64| {
+            (to.saturating_sub(from).max(0) as u64).saturating_sub(self.paused_ms)
+        };
         let span = match (running, started, ended) {
-            (true, Some(start), _) => Some(now_ms.saturating_sub(start).max(0) as u64),
-            (false, Some(start), Some(end)) => Some(end.saturating_sub(start).max(0) as u64),
+            (true, Some(start), _) => Some(counted(start, self.paused_since.unwrap_or(now_ms))),
+            (false, Some(start), Some(end)) => Some(counted(start, end)),
             _ => self.stored_span_ms,
         };
         let label = match (running, span) {

@@ -347,6 +347,113 @@ fn generic() -> Vec<Recorded> {
     ]
 }
 
+/// A command, a token with no break in it and a path far longer than the card (CP8.5, finding 12):
+/// every kind of card with a call line that cannot fit.
+pub fn long_calls() -> Vec<Recorded> {
+    let token = "A".repeat(300);
+    let command = format!(
+        "cargo test -p hermes-native --features snapshots -- --nocapture --test-threads=1 {} && echo {token}",
+        "--skip some_very_long_test_name ".repeat(6)
+    );
+    let path = format!(
+        "C:/Users/someone/repos/a-very-long-repository-name/crates/native/src/{}timeline_scroller_regressions.rs",
+        "deeply/nested/".repeat(12)
+    );
+    let url = format!("https://example.com/{}?q={token}", "segment/".repeat(20));
+    let mut calls = Vec::new();
+    let mut call = |id: &str, name: &str, args: serde_json::Value, result: serde_json::Value| {
+        calls.push(Recorded::ToolStarted {
+            tool: id.into(),
+            name: name.into(),
+            args,
+        });
+        calls.push(Recorded::ToolCompleted {
+            tool: id.into(),
+            name: name.into(),
+            text: result.to_string(),
+            is_error: false,
+        });
+    };
+    call(
+        "l0",
+        "terminal",
+        json!({"command": command, "workdir": path}),
+        json!({"output": format!("{token}
+ok"), "exit_code": 0, "duration_ms": 1200}),
+    );
+    call(
+        "l1",
+        "patch",
+        json!({"path": path, "old_string": token, "new_string": format!("{token} // changed")}),
+        json!({"success": true, "diff": format!("--- a
++++ b
+@@ -1 +1 @@
+-{token}
++{token} // changed
+")}),
+    );
+    call(
+        "l2",
+        "read_file",
+        json!({"path": path, "offset": 1, "limit": 200}),
+        json!({"content": format!("1|{token}"), "total_lines": 1, "file_size": 301}),
+    );
+    call(
+        "l3",
+        "search_files",
+        json!({"pattern": token, "path": path}),
+        json!({"matches": [{"path": path, "line": 1, "content": token}], "total_count": 1}),
+    );
+    call(
+        "l4",
+        "web_extract",
+        json!({"urls": [url]}),
+        json!({"results": [{"url": url, "title": token, "content": token, "error": null}]}),
+    );
+    call(
+        "l5",
+        "mcp__a_server_with_a_very_long_name__a_tool_with_an_even_longer_name_that_cannot_fit",
+        json!({"query": token, "path": path}),
+        json!({"result": token}),
+    );
+    call(
+        "l6",
+        "delegate_task",
+        json!({"tasks": [{"goal": format!("Investigate {token} in {path}")}]}),
+        json!({"results": [{"task_index": 0, "status": "completed", "summary": token, "duration_seconds": 3.5}]}),
+    );
+    call(
+        "l7",
+        "memory",
+        json!({"target": "memory", "operations": [{"action": "add", "content": token}]}),
+        json!({"success": true, "message": format!("Saved {token}")}),
+    );
+    calls
+}
+
+/// [`long_calls`] with a line of reply between them, so every call is its own card; `a` the first
+/// four, `b` the rest.
+fn apart(range: std::ops::Range<usize>) -> Vec<Recorded> {
+    long_calls()
+        .chunks(2)
+        .skip(range.start)
+        .take(range.len())
+        .flat_map(|pair| {
+            let mut pair = pair.to_vec();
+            pair.push(Recorded::Text { text: "Next.".into() });
+            pair
+        })
+        .collect()
+}
+
+fn long_calls_apart_a() -> Vec<Recorded> {
+    apart(0..3)
+}
+
+fn long_calls_apart_b() -> Vec<Recorded> {
+    apart(3..8)
+}
+
 const ALL_CALLS: &[&str] = &[
     "t0", "t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8", "t9", "t10",
 ];
@@ -448,6 +555,20 @@ fn spec(name: &str) -> Spec {
             open: Open::Group,
             ..SPEC
         },
+        // Call lines that cannot fit (CP8.5, finding 12).
+        "long-closed" => Spec {
+            synthetic: Some(long_calls),
+            open: Open::Group,
+            ..SPEC
+        },
+        "long-open-a" => Spec {
+            synthetic: Some(long_calls_apart_a),
+            ..SPEC
+        },
+        "long-open-b" => Spec {
+            synthetic: Some(long_calls_apart_b),
+            ..SPEC
+        },
         // The turn's footer.
         "footer-tree" => Spec {
             calls: &["t4", "t5"],
@@ -543,10 +664,11 @@ fn tools_cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
             ThreadView::new(model, None, window, cx)
         },
     );
+    let height = if name.starts_with("long") { 900. } else { 300. };
     div()
         .id("thread-frame")
         .w(px(560.))
-        .h(px(300.))
+        .h(px(height))
         .flex()
         .child(view)
         .probe()
@@ -606,6 +728,100 @@ tool_story!(
         "group-stopped"
     ]
 );
+/// Very long commands, unbroken tokens and paths in every card kind, closed and open.
+/// A turn that is still running (CP8.5): the shine over "Thinking", the dots under a reply, and a
+/// running command's output under its closed card, alone and under a folded run. The snapshots
+/// hold every animation at one phase.
+fn activity_recording(name: &str) -> Recording {
+    let command = |tool: &str, command: &str| Recorded::ToolStarted {
+        tool: tool.into(),
+        name: "terminal".into(),
+        args: json!({ "command": command }),
+    };
+    let output = |tool: &str| Recorded::ToolProgress {
+        tool: tool.into(),
+        name: "terminal".into(),
+        message: "   Compiling serde v1.0\n   Compiling gpui v0.3\n   Compiling hermes_core\n   \
+                  Compiling hermes-native\n\u{1b}[33mwarning\u{1b}[0m: unused variable `x`\n\
+                  \u{1b}[32m   Finished\u{1b}[0m 2 of 9 crates\n   Running tests\n"
+            .into(),
+    };
+    let mut events = vec![Recorded::TurnStarted];
+    match name {
+        "thinking" => events.push(Recorded::Reasoning {
+            text: "The build comes first.".into(),
+        }),
+        "producing" => events.push(Recorded::Text {
+            text: "I'll build the project and run its tests.".into(),
+        }),
+        "running" => events.extend([command("a", "cargo build --workspace"), output("a")]),
+        _ => events.extend([
+            command("a", "git status"),
+            Recorded::ToolCompleted {
+                tool: "a".into(),
+                name: "terminal".into(),
+                text: r#"{"output": "clean", "exit_code": 0, "error": null}"#.into(),
+                is_error: false,
+            },
+            command("b", "cargo test --workspace"),
+            output("b"),
+        ]),
+    }
+    Recording {
+        prompt: "Build it".into(),
+        events,
+    }
+}
+
+fn activity_cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
+    let name = state.name;
+    let view = window.use_keyed_state(
+        gpui_kit::ElementId::Name(format!("activity-story-{name}").into()),
+        cx,
+        |window, cx| {
+            let backend = FixtureBackend::new(fixture::snapshot());
+            backend.set_history("rec", Vec::new());
+            let model = cx.new(|cx| {
+                let mut model =
+                    ThreadModel::new("rec", backend as _, cx).with_clock(|| NOW_MS);
+                model.replay(&activity_recording(name), cx);
+                model
+            });
+            ThreadView::new(model, None, window, cx)
+        },
+    );
+    div()
+        .id("thread-frame")
+        .w(px(560.))
+        .h(px(260.))
+        .flex()
+        .child(view)
+        .probe()
+        .into_any_element()
+}
+
+pub static ACTIVITY: Story = Story {
+    name: "thread-activity",
+    title: "Thread: a turn that is still running",
+    size: (620., 300.),
+    themes: Themes::T3,
+    states: &[
+        at_rest("thinking"),
+        at_rest("producing"),
+        at_rest("running"),
+        at_rest("folded"),
+    ],
+    render: activity_cell,
+};
+
+pub static TOOLS_LONG: Story = Story {
+    name: "thread-tools-long",
+    title: "Thread: call lines that cannot fit",
+    size: (620., 940.),
+    themes: Themes::T3,
+    states: &[at_rest("long-closed"), at_rest("long-open-a"), at_rest("long-open-b")],
+    render: tools_cell,
+};
 tool_story!(
     TOOLS_FOOTER,
     "thread-tools-footer",

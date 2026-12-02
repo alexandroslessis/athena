@@ -12,15 +12,20 @@
 //! | `view` | the view's state and every action |
 //! | `render` | the elements |
 //! | `empty` | `NoProjectsHero`, `NoActiveThreadState` |
+//! | `project_dialog` | "New project" and "Edit project": name, icon, folders (CP8.3) |
 
 pub mod color;
 pub mod data;
 pub mod empty;
 pub mod keys;
+pub mod project_dialog;
 mod render;
 #[cfg(test)]
 mod tests;
 mod view;
 
-pub use render::{DragThread, FOLDER_HEIGHT, ROW_HEIGHT, ROW_INSET, ROW_PAD, monogram};
+pub use render::{
+    DragThread, FOLDER_HEIGHT, ROW_HEIGHT, ROW_INSET, ROW_PAD, monogram, project_tile,
+    project_tile_sized,
+};
 pub use view::{Confirm, ConfirmKind, RenameTarget, Sidebar, SidebarEvent};

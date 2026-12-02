@@ -4,7 +4,9 @@
 //!
 //! Hermes: `tui_gateway/project_tree.py` (`build_tree`, `_project_node`, the field names).
 
-use hermes_core::projects::{LANE_LABEL, Node, NodeKind, Repo, RepoKind, TreeRow, base_name};
+use hermes_core::projects::{
+    LANE_LABEL, Node, NodeKind, Placement, Repo, RepoKind, TreeRow, base_name,
+};
 use hermes_store::Project;
 use serde_json::{Value, json};
 
@@ -20,6 +22,10 @@ impl TreeRow for Row<'_> {
 
     fn last_active(&self) -> Option<f64> {
         self.0["last_active"].as_f64()
+    }
+
+    fn id(&self) -> &str {
+        self.0["id"].as_str().unwrap_or_default()
     }
 }
 
@@ -108,15 +114,18 @@ fn node(node: &Node<'_, Row<'_>>, preview_limit: usize, hydrate: bool) -> Value 
     })
 }
 
-/// `projects.tree` (`build_tree`) over the sidebar's session rows.
+/// `projects.tree` (`build_tree`) over the sidebar's session rows, with the native UI's placement
+/// (`projects.json`: threads of a project with no folder; their scratch folders make no
+/// repository). The JSON's shape is Hermes's either way.
 pub fn tree(
     projects: &[Project],
     sessions: &[Value],
     preview_limit: usize,
     hydrate: bool,
+    placement: &Placement<'_>,
 ) -> Value {
     let wrapped: Vec<Row<'_>> = sessions.iter().map(Row).collect();
-    let built = hermes_core::projects::tree(projects, &wrapped);
+    let built = hermes_core::projects::tree_with(projects, &wrapped, placement);
     let nodes: Vec<Value> = built
         .nodes
         .iter()
@@ -146,7 +155,7 @@ mod tests {
             json!({"id": "b", "cwd": repo, "last_active": 2.0}),
             json!({"id": "c", "cwd": elsewhere, "last_active": 1.0}),
         ];
-        let tree = tree(&[project], &sessions, 3, false);
+        let tree = tree(&[project], &sessions, 3, false, &Placement::default());
         let projects = tree["projects"].as_array().unwrap();
         assert_eq!(projects[0]["id"], NO_PROJECT_ID);
         assert_eq!(projects[0]["isNoProject"], true);
@@ -163,10 +172,70 @@ mod tests {
         assert_eq!(projects[2]["repos"][0]["groups"][0]["isGit"], true);
         assert_eq!(tree["scoped_session_ids"], json!(["a", "b", "c"]));
         // Hydrated, a lane lists its rows as given.
-        let one = super::tree(&[], &sessions[2..], 3, true);
+        let one = super::tree(&[], &sessions[2..], 3, true, &Placement::default());
         assert_eq!(
             one["projects"][0]["repos"][0]["groups"][0]["sessions"][0]["id"],
             "c"
         );
+    }
+
+    /// CP8.3's data (a project with no folder, its threads in scratch folders, `projects.json`)
+    /// read by the Tauri page: the same shapes, the threads under their project.
+    #[test]
+    fn a_folderless_project_and_its_threads_keep_hermess_shape() {
+        let scratch = format!("{}/target/x/scratch", env!("CARGO_MANIFEST_DIR"));
+        let project = Project {
+            id: "prj_box".into(),
+            name: "Box".into(),
+            folders: vec![],
+            created_at: 1,
+        };
+        let sessions = vec![
+            json!({"id": "a", "cwd": format!("{scratch}/a"), "last_active": 2.0}),
+            json!({"id": "b", "cwd": format!("{scratch}/b"), "last_active": 1.0}),
+        ];
+        let members = [("a".to_string(), "prj_box".to_string())].into();
+        let placement = Placement {
+            members: Some(&members),
+            scratch: Some(&scratch),
+        };
+        let tree = tree(&[project.clone()], &sessions, 3, true, &placement);
+        let projects = tree["projects"].as_array().unwrap();
+        // Home (the loose scratch thread), then the box; no automatic repository.
+        assert_eq!(projects.len(), 2, "{tree:#}");
+        assert_eq!(projects[0]["id"], NO_PROJECT_ID);
+        assert_eq!(projects[0]["sessionIds"], json!(["b"]));
+        let boxed = &projects[1];
+        assert_eq!(boxed["label"], "Box");
+        assert_eq!(boxed["path"], Value::Null);
+        assert_eq!(boxed["icon"], Value::Null);
+        assert_eq!(boxed["sessionIds"], json!(["a"]));
+        let lane = &boxed["repos"][0];
+        assert_eq!(lane["label"], "No folder");
+        assert_eq!(lane["groups"][0]["isGit"], false);
+        assert_eq!(lane["groups"][0]["sessions"][0]["id"], "a");
+        // Every node keeps Hermes's keys.
+        for node in projects {
+            for key in [
+                "id",
+                "label",
+                "path",
+                "color",
+                "icon",
+                "isAuto",
+                "isNoProject",
+                "sessionCount",
+                "lastActive",
+                "repos",
+                "previewSessions",
+                "sessionIds",
+            ] {
+                assert!(node.get(key).is_some(), "{key} missing in {node}");
+            }
+        }
+        // `projects.list`'s record of a project with no folder.
+        let record = record(&project);
+        assert_eq!(record["primary_path"], Value::Null);
+        assert_eq!(record["folders"], json!([]));
     }
 }

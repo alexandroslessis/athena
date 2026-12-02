@@ -716,6 +716,43 @@ impl Runtime {
         })
     }
 
+    /// Creates a session with no folder of its own (a thread of a project with no folder, or of
+    /// "No project"): it works in its own scratch folder, `<data>/scratch/<id>`, made here. The path
+    /// policy counts that folder as the session's workspace (and the rest of the data folder as
+    /// not), and deleting the session removes it unless another session (a branch) works in it,
+    /// so such a session never starts in the app's folder, the user's profile or system32.
+    /// t3code: `apps/server/src/project/ManagedProjectFolders.ts` (a managed folder per chat).
+    pub fn create_scratch_session(
+        &self,
+        provider: &ProviderConfig,
+        model: &str,
+        context_length: Option<usize>,
+    ) -> Result<SessionRecord> {
+        let id = hermes_store::Store::new_session_id();
+        let cwd = self.scratch_dir(&id);
+        std::fs::create_dir_all(&cwd)?;
+        let prompt = self.system_prompt(&provider.id, model, context_length, &cwd)?;
+        let created = self.store.create_session_with_id(
+            &id,
+            NewSession {
+                cwd: cwd.display().to_string().replace('\\', "/"),
+                provider: provider.id.clone(),
+                model: model.to_string(),
+                system_prompt: prompt,
+            },
+        );
+        if created.is_err() {
+            let _ = std::fs::remove_dir_all(&cwd);
+        }
+        created
+    }
+
+    /// Whether `cwd` is session `id`'s own scratch folder (a session with no project folder).
+    pub fn is_scratch_cwd(&self, id: &str, cwd: &str) -> bool {
+        let key = |p: &str| p.replace('\\', "/").trim_end_matches('/').to_lowercase();
+        key(cwd) == key(&self.scratch_dir(id).display().to_string())
+    }
+
     /// Switches a session to another model. Like Hermes, this rebuilds the frozen system
     /// prompt (model-family guidance differs), so the next request misses the prompt cache.
     pub fn set_session_model(
@@ -2646,8 +2683,43 @@ impl Runtime {
         let data_dir = self.config.data_dir.clone();
         let id = session_id.to_string();
         tokio::task::spawn_blocking(move || {
+            let cwd = store.session(&id).ok().flatten().map(|s| s.cwd);
             store.delete_session(&id)?;
-            let _ = std::fs::remove_dir_all(scratch);
+            // A folderless session works in its scratch folder (`create_scratch_session`), and a
+            // branch of it keeps working there after it is gone: a scratch folder (the user's
+            // files) stays while any session works in it, and goes with the last one. Only
+            // `<data>/scratch/<id>` folders whose session is gone are removed; `remove_dir_all`
+            // removes a link inside one, never what the link points to.
+            let key = |p: &str| p.replace('\\', "/").trim_end_matches('/').to_lowercase();
+            let mut candidates = vec![scratch.clone()];
+            if let Some(cwd) = cwd.map(PathBuf::from)
+                && let (Some(parent), Some(name)) = (cwd.parent(), cwd.file_name())
+                && key(&parent.display().to_string()) == key(&data_dir.join("scratch").display().to_string())
+                && name.to_string_lossy().starts_with("ses_")
+                && key(&cwd.display().to_string()) != key(&scratch.display().to_string())
+                && store
+                    .session(&name.to_string_lossy())
+                    .is_ok_and(|owner| owner.is_none())
+            {
+                // The deleted session was a branch working in a gone session's folder.
+                candidates.push(data_dir.join("scratch").join(name));
+            }
+            let others = store.list_sessions(i64::MAX as usize);
+            for folder in candidates {
+                let folder_key = key(&folder.display().to_string());
+                let in_use = match &others {
+                    Ok(others) => others.iter().any(|other| {
+                        let cwd = key(&other.cwd);
+                        other.id != id
+                            && (cwd == folder_key || cwd.starts_with(&format!("{folder_key}/")))
+                    }),
+                    // Unknown: keep the folder.
+                    Err(_) => true,
+                };
+                if !in_use {
+                    let _ = std::fs::remove_dir_all(&folder);
+                }
+            }
             hermes_tools::taint::forget(&data_dir, &id);
             Ok::<(), anyhow::Error>(())
         })

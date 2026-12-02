@@ -66,8 +66,55 @@ icon_assets!(
         Undo2,
         TextWrap,
         Wrench,
+        // A project's glyph icons (CP8.3, `hermes_core::project_data::GLYPHS`; the rest of the
+        // list is in Kit's bundle or above) and the edit dialog's buttons.
+        Code,
+        Database,
+        FlaskConical,
+        FolderCode,
+        Gamepad2,
+        Image,
+        ImagePlus,
+        Layers,
+        Monitor,
+        Music,
+        Package,
+        Rocket,
+        Server,
+        Smartphone,
+        Terminal,
+        Workflow,
     ]
 );
+
+/// The Lucide icon of a project glyph name (`hermes_core::project_data::GLYPHS`).
+pub fn project_glyph(name: &str) -> Option<IconName> {
+    Some(match name {
+        "folder-code" => IconName::FolderCode,
+        "code" => IconName::Code,
+        "terminal" => IconName::Terminal,
+        "globe" => IconName::Globe,
+        "server" => IconName::Server,
+        "database" => IconName::Database,
+        "bot" => IconName::Bot,
+        "sparkles" => IconName::Sparkles,
+        "smartphone" => IconName::Smartphone,
+        "monitor" => IconName::Monitor,
+        "package" => IconName::Package,
+        "book-open" => IconName::BookOpen,
+        "flask-conical" => IconName::FlaskConical,
+        "shield-check" => IconName::ShieldCheck,
+        "rocket" => IconName::Rocket,
+        "gamepad-2" => IconName::Gamepad2,
+        "music" => IconName::Music,
+        "image" => IconName::Image,
+        "git-branch" => IconName::GitBranch,
+        "workflow" => IconName::Workflow,
+        "wrench" => IconName::Wrench,
+        "layers" => IconName::Layers,
+        _ => return None,
+    })
+}
 
 /// The logos of the editors the details card's "Open in" button names (CP8.2.5): single-colour
 /// glyphs (GPUI paints an SVG as a mask, in the text colour), tinted by the caller. Zed's is
@@ -149,6 +196,11 @@ mod tests {
                 assets.load(&path).unwrap().is_some(),
                 "{path} is not in the app's assets"
             );
+        }
+        // Every project glyph has its icon, and it loads.
+        for name in hermes_core::project_data::GLYPHS {
+            let icon = project_glyph(name).unwrap_or_else(|| panic!("no icon for {name}"));
+            assert!(assets.load(&icon.path()).unwrap().is_some(), "{name}");
         }
         for (path, _) in EDITOR_ICONS {
             assert!(assets.load(path).unwrap().is_some(), "{path}");

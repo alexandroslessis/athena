@@ -8,10 +8,14 @@
 //! hundred runs filled a 300 GB drive. See docs/PITFALLS.md ("Test folders that do not go away").
 //!
 //! [`TestDir`] is a drop-in for `tempfile::TempDir` in tests:
-//! * on drop it deletes everything it can (a locked file does not stop the rest), then retries for
-//!   up to about a second and a half while whatever held the file lets go;
+//! * on drop it deletes everything it can (a locked file does not stop the rest); a folder with a
+//!   file still open goes to a background thread that retries for up to a minute while whatever
+//!   held the file lets go (the drop never sleeps: in a `#[tokio::test]` the holder often runs on
+//!   the dropping thread, see `Drop`); [`TestDir::close`] still retries in place;
 //! * what still cannot be deleted is reported on stderr with the folder's name, so a leak is seen
 //!   in the test output instead of silently filling the disk;
+//! * a test binary that exits while the reaper still has folders leaves those (the last test or
+//!   two of a run at most); `scripts/clean-test-temp.ps1` sweeps them;
 //! * its name is `tempfile`'s default (`.tmpXXXX`) on purpose: some tests read the workspace
 //!   folder's name as words (the local skill retrieval), and a prefix such as `hermes-test-`
 //!   made "hello" attach the `test-driven-development` skill. `scripts/test.ps1` keeps every test
@@ -77,15 +81,88 @@ impl Drop for TestDir {
         let Some(path) = self.path.take() else {
             return;
         };
-        if let Err(error) = remove(&path) {
-            // Not a panic (a drop during unwinding would abort the test binary), but loud.
-            eprintln!(
-                "hermes_testdir: could not remove {} ({error}); a file in it is still open. \
-                 Declare the TestDir after whatever holds files open, so it drops last.",
-                path.display()
-            );
+        // One attempt here, then the reaper. Retrying here (sleeping) was the leak of 2026-12-02:
+        // a `#[tokio::test]` runs on one thread, the tasks that still hold `sessions.db` or
+        // `index.db` run on that same thread, and they only let go when the test's runtime is
+        // dropped, right after the test body (and this drop) returns. ~220 folders per `turns` run.
+        if try_once(&path) {
+            return;
+        }
+        reaper().push(path);
+    }
+}
+
+/// Deletes what can be deleted now; true when the folder is gone.
+fn try_once(path: &Path) -> bool {
+    if std::fs::remove_dir_all(path).is_ok() || !path.exists() {
+        return true;
+    }
+    sweep(path);
+    !path.exists()
+}
+
+/// How long the reaper keeps trying a folder before saying it could not.
+const REAP_FOR: Duration = Duration::from_secs(60);
+
+/// A thread that retries folders whose files were still open when their `TestDir` dropped.
+struct Reaper {
+    queue: std::sync::Mutex<Vec<(PathBuf, Instant)>>,
+    wake: std::sync::Condvar,
+}
+
+impl Reaper {
+    fn push(&self, path: PathBuf) {
+        self.queue
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push((path, Instant::now()));
+        self.wake.notify_one();
+    }
+
+    fn run(&self) {
+        let mut queue = self.queue.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            while queue.is_empty() {
+                queue = self.wake.wait(queue).unwrap_or_else(|e| e.into_inner());
+            }
+            let pending = std::mem::take(&mut *queue);
+            drop(queue);
+            let mut left = Vec::new();
+            for (path, since) in pending {
+                if try_once(&path) {
+                    continue;
+                }
+                if since.elapsed() >= REAP_FOR {
+                    // Not a panic, but loud: the test output names the folder.
+                    eprintln!(
+                        "hermes_testdir: could not remove {}; a file in it is still open. \
+                         Declare the TestDir after whatever holds files open, so it drops last.",
+                        path.display()
+                    );
+                } else {
+                    left.push((path, since));
+                }
+            }
+            std::thread::sleep(Duration::from_millis(100));
+            queue = self.queue.lock().unwrap_or_else(|e| e.into_inner());
+            queue.extend(left);
         }
     }
+}
+
+fn reaper() -> &'static Reaper {
+    static REAPER: std::sync::OnceLock<&'static Reaper> = std::sync::OnceLock::new();
+    REAPER.get_or_init(|| {
+        let reaper: &'static Reaper = Box::leak(Box::new(Reaper {
+            queue: std::sync::Mutex::new(Vec::new()),
+            wake: std::sync::Condvar::new(),
+        }));
+        std::thread::Builder::new()
+            .name("hermes_testdir-reaper".into())
+            .spawn(move || reaper.run())
+            .expect("start the test-folder reaper");
+        reaper
+    })
 }
 
 /// Removes `path`, deleting everything that can be deleted on each attempt and retrying for a
@@ -197,11 +274,39 @@ mod tests {
             drop(held);
         });
         drop(dir);
+        assert!(path.exists(), "the open file keeps the folder for now");
+        assert!(!path.join("skills").exists(), "the rest goes at once");
         closer.join().unwrap();
+        let started = Instant::now();
+        while path.exists() && started.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
         assert!(
             !path.exists(),
             "the folder should be gone after the file closed"
         );
+    }
+
+    /// The `turns` leak: the drop must not wait on the thread that has to let the file go.
+    #[test]
+    #[cfg(windows)]
+    fn a_drop_does_not_wait_for_the_file_to_close() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().to_path_buf();
+        let held = open_like_sqlite(&path.join("a-database.db"));
+        let started = Instant::now();
+        drop(dir);
+        assert!(
+            started.elapsed() < Duration::from_millis(500),
+            "the drop waited"
+        );
+        // The same thread lets go only now, as a single-threaded runtime would.
+        drop(held);
+        let started = Instant::now();
+        while path.exists() && started.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!path.exists(), "the reaper removes it once the file closed");
     }
 
     #[test]

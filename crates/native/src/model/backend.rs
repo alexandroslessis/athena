@@ -50,7 +50,7 @@ use crate::settings::{
     editor::{Editor, EditorChoice},
 };
 use crate::sidebar::data::{
-    NO_PROJECT, NO_PROJECT_LABEL, Op, ProjectItem, ProjectKind, Snapshot, ThreadItem,
+    IconChoice, NO_PROJECT, NO_PROJECT_LABEL, Op, ProjectItem, ProjectKind, Snapshot, ThreadItem,
 };
 use crate::panel::{
     backend as panel_backend,
@@ -530,18 +530,45 @@ impl TreeRow for Row<'_> {
     fn last_active(&self) -> Option<f64> {
         Some(self.0.record.updated_at as f64)
     }
+
+    fn id(&self) -> &str {
+        &self.0.record.id
+    }
 }
 
-/// The sidebar's list from the core's projects and sessions: the core's own grouping (a project
-/// claims the sessions whose folder lies in one of its folders, then one automatic project per git
-/// repository, then the rest), with the rest called "No project".
+/// What places threads and draws projects beyond the store (`projects.json`, CP8.3).
+#[derive(Default)]
+pub struct Extras {
+    /// Session id → the project the user put it in.
+    pub members: HashMap<String, String>,
+    /// The data folder's `scratch` folder (folderless threads' own folders are in it).
+    pub scratch: Option<String>,
+    /// Each project's icon.
+    pub icons: HashMap<String, hermes_core::project_data::ProjectIcon>,
+    /// Why `projects.json` is not read, when it is broken.
+    pub problem: Option<String>,
+}
+
+/// The sidebar's list from the core's projects and sessions: the core's own grouping (a thread the
+/// user put in a project is there; else a project claims the sessions whose folder lies in one of
+/// its folders, then one automatic project per git repository, then the rest), with the rest
+/// called "No project".
 pub fn build_snapshot(
     user_projects: &[Project],
     sessions: &[hermes_core::SessionSummary],
+    extras: &Extras,
 ) -> Snapshot {
     let rows: Vec<Row<'_>> = sessions.iter().map(Row).collect();
-    let tree = projects::tree(user_projects, &rows);
-    let mut snapshot = Snapshot::default();
+    let placement = projects::Placement {
+        members: Some(&extras.members),
+        scratch: extras.scratch.as_deref(),
+    };
+    let tree = projects::tree_with(user_projects, &rows, &placement);
+    let mut snapshot = Snapshot {
+        scratch: extras.scratch.clone(),
+        problem: extras.problem.clone(),
+        ..Snapshot::default()
+    };
     for node in &tree.nodes {
         let kind = match node.kind {
             NodeKind::Project => ProjectKind::User,
@@ -549,6 +576,14 @@ pub fn build_snapshot(
             NodeKind::NoProject => ProjectKind::None,
         };
         let id = node.id.clone();
+        let folders = match kind {
+            ProjectKind::User => user_projects
+                .iter()
+                .find(|p| p.id == id)
+                .map(|p| p.folders.clone())
+                .unwrap_or_default(),
+            _ => Vec::new(),
+        };
         snapshot.projects.push(ProjectItem {
             name: if kind == ProjectKind::None {
                 NO_PROJECT_LABEL.to_string()
@@ -557,6 +592,8 @@ pub fn build_snapshot(
             },
             path: node.path.clone(),
             kind,
+            folders,
+            icon: extras.icons.get(&id).cloned(),
             id: id.clone(),
         });
         for row in &node.sessions {
@@ -793,7 +830,13 @@ impl Backend for CoreBackend {
             .map_err(|e| format!("{e:#}"))?;
         let user = self.core.projects();
         let sessions = self.core.sessions(Filter::Exclude);
-        Ok(build_snapshot(&user, &sessions))
+        let extras = Extras {
+            members: self.core.project_members(),
+            scratch: Some(self.core.scratch_root()),
+            icons: self.core.project_icons(),
+            problem: self.core.project_data_problem(),
+        };
+        Ok(build_snapshot(&user, &sessions, &extras))
     }
 
     fn run(&self, op: &Op) -> Result<(), String> {
@@ -815,9 +858,15 @@ impl Backend for CoreBackend {
                 .block_on(core.delete_session(id))
                 .map_err(failed),
             Op::Move { id, project } => {
-                let folder = self
-                    .folder_of(project)
-                    .ok_or_else(|| "That project has no folder to move into.".to_string())?;
+                let Some(folder) = self.folder_of(project) else {
+                    // A project with no folder: the thread joins it and keeps its folder.
+                    if !core.projects().iter().any(|p| p.id == *project) {
+                        return Err("That project has no folder to move into.".to_string());
+                    }
+                    return core
+                        .set_session_project(id, Some(project))
+                        .map_err(failed);
+                };
                 core.handle()
                     .block_on(core.move_session(id, folder))
                     .map(|_| ())
@@ -850,6 +899,44 @@ impl Backend for CoreBackend {
                 None => Err("That project no longer exists.".to_string()),
             },
             Op::RemoveProject { id } => core.delete_project(id).map_err(failed),
+            Op::NewProject {
+                name,
+                folders,
+                icon,
+            } => {
+                // The dialog's rule, again here (the core's `set_project` has it too).
+                if let Some(remote) = folders.iter().find(|f| {
+                    !hermes_core::project_data::is_local_path(std::path::Path::new(f.trim()))
+                }) {
+                    return Err(format!(
+                        "{remote} is not a folder on this computer; network folders can't be added."
+                    ));
+                }
+                let made = core
+                    .create_project(name.trim(), folders.clone(), None)
+                    .map_err(failed)?;
+                if *icon != IconChoice::Automatic {
+                    // The project exists either way; a refused picture is said.
+                    core.set_project_icon(&made.id, icon.clone())
+                        .map_err(|e| format!("The project was made, but its icon: {e:#}"))?;
+                }
+                Ok(())
+            }
+            Op::EditProject {
+                id,
+                name,
+                folders,
+                icon,
+            } => {
+                if let Some(icon) = icon {
+                    // First: a refused picture leaves the rest of the edit undone too.
+                    core.set_project_icon(id, icon.clone()).map_err(failed)?;
+                }
+                match core.set_project(id, name, folders.clone()).map_err(failed)? {
+                    Some(_) => Ok(()),
+                    None => Err("That project no longer exists.".to_string()),
+                }
+            }
         }
     }
 
@@ -1096,20 +1183,24 @@ impl Backend for CoreBackend {
             })
             .filter(|m| !m.is_empty())
             .ok_or_else(|| "No model is chosen.".to_string())?;
-        let cwd = self
-            .folder_of(project)
-            .or_else(dirs::home_dir)
-            .unwrap_or_else(|| PathBuf::from("C:/"));
-        let (record, _) = core
-            .create_session(hermes_core::NewSession {
-                provider,
-                model,
-                cwd,
-                title: None,
-                seeded: Vec::new(),
-                parent: None,
-            })
-            .map_err(|e| format!("{e:#}"))?;
+        let new = |cwd: PathBuf| hermes_core::NewSession {
+            provider,
+            model,
+            cwd,
+            title: None,
+            seeded: Vec::new(),
+            parent: None,
+        };
+        // A project with a folder: its primary folder. Otherwise (a project with no folder, "No
+        // project") the thread's own scratch folder: never the home folder, the app's or system32.
+        let (record, _) = match self.folder_of(project) {
+            Some(cwd) => core.create_session(new(cwd)),
+            None => {
+                let member = core.projects().iter().any(|p| p.id == project);
+                core.create_scratch_session(new(PathBuf::new()), member.then_some(project))
+            }
+        }
+        .map_err(|e| format!("{e:#}"))?;
         Ok(record.id)
     }
 
@@ -1175,9 +1266,12 @@ impl Backend for CoreBackend {
                 .flatten()
                 .map(|record| PathBuf::from(record.cwd)),
             CompletionScope::Project(project) => self.folder_of(project),
-        }
-        .or_else(dirs::home_dir)
-        .unwrap_or_default();
+        };
+        // A draft of a project with no folder has no files to name yet (its thread's scratch
+        // folder is made when it is sent): nothing, rather than the home folder's.
+        let Some(root) = root else {
+            return Ok(Vec::new());
+        };
         Ok(hermes_core::paths::complete(word, &root)
             .into_iter()
             .map(|item| Suggestion::from_item(&item.text, &item.display, &item.meta))

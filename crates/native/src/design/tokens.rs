@@ -401,7 +401,9 @@ impl Palette {
             sidebar_muted_foreground: muted_foreground,
             sidebar_secondary_label: muted_foreground,
             sidebar_control_surface: Color::rgb(0xf4f4f5),
-            sidebar_row_hover: Color::rgb(0xfcfcfc),
+            // CP8.3 ([28]): t3code's `#fcfcfc` on the `#fafafa` sidebar could not be seen; a
+            // step darker than the sidebar, as the dark theme's 8% of ink is lighter than its own.
+            sidebar_row_hover: Color::rgb(0xefeff1),
             sidebar_row_active: Color::rgb(0xffffff),
             sidebar_row_selected: Color::rgb(0xffffff),
             sidebar_border: border,

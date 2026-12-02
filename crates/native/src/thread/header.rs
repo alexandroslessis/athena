@@ -80,7 +80,7 @@ use crate::{
     },
     dev::ProbeExt as _,
     model::AppModel,
-    sidebar::{color::ProjectColor, data::Op, monogram},
+    sidebar::{color::ProjectColor, data::Op, project_tile},
     theme::DesignTheme as _,
 };
 
@@ -244,6 +244,7 @@ impl ThreadHeader {
             title: thread.display_title().to_string(),
             project: thread.project.clone(),
             project_name: project.map_or_else(String::new, |p| p.name.clone()),
+            icon: project.and_then(|p| p.icon.clone()),
             pinned: thread.pinned,
         })
     }
@@ -276,11 +277,17 @@ impl ThreadHeader {
             &input,
             window,
             |this, _, event: &InputEvent, window, cx| match event {
-                InputEvent::PressEnter { .. } | InputEvent::Blur => this.commit_rename(window, cx),
+                InputEvent::PressEnter { .. } => this.commit_rename(window, cx),
+                // As the sidebar's (Zed's project panel): a click elsewhere keeps the title; the
+                // window losing the focus leaves the field open.
+                InputEvent::Blur if window.is_window_active() => this.commit_rename(window, cx),
                 _ => {}
             },
         );
-        input.update(cx, |input, cx| input.focus(window, cx));
+        input.update(cx, |input, cx| {
+            input.focus(window, cx);
+            input.select_all(window, cx);
+        });
         self.rename = Some(Rename {
             input,
             _subscription: subscription,
@@ -455,6 +462,8 @@ struct Crumbs {
     title: String,
     project: String,
     project_name: String,
+    /// The project's icon (CP8.3); `None`: the monogram.
+    icon: Option<crate::sidebar::data::ProjectIcon>,
     pinned: bool,
 }
 
@@ -674,7 +683,10 @@ impl Render for ThreadHeader {
                 .on_click(move |_, _, cx| {
                     app.update(cx, |app, cx| app.new_thread(&project_id, cx));
                 })
-                .child(monogram(&name, color, appearance).probe())
+                .child(
+                    project_tile("monogram", &name, crumbs.icon.as_ref(), color, appearance)
+                        .probe(),
+                )
                 .child(
                     div()
                         .id("project-name")
@@ -704,6 +716,9 @@ impl Render for ThreadHeader {
                 .rounded(radius::SM)
                 .border_1()
                 .border_color(palette.ring.hsla())
+                // Zed's rename field: inset, on the editor's background.
+                .bg(palette.background.hsla())
+                .overflow_hidden()
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(palette.foreground.hsla())
                 .child(

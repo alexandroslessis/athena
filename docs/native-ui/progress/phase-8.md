@@ -1029,10 +1029,11 @@ All `CARGO_TARGET_DIR=target/claude`.
    the whole prompt, and **Show less**. Scroll far away and back: still as you left it. Hover the prompt and click copy: the
    clipboard has the whole prompt.
 6. With two prompts or more and a wide enough window, a column of short marks is at the left of the thread. Hover it: the marks
-   swell around the pointer and, when the thread area is wide enough (about 1160 px: a maximised window with the right panel
-   closed), a card left of the text shows the prompt's first words and the start of its reply; it never covers the text.
-   Click a mark: that prompt
-   comes to the top. Narrow the window: the column goes. Tab to it: the card shows; Up/Down move, Enter jumps.
+   swell around the pointer and a card beside the marks shows the prompt's first words and the start of its reply, at every
+   width the marks show (also with the right panel open, where it lies over part of the text, as in t3code; user's decision,
+   2026-12-02). Hover the top and the bottom mark: the card stays inside the window. With the card shown, turn the wheel over
+   it: the thread scrolls. Move the pointer off the marks: the card goes. Click a mark: that prompt comes to the top. Narrow
+   the window: the column goes. Tab to it: the card shows; Up/Down move, Enter jumps.
 7. Retry deletes turns for good (files the agent changed stay changed): try it **on a throwaway thread** (a new thread in a
    scratch folder, with two or three short prompts that only answer, such as "say hi"). Hover the newest prompt: **Retry**
    (the round-arrow icon) beside the time. Click it: the reply goes and the prompt is sent again as a new turn. Close and
@@ -1167,3 +1168,253 @@ and `thread-navigator` light and dark (new).
 
 Not verified: a live retry against a real provider in the app, the Tauri app opening retried data, the pointer cursor, the
 100 % / 150 % pictures.
+
+### Navigator card like t3code (user's decision, 2026-12-02; Claude Opus 5.5, with the CP8.3 review)
+The user asked that the navigator's hover card behave like t3code's: it **always** appears when a mark is hovered or chosen
+with the keys, beside the marks, even when it lies over part of the text column. The review's rule above (fix 6: no card
+below about 1160 px of thread area) is gone. Kept: the marks' own rules (only with two prompts or more, only where the 48 px
+gutter fits, the strip never over the text). `navigator::card_width` is now t3code's 320 px (less only in an area narrower
+than the card itself) and `navigator::card_centre` moves the card in at the area's top and bottom so it stays inside the
+window. The card takes no clicks and no wheel (no `occlude`, no handlers: the text under it scrolls) and goes when the
+pointer leaves the strip. Tests: `navigator` unit tests (`the_card_always_shows_and_stays_inside_the_area`) and
+`thread/tests/timeline.rs` `hovering_a_mark_shows_its_card_and_a_click_brings_the_message_up` (1100 px and 900 x 420 px: the
+card shows at full width inside the window for the top and bottom marks, the wheel over it scrolls the thread, it goes when
+the pointer leaves). The `thread-navigator` story is now 1100 px wide (a maximised window with the right panel open), so its
+hover picture shows the card over the text. User checklist item 6 above is updated.
+
+### CP8.3 — Projects as containers
+Worktree: C:\Users\alexandros\repos\hermes-rs-n8   Branch: native/p8-trial   Model: Opus 5.5 (subagent)
+Uncommitted. Findings 5, 28, 29. t3code sources: `ProjectSettingsPanel.tsx`, `ProjectIconPickerDialog.tsx`,
+`projectIconOptions.ts` (cited in `sidebar/project_dialog.rs`); Zed: `crates/project_panel` (the rename).
+
+#### What was built
+- **Projects as containers.** "New project" (the search row's folder-plus button, tooltip "New project") opens a dialog:
+  name, icon, folders (none needed). The header's pencil (on hover) and the context menu's "Edit project…" open the same
+  dialog for a user project: rename, change the icon, add folders (folder picker), reorder them (up/down), make one primary,
+  take one off the list, or "Remove project…" (asks first, as before). Escape and Cancel close it without a change; the
+  dialog traps focus and sits over the workspace (`workspace.rs` `dialog_layer`, a click on the backdrop closes it).
+- **Side file** `projects.json` (`hermes_core::project_data`): `{version: 1, projects: {id: {icon}}, sessions: {session:
+  project}}`; pictures in `project-icons/`. The store schema is untouched; the store gained only additive methods
+  (`new_session_id`, `create_session_with_id`).
+- **Threads with no folder** (in a folderless project, or "No project") are created in `<data>/scratch/<session>`
+  (`Runtime::create_scratch_session`): no more fallback to the home folder. Membership is recorded in `projects.json`.
+- **Placement** (`hermes_core::projects::tree_with` + `Placement`): a chosen project wins over the folder's project; scratch
+  threads that belong nowhere go to Home; scratch folders are one "No folder" lane, not a repository each. Shared by the native
+  snapshot and the Tauri `projects.tree`.
+- **Icons**: the monogram (default), one of 22 Lucide glyphs drawn in the project's colour, or a picture. The tile shows in
+  folder headers, pinned rows and the title bar's project crumb.
+- **[28] Hover**: every sidebar row and header already had a hover fill; the light theme's `sidebar_row_hover` was nearly
+  invisible (#fcfcfc on #f9f9f9) and is now #efeff1; sidebar buttons get their own hover fill (ink at 12%,
+  `Button::hover_fill`), since Kit's ghost hover is near the sidebar colour.
+- **[29] Rename** (thread and project rows, the title bar): an inset field with a 1 px ring border on the editor background,
+  the name selected when it opens (typing replaces it), Enter accepts, Escape cancels, a click elsewhere commits **only while
+  the window is active** (Zed: Alt+Tab leaves the field open).
+- Gallery: `sidebar-containers` (folderless project with a glyph and a thread, an empty project, a hovered header, a hovered
+  button, a project rename) and `project-dialog` (new, filled, edit, empty-name error), both themes.
+
+#### Decisions, and why
+1. **`projects.json`, not the store.** `sessions.db` is frozen and shared with the GPUI app. The file is read on every call
+   (no cache to go stale with a second window or a hand edit), BOM tolerated, unknown keys kept, written to a temp sibling and
+   renamed (atomic). Missing = empty. A file that does not parse is read as empty and **never overwritten**: every change
+   refuses with "... is not overwritten" (the dialog shows it as a toast). A stale entry (a removed project, a deleted
+   session) is ignored when read and dropped when the project or session is removed.
+2. **Folderless working directory = `<data>/scratch/<session>`.** The prompt is frozen at creation (rule 8), so the folder must
+   exist before the prompt is built: the runtime makes the id first, then the folder, the prompt, the store row (removing the
+   folder if the row fails). Tools, terminal, Files tab, @-mentions and checkpoints work there (the path policy already treats
+   it as the session's workspace); the diff tab says "not a repository". A draft in a folderless project offers no @
+   completions (there is no folder yet). Deleting the thread deletes its scratch folder (the runtime always removed
+   `<data>/scratch/<id>` with the session; the delete question now says so), unless a branch still works in it (review).
+3. **Several folders**: the first is primary; new threads start there; existing threads keep their folder; a thread's project
+   is still decided by its folder (any of the project's folders) unless it was put there by choice. The agent learns the
+   folder from its frozen prompt only, so adding a folder affects new threads.
+4. **Moving**: onto a project with folders = the existing move (the thread's folder changes, membership cleared); onto a
+   folderless project = membership only (its folder stays). Dragging onto a folderless header works.
+5. **Removing a project** deletes nothing on disk: not its folders, not the scratch folders, not the threads (they fall back
+   to the project their folder belongs to, or No project). Its icon file and memberships are forgotten.
+6. **Pictures**: local only (`\\server`, `//`, `\\?\UNC`, relative paths and mapped network drives refused), PNG/JPEG/GIF/WebP/
+   BMP, at most 2 MB and 4096 px a side, decoded with limits, re-encoded as a 64 px PNG named `<project>-<hash>.png`. The JSON
+   may only name `project-icons/<safe>.png`; anything else is ignored. No emoji or site favicon (t3code has both; not useful
+   offline / without a browser).
+7. **Compatibility.** The Tauri page's shapes are unchanged (`icon` stays `null`); a folderless thread shows there under its
+   project or a "No folder" lane; no action is needed to migrate. **Downgrade to v0.4.5** is safe: it ignores
+   `projects.json`; folderless projects show with no threads under them; scratch threads show under Home; no icons.
+
+#### Deviations from the plan, and why
+1. The plan says "a session in a project without a folder works as a plain chat: tools that need a folder say so". It is a
+   **scratch folder** instead: tools keep working, which is what a coding harness wants, and no tool needs a special case.
+2. Icons: glyph or picture, no emoji, no favicon (decision 6).
+3. The Tauri app is not taught the icons (rule 1: the page's protocol; Hermes has no project icons).
+4. The light `sidebar_row_hover` token is shared with `ListRow`, `SectionHeader` and settings rows: they moved with it.
+5. `IconName::Terminal` was not in Kit's default bundle, so the composer's built-in command icon was blank; adding it for the
+   glyphs fixed that (the `composer-commands` snapshot diff).
+
+#### Tests
+- `hermes_core`: `project_data` 7 tests (missing file, broken file never overwritten, hand edits kept and bad entries
+  skipped, picture copied small and replaced, pictures refused by size/type, local vs network paths, forgetting a project);
+  `projects`
+  `members_go_to_their_chosen_project_and_scratch_sessions_make_no_repository`; `sessions`
+  `an_empty_project_holds_its_threads_across_a_restart`.
+- `hermes-desktop`: `a_folderless_project_and_its_threads_keep_hermess_shape` (the page's JSON over such data).
+- `hermes-native` `sidebar/tests.rs`: the dialog (new with glyph and folders in order, empty name refused, folderless
+  project; edit with reorder and remove; Remove asks first; clicks and Escape on the drawn dialog; a refused picture), a
+  folderless project taking a dragged thread, hover backgrounds of a row, a header and a button in both themes, rename
+  selection (typing replaces) for thread and project, a click elsewhere commits (window active), and on a real core
+  `a_folderless_project_holds_threads_across_a_restart` (new project with no folder and a glyph, a scratch thread in it, a
+  thread moved onto it, a folder added, a restart, remove keeps everything on disk).
+
+#### Results
+All `CARGO_TARGET_DIR=target/claude`.
+- `scripts/native/check.ps1` (no `-Update`): build ok, `cargo test -p hermes-native` ok (808 passed, 2 ignored), snapshots
+  **fail on 14 images, none accepted**:
+  - Light `sidebar_row_hover` token (decision [28]): `target\claude\snapshots\list-row-t3-light.diff.png` (23416 px),
+    `thread-row-t3-light.diff.png` (63078), `section-header-t3-light.diff.png` (24157), `sidebar-t3-light.diff.png` (33692:
+    also the header pencil and the new tooltip), `tokens-swatches-light.diff.png` and `tokens-swatches-dark.diff.png` (1424
+    each: the swatch of the token).
+  - `sidebar-more-t3-light.diff.png` / `sidebar-more-t3-dark.diff.png` (4196 each): the rename field is now Zed's inset box.
+  - `composer-commands-t3-light.diff.png` / `-t3-dark.diff.png` (190 each): the built-in commands' terminal icon, blank
+    before (deviation 5).
+  - Each has its `.actual.png` beside it. New, no baseline: `sidebar-containers-t3-light.actual.png`,
+    `sidebar-containers-t3-dark.actual.png`, `project-dialog-t3-light.actual.png`, `project-dialog-t3-dark.actual.png`.
+  They need the visual check before any `-Update`.
+- `cargo test -p hermes_core -p hermes-desktop -p hermes_store -p hermes_runtime`: all passed (core 181, desktop 131 + 68,
+  store 35, runtime 265 + 258 with 7 ignored).
+- `cargo build --workspace --locked`: ok (Hermes's `dist-webapp` copied from the main checkout for the build, removed after).
+- `native-thread-check.ps1` ok, `native-approval-check.ps1` ok, `a11y-check.ps1` ok.
+- **Live Tauri check**: `target\perf\home` seeded by the native core (`seed_synthetic_data_folder`, which now also makes
+  "ideas", folderless with a glyph and a scratch thread, and "notes", empty); our `hermes-desktop` (debug) on port 47810:
+  `projects.tree` lists both (path `null`, as Hermes's Home bucket; `icon` `null`), the scratch thread under "ideas" in one
+  "No folder" lane, "notes" with 0 sessions, `projects.list` answers (an ad-hoc script, not kept); `rpc-dispatch-check.mjs`:
+  all checks passed. Instance stopped.
+- `clean-test-temp.ps1`: dry run 444 folders (180 MB), `-Delete` removed 444. No process of ours left.
+- Not run: clippy, rustfmt, the Tauri page opened by eye on that data, the 100 % / 150 % pictures, Narrator on the dialog.
+
+#### User checklist
+1. Sidebar, search row: hover the folder-plus button. It lights up and its tooltip says **New project**. Click it.
+2. A dialog opens over the window. Type "Ideas". Click the rocket under Icon. Leave Folders empty. Click **Create**.
+   "Ideas" appears with a rocket tile in its colour and "No threads yet".
+3. Hover the "Ideas" header and click the square-pen (new thread). Send "say hi". The thread works. Open the right panel's
+   Files tab: it shows the thread's own folder (under `%APPDATA%\hermes-rs\scratch\`), and the diff tab says it is not a
+   repository.
+4. Drag a thread from another project onto the "Ideas" header. It moves there. Its folder does not change (check the details
+   card).
+5. Hover the "Ideas" header and click the **pencil**. Click **Add folder…** and pick a folder. Add a second folder. Click
+   **Make primary** on the second one, then the up and down arrows. Click **Save**. A new thread in "Ideas" now starts in the
+   primary folder.
+6. Open the pencil again and click **Choose picture…**. Pick a small PNG or JPG: "Checking …" shows for a moment, then a small
+   preview. Click **Save**: the tile shows the picture. Try a file over 2 MB or a `.txt`: a red sentence says why, and nothing
+   is kept. Click **Monogram** and Save to go back. Click **Add folder…** and pick a network folder (`\\server\share\…`) if you
+   have one: a red sentence says network folders can't be added.
+7. Press Escape in the dialog, and click outside it: it closes with no change.
+8. Light theme: move the pointer over thread rows, project headers and every small button in the sidebar (filter, add
+   project, new thread, pencil, settings, usage). Each shows a clear grey fill.
+9. Press F2 on a thread (or double-click it). The title is in a bordered field and **selected**. Type a new name: it replaces
+   the old one. Press Enter: saved. Do it again and press Escape: unchanged. Do it again, type, then click another row: saved.
+   Do it again, type, then Alt+Tab away and back: the field is still open with your text.
+10. The same for a project (context menu, **Rename project**) and for the title bar's thread name.
+11. Remove "Ideas" (pencil, **Remove project…**). The question says nothing on disk is deleted. Accept. Its threads move to No
+    project (the scratch one) or to their folder's project; the folders and files are still on disk.
+12. Make another folderless thread, ask it to write a file, then delete the thread (context menu, **Delete**). The question
+    says the thread's own folder in the app's data folder goes too, with the files made there. Hold Enter while the question
+    opens from the keyboard (select the thread, press Delete and keep the key or Enter down): nothing is answered until you
+    let go and press again.
+13. Close the app and open the Tauri app (v0.4.x) on the same data: it opens and lists the threads. Do not delete a scratch
+    thread from v0.4.5 that has a branch: v0.4.5 deletes the folder the branch works in.
+
+#### For the reviewer
+1. **Scratch folder instead of "plain chat"** (deviation 1) is a product choice the user should confirm.
+2. `create_scratch_session` builds the prompt before the store row exists: check nothing in prompt building reads the
+   session row.
+3. `projects.json` is read on every snapshot (one small file read per sidebar refresh); not cached on purpose (decision 1).
+   Two windows writing at the same time are serialised only inside one process (`Mutex`); across processes the app lock
+   already prevents two apps on one data folder.
+4. The light `sidebar_row_hover` change moves 7 light snapshots beyond the sidebar (ListRow, SectionHeader, swatches);
+   compare against t3code's light hover (`accent` at about 4% ink) before accepting.
+5. The inactive-window blur rule is tested only in its active half (the headless window is inactive until activated; the
+   inactive half is a one-line guard).
+6. The dialog's Tab order and its screen-reader names (Dialog "New project", Group "Icons", each glyph button named, folder
+   rows ListItem, Alert on the error) were not checked with Narrator; `a11y-check.ps1` does not open the dialog.
+7. Pictures: GIF/WebP decode the first frame; an animated picture becomes still.
+8. The Tauri page gets a folderless project with `path: null` (Hermes's own Home bucket has that, so its types allow it);
+   checked through the JSON only, not by eye.
+9. `seed_synthetic_data_folder` (ignored test) now also seeds the two containers.
+### Visual check (Haiku 5.5, 2026-12-02)
+Pictures (all in `C:\Users\alexandros\repos\hermes-rs-n8\target\claude\snapshots\`). Each `.diff.png` is three panels:
+baseline | changed pixels in red | actual. Reviewed: the 11 diffs and 4 new `.actual.png` files, all 14 viewed.
+
+Verdicts:
+1. list-row-t3-light: expected. The row's hover fill is now visible (faint) behind "New thread"; the text and shortcut did not move.
+2. thread-row-t3-light: expected. Faint hover fill on the hovered thread row; status labels and monograms unchanged.
+3. section-header-t3-light: expected. Faint hover fill on the "Settled" header. The crop does not show clearly which panel is the baseline, so the chevron state is not confirmed.
+4. sidebar-t3-light: expected. Row and header hovers are faint in the light theme, and not too strong.
+5. tokens-swatches-light: expected. The `sidebar_row_hover` swatch changed (shown in red in the diff).
+6. tokens-swatches-dark: unexpected (low). The dark diff shows no changed swatch that I could see, and the note only mentions the light hover token. Check the dark swatch values against `tokens.rs`.
+7. sidebar-more-t3-light: expected. The rename field is an inset box with a thin border and the name "hi"; the filter button shows the new button hover fill.
+8. sidebar-more-t3-dark: expected. Same rename box in dark, clearly editable and not clipped.
+9. composer-commands-t3-light: unexpected (low). The terminal icon is now drawn, but in red (the `/init` and `/usage` rows). Expected colour is the ink, not red. The diff also has a pink padded area, so the two captures may differ in size or crop.
+10. composer-commands-t3-dark: unexpected (low). Same red terminal icon in dark, and the same pink padding.
+11. sidebar-containers-t3-light: expected. Glyph project "ideas" (rocket, orange) lines up with the monogram tiles; the hovered "engine" row shows its pencil and edit buttons; the empty "notes" project reads "No threads yet"; the "docs" rename field has a blue focus border and is not clipped. The selected name is not visibly highlighted at this scale.
+12. sidebar-containers-t3-dark: expected. Same content in dark; hover and rename field are readable.
+13. project-dialog-t3-light: expected. Name, icon row (monogram, picture, 22 glyphs with the selection shown), folder list (Primary badge, up/down, remove), buttons aligned; the red "Give the project a name." error reads well. Low contrast on the light "Primary" and "Make primary" labels and the helper text. Focus rings are not visible in this capture.
+14. project-dialog-t3-dark: expected. Same layout in dark; nothing clipped or overlapping.
+
+Summary: 11 expected, 3 unexpected (all low severity). Findings by severity:
+- Low: tokens-swatches-dark has a diff I cannot explain from the note (item 6).
+- Low: the terminal icon is red in both composer snapshots (items 9, 10).
+- Low: light-theme "Primary" / "Make primary" labels and helper text are low contrast (item 13).
+- Low: rename selection and focus rings not visible at this scale (items 11, 13).
+
+Not verified: focus rings and keyboard navigation of the dialog; whether the name is selected when a rename opens (only a visual, not a test); the section-header chevron state (item 3); the 100 % and 150 % scaling; a live run on the user's data (not done, by rule); a comparison with the t3code sidebar screenshots (`docs/native-ui/reference/t3code/`, e.g. `sidebar.png`): I did not open them for CP8.3, so the hover strength and the glyph tiles are judged on their own, not against t3code. No snapshot was accepted, no code or commit changed, and no process was started.
+
+### Review (Claude Opus 5.5, 2026-12-02)
+Reviewed the whole CP8.3 diff and the new files; fixed what was real, with tests. The navigator change (CP8.4) is its own
+commit and section above.
+
+**Fixed**
+1. **Data loss: deleting a scratch thread deleted its branch's working folder.** A branch of a folderless thread shares
+   the parent's `<data>/scratch/<parent>`, and `delete_session` removed it unconditionally. The runtime now removes a scratch
+   folder only when no other session works in it or below it (an error listing sessions keeps everything), and deleting
+   the last such branch removes an orphaned `scratch/ses_*` folder whose owner is gone. Core test
+   `a_scratch_folder_stays_while_a_branch_works_in_it`. A branch now also inherits the parent's project membership.
+2. **The delete question did not say files go.** For a thread in its own scratch folder it now says the thread's own
+   folder in the app's data folder is deleted, with the files made there (`deleting_a_scratch_thread_says_its_folder_goes_too`).
+3. **A broken `projects.json` was silent.** It was never overwritten, but memberships just vanished. The core reports the
+   problem; the native model shows a warning toast once per problem (`the_model_warns_once_about_a_broken_projects_file`,
+   real core: `a_broken_projects_file_is_said_and_kept_and_network_folders_are_refused`).
+4. **Pictures.** A path whose parts include a symlink or junction is refused (a junction can point at a share); the file is
+   read once, at most 2 MB through `take`, and decoded with limits (4096 px, 128 MB) on a background thread. The dialog's
+   preview is that decoded 64 px PNG, never the source path (GPUI's `img(path)` decodes without limits: a decompression bomb
+   under 2 MB). "Checking …" shows meanwhile; Save waits for it. Tests: a 5000×1 header refused, a junction refused.
+5. **Network folders** could be added to a project, and `git_root` probed them on every sidebar refresh. Both the dialog and
+   the core refuse new `\server` / `//` folders (ones already in a project are kept); `git_root` never looks into a share.
+6. **A held Enter answered a confirm.** The key that opened a question (key repeat) could accept it. The question arms only
+   after a key-up (or a pointer action): `a_held_key_never_answers_the_question_it_opened`.
+7. Light "Primary" badge text was 4.39:1 on the accent; now foreground (unit test checks the dialog's small text ≥ 4.5:1).
+   The filter-clear button was the one sidebar button without the hover fill.
+8. Turn test: a folderless session writes in its scratch folder, and is refused in another session's scratch folder and on
+   `sessions.db` (rule: the path policy treats only its own scratch as workspace).
+9. **Test-folder leak** (not from CP8.3: the commit before it leaves 223 from `turns`): `hermes_testdir` retried on the
+   dropping thread, which in a one-thread `#[tokio::test]` is the thread whose tasks hold the files. It now hands such a
+   folder to a reaper thread. Left per run, each suite with its own `TEMP`: core 4 → 0, `turns` 213 → 0, native 8 → 0,
+   store, runtime lib, desktop 0 → 0. PITFALLS updated.
+10. Docs: decision 2 (scratch deletion) was wrong ("nothing deletes scratch"); user checklist items 6, 12, 13; PITFALLS.
+
+**Checked, no change**: `projects.json` writes are temp + rename under a process mutex (the app lock covers two
+processes); bad entries are skipped; icon names are only `project-icons/<safe>.png`. Store schema unchanged. Removing a
+project or a folder deletes nothing on disk. Memory and skills are keyed by the git root of the thread's folder, so
+reordering folders or changing the primary does not move them. Adding a folder rewrites no prompt (new threads only).
+Rename: Enter commits; an IME's composing Enter arrives as `VK_PROCESSKEY` (gpui-pre-windows) and does not commit (read,
+not run). The dialog traps focus; Escape closes. Tauri shapes unchanged.
+
+**Snapshots accepted** (all viewed): `tokens-swatches` light and dark (the swatch story draws light chips in both; dark
+tokens are unchanged), `list-row`, `thread-row`, `section-header`, `sidebar` (light hover), `sidebar-more` light/dark
+(rename box), `composer-commands` light/dark (the terminal icon is grey; the "red" was the diff's marking), new
+`sidebar-containers` and `project-dialog` light/dark, `thread-navigator` light/dark (the CP8.4 change, now 1100 px).
+
+**Left**
+- v0.4.5 has no branch guard: deleting a scratch parent there still deletes the branch's folder (checklist item 13).
+- The Tauri gateway's delete does not forget the membership in `projects.json` (stale, ignored when read).
+- A folder that is a symlink to a share is not refused (only lexical `\` paths are); `a_model_and_a_mode_picked_during_a_turn_apply_from_the_next_turn_on_a_real_core`
+  failed once under load and passed alone (flaky, pre-existing).
+- **For the user**: the scratch folder instead of "plain chat" (deviation 1).
+
+**Not verified**: Narrator on the dialog, 100 % / 150 % pictures, a live IME rename, the Tauri page by eye.

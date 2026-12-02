@@ -148,6 +148,8 @@ register_stories![
     composer::COMPOSER_ATTACHMENTS,
     composer::COMPOSER_ASKS,
     sidebar::SIDEBAR_WAITING,
+    sidebar::SIDEBAR_CONTAINERS,
+    sidebar::PROJECT_DIALOG,
     thread::THREAD,
     thread::THREAD_LIVE,
     thread::THREAD_TIMELINE,

@@ -23,12 +23,7 @@ const HOUR: i64 = 60 * MIN;
 const DAY: i64 = 24 * HOUR;
 
 fn project(id: &str, name: &str, path: &str, kind: ProjectKind) -> ProjectItem {
-    ProjectItem {
-        id: id.into(),
-        name: name.into(),
-        path: Some(path.into()),
-        kind,
-    }
+    ProjectItem::new(id, name, Some(path), kind)
 }
 
 fn thread(id: &str, title: &str, project: &ProjectItem, ago_ms: i64) -> ThreadItem {
@@ -79,19 +74,33 @@ pub fn snapshot() -> Snapshot {
     let mut threads = threads;
     threads[3].branch = Some("native/p2-design".into());
     threads[0].branch = Some("master".into());
-    let none = ProjectItem {
-        id: NO_PROJECT.into(),
-        name: NO_PROJECT_LABEL.into(),
-        path: None,
-        kind: ProjectKind::None,
-    };
+    let none = ProjectItem::new(NO_PROJECT, NO_PROJECT_LABEL, None, ProjectKind::None);
     let mut scratch = thread("t6", "Quick question about regex", &none, 30_000);
     scratch.cwd = r"C:\Users\me".into();
     threads.push(scratch);
     Snapshot {
         projects: vec![structure, engine, hermes, docs, auto, none],
         threads,
+        ..Default::default()
     }
+}
+
+/// The screenshots' projects plus CP8.3's containers: `ideas`, a project with no folder and a
+/// glyph icon holding a thread that works in its own scratch folder, and `notes`, an empty
+/// project with no folder and no thread.
+pub fn containers() -> Snapshot {
+    let mut snapshot = snapshot();
+    let mut ideas = ProjectItem::new("prj_ideas", "ideas", None, ProjectKind::User);
+    ideas.icon = Some(crate::sidebar::data::ProjectIcon::Glyph("rocket".into()));
+    let notes = ProjectItem::new("prj_notes", "notes", None, ProjectKind::User);
+    let mut brainstorm = thread("t8", "Brainstorm the launch", &ideas, 2 * MIN);
+    brainstorm.cwd = r"C:\Users\me\AppData\Roaming\hermes-rs\scratch\t8".into();
+    snapshot.threads.push(brainstorm);
+    snapshot.scratch = Some(r"C:\Users\me\AppData\Roaming\hermes-rs\scratch".into());
+    // After the user's other projects.
+    snapshot.projects.insert(4, notes);
+    snapshot.projects.insert(4, ideas);
+    snapshot
 }
 
 /// A project with `count` threads (for "Show more").
@@ -115,6 +124,7 @@ pub fn many(count: usize) -> Snapshot {
     Snapshot {
         projects: vec![big],
         threads,
+        ..Default::default()
     }
 }
 

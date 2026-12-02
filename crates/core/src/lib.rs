@@ -59,6 +59,7 @@ pub mod memory;
 pub mod open_file;
 pub mod paths;
 pub mod profiles;
+pub mod project_data;
 pub mod projects;
 pub mod providers;
 pub mod questions;
@@ -119,6 +120,8 @@ pub struct Core {
     archive: archive::Archive,
     /// A branch request's idempotency key → the branch it made (a retried request gets it again).
     branch_keys: Mutex<HashMap<String, String>>,
+    /// Projects' icons and folderless members (`projects.json`, `project_data.rs`).
+    project_data: Arc<project_data::ProjectData>,
 }
 
 impl Core {
@@ -141,6 +144,7 @@ impl Core {
             workspaces: Arc::new(workspace::Workspaces::load(&data_dir)),
             archive: archive::Archive::load(&data_dir),
             config: Arc::new(config::ConfigRecord::load(&data_dir)),
+            project_data: Arc::new(project_data::ProjectData::new(&data_dir)),
             actions: Arc::default(),
             models: Default::default(),
             generation: usage::Generation::load(&data_dir),

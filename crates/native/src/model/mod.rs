@@ -649,6 +649,18 @@ impl AppModel {
         self.failed.retain(|id| ids.contains(id.as_str()));
         self.working.retain(|id| ids.contains(id.as_str()));
         self.waiting.retain(|id| ids.contains(id.as_str()));
+        // A broken `projects.json` is read as empty (never written over): the threads it put in a
+        // project with no folder show elsewhere meanwhile. Said once each time it breaks.
+        if let Some(problem) = snapshot.problem.clone()
+            && self.snapshot.problem.as_deref() != Some(problem.as_str())
+        {
+            self.toast(
+                ToastSpec::new(Kind::Warning, "Projects with no folder can't be read")
+                    .description(problem),
+                None,
+                cx,
+            );
+        }
         let mut snapshot = snapshot;
         for thread in &mut snapshot.threads {
             thread.working |= self.working.contains(&thread.id);
@@ -959,5 +971,7 @@ fn failure_title(op: &Op) -> &'static str {
         Op::AddProject { .. } => "Could not add the project",
         Op::RenameProject { .. } => "Could not rename the project",
         Op::RemoveProject { .. } => "Could not remove the project",
+        Op::NewProject { .. } => "Could not make the project",
+        Op::EditProject { .. } => "Could not change the project",
     }
 }

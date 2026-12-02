@@ -276,3 +276,151 @@ async fn a_project_keeps_its_primary_folder_first() {
     f.core.delete_project(&made.id).unwrap();
     assert!(f.core.projects().is_empty());
 }
+
+/// CP8.3: a project with no folder is a container. Its threads work in their own scratch folder,
+/// belong to it by choice (`projects.json`), keep their place across a restart, and leave it
+/// when the project is removed (nothing on disk is deleted but the data folder's own entries).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_empty_project_holds_its_threads_across_a_restart() {
+    let f = fixture();
+    let made = f.core.create_project("Ideas", vec![], None).unwrap();
+    assert!(made.folders.is_empty());
+    let (record, _) = f
+        .core
+        .create_scratch_session(
+            NewSession {
+                provider: provider(),
+                model: "mock".into(),
+                cwd: f.work.path().to_path_buf(),
+                title: Some("Brainstorm".into()),
+                seeded: vec![],
+                parent: None,
+            },
+            Some(&made.id),
+        )
+        .unwrap();
+    // Its own folder, in the data folder's scratch: never the work folder, home or the app's.
+    let scratch = f._data.path().join("scratch").join(&record.id);
+    assert!(scratch.is_dir());
+    assert!(f.core.is_scratch_session(&record.id, &record.cwd));
+    assert!(!f.core.is_scratch_session("ses_other", &record.cwd));
+    assert_eq!(f.core.project_members()[&record.id], made.id);
+    f.core
+        .set_project_icon(
+            &made.id,
+            crate::project_data::IconChoice::Glyph("rocket".into()),
+        )
+        .unwrap();
+    // Folders come later through the edit; the session keeps its scratch folder.
+    let folder = f.work.path().display().to_string();
+    let edited = f
+        .core
+        .set_project(
+            &made.id,
+            "Ideas",
+            vec![folder.clone(), folder.to_uppercase()],
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(edited.folders, [folder]);
+
+    // A restart: a new core over the same data folder.
+    f.core.runtime().store().shutdown().unwrap();
+    let again = Core::new(
+        RuntimeConfig {
+            data_dir: f._data.path().to_path_buf(),
+            ..RuntimeConfig::for_current_user().unwrap()
+        },
+        tokio::runtime::Handle::current(),
+    )
+    .unwrap();
+    assert_eq!(again.project_members()[&record.id], made.id);
+    assert_eq!(
+        again.project_icons()[&made.id],
+        crate::project_data::ProjectIcon::Glyph("rocket".into())
+    );
+    let stored = again
+        .runtime()
+        .store()
+        .session(&record.id)
+        .unwrap()
+        .unwrap();
+    assert!(again.is_scratch_session(&record.id, &stored.cwd));
+
+    // Removing the project forgets the membership and the icon; the scratch folder stays (it is
+    // the session's, removed with it).
+    again.delete_project(&made.id).unwrap();
+    assert!(again.project_members().is_empty());
+    assert!(again.project_icons().is_empty());
+    assert!(scratch.is_dir());
+    again.runtime().store().shutdown().unwrap();
+}
+
+/// CP8.3 review: a branch of a folderless thread works in its parent's scratch folder and stays in
+/// the parent's project; deleting the parent leaves that folder (the branch's files) alone, and
+/// deleting the last session working there removes it (the agent working there: `turns.rs`,
+/// `a_folderless_session_works_in_its_scratch_folder_and_nowhere_else_in_the_data_folder`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_scratch_folder_stays_while_a_branch_works_in_it() {
+    let f = fixture();
+    let made = f.core.create_project("Ideas", vec![], None).unwrap();
+    let (parent, _) = f
+        .core
+        .create_scratch_session(
+            NewSession {
+                provider: provider(),
+                model: "mock".into(),
+                cwd: f.work.path().to_path_buf(),
+                title: None,
+                seeded: conversation(),
+                parent: None,
+            },
+            Some(&made.id),
+        )
+        .unwrap();
+    let scratch = f._data.path().join("scratch").join(&parent.id);
+    std::fs::write(scratch.join("notes.md"), "the user's work").unwrap();
+
+    let branch = f
+        .core
+        .branch(
+            BranchRequest {
+                parent: parent.id.clone(),
+                point: BranchPoint::Whole,
+                cwd: None,
+                name: None,
+                idempotency_key: None,
+            },
+            || Ok::<_, ()>(provider()),
+        )
+        .unwrap();
+    let child = f
+        .core
+        .runtime()
+        .store()
+        .session(&branch.child)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        crate::projects::path_key(&child.cwd),
+        crate::projects::path_key(&parent.cwd)
+    );
+    assert_eq!(
+        f.core.project_members()[&branch.child],
+        made.id,
+        "the branch stays in Ideas"
+    );
+
+    f.core.delete_session(&parent.id).await.unwrap();
+    assert!(
+        scratch.join("notes.md").exists(),
+        "the branch still works there: nothing is deleted"
+    );
+    assert!(!f.core.project_members().contains_key(&parent.id));
+    f.core.delete_session(&branch.child).await.unwrap();
+    assert!(
+        !scratch.exists(),
+        "the last session working there took its folder"
+    );
+    f.core.runtime().store().shutdown().unwrap();
+}

@@ -14,6 +14,8 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
+pub use hermes_core::project_data::{GLYPHS, IconChoice, ProjectIcon};
+
 /// The id of the group for threads no project claims (the core's bucket, shown last here).
 pub const NO_PROJECT: &str = hermes_core::projects::NO_PROJECT_ID;
 /// What that group is called.
@@ -40,9 +42,37 @@ pub struct ProjectItem {
     /// The store's project id, the repository folder for an automatic one, [`NO_PROJECT`].
     pub id: String,
     pub name: String,
-    /// Its folder (shown when the pointer rests on the header); `None` for "No project".
+    /// Its primary folder (shown when the pointer rests on the header); `None` for "No project"
+    /// and for a project with no folder (CP8.3: a project is a container that may have none).
     pub path: Option<String>,
     pub kind: ProjectKind,
+    /// All its folders, the primary one first (a user project's; empty for the others).
+    pub folders: Vec<String>,
+    /// Its icon (`projects.json`); `None`: the monogram.
+    pub icon: Option<ProjectIcon>,
+}
+
+impl ProjectItem {
+    /// A group with no folders and no icon (the fixtures and tests build most of them so).
+    pub fn new(id: &str, name: &str, path: Option<&str>, kind: ProjectKind) -> Self {
+        Self {
+            id: id.to_string(),
+            name: name.to_string(),
+            path: path.map(str::to_string),
+            kind,
+            folders: match (kind, path) {
+                (ProjectKind::User, Some(path)) => vec![path.to_string()],
+                _ => Vec::new(),
+            },
+            icon: None,
+        }
+    }
+
+    /// Whether its threads can work in a folder of the project (else in their own scratch
+    /// folder).
+    pub fn has_folder(&self) -> bool {
+        self.path.is_some()
+    }
 }
 
 /// A thread (a stored session) as the sidebar shows it.
@@ -92,9 +122,24 @@ impl ThreadItem {
 pub struct Snapshot {
     pub projects: Vec<ProjectItem>,
     pub threads: Vec<ThreadItem>,
+    /// The folder the folderless threads' own folders are in (`<data>/scratch`), when known.
+    pub scratch: Option<String>,
+    /// Why `projects.json` is not read (it exists but is broken): the projects with no folder
+    /// show none of their threads meanwhile, and the user must be told (CP8.3 review).
+    pub problem: Option<String>,
 }
 
 impl Snapshot {
+    /// Whether thread `id` works in its own scratch folder (`<scratch>/<id>`): deleting it deletes
+    /// that folder and the files in it.
+    pub fn works_in_own_scratch(&self, id: &str) -> bool {
+        let key = |p: &str| p.replace('\\', "/").trim_end_matches('/').to_lowercase();
+        match (self.thread(id), &self.scratch) {
+            (Some(thread), Some(scratch)) => key(&thread.cwd) == key(&format!("{scratch}/{id}")),
+            _ => false,
+        }
+    }
+
     pub fn project(&self, id: &str) -> Option<&ProjectItem> {
         self.projects.iter().find(|p| p.id == id)
     }
@@ -129,36 +174,71 @@ impl Snapshot {
             }
             Op::Archive { id } | Op::Delete { id } => self.threads.retain(|t| t.id != *id),
             Op::Move { id, project } => {
-                let path = self.project(project).and_then(|p| p.path.clone());
-                if let (Some(thread), Some(path)) =
-                    (self.threads.iter_mut().find(|t| t.id == *id), path)
+                // Onto a project with a folder the thread moves into it; onto one without, it only
+                // joins it (it keeps its folder).
+                let target = self.project(project).map(|p| (p.kind, p.path.clone()));
+                if let (Some(thread), Some((kind, path))) =
+                    (self.threads.iter_mut().find(|t| t.id == *id), target)
                 {
-                    thread.project = project.clone();
-                    thread.cwd = path;
+                    match path {
+                        Some(path) => {
+                            thread.project = project.clone();
+                            thread.cwd = path;
+                        }
+                        None if kind == ProjectKind::User => thread.project = project.clone(),
+                        None => {}
+                    }
                 }
             }
             Op::AddProject { folder, name } => {
-                let id = format!("new:{folder}");
                 if !self
                     .projects
                     .iter()
                     .any(|p| p.path.as_deref() == Some(folder))
                 {
-                    // Before the automatic ones and the "No project" group.
-                    let at = self
-                        .projects
-                        .iter()
-                        .rposition(|p| p.kind == ProjectKind::User)
-                        .map_or(0, |ix| ix + 1);
-                    self.projects.insert(
-                        at,
-                        ProjectItem {
-                            id,
-                            name: name.clone(),
-                            path: Some(folder.clone()),
-                            kind: ProjectKind::User,
-                        },
+                    let item = ProjectItem::new(
+                        &format!("new:{folder}"),
+                        name,
+                        Some(folder),
+                        ProjectKind::User,
                     );
+                    self.insert_user_project(item);
+                }
+            }
+            Op::NewProject {
+                name,
+                folders,
+                icon,
+            } => {
+                let mut item = ProjectItem::new(
+                    &format!("new:{name}"),
+                    name.trim(),
+                    folders.first().map(String::as_str),
+                    ProjectKind::User,
+                );
+                item.folders = folders.clone();
+                item.icon = shown_icon(icon);
+                self.insert_user_project(item);
+            }
+            Op::EditProject {
+                id,
+                name,
+                folders,
+                icon,
+            } => {
+                if let Some(project) = self.projects.iter_mut().find(|p| p.id == *id) {
+                    if !name.trim().is_empty() {
+                        project.name = name.trim().to_string();
+                    }
+                    project.folders = folders.clone();
+                    project.path = folders.first().cloned();
+                    if let Some(icon) = icon {
+                        project.icon = shown_icon(icon).or_else(|| match icon {
+                            // A new picture shows once the core copied it (the refresh).
+                            IconChoice::Picture(_) => project.icon.clone(),
+                            _ => None,
+                        });
+                    }
                 }
             }
             Op::RenameProject { id, name } => {
@@ -177,17 +257,27 @@ impl Snapshot {
         self.ensure_no_project_group();
     }
 
+    /// Adds a user project after the others, before the automatic ones and "No project".
+    fn insert_user_project(&mut self, item: ProjectItem) {
+        let at = self
+            .projects
+            .iter()
+            .rposition(|p| p.kind == ProjectKind::User)
+            .map_or(0, |ix| ix + 1);
+        self.projects.insert(at, item);
+    }
+
     /// A "No project" group exists exactly when a thread is in it.
     fn ensure_no_project_group(&mut self) {
         let needed = self.threads.iter().any(|t| t.project == NO_PROJECT);
         let has = self.projects.iter().any(|p| p.kind == ProjectKind::None);
         if needed && !has {
-            self.projects.push(ProjectItem {
-                id: NO_PROJECT.to_string(),
-                name: NO_PROJECT_LABEL.to_string(),
-                path: None,
-                kind: ProjectKind::None,
-            });
+            self.projects.push(ProjectItem::new(
+                NO_PROJECT,
+                NO_PROJECT_LABEL,
+                None,
+                ProjectKind::None,
+            ));
         } else if !needed && has {
             self.projects.retain(|p| p.kind != ProjectKind::None);
         }
@@ -211,14 +301,30 @@ pub enum Op {
     Delete {
         id: String,
     },
-    /// Moves a thread to a project (its folder becomes the thread's).
+    /// Moves a thread to a project: its folder becomes the thread's, or, for a project with no
+    /// folder, the thread joins it and keeps its own.
     Move {
         id: String,
         project: String,
     },
+    /// A folder becomes a project named after it (the first-run page's "Add project").
     AddProject {
         folder: String,
         name: String,
+    },
+    /// "New project": a container, with folders or none, and an icon (CP8.3).
+    NewProject {
+        name: String,
+        folders: Vec<String>,
+        icon: IconChoice,
+    },
+    /// The project's edit dialog: its name, its folders in order (the first is primary), and its
+    /// icon when it changed.
+    EditProject {
+        id: String,
+        name: String,
+        folders: Vec<String>,
+        icon: Option<IconChoice>,
     },
     RenameProject {
         id: String,
@@ -227,6 +333,14 @@ pub enum Op {
     RemoveProject {
         id: String,
     },
+}
+
+/// The icon a choice shows before the core answers (a picture shows after the refresh).
+fn shown_icon(choice: &IconChoice) -> Option<ProjectIcon> {
+    match choice {
+        IconChoice::Glyph(name) => Some(ProjectIcon::Glyph(name.clone())),
+        IconChoice::Automatic | IconChoice::Picture(_) => None,
+    }
 }
 
 /// What the model knows about threads beyond the core's list.
@@ -536,12 +650,8 @@ mod tests {
     }
 
     pub(crate) fn project(id: &str, name: &str, kind: ProjectKind) -> ProjectItem {
-        ProjectItem {
-            id: id.into(),
-            name: name.into(),
-            path: (kind != ProjectKind::None).then(|| format!(r"C:\work\{name}")),
-            kind,
-        }
+        let path = (kind != ProjectKind::None).then(|| format!(r"C:\work\{name}"));
+        ProjectItem::new(id, name, path.as_deref(), kind)
     }
 
     pub(crate) fn sample() -> Snapshot {
@@ -560,6 +670,7 @@ mod tests {
                 thread("d", "Scratch", NO_PROJECT, 900),
                 thread("e", "Auto thread", r"C:\repos\auto", 50),
             ],
+            ..Default::default()
         }
     }
 
@@ -672,6 +783,7 @@ mod tests {
             threads: (0..12)
                 .map(|i| thread(&format!("t{i}"), "x", "p", i64::from(i)))
                 .collect(),
+            ..Default::default()
         };
         let tree = layout(&snapshot, &Options::default());
         let group = &tree.groups[0];

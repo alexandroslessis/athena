@@ -270,6 +270,8 @@ pub struct Button {
     hint: Option<SharedString>,
     /// Reached with Tab.
     tab_stop: bool,
+    /// The fill under the pointer instead of the variant's (the sidebar's buttons, CP8.3).
+    hover_fill: Option<Color>,
 }
 
 impl Button {
@@ -288,6 +290,7 @@ impl Button {
             on_click: None,
             hint: None,
             tab_stop: true,
+            hover_fill: None,
         }
     }
 
@@ -295,6 +298,13 @@ impl Button {
     /// it (the sidebar's F2 and Del). It keeps its name for a screen reader.
     pub fn pointer_only(mut self) -> Self {
         self.tab_stop = false;
+        self
+    }
+
+    /// The fill under the pointer (and while selected) instead of the variant's: the sidebar's
+    /// buttons, whose `accent` hover could not be seen on the sidebar (CP8.3, [28]).
+    pub fn hover_fill(mut self, fill: Color) -> Self {
+        self.hover_fill = Some(fill);
         self
     }
 
@@ -378,7 +388,7 @@ impl RenderOnce for Button {
         let tooltip = self.tooltip.clone();
         let label_text = self.label.clone();
         let icon_color = colors.icon;
-        let hover_bg = colors.hover_background;
+        let hover_bg = self.hover_fill.unwrap_or(colors.hover_background);
         let hover_fg = colors.hover_foreground;
 
         let content = div()

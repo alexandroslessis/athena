@@ -668,6 +668,8 @@ menu; `check.ps1`.
 Check: core tests for the project container and its persistence, a restart test, the Tauri app still
 opens a data folder written by it.
 
+**Built 2026-12-02** (branch `native/p8-trial`, not merged): see `progress/phase-8.md`, *CP8.3*.
+
 ### CP8.4 — Timeline: scrolling, folding, navigator, retry (L)
 
 The thread view's virtual list is the risky part: bugs here are the most annoying ones.

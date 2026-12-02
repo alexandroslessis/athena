@@ -199,3 +199,107 @@ pub static SIDEBAR_WAITING: Story = Story {
             .into_any_element()
     },
 };
+
+// --- projects as containers (CP8.3) ---------------------------------------------------------
+
+const CONTAINER_STATES: [State; 4] = [
+    at_rest("containers"),
+    State {
+        name: "hover-header",
+        interaction: Interaction::Hover("folder-prj_engine"),
+    },
+    State {
+        name: "hover-button",
+        interaction: Interaction::Hover("add-project"),
+    },
+    at_rest("renaming-project"),
+];
+
+/// CP8.3: a project with no folder holding a thread (its glyph icon in the header), an empty
+/// project, a folder header and a sidebar button under the pointer, and a project renamed in
+/// place (Zed's inset field).
+pub static SIDEBAR_CONTAINERS: Story = Story {
+    name: "sidebar-containers",
+    title: "Sidebar: projects as containers",
+    size: (1130., 760.),
+    themes: Themes::T3,
+    states: &CONTAINER_STATES,
+    render: |state, window, cx| {
+        let snapshot = fixture::containers();
+        let backend = FixtureBackend::new(snapshot.clone());
+        let model =
+            cx.new(|cx| AppModel::with_snapshot(backend, snapshot, cx).with_clock(|| NOW_MS));
+        let sidebar = cx.new(|cx| {
+            let sidebar = Sidebar::new(model, Prefs::default(), cx);
+            if state.name == "renaming-project" {
+                sidebar.with_project_rename_of("prj_docs", window, cx)
+            } else {
+                sidebar
+            }
+        });
+        div()
+            .id("sidebar-frame")
+            .w(px(256.))
+            .h(px(720.))
+            .child(sidebar)
+            .probe()
+            .into_any_element()
+    },
+};
+
+const DIALOG_STATES: [State; 4] = [
+    at_rest("new"),
+    at_rest("new-filled"),
+    at_rest("edit"),
+    at_rest("empty-name"),
+];
+
+/// CP8.3's project dialog: new (empty), new with a glyph and two folders, editing a project
+/// (its folders, "Remove project…"), and the sentence an empty name gets.
+pub static PROJECT_DIALOG: Story = Story {
+    name: "project-dialog",
+    title: "Project dialog",
+    size: (2240., 820.),
+    themes: Themes::T3,
+    states: &DIALOG_STATES,
+    render: |state, window, cx| {
+        use crate::sidebar::{
+            color::ProjectColor,
+            data::{ProjectItem, ProjectKind},
+            project_dialog::{DialogTarget, ProjectDialog},
+        };
+        let mut engine = ProjectItem::new(
+            "prj_engine",
+            "engine",
+            Some(r"C:\work\engine".into()),
+            ProjectKind::User,
+        );
+        engine.folders.push(r"D:\assets\engine-art".into());
+        let color = ProjectColor::for_name("engine");
+        let name = state.name;
+        let dialog = cx.new(|cx| {
+            let (target, project) = if name == "edit" {
+                (DialogTarget::Edit("prj_engine".into()), Some(&engine))
+            } else {
+                (DialogTarget::New, None)
+            };
+            let mut dialog = ProjectDialog::new(target, project, color, window, cx);
+            if name == "new-filled" {
+                dialog.set_name("Launch", window, cx);
+                dialog.pick_glyph("rocket", cx);
+                dialog.add_folder(r"C:\work\launch-site", cx);
+                dialog.add_folder(r"C:\work\launch-copy", cx);
+            }
+            if name == "empty-name" {
+                dialog.save(cx);
+            }
+            dialog
+        });
+        div()
+            .id("dialog-frame")
+            .w(px(520.))
+            .child(dialog)
+            .probe()
+            .into_any_element()
+    },
+};

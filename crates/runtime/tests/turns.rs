@@ -10813,3 +10813,75 @@ async fn a_write_the_database_refuses_fails_the_turn_with_the_reason() {
     assert_eq!(finished_status(&events), TurnStatus::Completed);
     assert_eq!(last_text(&h, &session), "again");
 }
+
+/// CP8.3: a session with no folder works in its own `<data>/scratch/<id>` (inside the data folder
+/// the file tools otherwise refuse): a relative write lands there, while the store and another
+/// session's scratch folder stay refused.
+#[tokio::test]
+async fn a_folderless_session_works_in_its_scratch_folder_and_nowhere_else_in_the_data_folder() {
+    let h = harness_for_data(
+        |data| {
+            let other = data.join("scratch").join("ses_other").join("x.txt");
+            let store = data.join("sessions.db");
+            vec![
+                tool_reply(&[
+                    (
+                        "call_1",
+                        "write_file",
+                        json!({"path": "notes.md", "content": "in my folder"}),
+                    ),
+                    (
+                        "call_2",
+                        "write_file",
+                        json!({"path": other.display().to_string(), "content": "x"}),
+                    ),
+                    (
+                        "call_3",
+                        "write_file",
+                        json!({"path": store.display().to_string(), "content": "x"}),
+                    ),
+                ]),
+                text_reply("Done."),
+            ]
+        },
+        Arc::new(Bridge),
+    )
+    .await;
+    let session = h
+        .runtime
+        .create_scratch_session(&h.provider, "test-model", None)
+        .unwrap();
+    let scratch = h.data.path().join("scratch").join(&session.id);
+    assert!(h.runtime.is_scratch_cwd(&session.id, &session.cwd));
+    // The frozen prompt names the folder it works in.
+    let stored = h.runtime.store().session(&session.id).unwrap().unwrap();
+    assert!(
+        stored
+            .system_prompt
+            .replace(std::path::MAIN_SEPARATOR, "/")
+            .contains(&session.cwd.replace(std::path::MAIN_SEPARATOR, "/")),
+        "the prompt does not name the scratch folder"
+    );
+
+    let events = run_turn(&h, &session.id, "Write notes.md").await;
+    assert_eq!(finished_status(&events), TurnStatus::Completed);
+    assert_eq!(
+        std::fs::read_to_string(scratch.join("notes.md")).unwrap(),
+        "in my folder"
+    );
+    assert!(!h.data.path().join("scratch").join("ses_other").exists());
+    assert!(
+        std::fs::metadata(h.data.path().join("sessions.db")).unwrap().len() > 1,
+        "the store was not overwritten"
+    );
+    let results: Vec<String> = h.requests.lock()[1]["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| m["role"] == "tool")
+        .map(|m| m["content"].as_str().unwrap_or_default().to_string())
+        .collect();
+    assert_eq!(results.len(), 3);
+    assert!(results[1].contains("Refused"), "{}", results[1]);
+    assert!(results[2].contains("Refused"), "{}", results[2]);
+}

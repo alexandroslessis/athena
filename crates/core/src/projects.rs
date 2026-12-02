@@ -7,6 +7,12 @@
 //!
 //! Hermes: `tui_gateway/project_tree.py` (`build_tree`, `_build_repos`, `_seed_folder_repos`,
 //! `_project_node`, `_path_key`).
+//!
+//! Diverged (native CP8.3, `PORTING.md`): [`tree_with`] takes a [`Placement`]: a session put in
+//! a project by choice (`projects.json`, [`crate::project_data`]) goes there, and threads working
+//! in their own scratch folder (`<data>/scratch/<id>`) share one "No folder" lane instead of each
+//! making a repository. A project may have no folder at all. With an empty `Placement` the
+//! grouping is Hermes's.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -26,6 +32,34 @@ pub trait TreeRow {
     fn cwd(&self) -> &str;
     /// When it was last active (seconds), if known.
     fn last_active(&self) -> Option<f64>;
+    /// The session's id (membership in `projects.json` is by id); empty when unknown.
+    fn id(&self) -> &str {
+        ""
+    }
+}
+
+/// What places a session besides its folder (CP8.3, `project_data.rs`).
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Placement<'p> {
+    /// Session id → the project the user put it in. It wins over the session's folder while that
+    /// project exists (a stale entry is ignored).
+    pub members: Option<&'p HashMap<String, String>>,
+    /// The data folder's `scratch` folder: a session working in its own scratch folder has no
+    /// folder of its own, so it never makes a repository (the data folder may sit in one).
+    pub scratch: Option<&'p str>,
+}
+
+/// The label of the lane a project's folderless sessions sit in.
+pub const NO_FOLDER_LABEL: &str = "No folder";
+
+impl Placement<'_> {
+    /// Whether `cwd` lies in the scratch folder (a session's own scratch folder).
+    pub fn is_scratch(&self, cwd: &str) -> bool {
+        self.scratch.is_some_and(|root| {
+            let (root, cwd) = (path_key(root), path_key(cwd));
+            cwd.len() > root.len() && cwd.starts_with(&root) && cwd.as_bytes()[root.len()] == b'/'
+        })
+    }
 }
 
 /// A folder's last part (`C:\work\mine` → `mine`).
@@ -49,8 +83,17 @@ pub fn path_key(path: &str) -> String {
         .join("/")
 }
 
-/// The git repository a folder is in (the nearest folder holding `.git`), if any.
+/// The git repository a folder is in (the nearest folder holding `.git`), if any. A network path
+/// (`\\server\share`, `//server`) is not looked into: this runs on every sidebar refresh, and each
+/// look would contact the server with the user's credentials (CP8.3 review).
 pub fn git_root(cwd: &str) -> Option<String> {
+    let lexical_share = (cwd.starts_with(r"\\") || cwd.starts_with("//"))
+        && !cwd
+            .strip_prefix(r"\\?\")
+            .is_some_and(|rest| rest.as_bytes().get(1) == Some(&b':'));
+    if lexical_share {
+        return None;
+    }
     Path::new(cwd)
         .ancestors()
         .find(|dir| dir.join(".git").exists())
@@ -142,18 +185,25 @@ fn repos<'a, R: TreeRow>(
     sessions: &[&'a R],
     folders: &[String],
     roots: &mut HashMap<String, Option<String>>,
+    placement: &Placement<'_>,
 ) -> Vec<Repo<'a, R>> {
     let mut order: Vec<String> = Vec::new();
     let mut by_root: HashMap<String, (bool, Vec<&'a R>)> = HashMap::new();
     for session in sessions {
         let cwd = session.cwd().to_string();
-        let git = roots
-            .entry(cwd.clone())
-            .or_insert_with(|| git_root(&cwd))
-            .clone();
-        let (root, is_git) = match git {
-            Some(root) => (root, true),
-            None => (cwd, false),
+        // Folderless sessions share one lane, under the scratch folder.
+        let (root, is_git) = match placement.scratch.filter(|_| placement.is_scratch(&cwd)) {
+            Some(scratch) => (scratch.to_string(), false),
+            None => {
+                let git = roots
+                    .entry(cwd.clone())
+                    .or_insert_with(|| git_root(&cwd))
+                    .clone();
+                match git {
+                    Some(root) => (root, true),
+                    None => (cwd, false),
+                }
+            }
         };
         let key = path_key(&root);
         if !by_root.contains_key(&key) {
@@ -171,9 +221,16 @@ fn repos<'a, R: TreeRow>(
             let (is_git, rows) = &by_root[&path_key(root)];
             let mut rows = rows.clone();
             newest_first(&mut rows);
+            let scratch = placement
+                .scratch
+                .is_some_and(|s| path_key(s) == path_key(root));
             Repo {
                 root: Some(root.clone()),
-                label: base_name(root),
+                label: if scratch {
+                    NO_FOLDER_LABEL.to_string()
+                } else {
+                    base_name(root)
+                },
                 kind: RepoKind::Lane { is_git: *is_git },
                 sessions: rows,
             }
@@ -198,13 +255,27 @@ fn repos<'a, R: TreeRow>(
     out
 }
 
-/// The tree (`build_tree`) over the sessions' rows.
+/// The tree (`build_tree`) over the sessions' rows, placed by their folders alone.
 pub fn tree<'a, R: TreeRow>(projects: &[Project], sessions: &'a [R]) -> Tree<'a, R> {
+    tree_with(projects, sessions, &Placement::default())
+}
+
+/// The tree, with the sessions the user put in a project placed there (`projects.json`) and the
+/// folderless sessions kept out of any repository.
+pub fn tree_with<'a, R: TreeRow>(
+    projects: &[Project],
+    sessions: &'a [R],
+    placement: &Placement<'_>,
+) -> Tree<'a, R> {
     let mut roots: HashMap<String, Option<String>> = HashMap::new();
     let mut owned: HashMap<&str, Vec<&'a R>> = HashMap::new();
     let mut unowned: Vec<&'a R> = Vec::new();
     for session in sessions {
-        match project_for_path(projects, session.cwd()) {
+        let chosen = placement
+            .members
+            .and_then(|members| members.get(session.id()))
+            .and_then(|id| projects.iter().find(|p| &p.id == id));
+        match chosen.or_else(|| project_for_path(projects, session.cwd())) {
             Some(project) => owned.entry(project.id.as_str()).or_default().push(session),
             None => unowned.push(session),
         }
@@ -220,7 +291,7 @@ pub fn tree<'a, R: TreeRow>(projects: &[Project], sessions: &'a [R]) -> Tree<'a,
             label: project.name.clone(),
             path: project.primary_folder().map(str::to_string),
             kind: NodeKind::Project,
-            repos: repos(&rows, &project.folders, &mut roots),
+            repos: repos(&rows, &project.folders, &mut roots, placement),
             sessions: rows,
         });
     }
@@ -230,6 +301,10 @@ pub fn tree<'a, R: TreeRow>(projects: &[Project], sessions: &'a [R]) -> Tree<'a,
     let mut homeless: Vec<&'a R> = Vec::new();
     for session in unowned {
         let cwd = session.cwd().to_string();
+        if placement.is_scratch(&cwd) {
+            homeless.push(session);
+            continue;
+        }
         match roots
             .entry(cwd.clone())
             .or_insert_with(|| git_root(&cwd))
@@ -254,7 +329,7 @@ pub fn tree<'a, R: TreeRow>(projects: &[Project], sessions: &'a [R]) -> Tree<'a,
             label: base_name(&root),
             path: Some(root),
             kind: NodeKind::Auto,
-            repos: repos(&rows, &[], &mut roots),
+            repos: repos(&rows, &[], &mut roots, placement),
             sessions: rows,
         });
     }
@@ -334,9 +409,98 @@ impl crate::Core {
         Ok(Some(project))
     }
 
-    /// Removes a project (its sessions stay; they fall to their repository or Home). Blocking.
+    /// Removes a project (its sessions stay; they fall to their repository or Home), with its
+    /// icon and members in `projects.json`. Nothing on disk outside the data folder is touched.
+    /// Blocking.
     pub fn delete_project(&self, id: &str) -> anyhow::Result<()> {
-        self.runtime.store().delete_project(id)
+        self.runtime.store().delete_project(id)?;
+        if let Err(e) = self.project_data.forget_project(id) {
+            tracing::warn!("removing project {id} from projects.json: {e:#}");
+        }
+        Ok(())
+    }
+
+    /// Sets a project's name and its folders, in order (the first is the primary one; none is
+    /// allowed: a project is a container that holds its threads without a folder). A folder
+    /// listed twice, however spelled, is kept once. Sessions keep the folder they work in.
+    /// `Ok(None)` when there is no such project. Blocking.
+    pub fn set_project(
+        &self,
+        id: &str,
+        name: &str,
+        folders: Vec<String>,
+    ) -> anyhow::Result<Option<Project>> {
+        let Some(mut project) = self.projects().into_iter().find(|p| p.id == id) else {
+            return Ok(None);
+        };
+        let name = name.trim();
+        if !name.is_empty() {
+            project.name = name.to_string();
+        }
+        // A network folder is refused: every sidebar refresh would look into it (`git_root`),
+        // and Windows hands the user's credentials to whatever server it names. (One the project
+        // already had, from before, is kept: the edit must still save its name.)
+        let had: std::collections::HashSet<String> =
+            project.folders.iter().map(|f| path_key(f)).collect();
+        if let Some(remote) = folders.iter().find(|f| {
+            !f.trim().is_empty()
+                && !had.contains(&path_key(f))
+                && !crate::project_data::is_local_path(Path::new(f.trim()))
+        }) {
+            anyhow::bail!(
+                "{} is not a folder on this computer; network folders can't be added.",
+                remote.trim()
+            );
+        }
+        let mut seen = std::collections::HashSet::new();
+        project.folders = folders
+            .into_iter()
+            .map(|f| f.trim().to_string())
+            .filter(|f| !f.is_empty() && seen.insert(path_key(f)))
+            .collect();
+        self.runtime
+            .store()
+            .update_project(&project.id, &project.name, &project.folders)?;
+        Ok(Some(project))
+    }
+
+    /// Each project's icon (`projects.json`). Blocking.
+    pub fn project_icons(&self) -> HashMap<String, crate::project_data::ProjectIcon> {
+        self.project_data.icons()
+    }
+
+    /// Sets a project's icon; a picture is checked and copied into the data folder. Blocking.
+    pub fn set_project_icon(
+        &self,
+        id: &str,
+        choice: crate::project_data::IconChoice,
+    ) -> anyhow::Result<()> {
+        self.project_data.set_icon(id, choice)
+    }
+
+    /// Session id → the project the user put it in (`projects.json`). Blocking.
+    pub fn project_members(&self) -> HashMap<String, String> {
+        self.project_data.members()
+    }
+
+    /// Puts a session in a project by choice (`None`: back to its folder's project). Blocking.
+    pub fn set_session_project(&self, session: &str, project: Option<&str>) -> anyhow::Result<()> {
+        self.project_data.set_member(session, project)
+    }
+
+    /// Why `projects.json` is not being read or written, when it is broken.
+    pub fn project_data_problem(&self) -> Option<String> {
+        self.project_data.broken()
+    }
+
+    /// The folder the folderless sessions' own folders are in (`<data>/scratch`).
+    pub fn scratch_root(&self) -> String {
+        self.data_dir.join("scratch").display().to_string()
+    }
+
+    /// Whether session `id` works in its own scratch folder (it has no project folder).
+    pub fn is_scratch_session(&self, id: &str, cwd: &str) -> bool {
+        self.runtime.is_scratch_cwd(id, cwd)
     }
 }
 
@@ -415,6 +579,85 @@ mod tests {
         assert_eq!(built.nodes.len(), 1, "{:?}", built.nodes);
         assert_eq!(built.nodes[0].repos.len(), 1);
         assert_eq!(built.nodes[0].sessions.len(), 2);
+    }
+
+    #[derive(Debug)]
+    struct IdRow(&'static str, String);
+
+    impl TreeRow for IdRow {
+        fn cwd(&self) -> &str {
+            &self.1
+        }
+        fn last_active(&self) -> Option<f64> {
+            Some(1.0)
+        }
+        fn id(&self) -> &str {
+            self.0
+        }
+    }
+
+    #[test]
+    fn members_go_to_their_chosen_project_and_scratch_sessions_make_no_repository() {
+        // The scratch folder inside this repository: by path alone its sessions would make an
+        // automatic project of the repository.
+        let scratch = format!("{}/target/x/scratch", env!("CARGO_MANIFEST_DIR"));
+        let empty = Project {
+            id: "prj_box".into(),
+            name: "Box".into(),
+            folders: vec![],
+            created_at: 1,
+        };
+        let rows = vec![
+            IdRow("in-box", format!("{scratch}/in-box")),
+            IdRow("loose", format!("{scratch}/loose")),
+            IdRow("moved", "C:/work/mine/src".into()),
+            IdRow("stale", format!("{scratch}/stale")),
+        ];
+        let members: HashMap<String, String> = [
+            ("in-box", "prj_box"),
+            ("moved", "prj_box"),
+            ("stale", "prj_gone"),
+        ]
+        .into_iter()
+        .map(|(s, p)| (s.to_string(), p.to_string()))
+        .collect();
+        let placement = Placement {
+            members: Some(&members),
+            scratch: Some(&scratch),
+        };
+        let built = tree_with(&[mine("C:/work/mine"), empty], &rows, &placement);
+        let label_ids: Vec<(&str, Vec<&str>)> = built
+            .nodes
+            .iter()
+            .map(|n| (n.label.as_str(), n.sessions.iter().map(|s| s.0).collect()))
+            .collect();
+        assert_eq!(
+            label_ids,
+            [
+                (NO_PROJECT_LABEL, vec!["loose", "stale"]),
+                ("Mine", vec![]),
+                ("Box", vec!["in-box", "moved"]),
+            ]
+        );
+        // The box's folderless sessions share one lane; no repository came from the scratch.
+        let lanes: Vec<&str> = built.nodes[2]
+            .repos
+            .iter()
+            .map(|r| r.label.as_str())
+            .collect();
+        assert_eq!(lanes, [NO_FOLDER_LABEL, "src"]);
+        // Without a placement, the same rows are placed by path, as before.
+        let plain = tree(&[mine("C:/work/mine")], &rows);
+        assert_eq!(
+            plain
+                .nodes
+                .iter()
+                .find(|n| n.label == "Mine")
+                .unwrap()
+                .sessions
+                .len(),
+            1
+        );
     }
 
     #[test]

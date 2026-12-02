@@ -17,6 +17,7 @@ use gpui_kit::{
 };
 
 use super::data::{NO_PROJECT, Op, Options, Prefs, ProjectKind, RowKey, Tree, layout, step};
+use super::project_dialog::{DialogEvent, DialogTarget, ProjectDialog};
 use crate::model::AppModel;
 
 /// What the sidebar asks of the frame around it.
@@ -30,6 +31,8 @@ pub enum SidebarEvent {
     OpenUsage,
     /// The remembered part changed (a folder closed, a colour picked): write it down.
     PrefsChanged(Prefs),
+    /// The project dialog opened or closed (the workspace draws it over the window).
+    DialogChanged,
 }
 
 /// What is being renamed.
@@ -81,8 +84,16 @@ pub struct Sidebar {
     pub(super) filter: Option<Filter>,
     pub(super) rename: Option<Rename>,
     pub(super) confirm: Option<Confirm>,
+    /// Whether Enter may answer the question: not until a key is let go when it was asked from
+    /// the keyboard (a held Enter repeats; `ask`).
+    pub(super) confirm_armed: bool,
     /// The question card's keyboard.
     pub(super) modal: crate::design::a11y::Modal,
+    /// The fill of a button under the pointer (set by `render` from the theme).
+    pub(super) button_hover: crate::design::Color,
+    /// `New project` / `Edit project` (drawn over the window by the workspace).
+    pub(super) dialog: Option<Entity<ProjectDialog>>,
+    _dialog: Option<Subscription>,
     _model: Subscription,
     _clock: Task<()>,
 }
@@ -122,7 +133,11 @@ impl Sidebar {
             filter: None,
             rename: None,
             confirm: None,
+            confirm_armed: true,
             modal: crate::design::a11y::Modal::new(cx),
+            button_hover: crate::design::Color::rgba(0),
+            dialog: None,
+            _dialog: None,
             _model: observed,
             _clock: clock,
         }
@@ -352,6 +367,30 @@ impl Sidebar {
         self
     }
 
+    /// A sidebar that starts with a project's name being edited (stories).
+    pub fn with_project_rename_of(
+        mut self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let current = self
+            .model
+            .read(cx)
+            .snapshot()
+            .project(id)
+            .map(|p| p.name.clone());
+        if let Some(current) = current {
+            self.rename = Some(Self::make_rename(
+                RenameTarget::Project(id.to_string()),
+                current,
+                window,
+                cx,
+            ));
+        }
+        self
+    }
+
     /// A sidebar that starts with a thread's title being edited.
     pub fn with_rename_of(mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let current = self
@@ -380,7 +419,7 @@ impl Sidebar {
             .thread(id)
             .map(|t| t.display_title().to_string());
         if let Some(title) = title {
-            self.confirm = Some(Self::delete_question(id, &title));
+            self.confirm = Some(Self::delete_question(id, &title, false));
         }
         self
     }
@@ -436,7 +475,11 @@ impl Sidebar {
         cx: &mut Context<Self>,
     ) {
         let rename = Self::make_rename(target, current, window, cx);
-        rename.input.update(cx, |input, cx| input.focus(window, cx));
+        rename.input.update(cx, |input, cx| {
+            input.focus(window, cx);
+            // Zed's rename: the whole name selected, so typing replaces it.
+            input.select_all(window, cx);
+        });
         self.rename = Some(rename);
         cx.notify();
     }
@@ -448,12 +491,18 @@ impl Sidebar {
         cx: &mut Context<Self>,
     ) -> Rename {
         let input = cx.new(|cx| InputState::new(window, cx));
-        input.update(cx, |input, cx| input.set_value(current, window, cx));
+        input.update(cx, |input, cx| {
+            input.set_value(current, window, cx);
+            input.select_all(window, cx);
+        });
         let subscription = cx.subscribe_in(
             &input,
             window,
             |this, _, event: &InputEvent, window, cx| match event {
-                InputEvent::PressEnter { .. } | InputEvent::Blur => this.commit_rename(window, cx),
+                InputEvent::PressEnter { .. } => this.commit_rename(window, cx),
+                // Zed's project panel: a click elsewhere in the window keeps the name; the window
+                // losing the focus (Alt+Tab) leaves the field open.
+                InputEvent::Blur if window.is_window_active() => this.commit_rename(window, cx),
                 _ => {}
             },
         );
@@ -593,11 +642,13 @@ impl Sidebar {
             .snapshot()
             .thread(id)
             .is_some_and(|t| t.project == project);
-        let has_folder = model
+        // A project with a folder takes the thread into it; one of the user's without a folder
+        // holds it (CP8.3); "No project" takes nothing.
+        let can_hold = model
             .snapshot()
             .project(project)
-            .is_some_and(|p| p.path.is_some());
-        if already || !has_folder {
+            .is_some_and(|p| p.path.is_some() || p.kind == ProjectKind::User);
+        if already || !can_hold {
             return;
         }
         self.apply(
@@ -611,25 +662,42 @@ impl Sidebar {
 
     /// Asks before deleting a thread: it clears its whole conversation.
     pub fn request_delete(&mut self, id: &str, cx: &mut Context<Self>) {
-        let title = self
-            .model
-            .read(cx)
-            .snapshot()
-            .thread(id)
-            .map(|t| t.display_title().to_string());
+        let (title, scratch) = {
+            let snapshot = self.model.read(cx).snapshot();
+            (
+                snapshot.thread(id).map(|t| t.display_title().to_string()),
+                snapshot.works_in_own_scratch(id),
+            )
+        };
         if let Some(title) = title {
-            self.confirm = Some(Self::delete_question(id, &title));
-            cx.notify();
+            self.ask(Self::delete_question(id, &title, scratch), cx);
         }
     }
 
-    fn delete_question(id: &str, title: &str) -> Confirm {
+    fn delete_question(id: &str, title: &str, scratch: bool) -> Confirm {
         Confirm {
             kind: ConfirmKind::DeleteThread(id.to_string()),
             title: format!("Delete “{title}”?"),
-            detail: "This permanently clears the conversation. It cannot be undone.".into(),
+            detail: if scratch {
+                // `Runtime::delete_session` removes the thread's own folder (unless a branch of
+                // it still works there).
+                "This permanently clears the conversation and deletes the thread's own folder in \
+                 the app's data folder, with the files made there. It cannot be undone."
+                    .into()
+            } else {
+                "This permanently clears the conversation. It cannot be undone.".into()
+            },
             accept: "Delete",
         }
+    }
+
+    /// Shows a question. One asked from the keyboard (Delete, Enter on a menu item or on the
+    /// dialog's "Remove project…") takes Enter only after a key is let go: a held Enter must not
+    /// answer the question it opened (`on_activate`, `confirm_armed`).
+    fn ask(&mut self, confirm: Confirm, cx: &mut Context<Self>) {
+        self.confirm = Some(confirm);
+        self.confirm_armed = false;
+        cx.notify();
     }
 
     /// Asks before removing a project from the list (its threads and folder stay).
@@ -642,15 +710,18 @@ impl Sidebar {
             .filter(|p| p.kind == ProjectKind::User)
             .map(|p| p.name.clone());
         if let Some(name) = name {
-            self.confirm = Some(Confirm {
-                kind: ConfirmKind::RemoveProject(id.to_string()),
-                title: format!("Remove “{name}”?"),
-                detail: "The folder and its threads are kept; its threads move to the project \
-                         their folder belongs to, or to No project."
-                    .into(),
-                accept: "Remove",
-            });
-            cx.notify();
+            self.ask(
+                Confirm {
+                    kind: ConfirmKind::RemoveProject(id.to_string()),
+                    title: format!("Remove “{name}”?"),
+                    detail: "Its threads are kept: each moves to the project its folder belongs \
+                             to, or to No project. Nothing on disk is deleted: not its folders, \
+                             not the threads' files."
+                        .into(),
+                    accept: "Remove",
+                },
+                cx,
+            );
         }
     }
 
@@ -702,6 +773,81 @@ impl Sidebar {
             Some(RowKey::Thread(id)) => self.start_rename_thread(&id, window, cx),
             Some(RowKey::Folder(project)) => self.start_rename_project(&project, window, cx),
             _ => {}
+        }
+    }
+
+    // --- the project dialog (CP8.3) ----------------------------------------------------------
+
+    /// The open project dialog, for the workspace to draw.
+    pub fn dialog(&self) -> Option<&Entity<ProjectDialog>> {
+        self.dialog.as_ref()
+    }
+
+    /// "New project": a dialog for a name, an icon and folders (none needed).
+    pub fn open_new_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_dialog(DialogTarget::New, window, cx);
+    }
+
+    /// "Edit project…" (the header's pencil, its menu): only the user's own projects.
+    pub fn open_edit_project(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let user = self
+            .model
+            .read(cx)
+            .snapshot()
+            .project(id)
+            .is_some_and(|p| p.kind == ProjectKind::User);
+        if user {
+            self.open_dialog(DialogTarget::Edit(id.to_string()), window, cx);
+        }
+    }
+
+    fn open_dialog(&mut self, target: DialogTarget, window: &mut Window, cx: &mut Context<Self>) {
+        let project = match &target {
+            DialogTarget::Edit(id) => self.model.read(cx).snapshot().project(id).cloned(),
+            DialogTarget::New => None,
+        };
+        let color = project.as_ref().map_or_else(
+            || super::color::ProjectColor::for_name("project"),
+            |p| {
+                self.prefs
+                    .colors
+                    .get(&p.id)
+                    .and_then(|name| super::color::ProjectColor::from_name(name))
+                    .unwrap_or_else(|| super::color::ProjectColor::for_name(&p.name))
+            },
+        );
+        let dialog = cx.new(|cx| ProjectDialog::new(target, project.as_ref(), color, window, cx));
+        let subscription = cx.subscribe_in(
+            &dialog,
+            window,
+            |this, _, event: &DialogEvent, window, cx| match event {
+                DialogEvent::Done(op) => {
+                    if let Some(op) = op.clone() {
+                        this.apply(op, cx);
+                    }
+                    this.close_dialog(window, cx);
+                }
+                DialogEvent::Remove(id) => {
+                    let id = id.clone();
+                    this.close_dialog(window, cx);
+                    this.request_remove_project(&id, cx);
+                }
+            },
+        );
+        dialog.update(cx, |d, cx| d.focus(window, cx));
+        self.dialog = Some(dialog);
+        self._dialog = Some(subscription);
+        cx.emit(SidebarEvent::DialogChanged);
+        cx.notify();
+    }
+
+    /// Closes the dialog; the keyboard comes back to the list.
+    pub fn close_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.dialog.take().is_some() {
+            self._dialog = None;
+            self.focus(window, cx);
+            cx.emit(SidebarEvent::DialogChanged);
+            cx.notify();
         }
     }
 
@@ -801,7 +947,10 @@ impl Sidebar {
             return;
         }
         if self.confirm.is_some() {
-            self.accept_confirm(cx);
+            // A held Enter (the one that opened the question, repeating) answers nothing.
+            if self.confirm_armed {
+                self.accept_confirm(cx);
+            }
         } else if !self.typing(window, cx) {
             self.activate_cursor(cx);
         }

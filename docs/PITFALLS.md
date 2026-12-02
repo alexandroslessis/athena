@@ -2025,9 +2025,15 @@ removed while the files were open); and some owners outlive the test (the ledger
 **Rules**
 - In `hermes_tools`, `hermes_runtime` and `hermes-desktop` tests, make folders with
   `hermes_testdir::tempdir()` (a drop-in for `tempfile::tempdir()`; the type is
-  `hermes_testdir::TestDir`), never `tempfile` directly. It deletes everything it can, retries
-  for ~1.5 s while a file's owner lets go, and prints `hermes_testdir: could not remove ...` when
-  something is left, so a leak shows in the test output. Production code keeps using `tempfile`.
+  `hermes_testdir::TestDir`), never `tempfile` directly. It deletes everything it can and hands
+  a folder with a file still open to a background thread that retries for up to a minute, then
+  prints `hermes_testdir: could not remove ...`, so a leak shows in the test output. Production
+  code keeps using `tempfile`.
+- The drop must not wait in place (2026-12-02): it used to retry for 1.5 s on the dropping thread.
+  In a `#[tokio::test]` (one thread) the tasks still holding `sessions.db` / `index.db` run on
+  that same thread and only let go when the test's runtime drops, after the test body, so the
+  wait could never succeed: `turns` left 213 folders per run (223 at the commit before CP8.3),
+  `hermes_core` 4, `hermes-native` 8. With the reaper thread all of them leave 0.
 - In a fixture struct, declare the `TestDir` field LAST (after the runtime, stores, servers: they
   drop first and release their files). A comment on the field says why.
 - Its folder name stays `tempfile`'s default `.tmpXXXXXX` on purpose: the local skill retrieval
@@ -2159,3 +2165,50 @@ removed while the files were open); and some owners outlive the test (the ledger
   outside the temp folder; every test that labels holds an `Unlabel` guard that runs
   `remove_all` on its own record when it ends (also on a panic). The level and the grants are
   process-wide, so tests set them per shell (`set_sandbox_override`, `set_grants_override`).
+
+## Projects as containers (native CP8.3, `crates/core/src/project_data.rs`)
+
+- **A thread's project is not only its folder any more.** `projects.json` (`sessions`) puts a
+  session in a project by choice, and that wins over `project_for_path` when the project still
+  exists. Moving a thread *to a folder* (`move_session`) clears the choice; moving it onto a
+  folderless project records only the choice (its working folder stays). Read placement through
+  `hermes_core::projects::tree_with` and a `Placement` (the native snapshot and the desktop
+  `projects.tree` both do); calling `tree` without one ignores memberships and scratch folders.
+- **Folderless threads work in `<data>/scratch/<session>`, never in the home folder.** Before
+  CP8.3 a "No project" thread fell back to `%USERPROFILE%`, so `terminal` and the file tools ran in
+  the user's home. Now `create_scratch_session` makes the folder first, builds the system prompt with
+  it (the prompt is frozen at creation, ground rule 8), then writes the store row with the id it
+  generated; a failed write removes the folder. The path policy already treats it as the session's
+  workspace. In `repos()` scratch folders are one lane ("No folder"), not one repository per thread.
+- **A broken `projects.json` is never overwritten.** It reads as empty (no icons, no memberships)
+  and every write refuses with a sentence; `project_data_problem()` says why. Do not "repair" it by
+  writing defaults: the user may have edited it by hand.
+- **Pictures are copied, not linked.** The dialog checks the path (local only: no `\\server`, no
+  mapped network drive), the type and the size before Save; the core checks again, decodes within
+  limits and writes a 64 px PNG into `project-icons/`. The JSON names only `project-icons/<safe>.png`;
+  anything else in that field is ignored (a hand-edited path cannot make the app read elsewhere).
+- **Rename commits on blur only while the window is active** (Zed's `project_panel`). Alt+Tab
+  blurs the field too; committing there would save a half-typed name. In headless tests the window
+  is inactive until `window.activate_window()`; a blur-commit test must activate it first.
+- **The sidebar button hover is its own fill.** Kit's ghost hover (`hover_background`) is nearly
+  the sidebar's colour in the light theme, so sidebar buttons pass `.hover_fill(button_hover)` (ink
+  at 12%). The light `sidebar_row_hover` token was darkened for the same reason; it is shared by
+  `ListRow`, `SectionHeader` and settings rows, which moved with it.
+- **A scratch folder is the user's work, and a branch shares it** (CP8.3 review). A branch of a
+  folderless thread keeps working in the parent's `<data>/scratch/<parent>`. `Runtime::delete_session`
+  removes a scratch folder only when no other session's folder lies in it, and removes a gone
+  session's folder with the last branch working there; never anything but `<data>/scratch/<ses_…>`
+  itself. The delete question says the folder goes. A branch also copies the parent's membership.
+- **A picked picture is never shown from where it lies.** An image element decodes the whole file
+  (every GIF frame) with no limit; the dialog's preview shows the core's 64 px copy
+  (`project_data::picture_preview`, run in the background). Every path check runs before anything
+  follows the path: `link_on_the_way` walks from the drive down with `symlink_metadata` and refuses
+  a symlink or junction (Rust counts a junction as a symlink), since a link's target may be a share.
+- **Network paths are not looked into on refresh.** `projects::git_root` skips `\server` and
+  `//server` (it runs for every project folder and session folder on every sidebar refresh, and each
+  look sends the user's credentials). The dialog and `Core::set_project` refuse a network folder
+  being added (one already listed from before is kept so the project can still be renamed).
+- **A held key must not answer the question it opened.** A sidebar question asked from the keyboard
+  (`Sidebar::ask`) takes Enter only after a key-up; GPUI dispatches key bindings before key-down
+  listeners, so `is_held` cannot be read where the action runs. Kit's test `press` sends the key-up;
+  `Rig::hold` sends repeats without one.

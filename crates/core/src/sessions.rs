@@ -184,6 +184,8 @@ impl Core {
     /// Deletes a session: its rows, its live state and its turn; it leaves the archive.
     pub async fn delete_session(self: &Arc<Self>, id: &str) -> Result<()> {
         self.runtime.delete_session(id).await?;
+        let (this, gone) = (self.clone(), id.to_string());
+        let _ = tokio::task::spawn_blocking(move || this.project_data.forget_session(&gone)).await;
         self.forget_archived(id).await
     }
 
@@ -252,6 +254,34 @@ impl Core {
         let record = self
             .runtime
             .create_session(&new.provider, &new.model, None, &new.cwd)?;
+        self.finish_session(record, new)
+    }
+
+    /// Creates a session with no folder of its own (`new.cwd` is ignored): it works in its own
+    /// scratch folder, `<data>/scratch/<id>` (`Runtime::create_scratch_session`), and with
+    /// `project` it belongs to that project by choice (`projects.json`). A thread of a project
+    /// with no folder, or of "No project". Blocking.
+    pub fn create_scratch_session(
+        &self,
+        new: NewSession,
+        project: Option<&str>,
+    ) -> Result<(SessionRecord, Vec<Message>)> {
+        let record = self
+            .runtime
+            .create_scratch_session(&new.provider, &new.model, None)?;
+        if let Some(project) = project
+            && let Err(e) = self.project_data.set_member(&record.id, Some(project))
+        {
+            tracing::warn!("recording {}'s project: {e:#}", record.id);
+        }
+        self.finish_session(record, new)
+    }
+
+    fn finish_session(
+        &self,
+        record: SessionRecord,
+        new: NewSession,
+    ) -> Result<(SessionRecord, Vec<Message>)> {
         if let Some(title) = new.title.as_deref().filter(|t| !t.is_empty()) {
             let _ = self.runtime.store().set_title(&record.id, title);
         }
@@ -343,6 +373,16 @@ impl Core {
             .filter(|n| !n.is_empty())
             .unwrap_or_else(|| branch::title(parent.title.as_deref(), &taken));
         let _ = store.set_title(&made.id, &title);
+        // A branch stays in the project its parent was put in by choice (a project with no
+        // folder: `projects.json`) when it works in the same folder; else it would fall to No
+        // project. It keeps working in the parent's folder (a scratch one too: deleting the parent
+        // then leaves that folder alone, `Runtime::delete_session`).
+        if crate::projects::path_key(&made.cwd) == crate::projects::path_key(&parent.cwd)
+            && let Some(project) = self.project_data.members().get(&parent_id)
+            && let Err(e) = self.project_data.set_member(&made.id, Some(project))
+        {
+            tracing::warn!("recording branch {}'s project: {e:#}", made.id);
+        }
         self.branches.link(&made.id, &parent_id);
         if let (Some(key), Ok(mut keys)) = (key, self.branch_keys.lock()) {
             keys.insert(key, made.id.clone());
@@ -373,6 +413,9 @@ impl Core {
         })
         .await
         .map_err(|e| MoveError::Stopped(e.to_string()))??;
+        // Moved to a folder: it belongs where that folder does, not to a project chosen before.
+        let (data, moved) = (self.project_data.clone(), id.to_string());
+        let _ = tokio::task::spawn_blocking(move || data.set_member(&moved, None)).await;
         if let Err(e) = self.runtime.evict(id).await {
             tracing::warn!("dropping the moved session's live state: {e:#}");
         }

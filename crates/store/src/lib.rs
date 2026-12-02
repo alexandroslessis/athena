@@ -262,9 +262,20 @@ impl Store {
     }
 
     pub fn create_session(&self, new: NewSession) -> Result<SessionRecord> {
+        self.create_session_with_id(&Self::new_session_id(), new)
+    }
+
+    /// A fresh session id (`ses_<uuid>`), for a caller that must know the id before the row exists
+    /// (a session whose folder is named after it: `Runtime::create_scratch_session`).
+    pub fn new_session_id() -> String {
+        format!("ses_{}", uuid::Uuid::new_v4().simple())
+    }
+
+    /// [`Store::create_session`] with an id the caller chose ([`Store::new_session_id`]).
+    pub fn create_session_with_id(&self, id: &str, new: NewSession) -> Result<SessionRecord> {
         let now = now_ms();
         let record = SessionRecord {
-            id: format!("ses_{}", uuid::Uuid::new_v4().simple()),
+            id: id.to_string(),
             title: None,
             cwd: new.cwd,
             provider: new.provider,

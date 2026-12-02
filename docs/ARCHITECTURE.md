@@ -477,6 +477,9 @@ Data folder (`%APPDATA%\hermes-rs`, or `HERMES_RS_HOME`):
 | `session-workspaces.json` | `hermes_core` `workspace.rs` (a moved session's git identity) |
 | `app.lock` | `hermes_core` `lock.rs`: held open by the running app (desktop or native, not ACP); a second app says "Hermes is already open" and exits |
 | `hermes-imports.json` | `hermes_core` `hermes_import.rs` (imported Hermes session ids) |
+| `projects.json` | `hermes_core` `project_data.rs` (CP8.3): each project's icon (a glyph name or a picture file) and the sessions put in a project by choice (a folderless project, or a move onto one); written atomically, a file that does not parse is read as empty and never overwritten; the Tauri page does not read it |
+| `project-icons/<project>-<hash>.png` | `hermes_core` `project_data.rs`: project pictures, re-encoded to 64 px from a local file the user picked (2 MB, PNG/JPEG/GIF/WebP/BMP at most); swept when replaced or the project is removed |
+| `scratch/<session>/` | `hermes_runtime` `create_scratch_session` (CP8.3): the working folder of a thread with no project folder (a folderless project, "No project"); tools, the terminal, the Files tab and checkpoints work there; never deleted by us |
 | `requests.json` | `hermes_runtime::ledger` (model requests per provider, day and purpose; the provider's learned limit) |
 | `memory.db` (+ `-wal`, `-shm`) | `hermes_memory` (`db.rs`, `sync.rs`): the memory entries since Phase 9 (CP9.1), own schema version; a damaged one is moved aside to `memory.db.corrupt-<time>` |
 | `index.db` rows for memory (CP9.3) | `hermes_tools` (`index.rs`): `memory_doc` = the user's own entries (`memory` / `user`, scope `global`) plus the live `project` / `archive` rows of `memory.db` (`project:<n>` / `archive:<n>`, scope `project:<key>` or `global`); a cache, rebuilt from the files and `memory.db`; retrieved per turn under `requests` into the user message's `<context>` block (`preinject.rs`), never the system prompt |

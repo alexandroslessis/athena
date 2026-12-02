@@ -15,13 +15,24 @@ impl Gateway {
     /// sessions, hydrated).
     pub(super) async fn projects_tree(self: &Arc<Self>, p: ProjectsTree) -> Reply {
         let preview = p.preview_limit;
-        let (projects, rows) = self
-            .blocking(|g| (g.core.projects(), g.session_rows()))
+        let (projects, rows, members) = self
+            .blocking(|g| {
+                (
+                    g.core.projects(),
+                    g.session_rows(),
+                    g.core.project_members(),
+                )
+            })
             .await?;
+        let scratch = self.core.scratch_root();
         // The tree lists counts; one project's sessions come hydrated.
         let single = p.project_id.clone();
         let mut tree = tokio::task::spawn_blocking(move || {
-            crate::projects::tree(&projects, &rows, preview, single.is_some())
+            let placement = hermes_core::projects::Placement {
+                members: Some(&members),
+                scratch: Some(&scratch),
+            };
+            crate::projects::tree(&projects, &rows, preview, single.is_some(), &placement)
         })
         .await
         .unwrap_or_default();

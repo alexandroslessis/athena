@@ -873,6 +873,7 @@ impl Workspace {
                     cx,
                 );
             }
+            SidebarEvent::DialogChanged => cx.notify(),
             SidebarEvent::PrefsChanged(prefs) => {
                 self.state.sidebar_list = prefs.clone();
                 self.changed(cx);
@@ -1902,6 +1903,42 @@ impl Render for Workspace {
                 )
         });
 
+        // The sidebar's project dialog (CP8.3), over the window like the palette.
+        let dialog_layer = self.sidebar.read(cx).dialog().cloned().map(|dialog| {
+            let sidebar = self.sidebar.clone();
+            // a11y: the backdrop (Escape and Cancel close the dialog too).
+            div()
+                .id("project-dialog-layer")
+                .probe()
+                .absolute()
+                .inset_0()
+                .flex()
+                .justify_center()
+                .items_start()
+                .pt(px((h * 0.08).max(16.)))
+                .px(px(16.))
+                .bg(palette
+                    .background
+                    .with_alpha(if cx.design_theme().appearance.is_dark() {
+                        163
+                    } else {
+                        153
+                    })
+                    .hsla())
+                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    sidebar.update(cx, |s, cx| s.close_dialog(window, cx));
+                })
+                .child(
+                    // a11y: no action, it keeps the backdrop from closing.
+                    div()
+                        .id("project-dialog-box")
+                        .max_h(px(h - 32.))
+                        .overflow_y_scroll()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .child(dialog),
+                )
+        });
+
         let handle_edge = px(HANDLE / 2.);
         div()
             .id("workspace")
@@ -2038,6 +2075,7 @@ impl Render for Workspace {
             .when_some(toasts, |d, t| d.child(t))
             .when_some(finder_layer, |d, p| d.child(p))
             .when_some(palette_layer, |d, p| d.child(p))
+            .when_some(dialog_layer, |d, p| d.child(p))
             .probe()
     }
 }

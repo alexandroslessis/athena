@@ -33,8 +33,8 @@ use gpui_kit::{
 use super::{
     color::ProjectColor,
     data::{
-        FolderDot, Group, NO_PROJECT, ProjectItem, ProjectKind, RowKey, RowStatus, Snapshot,
-        ThreadItem, Tree, relative_time, status_of,
+        FolderDot, Group, NO_PROJECT, ProjectIcon, ProjectItem, ProjectKind, RowKey, RowStatus,
+        Snapshot, ThreadItem, Tree, relative_time, status_of,
     },
     keys,
     view::{ConfirmKind, RenameTarget, Sidebar, SidebarEvent},
@@ -128,6 +128,65 @@ pub fn monogram_with_id(
         .child(letters)
 }
 
+/// A project's tile wherever the monogram was (the sidebar's headers and pinned rows, the title
+/// bar's crumb, the edit dialog): its picture, its glyph on its colour, or its monogram (CP8.3).
+pub fn project_tile(
+    id: impl Into<gpui_kit::ElementId>,
+    name: &str,
+    icon: Option<&ProjectIcon>,
+    color: ProjectColor,
+    appearance: Appearance,
+) -> Stateful<Div> {
+    project_tile_sized(id, name, icon, color, appearance, 16.)
+}
+
+/// [`project_tile`] at `side` pixels (the edit dialog's preview is larger).
+pub fn project_tile_sized(
+    id: impl Into<gpui_kit::ElementId>,
+    name: &str,
+    icon: Option<&ProjectIcon>,
+    color: ProjectColor,
+    appearance: Appearance,
+    side: f32,
+) -> Stateful<Div> {
+    let glyph = match icon {
+        Some(ProjectIcon::Glyph(name)) => crate::design::icons::project_glyph(name),
+        _ => None,
+    };
+    use gpui_kit::StyledImage as _;
+    match (icon, glyph) {
+        (Some(ProjectIcon::Picture(path)), _) => div()
+            .id(id)
+            .flex_shrink_0()
+            .size(px(side))
+            .rounded(px(side / 4.))
+            .overflow_hidden()
+            .child(
+                gpui_kit::img(path.clone())
+                    .size(px(side))
+                    .object_fit(gpui_kit::ObjectFit::Cover),
+            ),
+        (_, Some(glyph)) => div()
+            .id(id)
+            .flex()
+            .items_center()
+            .justify_center()
+            .flex_shrink_0()
+            .size(px(side))
+            .rounded(px(side / 4.))
+            .bg(color.tile(appearance).hsla())
+            .child(
+                Icon::new(glyph)
+                    .with_size(KitSize::Size(px(side * 0.75)))
+                    .text_color(color.ink(appearance).hsla()),
+            ),
+        _ => monogram_with_id(id, name, color, appearance)
+            .size(px(side))
+            .rounded(px(side / 4.))
+            .text_size(px(side / 2.)),
+    }
+}
+
 fn status_of_row(status: RowStatus) -> Status {
     match status {
         RowStatus::Approval => Status::Approval,
@@ -146,6 +205,12 @@ fn dot_color(dot: FolderDot, palette: &Palette) -> Color {
         FolderDot::Unread => palette.success,
         FolderDot::Working => palette.info,
     }
+}
+
+/// The fill of a sidebar button under the pointer: the sidebar's ink at 12%, which shows on the
+/// sidebar and on a hovered row in both themes (CP8.3, [28]: the `accent` fill did not).
+pub fn button_hover(palette: &Palette) -> Color {
+    palette.sidebar_foreground.with_alpha(0x1f)
 }
 
 /// Everything a row needs that is the same for the whole frame.
@@ -236,13 +301,23 @@ impl Sidebar {
                 .id(dom_id("rename", &id))
                 .flex_1()
                 .min_w_0()
-                // The field's own padding pulled back so the text stays where the name was
-                // (t3code's rename input: `-mx-1 px-1`).
-                .ml(-RENAME_PAD)
+                // Zed's rename (`project_panel`): an inset field with a border, on the
+                // editor's background; the text a few pixels in from where the name was.
+                .ml(px(-4.))
+                .h(px(24.))
+                .flex()
+                .items_center()
+                .rounded(radius::SM)
+                .border_1()
+                .border_color(palette.ring.hsla())
+                .bg(palette.background.hsla())
+                .overflow_hidden()
                 .child(
-                    Input::new(input)
-                        .aria_label("Thread title")
-                        .appearance(false),
+                    div().flex_1().min_w_0().ml(px(3.) - RENAME_PAD).child(
+                        Input::new(input)
+                            .aria_label("Thread title")
+                            .appearance(false),
+                    ),
                 )
                 .probe()
                 .into_any_element(),
@@ -351,7 +426,7 @@ impl Sidebar {
         let move_targets: Vec<(String, String)> = snapshot
             .projects
             .iter()
-            .filter(|p| p.path.is_some() && p.id != thread.project)
+            .filter(|p| (p.path.is_some() || p.kind == ProjectKind::User) && p.id != thread.project)
             .map(|p| (p.id.clone(), p.name.clone()))
             .collect();
         let pinned = thread.pinned;
@@ -408,9 +483,10 @@ impl Sidebar {
             })
             .when(!in_folder, |d| {
                 d.children(project.map(|p| {
-                    monogram_with_id(
+                    project_tile(
                         dom_id("monogram", &id),
                         &p.name,
+                        p.icon.as_ref(),
                         self.color_of(p),
                         paint.appearance,
                     )
@@ -550,6 +626,7 @@ impl Sidebar {
             .pointer_only()
             .variant(Variant::GhostMuted)
             .size(button::Size::Micro)
+            .hover_fill(self.button_hover)
             .on_click(on_click)
     }
 
@@ -566,7 +643,7 @@ impl Sidebar {
         let cursor = paint.cursor == Some(RowKey::Folder(id.clone()));
         let hover = palette.sidebar_row_hover.hsla();
         let user = project.kind == ProjectKind::User;
-        let droppable = project.path.is_some();
+        let droppable = project.path.is_some() || user;
         let color = self.color_of(project);
         let group_name = dom_id("folder-group", &id);
         let name: AnyElement = match self.renaming_project(&id) {
@@ -574,13 +651,23 @@ impl Sidebar {
                 .id(dom_id("rename", &id))
                 .flex_1()
                 .min_w_0()
-                // The field's own padding pulled back so the text stays where the name was
-                // (t3code's rename input: `-mx-1 px-1`).
-                .ml(-RENAME_PAD)
+                // Zed's rename (`project_panel`): an inset field with a border, on the
+                // editor's background; the text a few pixels in from where the name was.
+                .ml(px(-4.))
+                .h(px(24.))
+                .flex()
+                .items_center()
+                .rounded(radius::SM)
+                .border_1()
+                .border_color(palette.ring.hsla())
+                .bg(palette.background.hsla())
+                .overflow_hidden()
                 .child(
-                    Input::new(input)
-                        .aria_label("Project name")
-                        .appearance(false),
+                    div().flex_1().min_w_0().ml(px(3.) - RENAME_PAD).child(
+                        Input::new(input)
+                            .aria_label("Project name")
+                            .appearance(false),
+                    ),
                 )
                 .probe()
                 .into_any_element(),
@@ -632,8 +719,27 @@ impl Sidebar {
             .right(px(24.))
             .flex()
             .items_center()
+            .gap(px(2.))
             .opacity(if cursor { 1. } else { 0. })
             .group_hover(group_name.clone(), |s| s.opacity(1.))
+            .when(user, |d| {
+                let id = id.clone();
+                d.child(
+                    icon_button(
+                        "edit-project",
+                        IconName::Pencil,
+                        format!("Edit project {}", project.name),
+                    )
+                    .pointer_only()
+                    .variant(Variant::GhostMuted)
+                    .size(button::Size::Xs)
+                    .hover_fill(button_hover(palette))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.open_edit_project(&id, window, cx);
+                    })),
+                )
+            })
             .child({
                 let id = id.clone();
                 icon_button(
@@ -644,6 +750,7 @@ impl Sidebar {
                 .pointer_only()
                 .variant(Variant::GhostMuted)
                 .size(button::Size::Xs)
+                .hover_fill(button_hover(palette))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.new_thread(&id, cx);
@@ -732,9 +839,10 @@ impl Sidebar {
                             .text_color(palette.sidebar_muted_foreground.hsla()),
                     )
                     .probe(),
-                _ => monogram_with_id(
+                _ => project_tile(
                     dom_id("monogram", &id),
                     &project.name,
+                    project.icon.as_ref(),
                     color,
                     paint.appearance,
                 )
@@ -779,6 +887,11 @@ impl Sidebar {
                 );
             }
             if user {
+                menu = menu.item(
+                    PopupMenuItem::new("Edit project…")
+                        .icon(Icon::new(IconName::Settings))
+                        .on_click(on(&sidebar, Sidebar::open_edit_project, &menu_id)),
+                );
                 menu = menu.item(
                     PopupMenuItem::new("Rename project")
                         .icon(Icon::new(IconName::Pencil))
@@ -931,6 +1044,7 @@ impl Sidebar {
                 )
                 .variant(Variant::Ghost)
                 .size(button::Size::Sm)
+                .hover_fill(self.button_hover)
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(SidebarEvent::ToggleSidebar))),
             )
             .child(
@@ -999,19 +1113,22 @@ impl Sidebar {
                 icon_button("filter", IconName::ListFilter, "Filter threads (Ctrl+F)")
                     .variant(Variant::GhostMuted)
                     .size(button::Size::Sm)
+                    .hover_fill(self.button_hover)
                     .selected(filter_open)
                     .on_click(cx.listener(|this, _, window, cx| this.toggle_filter(window, cx))),
             )
             .child(
-                icon_button("add-project", IconName::FolderPlus, "Add project")
+                icon_button("add-project", IconName::FolderPlus, "New project")
                     .variant(Variant::GhostMuted)
                     .size(button::Size::Sm)
-                    .on_click(cx.listener(|this, _, _, cx| this.add_project_dialog(cx))),
+                    .hover_fill(self.button_hover)
+                    .on_click(cx.listener(|this, _, window, cx| this.open_new_project(window, cx))),
             )
             .child(
                 icon_button("new-thread", IconName::SquarePen, "New thread (Ctrl+N)")
                     .variant(Variant::GhostMuted)
                     .size(button::Size::Sm)
+                    .hover_fill(self.button_hover)
                     .on_click(cx.listener(|this, _, _, cx| this.new_thread_here(cx))),
             )
             .probe()
@@ -1059,6 +1176,7 @@ impl Sidebar {
                             icon_button("filter-clear", IconName::Close, "Clear filter (Esc)")
                                 .variant(Variant::GhostMuted)
                                 .size(button::Size::Micro)
+                                .hover_fill(self.button_hover)
                                 .on_click(
                                     cx.listener(|this, _, window, cx| {
                                         this.close_filter(window, cx)
@@ -1085,12 +1203,14 @@ impl Sidebar {
                 icon_button("settings", IconName::Settings, "Settings (Ctrl+,)")
                     .variant(Variant::GhostMuted)
                     .size(button::Size::Sm)
+                    .hover_fill(self.button_hover)
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(SidebarEvent::OpenSettings))),
             )
             .child(
                 icon_button("usage", IconName::ChartColumn, "Usage")
                     .variant(Variant::GhostMuted)
                     .size(button::Size::Sm)
+                    .hover_fill(self.button_hover)
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(SidebarEvent::OpenUsage))),
             )
             .child(div().flex_1())
@@ -1115,6 +1235,10 @@ impl Sidebar {
                 .p(px(12.))
                 .bg(palette.sidebar.with_alpha(204).hsla())
                 .occlude()
+                // The key that asked (Delete, Enter) let go: Enter may answer now.
+                .on_key_up(cx.listener(|this, _: &gpui_kit::KeyUpEvent, _, _| {
+                    this.confirm_armed = true;
+                }))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, _, _, cx| this.cancel_confirm(cx)),
@@ -1188,6 +1312,7 @@ impl Render for Sidebar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.design_theme();
         let (palette, appearance) = (theme.palette, theme.appearance);
+        self.button_hover = button_hover(&palette);
         let (snapshot, now_ms, selected, starting) = {
             let model = self.model.read(cx);
             (
@@ -1198,6 +1323,11 @@ impl Render for Sidebar {
             )
         };
         let tree: Tree = self.tree(cx);
+        // A question asked with the pointer takes Enter at once; one asked from the keyboard
+        // after a key is let go (the confirm layer's key-up).
+        if self.confirm.is_some() && !window.last_input_was_keyboard() {
+            self.confirm_armed = true;
+        }
         self.modal
             .sync(self.confirm.is_some(), &self.focus, window, cx);
         let keyboard = window.last_input_was_keyboard() && self.focus.contains_focused(window, cx);

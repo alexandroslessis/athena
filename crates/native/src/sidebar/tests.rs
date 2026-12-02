@@ -97,11 +97,47 @@ impl Rig {
         r
     }
 
+    /// Presses and lets go of the keys (Kit's `press` sends the key-up too, as a person does).
     fn press(&mut self, keys: &str) {
         self.cx
             .update_window(self.window, |_, window, cx| window.press(keys, cx))
             .unwrap();
         self.settle();
+    }
+
+    /// The key-up of `key`.
+    fn release(&mut self, key: &str) {
+        // `parse` wants a `'static` text.
+        let keystroke = gpui_kit::Keystroke::parse(String::leak(key.to_string())).unwrap();
+        self.cx
+            .update_window(self.window, |_, window, cx| {
+                window.dispatch_event(
+                    gpui_kit::PlatformInput::KeyUp(gpui_kit::KeyUpEvent { keystroke }),
+                    cx,
+                );
+            })
+            .unwrap();
+        self.settle();
+    }
+
+    /// A key held down: its key-down, then `repeats` auto-repeats (`is_held`), and no key-up.
+    fn hold(&mut self, key: &str, repeats: usize) {
+        for held in std::iter::once(false).chain(std::iter::repeat_n(true, repeats)) {
+            let keystroke = gpui_kit::Keystroke::parse(String::leak(key.to_string())).unwrap();
+            self.cx
+                .update_window(self.window, |_, window, cx| {
+                    window.dispatch_event(
+                        gpui_kit::PlatformInput::KeyDown(gpui_kit::KeyDownEvent {
+                            keystroke,
+                            is_held: held,
+                            prefer_character_input: false,
+                        }),
+                        cx,
+                    );
+                })
+                .unwrap();
+            self.settle();
+        }
     }
 
     fn type_text(&mut self, text: &str) {
@@ -419,6 +455,40 @@ fn delete_asks_first_and_only_the_answer_deletes() {
     assert_eq!(rig.ops(), vec![Op::Delete { id: "t5".into() }]);
     assert!(rig.snapshot().thread("t5").is_none());
     assert_eq!(rig.selected(), Selection::None, "the open thread is gone");
+}
+
+/// A question asked from the keyboard is not answered by the key still held down (Enter on a
+/// menu item or on the dialog's "Remove project…" repeating): Enter counts after a key-up.
+#[core::prelude::v1::test]
+fn a_held_key_never_answers_the_question_it_opened() {
+    let mut rig = rig();
+    rig.focus();
+    rig.with(|s, _, cx| s.open_thread("t5", cx));
+    rig.hold("delete", 0);
+    assert!(rig.with(|s, _, _| s.confirming().is_some()));
+    rig.hold("enter", 5);
+    assert!(
+        rig.ops().is_empty(),
+        "Enter before any key-up deleted: {:?}",
+        rig.ops()
+    );
+    assert!(rig.with(|s, _, _| s.confirming().is_some()));
+    rig.release("enter");
+    rig.press("enter");
+    assert_eq!(rig.ops(), vec![Op::Delete { id: "t5".into() }]);
+}
+
+/// A folderless thread's delete question says its own folder goes too (`Runtime::delete_session`).
+#[core::prelude::v1::test]
+fn deleting_a_scratch_thread_says_its_folder_goes_too() {
+    let mut rig = rig_with(fixture::containers(), (256., 900.), ThemeChoice::T3Dark);
+    rig.with(|s, _, cx| s.request_delete("t8", cx));
+    let scratch = rig.with(|s, _, _| s.confirming().cloned()).unwrap();
+    assert!(scratch.detail.contains("own folder"), "{}", scratch.detail);
+    rig.press("escape");
+    rig.with(|s, _, cx| s.request_delete("t1", cx));
+    let plain = rig.with(|s, _, _| s.confirming().cloned()).unwrap();
+    assert!(!plain.detail.contains("folder"), "{}", plain.detail);
 }
 
 #[core::prelude::v1::test]
@@ -814,6 +884,378 @@ fn a_folder_that_already_is_a_project_is_not_added_again() {
     assert_eq!(rig.cursor(), Some(RowKey::Folder("prj_engine".into())));
 }
 
+// --- projects as containers (CP8.3) ---------------------------------------------------------
+
+use super::data::{IconChoice, ProjectIcon};
+use super::project_dialog::{DialogTarget, ProjectDialog};
+use crate::theme::DesignTheme as _;
+
+impl Rig {
+    fn dialog(&mut self) -> Option<Entity<ProjectDialog>> {
+        self.with(|s, _, _| s.dialog().cloned())
+    }
+
+    /// Works on the open dialog (inside the sidebar's window, as the workspace draws it there).
+    fn in_dialog<R>(
+        &mut self,
+        f: impl FnOnce(&mut ProjectDialog, &mut Window, &mut gpui_kit::Context<ProjectDialog>) -> R,
+    ) -> R {
+        let dialog = self.dialog().expect("an open dialog");
+        let r = self
+            .cx
+            .update_window(self.window, |_, window, cx| {
+                dialog.update(cx, |d, cx| f(d, window, cx))
+            })
+            .expect("update the dialog");
+        self.settle();
+        r
+    }
+
+    /// The open dialog drawn in a window of its own, focused, for clicks and keys on it.
+    fn dialog_window(&mut self) -> AnyWindowHandle {
+        let dialog = self.dialog().expect("an open dialog");
+        let root = dialog.clone();
+        let handle: AnyWindowHandle = open_window(
+            &mut self.cx,
+            gpui_kit::size(gpui_kit::px(600.), gpui_kit::px(900.)),
+            move |_, _| root,
+        )
+        .into();
+        self.cx
+            .update_window(handle, |_, window, cx| {
+                dialog.update(cx, |d, cx| d.focus(window, cx))
+            })
+            .unwrap();
+        self.cx.run_until_parked();
+        draw(&mut self.cx, handle);
+        handle
+    }
+
+    fn click_in(&mut self, window: AnyWindowHandle, name: &str) {
+        let center = layout(&mut self.cx, window).bounds(name).center();
+        self.cx
+            .update_window(window, |_, window, cx| {
+                window.pointer_move(center, None, cx);
+                window.pointer_down(center, gpui_kit::MouseButton::Left, cx);
+                window.pointer_up(center, gpui_kit::MouseButton::Left, cx);
+            })
+            .unwrap();
+        self.settle();
+        let _ = self.cx.update_window(window, |_, window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+    }
+
+    fn hover(&mut self, name: &str) {
+        let center = self.layout().bounds(name).center();
+        self.cx
+            .update_window(self.window, |_, window, cx| {
+                window.pointer_move(center, None, cx)
+            })
+            .unwrap();
+        self.settle();
+    }
+}
+
+#[core::prelude::v1::test]
+fn new_project_makes_an_empty_project_with_a_glyph_and_its_folders_in_order() {
+    let mut rig = rig();
+    rig.with(|s, window, cx| s.open_new_project(window, cx));
+    assert_eq!(
+        rig.in_dialog(|d, _, _| d.target().clone()),
+        DialogTarget::New
+    );
+    // An empty name is refused with a sentence, nothing is sent.
+    rig.in_dialog(|d, _, cx| d.save(cx));
+    assert!(
+        rig.in_dialog(|d, _, _| d.error().map(str::to_string))
+            .is_some()
+    );
+    assert!(rig.ops().is_empty() && rig.dialog().is_some());
+    rig.in_dialog(|d, window, cx| {
+        d.set_name("  Ideas  ", window, cx);
+        d.pick_glyph("rocket", cx);
+        d.pick_glyph("not-a-glyph", cx); // ignored
+        d.add_folder(r"C:\work\a", cx);
+        d.add_folder(r"C:\work\b", cx);
+        d.add_folder(r"c:\WORK\a\", cx); // the same folder
+        d.make_primary(1, cx);
+        d.save(cx);
+    });
+    assert!(rig.dialog().is_none(), "Save closes the dialog");
+    assert_eq!(
+        rig.ops(),
+        vec![Op::NewProject {
+            name: "Ideas".into(),
+            folders: vec![r"C:\work\b".into(), r"C:\work\a".into()],
+            icon: IconChoice::Glyph("rocket".into()),
+        }]
+    );
+    let snap = rig.snapshot();
+    let ideas = snap.projects.iter().find(|p| p.name == "Ideas").unwrap();
+    assert_eq!(ideas.icon, Some(ProjectIcon::Glyph("rocket".into())));
+
+    // A project with no folder at all is allowed: a container for threads.
+    rig.with(|s, window, cx| s.open_new_project(window, cx));
+    rig.in_dialog(|d, window, cx| {
+        d.set_name("Notes", window, cx);
+        d.save(cx);
+    });
+    assert_eq!(
+        rig.ops().last(),
+        Some(&Op::NewProject {
+            name: "Notes".into(),
+            folders: vec![],
+            icon: IconChoice::Automatic,
+        })
+    );
+}
+
+#[core::prelude::v1::test]
+fn edit_project_changes_folders_and_remove_asks_first() {
+    let mut rig = rig();
+    // Only the user's own projects open the dialog.
+    rig.with(|s, window, cx| s.open_edit_project(NO_PROJECT, window, cx));
+    assert!(rig.dialog().is_none());
+    rig.with(|s, window, cx| s.open_edit_project("prj_engine", window, cx));
+    let folders = rig.in_dialog(|d, _, _| d.folders().to_vec());
+    assert_eq!(folders, vec![r"C:\work\engine".to_string()]);
+    rig.in_dialog(|d, _, cx| {
+        d.add_folder(r"C:\work\engine-assets", cx);
+        d.move_folder(1, true, cx);
+        d.remove_folder(1, cx);
+        d.save(cx);
+    });
+    assert_eq!(
+        rig.ops(),
+        vec![Op::EditProject {
+            id: "prj_engine".into(),
+            name: "engine".into(),
+            folders: vec![r"C:\work\engine-assets".into()],
+            icon: None,
+        }]
+    );
+    // Cancel sends nothing.
+    rig.with(|s, window, cx| s.open_edit_project("prj_engine", window, cx));
+    rig.in_dialog(|d, _, cx| d.cancel(cx));
+    assert!(rig.dialog().is_none());
+    assert_eq!(rig.ops().len(), 1);
+    // Remove closes the dialog and asks; only the answer removes.
+    rig.with(|s, window, cx| s.open_edit_project("prj_engine", window, cx));
+    rig.in_dialog(|d, _, cx| d.remove(cx));
+    assert!(rig.dialog().is_none());
+    assert_eq!(rig.ops().len(), 1, "nothing removed before the answer");
+    let confirm = rig
+        .with(|s, _, _| s.confirming().cloned())
+        .expect("a question");
+    assert!(confirm.detail.contains("Nothing on disk is deleted"));
+    rig.click("confirm-accept");
+    assert_eq!(
+        rig.ops().last(),
+        Some(&Op::RemoveProject {
+            id: "prj_engine".into()
+        })
+    );
+}
+
+#[core::prelude::v1::test]
+fn the_dialog_is_driven_by_clicks_and_escape_closes_it() {
+    let mut rig = rig();
+    rig.with(|s, window, cx| s.open_new_project(window, cx));
+    let window = rig.dialog_window();
+    let layout = layout(&mut rig.cx, window);
+    for name in [
+        "glyph-rocket",
+        "dialog-save",
+        "dialog-cancel",
+        "add-folder",
+        "icon-picture",
+        "icon-automatic",
+    ] {
+        assert!(
+            layout.get(name).is_ok(),
+            "{name}: {}",
+            layout.dump().to_text()
+        );
+    }
+    assert!(layout.get("remove-project").is_err(), "only when editing");
+    rig.click_in(window, "glyph-rocket");
+    assert_eq!(
+        rig.in_dialog(|d, _, _| d.shown_icon()),
+        Some(ProjectIcon::Glyph("rocket".into()))
+    );
+    // Escape: closed, nothing sent.
+    rig.cx
+        .update_window(window, |_, window, cx| window.press("escape", cx))
+        .unwrap();
+    rig.settle();
+    assert!(rig.dialog().is_none());
+    assert!(rig.ops().is_empty());
+}
+
+#[core::prelude::v1::test]
+fn a_refused_picture_says_why_and_is_not_kept() {
+    let mut rig = rig();
+    rig.with(|s, window, cx| s.open_new_project(window, cx));
+    let dir = hermes_testdir::tempdir().unwrap();
+    let text = dir.path().join("notes.txt");
+    std::fs::write(&text, "not a picture").unwrap();
+    rig.in_dialog(|d, _, cx| d.set_picture(text.clone(), cx));
+    assert!(
+        rig.in_dialog(|d, _, _| d.error().map(str::to_string))
+            .is_some()
+    );
+    assert_eq!(rig.in_dialog(|d, _, _| d.shown_icon()), None);
+    rig.in_dialog(|d, _, cx| d.set_picture(r"\\server\share\logo.png".into(), cx));
+    assert!(
+        rig.in_dialog(|d, _, _| d.error().map(str::to_string))
+            .unwrap()
+            .contains("network")
+    );
+    // Named like a picture, not one: refused once the core has tried to decode it.
+    let fake = dir.path().join("fake.png");
+    std::fs::write(&fake, "not a picture").unwrap();
+    rig.in_dialog(|d, _, cx| d.set_picture(fake.clone(), cx));
+    wait_for(&mut rig, |d| !d.checking_picture());
+    assert!(rig.in_dialog(|d, _, _| d.error().is_some()));
+    assert_eq!(rig.in_dialog(|d, _, _| d.shown_icon()), None);
+    // A real one: kept, and Save waits while it is being checked.
+    let real = dir.path().join("logo.png");
+    image::RgbaImage::from_pixel(300, 200, image::Rgba([10, 200, 30, 255]))
+        .save(&real)
+        .unwrap();
+    rig.in_dialog(|d, window, cx| {
+        d.set_name("Pics", window, cx);
+        d.set_picture(real.clone(), cx);
+    });
+    wait_for(&mut rig, |d| !d.checking_picture());
+    assert_eq!(
+        rig.in_dialog(|d, _, _| d.shown_icon()),
+        Some(ProjectIcon::Picture(real.clone()))
+    );
+    assert!(rig.in_dialog(|d, _, _| d.error().is_none()));
+}
+
+/// Waits (a few seconds at most) until the open dialog is in a state: the picture check runs on
+/// a background thread.
+fn wait_for(rig: &mut Rig, done: impl Fn(&project_dialog::ProjectDialog) -> bool) {
+    for _ in 0..300 {
+        if rig.in_dialog(|d, _, _| done(d)) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!("the dialog never got there");
+}
+
+#[core::prelude::v1::test]
+fn a_folderless_project_shows_its_threads_and_takes_a_moved_one() {
+    let mut rig = rig_with(fixture::containers(), (256., 900.), ThemeChoice::T3Dark);
+    let layout = rig.layout();
+    assert!(layout.get("folder-prj_ideas").is_ok());
+    assert!(layout.get("thread-t8").is_ok());
+    assert!(layout.get("folder-prj_notes").is_ok());
+    // Dropping a thread on the empty project's header moves it there.
+    let from = layout.bounds("thread-t3").center();
+    let to = layout.bounds("folder-prj_notes").center();
+    rig.cx
+        .update_window(rig.window, |_, window, cx| window.drag(from, to, cx))
+        .unwrap();
+    rig.settle();
+    assert_eq!(
+        rig.ops(),
+        vec![Op::Move {
+            id: "t3".into(),
+            project: "prj_notes".into()
+        }]
+    );
+    assert_eq!(rig.snapshot().thread("t3").unwrap().project, "prj_notes");
+}
+
+#[core::prelude::v1::test]
+fn rows_headers_and_buttons_light_up_under_the_pointer() {
+    for theme in [ThemeChoice::T3Dark, ThemeChoice::T3Light] {
+        let mut rig = rig_with(fixture::snapshot(), (256., 720.), theme);
+        let palette = rig.cx.update(|cx| cx.design_theme().palette);
+        let row_hover = palette.sidebar_row_hover.over(palette.sidebar).hsla();
+        let header_hover = palette.sidebar_row_hover.hsla();
+        let before = rig.layout();
+        assert_ne!(
+            before.color_of("thread-t3"),
+            Some(crate::dev::Color::from(row_hover))
+        );
+        rig.hover("thread-t3");
+        let layout = rig.layout();
+        layout.check().background("thread-t3", row_hover).assert();
+        rig.hover("folder-prj_engine");
+        let layout = rig.layout();
+        layout
+            .check()
+            .background("folder-prj_engine", header_hover)
+            .assert();
+        // A sidebar button: its fill changes under the pointer, and is visible on the sidebar.
+        let at_rest = rig.layout().color_of("add-project");
+        rig.hover("add-project");
+        let hovered = rig.layout().color_of("add-project");
+        assert_ne!(hovered, at_rest, "{theme:?}");
+        assert!(hovered.is_some_and(|c| c.0[3] > 0), "{theme:?}");
+    }
+}
+
+#[core::prelude::v1::test]
+fn a_rename_starts_with_the_name_selected_so_typing_replaces_it() {
+    let mut rig = rig();
+    rig.focus();
+    rig.with(|s, window, cx| s.start_rename_thread("t2", window, cx));
+    // An inset field with a border, inside its row.
+    let layout = rig.layout();
+    layout.check().inside("rename-t2", "thread-t2").assert();
+    rig.type_text("Typed over");
+    rig.press("enter");
+    assert_eq!(
+        rig.ops(),
+        vec![Op::Rename {
+            id: "t2".into(),
+            title: "Typed over".into()
+        }]
+    );
+    // The same for a project.
+    rig.with(|s, window, cx| s.start_rename_project("prj_docs", window, cx));
+    rig.type_text("manuals");
+    rig.press("enter");
+    assert_eq!(
+        rig.ops().last(),
+        Some(&Op::RenameProject {
+            id: "prj_docs".into(),
+            name: "manuals".into()
+        })
+    );
+}
+
+#[core::prelude::v1::test]
+fn a_click_elsewhere_commits_a_rename() {
+    let mut rig = rig();
+    rig.focus();
+    rig.with(|s, window, cx| s.start_rename_thread("t2", window, cx));
+    rig.type_text("Kept by the click");
+    // Zed: a blur because the window lost the OS focus keeps the field open; a click elsewhere
+    // in the active window commits it.
+    rig.cx
+        .update_window(rig.window, |_, window, _| window.activate_window())
+        .unwrap();
+    rig.settle();
+    rig.click("thread-t4");
+    assert!(rig.with(|s, _, _| s.renaming().is_none()));
+    assert_eq!(
+        rig.ops(),
+        vec![Op::Rename {
+            id: "t2".into(),
+            title: "Kept by the click".into()
+        }]
+    );
+}
+
 struct Unreadable;
 
 impl crate::model::Backend for Unreadable {
@@ -1019,6 +1461,202 @@ mod core_backend {
         );
     }
 
+    /// A `projects.json` that does not parse is never written over, and the list says so (the
+    /// threads it put in a project with no folder show elsewhere meanwhile); a network folder is
+    /// refused when a project is made or edited.
+    #[core::prelude::v1::test]
+    fn a_broken_projects_file_is_said_and_kept_and_network_folders_are_refused() {
+        let f = fx();
+        assert!(f.backend.snapshot().unwrap().problem.is_none());
+        let file = f._data.path().join(hermes_core::project_data::FILE);
+        std::fs::write(&file, "{ \"sessions\": ").unwrap();
+        let snap = f.backend.snapshot().unwrap();
+        assert!(
+            snap.problem
+                .as_deref()
+                .is_some_and(|p| p.contains("not overwritten")),
+            "{:?}",
+            snap.problem
+        );
+        let refused = f.backend.run(&Op::NewProject {
+            name: "ideas".into(),
+            folders: vec![],
+            icon: super::super::data::IconChoice::Glyph("rocket".into()),
+        });
+        assert!(refused.is_err(), "the icon could not be recorded: said");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "{ \"sessions\": ");
+
+        for remote in [r"\\server\share\work", "//server/share/work"] {
+            assert!(
+                f.backend
+                    .run(&Op::NewProject {
+                        name: "remote".into(),
+                        folders: vec![remote.into()],
+                        icon: super::super::data::IconChoice::Automatic,
+                    })
+                    .is_err(),
+                "{remote}"
+            );
+            let ideas = f
+                .core
+                .projects()
+                .into_iter()
+                .find(|p| p.name == "ideas")
+                .unwrap();
+            assert!(
+                f.backend
+                    .run(&Op::EditProject {
+                        id: ideas.id.clone(),
+                        name: "ideas".into(),
+                        folders: vec![remote.into()],
+                        icon: None,
+                    })
+                    .is_err(),
+                "{remote}"
+            );
+        }
+        assert!(!f.core.projects().iter().any(|p| p.name == "remote"));
+    }
+
+    /// The model says a broken `projects.json` once, as a warning.
+    #[core::prelude::v1::test]
+    fn the_model_warns_once_about_a_broken_projects_file() {
+        let mut snapshot = crate::model::fixture::snapshot();
+        snapshot.problem = Some("projects.json in the data folder can't be read".into());
+        let mut cx = crate::testing::headless_app();
+        let backend = crate::model::FixtureBackend::new(snapshot);
+        let model = cx.update(|cx| {
+            gpui_kit::AppContext::new(cx, |cx| {
+                crate::model::AppModel::with_snapshot(backend, Default::default(), cx)
+            })
+        });
+        let toasts = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let seen = toasts.clone();
+        let _watch = cx.update(|cx| {
+            cx.subscribe(&model, move |_, event: &crate::model::ModelEvent, _| {
+                if let crate::model::ModelEvent::Toast { spec, .. } = event {
+                    seen.borrow_mut().push(format!("{spec:?}"));
+                }
+            })
+        });
+        for _ in 0..3 {
+            cx.update(|cx| model.update(cx, |m, cx| m.refresh(cx)));
+            cx.run_until_parked();
+        }
+        let toasts = toasts.borrow();
+        assert_eq!(toasts.len(), 1, "{toasts:?}");
+        assert!(toasts[0].contains("projects.json"), "{toasts:?}");
+    }
+
+    /// CP8.3 on a real core: a project with no folder and a glyph, a scratch thread in it, a thread
+    /// moved onto it, a folder added later; all of it read back by a restarted core; removing the
+    /// project keeps every thread and every folder.
+    #[core::prelude::v1::test]
+    fn a_folderless_project_holds_threads_across_a_restart() {
+        use super::super::data::{IconChoice, ProjectIcon};
+
+        let f = fx();
+        f.backend
+            .run(&Op::NewProject {
+                name: "ideas".into(),
+                folders: vec![],
+                icon: IconChoice::Glyph("rocket".into()),
+            })
+            .unwrap();
+        let snap = f.backend.snapshot().unwrap();
+        let ideas = snap
+            .projects
+            .iter()
+            .find(|p| p.name == "ideas")
+            .unwrap()
+            .clone();
+        assert!(
+            ideas.folders.is_empty() && ideas.path.is_none(),
+            "{ideas:?}"
+        );
+        assert_eq!(ideas.icon, Some(ProjectIcon::Glyph("rocket".into())));
+        assert_eq!(ideas.kind, ProjectKind::User);
+
+        // A new thread there works in its own scratch folder, inside the data folder.
+        let (scratch, _) = f
+            .core
+            .create_scratch_session(
+                NewSession {
+                    provider: ProviderConfig {
+                        id: "mock".into(),
+                        base_url: "http://127.0.0.1:1/v1".into(),
+                        api_key: None,
+                    },
+                    model: "mock".into(),
+                    cwd: std::path::PathBuf::new(),
+                    title: Some("Brainstorm".into()),
+                    seeded: vec![],
+                    parent: None,
+                },
+                Some(&ideas.id),
+            )
+            .unwrap();
+        assert!(std::path::Path::new(&scratch.cwd).is_dir());
+        assert!(std::path::Path::new(&scratch.cwd).starts_with(f._data.path()));
+        // A thread in a loose folder, moved onto the project: membership only, its folder stays.
+        let loose = f.work.path().join("loose");
+        std::fs::create_dir_all(&loose).unwrap();
+        let moved = session(&f, &loose, "Moved");
+        f.backend
+            .run(&Op::Move {
+                id: moved.clone(),
+                project: ideas.id.clone(),
+            })
+            .unwrap();
+        let snap = f.backend.snapshot().unwrap();
+        assert_eq!(snap.thread(&scratch.id).unwrap().project, ideas.id);
+        assert_eq!(snap.thread(&moved).unwrap().project, ideas.id);
+        assert_eq!(
+            std::path::Path::new(&snap.thread(&moved).unwrap().cwd),
+            loose.as_path()
+        );
+
+        // A folder added later, through the edit dialog's op.
+        let one = f.work.path().join("one");
+        std::fs::create_dir_all(&one).unwrap();
+        f.backend
+            .run(&Op::EditProject {
+                id: ideas.id.clone(),
+                name: "ideas".into(),
+                folders: vec![one.display().to_string()],
+                icon: None,
+            })
+            .unwrap();
+
+        // A restart: another core on the same folder.
+        let config = RuntimeConfig {
+            data_dir: f._data.path().to_path_buf(),
+            ..RuntimeConfig::for_current_user().unwrap()
+        };
+        let again = Core::new(config, f._runtime.handle().clone()).unwrap();
+        let backend = CoreBackend::new(again.clone());
+        let snap = backend.snapshot().unwrap();
+        let read = snap.project(&ideas.id).expect("the project");
+        assert_eq!(read.folders.len(), 1, "{read:?}");
+        assert_eq!(read.icon, Some(ProjectIcon::Glyph("rocket".into())), "kept");
+        assert_eq!(snap.thread(&scratch.id).unwrap().project, ideas.id);
+        assert_eq!(snap.thread(&moved).unwrap().project, ideas.id);
+
+        // Removing it keeps the threads, the folders and the scratch folder.
+        backend
+            .run(&Op::RemoveProject {
+                id: ideas.id.clone(),
+            })
+            .unwrap();
+        let snap = backend.snapshot().unwrap();
+        assert!(snap.project(&ideas.id).is_none());
+        assert!(snap.thread(&scratch.id).is_some() && snap.thread(&moved).is_some());
+        assert!(one.is_dir() && loose.is_dir());
+        assert!(std::path::Path::new(&scratch.cwd).is_dir());
+        assert!(again.project_members().is_empty(), "membership forgotten");
+        assert!(again.project_icons().is_empty(), "icon forgotten");
+    }
+
     /// The app's path end to end on a real core: the model (as the sidebar drives it) sends the
     /// edits, they land in the store, and a core opened afterwards on the same folder (a restart)
     /// lists them.
@@ -1213,6 +1851,49 @@ mod core_backend {
                 &format!("No project thread {n}"),
             ));
         }
+        // CP8.3: a project with no folder and a glyph, holding a thread in its scratch folder,
+        // and an empty one.
+        for (name, icon) in [
+            (
+                "ideas",
+                super::super::data::IconChoice::Glyph("rocket".into()),
+            ),
+            ("notes", super::super::data::IconChoice::Automatic),
+        ] {
+            backend
+                .run(&Op::NewProject {
+                    name: name.into(),
+                    folders: vec![],
+                    icon,
+                })
+                .unwrap();
+        }
+        let ideas = backend
+            .snapshot()
+            .unwrap()
+            .projects
+            .iter()
+            .find(|p| p.name == "ideas")
+            .map(|p| p.id.clone())
+            .unwrap();
+        let (scratch, _) = core
+            .create_scratch_session(
+                NewSession {
+                    provider: ProviderConfig {
+                        id: "mock".into(),
+                        base_url: "http://127.0.0.1:1/v1".into(),
+                        api_key: None,
+                    },
+                    model: "mock".into(),
+                    cwd: std::path::PathBuf::new(),
+                    title: Some("Brainstorm the launch".into()),
+                    seeded: vec![],
+                    parent: None,
+                },
+                Some(&ideas),
+            )
+            .unwrap();
+        ids.push(scratch.id);
         for id in ids.iter().step_by(9) {
             backend
                 .run(&Op::Pin {

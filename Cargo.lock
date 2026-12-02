@@ -4862,6 +4862,7 @@ dependencies = [
  "hermes_store",
  "hermes_testdir",
  "hermes_tools",
+ "image",
  "keyring",
  "portable-pty",
  "rmcp",

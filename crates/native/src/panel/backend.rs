@@ -29,7 +29,7 @@ use hermes_core::git_review;
 use super::fs::{self, Refused};
 use crate::settings::editor::{Editor, Plan, plan};
 use super::data::{
-    DiffData, DiffRequest, Revert, Scope, absolute, find_on_path,
+    DiffData, DiffRequest, Revert, Scope, absolute, find_program,
     patch_from_changes,
 };
 
@@ -268,7 +268,7 @@ pub fn push(core: &Core, session: &str) -> Result<String, String> {
 /// Starts the editor on `file` (see [`open_in_editor`]); the name of what opened it.
 fn launch_editor(file: &Path, line: Option<u32>, editor: &Editor) -> Result<String, String> {
     let path_var = std::env::var_os("PATH").unwrap_or_default();
-    let find = |name: &str| find_on_path(&path_var, name);
+    let find = |name: &str| find_program(&path_var, name);
     if let Plan::Run(command) = plan(editor, &find, file, line)? {
         use std::os::windows::process::CommandExt as _;
         Command::new(&command.program)

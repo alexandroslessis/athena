@@ -111,6 +111,7 @@ impl Render for GalleryView {
                         format!("{} (hold the button down)", state.name).into()
                     }
                     Interaction::Focus(_) => format!("{} (press Tab)", state.name).into(),
+                    Interaction::Click(_) => format!("{} (click it)", state.name).into(),
                 };
                 div()
                     .id(("state", ix))

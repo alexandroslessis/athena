@@ -1219,8 +1219,12 @@ mod core_backend {
 mod details {
     use super::*;
     use crate::keymap;
-    use crate::thread::details::{GAP, WIDTH, context_ratio, fits_beside_lane, open_label};
-    use crate::thread::header_data::BaseChanges;
+    use crate::thread::change_kinds::{Breakdown, Kind};
+    use crate::thread::details::{
+        GAP, MenuEntry, WIDTH, context_ratio, fits_beside_lane, menu_entries, open_label,
+        room_beside_lane,
+    };
+    use crate::thread::header_data::ChangesRow;
 
     fn branch_info() -> HeaderInfo {
         info(GitState::Repo(GitSummary {
@@ -1231,11 +1235,7 @@ mod details {
             unstaged: 4,
             added: 30,
             removed: 1,
-            vs_base: Some(BaseChanges {
-                base: "origin/main".into(),
-                added: 233,
-                removed: 2,
-            }),
+            kinds: Breakdown::of([("src/a.rs", 20, 1), ("tests/a.rs", 10, 0)]),
             ..GitSummary::default()
         }))
     }
@@ -1259,21 +1259,117 @@ mod details {
             .update(|cx| ws.read(cx).thread_details().cloned().expect("a details card"))
     }
 
+    /// The right edge of the text column: the rightmost of the timeline's lanes.
+    fn lane_right(l: &Layout) -> f32 {
+        l.dump()
+            .entries
+            .iter()
+            .filter(|e| e.name().starts_with("lane"))
+            .map(|e| e.bounds.right().as_f32())
+            .fold(0., f32::max)
+    }
+
+    fn resize(rig: &mut Rig, to: (f32, f32)) {
+        rig.cx
+            .update_window(rig.window, |_, window, cx| {
+                window.resize(size(px(to.0), px(to.1)));
+                // The test platform changes the bounds without telling the window.
+                window.bounds_changed(cx);
+            })
+            .unwrap();
+        rig.settle();
+    }
+
+    fn ws_call(rig: &mut Rig, f: impl FnOnce(&mut Workspace, &mut Context<Workspace>)) {
+        let ws = rig.workspace.clone();
+        rig.cx.update(|cx| ws.update(cx, f));
+        rig.settle();
+    }
+
     #[core::prelude::v1::test]
-    fn the_card_shows_when_the_lane_has_room_and_not_otherwise() {
-        // 736 (the lane) + 2 x (280 + 12): the lane stays where it is.
-        assert!(fits_beside_lane(1320.) && !fits_beside_lane(1319.));
+    fn the_card_shows_only_where_it_fits_beside_the_text_column() {
+        // The column is 736 wide and centred: the card (280), its margin from the edge (12) and the
+        // same margin from the column on each side of it.
+        assert_eq!(room_beside_lane(1344.), WIDTH + 2. * GAP);
+        assert!(fits_beside_lane(1344.) && !fits_beside_lane(1343.));
+        // A narrow area: the column shrinks to the area less its 16 px sides, nothing is left.
+        assert_eq!(room_beside_lane(500.), 16.);
+        assert_eq!(room_beside_lane(0.), 0.);
         let mut wide = rig_card(LARGE, None);
         assert!(details_shown(&mut wide));
-        assert!(wide.layout().get("thread-details").is_ok());
+        let l = wide.layout();
+        assert!(l.get("thread-details").is_ok());
+        // Never over the text: the card starts to the right of the column's right edge.
+        let card = l.bounds("thread-details");
+        assert!(
+            card.left().as_f32() >= lane_right(&l) + GAP - 0.5,
+            "card at {} over a column ending at {}",
+            card.left().as_f32(),
+            lane_right(&l)
+        );
         let mut medium = rig_card(MEDIUM, None);
         assert!(!details_shown(&mut medium));
         assert!(medium.layout().get("thread-details").is_err());
-        // What the user chose wins over the width, either way.
+        // The card CP8.2 let the user force on over the text is gone: an old `true` is the width's
+        // answer; a hidden card stays hidden.
         let mut forced = rig_card(MEDIUM, Some(true));
-        assert!(forced.layout().get("thread-details").is_ok());
+        assert!(forced.layout().get("thread-details").is_err());
         let mut off = rig_card(LARGE, Some(false));
         assert!(off.layout().get("thread-details").is_err());
+    }
+
+    /// The panes are resized across the threshold, both ways: the card goes by itself and comes
+    /// back by itself; a manual hide is kept through all of it.
+    #[core::prelude::v1::test]
+    fn the_card_goes_and_comes_back_by_itself_as_the_panes_are_resized() {
+        let mut rig = rig_card(LARGE, None);
+        let main_width = |rig: &mut Rig| rig.layout().bounds("main").size.width.as_f32();
+        let card_here = |rig: &mut Rig| rig.layout().get("thread-details").is_ok();
+        assert!(main_width(&mut rig) >= 1344. && card_here(&mut rig));
+        // The right panel takes room from the thread area: below the threshold the card leaves.
+        ws_call(&mut rig, |ws, cx| ws.toggle_right_panel(cx));
+        let narrowed = main_width(&mut rig);
+        assert!(narrowed < 1344., "the panel left {narrowed} px");
+        assert!(!card_here(&mut rig), "no room beside the text: hidden");
+        // It leaves for good reason only: the text column is not covered, the title bar says so.
+        let toggle = rig.layout().get("toggle-details").unwrap().clone();
+        assert!(toggle.disabled, "the toggle is disabled without room");
+        // ... and says why (its tooltip, which is also its name).
+        assert_eq!(
+            toggle.label.as_deref(),
+            Some(crate::workspace::DETAILS_NO_ROOM)
+        );
+        // The panel goes: the card is back, with no click.
+        ws_call(&mut rig, |ws, cx| ws.toggle_right_panel(cx));
+        assert!(main_width(&mut rig) >= 1344. && card_here(&mut rig));
+        // The same with the sidebar and with the window itself.
+        ws_call(&mut rig, |ws, cx| ws.toggle_right_panel(cx));
+        assert!(!card_here(&mut rig));
+        ws_call(&mut rig, |ws, cx| ws.toggle_sidebar(cx));
+        assert!(
+            main_width(&mut rig) >= 1344. && card_here(&mut rig),
+            "the sidebar closes: room again"
+        );
+        ws_call(&mut rig, |ws, cx| ws.toggle_sidebar(cx));
+        assert!(!card_here(&mut rig));
+        ws_call(&mut rig, |ws, cx| ws.toggle_right_panel(cx));
+        assert!(card_here(&mut rig));
+        resize(&mut rig, MEDIUM);
+        assert!(!card_here(&mut rig), "the window shrinks below the threshold");
+        resize(&mut rig, LARGE);
+        assert!(card_here(&mut rig), "the window grows back");
+        // A manual hide survives all of it, in both directions.
+        rig.click("toggle-details");
+        assert!(!card_here(&mut rig));
+        assert_eq!(rig.state(|s| s.details), Some(false));
+        ws_call(&mut rig, |ws, cx| ws.toggle_right_panel(cx));
+        ws_call(&mut rig, |ws, cx| ws.toggle_right_panel(cx));
+        resize(&mut rig, MEDIUM);
+        resize(&mut rig, LARGE);
+        assert!(!card_here(&mut rig), "hidden by the user: it stays hidden");
+        rig.click("toggle-details");
+        assert!(card_here(&mut rig), "shown again by the user");
+        assert_eq!(rig.state(|s| s.details), None);
     }
 
     /// 280 px wide, 12 px from the thread area's top and right edges, over the timeline.
@@ -1345,48 +1441,53 @@ mod details {
     }
 
     #[core::prelude::v1::test]
-    fn the_changes_row_counts_against_the_base_or_head() {
+    fn the_changes_row_says_uncommitted_and_has_a_table_by_kind_of_file() {
         let GitState::Repo(git) = branch_info().git else {
             panic!("a repository")
         };
         let changes = git.changes_row();
-        assert_eq!(changes.against, "origin/main");
-        assert_eq!(changes.counts(), ("+233".to_string(), "-2".to_string()));
-        // No trunk to compare with: the working tree against HEAD.
-        let no_trunk = GitSummary {
-            added: 7,
-            removed: 1,
-            ..GitSummary::default()
-        };
-        assert_eq!(no_trunk.changes_row().against, "HEAD");
+        assert_eq!(ChangesRow::LABEL, "Uncommitted");
+        assert_eq!(changes.counts(), ("+30".to_string(), "-1".to_string()));
+        assert!(changes.has_table());
         assert_eq!(
-            no_trunk.changes_row().counts(),
-            ("+7".to_string(), "-1".to_string())
+            changes.kinds.rows(),
+            vec![(Kind::Code, 20, 1), (Kind::Tests, 10, 0)]
         );
+        // Nothing changed, or nothing sorted: the label alone, no table.
+        let clean = GitSummary::default().changes_row();
+        assert_eq!(clean.counts(), ("+0".to_string(), "-0".to_string()));
+        assert!(!clean.has_table());
         let mut rig = rig_card(LARGE, None);
         let l = rig.layout();
         assert!(l.get("details-sync").is_ok(), "two commits ahead");
         assert!(l.get("details-changes-base").is_ok());
+        let label = l.get("details-changes").unwrap().label.clone().unwrap_or_default();
+        assert_eq!(label, "Changes, uncommitted: +30 -1");
+        assert!(!label.contains("origin/main"), "no comparison with the trunk any more");
     }
 
     #[core::prelude::v1::test]
-    fn the_toggle_shows_and_hides_the_card_and_remembers_the_choice() {
-        let mut rig = rig_card(MEDIUM, None);
+    fn the_toggle_hides_the_card_and_shows_it_again_and_remembers_the_choice() {
+        let mut rig = rig_card(LARGE, None);
         assert!(rig.layout().get("toggle-details").is_ok(), "a thread is open");
-        assert!(rig.layout().get("thread-details").is_err());
-        rig.click("toggle-details");
-        assert!(rig.layout().get("thread-details").is_ok());
-        assert_eq!(rig.state(|s| s.details), Some(true));
+        assert!(rig.layout().get("thread-details").is_ok(), "room: shown");
         rig.click("toggle-details");
         assert!(rig.layout().get("thread-details").is_err());
         assert_eq!(rig.state(|s| s.details), Some(false));
+        rig.click("toggle-details");
+        assert!(rig.layout().get("thread-details").is_ok());
+        assert_eq!(rig.state(|s| s.details), None);
         // The palette's command does the same, and it has no key.
         assert!(keymap::shortcut_label(keymap::find("details.toggle").unwrap()).is_none());
-        let ws = rig.workspace.clone();
-        rig.cx
-            .update(|cx| ws.update(cx, |ws, cx| ws.toggle_details(cx)));
-        rig.settle();
-        assert!(rig.layout().get("thread-details").is_ok());
+        ws_call(&mut rig, |ws, cx| ws.toggle_details(cx));
+        assert!(rig.layout().get("thread-details").is_err());
+        // Without room the toggle does nothing: the card is never forced over the text.
+        let mut medium = rig_card(MEDIUM, None);
+        assert!(medium.layout().get("thread-details").is_err());
+        assert!(medium.layout().get("toggle-details").unwrap().disabled);
+        ws_call(&mut medium, |ws, cx| ws.toggle_details(cx));
+        assert!(medium.layout().get("thread-details").is_err());
+        assert_eq!(medium.state(|s| s.details), None);
         // No thread, no toggle.
         let app = rig.app.clone();
         rig.cx
@@ -1399,16 +1500,100 @@ mod details {
     /// The branch is the card's while it is shown: no second chip in the title bar.
     #[core::prelude::v1::test]
     fn the_title_bar_has_the_git_chip_only_while_the_card_is_not_shown() {
-        let mut with_card = rig_card(LARGE, Some(true));
+        let mut with_card = rig_card(LARGE, None);
         assert!(with_card.layout().get("header-git").is_err());
         let mut without = rig_card(LARGE, Some(false));
         assert!(without.layout().get("header-git").is_ok());
     }
 
+    /// The pointer on a part of a row: the whole rectangle takes the soft fill, the part under
+    /// the pointer a second one on top (t3code: `hover:bg-white/[0.08]` on the group and on each
+    /// half). Both themes are asserted by the gallery's story tests; this one is the dark theme.
+    fn hover(rig: &mut Rig, name: &str) {
+        let at = rig.layout().bounds(name).center();
+        rig.cx
+            .update_window(rig.window, |_, window, cx| window.pointer_move(at, None, cx))
+            .unwrap();
+        rig.settle();
+    }
+
+    fn alpha(l: &Layout, name: &str) -> u8 {
+        l.color_of(name).map_or(0, |c| c.0[3])
+    }
+
     #[core::prelude::v1::test]
-    fn open_in_opens_the_folder_in_the_chosen_editor_or_another_one_once() {
-        use crate::settings::editor::Editor;
+    fn a_hovered_row_is_one_rounded_rectangle_lit_whole_and_lighter_under_the_pointer() {
         let mut rig = rig_card(LARGE, None);
+        // At rest nothing is lit.
+        let l = rig.layout();
+        for name in ["details-open-split", "details-open", "details-open-chevron", "details-branch", "details-changes"] {
+            assert_eq!(alpha(&l, name), 0, "{name} at rest");
+        }
+        // The rectangle spans the whole row: the button and the chevron are its two halves.
+        let (split, label, chevron) = (
+            l.bounds("details-open-split"),
+            l.bounds("details-open"),
+            l.bounds("details-open-chevron"),
+        );
+        assert!((split.size.height.as_f32() - 32.).abs() < 0.5);
+        assert!((label.left() - split.left()).as_f32().abs() < 0.5);
+        assert!((chevron.right() - split.right()).as_f32().abs() < 0.5);
+        assert!((label.right() - chevron.left()).as_f32().abs() < 0.5);
+        assert!((chevron.size.width.as_f32() - 32.).abs() < 0.5);
+        // The chevron's button fills its part (the focus ring and the click target).
+        let button = l.bounds("details-open-menu");
+        assert!(
+            (button.size.width.as_f32() - 32.).abs() < 0.5
+                && (button.size.height.as_f32() - 32.).abs() < 0.5,
+            "{button:?}"
+        );
+        // The hairline between the parts shows only while the row is in use.
+        assert_eq!(alpha(&l, "details-open-hairline"), 0);
+        // The pointer on the label: the rectangle is lit and so is the label; the chevron shows the
+        // rectangle's fill only.
+        hover(&mut rig, "details-open");
+        let l = rig.layout();
+        assert!(alpha(&l, "details-open-hairline") > 0, "the hairline shows");
+        assert_eq!(alpha(&l, "details-open-split"), 20, "white at 8%");
+        assert_eq!(alpha(&l, "details-open"), 20);
+        assert_eq!(alpha(&l, "details-open-chevron"), 0);
+        // On the chevron: the other way round.
+        hover(&mut rig, "details-open-chevron");
+        let l = rig.layout();
+        assert_eq!(alpha(&l, "details-open-split"), 20);
+        assert_eq!(alpha(&l, "details-open-chevron"), 20);
+        assert_eq!(alpha(&l, "details-open"), 0);
+        // A row with one part is one rectangle with one level.
+        for row in ["details-branch", "details-push", "details-changes"] {
+            hover(&mut rig, row);
+            assert_eq!(alpha(&rig.layout(), row), 20, "{row}");
+        }
+        // The pointer leaves: nothing stays lit.
+        hover(&mut rig, "details-context");
+        let l = rig.layout();
+        for name in ["details-open-split", "details-open", "details-open-chevron", "details-branch", "details-push", "details-changes"] {
+            assert_eq!(alpha(&l, name), 0, "{name} after the pointer left");
+        }
+    }
+
+    #[core::prelude::v1::test]
+    fn open_in_names_the_editor_with_its_logo_and_opens_the_folder_in_it() {
+        use crate::settings::editor::{Editor, EditorChoice, EditorIcon};
+        let mut rig = rig_card(LARGE, None);
+        // Automatic: the first editor found (the fixture finds Zed and VS Code), named, not
+        // "Open in editor".
+        let l = rig.layout();
+        assert_eq!(l.get("details-open").unwrap().label.as_deref(), Some("Open in Zed"));
+        assert!(l.get("details-open-label").is_ok());
+        // The chevron is named and sits at the right of the button, inside the card.
+        assert_eq!(
+            l.get("details-open-menu").unwrap().label.as_deref(),
+            Some("Choose editor")
+        );
+        l.check()
+            .same_row("details-open", "details-open-chevron")
+            .inside("details-open-split", "thread-details")
+            .assert();
         rig.click("details-open");
         assert_eq!(rig.backend.folder_ops(), ["open t1 auto"]);
         // Another editor, once (the menu's entries): the setting stays.
@@ -1419,17 +1604,157 @@ mod details {
         rig.settle();
         assert_eq!(rig.backend.folder_ops(), ["open t1 auto", "open t1 vscode"]);
         assert_eq!(rig.backend.editor(), Editor::Auto);
-        // The label names the editor the user picked in Settings.
-        assert_eq!(open_label(&Editor::Zed), "Open in Zed");
-        assert_eq!(open_label(&Editor::VsCode), "Open in VS Code");
-        assert_eq!(open_label(&Editor::System), "Open in Explorer");
-        assert_eq!(open_label(&Editor::Auto), "Open in editor");
-        assert_eq!(open_label(&Editor::Custom("x".into())), "Open in editor");
-        // The menu arrow is there, beside the row.
-        rig.layout()
-            .check()
-            .same_row("details-open", "details-open-menu")
-            .assert();
+        // The label names the editor the user picked in Settings, with its logo.
+        assert_eq!(open_label(&EditorChoice::zed()), "Open in Zed");
+        assert_eq!(open_label(&EditorChoice::vs_code()), "Open in VS Code");
+        assert_eq!(open_label(&EditorChoice::file_explorer()), "Open in File Explorer");
+        assert_eq!(EditorChoice::zed().icon, EditorIcon::Zed);
+        let app = rig.app.clone();
+        for (setting, name) in [
+            (Editor::VsCode, "Open in VS Code"),
+            (Editor::System, "Open in File Explorer"),
+            (Editor::Zed, "Open in Zed"),
+        ] {
+            rig.cx.update(|cx| app.update(cx, |m, _| m.set_editor(setting)));
+            let ws = rig.workspace.clone();
+            rig.cx.update(|cx| ws.update(cx, |_, cx| cx.notify()));
+            card_notify(&mut rig);
+            assert_eq!(
+                rig.layout().get("details-open").unwrap().label.as_deref(),
+                Some(name)
+            );
+        }
+    }
+
+    fn card_notify(rig: &mut Rig) {
+        let details = card_entity(rig);
+        rig.cx.update(|cx| details.update(cx, |_, cx| cx.notify()));
+        rig.settle();
+    }
+
+    /// The menu: the editors found, then File Explorer; the default one has the shortcut.
+    #[core::prelude::v1::test]
+    fn the_editor_menu_lists_the_editors_found_and_file_explorer() {
+        use crate::settings::editor::{Editor, EditorChoice};
+        let zed = EditorChoice::zed();
+        let both = [EditorChoice::zed(), EditorChoice::vs_code()];
+        let entries = menu_entries(&both, &zed);
+        let names = |entries: &[MenuEntry]| {
+            entries.iter().map(|e| e.choice.name.clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(names(&entries), ["Zed", "VS Code", "File Explorer"]);
+        assert_eq!(
+            entries.iter().map(|e| e.default).collect::<Vec<_>>(),
+            [true, false, false]
+        );
+        // Nothing installed: File Explorer alone, and it is the default.
+        let explorer = EditorChoice::file_explorer();
+        let none = menu_entries(&[], &explorer);
+        assert_eq!(names(&none), ["File Explorer"]);
+        assert!(none[0].default);
+        // A custom editor of Settings leads the list, once.
+        let custom = crate::settings::editor::default_choice(
+            &Editor::Custom("C:\\Tools\\my-editor.exe".into()),
+            &both,
+        );
+        let listed = menu_entries(&both, &custom);
+        assert_eq!(names(&listed), ["my-editor", "Zed", "VS Code", "File Explorer"]);
+        assert!(listed[0].default && !listed[1].default);
+        // The shortcut the default entry shows is the real binding of `Ctrl+O`.
+        assert_eq!(
+            keymap::shortcut_label(keymap::find("editor.openFavorite").unwrap()).as_deref(),
+            Some("Ctrl+O")
+        );
+    }
+
+    /// The bounds of the open menu's row named `label` (a Kit menu item: its role and name).
+    fn menu_item(l: &Layout, label: &str) -> Option<gpui_kit::Bounds<gpui_kit::Pixels>> {
+        l.dump()
+            .entries
+            .iter()
+            .find(|e| e.role.as_deref() == Some("MenuItem") && e.label.as_deref() == Some(label))
+            .map(|e| e.bounds)
+    }
+
+    fn click_menu_item(rig: &mut Rig, label: &str) {
+        let at = menu_item(&rig.layout(), label)
+            .unwrap_or_else(|| panic!("no menu item {label:?}"))
+            .center();
+        rig.cx
+            .update_window(rig.window, |_, window, cx| {
+                window.pointer_move(at, None, cx);
+                window.pointer_down(at, MouseButton::Left, cx);
+                window.pointer_up(at, MouseButton::Left, cx);
+            })
+            .unwrap();
+        rig.settle();
+    }
+
+    /// The keyboard: Tab reaches the button and then the chevron, Enter opens the menu, the arrows
+    /// move over its entries, Enter opens the folder in the one under the cursor, Escape closes.
+    #[core::prelude::v1::test]
+    fn the_menu_works_from_the_keyboard() {
+        let mut rig = rig_card(LARGE, None);
+        // Tab order: the button, then the chevron (the card's own controls are in this order).
+        let tab_stops = |rig: &mut Rig| {
+            let l = rig.layout();
+            let top = |n: &str| l.bounds(n).left().as_f32();
+            top("details-open") < top("details-open-menu")
+        };
+        assert!(tab_stops(&mut rig));
+        rig.click("details-open-menu");
+        assert!(menu_item(&rig.layout(), "Zed").is_some());
+        rig.press("down");
+        rig.press("down");
+        rig.press("enter");
+        assert!(menu_item(&rig.layout(), "Zed").is_none(), "Enter closes the menu");
+        assert_eq!(rig.backend.folder_ops().len(), 1, "{:?}", rig.backend.folder_ops());
+        assert!(
+            rig.backend.folder_ops()[0].starts_with("open t1 "),
+            "{:?}",
+            rig.backend.folder_ops()
+        );
+        rig.click("details-open-menu");
+        rig.press("escape");
+        assert!(menu_item(&rig.layout(), "Zed").is_none());
+        assert_eq!(rig.backend.folder_ops().len(), 1, "Escape opens nothing");
+    }
+
+    /// The chevron opens the menu: Zed with Ctrl+O, VS Code and File Explorer, from the keyboard
+    /// too (arrows move, Enter opens the folder, Escape closes); and Ctrl+O opens the default.
+    #[core::prelude::v1::test]
+    fn the_chevron_opens_the_menu_and_a_choice_opens_the_folder() {
+        let mut rig = rig_card(LARGE, None);
+        rig.click("details-open-menu");
+        let l = rig.layout();
+        for text in ["Zed", "VS Code", "File Explorer"] {
+            assert!(menu_item(&l, text).is_some(), "{text}: {}", l.dump().to_text());
+        }
+        let (zed, code, explorer) = (
+            menu_item(&l, "Zed").unwrap(),
+            menu_item(&l, "VS Code").unwrap(),
+            menu_item(&l, "File Explorer").unwrap(),
+        );
+        assert!(zed.top() < code.top() && code.top() < explorer.top());
+        // The chevron stays lit while the menu is open.
+        assert_eq!(alpha(&l, "details-open-chevron"), 20);
+        // Escape closes it, and the chevron goes dark.
+        rig.press("escape");
+        assert!(menu_item(&rig.layout(), "Zed").is_none());
+        assert_eq!(alpha(&rig.layout(), "details-open-chevron"), 0);
+        // A choice opens the folder in that editor, once.
+        rig.click("details-open-menu");
+        click_menu_item(&mut rig, "VS Code");
+        assert_eq!(rig.backend.folder_ops(), ["open t1 vscode"]);
+        rig.click("details-open-menu");
+        click_menu_item(&mut rig, "File Explorer");
+        assert_eq!(rig.backend.folder_ops(), ["open t1 vscode", "open t1 system"]);
+        // Ctrl+O: the default editor, from anywhere.
+        rig.press("ctrl-o");
+        assert_eq!(
+            rig.backend.folder_ops(),
+            ["open t1 vscode", "open t1 system", "open t1 auto"]
+        );
     }
 
     #[core::prelude::v1::test]
@@ -1594,11 +1919,8 @@ mod details {
                     branch: Some(long.clone()),
                     ahead: 120,
                     behind: 4,
-                    vs_base: Some(BaseChanges {
-                        base: format!("origin/{}", "trunk".repeat(20)),
-                        added: 1_234_567,
-                        removed: 89_012,
-                    }),
+                    added: 1_234_567,
+                    removed: 89_012,
                     ..GitSummary::default()
                 })),
             );
@@ -1645,10 +1967,10 @@ mod details {
         assert!(crate::thread::details::context_tooltip(25_100, 200_000).contains("last request"));
     }
 
-    /// `base_changes` against a real repository: the branch's commits and the working tree, against
-    /// the trunk (or its copy on `origin`), and the core's own push.
+    /// `git_state` against a real repository: the working tree's lines against `HEAD` sorted by
+    /// kind of file, and the core's own push.
     #[core::prelude::v1::test]
-    fn changes_against_the_trunk_count_commits_and_the_working_tree() {
+    fn git_state_sorts_the_uncommitted_lines_by_kind_and_the_core_pushes() {
         use hermes_core::git::git;
         let dir = tempdir().unwrap();
         let repo = dir.path().join("repo");
@@ -1675,21 +1997,35 @@ mod details {
                 .0
             );
         };
-        // No commit yet: nothing to compare with.
-        assert_eq!(crate::model::backend::base_changes(&repo), None);
-        std::fs::write(repo.join("a.txt"), "one\ntwo\n").unwrap();
+        std::fs::write(repo.join("a.rs"), "one\ntwo\n").unwrap();
         commit("first");
         assert!(git(&repo, &["checkout", "-q", "-b", "feature"]).0);
-        std::fs::write(repo.join("b.txt"), "1\n2\n3\n").unwrap();
+        std::fs::write(repo.join("b.rs"), "1\n2\n3\n").unwrap();
         commit("a branch commit");
-        // One line changed and one added in a tracked file, uncommitted; plus an untracked file of
-        // four lines.
-        std::fs::write(repo.join("a.txt"), "one\nTWO\nthree\n").unwrap();
-        std::fs::write(repo.join("c.txt"), "w\nx\ny\nz\n").unwrap();
-        let changes = crate::model::backend::base_changes(&repo).expect("a trunk");
-        assert_eq!(changes.base, "main");
-        // b.txt +3; a.txt +2 -1; c.txt +4.
-        assert_eq!((changes.added, changes.removed), (9, 1), "{changes:?}");
+        // Uncommitted: one line changed and one added in a tracked file, an untracked test of four
+        // lines, an untracked lockfile of two, an untracked note of one.
+        std::fs::write(repo.join("a.rs"), "one\nTWO\nthree\n").unwrap();
+        std::fs::write(repo.join("c.test.rs"), "w\nx\ny\nz\n").unwrap();
+        std::fs::write(repo.join("Cargo.lock"), "l1\nl2\n").unwrap();
+        std::fs::write(repo.join("NOTES.md"), "n\n").unwrap();
+        let GitState::Repo(summary) =
+            crate::model::backend::git_state(&repo.display().to_string())
+        else {
+            panic!("a repository");
+        };
+        // Only what is not committed: b.rs, committed on the branch, is not in it.
+        assert_eq!(
+            summary.kinds.rows(),
+            vec![
+                (Kind::Code, 2, 1),
+                (Kind::Tests, 4, 0),
+                (Kind::Generated, 2, 0),
+                (Kind::Docs, 1, 0),
+            ],
+            "{summary:?}"
+        );
+        assert_eq!(summary.changes_row().counts(), ("+9".to_string(), "-1".to_string()));
+        assert_eq!(summary.kinds.total(), (9, 1));
 
         // With a remote that has the trunk the base is named after it.
         let remote = dir.path().join("remote.git");
@@ -1716,16 +2052,6 @@ mod details {
         );
         assert!(git(&repo, &["push", "-q", "origin", "main"]).0);
         assert!(git(&repo, &["fetch", "-q", "origin"]).0);
-        let changes = crate::model::backend::base_changes(&repo).expect("a trunk");
-        assert_eq!(changes.base, "origin/main");
-        assert_eq!((changes.added, changes.removed), (9, 1), "{changes:?}");
-        // `git_state` carries it.
-        let GitState::Repo(summary) =
-            crate::model::backend::git_state(&repo.display().to_string())
-        else {
-            panic!("a repository");
-        };
-        assert_eq!(summary.changes_row().against, "origin/main");
 
         // The core's own push: the feature branch reaches the remote and takes its upstream.
         let pushed = hermes_core::git_review::push(&repo);

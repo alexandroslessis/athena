@@ -87,6 +87,9 @@ const CLICK_POLL: Duration = Duration::from_millis(250);
 /// thread open a third one (thread details) and another gap.
 const TOGGLES_WIDTH: f32 = 68.;
 const DETAILS_TOGGLE_WIDTH: f32 = 32.;
+/// The details toggle's tooltip (and accessible name) while there is no room for the card.
+pub const DETAILS_NO_ROOM: &str =
+    "Thread details: no room beside the text. Widen the window or narrow the sidebar or the right panel.";
 /// The title bar's left block while the sidebar is collapsed: padding, toggle, gap, "Hermes".
 const BRAND_BLOCK: f32 = 100.;
 
@@ -1090,18 +1093,45 @@ impl Workspace {
         self.changed(cx);
     }
 
-    /// Whether the thread details card is shown: what the user chose, else whether the thread area
-    /// is wide enough to keep the message lane clear of it.
-    pub fn details_shown(&self) -> bool {
-        self.state
-            .details
-            .unwrap_or_else(|| crate::thread::details::fits_beside_lane(self.main_width))
+    /// Whether the thread area has room for the details card beside the message lane (CP8.2.5):
+    /// computed from the area's width every frame, so the card goes and comes back by itself as
+    /// the sidebar, the right panel and the window are resized.
+    pub fn details_fit(&self) -> bool {
+        crate::thread::details::fits_beside_lane(self.main_width)
     }
 
-    /// The card's toggle (the title bar's first button, "Toggle thread details"): remembered.
+    /// Whether the user hid the card with the title bar's toggle (kept in `native-ui.json`, and
+    /// kept through any resizing).
+    pub fn details_hidden(&self) -> bool {
+        self.state.details == Some(false)
+    }
+
+    /// Whether the thread details card is shown: there is room for it beside the message lane
+    /// and the user has not hidden it. It never overlaps the text.
+    pub fn details_shown(&self) -> bool {
+        self.details_fit() && !self.details_hidden()
+    }
+
+    /// The card's toggle (the title bar's first button, "Toggle thread details"): hides it, or
+    /// shows it again, and remembers the choice. Without room it does nothing (the button is
+    /// disabled then): the card is not shown over the text.
     pub fn toggle_details(&mut self, cx: &mut Context<Self>) {
-        self.state.details = Some(!self.details_shown());
+        if !self.details_fit() {
+            return;
+        }
+        self.state.details = if self.details_hidden() { None } else { Some(false) };
         self.changed(cx);
+    }
+
+    /// `Ctrl+O`: the thread's folder in the editor the card's button names (the card exists for
+    /// any open thread, shown or not).
+    pub fn open_in_editor(&mut self, cx: &mut Context<Self>) {
+        if !matches!(self.model.read(cx).selected(), Selection::Thread(_)) {
+            return;
+        }
+        if let Some(card) = self.thread_details.clone() {
+            card.update(cx, |card, cx| card.open_with(None, cx));
+        }
     }
 
     /// JetBrains' tool windows (`Alt+1`, `Alt+0`): the right panel on `tab`; when it already shows
@@ -1477,11 +1507,17 @@ impl Workspace {
                     icon_button(
                         "toggle-details",
                         IconName::Info,
-                        keymap::tooltip("details.toggle", "Toggle thread details"),
+                        if self.details_fit() {
+                            keymap::tooltip("details.toggle", "Toggle thread details")
+                        } else {
+                            // Disabled: say why (also its accessible name).
+                            DETAILS_NO_ROOM.to_string()
+                        },
                     )
                     .variant(Variant::Ghost)
                     .size(button::Size::Sm)
                     .selected(self.details_shown())
+                    .disabled(!self.details_fit())
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_details(cx))),
                 )
             })
@@ -1905,6 +1941,7 @@ impl Render for Workspace {
                 this.toggle_panel_tab(crate::panel::Tab::Diff, cx)
             }))
             .on_action(cx.listener(|this, _: &ToggleDetails, _, cx| this.toggle_details(cx)))
+            .on_action(cx.listener(|this, _: &OpenInEditor, _, cx| this.open_in_editor(cx)))
             .on_action(
                 cx.listener(|this, file: &OpenFileInPanel, window, cx| {
                     this.open_file_in_panel(file, window, cx)

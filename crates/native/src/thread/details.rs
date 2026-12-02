@@ -1,48 +1,62 @@
 //! The thread details card: the small glass box at the top right of the thread (CP8.2, the user's
-//! trial finding 4). What t3code's card has that this app can do:
+//! trial finding 4; CP8.2.5 made it as t3code has it). What t3code's card has that this app can do:
 //!
-//! - **Open in** an editor: the thread's folder in the editor Settings ▸ General chose (Zed, VS
-//!   Code, the system's file manager), with a menu arrow to open it in another one this once.
-//! - **The branch** (name, commits ahead and behind), **Push** and **Changes vs origin/main
-//!   +N -M**, which opens the diff tab. Push (`hermes_core::git_review::push_upstream`) runs only
+//! - **Open in <editor>**: the thread's folder in the editor Settings ▸ General chose, or, with
+//!   Automatic, the first one found on this machine (Zed, then VS Code, else File Explorer); the
+//!   button names it and shows its logo. Its chevron ("Choose editor") opens a menu of the editors
+//!   found and File Explorer, each with its logo and, for the default, `Ctrl+O`, which opens the
+//!   folder in it from anywhere (`editor.openFavorite`). A choice in the menu opens the folder in
+//!   that editor this once; the default is the one in Settings.
+//! - **The branch** (name, commits ahead and behind), **Push** and **Changes** ("Uncommitted",
+//!   +N -M, the working tree's lines against `HEAD`), which opens the diff tab; hovering it shows
+//!   the lines by kind of file ([`super::details_tip`]). Push (`hermes_core::git_review::push_upstream`) runs only
 //!   for a branch that has an upstream and commits ahead of it (else the row is disabled and says
 //!   why: up to date, no upstream, no branch), pushes that branch alone to that upstream (never
 //!   forced, no tags, never publishing a new branch), and asks for a second click within
-//!   [`CONFIRM_WINDOW`] first: a push publishes, a mis-click must cost nothing. Unlike t3code the
-//!   row has no menu (its menu holds commit and pull-request actions this card does not have). The data is the header's ([`HeaderInfo`], read in the
-//!   background by the thread model when the thread opens, when a turn ends and when the window
-//!   comes to the front): this view reads it, never git.
+//!   [`CONFIRM_WINDOW`] first: a push publishes, a mis-click must cost nothing. t3code has "Commit"
+//!   there, with a menu of commit and pull-request actions; this app has no commit action, so the row
+//!   stays Push and has no chevron. The branch row has none either (no branch picker): a row
+//!   without a menu is one rounded rectangle with one hover level. The data is the header's
+//!   ([`HeaderInfo`], read in the background by the thread model when the thread opens, when a
+//!   turn ends and when the window comes to the front): this view reads it, never git.
 //! - **Context**, a bar and `27k / 200k`: the last model request's prompt against the model's
 //!   window, from the composer model's controls. It moved here from the composer's footer.
 //!   (Not the turn footer's "243k in": that adds every request of the turn, see
 //!   [`super::work::Usage`] and `progress/phase-8.md`.)
 //!
-//! Not here: t3code's "Add project script" (this app has no project scripts), servers,
-//! automations, relationships and pull requests, and the branch picker (the branch row is read
-//! only).
+//! **Hover shapes** (t3code's `threadDetailsPanelStyles.ts`): a row is one rounded rectangle; with
+//! two parts (the "Open in" label and its chevron) the whole rectangle takes a soft fill when the
+//! pointer is anywhere on it ([`hover_fill`]: white at 8% in a dark theme, black at 3.5% in a light
+//! one) and the part under the pointer a second, so it reads lighter still. The chevron part stays
+//! lit while its menu is open.
 //!
-//! Where it sits is the workspace's: an overlay over the top right of the thread area, shown by
-//! default when the area is wide enough to keep the message lane clear of it, otherwise when the
-//! user asks ([`fits_beside_lane`], the toggle in the title bar, `native-ui.json`'s `details`).
+//! Not here: t3code's "Add project script" (this app has no project scripts), servers,
+//! automations, relationships and pull requests, and the branch picker.
+//!
+//! Where it sits is the workspace's: an overlay over the top right of the thread area, shown when
+//! there is room for it beside the text column ([`fits_beside_lane`]: it never covers the text; it
+//! goes by itself when the area is too narrow and comes back by itself when it is wide enough
+//! again) unless the user hid it with the toggle in the title bar (`native-ui.json`'s `details`).
 //!
 //! t3code: `apps/web/src/components/chat/ThreadDetailsCard.tsx` (the glass card, 280 px wide, 12 px
 //! from the corner), `ThreadDetailsPanel.tsx` (the sections and their order),
-//! `threadDetailsPanelStyles.ts` (32 px rows, 13 px medium text, hover fill, the split row),
+//! `threadDetailsPanelStyles.ts` (32 px rows, 13 px medium text, the hover fills, the split row),
 //! `ThreadDetailsUsage.tsx` (the context row), `GitActionsControl.tsx` (the Push and Changes
-//! rows), `OpenInPicker.tsx`. References: `thread-details-card-dark.jpg` and
-//! `app-thread-details_open-maximized-dark.jpg`. Gallery story: `thread-details`.
+//! rows and the Changes tooltip), `OpenInPicker.tsx` (the split button, "Choose editor", the menu
+//! with its shortcut). References: `thread-details-card-dark.jpg`,
+//! `app-thread-details_open-maximized-dark.jpg`, `details-*`. Gallery story: `thread-details`.
 
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Window,
+    Anchor, AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FontWeight, Hsla,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window,
     assets::IconName,
     component::{
-        Icon, Sizable as _, Size as KitSize,
-        button::{Button as KitButton, ButtonVariants as _},
-        menu::{DropdownMenu as _, PopupMenuItem},
+        ActiveTheme as _, Icon, Sizable as _, Size as KitSize,
+        button::{Button as KitButton, ButtonCustomVariant, ButtonRounded, ButtonVariants as _},
+        menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
     },
-    div,
+    div, hsla,
     prelude::FluentBuilder as _,
     px, relative,
 };
@@ -57,7 +71,7 @@ use crate::design::{
 };
 use crate::dev::ProbeExt as _;
 use crate::model::AppModel;
-use crate::settings::editor::Editor;
+use crate::settings::editor::{Editor, EditorChoice, EditorIcon, default_choice};
 use crate::theme::DesignTheme as _;
 
 /// The card's width (`THREAD_DETAILS_CARD_WIDTH`).
@@ -66,14 +80,39 @@ pub const WIDTH: f32 = 280.;
 pub const GAP: f32 = 12.;
 /// A row's height (`h-8`).
 const ROW: f32 = 32.;
+/// A row's text: `text-[13px]` (between the scale's 12 and 14).
+const ROW_TEXT: f32 = 13.;
+/// The chevron's glyph (`THREAD_DETAILS_PANEL_CHEVRON_CLASS`: `size-4`).
+const CHEVRON: f32 = 16.;
+/// The hover group of the "Open in" row (t3code: `group/details-split`).
+const SPLIT_GROUP: &str = "details-split";
 /// How long a first click on Push waits for the second one that confirms it.
 pub const CONFIRM_WINDOW: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// Whether a thread area `area_width` wide has room for the card beside the message lane, which
-/// is centred and at most [`super::view::LANE`] wide: the card (and its gap) on both sides, so the
-/// lane does not move. Narrower areas show the card only when the user asks, over the lane.
+/// The room left on each side of the text column in a thread area `area_width` wide: the column is
+/// centred and at most [`super::view::LANE`] wide, with [`super::view::ROW_PAD`] of space each side
+/// of it when the area is narrower than that.
+pub fn room_beside_lane(area_width: f32) -> f32 {
+    let lane = super::view::LANE.min((area_width - 2. * super::view::ROW_PAD).max(0.));
+    ((area_width - lane) / 2.).max(0.)
+}
+
+/// Whether a thread area `area_width` wide has room for the card beside the text column: the card,
+/// its margin from the area's edge ([`GAP`]) and the same margin between it and the column. The
+/// card is shown only then, so it never overlaps the text; the answer is read from the area's
+/// width every frame, so it goes and comes back as the panes are resized.
 pub fn fits_beside_lane(area_width: f32) -> bool {
-    area_width >= super::view::LANE + 2. * (WIDTH + GAP)
+    room_beside_lane(area_width) >= WIDTH + 2. * GAP
+}
+
+/// The fill a hovered part of a row takes (t3code: `dark:hover:bg-white/[0.08]`,
+/// `hover:bg-black/[0.035]`). Two of them stack on a hovered part of a two-part row.
+pub fn hover_fill(cx: &App) -> Hsla {
+    if cx.design_theme().appearance.is_dark() {
+        hsla(0., 0., 1., 0.08)
+    } else {
+        hsla(0., 0., 0., 0.035)
+    }
 }
 
 /// What the details card tells the frame.
@@ -97,6 +136,8 @@ pub struct ThreadDetails {
     /// [`CONFIRM_WINDOW`] pushes.
     armed: Option<u64>,
     clicks: u64,
+    /// The editor menu is open: its chevron stays lit.
+    menu_open: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -122,6 +163,7 @@ impl ThreadDetails {
             pushing: false,
             armed: None,
             clicks: 0,
+            menu_open: false,
             _subscriptions: subscriptions,
         }
     }
@@ -229,24 +271,71 @@ impl ThreadDetails {
     }
 }
 
-/// What the "Open in" row says for the editor the user chose.
-pub fn open_label(editor: &Editor) -> String {
-    match editor {
-        Editor::Zed => "Open in Zed".to_string(),
-        Editor::VsCode => "Open in VS Code".to_string(),
-        Editor::System => "Open in Explorer".to_string(),
-        Editor::Auto | Editor::Custom(_) => "Open in editor".to_string(),
-    }
+/// VS Code's blue and File Explorer's folder yellow: the glyphs are single-colour masks, tinted.
+const EDITOR_BLUE: Hsla = Hsla { h: 0.57, s: 0.9, l: 0.55, a: 1. };
+const FOLDER_YELLOW: Hsla = Hsla { h: 0.12, s: 0.9, l: 0.6, a: 1. };
+
+/// One entry of the editor menu.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MenuEntry {
+    pub choice: EditorChoice,
+    /// The default one shows the shortcut of "open in the default editor".
+    pub default: bool,
 }
 
-/// The editors the row's menu offers for a one-time choice: `(label, editor)`.
-pub const OPEN_CHOICES: [(&str, Editor); 3] = [
-    ("Zed", Editor::Zed),
-    ("VS Code", Editor::VsCode),
-    ("File Explorer", Editor::System),
-];
+/// What the "Open in" button says for the editor it opens: `Open in Zed`.
+pub fn open_label(choice: &EditorChoice) -> String {
+    format!("Open in {}", choice.name)
+}
 
-/// The context row's fill, 0 to 1 (a sliver is always visible once something is known).
+/// The entries of the editor menu: the editors found on this machine (a custom or missing one the
+/// user chose in Settings first), then File Explorer; the default one is marked.
+pub fn menu_entries(installed: &[EditorChoice], default: &EditorChoice) -> Vec<MenuEntry> {
+    let mut choices: Vec<EditorChoice> = installed.to_vec();
+    let explorer = EditorChoice::file_explorer();
+    if !choices.iter().any(|c| c.editor == default.editor) && default.editor != explorer.editor {
+        choices.insert(0, default.clone());
+    }
+    choices.retain(|c| c.editor != explorer.editor);
+    choices.push(explorer);
+    choices
+        .into_iter()
+        .map(|choice| MenuEntry {
+            default: choice.editor == default.editor,
+            choice,
+        })
+        .collect()
+}
+
+/// The logo as a Kit icon, for a menu item (the item sizes it).
+fn editor_menu_icon(icon: EditorIcon, palette: &Palette) -> Icon {
+    let (path, color) = match icon {
+        EditorIcon::Zed => ("icons/editor-zed.svg", palette.foreground.hsla()),
+        EditorIcon::VsCode => ("icons/editor-vscode.svg", EDITOR_BLUE),
+        EditorIcon::FileExplorer => ("icons/editor-file-explorer.svg", FOLDER_YELLOW),
+        EditorIcon::Generic => return Icon::new(IconName::ExternalLink),
+    };
+    Icon::empty().path(path).text_color(color)
+}
+
+/// A logo, tinted: Zed's and the others' glyphs are single-colour masks.
+fn editor_icon(icon: EditorIcon, palette: &Palette) -> AnyElement {
+    let (path, color) = match icon {
+        EditorIcon::Zed => ("icons/editor-zed.svg", palette.foreground.hsla()),
+        EditorIcon::VsCode => ("icons/editor-vscode.svg", EDITOR_BLUE),
+        EditorIcon::FileExplorer => ("icons/editor-file-explorer.svg", FOLDER_YELLOW),
+        EditorIcon::Generic => {
+            return row_icon(IconName::ExternalLink, palette);
+        }
+    };
+    div()
+        .flex_shrink_0()
+        .text_color(color)
+        .child(Icon::empty().path(path).with_size(KitSize::Size(px(16.))))
+        .into_any_element()
+}
+
+/// The context row's fill, 0 to 1 (drawn at least 6 px wide once it is above 0).
 pub fn context_ratio(used: usize, max: usize) -> f32 {
     if max == 0 {
         0.
@@ -290,7 +379,7 @@ fn row_frame(id: &'static str, palette: &Palette) -> gpui_kit::Stateful<gpui_kit
         .min_w_0()
         .px(px(10.))
         .rounded(radius::LG)
-        .text_size(text::SM.size)
+        .text_size(px(ROW_TEXT))
         .line_height(text::SM.line_height)
         .font_weight(FontWeight::MEDIUM)
         .text_color(palette.foreground.hsla().opacity(0.8))
@@ -305,64 +394,107 @@ fn row_icon(icon: IconName, palette: &Palette) -> AnyElement {
 }
 
 impl ThreadDetails {
-    /// The "Open in" row: the label and a menu arrow, as one split control.
-    fn open_row(&self, editor: &Editor, palette: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    /// The "Open in" row: one rounded rectangle of two parts, the button (the editor's logo and
+    /// "Open in Zed") and the chevron ("Choose editor") that opens the menu of editors.
+    fn open_row(
+        &self,
+        choice: &EditorChoice,
+        installed: &[EditorChoice],
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let this = cx.entity();
+        let open_this = this.clone();
         let menu_this = this.clone();
-        let label = open_label(editor);
-        let hover = palette.accent.hsla();
+        let change_this = this.clone();
+        let label = open_label(choice);
+        let fill = hover_fill(cx);
+        let lit = self.menu_open;
+        let entries = menu_entries(installed, choice);
+        let tint = ButtonCustomVariant::new(cx).foreground(palette.muted_foreground.hsla());
+        let label_part = row_frame("details-open", palette)
+            .control(gpui_kit::Role::Button, label.clone(), palette.ring.hsla())
+            .flex_1()
+            .rounded_r_none()
+            .cursor_pointer()
+            .hover(move |s| s.bg(fill))
+            .tooltip(tip(label.clone()))
+            .on_click(move |_, _, cx| {
+                open_this.update(cx, |this, cx| this.open_with(None, cx));
+            })
+            .child(editor_icon(choice.icon, palette))
+            .child(
+                div()
+                    .id("details-open-label")
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(label.clone())
+                    .probe_text(label),
+            )
+            .probe();
+        // Kit draws an icon button's glyph at 3/4 of the button's size: a 16 px chevron (t3code's
+        // `size-4`) is a button of 21.3 px, then stretched to fill the 32 px chevron part.
+        let chevron = KitButton::new("details-open-menu")
+            .custom(tint)
+            .with_size(KitSize::Size(px(CHEVRON / 0.75)))
+            .w(px(ROW))
+            .h(px(ROW))
+            .rounded(ButtonRounded::Size(radius::LG))
+            .icon(IconName::ChevronDown)
+            .accessibility_label("Choose editor")
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, cx| {
+                editor_menu(menu, &entries, &menu_this, cx)
+            })
+            .on_open_change(move |open, _, cx| {
+                let open = *open;
+                change_this.update(cx, |this, cx| {
+                    this.menu_open = open;
+                    cx.notify();
+                });
+            });
+        // t3code's split hairline (`THREAD_DETAILS_PANEL_SPLIT_SEPARATOR_CLASS`): 1 x 16 px of the
+        // border colour at 65% between the parts, shown only while the row is hovered or its menu
+        // is open, so a resting row reads as a plain row.
+        let hairline = palette.border.hsla().opacity(0.65);
         div()
             .id("details-open-split")
+            .group(SPLIT_GROUP)
             .flex()
             .items_center()
             .w_full()
+            .h(px(ROW))
             .rounded(radius::LG)
-            .child(
-                row_frame("details-open", palette)
-                    .control(gpui_kit::Role::Button, label.clone(), palette.ring.hsla())
-                    .flex_1()
-                    .rounded_r_none()
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(hover))
-                    .on_click(move |_, _, cx| {
-                        this.update(cx, |this, cx| this.open_with(None, cx));
-                    })
-                    .child(row_icon(IconName::ExternalLink, palette))
-                    .child(
-                        div()
-                            .id("details-open-label")
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .child(label.clone())
-                            .probe_text(label),
-                    )
-                    .probe(),
-            )
+            .hover(move |s| s.bg(fill))
+            .when(lit, move |d| d.bg(fill))
+            .child(label_part)
             .child(
                 div()
-                    .id("details-open-menu-slot")
+                    .id("details-open-chevron")
+                    .relative()
+                    .flex()
                     .flex_shrink_0()
+                    .items_center()
+                    .justify_center()
+                    .w(px(ROW))
+                    .h_full()
+                    .rounded_r(radius::LG)
+                    .hover(move |s| s.bg(fill))
+                    .when(lit, move |d| d.bg(fill))
+                    .tooltip(tip("Choose editor"))
                     .child(
-                        KitButton::new("details-open-menu")
-                            .ghost()
-                            .small()
-                            .icon(IconName::ChevronDown)
-                            .accessibility_label("Open in another editor")
-                            .dropdown_menu(move |menu, _, _| {
-                                OPEN_CHOICES.iter().fold(menu, |menu, (name, editor)| {
-                                    let (this, editor) = (menu_this.clone(), editor.clone());
-                                    menu.item(PopupMenuItem::new(format!("Open in {name}")).on_click(
-                                        move |_, _, cx| {
-                                            let editor = editor.clone();
-                                            this.update(cx, |this, cx| {
-                                                this.open_with(Some(editor), cx)
-                                            });
-                                        },
-                                    ))
-                                })
-                            }),
+                        div()
+                            .id("details-open-hairline")
+                            .absolute()
+                            .left(px(-0.5))
+                            .top(px((ROW - 16.) / 2.))
+                            .w(px(1.))
+                            .h(px(16.))
+                            .when(lit, move |d| d.bg(hairline))
+                            .group_hover(SPLIT_GROUP, move |s| s.bg(hairline))
+                            .probe(),
                     )
+                    .child(chevron)
                     .probe(),
             )
             .probe()
@@ -385,6 +517,10 @@ impl ThreadDetails {
         let branch = row_frame("details-branch", palette)
             .named(gpui_kit::Role::Label, format!("Branch {}", git.branch_label()))
             .text_color(ink.hsla())
+            .hover({
+                let fill = hover_fill(cx);
+                move |s| s.bg(fill)
+            })
             .tooltip(tip(git.tooltip()))
             .child(row_icon(IconName::GitBranch, palette))
             .child(
@@ -421,7 +557,7 @@ impl ThreadDetails {
             "Push".to_string()
         };
         let note = state.note();
-        let hover = palette.accent.hsla();
+        let hover = hover_fill(cx);
         let this = cx.entity();
         let mut push = row_frame("details-push", palette).tooltip(tip(state.tooltip()));
         push = if can_push {
@@ -478,17 +614,19 @@ impl ThreadDetails {
 
     fn changes_row(&self, row: &ChangesRow, palette: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let this = cx.entity();
-        let hover = palette.accent.hsla();
+        let hover = hover_fill(cx);
         let (added, removed) = row.counts();
+        let mono = cx.theme().mono_font_family.clone();
+        let tip_row = row.clone();
         row_frame("details-changes", palette)
             .control(
                 gpui_kit::Role::Button,
-                format!("Changes against {}: {added} {removed}", row.against),
+                format!("Changes, {}: {added} {removed}", ChangesRow::LABEL.to_lowercase()),
                 palette.ring.hsla(),
             )
             .cursor_pointer()
             .hover(move |s| s.bg(hover))
-            .tooltip(tip(row.tooltip()))
+            .tooltip(move |window, cx| super::details_tip::view(tip_row.clone(), window, cx))
             .on_click(move |_, _, cx| {
                 this.update(cx, |this, cx| this.open_diff(cx));
             })
@@ -508,9 +646,8 @@ impl ThreadDetails {
                             .min_w_0()
                             .truncate()
                             .font_weight(FontWeight::NORMAL)
-                            .text_size(text::XS.size)
                             .text_color(palette.muted_foreground.hsla())
-                            .child(format!("vs {}", row.against))
+                            .child(ChangesRow::LABEL)
                             .probe(),
                     )
                     .probe(),
@@ -520,19 +657,29 @@ impl ThreadDetails {
                     .id("details-counts")
                     .flex()
                     .flex_shrink_0()
-                    .gap(px(6.))
+                    .gap(px(8.))
+                    .pl(px(8.))
+                    .font_family(mono)
                     .text_size(text::XS.size)
                     .child(
                         div()
                             .id("details-added")
-                            .text_color(palette.success_foreground.hsla())
+                            .text_color(if row.added > 0 {
+                                palette.success_foreground.hsla()
+                            } else {
+                                palette.muted_foreground.hsla()
+                            })
                             .child(added)
                             .probe(),
                     )
                     .child(
                         div()
                             .id("details-removed")
-                            .text_color(palette.error_foreground.hsla())
+                            .text_color(if row.removed > 0 {
+                                palette.error_foreground.hsla()
+                            } else {
+                                palette.muted_foreground.hsla()
+                            })
                             .child(removed)
                             .probe(),
                     )
@@ -543,14 +690,23 @@ impl ThreadDetails {
     }
 
     /// The context row: a label, a bar and `27k / 200k`.
-    fn context_row(&self, used: usize, max: usize, palette: &Palette) -> AnyElement {
+    fn context_row(&self, used: usize, max: usize, palette: &Palette, cx: &App) -> AnyElement {
         let ratio = context_ratio(used, max);
         let hot = ratio >= 0.9;
+        // t3code's `UsageRow`: the fill `bg-foreground/80` (warning when nearly full), the track
+        // `bg-muted-foreground/30`, `/20` in a dark theme, 3 px tall, the fill at least 6 px.
         let fill = if hot {
             palette.warning.hsla()
         } else {
-            palette.muted_foreground.hsla()
+            palette.foreground.hsla().opacity(0.8)
         };
+        let track = palette.muted_foreground.hsla().opacity(
+            if cx.design_theme().appearance.is_dark() {
+                0.2
+            } else {
+                0.3
+            },
+        );
         let numbers = format!("{} / {}", format_tokens(used), format_tokens(max));
         let tooltip = context_tooltip(used, max);
         div()
@@ -571,14 +727,15 @@ impl ThreadDetails {
                     .id("context-bar")
                     .flex_1()
                     .min_w(px(24.))
-                    .h(px(4.))
+                    .h(px(3.))
                     .rounded_full()
-                    .bg(palette.muted_foreground.hsla().opacity(0.25))
+                    .bg(track)
                     .child(
                         div()
                             .id("context-fill")
                             .h_full()
-                            .w(relative(ratio.max(0.02)))
+                            .w(relative(ratio))
+                            .when(ratio > 0., |d| d.min_w(px(6.)))
                             .rounded_full()
                             .bg(fill)
                             .probe(),
@@ -609,11 +766,42 @@ fn tip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> gpui_
     move |window, cx| crate::design::tooltip::view(text.clone(), None, window, cx)
 }
 
+/// The editor menu: a row per entry (logo and name; the default one also shows the key of
+/// `Ctrl+O`, which GPUI Kit draws from the binding of the action the row names), the width of the
+/// rows of the card. They are Kit menu items, so each has a name for a screen reader and the
+/// menu has its arrows, Enter and Escape.
+fn editor_menu(
+    menu: PopupMenu,
+    entries: &[MenuEntry],
+    card: &Entity<ThreadDetails>,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    let palette = cx.design_theme().palette;
+    entries.iter().fold(menu.min_w(px(WIDTH - 12.)), |menu, entry| {
+        let (card, editor) = (card.clone(), entry.choice.editor.clone());
+        let item = PopupMenuItem::new(entry.choice.name.clone())
+            .icon(editor_menu_icon(entry.choice.icon, &palette))
+            .on_click(move |_, _, cx| {
+                let editor = editor.clone();
+                card.update(cx, |card, cx| card.open_with(Some(editor), cx));
+            });
+        menu.item(if entry.default {
+            item.action(Box::new(crate::keymap::OpenInEditor))
+        } else {
+            item
+        })
+    })
+}
+
 impl Render for ThreadDetails {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = cx.design_theme().palette;
         let info: Option<HeaderInfo> = self.thread.read(cx).header().cloned();
-        let editor = self.app.read(cx).editor().clone();
+        let (choice, installed) = {
+            let app = self.app.read(cx);
+            let installed = app.editors().to_vec();
+            (default_choice(app.editor(), &installed), installed)
+        };
         let context = self
             .app
             .read(cx)
@@ -626,7 +814,7 @@ impl Render for ThreadDetails {
             if folder_here {
                 sections.push(section(
                     "details-workspace",
-                    vec![self.open_row(&editor, &palette, cx)],
+                    vec![self.open_row(&choice, &installed, &palette, cx)],
                     &palette,
                     sections.is_empty(),
                 ));
@@ -643,7 +831,7 @@ impl Render for ThreadDetails {
                     .id("details-usage")
                     .when(!first, |d| d.border_t_1().border_color(palette.border.hsla()))
                     .py(px(6.))
-                    .child(self.context_row(used, max, &palette))
+                    .child(self.context_row(used, max, &palette, cx))
                     .probe()
                     .into_any_element(),
             );

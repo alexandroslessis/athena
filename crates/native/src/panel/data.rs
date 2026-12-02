@@ -448,6 +448,32 @@ pub fn find_on_path(path_var: &OsStr, name: &str) -> Option<PathBuf> {
         .find(|candidate| candidate.is_file())
 }
 
+/// Where editors install themselves when the installer did not put them on the `PATH` (Zed's
+/// installer adds its `bin` folder to the user's own `PATH` only, which a program started from
+/// the Start menu may not have). `env` reads an environment variable.
+pub fn known_editor_dirs(env: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(local) = env("LOCALAPPDATA").map(PathBuf::from).filter(|p| p.is_absolute()) {
+        dirs.push(local.join("Programs").join("Zed").join("bin"));
+        dirs.push(local.join("Programs").join("Microsoft VS Code").join("bin"));
+    }
+    if let Some(files) = env("ProgramFiles").map(PathBuf::from).filter(|p| p.is_absolute()) {
+        dirs.push(files.join("Zed").join("bin"));
+        dirs.push(files.join("Microsoft VS Code").join("bin"));
+    }
+    dirs
+}
+
+/// [`find_on_path`], then the editors' usual install folders ([`known_editor_dirs`]).
+pub fn find_program(path_var: &OsStr, name: &str) -> Option<PathBuf> {
+    find_on_path(path_var, name).or_else(|| {
+        known_editor_dirs(&|key| std::env::var_os(key))
+            .into_iter()
+            .map(|dir| dir.join(name))
+            .find(|candidate| candidate.is_file())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -631,6 +657,21 @@ mod tests {
                 ("src/a.rs".to_string(), 'M'),
             ]
         );
+    }
+
+    #[test]
+    fn editors_are_looked_for_where_their_installers_put_them() {
+        let env = |key: &str| match key {
+            "LOCALAPPDATA" => Some(std::ffi::OsString::from(r"C:\Users\a\AppData\Local")),
+            "ProgramFiles" => Some(std::ffi::OsString::from(r"C:\Program Files")),
+            _ => None,
+        };
+        let dirs = known_editor_dirs(&env);
+        assert!(dirs.contains(&PathBuf::from(r"C:\Users\a\AppData\Local\Programs\Zed\bin")));
+        assert!(dirs.contains(&PathBuf::from(r"C:\Program Files\Microsoft VS Code\bin")));
+        // No variable, no folder; a relative value is not trusted.
+        assert!(known_editor_dirs(&|_| None).is_empty());
+        assert!(known_editor_dirs(&|_| Some("relative".into())).is_empty());
     }
 
     #[test]

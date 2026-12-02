@@ -719,3 +719,207 @@ branch").
   is refused, or killed after 30 s, by design, so a remote needing an interactive login fails with git's message.
 - Tab order through the card and Narrator reading the armed Push on a live window; the 100% and 150% pictures.
 - The card observes the composer of the moment the thread opened (the frame makes both in the same update; fine today).
+
+### CP8.2.5 — The details card, as t3code has it
+Worktree: C:\Users\alexandros\repos\hermes-rs-n8   Branch: native/p8-trial   Model: Sonnet 5.5 (subagent)
+Uncommitted. A follow-up the user asked for after using CP8.2. References: `reference/t3code/details-*` (six images) and
+t3code's source (`ThreadDetailsPanel.tsx`, `threadDetailsPanelStyles.ts`, `OpenInPicker.tsx`, `GitActionsControl.tsx`,
+`ChangeBreakdownGrid.tsx`, `packages/shared/src/changedFileKind.ts`).
+
+#### What was built
+- **The card never covers the text** (`details::room_beside_lane`, `fits_beside_lane`; `Workspace::details_fit` / `details_hidden` /
+  `details_shown`). The thread area's width is read every frame: the text column is `min(736, width - 32)` wide and centred, and the
+  card (280) with its 12 px margin from the edge and 12 px from the column needs `(width - column) / 2 >= 304`, so 1344 px with the
+  full column. No room: the card is not drawn; room again (panes resized, sidebar or right panel closed, window grown): it comes
+  back by itself. The title-bar toggle is now a **manual hide** (`native-ui.json` `details: false`); it survives resizing, and it is
+  disabled (tooltip as before) while there is no room, so the card is never forced over the text. An old `details: true` from
+  CP8.2 now means "automatic". The 1320 px rule is gone.
+- **Hover shapes, as t3code's `threadDetailsPanelStyles.ts`**: a row is one rounded rectangle (8 px, row 32 px). The "Open in" row
+  is a rectangle with two parts, the button and a 32 px chevron part: the pointer anywhere on it fills the whole rectangle (white
+  at 8% in a dark theme, black at 3.5% in a light one: `details::hover_fill`) and the part under the pointer a second fill on top,
+  so it is lighter still; the chevron part stays lit while its menu is open (t3code: `data-popup-open`). Branch, Push and Changes
+  are one rectangle each with one level (see deviations). The old look (a separate small rounded box around the chevron) is gone.
+  Looked at pixel by pixel in the snapshot (zoomed 2x, both themes): one outer rounded rectangle, the inner edge of the lit half
+  straight, the outer corners 8 px.
+- **Open in <editor> with its icon.** *Why it said "Open in editor":* Settings ▸ General's editor is **Automatic** by default, and
+  `open_label` printed "Open in editor" for Automatic (and for a custom command) without asking which editor Automatic would start.
+  Now `settings::editor::installed` finds the editors (Zed, then VS Code; `Backend::editors`, read once when the model attaches
+  the backend) and `default_choice` resolves the setting: Automatic is the first found, else File Explorer; Zed / VS Code /
+  System default are named as chosen; a custom command is named after its program. The button shows that editor's logo and
+  "Open in Zed". Zed's installer only adds its `bin` folder to the user's own `PATH`, so a program started from the Start menu may
+  not see it: `panel::data::find_program` also looks in `%LOCALAPPDATA%\Programs\Zed\bin`, `Microsoft VS Code\bin` and
+  `%ProgramFiles%` (used for detection and for launching).
+- **"Choose editor"** (tooltip on the chevron, also its accessible name) opens a Kit menu: the editors found, each with its logo,
+  the default one with `Ctrl+O` (drawn by Kit from the binding of the action the row names), then **File Explorer** (a folder
+  glyph) which shows the folder in Windows Explorer. A choice opens the folder in that editor this once. **`Ctrl+O` is a real
+  command** ("Open in editor", id `editor.openFavorite`, t3code's name for it, group Files; palette and Keybindings page list it;
+  `no_two_actions_share_a_key_in_the_same_context` and the terminal pass-through test are green with it).
+- **Icons.** Zed's logo is copied from t3code (`Icons.tsx`; its single path) to `crates/native/assets/icons/editor-zed.svg`, with
+  `licenses/MIT-t3code.txt` and a row in `THIRD_PARTY_NOTICES.md`. t3code's VS Code and File Explorer icons are multi-colour with
+  gradients and filters; GPUI paints an SVG as a one-colour mask, so I **drew** simple matching glyphs (`editor-vscode.svg`, a
+  ribbon; `editor-file-explorer.svg`, a two-tone folder) and tint them blue and yellow. Not copied from anywhere.
+- **Tooltips.** Branch row: its tooltip as before (branch, changed files, ahead/behind). Push row: its tooltip says what Push does
+  or why it is disabled (t3code's is "Commit"; this app has no commit action, so the row stays **Push**, see deviations). Changes row:
+  `details_tip.rs`, one tooltip with the **label "Uncommitted"** above and the **table** under it: Code, Tests, Mocks, Generated,
+  Docs (only the kinds that have changes), a rule, Total; mono numbers, additions green, deletions red; with no changed lines only
+  the label. The row's secondary text reads **"Uncommitted"** (the working tree against `HEAD`), "vs origin/main" and everything
+  that computed it (`GitSummary::vs_base`, `BaseChanges`, `base_changes`, about six git processes per header read) are gone; one
+  `review_list("uncommitted")` runs instead, only when files changed.
+- **The Code / Tests / Generated sort** (`thread/change_kinds.rs`): t3code's `classifyChangedFile` in `packages/shared`, by the path
+  alone: lockfiles and build output are generated; mocks, fixtures and snapshots are kept apart from tests; tests by name
+  (`.test.`, `.spec.`, `_test.go`, `test_x.py`, `FooTest.java`...) or by folder (`tests`, `e2e`, `cypress`...); prose is docs
+  (`.md`, `.txt` but not `requirements.txt`); the rest is code, and the order of the checks matters. Written afresh as plain string
+  comparisons instead of t3code's regular expressions, with the same lists; header cites the file. (The `GENERATED_*` / `DIRS`
+  names are data, the same as in t3code, MIT.)
+- **Gallery** (`thread-details`, both t3code themes): new states `hover-label`, `hover-chevron`, `hover-branch`, `hover-changes`,
+  `menu` (a new `Interaction::Click`; the real Kit menu open under the row, chevron lit) and `changes-tip` / `changes-tip-small`
+  (the tooltip bubble).
+
+#### Deviations from the plan, and why
+1. **No chevron on the branch, Push and Changes rows.** t3code has one on branch and Commit (a menu of branches, a menu of commit
+   and pull-request actions). This app has neither menu, and a chevron that opens nothing would be a lie, so those rows are one
+   rounded rectangle with **one** hover level (what t3code's Changes row has). Only the "Open in" row has two parts. If the user
+   wants chevron-shaped rows there, they need a menu behind them (a branch list would need a core call to switch branches).
+2. **Push stays Push** (t3code: Commit). Two-click confirmation, disabled reasons and tooltips are unchanged.
+3. **A menu choice opens the folder once**; it does not change the default, which stays the Settings ▸ General choice. (t3code's
+   card menu does the opposite: a choice only makes that editor the new default and opens nothing; `OpenInPicker.tsx`,
+   `presentation` "toolbar".) The user's setting is the one source of truth here.
+4. **One tooltip, not two.** t3code shows a label tooltip on the "Uncommitted" text and the table under the row at once; GPUI shows
+   one tooltip per pointer, so the view holds both bubbles, label above the table. It also shows when the pointer is anywhere on the
+   row, not only on the word.
+5. **The menu is Kit's `PopupMenu`** (themed by the app's Kit theme: its selection highlight is Kit's, not the stacked white 8% of
+   the card rows). Items are Kit `Item`s so each has a name for a screen reader (an element item has none: the a11y story test
+   failed on it); their icons are drawn at Kit's menu size (12 px), smaller than t3code's 16 px.
+6. **No "hidden" gallery state.** Hiding is the workspace's decision, not the card's: it is covered by layout tests that open and
+   close the right panel and the sidebar and resize the window across the threshold both ways (a card hidden or shown is just
+   absent or present in the dump). A story could only draw nothing.
+7. **The table's Total is the row's total** (`git status`'s numbers, as t3code), while the kinds come from `review_list`: when one
+   file is both staged and modified again the two can differ by a few lines.
+8. **A running app locked the build for a while.** During the work `target\claude\debug\hermes-native.exe` was in use by a process that was not mine (started from that path with no arguments: most likely the user trying CP8.2), so I built into a second folder (`target/cp825`, deleted at the end) and did not stop it. When it had gone, the final `check.ps1` ran as written in `target\claude`.
+
+#### Tests
+`CARGO_TARGET_DIR=target/cp825` (see deviation 8). New or changed:
+- `thread/change_kinds.rs`: 6 tests, one per rule and the order of the checks.
+- `settings/editor.rs`: which editor is the default and what it is called (installed, none, chosen, custom).
+- `panel/data.rs`: where editors are looked for besides the `PATH`.
+- `thread/header_tests.rs` `mod details`: the threshold (1344 px) and the real column's right edge against the card; the panes and
+  the window resized across the threshold both ways with a manual hide kept through it; the toggle (disabled without room);
+  hover: at rest, on the label, on the chevron, on each one-part row, after leaving (painted alpha of every part); the rectangle
+  spanning the row (button + chevron = the split, 32 px); "Open in Zed" and "Choose editor" names; the menu entries; the menu open
+  (chevron kept lit), a choice, Escape, `Ctrl+O`, arrows and Enter; the Changes row's label and table; `git_state` against a real
+  repository (uncommitted lines sorted code / tests / generated / docs) and the core's push.
+- `gallery/details.rs`: the fills in **both** themes, the open menu under the row, the tooltip table (rows in order, numbers aligned).
+- `keymap`, `palette`, `a11y_tests` (menu items named; handlers on controls) green with the new command.
+
+#### Results
+- `scripts/native/check.ps1` (no `-Update`): build ok, `cargo test -p hermes-native` ok (770 passed, 2 ignored), snapshots **fail as intended on 2 images, none accepted**:
+  - `target\claude\snapshots	hread-details-t3-light.diff.png` (actual beside it, `.actual.png`)
+  - `target\claude\snapshots	hread-details-t3-dark.diff.png` (actual beside it, `.actual.png`)
+  Both: the story grew from 2 to 9 states (1220 to 4990 px wide), so the whole image differs; every other story is unchanged. I looked at the actuals myself (cropped, both themes): rows, hover shapes, menu and tooltip table as described above; the zoomed hover shape is one outer rounded rectangle with the lit half's inner edge straight. They need the visual check before any `-Update`.
+- `cargo build --workspace --locked`: ok (Hermes's `dist-webapp` copied from the main checkout for the run, removed after). `cargo test -p hermes_core`, `hermes-desktop`: not run (no shared crate changed).
+- `native-thread-check.ps1` ok, `native-approval-check.ps1` ok, `a11y-check.ps1` ok. `clean-test-temp.ps1`: dry run 22 test folders, `-Delete` removed 22. No process of ours left.
+- Not run: clippy, rustfmt, the 100% / 150% pictures.
+
+
+#### User checklist
+1. Open a thread in a repository with the window maximised (1920 wide, sidebar open): the card is at the top right. Its first row reads
+   **Open in Zed** with Zed's logo (or VS Code / File Explorer, whatever Settings ▸ General chooses; with Automatic, the first of
+   Zed, VS Code, else File Explorer).
+2. Hover the words "Open in Zed": the whole row lights a little and the left part is lighter. Hover the chevron at the right: the
+   same, the chevron part lighter, as one rounded rectangle. Hover the branch row, Push and Changes: each lights as one rounded
+   rectangle.
+3. Hover the chevron and wait: the tooltip says **Choose editor**. Click it: a menu lists Zed (with **Ctrl+O**), VS Code (if installed)
+   and File Explorer. Click File Explorer: Windows Explorer shows the thread's folder. Press Escape on the open menu: it closes. With the
+   keyboard: Tab to the chevron, Enter, the arrows, Enter.
+4. Press **Ctrl+O** anywhere in the window: the folder opens in the editor named on the button. (In a terminal tab Ctrl+O still reaches the shell.)
+5. Hover **Changes**: a small tooltip says **Uncommitted** and under it a table: Code, Tests, Generated, Total with green additions and red
+   deletions. The row itself reads "Changes  Uncommitted  +N -M" (no "vs origin/main").
+6. Resize: drag the border of the right panel (or open it with Ctrl+Alt+B) so the text column would touch the card: the card goes by
+   itself; close the panel or widen the window: it comes back with no click. The card never covers the text.
+7. Click the title bar's first toggle (the card is shown): it hides. Open and close the right panel, resize the window: it stays hidden.
+   Click again: it is back. While there is no room the button is dimmed and does nothing; hover it: the tooltip says there is no
+   room beside the text and to widen the window or narrow the sidebar or the right panel.
+8. Push is still Push: first click "Click again to push", second pushes; greyed with a reason when there is nothing to push.
+9. Look closely at the "Open in Zed" row while hovering it: a thin vertical line appears between the label and the chevron (and
+   stays while the menu is open); at rest the row has no line. The chevron is the same small size as the other row icons.
+10. Keyboard: Tab until "Open in Zed" has the focus ring, Tab once more to the chevron, press Enter (or Space): the menu opens;
+    Escape closes it and the ring is back on the chevron.
+
+#### For the reviewer
+1. **Rows without a menu have no chevron** (deviation 1): the user asked for the chevron shape on branch / Push / Changes too; that needs menus behind them. Decide whether to build a branch list and a commit action, or accept this.
+2. The "Open in" menu is Kit's `PopupMenu`: its hover/selection look and its 12 px icons are Kit's, not t3code's stacked fill and 16 px icons. The menu items are named for a screen reader (an element item would not be).
+3. Zed's logo path is copied from t3code (MIT, licence file and notice row added); VS Code and File Explorer glyphs are my own single-colour drawings tinted blue and yellow. Check the licence wording in `THIRD_PARTY_NOTICES.md`.
+4. A menu choice opens once and does not change the default (t3code makes it the default). Say if the user wants that.
+5. One combined tooltip instead of two (GPUI limit); it also shows over the whole row.
+6. `vs_base` / `base_changes` and their git calls were removed; the header read now does one `review_list`. Not timed on a large repository.
+7. Ctrl+O is passed to the shell while a terminal has focus (not in `RESERVED_IN_TERMINAL`); elsewhere it opens the folder. It is also bound while typing in the composer (no text-edit use of Ctrl+O there; the key-shadow test is green).
+8. t3code states I could not capture: the "Open in Zed" tooltip over the label, the open menu with a highlighted row, the light-theme card, hover on a row that has a chevron-less layout.
+9. The `window.resize` + `bounds_changed` trick in the resize test relies on the test platform; it works in this GPUI snapshot.
+10. `Interaction::Click` was added to the gallery harness (`gallery/mod.rs`, `view.rs`).
+
+### Review (Claude Opus 5.5, 2026-12-02)
+Fresh reviewer, worktree only. There was no separate visual check, so I compared the cropped story pictures (both themes, 200%)
+with the user's six references and t3code's source (`threadDetailsPanelStyles.ts`, `OpenInPicker.tsx`, `ThreadDetailsUsage.tsx`,
+`ChangeBreakdownGrid.tsx`, `changedFileKind.ts`).
+
+**Fixed (visual, to t3code's values)**
+1. **Chevron glyph 24 px -> 16 px** (`THREAD_DETAILS_PANEL_CHEVRON_CLASS` `size-4`). Kit draws an icon button's glyph at 3/4 of the
+   button, so the chevron was oversized next to the 16 px row icons. Now a 21.3 px Kit button stretched to the 32 px part (click
+   target and focus ring unchanged; test asserts 32 x 32).
+2. **The split hairline** (`THREAD_DETAILS_PANEL_SPLIT_SEPARATOR_CLASS`): 1 x 16 px of the border colour at 65% between label and
+   chevron, shown only while the row is hovered or its menu is open (GPUI `group_hover`); tested at rest and on hover.
+3. **Row text 14 px -> 13 px** (`text-[13px]`, as the module header already claimed). "Uncommitted" now fits beside the counts.
+4. **Context bar**: 3 px tall (was 4), track muted at 20% dark / 30% light (was 25%), fill `foreground/80` (was muted grey), at least
+   6 px once above 0 (was 2%).
+
+**Fixed (behaviour, docs)**
+5. The disabled details toggle said only "Toggle thread details": it now says why (`workspace::DETAILS_NO_ROOM`, also its
+   accessible name; tested).
+6. New keyboard test `the_details_cards_editor_menu_opens_from_the_keyboard_and_gives_the_focus_back` (real Tab walk under Kit's
+   Root: "Open in Zed", then "Choose editor"; Enter and Space open the menu; Escape closes; focus back on the chevron). The
+   implementer's keyboard test only clicked.
+7. Editor-not-found messages said "not on the PATH" though the install folders are searched too: reworded.
+8. Docs: deviation 3 was wrong about t3code (its card menu sets the default and opens nothing); the reference README had its
+   CP8.2.5 table twice; `details_tip.rs` named a story state that does not exist; user checklist items 7, 9, 10 added.
+
+**Checked, no change**
+- Auto-hide: `room_beside_lane` uses `view::LANE` and the new `view::ROW_PAD` (the timeline's own constants); `main_width` is
+  recomputed every render from the window width minus the sidebar and right panel, so it follows pane drags, toggles and window
+  resizes (test crosses the threshold both ways for each). No flicker: the card is an overlay and does not change the width it is
+  judged by, so there is no feedback loop and no hysteresis is needed. Manual hide survives (tested).
+- Editors: detected once when the backend attaches (a few file stats, cached in `AppModel`), never per frame; no registry access;
+  launching uses `Command::new(program).args([...])` (no shell string; `code.cmd` goes through Rust's own batch-argument escaping),
+  in `background_spawn`. Automatic = Zed, VS Code, else File Explorer (which opens the folder in Explorer, not a reveal).
+- `Ctrl+O`: decision, keep it passed to the shell in a terminal (readline's operate-and-get-next, nano's save); everywhere else it
+  opens the folder. Key-shadow and pass-through tests green.
+- `change_kinds.rs` against `changedFileKind.ts` rule by rule: same lists and order; both slashes; byte slicing only at ASCII dots
+  (no panic on non-ASCII names). Two unreachable-in-practice differences: a name ending in a bare dot (`a.mock.`) and a dotfile
+  stem (`.mock.ts`) classify differently from the regex.
+- Licence: `licenses/MIT-t3code.txt` is t3code's LICENSE; the Zed path is byte-identical to `Icons.tsx`; the notice row is accurate.
+- `vs origin/main` removal: no reference left to `vs_base`, `BaseChanges`, `base_changes`; Push confirm, disabled reasons and the
+  context bar tests are intact.
+
+**Snapshots accepted**: `thread-details-t3-light`, `thread-details-t3-dark` only (9 states, looked at cropped: rest, long names,
+no repository, hover label, hover chevron with hairline, hover branch, hover Changes, open menu, the two tooltips).
+
+**What still differs from t3code** (left, with the reason): no chevron on branch and Push rows and Push instead of Commit (no
+menus behind them; deviation 1, user's call); the Changes tooltip is one bubble placed by GPUI under the pointer, not "Uncommitted"
+above the row plus the table below (one tooltip per element in GPUI); tooltips of the two "Open in" parts are not forced above
+(t3code `side="top"`); the menu is Kit's (12 px icons, Kit highlight); VS Code and File Explorer glyphs are single-colour
+drawings, not t3code's multicolour logos; no "Add project script" row.
+
+**Not verified**: 100% and 150% pictures; a real editor launch and Explorer on this machine (fixture only); t3code light theme and
+an open menu with a highlighted row (no references); Narrator on a live window.
+
+**Checks** (`CARGO_TARGET_DIR=target/claude`): `scripts/native/check.ps1` all ok (final run without `-Update`, after accepting
+the two images above; `cargo test -p hermes-native` 771 passed, 2 ignored); `cargo test -p hermes_core` 169 passed;
+`cargo build --workspace --locked` ok (Hermes's `dist-webapp` copied from the main checkout for the run, removed after);
+`native-thread-check.ps1` ok; `native-approval-check.ps1` ok; `a11y-check.ps1` ok; `clean-test-temp.ps1`: dry run 15 `.tmp*` test
+folders (4.6 MB), `-Delete` removed 15. `cargo test -p hermes-desktop` not run (no shared crate changed). Only
+`keyboard_tests.rs` was rustfmt-clean before and was formatted; the other touched files were not clean at `HEAD` and were left.
+No process of ours left running.
+
+**Incident**: a PowerShell `[IO.File]` call with a relative path resolved against the main checkout and wrote three files there
+(`keyboard_tests.rs`, `settings/editor.rs`, the reference README); noticed at once and restored with `git checkout --` (main
+was clean before; `git status` clean after). Nothing was committed or pushed there.
+

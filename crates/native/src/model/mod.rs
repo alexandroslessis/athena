@@ -40,7 +40,7 @@ use hermes_core::CoreEvent;
 use hermes_runtime::TurnStatus;
 
 use crate::design::toast::{Kind, ToastSpec};
-use crate::settings::editor::Editor;
+use crate::settings::editor::{Editor, EditorChoice};
 use crate::sidebar::data::{Marks, Op, Snapshot};
 use crate::thread::composer::ask::{Asks, Request};
 use crate::thread::composer::data::{Picks, SendRequest};
@@ -171,6 +171,9 @@ pub struct AppModel {
     first_prompt: Option<FirstPrompt>,
     /// The editor "open in editor" starts (Settings ▸ General), handed to every backend.
     editor: Editor,
+    /// The editors found on this machine (read once when the backend is attached): the details
+    /// card's "Open in" button and its menu.
+    editors: Vec<EditorChoice>,
     /// The skills curator's run, from the core's `CuratorStarted` and `CuratorFinished` events
     /// (Settings ▸ Maintenance shows it).
     curator: CuratorRun,
@@ -230,6 +233,7 @@ impl AppModel {
             first_prompt: None,
             open_when_listed: None,
             editor: Editor::default(),
+            editors: Vec::new(),
             curator: CuratorRun::default(),
             reviews: Vec::new(),
             learning_revision: 0,
@@ -315,6 +319,7 @@ impl AppModel {
             }));
         }
         backend.set_editor(self.editor.clone());
+        self.editors = backend.editors();
         self.backend = Some(backend);
     }
 
@@ -329,6 +334,11 @@ impl AppModel {
     /// The editor in use.
     pub fn editor(&self) -> &Editor {
         &self.editor
+    }
+
+    /// The editors found on this machine (Zed, VS Code), as the backend reported them.
+    pub fn editors(&self) -> &[EditorChoice] {
+        &self.editors
     }
 
     /// The reviews that finished since the app started, newest first.

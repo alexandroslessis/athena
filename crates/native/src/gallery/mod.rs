@@ -98,6 +98,8 @@ pub enum Interaction {
     Press(&'static str),
     /// Keyboard focus is on the element with this id (reached by Tab order).
     Focus(&'static str),
+    /// The element with this id was clicked (a menu it opens stays open, CP8.2.5).
+    Click(&'static str),
 }
 
 /// Lists the stories; the gallery and the snapshot harness both iterate [`all`].
@@ -254,6 +256,12 @@ pub fn interact(interaction: Interaction, window: &mut Window, cx: &mut App) {
             window.hover(id, cx);
             let center = window.find(id).bounds().center();
             window.pointer_down(center, MouseButton::Left, cx);
+        }
+        Interaction::Click(id) => {
+            window.hover(id, cx);
+            let center = window.find(id).bounds().center();
+            window.pointer_down(center, MouseButton::Left, cx);
+            window.pointer_up(center, MouseButton::Left, cx);
         }
         Interaction::Focus(id) => {
             // Tab order, as a keyboard user gets there; a story has few tab stops. A key press

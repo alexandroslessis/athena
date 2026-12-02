@@ -13,6 +13,8 @@
 use hermes_core::export::Format;
 use hermes_core::git::RepoStatus;
 
+use super::change_kinds::Breakdown;
+
 /// How a git status of the thread's folder reads: no folder, not a repository, or a repository.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum GitState {
@@ -22,16 +24,6 @@ pub enum GitState {
     /// same way: `repo_status` is `None`).
     NoRepo,
     Repo(GitSummary),
-}
-
-/// What the branch changed against the repository's trunk: committed work and the working tree
-/// together, as t3code's "Changes vs origin/main" counts it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct BaseChanges {
-    /// The branch compared with (`origin/main`).
-    pub base: String,
-    pub added: u64,
-    pub removed: u64,
 }
 
 /// A repository's state as the header shows it.
@@ -56,9 +48,9 @@ pub struct GitSummary {
     /// Lines added and removed against `HEAD` (untracked files' lines are in `added`).
     pub added: u64,
     pub removed: u64,
-    /// The same against the trunk (the thread details' "Changes vs origin/main"); `None` when the
-    /// repository has none to compare with.
-    pub vs_base: Option<BaseChanges>,
+    /// The same lines sorted by the kind of file (code, tests, mocks, generated, docs): the
+    /// details card's "Changes" tooltip.
+    pub kinds: Breakdown,
 }
 
 impl GitSummary {
@@ -77,24 +69,17 @@ impl GitSummary {
             conflicted: status.count(|f| f.conflicted),
             added: status.added,
             removed: status.removed,
-            vs_base: None,
+            kinds: Breakdown::default(),
         }
     }
 
-    /// What the details card's "Changes" row says: the lines against the trunk when there is one
-    /// (`vs origin/main`), else the working tree's against `HEAD` (`vs HEAD`).
+    /// What the details card's "Changes" row says: the working tree's lines against `HEAD`
+    /// ("Uncommitted").
     pub fn changes_row(&self) -> ChangesRow {
-        match &self.vs_base {
-            Some(base) => ChangesRow {
-                against: base.base.clone(),
-                added: base.added,
-                removed: base.removed,
-            },
-            None => ChangesRow {
-                against: "HEAD".to_string(),
-                added: self.added,
-                removed: self.removed,
-            },
+        ChangesRow {
+            added: self.added,
+            removed: self.removed,
+            kinds: self.kinds,
         }
     }
 
@@ -228,16 +213,20 @@ impl PushState {
     }
 }
 
-/// The details card's "Changes" row.
+/// The details card's "Changes" row: the working tree's lines against `HEAD`, which the row calls
+/// "Uncommitted" ([`ChangesRow::LABEL`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChangesRow {
-    /// What the lines are counted against (`origin/main`, `HEAD`).
-    pub against: String,
     pub added: u64,
     pub removed: u64,
+    /// The same lines by kind of file, for the tooltip's table.
+    pub kinds: Breakdown,
 }
 
 impl ChangesRow {
+    /// The row's secondary text.
+    pub const LABEL: &'static str = "Uncommitted";
+
     /// `+233` and `-2` (a thousands comma).
     pub fn counts(&self) -> (String, String) {
         (
@@ -246,19 +235,16 @@ impl ChangesRow {
         )
     }
 
-    /// The tooltip: what is counted, in a sentence.
+    /// What the row is for the screen reader and for a plain tooltip: what is counted, in a
+    /// sentence.
     pub fn tooltip(&self) -> String {
         let (added, removed) = self.counts();
-        if self.against == "HEAD" {
-            return format!(
-                "{added} {removed} lines changed against HEAD (uncommitted changes). Click to open the diff."
-            );
-        }
-        // The diff tab has no "against the trunk" scope yet: say what it will show.
-        format!(
-            "{added} {removed} lines changed against {} (the branch's commits and uncommitted changes). Click to open the diff tab (its scopes are the working tree, the turn and the thread: the branch's commits are not in it).",
-            self.against
-        )
+        format!("{added} {removed} lines changed, not yet committed. Click to open the diff.")
+    }
+
+    /// Whether the tooltip has a table: only when lines changed and the files were sorted.
+    pub fn has_table(&self) -> bool {
+        (self.added > 0 || self.removed > 0) && !self.kinds.rows().is_empty()
     }
 }
 

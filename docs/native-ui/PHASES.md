@@ -650,6 +650,8 @@ Check: layout tests for the hover shapes (the highlighted rectangle spans the ro
 rule, the editor menu entries; snapshots of the card in both themes with a hovered row and an open
 menu; `check.ps1`.
 
+**Built 2026-12-01** (branch `native/p8-trial`, not merged): see `progress/phase-8.md`, *CP8.2.5*.
+
 ### CP8.3 — Projects as containers (L)
 
 - [5] "New project" creates an **empty project** that can hold sessions. Folders are added later with

@@ -73,6 +73,96 @@ impl Editor {
     }
 }
 
+/// Whose logo an editor shows (the details card's "Open in" button and its menu, CP8.2.5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EditorIcon {
+    Zed,
+    VsCode,
+    /// The folder of "File Explorer".
+    FileExplorer,
+    /// An editor the user typed a command for: no logo of its own.
+    Generic,
+}
+
+/// An editor as the details card lists it: what to open with, its name and its logo.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EditorChoice {
+    pub editor: Editor,
+    /// "Zed", "VS Code", "File Explorer": what "Open in <name>" says.
+    pub name: String,
+    pub icon: EditorIcon,
+}
+
+impl EditorChoice {
+    pub fn zed() -> Self {
+        Self {
+            editor: Editor::Zed,
+            name: "Zed".into(),
+            icon: EditorIcon::Zed,
+        }
+    }
+
+    pub fn vs_code() -> Self {
+        Self {
+            editor: Editor::VsCode,
+            name: "VS Code".into(),
+            icon: EditorIcon::VsCode,
+        }
+    }
+
+    /// The system's file manager, which shows the folder.
+    pub fn file_explorer() -> Self {
+        Self {
+            editor: Editor::System,
+            name: "File Explorer".into(),
+            icon: EditorIcon::FileExplorer,
+        }
+    }
+}
+
+/// The editors found on this machine, in the order Automatic picks them (Zed, VS Code). `find`
+/// looks a program up by file name, as for [`plan`].
+pub fn installed(find: &dyn Fn(&str) -> Option<PathBuf>) -> Vec<EditorChoice> {
+    let mut found = Vec::new();
+    if find("zed.exe").is_some() {
+        found.push(EditorChoice::zed());
+    }
+    if ["code.cmd", "code.exe"].iter().any(|name| find(name).is_some()) {
+        found.push(EditorChoice::vs_code());
+    }
+    found
+}
+
+/// What "Open in" opens by default, and what it is called: the user's choice in Settings; with
+/// Automatic the first of `installed`, or the file manager when there is none. A chosen editor
+/// that is not installed keeps its name (opening it says why it cannot).
+pub fn default_choice(editor: &Editor, installed: &[EditorChoice]) -> EditorChoice {
+    match editor {
+        Editor::Auto => installed
+            .first()
+            .cloned()
+            .unwrap_or_else(EditorChoice::file_explorer),
+        Editor::Zed => EditorChoice::zed(),
+        Editor::VsCode => EditorChoice::vs_code(),
+        Editor::System => EditorChoice::file_explorer(),
+        Editor::Custom(command) => {
+            let name = parse_command(command)
+                .ok()
+                .and_then(|(program, _)| {
+                    Path::new(&program)
+                        .file_stem()
+                        .map(|stem| stem.to_string_lossy().to_string())
+                })
+                .unwrap_or_else(|| "editor".to_string());
+            EditorChoice {
+                editor: editor.clone(),
+                name,
+                icon: EditorIcon::Generic,
+            }
+        }
+    }
+}
+
 /// A program to start and its arguments.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EditorCommand {
@@ -123,9 +213,11 @@ pub fn plan(
         Editor::Auto => Ok(zed().or_else(code).map_or(Plan::System, Plan::Run)),
         Editor::Zed => zed()
             .map(Plan::Run)
-            .ok_or_else(|| "Zed is not on the PATH (zed.exe). Pick another editor in Settings.".into()),
+            .ok_or_else(|| {
+                "Zed was not found (zed.exe, on the PATH or in its install folder). Pick another editor in Settings.".into()
+            }),
         Editor::VsCode => code().map(Plan::Run).ok_or_else(|| {
-            "VS Code is not on the PATH (code.cmd). Pick another editor in Settings.".into()
+            "VS Code was not found (code.cmd, on the PATH or in its install folder). Pick another editor in Settings.".into()
         }),
         Editor::System => Ok(Plan::System),
         Editor::Custom(command) => {
@@ -261,6 +353,39 @@ mod tests {
             Plan::Run(command) => command,
             Plan::System => panic!("expected a program to start"),
         }
+    }
+
+    #[test]
+    fn the_open_button_names_the_editor_that_will_open() {
+        let both = |_: &str| Some(PathBuf::from("x"));
+        let found = installed(&both);
+        assert_eq!(
+            found.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(),
+            ["Zed", "VS Code"]
+        );
+        assert_eq!(installed(&only("code.cmd")), vec![EditorChoice::vs_code()]);
+        assert!(installed(&|_: &str| None).is_empty());
+        // Automatic: the first found (Zed's logo for Zed), else the file manager.
+        let zed = default_choice(&Editor::Auto, &found);
+        assert_eq!((zed.name.as_str(), zed.icon), ("Zed", EditorIcon::Zed));
+        assert_eq!(
+            default_choice(&Editor::Auto, &installed(&only("code.cmd"))).name,
+            "VS Code"
+        );
+        assert_eq!(
+            default_choice(&Editor::Auto, &[]),
+            EditorChoice::file_explorer()
+        );
+        // A chosen one is named even when it is not installed; the system's is the file manager.
+        assert_eq!(default_choice(&Editor::VsCode, &[]).name, "VS Code");
+        assert_eq!(default_choice(&Editor::System, &found).name, "File Explorer");
+        // A custom command is named after its program, with no logo of its own.
+        let custom = default_choice(&Editor::Custom(r#""C:\Tools\my editor.exe" {file}"#.into()), &found);
+        assert_eq!((custom.name.as_str(), custom.icon), ("my editor", EditorIcon::Generic));
+        assert_eq!(
+            default_choice(&Editor::Custom(String::new()), &found).name,
+            "editor"
+        );
     }
 
     #[test]

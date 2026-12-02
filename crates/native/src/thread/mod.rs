@@ -14,9 +14,11 @@ use serde::Deserialize;
 
 pub mod ansi;
 pub mod cards;
+pub mod change_kinds;
 pub mod composer;
 pub mod data;
 pub mod details;
+pub mod details_tip;
 pub mod diff;
 pub mod header;
 pub mod header_data;

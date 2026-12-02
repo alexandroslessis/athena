@@ -34,8 +34,12 @@ folder.
 | [syntect](https://github.com/trishume/syntect) | Code highlighting | MIT | (its crate) |
 | [Lucide](https://lucide.dev) icons, © Lucide Icons and Contributors; some derived from Feather, © Cole Bemis | The icons (through `gpui-kit-assets`) | ISC and MIT | `licenses/ISC-lucide.txt` |
 | [Inter](https://github.com/rsms/inter), © The Inter Project Authors | The interface font | SIL OFL 1.1 | `crates/native/assets/fonts/inter/OFL.txt` (installed: `notices/native/Inter-OFL.txt`) |
+| The Zed logo path (`crates/native/assets/icons/editor-zed.svg`), from t3code's `Icons.tsx`, © T3 Tools Inc. The Zed name and logo belong to Zed Industries, Inc. | The "Open in Zed" icon of the thread details card | MIT (t3code's file) | `licenses/MIT-t3code.txt` |
 | One theme, © 2014 GitHub Inc. (Zed's port of Atom's One) | A color theme | MIT | `crates/native/assets/themes/one/LICENSE` |
 | Ayu theme, © 2016 Ike Ku | A color theme | MIT | `crates/native/assets/themes/ayu/LICENSE` |
 
 The layout of the native app follows t3code (MIT, © T3 Tools Inc.) as structure, sizes and colour
-values; no code of it is included.
+values; no code of it is included, except the short pieces of data named above and the rule that sorts
+changed files into code, tests, mocks, generated files and docs (`thread/change_kinds.rs`, written
+afresh from `changedFileKind.ts`'s lists). The icons of VS Code and File Explorer in the "Open in"
+button are drawn for this app (single-colour glyphs), not copied.

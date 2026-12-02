@@ -132,8 +132,10 @@ pub struct UiState {
     pub notifications: bool,
     /// The editor "open in editor" starts (Settings ▸ General, CP7.1).
     pub editor: crate::settings::editor::Editor,
-    /// Whether the thread details card (the box at the top right of the thread, CP8.2) is shown:
-    /// `None` follows the width (shown when the message lane has room for it).
+    /// The thread details card (the box at the top right of the thread, CP8.2): `Some(false)`
+    /// when the user hid it with the title bar's toggle; anything else leaves it to the width
+    /// (shown when there is room beside the message lane, CP8.2.5; a card forced on over the
+    /// text, which CP8.2 allowed, is gone, so an old `Some(true)` means the same as `None`).
     pub details: Option<bool>,
 }
 

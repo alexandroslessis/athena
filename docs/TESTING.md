@@ -620,11 +620,11 @@ light / dark switches, for a person to judge hover, press and focus by hand (the
 
 - `thread/header_tests.rs`, `mod details` (the header's rig with the card on or off: `rig_full(.., details, ..)`; the header's own tests
   run with it off, so the branch is a chip): the card at the top right of the thread area (280 px, 12 px from the corner) at 1920 and
-  not at 1100 unless the toggle says so; rows 32 px in the order open, branch, push, changes, context; the toggle in the title bar and
+  not at 1100 (CP8.2.5: shown only where it fits beside the text column); rows 32 px in the order open, branch, push, changes, context; the toggle in the title bar and
   `native-ui.json`'s `details`; the git chip leaving while the card is up; Open in (`FixtureBackend::folder_ops`: `open t1 auto`,
   `open t1 vscode`), Push (one click only arms it, the second pushes; unconfirmed it disarms after `CONFIRM_WINDOW`; a success and a
   refused one as toasts, git read again; disabled with a reason without a branch, without an upstream, with nothing ahead), Changes
-  opening the diff tab, sections leaving with nothing to say, long names; and `base_changes`, the upstream in `git_state` and
+  opening the diff tab, sections leaving with nothing to say, long names; and `git_state` (the working tree's lines by kind of file, the upstream) and
   `push_upstream` against real repositories made with `git init` in a `hermes_testdir` folder (a trunk, a feature branch, a bare
   `origin`). `hermes_core` `git_review::tests::push_upstream_pushes_the_current_branch_to_its_upstream_and_nothing_else` (no
   upstream refused, `push.default=matching` and `push.followTags` in the repository's config ignored, a differently named upstream
@@ -639,6 +639,23 @@ light / dark switches, for a person to judge hover, press and focus by hand (the
   terminal or passed to the shell.
 - `hermes_core` `settings_tests::the_context_is_the_last_prompt_not_the_sum_of_a_turns_requests`: the context is the turn loop's last
   request, not the sum and not the review's row (finding 17).
+
+### The details card, as t3code has it (CP8.2.5)
+
+- `thread/header_tests.rs`, `mod details`: **the resize rule**: `fits_beside_lane` / `room_beside_lane` at the threshold (1344 px with the
+  736 px column), the real column's right edge (`lane*` elements of the timeline) never to the right of the card's left edge, and
+  `the_card_goes_and_comes_back_by_itself_as_the_panes_are_resized`, which opens and closes the right panel and the sidebar and resizes
+  the window (`Window::resize` **and** `window.bounds_changed(cx)`: the test platform changes the bounds without telling the window)
+  across the threshold both ways, then hides the card by hand and checks it stays hidden through all of it. **Hover shapes**: the
+  split row's rectangle spans the button and the chevron, and `alpha(..)` of each part's painted background at rest, with the pointer
+  on the label, on the chevron, on the one-part rows, and after it leaves (white at 8% in the dark theme). **Open in**: the label and
+  accessible names ("Open in Zed", "Choose editor"), `menu_entries`, the open menu (`editor-menu-*` rows, the chevron kept lit, Escape,
+  a choice opening the folder once, `Ctrl+O`).
+- `gallery/details.rs` tests: the fills in **both** themes (black at 3.5% on light), the open menu under the row, the Changes tooltip's
+  table (kinds in order, numbers aligned on their right edge, green and red). The story's states are `hover-label`, `hover-chevron`,
+  `hover-branch`, `hover-changes`, `menu` (an `Interaction::Click`) and the two tooltips, in both t3code themes.
+- `thread/change_kinds.rs`: every naming rule of the Code / Tests / Mocks / Generated / Docs sort, and its order. `settings/editor.rs`:
+  which editor is the default and what it is called; `panel/data.rs`: where editors are looked for besides the `PATH`.
 
 ### Accessibility, keyboard, scaling and first run (CP8.1)
 

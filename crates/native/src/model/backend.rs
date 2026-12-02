@@ -45,7 +45,10 @@ use hermes_runtime::ProviderConfig;
 use hermes_store::Project;
 use tokio::sync::mpsc;
 
-use crate::settings::{SettingsApi, editor::Editor};
+use crate::settings::{
+    SettingsApi,
+    editor::{Editor, EditorChoice},
+};
 use crate::sidebar::data::{
     NO_PROJECT, NO_PROJECT_LABEL, Op, ProjectItem, ProjectKind, Snapshot, ThreadItem,
 };
@@ -62,7 +65,8 @@ use crate::thread::composer::data::{
 use crate::thread::composer::mention::{CommandOrigin, CommandSpec, Suggestion};
 use crate::thread::data::{Attachment, HistoryItem, HistoryPage, items_from_entries, page};
 use crate::terminal::{fixture::FixturePty, session::Pty};
-use crate::thread::header_data::{BaseChanges, Exported, GitState, GitSummary, HeaderInfo};
+use crate::thread::change_kinds::Breakdown;
+use crate::thread::header_data::{Exported, GitState, GitSummary, HeaderInfo};
 use crate::thread::recording::Recording;
 
 /// The sidebar's view of the backend. Methods block; see the module docs.
@@ -110,6 +114,11 @@ pub trait Backend: Send + Sync + 'static {
     /// program: blocking.
     fn open_folder(&self, _session: &str, _editor: Option<Editor>) -> Result<String, String> {
         Err("Opening the folder is not available here.".to_string())
+    }
+    /// The editors installed on this machine, in the order Automatic picks them; read when the
+    /// model attaches the backend (CP8.2.5: the details card names the one it opens).
+    fn editors(&self) -> Vec<EditorChoice> {
+        Vec::new()
     }
     /// Pushes the thread's branch to the upstream it already has (that branch only, never forced,
     /// no tags; see `hermes_core::git_review::push_upstream`); what happened, or why it failed. The thread details' "Push" row (CP8.2). Talks to the network:
@@ -401,7 +410,8 @@ impl hermes_core::TurnHooks for NativeHooks {
 }
 
 /// The git state of a folder, for the header: not on disk, not in a repository, or the repository's
-/// branch and changes. Runs `git status` (blocking).
+/// branch and changes, the changes also sorted by the kind of file (the details card's "Changes"
+/// tooltip). A few `git` processes (`status`, `diff --numstat` twice): blocking.
 pub fn git_state(cwd: &str) -> GitState {
     let folder = std::path::Path::new(cwd.trim());
     if cwd.trim().is_empty() || !folder.is_dir() {
@@ -410,42 +420,18 @@ pub fn git_state(cwd: &str) -> GitState {
     match hermes_core::git::repo_status(folder) {
         Some(status) => {
             let mut summary = GitSummary::from_status(&status);
-            summary.vs_base = base_changes(folder);
+            if !status.files.is_empty() {
+                let list = hermes_core::git_review::review_list(folder, "uncommitted", None);
+                summary.kinds = Breakdown::of(
+                    list.files
+                        .iter()
+                        .map(|f| (f.path.as_str(), f.added, f.removed)),
+                );
+            }
             GitState::Repo(summary)
         }
         None => GitState::NoRepo,
     }
-}
-
-/// The lines the folder's checkout differs from the repository's trunk by: the branch's commits
-/// and the working tree together (what the thread details' "Changes vs origin/main" counts).
-/// `None` when the repository has no trunk to compare with. A few `git` processes: blocking.
-pub fn base_changes(folder: &std::path::Path) -> Option<BaseChanges> {
-    let trunk = hermes_core::git_review::base_branches(folder)
-        .into_iter()
-        .find(|b| b.is_default)?
-        .name;
-    // The remote's copy of the trunk when there is one ("vs origin/main"): what the branch would
-    // be merged into; else the local branch.
-    let remote = format!("origin/{trunk}");
-    let trunk = if trunk.starts_with("origin/")
-        || !hermes_core::git::git(folder, &["rev-parse", "--verify", "--quiet", &remote]).0
-    {
-        trunk
-    } else {
-        remote
-    };
-    let base = hermes_core::git::git_line(folder, &["merge-base", "HEAD", &trunk]);
-    if base.is_empty() {
-        return None;
-    }
-    // "Since this commit, plus untracked files": the working tree against the merge base.
-    let list = hermes_core::git_review::review_list(folder, "lastTurn", Some(&base));
-    Some(BaseChanges {
-        base: trunk,
-        added: list.files.iter().map(|f| f.added).sum(),
-        removed: list.files.iter().map(|f| f.removed).sum(),
-    })
 }
 
 /// The composer's name for one of the runtime's modes.
@@ -1380,6 +1366,13 @@ impl Backend for CoreBackend {
 
     fn git_push(&self, session: &str) -> Result<String, String> {
         panel_backend::push(&self.core, session)
+    }
+
+    fn editors(&self) -> Vec<EditorChoice> {
+        let path_var = std::env::var_os("PATH").unwrap_or_default();
+        crate::settings::editor::installed(&|name: &str| {
+            crate::panel::data::find_program(&path_var, name)
+        })
     }
 
     fn set_editor(&self, editor: Editor) {
@@ -2401,6 +2394,10 @@ impl Backend for FixtureBackend {
             .unwrap_or_else(|e| e.into_inner())
             .push(format!("open {session} {}", editor.key()));
         Ok("the fixture editor".to_string())
+    }
+
+    fn editors(&self) -> Vec<EditorChoice> {
+        vec![EditorChoice::zed(), EditorChoice::vs_code()]
     }
 
     fn git_push(&self, session: &str) -> Result<String, String> {

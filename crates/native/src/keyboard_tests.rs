@@ -24,6 +24,10 @@ struct Rig {
 }
 
 fn rig(state: UiState) -> Rig {
+    rig_sized(state, (1280., 820.))
+}
+
+fn rig_sized(state: UiState, window: (f32, f32)) -> Rig {
     let mut cx = headless_app();
     cx.update(|cx| {
         crate::theme::apply_theme(ThemeChoice::T3Dark, cx);
@@ -39,7 +43,7 @@ fn rig(state: UiState) -> Rig {
     });
     let mut made = None;
     let slot = &mut made;
-    let handle = open_window(&mut cx, size(px(1280.), px(820.)), |window, cx| {
+    let handle = open_window(&mut cx, size(px(window.0), px(window.1)), |window, cx| {
         let workspace = cx.new(|cx| Workspace::new(state, None, window, cx));
         *slot = Some(workspace.clone());
         cx.new(|cx| Root::new(workspace, window, cx))
@@ -237,6 +241,62 @@ fn enter_presses_the_focused_control() {
         .unwrap();
     rig.settle();
     assert!(!rig.cx.update(|cx| workspace.read(cx).state().sidebar.open));
+}
+
+/// The details card's "Open in" row by keyboard (CP8.2.5): Tab reaches the button, then the
+/// chevron; Enter or Space on the chevron opens the editor menu (its items named), Escape closes
+/// it and the focus is back on the chevron.
+#[core::prelude::v1::test]
+fn the_details_cards_editor_menu_opens_from_the_keyboard_and_gives_the_focus_back() {
+    let mut rig = rig_sized(UiState::default(), (1920., 1000.));
+    rig.open_thread();
+    let menu_items = |rig: &mut Rig| -> Vec<String> {
+        let frame = layout(&mut rig.cx, rig.window);
+        frame
+            .dump()
+            .entries
+            .iter()
+            .filter(|e| e.role.as_deref() == Some("MenuItem"))
+            .filter_map(|e| e.label.clone())
+            .collect()
+    };
+    let mut seen = Vec::new();
+    for _ in 0..200 {
+        rig.keys("tab");
+        let name = rig.name();
+        seen.push(name.clone());
+        if name.contains("Open in ") {
+            break;
+        }
+    }
+    assert!(
+        rig.name().contains("Open in "),
+        "never reached:\n{}",
+        seen.join("\n")
+    );
+    rig.keys("tab");
+    assert!(rig.name().contains("Choose editor"), "{}", rig.name());
+    let chevron = rig.focus_id();
+    let press = |rig: &mut Rig, key: &str| {
+        rig.cx
+            .update_window(rig.window, |_, window, cx| {
+                window.key_down(key, false, cx);
+                window.key_up(key, cx);
+            })
+            .unwrap();
+        rig.settle();
+    };
+    for key in ["enter", "space"] {
+        press(&mut rig, key);
+        let items = menu_items(&mut rig);
+        assert!(
+            items.iter().any(|i| i == "File Explorer"),
+            "{key} opens the menu: {items:?}"
+        );
+        rig.keys("escape");
+        assert!(menu_items(&mut rig).is_empty(), "Escape closes it");
+        assert_eq!(rig.focus_id(), chevron, "the focus is back on the chevron");
+    }
 }
 
 #[core::prelude::v1::test]

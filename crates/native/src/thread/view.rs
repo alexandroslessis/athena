@@ -49,6 +49,8 @@ use crate::theme::DesignTheme as _;
 
 /// t3code's `--chat-content-max-width` (46rem).
 pub const LANE: f32 = 736.;
+/// The space left and right of a row of the timeline (and so of the lane when the area is narrow).
+pub const ROW_PAD: f32 = 16.;
 /// An older page loads when the list's top row is this close to the first loaded row.
 pub const LOAD_MARGIN: usize = 8;
 /// The space between two rows.
@@ -161,7 +163,7 @@ impl Render for ThreadView {
                         render_row(&rows, ix, window, cx)
                     })
                     .jump_button(false)
-                    .with_row_style(StyleRefinement::default().pb(px(ROW_GAP)).px(px(16.)))
+                    .with_row_style(StyleRefinement::default().pb(px(ROW_GAP)).px(px(ROW_PAD)))
                     .with_list_style(StyleRefinement::default().pt(px(20.)).pb(px(24.)));
                 let model = self.model.clone();
                 div()

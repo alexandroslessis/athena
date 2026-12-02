@@ -69,11 +69,32 @@ icon_assets!(
     ]
 );
 
-/// GPUI Kit's default icons plus [`ExtraIcons`]: the app's asset source.
+/// The logos of the editors the details card's "Open in" button names (CP8.2.5): single-colour
+/// glyphs (GPUI paints an SVG as a mask, in the text colour), tinted by the caller. Zed's is
+/// t3code's path (`licenses/MIT-t3code.txt`); VS Code's and File Explorer's are drawn here.
+pub const EDITOR_ICONS: &[(&str, &str)] = &[
+    (
+        "icons/editor-zed.svg",
+        include_str!("../../assets/icons/editor-zed.svg"),
+    ),
+    (
+        "icons/editor-vscode.svg",
+        include_str!("../../assets/icons/editor-vscode.svg"),
+    ),
+    (
+        "icons/editor-file-explorer.svg",
+        include_str!("../../assets/icons/editor-file-explorer.svg"),
+    ),
+];
+
+/// GPUI Kit's default icons plus [`ExtraIcons`] and [`EDITOR_ICONS`]: the app's asset source.
 pub struct AppAssets;
 
 impl AssetSource for AppAssets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        if let Some((_, svg)) = EDITOR_ICONS.iter().find(|(name, _)| *name == path) {
+            return Ok(Some(Cow::Borrowed(svg.as_bytes())));
+        }
         if let Some(bytes) = ExtraIcons.load(path)? {
             return Ok(Some(bytes));
         }
@@ -83,6 +104,12 @@ impl AssetSource for AppAssets {
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {
         let mut paths = Assets.list(path)?;
         paths.extend(ExtraIcons.list(path)?);
+        paths.extend(
+            EDITOR_ICONS
+                .iter()
+                .filter(|(name, _)| name.starts_with(path))
+                .map(|(name, _)| SharedString::from(*name)),
+        );
         paths.sort();
         paths.dedup();
         Ok(paths)
@@ -122,6 +149,9 @@ mod tests {
                 assets.load(&path).unwrap().is_some(),
                 "{path} is not in the app's assets"
             );
+        }
+        for (path, _) in EDITOR_ICONS {
+            assert!(assets.load(path).unwrap().is_some(), "{path}");
         }
         // An unknown path is an error from the asset source, never a blank icon.
         assert!(assets.load("icons/not-an-icon.svg").is_err());

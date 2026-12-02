@@ -23,6 +23,7 @@
 //! | Toggle terminal drawer | ``Ctrl+` ``, `Alt+F12`, `Ctrl+J` | Zed default; JetBrains "Terminal"; t3code |
 //! | Show project files | `Alt+1`, `Ctrl+Shift+E` | JetBrains "Project"; Zed default |
 //! | Show changes | `Alt+0`, `Ctrl+Shift+G` | JetBrains "Git" window; Zed default |
+//! | Open in editor | `Ctrl+O` | t3code `editor.openFavorite` |
 //! | Go to file | `Ctrl+Shift+N`, `Ctrl+E`, `Ctrl+P` | JetBrains "Go to File", "Recent Files"; Zed default |
 //! | Open settings | `Ctrl+Alt+S`, `Ctrl+,` | JetBrains "Settings"; Zed default |
 //! | Cycle theme | `Ctrl+Alt+Shift+A` | ours |
@@ -57,6 +58,7 @@ gpui_kit::actions!(
         ShowFilesTab,
         ShowChangesTab,
         ToggleDetails,
+        OpenInEditor,
     ]
 );
 
@@ -187,6 +189,16 @@ pub const COMMANDS: &[CommandDef] = &[
         "View",
         &[],
         ToggleDetails
+    ),
+    // CP8.2.5: t3code's `editor.openFavorite` (`Mod+O`): the thread's folder in the editor the
+    // details card's "Open in" button names. `Ctrl+O` is free in JetBrains' and Zed's keymaps
+    // here (JetBrains' "Override methods" has no equivalent in this app).
+    command!(
+        "editor.openFavorite",
+        "Open in editor",
+        "Files",
+        &["ctrl-o"],
+        OpenInEditor
     ),
 ];
 

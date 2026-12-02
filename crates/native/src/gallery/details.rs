@@ -1,10 +1,14 @@
-//! The thread details card's story (CP8.2): the box at the top right of the thread, in the states
-//! that differ. `default`: a branch ahead of its remote, "Changes vs origin/main +233 -2" and the
-//! context at 27k / 200k, as in `thread-details-card-dark.jpg`; and the same repository with the
-//! working tree clean and a hot context. `edge`: a branch name and a base far too long for the
-//! card, a detached `HEAD`, a folder that is not a repository (the card has the open row and the
-//! context only), no folder at all and no context yet (the card is empty and draws nothing).
-//! t3code's two themes.
+//! The thread details card's story (CP8.2, CP8.2.5): the box at the top right of the thread, in
+//! the states that differ. `default`: a branch ahead of its remote, "Changes Uncommitted +233 -2"
+//! and the context at 27k / 200k, as in `thread-details-card-dark.jpg`; and the same repository with
+//! the working tree clean and a hot context. `edge`: a branch name far too long for the card, a
+//! detached `HEAD`, a folder that is not a repository (the card has the open row and the context
+//! only), no folder at all and no context yet (the card is empty and draws nothing). Then the
+//! hover shapes of CP8.2.5, as in t3code's `details-*` screenshots: `hover-label` (the pointer on
+//! the "Open in Zed" part: the whole rectangle lit a little, the part under it more), `hover-chevron`
+//! (the same on the chevron), `hover-branch` and `hover-changes` (rows with one part), `menu` (the
+//! chevron clicked: the editor menu open, the chevron kept lit), and `changes-tip` (the Changes
+//! tooltip, drawn beside the card). t3code's two themes.
 //!
 //! Each card lives in the story window's element state (`use_keyed_state`), so its model reads
 //! survive the frames the harness draws.
@@ -25,7 +29,9 @@ use crate::{
     },
     thread::{
         ThreadDetails,
-        header_data::{BaseChanges, GitState, GitSummary, HeaderInfo},
+        change_kinds::Breakdown,
+        details_tip,
+        header_data::{ChangesRow, GitState, GitSummary, HeaderInfo},
     },
 };
 
@@ -36,7 +42,21 @@ const fn at_rest(name: &'static str) -> State {
     }
 }
 
-const STATES: [State; 2] = [at_rest("default"), at_rest("edge")];
+const fn on(name: &'static str, interaction: Interaction) -> State {
+    State { name, interaction }
+}
+
+const STATES: [State; 9] = [
+    at_rest("default"),
+    at_rest("edge"),
+    on("hover-label", Interaction::Hover("details-open")),
+    on("hover-chevron", Interaction::Hover("details-open-chevron")),
+    on("hover-branch", Interaction::Hover("details-branch")),
+    on("hover-changes", Interaction::Hover("details-changes")),
+    on("menu", Interaction::Click("details-open-menu")),
+    at_rest("changes-tip"),
+    at_rest("changes-tip-small"),
+];
 
 /// One card of a story.
 struct Card {
@@ -54,7 +74,16 @@ fn info(cwd: &str, git: GitState) -> HeaderInfo {
     }
 }
 
-fn repo(branch: &str, base: &str, ahead: i64, files: usize, vs: (u64, u64), now: (u64, u64)) -> GitState {
+/// The lines of the working tree, by kind of file, as t3code's screenshot has them.
+fn kinds() -> Breakdown {
+    Breakdown::of([
+        ("crates/native/src/thread/details.rs", 6_145, 0),
+        ("crates/native/tests/header.rs", 149, 0),
+        ("Cargo.lock", 476, 0),
+    ])
+}
+
+fn repo(branch: &str, ahead: i64, files: usize, now: (u64, u64), kinds: Breakdown) -> GitState {
     GitState::Repo(GitSummary {
         branch: Some(branch.to_string()),
         upstream: Some(format!("origin/{branch}")),
@@ -63,11 +92,7 @@ fn repo(branch: &str, base: &str, ahead: i64, files: usize, vs: (u64, u64), now:
         unstaged: files,
         added: now.0,
         removed: now.1,
-        vs_base: Some(BaseChanges {
-            base: base.to_string(),
-            added: vs.0,
-            removed: vs.1,
-        }),
+        kinds,
         ..GitSummary::default()
     })
 }
@@ -80,11 +105,10 @@ fn cards(state: &str) -> Vec<Card> {
                     "C:\\work\\a-folder",
                     repo(
                         "feature/a-very-long-branch-name-that-keeps-going-and-going-and-going",
-                        "origin/a-trunk-with-an-unusually-long-name",
                         12,
                         3,
                         (12_345, 6_789),
-                        (3, 4),
+                        Breakdown::of([("src/a.rs", 12_345, 6_789)]),
                     ),
                 ),
                 context: Some((190_000, 200_000)),
@@ -108,22 +132,27 @@ fn cards(state: &str) -> Vec<Card> {
                 context: None,
             },
         ],
-        _ => vec![
+        "default" => vec![
             Card {
                 info: info(
                     "C:\\work\\hermes-rs",
-                    repo("main", "origin/main", 2, 4, (233, 2), (30, 1)),
+                    repo("main", 2, 4, (233, 2), Breakdown::of([("src/a.rs", 233, 2)])),
                 ),
                 context: Some((27_000, 200_000)),
             },
             Card {
                 info: info(
                     "C:\\work\\hermes-rs",
-                    repo("native/p8-trial", "origin/main", 0, 0, (0, 0), (0, 0)),
+                    repo("native/p8-trial", 0, 0, (0, 0), Breakdown::default()),
                 ),
                 context: Some((182_000, 200_000)),
             },
         ],
+        // The hover and menu states: one card, so the element a state points at is the only one.
+        _ => vec![Card {
+            info: info("C:\\work\\hermes-rs", repo("master", 2, 4, (6_770, 0), kinds())),
+            context: Some((16_000, 200_000)),
+        }],
     }
 }
 
@@ -148,12 +177,41 @@ fn make(card: &Card, cx: &mut App) -> Entity<ThreadDetails> {
     cx.new(|cx| ThreadDetails::new(app, thread, composer, cx))
 }
 
+/// The Changes tooltip beside nothing: the label and the table (`changes-tip`), or only the label
+/// for a clean tree (`changes-tip-small`).
+fn tooltip(state: &str, cx: &App) -> AnyElement {
+    let row = if state == "changes-tip-small" {
+        ChangesRow {
+            added: 0,
+            removed: 0,
+            kinds: Breakdown::default(),
+        }
+    } else {
+        ChangesRow {
+            added: 6_770,
+            removed: 0,
+            kinds: kinds(),
+        }
+    };
+    div()
+        .id("details-frame")
+        .p(px(12.))
+        .child(details_tip::bubble(&row, cx))
+        .probe()
+        .into_any_element()
+}
+
 fn cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
     let name = state.name;
+    if name.starts_with("changes-tip") {
+        return tooltip(name, cx);
+    }
     let details = window.use_keyed_state(
         gpui_kit::ElementId::Name(format!("thread-details-story-{name}").into()),
         cx,
         |_, cx| {
+            // The menu draws the key of the default row from the binding of its action.
+            crate::keymap::bind(cx);
             cards(name)
                 .iter()
                 .map(|card| make(card, cx))
@@ -183,8 +241,8 @@ fn cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
 }
 
 /// The thread details card: a branch ahead with changes and a calm context, a clean tree and a
-/// hot context; then a long branch and base, a detached `HEAD`, a folder without git and a thread
-/// with nothing to show.
+/// hot context; a long branch, a detached `HEAD`, a folder without git and a thread with nothing
+/// to show; the hovered label, chevron and rows; the open editor menu; the Changes tooltip.
 pub static THREAD_DETAILS: Story = Story {
     name: "thread-details",
     title: "Thread details",
@@ -193,3 +251,123 @@ pub static THREAD_DETAILS: Story = Story {
     states: &STATES,
     render: cell,
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gallery::open_story;
+    use crate::testing::{Layout, headless_app, layout};
+    use crate::theme::ThemeChoice;
+
+    fn state_of(name: &str) -> usize {
+        STATES.iter().position(|s| s.name == name).expect("a state")
+    }
+
+    fn open(cx: &mut gpui_kit::HeadlessAppContext, state: &str, theme: ThemeChoice) -> Layout {
+        let window = open_story(cx, &THREAD_DETAILS, state_of(state), theme);
+        layout(cx, window)
+    }
+
+    fn alpha(l: &Layout, name: &str) -> u8 {
+        l.color_of(name).map_or(0, |c| c.0[3])
+    }
+
+    /// The fills of the hover shapes in both themes: white at 8% on a dark card, black at 3.5% on a
+    /// light one; the whole rectangle and the part under the pointer, which stack.
+    #[core::prelude::v1::test]
+    fn the_hover_fills_are_t3codes_in_both_themes() {
+        let mut cx = headless_app();
+        for (theme, channel, a) in [
+            (ThemeChoice::T3Dark, 255u8, 20u8),
+            (ThemeChoice::T3Light, 0, 9),
+        ] {
+            let l = open(&mut cx, "hover-label", theme);
+            for name in ["details-open-split", "details-open"] {
+                let c = l.color_of(name).unwrap_or_else(|| panic!("{name} is not lit"));
+                assert_eq!((c.0[0], c.0[3]), (channel, a), "{name}, {}", theme.label());
+            }
+            assert_eq!(alpha(&l, "details-open-chevron"), 0);
+            let l = open(&mut cx, "hover-chevron", theme);
+            for name in ["details-open-split", "details-open-chevron"] {
+                assert_eq!(alpha(&l, name), a, "{name}, {}", theme.label());
+            }
+            assert_eq!(alpha(&l, "details-open"), 0);
+            for (state, row) in [("hover-branch", "details-branch"), ("hover-changes", "details-changes")] {
+                let l = open(&mut cx, state, theme);
+                assert_eq!(alpha(&l, row), a, "{row}, {}", theme.label());
+            }
+            // Nothing lit at rest.
+            let l = open(&mut cx, "default", theme);
+            assert_eq!(alpha(&l, "details-branch"), 0);
+        }
+    }
+
+    /// The menu state: the chevron clicked, the menu open under the row with the three entries
+    /// (Kit menu items, each with a name), inside the story, the default one with its key.
+    #[core::prelude::v1::test]
+    fn the_menu_state_shows_the_entries_under_the_open_row() {
+        let mut cx = headless_app();
+        for theme in [ThemeChoice::T3Dark, ThemeChoice::T3Light] {
+            let l = open(&mut cx, "menu", theme);
+            let item = |name: &str| {
+                l.dump()
+                    .entries
+                    .iter()
+                    .find(|e| e.role.as_deref() == Some("MenuItem") && e.label.as_deref() == Some(name))
+                    .unwrap_or_else(|| panic!("no menu item {name}: {}", l.dump().to_text()))
+                    .bounds
+            };
+            let (zed, code, explorer) = (item("Zed"), item("VS Code"), item("File Explorer"));
+            assert!(zed.top() >= l.bounds("details-open-split").bottom());
+            assert!(zed.top() < code.top() && code.top() < explorer.top());
+            assert!(l.bounds("story").contains(&explorer.center()));
+            assert!(alpha(&l, "details-open-chevron") > 0, "the chevron stays lit");
+        }
+    }
+
+    /// The Changes tooltip: the label, then the table with the kinds that have changes in the
+    /// order Code, Tests, Generated, a rule and Total; additions green, deletions red.
+    #[core::prelude::v1::test]
+    fn the_changes_tooltip_is_a_table_by_kind_with_a_total() {
+        let mut cx = headless_app();
+        for theme in [ThemeChoice::T3Dark, ThemeChoice::T3Light] {
+            let l = open(&mut cx, "changes-tip", theme);
+            let names = ["kind-code", "kind-tests", "kind-generated", "kind-total"];
+            let tops: Vec<f32> = names.iter().map(|n| l.bounds(n).top().as_f32()).collect();
+            assert!(tops.windows(2).all(|w| w[0] < w[1]), "{tops:?}");
+            assert!(l.get("kind-docs").is_err() && l.get("kind-mocks").is_err());
+            // Three columns: labels, additions, deletions, each aligned across the rows.
+            l.check()
+                .same_row("kind-code", "added-code")
+                .same_row("added-code", "removed-code")
+                .same_row("kind-total", "added-total")
+                .inside("changes-table", "story")
+                .assert();
+            assert!(
+                (l.bounds("added-code").right() - l.bounds("added-total").right())
+                    .as_f32()
+                    .abs()
+                    < 0.5,
+                "the numbers line up on their right edge"
+            );
+            let palette = if theme.is_dark() {
+                crate::design::tokens::Palette::dark()
+            } else {
+                crate::design::tokens::Palette::light()
+            };
+            assert_eq!(
+                l.text_color_of("added-code").map(|c| c.0),
+                Some([palette.success_foreground.r, palette.success_foreground.g, palette.success_foreground.b, 255])
+            );
+            assert_eq!(
+                l.text_color_of("removed-code").map(|c| c.0),
+                Some([palette.error_foreground.r, palette.error_foreground.g, palette.error_foreground.b, 255])
+            );
+            // The label bubble is above the table.
+            assert!(l.get("changes-tip").is_ok());
+            // A clean tree: the label only.
+            let small = open(&mut cx, "changes-tip-small", theme);
+            assert!(small.get("changes-table").is_err(), "no table without changes");
+        }
+    }
+}

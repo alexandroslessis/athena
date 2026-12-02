@@ -13,9 +13,17 @@
 //! row); it never calls the core. Under the timeline sits the composer ([`super::composer`],
 //! Phase 5), when the workspace gives it one.
 //!
+//! CP8.4 (the trial's findings): the list is our own [`Timeline`] (`scroller.rs`: why); a user's
+//! message longer than ten lines folds with "Show more" / "Show less" (copy still copies all of
+//! it; selection works on the lines shown; the app has no find in the thread); each user message
+//! has Retry among its hover actions (asks first when later turns would go too); the message
+//! navigator sits at the left (`navigator.rs`); "Scroll to end" is an opaque pill with a pointer.
+//!
 //! t3code: `apps/web/src/components/ChatView.tsx` and `chat/ChatCanvas.tsx` (the main area),
 //! `chat/MessagesTimeline.tsx` (the rows, older history), `chat/TimelineOverlays.tsx`
-//! (`ScrollToEndButton`),
+//! (`ScrollToEndButton`, its `glass` variant in `ui/button.tsx`), `chat/TimelineMinimap.tsx` (the
+//! navigator), `chat/TimelineUserMessageRow.tsx` (`CollapsibleUserMessageBody`: the fold and its
+//! button; `RevertUserMessageButton`: an action of the message; the time before the actions),
 //! `chat/TimelineUserMessageRow.tsx` (`bg-message`, `rounded-2xl`, `p-3`, `max-w-[80%]`; the
 //! attachment grid `max-w-[210px] grid-cols-2 gap-2`, `aspect-[4/3] rounded-lg border`; actions
 //! under the bubble on hover), `chat/TimelineAssistantRows.tsx` (the reply and its hover footer),
@@ -25,19 +33,22 @@
 
 use crate::design::a11y::AccessibleExt as _;
 use gpui_kit::{
-    AnyElement, App, Context, Entity, FocusHandle, Focusable, ImageSource, InteractiveElement as _,
-    IntoElement, ObjectFit, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, StyleRefinement, Styled as _, StyledImage as _, Subscription,
-    Task, Window, assets::IconName, component::ActiveTheme as _, component::Sizable as _,
-    component::Size as KitSize, component::message_scroller::MessageScroller,
-    component::text::TextView, div, img, prelude::FluentBuilder as _, px, relative,
+    AnyElement, App, Bounds, Context, Entity, FocusHandle, Focusable, ImageSource,
+    InteractiveElement as _, IntoElement, KeyDownEvent, MouseMoveEvent, ObjectFit,
+    ParentElement as _, Pixels, Render, Role, SharedString, StatefulInteractiveElement as _,
+    Styled as _, StyledImage as _, Subscription, Task, Window, assets::IconName,
+    canvas, component::ActiveTheme as _, component::Sizable as _, component::Size as KitSize,
+    component::text::{TextView, TextViewState}, div, img, linear_color_stop, linear_gradient,
+    prelude::FluentBuilder as _, px, relative,
 };
 
 use super::cards;
 use super::composer::ComposerView;
 use super::data::reasoning_label;
 use super::markdown;
-use super::model::{Body, Row, RowKind, ThreadModel, ThreadPhase, Thumb};
+use super::model::{Body, FOLD_LINES, Row, RowKind, ThreadModel, ThreadPhase, Thumb, folds};
+use super::navigator as nav;
+use super::scroller::Timeline;
 use crate::design::{
     Button, EmptyState,
     button::{self, Variant, icon_button},
@@ -61,6 +72,13 @@ pub struct ThreadView {
     model: Entity<ThreadModel>,
     focus: FocusHandle,
     composer: Option<Entity<ComposerView>>,
+    /// The timeline's area in the window (read as it is laid out): the navigator's room and the
+    /// pointer's place on its strip.
+    area: Bounds<Pixels>,
+    /// The navigator's mark under the pointer or chosen with the keys.
+    nav_active: Option<usize>,
+    /// The navigator strip's Tab stop.
+    nav_focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
     /// Redraws once a second while a work group counts its seconds.
     _ticker: Task<()>,
@@ -115,9 +133,22 @@ impl ThreadView {
             model,
             focus: cx.focus_handle(),
             composer,
+            area: Bounds::default(),
+            nav_active: None,
+            nav_focus: cx.focus_handle().tab_stop(true),
             _subscriptions: subscriptions,
             _ticker: ticker,
         }
+    }
+
+    /// The navigator's mark highlighted now (tests).
+    pub fn nav_active(&self) -> Option<usize> {
+        self.nav_active
+    }
+
+    /// The navigator strip's focus (tests).
+    pub fn nav_focus_handle(&self) -> FocusHandle {
+        self.nav_focus.clone()
     }
 
     /// The thread's model.
@@ -138,10 +169,262 @@ impl ThreadView {
             self.model.update(cx, |model, cx| model.load_older(cx));
         }
     }
+
+    /// t3code's `ScrollToEndButton` (`TimelineOverlays.tsx`): an `xs` glass pill with a chevron
+    /// floating over the rows. GPUI has no backdrop blur, so the ground is opaque: the `card`
+    /// colour (a step above the page in both themes; the page's own `background` was darker than
+    /// the thread in dark), with the `input` edge (`border` was invisible on it in dark, CP8.4
+    /// review) and a small shadow; under the pointer the edge darkens (findings 14: it was
+    /// see-through; 35: the text under it took the pointer, so the cursor was a caret: the pill
+    /// occludes what is under it and asks for the hand).
+    fn scroll_to_end_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        let palette = cx.design_theme().palette;
+        let model = self.model.clone();
+        let hover_border = palette.muted_foreground.hsla().opacity(0.6);
+        div()
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom(px(16.))
+            .flex()
+            .justify_center()
+            .child(
+                div()
+                    .id("jump-to-latest")
+                    .control(Role::Button, "Scroll to end", palette.ring.hsla())
+                    .occlude()
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .h(px(button::Size::Xs.height().as_f32()))
+                    .px(px(10.))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(palette.input.hsla())
+                    .bg(palette.card.hsla())
+                    .shadow_sm()
+                    .text_size(text::XS.size)
+                    .line_height(text::XS.line_height)
+                    .text_color(palette.foreground.hsla())
+                    .hover(move |s| s.border_color(hover_border))
+                    .child(
+                        icon(IconName::ChevronDown)
+                            .with_size(KitSize::Size(px(14.)))
+                            .text_color(palette.muted_foreground.hsla()),
+                    )
+                    .child("Scroll to end")
+                    .on_click(move |_, _, cx| {
+                        model.update(cx, |m, cx| m.scroll_to_end(cx));
+                    })
+                    .probe(),
+            )
+            .into_any_element()
+    }
+
+    /// The message navigator at the left of the timeline ([`nav`]), when it has two marks or more
+    /// and room left of the text column.
+    fn navigator(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let area = self.area;
+        let model = self.model.read(cx);
+        let users = model.user_rows();
+        let count = users.len();
+        if !nav::shows(count, area.size.width.as_f32()) {
+            self.nav_active = None;
+            return None;
+        }
+        let rows: Vec<usize> = users.iter().map(|(_, ix)| *ix).collect();
+        let visible = model.scroller().read(cx).visible_range();
+        let current = visible
+            .as_ref()
+            .and_then(|v| nav::current_index(v, &rows));
+        let focused = self.nav_focus.is_focused(window);
+        // Focused from the keyboard with nothing chosen: the message being read (a click
+        // focuses it too, and leaves nothing chosen).
+        if focused && window.last_input_was_keyboard() && self.nav_active.is_none() {
+            self.nav_active = current.or(Some(0));
+        }
+        let active = self.nav_active.filter(|a| *a < count);
+        let palette = cx.design_theme().palette;
+        let height = nav::strip_height(count, area.size.height.as_f32());
+        let top = ((area.size.height.as_f32() - height) / 2.).max(0.);
+        let hit = nav::HIT_WIDTH.min(nav::gutter(area.size.width.as_f32()) - nav::LEFT);
+        // The strip reaches 4 px past its end marks so they are easy to point at.
+        const REACH: f32 = 4.;
+        let strip_top = area.origin.y.as_f32() + top;
+        let named = active
+            .or(current)
+            .and_then(|i| model.mark_preview(users[i].0, cx))
+            .map(|(title, _)| title)
+            .unwrap_or_else(|| "User message".to_string());
+        // Only where it fits beside the text column (`nav::card_width`).
+        let card_width = nav::card_width(area.size.width.as_f32());
+        let card = active.zip(card_width).and_then(|(i, width)| {
+            let (title, reply) = model.mark_preview(users[i].0, cx)?;
+            Some((nav::mark_top(i, count, height), width, title, reply))
+        });
+        let marks = (0..count).map(|i| {
+            let distance = active.map(|a| a.abs_diff(i));
+            let scale = nav::mark_scale(distance, active.is_none() && current == Some(i));
+            let in_view = visible
+                .as_ref()
+                .is_some_and(|v| nav::turn_visible(i, &rows, v));
+            let color = if distance == Some(0) {
+                palette.muted_foreground.hsla().opacity(0.6)
+            } else if in_view {
+                palette.foreground.hsla().opacity(0.55)
+            } else {
+                palette.muted_foreground.hsla().opacity(0.25)
+            };
+            div()
+                .id(("nav-mark", i))
+                .absolute()
+                .left_0()
+                .top(px(REACH + nav::mark_top(i, count, height) - nav::MARK_HEIGHT / 2.))
+                .w(px(nav::MARK_WIDTH * scale))
+                .h(px(nav::MARK_HEIGHT))
+                .rounded_full()
+                .bg(color)
+                .probe()
+        });
+        let this = cx.weak_entity();
+        let (on_move, on_hover, on_key, on_click) =
+            (this.clone(), this.clone(), this.clone(), this.clone());
+        let click_keys: Vec<u64> = users.iter().map(|(key, _)| *key).collect();
+        let key_keys = click_keys.clone();
+        let strip = div()
+            .id("navigator")
+            .track_focus(&self.nav_focus)
+            .named(Role::Button, format!("Jump to message: {named}"))
+            .absolute()
+            .left(px(nav::LEFT))
+            .top(px(top - REACH))
+            .w(px(hit))
+            .h(px(height + 2. * REACH))
+            .cursor_pointer()
+            .when(focused && window.last_input_was_keyboard(), |d| {
+                d.shadow(crate::design::a11y::ring(palette.ring.hsla()))
+                    .rounded(px(4.))
+            })
+            .children(marks)
+            .on_mouse_move(move |event: &MouseMoveEvent, _, cx| {
+                let y = event.position.y.as_f32() - strip_top;
+                let _ = on_move.update(cx, |view, cx| {
+                    let at = nav::index_at(count, height, y);
+                    if view.nav_active != at {
+                        view.nav_active = at;
+                        cx.notify();
+                    }
+                });
+            })
+            .on_hover(move |hovered, window, cx| {
+                if !*hovered {
+                    let _ = on_hover.update(cx, |view, cx| {
+                        // The pointer left: the card goes, unless the keys chose the mark.
+                        if !(view.nav_focus.is_focused(window) && window.last_input_was_keyboard())
+                        {
+                            view.nav_active = None;
+                            cx.notify();
+                        }
+                    });
+                }
+            })
+            .on_key_down(move |event: &KeyDownEvent, _, cx| {
+                let _ = on_key.update(cx, |view, cx| {
+                    let now = view.nav_active.or(current).unwrap_or(0);
+                    let next = match event.keystroke.key.as_str() {
+                        "up" => now.saturating_sub(1),
+                        "down" => (now + 1).min(count - 1),
+                        "home" => 0,
+                        "end" => count - 1,
+                        "enter" | "space" => {
+                            if let Some(key) = key_keys.get(now).copied() {
+                                view.model.update(cx, |m, cx| m.scroll_to_row(key, cx));
+                            }
+                            now
+                        }
+                        _ => return,
+                    };
+                    view.nav_active = Some(next);
+                    cx.stop_propagation();
+                    cx.notify();
+                });
+            })
+            // a11y: named above; Enter and Space click the focused strip.
+            .on_click(move |_, window, cx| {
+                let _ = on_click.update(cx, |view, cx| {
+                    let chosen = view.nav_active.or(current);
+                    if let Some(key) = chosen.and_then(|i| click_keys.get(i).copied()) {
+                        view.model.update(cx, |m, cx| m.scroll_to_row(key, cx));
+                    }
+                    if !window.last_input_was_keyboard() {
+                        view.nav_active = None;
+                    }
+                    cx.notify();
+                });
+            })
+            .probe();
+        let card = card.map(|(at, width, title, reply)| {
+            // Centred on its mark: a line of no height at the mark, the card on its middle.
+            div()
+                .absolute()
+                .left(px(nav::LEFT + nav::CARD_LEFT))
+                .top(px(top + at))
+                .h(px(0.))
+                .flex()
+                .items_center()
+                .child(
+                    div()
+                        .id("nav-card")
+                        .w(px(width))
+                        .p(px(12.))
+                        .rounded(px(12.))
+                        .border_1()
+                        .border_color(palette.border.hsla())
+                        .bg(palette.popover.hsla())
+                        .shadow_xl()
+                        .text_size(text::SM.size)
+                        .line_height(text::SM.line_height)
+                        .child(
+                            div()
+                                .id("nav-card-title")
+                                .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                .text_color(palette.popover_foreground.hsla())
+                                .truncate()
+                                .child(title)
+                                .probe(),
+                        )
+                        .when_some(reply, |d, reply| {
+                            d.child(
+                                div()
+                                    .id("nav-card-reply")
+                                    .mt(px(4.))
+                                    .text_color(palette.muted_foreground.hsla())
+                                    .line_clamp(3)
+                                    .text_ellipsis()
+                                    .child(reply)
+                                    .probe(),
+                            )
+                        })
+                        .probe(),
+                )
+        });
+        Some(
+            div()
+                .id("navigator-overlay")
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_0()
+                .child(strip)
+                .children(card)
+                .into_any_element(),
+        )
+    }
 }
 
 impl Render for ThreadView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = cx.design_theme().palette;
         let model = self.model.read(cx);
         let phase = model.phase().clone();
@@ -158,43 +441,38 @@ impl Render for ThreadView {
             // Local data: no spinner while the first page is read (it takes a frame or two).
             ThreadPhase::Loading | ThreadPhase::Ready => {
                 let rows = self.model.clone();
-                let list =
-                    MessageScroller::new("timeline-list", scroller, move |ix, window, cx| {
-                        render_row(&rows, ix, window, cx)
-                    })
-                    .jump_button(false)
-                    .with_row_style(StyleRefinement::default().pb(px(ROW_GAP)).px(px(ROW_PAD)))
-                    .with_list_style(StyleRefinement::default().pt(px(20.)).pb(px(24.)));
-                let model = self.model.clone();
+                let list = Timeline::new("timeline-list", scroller, move |ix, window, cx| {
+                    render_row(&rows, ix, window, cx)
+                })
+                .rows(ROW_PAD, ROW_GAP)
+                .insets(20., 24.);
+                let this = cx.weak_entity();
+                let navigator = self.navigator(window, cx);
                 div()
                     .id("timeline")
                     .relative()
                     .flex_1()
                     .min_h_0()
                     .size_full()
-                    .child(list)
-                    .when(scrolled_up, |d| {
-                        d.child(
-                            div()
-                                .absolute()
-                                .left_0()
-                                .right_0()
-                                .bottom(px(16.))
-                                .flex()
-                                .justify_center()
-                                // t3code's `ScrollToEndButton` (`TimelineOverlays.tsx`): an
-                                // `xs` button with a chevron, floating over the rows.
-                                .child(
-                                    Button::new("jump-to-latest", "Scroll to end")
-                                        .icon(IconName::ChevronDown)
-                                        .variant(Variant::Outline)
-                                        .size(button::Size::Xs)
-                                        .on_click(move |_, _, cx| {
-                                            model.update(cx, |m, cx| m.scroll_to_end(cx));
-                                        }),
-                                ),
+                    // Where the timeline is: the navigator's room is decided from it.
+                    .child(
+                        canvas(
+                            move |bounds, _, cx| {
+                                let _ = this.update(cx, |view, cx| {
+                                    if view.area != bounds {
+                                        view.area = bounds;
+                                        cx.notify();
+                                    }
+                                });
+                            },
+                            |_, _, _, _| {},
                         )
-                    })
+                        .absolute()
+                        .size_full(),
+                    )
+                    .child(list)
+                    .children(navigator)
+                    .when(scrolled_up, |d| d.child(self.scroll_to_end_button(cx)))
                     .probe()
                     .into_any_element()
             }
@@ -230,21 +508,57 @@ pub fn time_label(at_ms: i64) -> String {
 
 /// One row, in the content lane. The row is read in place (a card's output and diff are not
 /// copied per frame).
-fn render_row(model: &Entity<ThreadModel>, ix: usize, _: &mut Window, cx: &mut App) -> AnyElement {
+fn render_row(
+    model: &Entity<ThreadModel>,
+    ix: usize,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    // The row's parsed markdown, made the first time it is drawn and kept (see `Row::held`). A
+    // closed reasoning row draws none of it: it is not parsed until it is opened.
+    let draws_text = model.read(cx).rows().get(ix).is_some_and(|row| {
+        !matches!(row.kind, RowKind::Reasoning { open: false, .. })
+    });
+    let held = if draws_text {
+        model.update(cx, |m, cx| m.held(ix, cx))
+    } else {
+        None
+    };
+    // Shows the row's hover actions while one of them has the keyboard (t3code's
+    // `focus-within:opacity-100`): kept per row while it is drawn.
+    let key_now = model.read(cx).rows().get(ix).map(|r| r.key as usize);
+    let actions_focus = key_now.map(|key| {
+        window
+            .use_keyed_state(("actions-focus", key), cx, |_, cx| cx.focus_handle())
+            .read(cx)
+            .clone()
+    });
+    let actions_shown = actions_focus
+        .as_ref()
+        .is_some_and(|h| h.contains_focused(window, cx) && window.last_input_was_keyboard());
     let cx: &App = cx;
     let Some(row) = model.read(cx).rows().get(ix) else {
         return div().into_any_element();
     };
     let key = row.key as usize;
+    let actions = Actions {
+        focus: actions_focus,
+        shown: actions_shown,
+    };
     let content = match &row.kind {
-        RowKind::User { text, images } => user_row(model, row, text, images, cx),
-        RowKind::Assistant { body } => assistant_row(model, row, body, cx),
+        RowKind::User {
+            text,
+            images,
+            expanded,
+            ..
+        } => user_row(model, row, text, images, *expanded, held, actions, cx),
+        RowKind::Assistant { body } => assistant_row(model, row, body, held, actions, cx),
         RowKind::Reasoning {
             body,
             duration_ms,
             open,
             live,
-        } => reasoning_row(model, row, body, *duration_ms, *open, *live, cx),
+        } => reasoning_row(model, row, body, held, *duration_ms, *open, *live, cx),
         RowKind::Work(group) => cards::work_row(model, row, group, cx),
         RowKind::Footer(footer) => cards::footer_row(model, row, footer, cx),
         RowKind::Notice { error, text } => notice_row(row, *error, text, cx),
@@ -268,28 +582,48 @@ fn render_row(model: &Entity<ThreadModel>, ix: usize, _: &mut Window, cx: &mut A
         .into_any_element()
 }
 
-/// The markdown of a message body.
-fn body_view(body: &Body, id: (&'static str, usize), cx: &App) -> TextView {
-    let view = match body {
-        Body::Text(text) => TextView::markdown(id, text.clone()),
-        Body::Live(state) => TextView::new(state),
+/// The markdown of a message body: its streamed state, else its held state (a stored message,
+/// parsed once), else a stateless view of the text.
+fn body_view(
+    body: &Body,
+    held: Option<&Entity<TextViewState>>,
+    id: (&'static str, usize),
+    cx: &App,
+) -> TextView {
+    let view = match (body, held) {
+        (Body::Live(state), _) | (Body::Text(_), Some(state)) => TextView::new(state),
+        (Body::Text(text), None) => TextView::markdown(id, text.clone()),
     };
     markdown::message(view, cx)
 }
 
-/// The time and the copy button under a message, shown while the pointer is over it.
+/// What a row's hover actions need to show for the keyboard too.
+struct Actions {
+    /// Tracked on the actions' box: it contains the focus when one of its buttons has it.
+    focus: Option<FocusHandle>,
+    /// One of them has the keyboard: shown without the pointer.
+    shown: bool,
+}
+
+/// The time and the copy button under a message (and, under a user's message, Retry), shown
+/// while the pointer is over it or one of them has the keyboard.
 fn message_actions(
     model: &Entity<ThreadModel>,
     row: &Row,
     group: &'static str,
     align_end: bool,
+    actions: Actions,
     cx: &App,
 ) -> AnyElement {
     let palette = cx.design_theme().palette;
     let key = row.key;
     let copy_from = model.clone();
+    let retry = matches!(row.kind, RowKind::User { .. });
+    let can_retry = retry && model.read(cx).can_retry_prompt(key);
+    let retry_model = model.clone();
     div()
         .id(("actions", key as usize))
+        .when_some(actions.focus, |d, focus| d.track_focus(&focus))
         .flex()
         .items_center()
         .gap(px(8.))
@@ -297,8 +631,23 @@ fn message_actions(
         .text_size(text::XS.size)
         .line_height(text::XS.line_height)
         .text_color(palette.muted_foreground.hsla())
-        .opacity(0.)
+        .opacity(if actions.shown { 1. } else { 0. })
         .group_hover(group, |s| s.opacity(1.))
+        // t3code's user row: the time, then the actions (`RevertUserMessageButton`, copy).
+        .when(retry, |d| d.children(row.at_ms.map(time_label)))
+        .when(retry, |d| {
+            // Not offered while a turn runs or a retry is on its way (CP8.4, finding 37).
+            d.when(can_retry, |d| {
+                d.child(
+                    icon_button(("retry-prompt", key as usize), IconName::RotateCcw, "Retry")
+                        .variant(Variant::GhostMuted)
+                        .size(button::Size::Xs)
+                        .on_click(move |_, _, cx| {
+                            retry_model.update(cx, |m, cx| m.retry_prompt(key, cx));
+                        }),
+                )
+            })
+        })
         .child(
             icon_button(
                 ("copy-message", key as usize),
@@ -313,20 +662,92 @@ fn message_actions(
                 }
             }),
         )
-        .children(row.at_ms.map(time_label))
+        .when(!retry, |d| d.children(row.at_ms.map(time_label)))
         .probe()
         .into_any_element()
 }
 
+/// "Retry from here drops N later turns": the confirmation under a user's message whose Retry
+/// would also drop the turns after it, or turns that changed files (CP8.4). The Tauri page asks
+/// the same before an edit that cuts later turns.
+fn retry_confirmation(model: &Entity<ThreadModel>, key: u64, cx: &App) -> AnyElement {
+    let palette = cx.design_theme().palette;
+    let (later, files) = {
+        let model = model.read(cx);
+        (model.later_prompts(key), model.changed_files_after(key))
+    };
+    let (confirm, cancel) = (model.clone(), model.clone());
+    let plural = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+    let mut says = Vec::new();
+    if later > 0 {
+        says.push(format!(
+            "Retry from here also deletes the {} after this message.",
+            plural(later, "later turn", "later turns")
+        ));
+    }
+    if files > 0 {
+        says.push(format!(
+            "The {} changed stay as they are: Retry does not undo them.",
+            plural(files, "file the agent", "files the agent")
+        ));
+    }
+    div()
+        .id(("retry-ask", key as usize))
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .justify_end()
+        .gap(px(8.))
+        .max_w(relative(0.8))
+        .px(px(12.))
+        .py(px(8.))
+        .rounded(px(12.))
+        .border_1()
+        .border_color(palette.border.hsla())
+        .bg(palette.popover.hsla())
+        .text_size(text::XS.size)
+        .line_height(text::XS.line_height)
+        .text_color(palette.muted_foreground.hsla())
+        .child(
+            div()
+                .id(("retry-ask-text", key as usize))
+                .min_w_0()
+                .child(says.join(" "))
+                .probe(),
+        )
+        .child(
+            Button::new(("retry-anyway", key as usize), "Retry anyway")
+                .variant(Variant::DestructiveOutline)
+                .size(button::Size::Xs)
+                .on_click(move |_, _, cx| confirm.update(cx, |m, cx| m.confirm_retry(cx))),
+        )
+        .child(
+            Button::new(("retry-cancel", key as usize), "Cancel")
+                .variant(Variant::Outline)
+                .size(button::Size::Xs)
+                .on_click(move |_, _, cx| cancel.update(cx, |m, cx| m.cancel_retry(cx))),
+        )
+        .probe()
+        .into_any_element()
+}
+
+#[allow(clippy::too_many_arguments)]
 fn user_row(
     model: &Entity<ThreadModel>,
     row: &Row,
     text: &SharedString,
     images: &[Thumb],
+    expanded: bool,
+    held: Option<Entity<TextViewState>>,
+    actions: Actions,
     cx: &App,
 ) -> AnyElement {
     let palette = cx.design_theme().palette;
     let key = row.key as usize;
+    let long = folds(text);
+    let folded = long && !expanded;
+    let asked = model.read(cx).retry_asked() == Some(row.key);
+    let toggle = model.clone();
     let thumbs = (!images.is_empty()).then(|| {
         div()
             .id(("thumbs", key))
@@ -378,19 +799,78 @@ fn user_row(
                 .text_color(palette.message_foreground.hsla())
                 .when_some(thumbs, |d, thumbs| d.child(thumbs))
                 .when(!text.is_empty(), |d| {
-                    d.child(markdown::message(
-                        TextView::markdown(("user-text", key), text.clone()),
-                        cx,
-                    ))
+                    let view = match &held {
+                        Some(state) => TextView::new(state),
+                        None => TextView::markdown(("user-text", key), text.clone()),
+                    };
+                    let view = markdown::message(view, cx);
+                    let surface = palette.message_surface.hsla();
+                    // Folded: the first lines, fading into the bubble at the bottom (t3code's
+                    // `max-h-44` with a 1.75rem fade mask), then "Show more".
+                    d.child(
+                        div()
+                            .id(("user-text-box", key))
+                            .relative()
+                            .child(if folded {
+                                view.max_lines(FOLD_LINES)
+                            } else {
+                                view
+                            })
+                            .when(folded, |d| {
+                                d.child(
+                                    div()
+                                        .absolute()
+                                        .left_0()
+                                        .right_0()
+                                        .bottom_0()
+                                        .h(px(28.))
+                                        .bg(linear_gradient(
+                                            180.,
+                                            linear_color_stop(surface.opacity(0.), 0.),
+                                            linear_color_stop(surface, 1.),
+                                        )),
+                                )
+                            })
+                            .probe(),
+                    )
+                })
+                .when(long, |d| {
+                    d.child(
+                        div()
+                            .id(("fold-row", key))
+                            .mt(px(6.))
+                            .flex()
+                            .justify_end()
+                            .child(
+                                Button::new(
+                                    ("fold", key),
+                                    if expanded { "Show less" } else { "Show more" },
+                                )
+                                .variant(Variant::GhostMuted)
+                                .size(button::Size::Xs)
+                                .on_click(move |_, _, cx| {
+                                    toggle.update(cx, |m, cx| m.toggle_fold(key as u64, cx));
+                                }),
+                            )
+                            .probe(),
+                    )
                 })
                 .probe(),
         )
-        .child(message_actions(model, row, "user-row", true, cx))
+        .when(asked, |d| d.child(retry_confirmation(model, row.key, cx)))
+        .child(message_actions(model, row, "user-row", true, actions, cx))
         .probe()
         .into_any_element()
 }
 
-fn assistant_row(model: &Entity<ThreadModel>, row: &Row, body: &Body, cx: &App) -> AnyElement {
+fn assistant_row(
+    model: &Entity<ThreadModel>,
+    row: &Row,
+    body: &Body,
+    held: Option<Entity<TextViewState>>,
+    actions: Actions,
+    cx: &App,
+) -> AnyElement {
     let key = row.key as usize;
     div()
         .id(("assistant", key))
@@ -402,18 +882,27 @@ fn assistant_row(model: &Entity<ThreadModel>, row: &Row, body: &Body, cx: &App) 
             div()
                 .id(("assistant-body", key))
                 .min_w_0()
-                .child(body_view(body, ("message", key), cx))
+                .child(body_view(body, held.as_ref(), ("message", key), cx))
                 .probe(),
         )
-        .child(message_actions(model, row, "assistant-row", false, cx))
+        .child(message_actions(
+            model,
+            row,
+            "assistant-row",
+            false,
+            actions,
+            cx,
+        ))
         .probe()
         .into_any_element()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn reasoning_row(
     model: &Entity<ThreadModel>,
     row: &Row,
     body: &Body,
+    held: Option<Entity<TextViewState>>,
     duration_ms: Option<u64>,
     open: bool,
     live: bool,
@@ -469,7 +958,10 @@ fn reasoning_row(
                     .border_color(palette.border.hsla())
                     .ml(px(6.))
                     .text_color(muted)
-                    .child(body_view(body, ("reasoning-text", key as usize), cx).text_color(muted))
+                    .child(
+                        body_view(body, held.as_ref(), ("reasoning-text", key as usize), cx)
+                            .text_color(muted),
+                    )
                     .probe(),
             )
         })

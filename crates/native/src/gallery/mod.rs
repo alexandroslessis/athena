@@ -150,6 +150,8 @@ register_stories![
     sidebar::SIDEBAR_WAITING,
     thread::THREAD,
     thread::THREAD_LIVE,
+    thread::THREAD_TIMELINE,
+    thread::THREAD_NAVIGATOR,
     thread::TOOLS_COMMAND,
     thread::TOOLS_EDIT,
     thread::TOOLS_LOOKUP,
@@ -251,7 +253,7 @@ pub fn interact(interaction: Interaction, window: &mut Window, cx: &mut App) {
     };
     match interaction {
         Interaction::None => {}
-        Interaction::Hover(id) => window.hover(id, cx),
+        Interaction::Hover(id) => window.hover(element_id(id), cx),
         Interaction::Press(id) => {
             window.hover(id, cx);
             let center = window.find(id).bounds().center();
@@ -280,4 +282,16 @@ pub fn interact(interaction: Interaction, window: &mut Window, cx: &mut App) {
         }
     }
     window.render_frame(cx);
+}
+
+/// A story's element id: `"name:n"` is the `n`th element named `name` (a keyed row, as
+/// `("user", 3)` in the thread), anything else a plain name.
+#[cfg(any(test, feature = "dev"))]
+fn element_id(id: &'static str) -> gpui_kit::ElementId {
+    match id.rsplit_once(':') {
+        Some((name, n)) if n.parse::<u64>().is_ok() => {
+            gpui_kit::ElementId::NamedInteger(name.into(), n.parse().unwrap_or_default())
+        }
+        _ => id.into(),
+    }
 }

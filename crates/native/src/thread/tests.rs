@@ -490,6 +490,7 @@ fn a_turn_seen_from_the_middle_is_read_back_from_the_store_when_it_ends() {
         text: "q".into(),
         images: Vec::new(),
         at_ms: NOW_MS,
+        row: None,
     };
     let mut rig = rig("s", Some(vec![question.clone()]), PAGE);
     // No `TurnStarted`: the middle of a reply.
@@ -661,6 +662,7 @@ fn copy_message_puts_its_markdown_on_the_clipboard() {
             text: "Copy *me*, please.".into(),
             images: Vec::new(),
             at_ms: NOW_MS,
+            row: None,
         },
         HistoryItem::Assistant {
             text: fixture::RICH.into(),
@@ -1093,13 +1095,13 @@ fn the_core_backend_reads_a_stored_thread_a_page_at_a_time() {
     let stored =
         |core: &hermes_core::Core| core.runtime().store().load_messages(&record.id).unwrap();
     assert!(
-        backend.retry(&record.id, 142).is_err(),
+        backend.retry(&record.id, 142, None).is_err(),
         "row 142 is a reply"
     );
     assert_eq!(stored(&core).len(), 142);
     // With no provider to send it to, the retry is refused before anything is cut (a rewind
     // followed by a failed send would have lost the turn).
-    let refused = backend.retry(&record.id, 141).unwrap_err();
+    let refused = backend.retry(&record.id, 141, None).unwrap_err();
     assert!(refused.contains("Nothing was changed"), "{refused}");
     assert_eq!(stored(&core).len(), 142);
     // The newest prompt (row 141, "q69"): the conversation is cut before it and it is sent
@@ -1107,7 +1109,7 @@ fn the_core_backend_reads_a_stored_thread_a_page_at_a_time() {
     // prompt is stored again).
     let sending =
         CoreBackend::new(core.clone()).with_dev_provider(Some("http://127.0.0.1:9/v1".into()));
-    sending.retry(&record.id, 141).unwrap();
+    sending.retry(&record.id, 141, None).unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     while core.is_live(&record.id) && std::time::Instant::now() < deadline {
         std::thread::sleep(std::time::Duration::from_millis(50));
@@ -1127,6 +1129,7 @@ fn the_core_backend_reads_a_stored_thread_a_page_at_a_time() {
     drop(runtime);
 }
 
+mod timeline;
 mod tools;
 
 // --- what the composer shows in the timeline (CP5.2) ------------------------------------------------

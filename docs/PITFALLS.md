@@ -538,6 +538,30 @@ ACP mode (`--acp`, [docs/acp/](acp/README.md)):
   headless window has no focus to ask. Never construct an `OsNotifier` in a test or a check: it would flash the user's taskbar.
 - **`no_overflow` ignores what is under a probed `ask-body`** (it scrolls, like `threads` and `timeline-list`): check the parts of
   a long question with `inside` on a short one.
+- **The timeline's list keeps heights it measured, and counts unmeasured rows as 0 px** (CP8.4, `thread/scroller.rs`). A row
+  whose markdown is still being parsed (Kit parses text over 4 KB in the background) must say so through
+  `TimelineScroller::set_readiness`, or its almost-empty first height is kept and the reader's place jumps later. A stateless
+  `TextView::markdown(id, ..)` keeps its parsed state only while it is drawn in consecutive frames: the timeline holds one
+  `TextViewState` per row (`Row::held`) so a row scrolled back into view is not parsed again. Opening or closing a block while
+  the list follows the end must `pause_following` first, or the block jumps to the end. A width change wipes every height;
+  `KeepAnchor` turns the anchor proportional for that frame.
+- **The cursor style cannot be asserted in a test**: GPUI keeps the cursor request crate-private and the element dump has no
+  hover state of another element. A pointer cursor (`cursor_pointer()` with `occlude()` so the text under it does not win) goes
+  on the user checklist.
+- **The changed-files card's "this turn" base is taken before the turn starts** (`TurnHooks::starting`, `NativeHooks`): a tree
+  of the tracked files made in a private copy of the index (`GIT_INDEX_FILE`, `git add -u`, `git write-tree`), else `HEAD`; 5 s
+  per git call at most. Read after `TurnStarted` it raced with the turn's first edit and could count that edit as "before the
+  turn". Not `git stash create`: it rewrites the real index (its stat cache) under `index.lock`, and a time-limit kill would leave
+  the lock behind and break the user's git; it also fails with no commit yet and in a conflicted merge. Untracked files are not
+  in the base: one the turn creates shows as added, one that was already there and the turn edits shows whole.
+- **Retry deletes rows by position** (`Core::retry_prompt`, row ids are message positions). A compaction inserts rows (agent-only
+  copies, its notice) before older ones, so a row id the view read earlier can name another message: the native view passes the
+  prompt's text (`shown`) and the core refuses a row that no longer holds it. The cut is undone when the turn then cannot start
+  (`Core::submit`, `undo_cut`).
+- **Row heights GPUI never measured count as 0 px** unless a hint is given: the timeline's first page starts every row at
+  `scroller::ROW_ESTIMATE` (`ListState::reset_with_uniform_height`), or the scrollbar thumb knows only the rows near the screen.
+- **Many `crates/native` files are CRLF in the working copy** (git normalises on commit): a multi-line search-and-replace
+  from PowerShell must match `\r?\n`.
 
 ## Protocol and page behaviour
 

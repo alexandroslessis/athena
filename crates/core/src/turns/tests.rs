@@ -319,3 +319,192 @@ async fn a_queued_prompt_that_cannot_start_says_why_and_the_session_settles() {
     assert!(f.core.queue(&f.session).is_empty());
     assert!(!f.core.is_live(&f.session));
 }
+
+/// A 1 x 1 PNG.
+const PNG_1X1: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
+impl Fixture {
+    async fn retry(&self, row: usize) -> Result<Submitted, SubmitError> {
+        let (core, id, hooks) = (self.core.clone(), self.session.clone(), self.hooks.clone());
+        tokio::task::spawn_blocking(move || core.retry_prompt(&id, row, None, hooks))
+            .await
+            .unwrap()
+    }
+
+    fn stored(&self) -> Vec<hermes_llm::conversation::message::Message> {
+        self.core
+            .runtime()
+            .store()
+            .load_messages(&self.session)
+            .unwrap()
+    }
+}
+
+fn has_image(message: &hermes_llm::conversation::message::Message) -> bool {
+    message.content.iter().any(|c| {
+        matches!(
+            c,
+            hermes_llm::conversation::message::MessageContent::Image(_)
+        )
+    })
+}
+
+/// CP8.4's Retry on a user message: refused while a turn runs and for a row that holds no typed
+/// prompt (nothing changes), then every row after the prompt is deleted and the prompt (with its
+/// image) runs again as a new turn; the store holds exactly the kept rows and the new turn.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_retry_drops_everything_after_the_prompt_and_sends_it_again_with_its_image() {
+    use base64::Engine as _;
+    let mut f = fixture().await;
+    let image = f._work.path().join("shot.png");
+    std::fs::write(
+        &image,
+        base64::engine::general_purpose::STANDARD
+            .decode(PNG_1X1)
+            .unwrap(),
+    )
+    .unwrap();
+    f.submit(SubmitTurn {
+        images: vec![image.display().to_string()],
+        ..prompt("first")
+    })
+    .await
+    .unwrap();
+    // The first reply is held: the turn runs, and a retry is refused without a cut.
+    assert_eq!(f.retry(1).await, Err(SubmitError::Busy));
+    f.release.take();
+    f.until(|e| matches!(e, CoreEvent::Idle { .. })).await;
+    for text in ["second", "third"] {
+        f.submit(prompt(text)).await.unwrap();
+        f.until(|e| matches!(e, CoreEvent::Idle { .. })).await;
+    }
+    let before = f.stored();
+    assert_eq!(before.len(), 6, "three prompts and three replies");
+    assert!(has_image(&before[0]));
+    // Row 2 is a reply: not a prompt, nothing changes.
+    assert!(matches!(f.retry(2).await, Err(SubmitError::Invalid(_))));
+    assert_eq!(f.stored().len(), 6);
+
+    // Retry the first prompt: the two later turns and its own reply go, the prompt runs again.
+    assert!(matches!(f.retry(1).await, Ok(Submitted::Started { .. })));
+    let events = f.until(|e| matches!(e, CoreEvent::Idle { .. })).await;
+    assert_eq!(texts(&events), "reply-3");
+    let after = f.stored();
+    assert_eq!(after.len(), 2, "the prompt and its new reply: {after:?}");
+    assert_eq!(
+        hermes_tools::references::typed_text(&after[0]),
+        Some("first"),
+        "what was typed, without the first send's attachment note"
+    );
+    assert_eq!(
+        after[0].as_concat_text().matches("[Attached image").count(),
+        1,
+        "one note for the one image"
+    );
+    assert!(has_image(&after[0]), "the image went with the prompt again");
+    assert!(
+        after[1]
+            .content
+            .iter()
+            .any(|c| matches!(c, hermes_llm::conversation::message::MessageContent::Text(t) if t.text == "reply-3"))
+    );
+    // Nothing else was kept: no row of the dropped turns is left.
+    let all: String = after.iter().map(|m| format!("{:?}", m.content)).collect();
+    assert!(!all.contains("second") && !all.contains("third") && !all.contains("reply-0"));
+}
+
+/// Hooks whose provider is there for the first question only: the retry's own check passes, and
+/// the submit after its cut is refused (as a used-up daily quota or another window's turn would
+/// refuse it).
+struct ProviderGoesAway {
+    inner: Arc<NoHooks>,
+    asked: AtomicUsize,
+}
+
+impl TurnHooks for ProviderGoesAway {
+    fn settings(&self, record: &SessionRecord) -> TurnSettings {
+        let mut settings = self.inner.settings(record);
+        if self.asked.fetch_add(1, Ordering::SeqCst) > 0 {
+            settings.provider = None;
+        }
+        settings
+    }
+
+    fn options(&self, session_id: &str) -> TurnOptions {
+        self.inner.options(session_id)
+    }
+}
+
+/// A retry whose turn cannot start after the cut: the conversation is put back whole (the prompt
+/// and every later turn), so nothing the user had is lost.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_retry_refused_after_its_cut_puts_the_conversation_back() {
+    let mut f = fixture().await;
+    f.release.take();
+    for text in ["first", "second"] {
+        f.submit(prompt(text)).await.unwrap();
+        f.until(|e| matches!(e, CoreEvent::Idle { .. })).await;
+    }
+    let before = f.stored();
+    assert_eq!(before.len(), 4);
+    let hooks: Arc<dyn TurnHooks> = Arc::new(ProviderGoesAway {
+        inner: f.hooks.clone(),
+        asked: AtomicUsize::new(0),
+    });
+    let (core, id) = (f.core.clone(), f.session.clone());
+    let refused = tokio::task::spawn_blocking(move || core.retry_prompt(&id, 1, None, hooks))
+        .await
+        .unwrap();
+    assert!(
+        matches!(refused, Err(SubmitError::Failed(_))),
+        "{refused:?}"
+    );
+    let after = f.stored();
+    assert_eq!(
+        after
+            .iter()
+            .map(|m| (m.id.clone(), m.as_concat_text()))
+            .collect::<Vec<_>>(),
+        before
+            .iter()
+            .map(|m| (m.id.clone(), m.as_concat_text()))
+            .collect::<Vec<_>>(),
+        "the store holds every row again"
+    );
+    // The runtime reads it back too: the next turn continues the whole conversation.
+    assert_eq!(f.core.runtime().messages(&f.session).unwrap().len(), 4);
+    f.submit(prompt("third")).await.unwrap();
+    f.until(|e| matches!(e, CoreEvent::Idle { .. })).await;
+    assert_eq!(f.stored().len(), 6);
+}
+
+/// A row that no longer holds the prompt the front end shows (a compaction inserted rows before it,
+/// another window cut the thread) is refused, and nothing is deleted.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_retry_of_a_row_that_holds_another_prompt_deletes_nothing() {
+    let mut f = fixture().await;
+    f.release.take();
+    for text in ["first", "second"] {
+        f.submit(prompt(text)).await.unwrap();
+        f.until(|e| matches!(e, CoreEvent::Idle { .. })).await;
+    }
+    let (core, id, hooks) = (f.core.clone(), f.session.clone(), f.hooks.clone());
+    let retry = move |row: usize, shown: &'static str| {
+        let (core, id, hooks) = (core.clone(), id.clone(), hooks.clone());
+        tokio::task::spawn_blocking(move || core.retry_prompt(&id, row, Some(shown), hooks))
+    };
+    // Row 3 holds "second"; the front end believes it is "first".
+    let refused = retry(3, "first").await.unwrap();
+    assert!(
+        matches!(refused, Err(SubmitError::Invalid(_))),
+        "{refused:?}"
+    );
+    assert_eq!(f.stored().len(), 4, "nothing deleted");
+    // The right text goes ahead.
+    assert!(matches!(
+        retry(3, "second").await.unwrap(),
+        Ok(Submitted::Started { .. })
+    ));
+    f.until(|e| matches!(e, CoreEvent::Idle { .. })).await;
+    assert_eq!(f.stored().len(), 4);
+}

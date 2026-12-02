@@ -15,7 +15,7 @@
 //! worker, as the background executor's threads are not.
 //!
 //! The thread view's turn footer (CP4.2) asks for two more core operations through the same seam:
-//! Retry ([`Backend::retry`]: `Core::submit` of the turn's typed prompt with the conversation cut
+//! Retry ([`Backend::retry`]: `Core::retry_prompt`, the typed prompt sent again with the conversation cut
 //! before it, `Truncate::BeforeRow`, as one step) and Branch ([`Backend::branch`]: `Core::branch` through the turn's last reply).
 //!
 //! The thread view (CP4.1) reads a thread's history a page at a time ([`Backend::history`]: the
@@ -35,7 +35,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use hermes_core::{
-    BranchError, BranchPoint, BranchRequest, Core, CoreEvent, SubmitError, SubmitTurn, Truncate,
+    BranchError, BranchPoint, BranchRequest, Core, CoreEvent, SubmitError, SubmitTurn,
     archive::Filter,
     projects::{self, NodeKind, ProjectEdit, TreeRow},
     workspace::MoveError,
@@ -96,7 +96,9 @@ pub trait Backend: Send + Sync + 'static {
     }
     /// Retry: drops the turn whose typed prompt is stored row `user_row` and everything after it,
     /// then sends that prompt again. The new turn's events arrive through [`Backend::events`].
-    fn retry(&self, _session: &str, _user_row: usize) -> Result<(), String> {
+    /// `shown`: the prompt's text as the thread shows it; when given, a stored row that no longer
+    /// holds it (the thread was compacted or changed elsewhere since it was read) is refused.
+    fn retry(&self, _session: &str, _user_row: usize, _shown: Option<&str>) -> Result<(), String> {
         Err("Retry is not available here.".to_string())
     }
     /// Branch from here: a new thread with the conversation through stored row `through_row`;
@@ -235,9 +237,9 @@ pub trait Backend: Send + Sync + 'static {
     ) -> Result<(), String> {
         Err("Reverting is not available here.".to_string())
     }
-    /// The commit `HEAD` is at in the thread's folder: what a turn that is starting is compared
-    /// with when it ends. `None` outside a repository.
-    fn head_commit(&self, _session: &str) -> Option<String> {
+    /// What a turn that is starting is compared with when it ends: the working tree as it is now
+    /// (`panel::backend::turn_base`). `None` outside a repository.
+    fn turn_base(&self, _session: &str) -> Option<String> {
         None
     }
     /// Opens a changed file (a path as the diff names it) in the user's editor at `line`; the
@@ -374,7 +376,14 @@ pub struct NativeHooks {
     core: Arc<Core>,
     dev_provider: Option<ProviderConfig>,
     picked: PickedRoutes,
+    bases: TurnBases,
 }
+
+/// The working tree each session's latest turn started from (`panel::backend::base_of`), taken
+/// in [`NativeHooks`]' `starting`, before the turn's first tool can run (read after
+/// `TurnStarted`, it raced with the turn's first edit); `None` inside: not a repository. Read by
+/// `Backend::turn_base` (CP8.4, finding 30).
+type TurnBases = Arc<Mutex<HashMap<String, Option<String>>>>;
 
 /// The model each session was given while a turn ran, until [`NativeHooks::between_turns`] has
 /// applied it: the composer's footer reads it, so a read between the core taking the deferred pick
@@ -398,6 +407,14 @@ impl hermes_core::TurnHooks for NativeHooks {
 
     fn options(&self, session_id: &str) -> hermes_runtime::TurnOptions {
         self.core.turn_options(session_id)
+    }
+
+    fn starting(&self, record: &hermes_store::SessionRecord) {
+        let base = panel_backend::base_of(std::path::Path::new(&record.cwd));
+        self.bases
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(record.id.clone(), base);
     }
 
     fn between_turns(&self, session_id: &str) {
@@ -569,6 +586,8 @@ pub struct CoreBackend {
     dev_provider: Option<ProviderConfig>,
     /// Models picked while a turn ran, until applied between turns (shared with the hooks).
     picked: PickedRoutes,
+    /// The base each session's latest turn started from (shared with the hooks).
+    bases: TurnBases,
     /// The terminals' shells (a standalone type: `Core` does not hold them). The app shares it so
     /// it can end every shell after its event loop returns.
     terminals: Arc<hermes_core::terminal::Terminals>,
@@ -582,6 +601,7 @@ impl CoreBackend {
             core,
             dev_provider: None,
             picked: PickedRoutes::default(),
+            bases: TurnBases::default(),
             editor: Mutex::default(),
             terminals: Arc::new(hermes_core::terminal::Terminals::new(env!(
                 "CARGO_PKG_VERSION"
@@ -614,6 +634,7 @@ impl CoreBackend {
             core: self.core.clone(),
             dev_provider: self.dev_provider.clone(),
             picked: self.picked.clone(),
+            bases: self.bases.clone(),
         })
     }
 
@@ -853,43 +874,25 @@ impl Backend for CoreBackend {
         Ok(history_page(&messages, before, limit))
     }
 
-    /// One step, not "rewind, then submit": everything that can refuse is checked before the
-    /// conversation is cut (the prompt is read first; a missing provider fails here), and the cut
-    /// is the submit's own (`SubmitTurn::truncate`, which the core refuses while a turn runs
-    /// without cutting anything). A rewind followed by a failed submit would lose the turn and
-    /// the prompt.
-    fn retry(&self, session: &str, user_row: usize) -> Result<(), String> {
+    /// One step, not "rewind, then submit": `Core::retry_prompt` checks everything that can refuse
+    /// before the conversation is cut (the prompt is read first, a missing provider fails there),
+    /// and the cut is the submit's own, which the core refuses while a turn runs without cutting
+    /// anything. A rewind followed by a failed submit would lose the turn and the prompt. The
+    /// prompt's images go again (CP8.4).
+    fn retry(&self, session: &str, user_row: usize, shown: Option<&str>) -> Result<(), String> {
         let core = &self.core;
-        let messages = core
-            .runtime()
-            .store()
-            .load_messages(session)
-            .map_err(|e| format!("{e:#}"))?;
-        let typed = messages
-            .get(hermes_core::transcript::kept_before_row(user_row))
-            .filter(|m| hermes_core::transcript::is_typed(m))
-            .map(hermes_runtime::preinject::user_text)
-            .ok_or_else(|| "That message is no longer in the thread.".to_string())?;
-        let provider = match &self.dev_provider {
-            Some(provider) => provider.clone(),
-            None => core
-                .session_provider(
-                    session,
-                    &hermes_core::providers::Settings::load(core.data_dir()),
-                )
-                .map_err(|e| format!("Nothing was changed: {e}"))?,
-        };
-        let _ = provider;
+        if self.dev_provider.is_none() {
+            core.session_provider(
+                session,
+                &hermes_core::providers::Settings::load(core.data_dir()),
+            )
+            .map_err(|e| format!("Nothing was changed: {e}"))?;
+        }
         let hooks = self.hooks();
-        let turn = SubmitTurn {
-            text: typed,
-            truncate: Some(Truncate::BeforeRow(user_row)),
-            ..SubmitTurn::default()
-        };
-        // Core::submit spawns the turn on the core's runtime: this is a GPUI background
+        // `Core::submit` spawns the turn on the core's runtime: this is a GPUI background
         // thread, not one of its workers.
         let _runtime = core.handle().enter();
-        core.submit(session, turn, hooks)
+        core.retry_prompt(session, user_row, shown, hooks)
             .map(|_| ())
             .map_err(|e| match e {
                 SubmitError::Busy => {
@@ -1313,8 +1316,13 @@ impl Backend for CoreBackend {
         panel_backend::revert(&self.core, request, path, seen)
     }
 
-    fn head_commit(&self, session: &str) -> Option<String> {
-        panel_backend::head_commit(&self.core, session)
+    fn turn_base(&self, session: &str) -> Option<String> {
+        // Taken as the turn started; read now only for a session no turn has started in here.
+        let taken = self.bases.lock().unwrap_or_else(|e| e.into_inner()).get(session).cloned();
+        match taken {
+            Some(base) => base,
+            None => panel_backend::turn_base(&self.core, session),
+        }
     }
 
     fn open_in_editor(
@@ -1929,10 +1937,16 @@ impl Backend for FixtureBackend {
             .get(session)
             .cloned()
             .unwrap_or_else(|| Arc::new(super::fixture::history(session)));
-        Ok(page(&items, before, limit))
+        Ok(page(
+            &super::fixture::with_rows(items.to_vec()),
+            before,
+            limit,
+        ))
     }
 
-    fn retry(&self, session: &str, user_row: usize) -> Result<(), String> {
+    /// Records the retry and, as the core does, keeps the history up to the retried prompt (the
+    /// prompt is stored again by the new turn).
+    fn retry(&self, session: &str, user_row: usize, _shown: Option<&str>) -> Result<(), String> {
         self.thread_ops
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -1943,6 +1957,19 @@ impl Backend for FixtureBackend {
         if let Some(message) = &*self.failure.lock().unwrap_or_else(|e| e.into_inner()) {
             return Err(message.clone());
         }
+        let mut histories = self.histories.lock().unwrap_or_else(|e| e.into_inner());
+        let items = histories
+            .get(session)
+            .map(|items| items.to_vec())
+            .unwrap_or_else(|| super::fixture::history(session));
+        let mut items = super::fixture::with_rows(items);
+        if let Some(at) = items
+            .iter()
+            .position(|i| matches!(i, HistoryItem::User { row: Some(r), .. } if *r == user_row))
+        {
+            items.truncate(at + 1);
+        }
+        histories.insert(session.to_string(), Arc::new(items));
         Ok(())
     }
 
@@ -2323,7 +2350,7 @@ impl Backend for FixtureBackend {
             .revert(request, path, seen)
     }
 
-    fn head_commit(&self, _session: &str) -> Option<String> {
+    fn turn_base(&self, _session: &str) -> Option<String> {
         self.diffs
             .lock()
             .unwrap_or_else(|e| e.into_inner())

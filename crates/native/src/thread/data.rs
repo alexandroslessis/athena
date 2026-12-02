@@ -42,6 +42,8 @@ pub enum HistoryItem {
         text: String,
         images: Vec<Attachment>,
         at_ms: i64,
+        /// The stored message's row id (what Retry names; `None` for made-up history).
+        row: Option<usize>,
     },
     /// A reply (markdown).
     Assistant { text: String, at_ms: i64 },
@@ -164,6 +166,7 @@ pub fn items_from_entries(
                             text: message.text.clone(),
                             images: images(message.row_id, items.len()),
                             at_ms,
+                            row: Some(message.row_id),
                         });
                     }
                     Speaker::Assistant => {
@@ -388,7 +391,8 @@ mod tests {
                 HistoryItem::User {
                     text: "question".into(),
                     images: vec![image],
-                    at_ms: 1_700_000_000_000
+                    at_ms: 1_700_000_000_000,
+                    row: Some(1),
                 },
                 HistoryItem::Reasoning {
                     text: "Let me think".into(),

@@ -34,8 +34,10 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::{
     App, AppContext as _, Context, Entity, EventEmitter, ImageFormat, SharedString,
-    component::{message_scroller::MessageScrollerState, text::TextViewState},
+    component::text::TextViewState,
 };
+
+use super::scroller::TimelineScroller;
 use hermes_core::{CoreEvent, Outcome};
 use serde_json::Value;
 
@@ -95,11 +97,61 @@ impl Thumb {
     }
 }
 
+/// How many lines of a user's message show before it folds (the user's "fold e.g. if it exceeds
+/// 10 lines", finding 33; t3code folds at `max-h-44`).
+pub const FOLD_LINES: usize = 10;
+/// The characters of a line of the widest bubble (80% of the 736 px lane, 14 px text): a longer
+/// line wraps there at least, and wraps more in a narrower window.
+pub const FOLD_COLUMNS: usize = 80;
+
+/// Whether a user's message is long enough to fold: more than [`FOLD_LINES`] lines at the widest
+/// bubble ([`FOLD_COLUMNS`] characters a line, long lines counted as they wrap). Decided from the
+/// text alone, so the row's height does not depend on a measurement of its own (a fold that
+/// appeared a frame after the row was measured would move the rows below it); the bubble is at
+/// most that wide, so a folded message always has more lines than show.
+pub fn folds(text: &str) -> bool {
+    let mut lines = 0;
+    for line in text.trim_end().lines() {
+        lines += line.chars().count().div_ceil(FOLD_COLUMNS).max(1);
+        if lines > FOLD_LINES {
+            return true;
+        }
+    }
+    false
+}
+
+/// `text` as one line of plain words, at most `max` characters (with an ellipsis): the markdown
+/// marks a card does not draw (`#`, `*`, `` ` ``, `>`, list bullets) are left out. t3code's
+/// `markdownMinimapPreview` parses the markdown; this is the cheap version of it.
+pub fn plain_preview(text: &str, max: usize) -> String {
+    let mut out = String::new();
+    for word in text
+        .split_whitespace()
+        .map(|w| w.trim_matches(|c| matches!(c, '#' | '*' | '`' | '>' | '_' | '~')))
+        .filter(|w| !w.is_empty() && *w != "-" && *w != "+")
+    {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(word);
+        if out.chars().count() > max {
+            let cut: String = out.chars().take(max.saturating_sub(1)).collect();
+            return format!("{}\u{2026}", cut.trim_end());
+        }
+    }
+    out
+}
+
 /// What a row shows.
 pub enum RowKind {
     User {
         text: SharedString,
         images: Vec<Thumb>,
+        /// The stored message (`transcript` row id): what Retry names. A prompt just sent has
+        /// none until its turn ends.
+        row: Option<usize>,
+        /// A long message ([`folds`]) the user opened with "Show more".
+        expanded: bool,
     },
     Assistant {
         body: Body,
@@ -134,6 +186,37 @@ pub struct Row {
     pub kind: RowKind,
     /// When it was written (user messages and replies), for the hover time.
     pub at_ms: Option<i64>,
+    /// The parsed markdown of a stored message (user, reply, reasoning), made the first time the
+    /// row is drawn and kept for the row's life (CP8.4). Kit's stateless text view kept its parse
+    /// only while the row was drawn: a message over 4 KB was parsed again in the background each
+    /// time it came back on screen, its first layout almost empty (finding 33).
+    pub held: Option<Entity<TextViewState>>,
+}
+
+impl Row {
+    fn new(key: u64, kind: RowKind, at_ms: Option<i64>) -> Self {
+        Self {
+            key,
+            kind,
+            at_ms,
+            held: None,
+        }
+    }
+
+    /// The stored markdown this row draws, when it draws one from a held state.
+    fn stored_text(&self) -> Option<&SharedString> {
+        match &self.kind {
+            RowKind::User { text, .. } => Some(text),
+            RowKind::Assistant {
+                body: Body::Text(text),
+            }
+            | RowKind::Reasoning {
+                body: Body::Text(text),
+                ..
+            } => Some(text),
+            _ => None,
+        }
+    }
 }
 
 /// Where the thread is in loading.
@@ -157,6 +240,9 @@ struct LiveTurn {
     reasoning: Option<(u64, i64)>,
     /// The reply row being streamed into.
     text: Option<u64>,
+    /// The user's rows shown during the turn (its prompt, steers), in order: their stored row
+    /// ids arrive with its end.
+    users: Vec<u64>,
     /// Tool call ids to their rows.
     tools: HashMap<String, u64>,
     /// The work group the next tool call joins: the last row, while nothing came between.
@@ -196,8 +282,18 @@ pub struct ThreadModel {
     session: String,
     backend: Arc<dyn Backend>,
     rows: Vec<Row>,
-    scroller: Entity<MessageScrollerState>,
+    scroller: Entity<TimelineScroller>,
     phase: ThreadPhase,
+    /// Long messages the user opened, by stored row: they stay open when the thread is read
+    /// again (a retry, a turn read back from the store).
+    expanded_rows: std::collections::HashSet<usize>,
+    /// The user row whose Retry waits for "Retry anyway" (it would drop later turns).
+    retry_ask: Option<u64>,
+    /// A retry was sent and the core has not answered yet: no other Retry meanwhile.
+    retrying: bool,
+    /// The user row a retry re-sent: the new turn's prompt (its stored row comes with the turn's
+    /// end), taken by the next `TurnStarted`.
+    retried: Option<u64>,
     /// Where the loaded history starts in the whole history (0: all of it is loaded).
     start: usize,
     loading_older: bool,
@@ -292,13 +388,23 @@ impl ThreadModel {
         page_size: usize,
         cx: &mut Context<Self>,
     ) -> Self {
-        let scroller = cx.new(|cx| MessageScrollerState::new(0, cx));
+        let scroller = cx.new(TimelineScroller::new);
+        // A row is measured for good once its markdown is parsed (see `scroller.rs`).
+        let this = cx.weak_entity();
+        scroller.read(cx).set_readiness(move |ix, cx| {
+            this.upgrade()
+                .is_none_or(|model| model.read(cx).row_ready(ix, cx))
+        });
         let mut model = Self {
             session: session.to_string(),
             backend,
             rows: Vec::new(),
             scroller,
             phase: ThreadPhase::Loading,
+            expanded_rows: Default::default(),
+            retry_ask: None,
+            retrying: false,
+            retried: None,
             start: 0,
             loading_older: false,
             page_size: page_size.max(1),
@@ -483,8 +589,39 @@ impl ThreadModel {
     }
 
     /// The virtual list's state.
-    pub fn scroller(&self) -> &Entity<MessageScrollerState> {
+    pub fn scroller(&self) -> &Entity<TimelineScroller> {
         &self.scroller
+    }
+
+    /// Whether row `ix`'s measured height may be kept: a row that draws stored markdown is ready
+    /// once that markdown is parsed (a closed reasoning row draws none of it). See `scroller.rs`.
+    pub fn row_ready(&self, ix: usize, cx: &App) -> bool {
+        let Some(row) = self.rows.get(ix) else {
+            return true;
+        };
+        if matches!(row.kind, RowKind::Reasoning { open: false, .. }) {
+            return true;
+        }
+        if row.stored_text().is_none_or(|t| t.trim().is_empty()) {
+            return true;
+        }
+        match &row.held {
+            Some(state) => !Body::Live(state.clone()).text(cx).is_empty(),
+            None => false,
+        }
+    }
+
+    /// The held markdown of row `ix` (made the first time it is asked for: when the row is first
+    /// drawn). `None` for a row that draws no stored markdown.
+    pub fn held(&mut self, ix: usize, cx: &mut Context<Self>) -> Option<Entity<TextViewState>> {
+        let row = self.rows.get_mut(ix)?;
+        if let Some(state) = &row.held {
+            return Some(state.clone());
+        }
+        let text = row.stored_text()?.clone();
+        let state = cx.new(|cx| TextViewState::markdown(&text, cx).selectable(true));
+        row.held = Some(state.clone());
+        Some(state)
     }
 
     /// Whether older history can still be loaded.
@@ -559,11 +696,11 @@ impl ThreadModel {
     /// Puts a page in front of the rows (the first page goes before any row a turn streamed
     /// meanwhile), or, for a reload, in place of the rows before `keep_from`.
     fn install(&mut self, page: HistoryPage, load: Load, cx: &mut Context<Self>) {
-        let mut rows = self.rows_of(&page.items);
-        self.start = page.start;
         self.loading_older = false;
         match load {
             Load::First | Load::Older => {
+                let mut rows = self.rows_of(&page.items);
+                self.start = page.start;
                 // A run of tool calls cut by the page's edge is one group: the page's last group
                 // joins the first group of the rows already here.
                 let merged = matches!(rows.last().map(|r| &r.kind), Some(RowKind::Work(_)))
@@ -595,18 +732,53 @@ impl ThreadModel {
                 });
             }
             Load::Reload { keep_from } => {
-                let kept = self.rows.split_off(keep_from.min(self.rows.len()));
-                self.rows = rows;
-                self.rows.extend(kept);
-                let total = self.rows.len();
-                self.scroller.update(cx, |list, cx| {
-                    list.reset(total, cx);
-                    list.scroll_to_end(cx);
-                });
+                let keep_from = keep_from.min(self.rows.len());
+                match self.turn_in_place(&page.items, keep_from) {
+                    // Only the turn is read back: the rows before it, and the reader's place in
+                    // them, stay (finding 33: the whole list used to be replaced and scrolled to
+                    // the end, under a reader who was reading above).
+                    Some((from, at)) => {
+                        let turn = self.rows_of(&page.items[at..]);
+                        let count = turn.len();
+                        self.rows.splice(from..keep_from, turn);
+                        self.scroller
+                            .update(cx, |list, cx| list.splice(from..keep_from, count, cx));
+                    }
+                    None => {
+                        let rows = self.rows_of(&page.items);
+                        self.start = page.start;
+                        let kept = self.rows.split_off(keep_from);
+                        self.rows = rows;
+                        self.rows.extend(kept);
+                        let total = self.rows.len();
+                        self.scroller.update(cx, |list, cx| {
+                            list.reset(total, cx);
+                            list.scroll_to_end(cx);
+                        });
+                    }
+                }
+                self.loading_older = false;
+                self.phase = ThreadPhase::Ready;
+                cx.notify();
+                return;
             }
         }
+        self.retrying = false;
         self.phase = ThreadPhase::Ready;
         cx.notify();
+    }
+
+    /// Where a turn read back from the store goes: the last user row before `keep_from` (the
+    /// turn's prompt) and the last user item of the newest page (the same prompt, stored). `None`
+    /// when either is missing (a turn longer than a page): the page then replaces every row.
+    fn turn_in_place(&self, items: &[HistoryItem], keep_from: usize) -> Option<(usize, usize)> {
+        let from = self.rows[..keep_from]
+            .iter()
+            .rposition(|r| matches!(r.kind, RowKind::User { .. }))?;
+        let at = items
+            .iter()
+            .rposition(|i| matches!(i, HistoryItem::User { .. }))?;
+        Some((from, at))
     }
 
     /// Reads the newest page again and puts it in place of the rows before `keep_from` (those
@@ -663,11 +835,7 @@ impl ThreadModel {
             entry.ended_ms = Some(*at_ms + entry.card.duration_ms.unwrap_or(0) as i64);
             group.entries.push(entry);
         }
-        Row {
-            key: self.key(),
-            kind: RowKind::Work(group),
-            at_ms: None,
-        }
+        Row::new(self.key(), RowKind::Work(group), None)
     }
 
     fn row_of(&mut self, item: &HistoryItem) -> Row {
@@ -677,10 +845,13 @@ impl ThreadModel {
                 text,
                 images,
                 at_ms,
+                row,
             } => (
                 RowKind::User {
                     text: text.clone().into(),
                     images: images.iter().filter_map(Thumb::from_attachment).collect(),
+                    row: *row,
+                    expanded: row.is_some_and(|r| self.expanded_rows.contains(&r)),
                 },
                 Some(*at_ms),
             ),
@@ -717,7 +888,7 @@ impl ThreadModel {
                 None,
             ),
         };
-        Row { key, kind, at_ms }
+        Row::new(key, kind, at_ms)
     }
 
     /// Reads the page before the loaded history, if there is one and none is being read.
@@ -739,7 +910,7 @@ impl ThreadModel {
             live.work = None;
         }
         let key = self.key();
-        self.rows.push(Row { key, kind, at_ms });
+        self.rows.push(Row::new(key, kind, at_ms));
         self.scroller.update(cx, |list, cx| {
             list.append(1, cx);
         });
@@ -754,6 +925,14 @@ impl ThreadModel {
         });
     }
 
+    /// Row `ix` was opened or closed by the user: it stays where it is on the screen (the list stops
+    /// following the newest row, which would keep the bottom still and move the row; finding 33)
+    /// and is measured again.
+    fn toggled(&self, ix: usize, cx: &mut Context<Self>) {
+        self.scroller.update(cx, |list, cx| list.pause_following(cx));
+        self.remeasure(ix, cx);
+    }
+
     /// Opens or closes a reasoning row.
     pub fn toggle_reasoning(&mut self, key: u64, cx: &mut Context<Self>) {
         let Some(ix) = self.index_of(key) else {
@@ -761,7 +940,35 @@ impl ThreadModel {
         };
         if let RowKind::Reasoning { open, .. } = &mut self.rows[ix].kind {
             *open = !*open;
-            self.remeasure(ix, cx);
+            self.toggled(ix, cx);
+            cx.notify();
+        }
+    }
+
+    /// Shows a long user message whole ("Show more"), or folds it again ("Show less"). The choice
+    /// is kept by the message's stored row, so it survives the thread being read again.
+    pub fn toggle_fold(&mut self, key: u64, cx: &mut Context<Self>) {
+        let Some(ix) = self.index_of(key) else {
+            return;
+        };
+        if let RowKind::User { expanded, row, .. } = &mut self.rows[ix].kind {
+            *expanded = !*expanded;
+            if let Some(row) = *row {
+                if *expanded {
+                    self.expanded_rows.insert(row);
+                } else {
+                    self.expanded_rows.remove(&row);
+                }
+            }
+            let folding = !*expanded;
+            self.toggled(ix, cx);
+            // Folding a message whose top is above the screen: its top comes to the top of the
+            // screen (else the list shows the part below the fold, and the button leaves the
+            // pointer).
+            let top = self.scroller.read(cx).logical_scroll_top();
+            if folding && top.item_ix == ix && top.offset_in_item > gpui_kit::px(0.) {
+                self.scroller.update(cx, |list, cx| list.scroll_to_item(ix, cx));
+            }
             cx.notify();
         }
     }
@@ -778,7 +985,7 @@ impl ThreadModel {
             && let RowKind::Work(group) = &mut row.kind
         {
             group.open = !group.open;
-            self.remeasure(ix, cx);
+            self.toggled(ix, cx);
             cx.notify();
         }
     }
@@ -793,7 +1000,7 @@ impl ThreadModel {
             if e.open {
                 e.card.prepare_open();
             }
-            self.remeasure(ix, cx);
+            self.toggled(ix, cx);
             cx.notify();
         }
     }
@@ -807,7 +1014,7 @@ impl ThreadModel {
             && let Some(t) = tasks.get_mut(task)
         {
             t.open = !t.open;
-            self.remeasure(ix, cx);
+            self.toggled(ix, cx);
             cx.notify();
         }
     }
@@ -820,7 +1027,7 @@ impl ThreadModel {
             if !footer.closed.remove(path) {
                 footer.closed.insert(path.to_string());
             }
-            self.remeasure(ix, cx);
+            self.toggled(ix, cx);
             cx.notify();
         }
     }
@@ -831,7 +1038,7 @@ impl ThreadModel {
             && let RowKind::Footer(footer) = &mut row.kind
         {
             footer.toggle_all();
-            self.remeasure(ix, cx);
+            self.toggled(ix, cx);
             cx.notify();
         }
     }
@@ -920,7 +1127,7 @@ impl ThreadModel {
         let (backend, session) = (self.backend.clone(), self.session.clone());
         cx.spawn(async move |this, cx| {
             let done = cx
-                .background_spawn(async move { backend.retry(&session, row) })
+                .background_spawn(async move { backend.retry(&session, row, None) })
                 .await;
             let _ = this.update(cx, |this, cx| match done {
                 Ok(()) => this.restart(cx),
@@ -928,6 +1135,176 @@ impl ThreadModel {
             });
         })
         .detach();
+    }
+
+    /// Whether the user message `key` offers Retry: it is stored (its row id is known), no turn
+    /// runs (nor waits for an approval or an answer: those are a running turn's) and no retry is
+    /// on its way.
+    pub fn can_retry_prompt(&self, key: u64) -> bool {
+        self.live.is_none()
+            && !self.retrying
+            && self.phase == ThreadPhase::Ready
+            && self
+                .index_of(key)
+                .is_some_and(|ix| matches!(self.rows[ix].kind, RowKind::User { row: Some(_), .. }))
+    }
+
+    /// The prompts after the user message `key`: the turns a retry of it drops besides its own.
+    pub fn later_prompts(&self, key: u64) -> usize {
+        self.index_of(key).map_or(0, |ix| {
+            self.rows[ix + 1..]
+                .iter()
+                .filter(|r| matches!(r.kind, RowKind::User { .. }))
+                .count()
+        })
+    }
+
+    /// The files the turns from the user message `key` on changed (their footers' files, each
+    /// counted once): a retry forgets those turns but leaves the files as they are.
+    pub fn changed_files_after(&self, key: u64) -> usize {
+        self.index_of(key).map_or(0, |ix| {
+            let mut paths = std::collections::HashSet::new();
+            for row in &self.rows[ix + 1..] {
+                if let RowKind::Footer(footer) = &row.kind {
+                    paths.extend(footer.files.iter().map(|f| f.path.as_str()));
+                }
+            }
+            paths.len()
+        })
+    }
+
+    /// The user message whose Retry waits for a confirmation.
+    pub fn retry_asked(&self) -> Option<u64> {
+        self.retry_ask
+    }
+
+    /// Retry from the user message `key` (CP8.4, finding 37): every row after it goes (replies,
+    /// tool cards, footers, later prompts; in the store too) and it is sent again as a new turn,
+    /// with its images (`Backend::retry`: `Core::retry_prompt`). The message stays on screen and
+    /// the new turn streams under it. When later turns would be dropped too, or the dropped turns
+    /// changed files (which stay changed: no file is reverted, and the new turn starts from them),
+    /// nothing happens until [`Self::confirm_retry`] ("Retry anyway").
+    pub fn retry_prompt(&mut self, key: u64, cx: &mut Context<Self>) {
+        if !self.can_retry_prompt(key) {
+            return;
+        }
+        if self.later_prompts(key) > 0 || self.changed_files_after(key) > 0 {
+            self.retry_ask = Some(key);
+            cx.notify();
+            return;
+        }
+        self.send_retry(key, cx);
+    }
+
+    /// "Retry anyway": the asked retry goes ahead.
+    pub fn confirm_retry(&mut self, cx: &mut Context<Self>) {
+        if let Some(key) = self.retry_ask.take()
+            && self.can_retry_prompt(key)
+        {
+            self.send_retry(key, cx);
+        }
+        cx.notify();
+    }
+
+    /// "Cancel": the asked retry is dropped.
+    pub fn cancel_retry(&mut self, cx: &mut Context<Self>) {
+        self.retry_ask = None;
+        cx.notify();
+    }
+
+    fn send_retry(&mut self, key: u64, cx: &mut Context<Self>) {
+        let Some(ix) = self.index_of(key) else {
+            return;
+        };
+        let RowKind::User {
+            row: Some(row),
+            ref text,
+            ..
+        } = self.rows[ix].kind
+        else {
+            return;
+        };
+        let shown = text.to_string();
+        self.retry_ask = None;
+        self.retrying = true;
+        // The rows after the message go now; they come back if the core refuses.
+        let removed: Vec<Row> = self.rows.split_off(ix + 1);
+        let count = removed.len();
+        self.scroller.update(cx, |list, cx| {
+            list.splice(ix + 1..ix + 1 + count, 0, cx);
+            list.scroll_to_end(cx);
+        });
+        self.retried = Some(key);
+        cx.notify();
+        let (backend, session) = (self.backend.clone(), self.session.clone());
+        cx.spawn(async move |this, cx| {
+            let done = cx
+                .background_spawn(async move { backend.retry(&session, row, Some(&shown)) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                // On success `retrying` ends when the new turn starts (`TurnStarted`).
+                if let Err(why) = done {
+                    this.retrying = false;
+                    this.retried = None;
+                    // Nothing changed in the store: the rows come back where they were.
+                    if let Some(ix) = this.index_of(key) {
+                        let count = removed.len();
+                        this.rows.splice(ix + 1..ix + 1, removed);
+                        this.scroller
+                            .update(cx, |list, cx| list.splice(ix + 1..ix + 1, count, cx));
+                    }
+                    this.push(
+                        RowKind::Notice {
+                            error: true,
+                            text: format!("Could not retry: {why}").into(),
+                        },
+                        None,
+                        cx,
+                    );
+                    this.scroll_to_end(cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The user messages, oldest first, for the message navigator: each row's key and index.
+    pub fn user_rows(&self) -> Vec<(u64, usize)> {
+        self.rows
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| matches!(r.kind, RowKind::User { .. }))
+            .map(|(ix, r)| (r.key, ix))
+            .collect()
+    }
+
+    /// What the navigator's card says about the user message `key`: its first words and the
+    /// start of the turn's last reply (t3code's `timelineMinimapItems.ts`), as plain text.
+    pub fn mark_preview(&self, key: u64, cx: &App) -> Option<(String, Option<String>)> {
+        let ix = self.index_of(key)?;
+        let RowKind::User { text, .. } = &self.rows[ix].kind else {
+            return None;
+        };
+        let reply = self.rows[ix + 1..]
+            .iter()
+            .take_while(|r| !matches!(r.kind, RowKind::User { .. }))
+            .filter_map(|r| match &r.kind {
+                RowKind::Assistant { body } => Some(body.text(cx)),
+                _ => None,
+            })
+            .last()
+            .map(|t| plain_preview(&t, 240))
+            .filter(|t| !t.is_empty());
+        Some((plain_preview(text, 120), reply))
+    }
+
+    /// Brings the row `key` to the top of the timeline (the navigator's click).
+    pub fn scroll_to_row(&mut self, key: u64, cx: &mut Context<Self>) {
+        if let Some(ix) = self.index_of(key) {
+            self.scroller.update(cx, |list, cx| list.scroll_to_item(ix, cx));
+            cx.notify();
+        }
     }
 
     /// Branch from here: a new thread with the conversation up to the footer's last reply
@@ -1014,6 +1391,8 @@ impl ThreadModel {
         self.generation += 1;
         self.rows.clear();
         self.live = None;
+        self.retry_ask = None;
+        self.retried = None;
         self.start = 0;
         self.phase = ThreadPhase::Loading;
         self.loading_older = false;
@@ -1054,6 +1433,8 @@ impl ThreadModel {
             RowKind::User {
                 text: text.clone().into(),
                 images: Vec::new(),
+                row: None,
+                expanded: false,
             },
             Some(now),
             cx,
@@ -1121,14 +1502,20 @@ impl ThreadModel {
         now_ms: i64,
         cx: &mut Context<Self>,
     ) {
-        self.push(
+        let key = self.push(
             RowKind::User {
                 text: text.to_string().into(),
                 images: images.iter().filter_map(Thumb::from_attachment).collect(),
+                row: None,
+                expanded: false,
             },
             Some(now_ms),
             cx,
         );
+        // Its stored row comes with the turn's end.
+        if let Some(live) = &mut self.live {
+            live.users.push(key);
+        }
         self.scroll_to_end(cx);
     }
 
@@ -1191,6 +1578,13 @@ impl ThreadModel {
                     && self.phase == ThreadPhase::Ready
                 {
                     self.show_user_with(&prompt.text, prompt.images, now_ms, cx);
+                }
+                // A retried message is this turn's prompt: it is on screen already.
+                if let Some(key) = self.retried.take() {
+                    self.retrying = false;
+                    if let Some(live) = &mut self.live {
+                        live.users.push(key);
+                    }
                 }
             }
             CoreEvent::ReasoningDelta { text, .. } => self.reasoning_delta(text, now_ms, cx),
@@ -1328,6 +1722,19 @@ impl ThreadModel {
                     let key = self.push(RowKind::Footer(footer), None, cx);
                     if !self.replaying {
                         self.refine_footer(key, cx);
+                    }
+                }
+                // The user's rows of the turn now have their stored rows (what Retry names).
+                let users = self
+                    .live
+                    .as_ref()
+                    .map(|live| live.users.clone())
+                    .unwrap_or_default();
+                for (key, stored) in users.into_iter().zip(&end.persisted.user_row_ids) {
+                    if let Some(ix) = self.index_of(key)
+                        && let RowKind::User { row, .. } = &mut self.rows[ix].kind
+                    {
+                        *row = Some(*stored);
                     }
                 }
                 // The streamed rows stay as they are: no copy, no parse.
@@ -1576,7 +1983,7 @@ impl ThreadModel {
         let (backend, session) = (self.backend.clone(), self.session.clone());
         cx.spawn(async move |this, cx| {
             let base = cx
-                .background_spawn(async move { backend.head_commit(&session) })
+                .background_spawn(async move { backend.turn_base(&session) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if this.turn_generation == generation {
@@ -1671,6 +2078,8 @@ impl ThreadModel {
             RowKind::User {
                 text: recording.prompt.clone().into(),
                 images: Vec::new(),
+                row: None,
+                expanded: false,
             },
             Some(now),
             cx,

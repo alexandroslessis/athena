@@ -22,7 +22,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use hermes_agent::events::AgentEvent;
-use hermes_llm::conversation::message::MessageErrorKind;
+use hermes_llm::conversation::message::{Message, MessageErrorKind};
 use hermes_runtime::{ProviderConfig, RuntimeEvent, TurnOptions, TurnStatus};
 use hermes_store::SessionRecord;
 use serde::{Deserialize, Serialize};
@@ -53,6 +53,11 @@ pub struct SubmitTurn {
     /// prompt.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub images: Vec<String>,
+    /// Images as raw bytes, sent like [`Self::images`] (a retried prompt's, read back from its
+    /// stored message: [`Core::retry_prompt`]). Not kept when the prompt is queued: a prompt that
+    /// carries them also cuts the conversation, and a cut never queues.
+    #[serde(skip)]
+    pub image_data: Vec<Vec<u8>>,
     /// Restore, edit or regenerate: the session's conversation is cut before the prompt runs
     /// (refused with [`SubmitError::Busy`] while a turn runs).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -164,6 +169,10 @@ pub trait TurnHooks: Send + Sync {
     fn gate(&self, _admission_id: &str) -> Option<oneshot::Receiver<()>> {
         None
     }
+    /// The turn is about to start: called before its first tool can run, on the submitting
+    /// thread (a queued prompt: on the thread that starts it). The native UI takes the working
+    /// tree's state here, so the changed-files card counts only what the turn changes.
+    fn starting(&self, _record: &SessionRecord) {}
     /// The turn started (after `TurnStarted`).
     fn started(&self, _session_id: &str, _provider: &str, _model: &str) {}
     /// The session's queue, title or state changed.
@@ -243,9 +252,31 @@ impl Core {
             }
             // The turn ended in between: this prompt starts now.
         }
-        if let Some(cut) = turn.truncate {
-            self.cut(&id, cut)?;
+        // A cut drops rows from the store before the turn can start; should the start then be
+        // refused (the provider's daily quota, another window's turn, a provider that cannot be
+        // built), the conversation is put back as it was, so a refusal changes nothing (CP8.4).
+        let before_cut = match turn.truncate {
+            Some(cut) => Some(self.cut(&id, cut)?),
+            None => None,
+        };
+        let started = self.start_submitted(&id, turn, admission_id, hooks);
+        if started.is_err()
+            && let Some((before, kept)) = before_cut
+        {
+            self.undo_cut(&id, &before, kept);
         }
+        started
+    }
+
+    /// [`Self::submit`] after its cut: the turn starts (or is refused).
+    fn start_submitted(
+        self: &Arc<Self>,
+        session_id: &str,
+        turn: SubmitTurn,
+        admission_id: String,
+        hooks: Arc<dyn TurnHooks>,
+    ) -> Result<Submitted, SubmitError> {
+        let id = session_id.to_string();
         let record = self
             .runtime
             .store()
@@ -269,7 +300,9 @@ impl Core {
                 .and_then(|handle| handle.take_images().ok())
                 .unwrap_or_default(),
         );
-        let images = crate::attachments::image_bytes(&images).map_err(SubmitError::Invalid)?;
+        let mut images = crate::attachments::image_bytes(&images).map_err(SubmitError::Invalid)?;
+        images.extend(turn.image_data.iter().cloned());
+        hooks.starting(&record);
         let started = if let Some(instructions) = crate::commands::review_instructions(&turn.text) {
             // `/review`: the turn starts an independent reviewer subagent on the recent
             // conversation (Hermes's `start_review`), then the model presents its findings.
@@ -311,8 +344,91 @@ impl Core {
         Ok(Submitted::Started { admission_id })
     }
 
-    /// Restore / edit / regenerate: drops that user turn and everything after it.
-    fn cut(&self, id: &str, cut: Truncate) -> Result<(), SubmitError> {
+    /// Retry from a prompt (the native app's Retry on a user message, CP8.4): every message after
+    /// the typed prompt stored at `user_row` (replies, tool calls and their results, later
+    /// prompts) and the prompt itself are deleted from the session, and the prompt is sent again
+    /// as a new turn with the images it carried. One step, like [`Self::submit`] with a cut:
+    /// everything that can refuse is checked first (the turn is running: [`SubmitError::Busy`];
+    /// no typed prompt at that row: [`SubmitError::Invalid`]; no provider), and the cut is the
+    /// submit's own, so a refusal changes nothing (a start refused after the cut, as by a used-up
+    /// quota, puts the conversation back: `undo_cut`).
+    ///
+    /// What is deleted is rows of `messages` (and their search index) through the runtime's
+    /// rewind, as the page's edit and regenerate do; the schema is untouched. Nothing else holds a
+    /// message: usage rows are the calls that were made and paid for (kept, as after `/undo`), the
+    /// learning signals keep copies of their evidence and record the rewind as a signal of its
+    /// own, `branches.json` links sessions, not messages. Prompt caching: no message before the
+    /// cut is rewritten; the new turn's first request is a new request whose prefix is the kept
+    /// conversation, unchanged. Blocking: call it off the async workers.
+    ///
+    /// `shown`: the prompt as the front end shows it. Row ids are positions, and a compaction
+    /// inserts rows (its agent-only copies and notice) and another window may cut the thread, so a
+    /// front end's row can come to name another message; given `shown`, a row whose prompt is not
+    /// that text is refused rather than cutting the thread somewhere else.
+    pub fn retry_prompt(
+        self: &Arc<Self>,
+        session_id: &str,
+        user_row: usize,
+        shown: Option<&str>,
+        hooks: Arc<dyn TurnHooks>,
+    ) -> Result<Submitted, SubmitError> {
+        if self.runtime.is_running(session_id) {
+            return Err(SubmitError::Busy);
+        }
+        let messages = self
+            .runtime
+            .messages(session_id)
+            .map_err(|e| SubmitError::Failed(format!("{e:#}")))?;
+        let Some(prompt) = messages
+            .get(transcript::kept_before_row(user_row))
+            .filter(|m| transcript::is_typed(m))
+        else {
+            return Err(SubmitError::Invalid(
+                "That message is no longer in the thread.".to_string(),
+            ));
+        };
+        if let Some(shown) = shown.map(str::trim)
+            && !shown_as(prompt).iter().any(|text| text.trim() == shown)
+        {
+            return Err(SubmitError::Invalid(
+                "This thread changed since it was shown (compacted, or changed in another window):                  nothing was deleted. Open it again, then retry."
+                    .to_string(),
+            ));
+        }
+        // The provider before the cut: `submit` resolves it only after cutting.
+        let record = self
+            .runtime
+            .store()
+            .session(session_id)
+            .ok()
+            .flatten()
+            .ok_or_else(|| SubmitError::Invalid(format!("Unknown session {session_id}")))?;
+        if hooks.settings(&record).provider.is_none() {
+            return Err(SubmitError::Failed(
+                "Nothing was changed: no provider is configured.".to_string(),
+            ));
+        }
+        // What was typed: its `@file:` references (attached files) are read again, and the
+        // runtime's "[Attached image: ...]" lines are not doubled (the images go as images).
+        let text = hermes_tools::references::typed_text(prompt)
+            .map(str::to_string)
+            .unwrap_or_else(|| hermes_runtime::preinject::user_text(prompt));
+        let image_data = prompt_images(prompt);
+        self.submit(
+            session_id,
+            SubmitTurn {
+                text,
+                image_data,
+                truncate: Some(Truncate::BeforeRow(user_row)),
+                ..SubmitTurn::default()
+            },
+            hooks,
+        )
+    }
+
+    /// Restore / edit / regenerate: drops that user turn and everything after it. Returns the
+    /// conversation as it was and how many of its messages were kept (for [`Self::undo_cut`]).
+    fn cut(&self, id: &str, cut: Truncate) -> Result<(Vec<Message>, usize), SubmitError> {
         let messages = self
             .runtime
             .messages(id)
@@ -324,12 +440,43 @@ impl Core {
             }
             Truncate::Nothing => None,
         };
-        if let Some(keep) = keep {
-            self.runtime
-                .rewind(id, keep)
-                .map_err(|e| SubmitError::Failed(format!("{e:#}")))?;
+        let Some(keep) = keep else {
+            let kept = messages.len();
+            return Ok((messages, kept));
+        };
+        let kept = self
+            .runtime
+            .rewind(id, keep)
+            .map_err(|e| SubmitError::Failed(format!("{e:#}")))?
+            .len();
+        Ok((messages, kept))
+    }
+
+    /// Puts back the conversation a cut dropped, when the turn after it could not start. Only
+    /// while nothing else wrote to the session since the cut (no turn runs, and it holds what the
+    /// cut kept, or that and the refused prompt): another window's rows are never overwritten.
+    fn undo_cut(&self, id: &str, before: &[Message], kept: usize) {
+        if before.len() <= kept || self.runtime.is_running(id) {
+            return;
         }
-        Ok(())
+        let now = match self.runtime.messages(id) {
+            Ok(now) => now,
+            Err(error) => {
+                tracing::warn!("{id}: the cut before a refused turn could not be undone: {error:#}");
+                return;
+            }
+        };
+        if now.len() > kept + 1 || now.iter().zip(before).take(kept).any(|(a, b)| a.id != b.id) {
+            tracing::warn!("{id}: the conversation changed after the cut; it is not put back");
+            return;
+        }
+        match self.runtime.store().replace_messages(id, before) {
+            // The open conversation reloads from the store at its next read.
+            Ok(()) => drop(self.runtime.messages(id)),
+            Err(error) => {
+                tracing::warn!("{id}: the cut before a refused turn could not be undone: {error:#}")
+            }
+        }
     }
 
     /// An untitled session takes its first message's first line as its title until the title
@@ -599,6 +746,38 @@ pub enum SteerQueued {
 
 fn from_queue(item: &serde_json::Value) -> Option<SubmitTurn> {
     serde_json::from_value(item.clone()).ok()
+}
+
+/// The ways a front end may show a stored prompt: as the transcript does, as typed (attached
+/// files not expanded), and without the attachment notes.
+fn shown_as(message: &Message) -> Vec<String> {
+    let mut texts: Vec<String> = transcript::entries(std::slice::from_ref(message))
+        .into_iter()
+        .filter_map(|entry| match entry {
+            transcript::Entry::Message(message) => Some(message.text),
+            transcript::Entry::Tool(_) => None,
+        })
+        .collect();
+    texts.extend(hermes_tools::references::typed_text(message).map(str::to_string));
+    texts.push(hermes_runtime::preinject::user_text(message));
+    texts
+}
+
+/// The images a stored prompt carried, as the bytes the runtime takes (an image whose data does
+/// not decode is left out).
+fn prompt_images(message: &hermes_llm::conversation::message::Message) -> Vec<Vec<u8>> {
+    use base64::Engine as _;
+    use hermes_llm::conversation::message::MessageContent;
+    message
+        .content
+        .iter()
+        .filter_map(|content| match content {
+            MessageContent::Image(image) => base64::engine::general_purpose::STANDARD
+                .decode(image.data.as_bytes())
+                .ok(),
+            _ => None,
+        })
+        .collect()
 }
 
 /// One running turn's loop.

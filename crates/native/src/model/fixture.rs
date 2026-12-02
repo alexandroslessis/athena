@@ -128,7 +128,19 @@ fn user(text: &str, ago_ms: i64) -> HistoryItem {
         text: text.into(),
         images: Vec::new(),
         at_ms: NOW_MS - ago_ms,
+        row: None,
     }
+}
+
+/// `items` with a stored row on every user message that has none: its place in the history,
+/// counted from 1 (as the core's row ids are), so Retry has a row to name.
+pub fn with_rows(mut items: Vec<HistoryItem>) -> Vec<HistoryItem> {
+    for (ix, item) in items.iter_mut().enumerate() {
+        if let HistoryItem::User { row: row @ None, .. } = item {
+            *row = Some(ix + 1);
+        }
+    }
+    items
 }
 
 fn reply(text: &str, ago_ms: i64) -> HistoryItem {
@@ -177,6 +189,7 @@ pub fn history(id: &str) -> Vec<HistoryItem> {
                 text: "Write a primes function like the one in these screenshots.".into(),
                 images: images(),
                 at_ms: NOW_MS - 9 * MIN,
+                row: None,
             },
             reply(
                 &format!(
@@ -237,4 +250,12 @@ pub fn long_history(count: usize) -> Vec<HistoryItem> {
             }
         })
         .collect()
+}
+
+/// A prompt of 24 lines: folded at ten (CP8.4's stories and tests).
+pub fn long_prompt() -> String {
+    (1..=24)
+        .map(|i| format!("Line {i} of a long request: keep the scroll steady while rows change."))
+        .collect::<Vec<_>>()
+        .join("\n")
 }

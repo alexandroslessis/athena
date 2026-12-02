@@ -657,6 +657,36 @@ light / dark switches, for a person to judge hover, press and focus by hand (the
 - `thread/change_kinds.rs`: every naming rule of the Code / Tests / Mocks / Generated / Docs sort, and its order. `settings/editor.rs`:
   which editor is the default and what it is called; `panel/data.rs`: where editors are looked for besides the `PATH`.
 
+### Timeline: scrolling, folding, navigator, retry (CP8.4)
+
+- `thread/tests/timeline.rs` (a `ThreadView` in a real GPUI test window over the fixture backend): **scroll regressions**, each
+  failing without its fix: a wheel step over long (over 4 KB) messages moves by about the step and never skips a turn (held text
+  states and measurement readiness); a resize keeps the top row and the next wheel step is exact (`KeepAnchor`, the 2048 px
+  overdraw); opening a block while following the end leaves it where it is (`pause_following`); a turn read back from the store
+  keeps the reader's place (the in-place splice); rows above and below a toggled block do not move. **Fold**: the rule (10 lines,
+  or the 80-column estimate), "Show more" / "Show less" by mouse and keyboard, the choice surviving scrolling away and a restart
+  of the view, copy giving the full text. **Navigator**: one mark per prompt left of the lane, gone below two prompts or without
+  the 48 px gutter, the hover card and a click, the keyboard (Up, Home, Down, Enter). **Retry**: on the newest prompt at once, on an
+  earlier one only after "Retry anyway", a refused retry puts the rows back with a notice, reachable with Tab; "Retry anyway" at
+  4.5:1 or more in both themes (`DestructiveOutline`). **Scrollbar**: the thumb at the bottom at the end and a fifth of the way
+  down at row 40 of 200, small for a long thread (failing without `ROW_ESTIMATE`). **Scroll to end**:
+  opaque ground from the theme's `card` token, an `input` edge that shows on it, role Button. (The pointer cursor cannot be read in a test: GPUI
+  keeps the cursor request private; it is on the user checklist.)
+- `thread/navigator.rs` unit tests: strip height, mark positions, the index under the pointer, the current mark, the fisheye,
+  the card's width from the gutter (never over the text column; no card in a narrow gutter, also checked on the view).
+- `thread/tests/tools.rs` `retry_of_a_prompt_whose_turn_changed_files_asks_first`: a retry that would forget a turn's file
+  changes asks first even with no later turn.
+- `hermes_core` `turns::tests::a_retry_drops_everything_after_the_prompt_and_sends_it_again_with_its_image`: `Core::retry_prompt`
+  against a real store and a mock provider: the rows after the prompt are gone from the store, the prompt is sent again with its
+  typed text (not the expanded references) and its image. `a_retry_refused_after_its_cut_puts_the_conversation_back`: the
+  turn cannot start after the cut (the provider gone): every row is back in the store and the runtime.
+  `a_retry_of_a_row_that_holds_another_prompt_deletes_nothing`: a row whose prompt is not the text the view shows is refused.
+- `panel/real_tests.rs` `a_turn_in_a_folder_with_uncommitted_changes_counts_only_its_own`: a real repository with staged, unstaged
+  and untracked changes before the turn; the turn base (a tree made in a private copy of the index) leaves the folder, the index
+  file (byte for byte) and the stash list untouched, and the "this turn" diff names only what changed after it.
+  `a_turn_base_is_taken_with_no_commit_yet_and_in_a_conflicted_merge`: the two cases `git stash create` had no base for.
+- Stories `thread-timeline` (folded, expanded, Retry on hover, the confirmation) and `thread-navigator` (rest, hover), both themes.
+
 ### Accessibility, keyboard, scaling and first run (CP8.1)
 
 All headless, in `cargo test -p hermes-native` unless said:

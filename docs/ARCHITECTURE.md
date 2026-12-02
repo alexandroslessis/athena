@@ -139,7 +139,9 @@ is the contract (257 methods), `apps/desktop/src/api/` is how the page calls the
   so they keep their order with the gateway's own. The frames that need the store
   (`session.info` with the queue panel, `session.usage`, `message.complete`) come from the
   gateway's `TurnHooks` (`gateway/turn.rs` `PageTurn`), which the core's loop calls on a
-  blocking thread at those points. `btw.complete` and `background.complete` are the gateway's.
+  blocking thread at those points (`TurnHooks::starting`, called before a turn's first tool can
+  run, is used only by the native UI: the working tree its changed-files card compares with,
+  CP8.4). `btw.complete` and `background.complete` are the gateway's.
 - Bigger features live in their own module and `dispatch` has a one-line arm calling it
   (e.g. `Request::SessionBranch(..) => self.session_branch(...)`, `crate::git_review::route`).
 

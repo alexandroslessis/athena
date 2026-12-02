@@ -1,12 +1,13 @@
 //! The right panel's calls on `hermes_core`, one function each (the [`crate::model::Backend`]
-//! trait's `diff`, `revert_file`, `head_commit` and `open_in_editor` for the real core, kept out of
+//! trait's `diff`, `revert_file`, `turn_base` and `open_in_editor` for the real core, kept out of
 //! `model/backend.rs`). They block: the panel calls them from a background task.
 //!
 //! - **Working tree:** `hermes_core::git_review::review_patch` (`git diff HEAD` and the untracked
 //!   files as all-added diffs). Revert is `git_review::revert` (`checkout HEAD` then `clean`):
 //!   destructive, nothing brings the file back.
-//! - **This turn:** `review_patch("lastTurn", base)` with the commit `HEAD` was at when the turn
-//!   started ([`head_commit`], taken by the thread model). With no base (a turn from the store)
+//! - **This turn:** `review_patch("lastTurn", base)` with the working tree as it was when the turn
+//!   started ([`turn_base`], taken by the thread model: a commit of the uncommitted changes then,
+//!   else the commit `HEAD` was at; CP8.4). With no base (a turn from the store)
 //!   the working tree's patch is answered with `narrowed` set, and the panel keeps only the files
 //!   the turn's edit cards named. No revert here: "back to `HEAD`" would not be "back to before
 //!   the turn".
@@ -54,10 +55,88 @@ pub fn repo_root(cwd: &Path) -> PathBuf {
     }
 }
 
-/// The commit `HEAD` is at in the thread's folder.
-pub fn head_commit(core: &Core, session: &str) -> Option<String> {
+/// What a turn's changes are compared with, read as the turn starts: the working tree as it is
+/// now. With uncommitted changes that is a tree of them ([`worktree_snapshot`]: the tracked files
+/// as they are, staged or not), else the commit `HEAD` is at. Comparing with `HEAD` alone counted
+/// every change made before the turn as the turn's (CP8.4, finding 30: a turn that edited nothing
+/// showed the working tree's changed files). `None`: not a repository, or nothing to compare with.
+pub fn turn_base(core: &Core, session: &str) -> Option<String> {
     let cwd = session_cwd(core, session).ok()?;
-    git::rev_parse(&cwd, None)
+    base_of(&cwd)
+}
+
+/// [`turn_base`] for a folder: what `NativeHooks::starting` takes just before a turn starts, so
+/// the turn's first edit can never be in it (read after `TurnStarted`, it raced with that edit).
+pub fn base_of(cwd: &Path) -> Option<String> {
+    if !cwd.is_dir() {
+        return None;
+    }
+    let head = git_limited(cwd, &["rev-parse", "HEAD", "HEAD^{tree}"], None);
+    let mut head = head.as_deref().unwrap_or("").lines().map(str::trim);
+    let (commit, tree) = (head.next().filter(|s| !s.is_empty()), head.next());
+    match worktree_snapshot(cwd) {
+        // Nothing uncommitted: `HEAD` itself (what the card compared with before CP8.4).
+        Some(snapshot) if Some(snapshot.as_str()) == tree => commit.map(str::to_string),
+        Some(snapshot) => Some(snapshot),
+        None => commit.map(str::to_string),
+    }
+}
+
+/// How long each `git` of [`worktree_snapshot`] may take: it runs before every turn, which waits
+/// for it, so a huge repository or a hung `fsmonitor` costs at most this (then the turn compares
+/// with `HEAD`). It took about 0.2 s on this repository (2026-12-02).
+pub const SNAPSHOT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// A tree of the working tree's tracked files as they are now (staged or not; untracked files are
+/// not in it), made in a private copy of the index (`GIT_INDEX_FILE`): `git add -u` then `git
+/// write-tree`. Nothing the user has changes: not the folder, not the index (not even its stat
+/// cache: `git stash create`, used first, rewrote it and took `index.lock`, which a time-limit
+/// kill would have left behind), not the stash list, no ref. What it leaves is loose objects no
+/// ref points to (the changed files' blobs and their trees), which git's own `gc` removes. Works
+/// with no commit yet, in a merge with conflicts (the copy resolves them as the files are) and in
+/// a worktree. `None` when git cannot.
+pub fn worktree_snapshot(cwd: &Path) -> Option<String> {
+    let index = git_limited(cwd, &["rev-parse", "--git-path", "index"], None)?;
+    let index = cwd.join(index.trim().replace('/', "\\"));
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let copy = std::env::temp_dir().join(format!(
+        "hermes-turn-base-{}-{}.index",
+        std::process::id(),
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    // No index yet (a new repository): an empty one.
+    if index.is_file() && std::fs::copy(&index, &copy).is_err() {
+        return None;
+    }
+    let tree = git_limited(cwd, &["add", "-u"], Some(&copy))
+        .and_then(|_| git_limited(cwd, &["write-tree"], Some(&copy)));
+    let _ = std::fs::remove_file(&copy);
+    let mut lock = copy.into_os_string();
+    lock.push(".lock");
+    let _ = std::fs::remove_file(lock);
+    tree.map(|t| t.trim().to_string()).filter(|t| !t.is_empty())
+}
+
+/// `git args` in `cwd` within [`SNAPSHOT_TIMEOUT`], on the index `index` when given: its output
+/// when it succeeded.
+fn git_limited(cwd: &Path, args: &[&str], index: Option<&Path>) -> Option<String> {
+    let mut command = Command::new("git");
+    command
+        .args(args)
+        .current_dir(cwd)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_OPTIONAL_LOCKS", "0");
+    if let Some(index) = index {
+        command.env("GIT_INDEX_FILE", index);
+    }
+    match git::run_limited(&mut command, SNAPSHOT_TIMEOUT) {
+        git::Ran::Exited(true, out, _) => Some(out),
+        git::Ran::TimedOut => {
+            tracing::warn!("git {} took over {SNAPSHOT_TIMEOUT:?}: the turn compares with HEAD", args.join(" "));
+            None
+        }
+        _ => None,
+    }
 }
 
 /// The diff of `request.scope` as a patch.

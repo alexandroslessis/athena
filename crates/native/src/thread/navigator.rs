@@ -1,0 +1,225 @@
+//! The message navigator (CP8.4, finding 23): a thin column at the left of the thread, one short
+//! horizontal mark per message the user wrote, spread over a strip centred in the thread's height.
+//! The marks of the turns on screen are brighter, the current one longer; under the pointer the
+//! marks swell around the one pointed at (t3code's fisheye) and a card shows that message's first
+//! words and the start of the turn's last reply; a click brings the message to the top.
+//!
+//! It shows only with two user messages or more and only where it fits left of the text column
+//! (a 48 px gutter, t3code's `TIMELINE_MINIMAP_PERSISTENT_GUTTER`): it never covers the text.
+//! Neither does the card: it is as wide as the gutter allows (at most t3code's 320 px) and not
+//! shown in a gutter too narrow for it ([`card_width`]; t3code's lies over the text there, a
+//! deviation, CP8.4 review). Keyboard: the strip is one Tab stop
+//! named "Jump to message: <first words>"; the arrow keys, Home and End move the highlight, Enter
+//! or Space jumps (t3code's strip is a `<button>` with the same keys). t3code's previous / next
+//! chevrons above and below the strip are not built (the arrow keys do it).
+//!
+//! The rules (sizes, which mark is current, which is under the pointer) are plain functions with
+//! unit tests; the thread view draws them (`view.rs`, `ThreadView::navigator`). Views never call
+//! the core: a jump is `ThreadModel::scroll_to_row`.
+//!
+//! t3code: `apps/web/src/components/chat/TimelineMinimap.tsx` (the strip, the marks and their
+//! `scale-x` by distance, the card `left-8 w-80 rounded-xl p-3`), `chat/MessagesTimeline.logic.ts`
+//! (`resolveTimelineMinimapHeightStyle`, `resolveTimelineMinimapTopPercent`,
+//! `resolveTimelineMinimapIndexFromPointer`, `resolveTimelineMinimapCurrentIndex`,
+//! `isTimelineMinimapTurnVisible`, the gutter rules), `chat/timelineMinimapItems.ts` (the card's
+//! text). References: `app-message_navigator-hover-dark.jpg`,
+//! `app-thread-details_open-maximized-dark.jpg`.
+
+use std::ops::Range;
+
+/// Below this many user messages the navigator is not shown (`TIMELINE_MINIMAP_MIN_ITEMS`).
+pub const MIN_ITEMS: usize = 2;
+/// The space between two marks when the strip has room (`TIMELINE_MINIMAP_ITEM_SPACING`).
+pub const SPACING: f32 = 8.;
+/// What the strip leaves free of the thread's height (`calc(100% - 14.75rem)`), at least 64 px.
+pub const HEIGHT_MARGIN: f32 = 236.;
+pub const MIN_HEIGHT: f32 = 64.;
+/// From the thread's left edge to the strip (`left-3`).
+pub const LEFT: f32 = 12.;
+/// A mark at full length (`w-6`) and its thickness (`h-0.5`).
+pub const MARK_WIDTH: f32 = 24.;
+pub const MARK_HEIGHT: f32 = 2.;
+/// The gutter left of the text column the navigator needs (`TIMELINE_MINIMAP_PERSISTENT_GUTTER`).
+pub const GUTTER: f32 = 48.;
+/// The hit strip's width at most (`TIMELINE_MINIMAP_HIT_STRIP_MAX_WIDTH`).
+pub const HIT_WIDTH: f32 = 40.;
+/// The card: its left edge from the strip's (`left-8`) and its width (`w-80`).
+pub const CARD_LEFT: f32 = 32.;
+pub const CARD_WIDTH: f32 = 320.;
+
+/// The free space left of the text column in a thread area `width` wide (the column is
+/// `view::LANE` at most, with `view::ROW_PAD` on each side when narrower).
+pub fn gutter(width: f32) -> f32 {
+    let column = (width - 2. * super::view::ROW_PAD)
+        .min(super::view::LANE)
+        .max(0.);
+    ((width - column) / 2.).max(0.)
+}
+
+/// The narrowest card worth showing: the first words and two or three lines of the reply.
+pub const CARD_MIN_WIDTH: f32 = 160.;
+/// What the card leaves free before the text column.
+pub const CARD_GAP: f32 = 8.;
+
+/// The card's width in a thread area `width` wide: [`CARD_WIDTH`] where the gutter has room for
+/// it, narrower where it has less, and `None` (no card) where it would have to cover the text
+/// column. t3code's card (`left-8 w-80`) lies over the text when the gutter is narrow; here the
+/// text is never covered (CP8.4 review): the strip, its name and the jump still work.
+pub fn card_width(width: f32) -> Option<f32> {
+    let room = gutter(width) - LEFT - CARD_LEFT - CARD_GAP;
+    (room >= CARD_MIN_WIDTH).then(|| room.min(CARD_WIDTH))
+}
+
+/// Whether the navigator shows: enough messages, and room left of the text column.
+pub fn shows(items: usize, width: f32) -> bool {
+    items >= MIN_ITEMS && gutter(width) >= GUTTER
+}
+
+/// The strip's height for `items` marks in a thread area `height` high.
+pub fn strip_height(items: usize, height: f32) -> f32 {
+    let natural = (items.saturating_sub(1) as f32 * SPACING).max(1.);
+    natural.min((height - HEIGHT_MARGIN).max(MIN_HEIGHT))
+}
+
+/// Where mark `index` of `items` sits on a strip `height` high (its centre line).
+pub fn mark_top(index: usize, items: usize, height: f32) -> f32 {
+    if items <= 1 {
+        return 0.;
+    }
+    index.min(items - 1) as f32 / (items - 1) as f32 * height
+}
+
+/// The mark nearest to `y` (from the strip's top) on a strip `height` high.
+pub fn index_at(items: usize, height: f32, y: f32) -> Option<usize> {
+    if items == 0 || height <= 0. {
+        return None;
+    }
+    if items == 1 {
+        return Some(0);
+    }
+    let progress = (y / height).clamp(0., 1.);
+    Some(((progress * (items - 1) as f32).round() as usize).min(items - 1))
+}
+
+/// The message being read: the first user message on screen, else the one whose turn is on
+/// screen (the last before the top). `rows` are the user messages' row indexes, in order.
+pub fn current_index(visible: &Range<usize>, rows: &[usize]) -> Option<usize> {
+    let mut before = None;
+    for (index, row) in rows.iter().enumerate() {
+        if *row >= visible.start {
+            return if *row < visible.end {
+                Some(index)
+            } else {
+                before
+            };
+        }
+        before = Some(index);
+    }
+    before
+}
+
+/// Whether the turn of user message `index` (its row up to the next message's) is on screen.
+pub fn turn_visible(index: usize, rows: &[usize], visible: &Range<usize>) -> bool {
+    let start = rows[index];
+    let next = rows.get(index + 1).copied();
+    start < visible.end && next.is_none_or(|next| next > visible.start)
+}
+
+/// A mark's length as a fraction of [`MARK_WIDTH`]: by its distance from the mark under the
+/// pointer (t3code's `scale-x-100 / 0.667 / 0.417 / 0.333`); with nothing pointed at, the
+/// current message's mark is the longer one.
+pub fn mark_scale(distance: Option<usize>, current: bool) -> f32 {
+    match distance {
+        Some(0) => 1.,
+        Some(1) => 0.667,
+        Some(2) => 0.417,
+        Some(_) => 0.333,
+        None if current => 0.667,
+        None => 0.333,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn it_shows_with_two_messages_and_a_gutter_only() {
+        // 1100 px: (1100 - 736) / 2 = 182 px of gutter.
+        assert!(shows(2, 1100.));
+        assert!(!shows(1, 1100.), "fewer than two messages");
+        // 800 px: (800 - 736) / 2 = 32: no room, the marks would touch the text.
+        assert!(!shows(5, 800.));
+        assert_eq!(gutter(832.), 48.);
+        assert!(shows(5, 832.));
+        // Narrow: the column fills the area but its row padding.
+        assert_eq!(gutter(400.), 16.);
+    }
+
+    #[test]
+    fn the_card_fits_in_the_gutter_or_is_not_shown() {
+        // 1100 px: 182 px of gutter, 130 px of room right of the marks: no card.
+        assert_eq!(card_width(1100.), None);
+        // 1200 px: 232 px of gutter, 180 px of room.
+        assert_eq!(card_width(1200.), Some(180.));
+        assert_eq!(card_width(1600.), Some(CARD_WIDTH));
+        for width in [900., 1100., 1200., 1300., 1600., 2400.] {
+            if let Some(card) = card_width(width) {
+                assert!(
+                    LEFT + CARD_LEFT + card <= gutter(width),
+                    "{width}: over the text"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_strip_is_eight_pixels_a_mark_until_the_area_is_too_short() {
+        assert_eq!(strip_height(2, 800.), 8.);
+        assert_eq!(strip_height(11, 800.), 80.);
+        // 200 messages in a 600 px area: 600 - 236 = 364 px.
+        assert_eq!(strip_height(200, 600.), 364.);
+        // Never under 64 px.
+        assert_eq!(strip_height(200, 200.), 64.);
+    }
+
+    #[test]
+    fn marks_spread_over_the_strip_and_the_pointer_finds_the_nearest() {
+        assert_eq!(mark_top(0, 5, 80.), 0.);
+        assert_eq!(mark_top(4, 5, 80.), 80.);
+        assert_eq!(mark_top(2, 5, 80.), 40.);
+        assert_eq!(index_at(5, 80., 0.), Some(0));
+        assert_eq!(index_at(5, 80., 41.), Some(2));
+        assert_eq!(index_at(5, 80., 200.), Some(4), "below the strip: the last");
+        assert_eq!(index_at(5, 80., -10.), Some(0));
+        assert_eq!(index_at(0, 80., 10.), None);
+    }
+
+    #[test]
+    fn the_current_message_is_the_first_on_screen_else_the_turn_being_read() {
+        let rows = [0, 4, 9, 15];
+        assert_eq!(current_index(&(3..8), &rows), Some(1), "row 4 is on screen");
+        assert_eq!(
+            current_index(&(10..14), &rows),
+            Some(2),
+            "inside the turn of row 9"
+        );
+        assert_eq!(current_index(&(20..25), &rows), Some(3));
+        assert_eq!(current_index(&(0..2), &rows), Some(0));
+        assert!(turn_visible(2, &rows, &(10..14)));
+        assert!(!turn_visible(1, &rows, &(10..14)));
+        assert!(
+            turn_visible(3, &rows, &(20..25)),
+            "the last turn runs to the end"
+        );
+    }
+
+    #[test]
+    fn marks_swell_around_the_one_pointed_at() {
+        assert_eq!(mark_scale(Some(0), false), 1.);
+        assert_eq!(mark_scale(Some(1), true), 0.667);
+        assert_eq!(mark_scale(Some(5), true), 0.333);
+        assert_eq!(mark_scale(None, true), 0.667);
+        assert_eq!(mark_scale(None, false), 0.333);
+    }
+}

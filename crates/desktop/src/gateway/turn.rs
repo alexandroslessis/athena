@@ -309,6 +309,7 @@ fn submit_turn(params: &Value) -> SubmitTurn {
         // Images attached in the composer (`attachments: [{path, mime}]`, uploaded first through
         // `/api/chat/image-upload`): their bytes go with the prompt.
         images: crate::attachments::image_paths(&params["attachments"]),
+        image_data: Vec::new(),
         truncate,
         shown: params["shown"] == true,
         // The page awaits this call's reply, which goes out before the turn's events.

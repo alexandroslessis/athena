@@ -1,4 +1,5 @@
-//! Stories of the thread view (CP4.1): each message kind over fixture histories, and the
+//! Stories of the thread view (CP4.1; CP8.4: the fold, Retry and the navigator, `thread-timeline`
+//! and `thread-navigator`): each message kind over fixture histories, and the
 //! recorded turn (`crates/native/fixtures/thread-session.json`, made by a real core) replayed
 //! whole, cut off mid-stream, ending in an error, and a long thread scrolled up (the "Scroll
 //! to end" button). t3code's two themes; the references are named in `thread/view.rs` and
@@ -144,6 +145,126 @@ pub static THREAD_LIVE: Story = Story {
     themes: Themes::T3,
     states: &LIVE_STATES,
     render: cell,
+};
+
+// --- fold, retry, navigator (CP8.4) -------------------------------------------------------------
+
+
+/// Two turns, the first with a long prompt.
+fn fold_history() -> Vec<crate::thread::data::HistoryItem> {
+    use crate::thread::data::HistoryItem;
+    vec![
+        HistoryItem::User {
+            text: fixture::long_prompt(),
+            images: Vec::new(),
+            at_ms: NOW_MS - 120_000,
+            row: Some(1),
+        },
+        HistoryItem::Assistant {
+            text: "Done: the timeline keeps its place.".into(),
+            at_ms: NOW_MS - 110_000,
+        },
+        HistoryItem::User {
+            text: "And the navigator?".into(),
+            images: Vec::new(),
+            at_ms: NOW_MS - 60_000,
+            row: Some(3),
+        },
+        HistoryItem::Assistant {
+            text: "It is at the left of the thread.".into(),
+            at_ms: NOW_MS - 50_000,
+        },
+    ]
+}
+
+const TIMELINE_STATES: [State; 4] = [
+    at_rest("folded"),
+    at_rest("expanded"),
+    // The second prompt hovered: its time, Retry and copy (row keys are the history's order).
+    State {
+        name: "retry-hover",
+        interaction: Interaction::Hover("user:3"),
+    },
+    at_rest("retry-ask"),
+];
+
+const NAVIGATOR_STATES: [State; 2] = [
+    at_rest("rest"),
+    State {
+        name: "hover",
+        interaction: Interaction::Hover("navigator"),
+    },
+];
+
+/// The fold, Retry and the navigator: what each state does once the history is in.
+fn timeline_cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
+    let name = state.name;
+    let wide = matches!(name, "rest" | "hover");
+    let view = window.use_keyed_state(
+        gpui_kit::ElementId::Name(format!("timeline-story-{name}").into()),
+        cx,
+        |window, cx| {
+            let backend = FixtureBackend::new(fixture::snapshot());
+            backend.set_history("fold", fold_history());
+            backend.set_history("long", fixture::long_history(40));
+            let session = if wide { "long" } else { "fold" };
+            let model = cx.new(|cx| {
+                ThreadModel::new(session, Arc::clone(&backend) as _, cx).with_clock(|| NOW_MS)
+            });
+            ThreadView::new(model, None, window, cx)
+        },
+    );
+    let done = window.use_keyed_state(
+        gpui_kit::ElementId::Name(format!("timeline-story-done-{name}").into()),
+        cx,
+        |_, _| false,
+    );
+    let model = view.read(cx).model().clone();
+    if !*done.read(cx) && !model.read(cx).rows().is_empty() {
+        done.update(cx, |d, _| *d = true);
+        let first = model.read(cx).rows()[0].key;
+        model.update(cx, |m, cx| match name {
+            "expanded" => m.toggle_fold(first, cx),
+            "retry-ask" => m.retry_prompt(first, cx),
+            "rest" | "hover" => {
+                let scroller = m.scroller().clone();
+                scroller.update(cx, |s, cx| {
+                    s.scroll_to_item(14, cx);
+                });
+            }
+            _ => {}
+        });
+    }
+    // Wide enough for the navigator's card beside the text column (`navigator::card_width`).
+    let (w, h) = if wide { (1480., 560.) } else { (720., 640.) };
+    div()
+        .id("thread-frame")
+        .w(px(w))
+        .h(px(h))
+        .flex()
+        .child(view)
+        .probe()
+        .into_any_element()
+}
+
+/// A long prompt folded and opened, a prompt's hover actions with Retry, Retry's confirmation.
+pub static THREAD_TIMELINE: Story = Story {
+    name: "thread-timeline",
+    title: "Thread: fold and retry",
+    size: (760., 680.),
+    themes: Themes::T3,
+    states: &TIMELINE_STATES,
+    render: timeline_cell,
+};
+
+/// The message navigator at the left of a wide thread: at rest, and hovered with its card.
+pub static THREAD_NAVIGATOR: Story = Story {
+    name: "thread-navigator",
+    title: "Thread: message navigator",
+    size: (1520., 600.),
+    themes: Themes::T3,
+    states: &NAVIGATOR_STATES,
+    render: timeline_cell,
 };
 
 // --- the work log (CP4.2) ----------------------------------------------------------------------

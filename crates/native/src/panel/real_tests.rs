@@ -143,7 +143,7 @@ fn the_three_scopes_read_a_real_repository() {
     let repo = hermes_testdir::tempdir().unwrap();
     make_repo(repo.path());
     let w = core_world(repo.path(), "http://127.0.0.1:9/v1");
-    let before = w.backend.head_commit(&w.session).expect("a commit");
+    let before = w.backend.turn_base(&w.session).expect("a commit");
     assert_eq!(before, git(repo.path(), &["rev-parse", "HEAD"]).trim());
 
     // Working-tree edits of every kind.
@@ -254,6 +254,114 @@ fn the_three_scopes_read_a_real_repository() {
     assert_eq!(thread.revert, Revert::None);
 }
 
+/// CP8.4, finding 30: a turn in a folder that already had uncommitted changes. Its base is a
+/// commit of the working tree as it was (not `HEAD`), so the turn's diff holds only what changed
+/// since; making that commit changes nothing in the folder, the index or the stash list.
+#[core::prelude::v1::test]
+fn a_turn_in_a_folder_with_uncommitted_changes_counts_only_its_own() {
+    let repo = hermes_testdir::tempdir().unwrap();
+    make_repo(repo.path());
+    let w = core_world(repo.path(), "http://127.0.0.1:9/v1");
+    std::fs::write(repo.path().join("a.txt"), "one\nbefore the turn\n").unwrap();
+    git(repo.path(), &["add", "a.txt"]);
+    std::fs::write(repo.path().join("a.txt"), "one\nbefore the turn\nand unstaged\n").unwrap();
+    std::fs::write(repo.path().join("pre.txt"), "untracked before\n").unwrap();
+    let status = git(repo.path(), &["status", "--porcelain"]);
+    let head = git(repo.path(), &["rev-parse", "HEAD"]).trim().to_string();
+
+    let index = std::fs::read(repo.path().join(".git").join("index")).unwrap();
+    let base = w.backend.turn_base(&w.session).expect("a base");
+    assert_ne!(base, head, "a snapshot of the uncommitted changes, not HEAD");
+    assert_eq!(git(repo.path(), &["status", "--porcelain"]), status, "nothing moved");
+    // The index is not rewritten (not even its stat cache: `git stash create` did, under
+    // `index.lock`), and nothing is left in the temp folder.
+    assert_eq!(std::fs::read(repo.path().join(".git").join("index")).unwrap(), index);
+    assert!(!repo.path().join(".git").join("index.lock").exists());
+    assert_eq!(git(repo.path(), &["stash", "list"]), "", "no stash entry");
+    assert_eq!(git(repo.path(), &["rev-parse", "HEAD"]).trim(), head);
+
+    // A turn that changed nothing: no file of its own (the untracked file was already there).
+    let turn = w
+        .backend
+        .diff(&request(&w, Scope::Turn, Some(&base), &[]))
+        .unwrap();
+    let entries = parse_patch(&turn.patch).entries;
+    assert!(
+        super::data::merge_turn_files(&[], &entries).is_empty(),
+        "{:?}",
+        letters(&turn.patch)
+    );
+    // A turn that changes b.txt and a.txt again: those, with a.txt's new line only.
+    std::fs::write(repo.path().join("b.txt"), "b1\nb2\n").unwrap();
+    std::fs::write(
+        repo.path().join("a.txt"),
+        "one\nbefore the turn\nand unstaged\nby the turn\n",
+    )
+    .unwrap();
+    let turn = w
+        .backend
+        .diff(&request(&w, Scope::Turn, Some(&base), &[]))
+        .unwrap();
+    let entries = parse_patch(&turn.patch).entries;
+    let files: Vec<(String, u32, u32)> = super::data::merge_turn_files(&[], &entries)
+        .into_iter()
+        .map(|f| (f.path, f.additions, f.deletions))
+        .collect();
+    assert_eq!(
+        files,
+        [("a.txt".to_string(), 1, 0), ("b.txt".to_string(), 1, 0)]
+    );
+    // A clean folder: the base is HEAD itself.
+    git(repo.path(), &["add", "-A"]);
+    git(repo.path(), &["commit", "-q", "-m", "all"]);
+    let head = git(repo.path(), &["rev-parse", "HEAD"]).trim().to_string();
+    assert_eq!(w.backend.turn_base(&w.session), Some(head));
+}
+
+/// The turn's base where `git stash create` had none: a repository with no commit yet (its staged
+/// files are the base) and one in the middle of a merge with a conflict (the conflicted file as it
+/// is). The turn's diff then names only what the turn changed.
+#[core::prelude::v1::test]
+fn a_turn_base_is_taken_with_no_commit_yet_and_in_a_conflicted_merge() {
+    use crate::panel::backend::base_of;
+    let fresh = hermes_testdir::tempdir().unwrap();
+    git(fresh.path(), &["init", "-q", "-b", "main"]);
+    std::fs::write(fresh.path().join("new.txt"), "staged
+").unwrap();
+    git(fresh.path(), &["add", "new.txt"]);
+    let base = base_of(fresh.path()).expect("a tree of the staged file");
+    std::fs::write(fresh.path().join("new.txt"), "staged
+by the turn
+").unwrap();
+    let patch = hermes_core::git_review::review_patch(fresh.path(), "lastTurn", Some(&base))
+        .unwrap()
+        .patch;
+    assert!(patch.contains("+by the turn") && !patch.contains("+staged"), "{patch}");
+
+    let repo = hermes_testdir::tempdir().unwrap();
+    make_repo(repo.path());
+    git(repo.path(), &["checkout", "-q", "-b", "other"]);
+    std::fs::write(repo.path().join("a.txt"), "other
+").unwrap();
+    git(repo.path(), &["commit", "-q", "-am", "other"]);
+    git(repo.path(), &["checkout", "-q", "main"]);
+    std::fs::write(repo.path().join("a.txt"), "main
+").unwrap();
+    git(repo.path(), &["commit", "-q", "-am", "main"]);
+    let (merged, _) = hermes_core::git::git(repo.path(), &["merge", "-q", "other"]);
+    assert!(!merged, "a conflict");
+    let status = git(repo.path(), &["status", "--porcelain"]);
+    let base = base_of(repo.path()).expect("a base in a conflicted merge");
+    assert_eq!(git(repo.path(), &["status", "--porcelain"]), status, "still unmerged");
+    std::fs::write(repo.path().join("b.txt"), "b1
+by the turn
+").unwrap();
+    let patch = hermes_core::git_review::review_patch(repo.path(), "lastTurn", Some(&base))
+        .unwrap()
+        .patch;
+    assert!(patch.contains("b.txt") && !patch.contains("a.txt"), "{patch}");
+}
+
 #[core::prelude::v1::test]
 fn a_folder_that_is_not_a_repository_or_is_gone_answers_with_a_note() {
     let plain = hermes_testdir::tempdir().unwrap();
@@ -268,7 +376,7 @@ fn a_folder_that_is_not_a_repository_or_is_gone_answers_with_a_note() {
         data.note.as_deref(),
         Some("This folder is not a git repository.")
     );
-    assert_eq!(w.backend.head_commit(&w.session), None);
+    assert_eq!(w.backend.turn_base(&w.session), None);
     // Open in editor: a file that is not there is refused before anything starts.
     let error = w
         .backend
@@ -298,7 +406,7 @@ fn a_folder_that_is_not_a_repository_or_is_gone_answers_with_a_note() {
             .as_deref()
             .is_some_and(|n| n.contains("no longer exists"))
     );
-    assert_eq!(w.backend.head_commit(&w.session), None);
+    assert_eq!(w.backend.turn_base(&w.session), None);
 }
 
 #[core::prelude::v1::test]

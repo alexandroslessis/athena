@@ -298,6 +298,7 @@ fn stored_calls_fold_into_groups_and_a_run_cut_by_a_page_is_joined() {
         text: "go".into(),
         images: Vec::new(),
         at_ms: NOW_MS,
+        row: None,
     }];
     items.extend((0..6).map(stored_tool));
     items.push(HistoryItem::Assistant {
@@ -1020,4 +1021,36 @@ fn in_the_frame_branching_opens_the_new_thread_and_the_diff_and_screen_actions_a
     let shown = layout(&mut cx, handle);
     assert!(shown.get("settings-page").is_ok(), "the settings opened");
     assert!(shown.get("row:skill.md").is_ok(), "on that skill");
+}
+
+/// Retry on the prompt of a turn that changed files (CP8.4 review): the files stay as the turn left
+/// them and the new turn starts from them, so Retry asks first even with no later turn, and says so.
+#[core::prelude::v1::test]
+fn retry_of_a_prompt_whose_turn_changed_files_asks_first() {
+    // A stored prompt, then the recorded turn (with its edits) under it.
+    let prompt = HistoryItem::User {
+        text: "Make the change.".into(),
+        images: Vec::new(),
+        at_ms: NOW_MS,
+        row: Some(1),
+    };
+    let mut rig = rig("s", Some(vec![prompt]), PAGE);
+    rig.model(|m, cx| m.replay_turn(&Recording::fixture(), cx));
+    let user = rig.read(|m, _| {
+        m.rows()
+            .iter()
+            .find(|r| matches!(r.kind, RowKind::User { .. }))
+            .map(|r| r.key)
+            .expect("the recorded prompt")
+    });
+    assert_eq!(rig.read(|m, _| m.later_prompts(user)), 0);
+    assert!(rig.read(|m, _| m.changed_files_after(user)) > 0, "the recording edits files");
+    assert!(rig.read(|m, _| m.can_retry_prompt(user)), "stored: its row came with the end");
+    rig.model(|m, cx| m.retry_prompt(user, cx));
+    assert!(rig.backend.thread_ops().is_empty(), "nothing sent before the answer");
+    assert_eq!(rig.read(|m, _| m.retry_asked()), Some(user));
+    rig.model(|m, cx| m.scroll_to_row(user, cx));
+    rig.layout().bounds(&format!("retry-ask-text:{user}"));
+    rig.model(|m, cx| m.confirm_retry(cx));
+    assert_eq!(rig.backend.thread_ops().len(), 1);
 }

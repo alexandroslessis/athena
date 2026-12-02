@@ -923,3 +923,247 @@ No process of ours left running.
 (`keyboard_tests.rs`, `settings/editor.rs`, the reference README); noticed at once and restored with `git checkout --` (main
 was clean before; `git status` clean after). Nothing was committed or pushed there.
 
+
+### CP8.4 — Timeline: scrolling, folding, navigator, retry
+Worktree: C:\Users\alexandros\repos\hermes-rs-n8   Branch: native/p8-trial   Model: Opus 5.5 (subagent)
+Uncommitted. Findings 33, 23, 37, 14, 35, 30. t3code sources: `chat/MessagesTimeline.tsx`, `MessagesTimeline.logic.ts`,
+`TimelineMinimap.tsx`, `timelineMinimapItems.ts`; references `app-message_navigator-hover-dark.jpg`,
+`app-thread-details_open-maximized-dark.jpg`.
+
+#### What was built
+- **The timeline's own list** (`thread/scroller.rs`, `TimelineScroller` + the `Timeline` element) over GPUI's public `ListState`,
+  replacing Kit's `MessageScroller`: measurement readiness per row, a 2048 px overdraw, a proportional anchor across a width change
+  (`KeepAnchor`), `pause_following`, `visible_range`. Every row holds its `TextViewState` (`Row::held`) so a long message is parsed
+  once. A toggled block (reasoning, work group, tool card, subtask, folder) pauses tail-following first; a turn read back from the
+  store is spliced in place instead of resetting the list.
+- **Long prompts fold** past 10 lines (or the same height by an 80-column estimate): the bubble is clamped with a fade and a
+  "Show more" / "Show less" button under it. The choice is kept per stored row (`expanded_rows`), so it survives scrolling away,
+  re-render and the view being rebuilt in the same run; folding a prompt whose top is above the screen brings it to the top. Copy
+  copies the full text.
+- **Message navigator** (`thread/navigator.rs` the rules, `ThreadView::navigator` the drawing): one mark per user prompt in a strip
+  centred left of the text column, only with two prompts or more and only where the 48 px gutter fits; the marks of turns on screen
+  are brighter, the current one longer; under the pointer the marks swell around the pointed one and a 320 px card shows the
+  prompt's first words and the start of the turn's last reply; a click brings the prompt to the top. Keyboard: one Tab stop named
+  "Jump to message: <first words>", Up/Down/Home/End move, Enter/Space jump.
+- **Retry on each prompt** (beside its time and copy, on hover or keyboard focus): `hermes_core::Core::retry_prompt` reads the
+  prompt's typed text and images from the store, checks a provider is configured, then submits it with
+  `Truncate::BeforeRow` (the rows from the prompt on are deleted from `sessions.db` with their search index by the existing
+  `replace_messages`; no schema change) and runs it as a new turn. Not offered while a turn runs or a question/approval waits.
+  On a prompt with later prompts after it, an inline confirmation ("Retry anyway" / "Cancel") says how many later turns are lost.
+  A refusal puts the rows back and shows "Could not retry: ...". No file revert.
+- **Scroll to end** (`jump-to-latest`): the theme's background as an opaque ground, a 1 px border (full on hover), a small shadow,
+  `occlude()` and `cursor_pointer()`, role Button named "Scroll to end".
+- **Changed files of the turn only** (finding 30): the turn's base is now the working tree as it was **before the turn started**:
+  a tree of the tracked files made in a private copy of the index (the review replaced `git stash create`, see "Review"), else
+  `HEAD`. Taken in a new additive `TurnHooks::starting` hook, which `Core::submit` calls before the turn's first tool can run (also
+  for queued prompts); `NativeHooks` keeps it per session and `Backend::turn_base` answers it. (Read after `TurnStarted` it raced
+  with the agent's first edit: the real-core footer test caught it.)
+- Gallery: `thread-timeline` (folded, expanded, retry-hover, retry-ask) and `thread-navigator` (rest, hover), both themes. The
+  harness accepts `"name:n"` for keyed rows (`gallery::element_id`).
+
+#### The scroll bugs, in plain words
+1. **Long messages came back short.** A message over 4 KB is parsed in the background. Each time it scrolled back into view the
+   timeline made a new parser, so its first height was almost nothing, and the list kept that wrong height for rows above the
+   screen; when the real height arrived the text under the reader moved. Now each row keeps its parsed text, and a row still
+   being parsed is not taken as measured.
+2. **Unseen rows counted as zero height.** The list measures only rows near the screen (400 px in Kit) and treats the others as
+   0 px tall, so one wheel step could jump over several unmeasured turns, and the scrollbar thumb leapt. Now 2048 px above and
+   below are measured.
+3. **Resizing kept pixels, not the place.** A width change (window, sidebar, right panel) throws all heights away; the top row
+   kept its pixel offset, which after re-wrapping pointed somewhere else, often far up. Now the offset is kept as a fraction of
+   the row.
+4. **Opening a block while at the end snapped.** With the list following the end, opening a tool card or thinking block re-pinned
+   the list to the bottom, so the block moved away from the pointer. Following now pauses when the user toggles something.
+5. **A finished turn reset the list.** When a turn ended and its rows were read back from the store, the whole list was rebuilt
+   and scrolled to the end, wherever the reader was. Now only that turn's rows are replaced.
+
+#### Deviations from the plan, and why
+1. "Show more" / "Show less" (t3code: "Show full message"): the plan's words.
+2. The 10-line rule also counts long lines (80 columns each), so a 3-line paragraph of 2000 characters folds too; it is a text
+   estimate, not the drawn height.
+3. No previous / next chevrons above and below the navigator (the arrow keys do it).
+4. The current mark is longer than the others at rest (t3code scales it only under the pointer); it reads better without one.
+5. The turn footer's own Retry (CP4.3, the last turn) is kept beside the new per-prompt Retry.
+6. The navigator's hover card may cover the text for a moment (as t3code's does); the strip never does.
+7. The scrollbar is still an estimate for rows never measured (GPUI counts them as 0 px until they are); it no longer jumps on
+   a wheel step, but its thumb size can change as rows are measured.
+8. Confirmation is asked whenever a later prompt would be lost, not only for "much" history.
+9. A retry leaves stale: the checkpoint data of the deleted turns (on disk, unused), usage rows (keyed by session and time, not
+   message: the Usage page still counts the deleted turns' tokens) and learning signals (they hold copies of their evidence).
+   `branches.json` links sessions, not messages, so it is unaffected.
+10. The core gained an additive hook (`TurnHooks::starting`, default no-op); the Tauri gateway does not use it.
+
+#### Tests
+- `thread/tests/timeline.rs`: 16 tests (see `docs/TESTING.md`, CP8.4). Each scroll test was run without its fix and failed: the
+  wheel test without held states and readiness, the resize test without `KeepAnchor` and with a 400 px overdraw, the toggle test
+  without the pause, the reload test without the in-place splice, the button test with a translucent ground.
+- `thread/navigator.rs` unit tests; `hermes_core` `a_retry_drops_everything_after_the_prompt_and_sends_it_again_with_its_image`;
+  `panel/real_tests.rs` `a_turn_in_a_folder_with_uncommitted_changes_counts_only_its_own` (and the existing real-core footer test,
+  green again with the hook).
+
+#### Results
+All `CARGO_TARGET_DIR=target/claude`.
+- `scripts/native/check.ps1` (no `-Update`): build ok, `cargo test -p hermes-native` ok (793 passed, 2 ignored), snapshots
+  **fail on 6 images, none accepted**:
+  - `target\claude\snapshots\thread-live-t3-light.diff.png` / `.actual.png` (6428 px) and `thread-live-t3-dark.diff.png` /
+    `.actual.png` (12448 px): the "Scroll to end" button (opaque ground, border) and the scrollbar thumb in the long-history
+    state (sized from more measured rows); nothing else moved.
+  - New, no baseline: `target\claude\snapshots\thread-timeline-t3-light.actual.png`, `thread-timeline-t3-dark.actual.png`,
+    `thread-navigator-t3-light.actual.png`, `thread-navigator-t3-dark.actual.png`.
+  They need the visual check before any `-Update`.
+- `cargo test -p hermes_core`: 170 passed. `cargo test -p hermes-desktop`: 130 + 68 passed (the Tauri gateway, with the new
+  `image_data` field and the hook's default).
+- `cargo build --workspace --locked`: ok (Hermes's `dist-webapp` copied from the main checkout for the run, removed after).
+- `native-thread-check.ps1` ok, `native-approval-check.ps1` ok, `a11y-check.ps1` ok. `clean-test-temp.ps1`: dry run 27 test
+  folders (11.1 MB), `-Delete` removed 27. No process of ours left.
+- Not run: clippy, rustfmt, the 100% / 150% pictures, a live Tauri app over the retried data.
+
+#### User checklist
+1. Open a long thread (many turns with tool calls and thinking). Scroll up and down with the wheel, slowly and fast: the text
+   moves by about the same amount each step, never jumps to the top or the bottom, and no turn is skipped.
+2. Scroll to the middle, then resize the window, open and close the sidebar (and the right panel): the message at the top of the
+   view stays at the top.
+3. While at the bottom, open a tool card or a thinking block in the last turn: it opens where it is; the view does not jump.
+4. Scroll up while a turn runs; when it ends, the view stays where you were (the "Scroll to end" button shows).
+5. Send a prompt of more than 10 lines: it shows its first 10 lines faded at the bottom with **Show more** under it. Click it:
+   the whole prompt, and **Show less**. Scroll far away and back: still as you left it. Hover the prompt and click copy: the
+   clipboard has the whole prompt.
+6. With two prompts or more and a wide enough window, a column of short marks is at the left of the thread. Hover it: the marks
+   swell around the pointer and, when the thread area is wide enough (about 1160 px: a maximised window with the right panel
+   closed), a card left of the text shows the prompt's first words and the start of its reply; it never covers the text.
+   Click a mark: that prompt
+   comes to the top. Narrow the window: the column goes. Tab to it: the card shows; Up/Down move, Enter jumps.
+7. Retry deletes turns for good (files the agent changed stay changed): try it **on a throwaway thread** (a new thread in a
+   scratch folder, with two or three short prompts that only answer, such as "say hi"). Hover the newest prompt: **Retry**
+   (the round-arrow icon) beside the time. Click it: the reply goes and the prompt is sent again as a new turn. Close and
+   reopen the thread: the old reply is gone (the Tauri app, opened on the same data after closing this app, shows the same).
+8. Hover an earlier prompt and click Retry: an inline question says how many later turns will be lost; **Cancel** leaves all;
+   **Retry anyway** (red text) deletes from there on and resends. A prompt with an image is resent with the image. In a
+   throwaway thread whose turn edited a file, Retry on that prompt asks too, and says the changed files stay as they are.
+9. While a turn runs, or while an approval or a question waits: no Retry on any prompt.
+10. Scroll up: the **Scroll to end** button has a solid ground and a thin border in both themes, and the cursor over it is a
+    **hand**, not a text caret. Click it: back at the end.
+11. In a repository that already has uncommitted changes, send a prompt that edits nothing: no changed-files card. Send one that
+    edits one file: the card names only that file, with only the lines the turn changed.
+
+#### For the reviewer
+1. **The pointer cursor over "Scroll to end" is not tested** (GPUI keeps the cursor request private and the dump has no hover of
+   other elements); `occlude()` + `cursor_pointer()` are set; checklist item 10.
+2. **`TurnHooks::starting` is a new core hook** called synchronously in `Core::submit` (one `git stash create` on the submitting
+   blocking thread, before the turn starts). Check it is acceptable in the core and fast enough on a big repository. Untracked
+   files are not in the snapshot; the tested case (an untracked file before the turn) is still left out of the card by the
+   existing narrowing, but an untracked file the turn then edits would count whole.
+3. **Retry leaves usage rows and checkpoints of the deleted turns** (deviation 9). The Usage page will count them.
+4. The **real-core retry test** is at the core level (`Core::retry_prompt` with a store and a mock provider), not through
+   `ThreadModel` with a real core; the model's part is tested on the fixture backend (which truncates as the core does).
+5. The navigator's current mark at rest (deviation 4) and the fold rule by estimate (deviation 2) are my choices.
+6. `TimelineScroller` copies the row-padding rule of Kit's `MessageScroller` (first row top inset, last row bottom inset); Kit is
+   a pinned dependency, not Zed code; check the header's attribution is enough.
+7. The overdraw (2048 px) measures more rows per frame than Kit's 400 px; not timed on a thread of thousands of rows.
+8. rustfmt: the touched files were not rustfmt-clean at `HEAD` (most of the crate is not), so nothing was formatted.
+9. The Tauri app opening the data after a retry was not run live; the retry uses the same `replace_messages` path as the page's
+   own edit-and-resend (`Truncate::BeforeRow`), which the Tauri app already reads.
+
+### Visual check (Haiku 5.5, 2026-12-02)
+
+Checked the six snapshot files in `target\claude\snapshots\` (fresh: written after the last change to `gallery/mod.rs`), as cropped
+1:1 pictures in the scratchpad (`c-*.png`), plus the t3code references `app-message_navigator-hover-dark.jpg` and
+`app-thread-details_open-maximized-dark.jpg`. Nothing was regenerated or accepted.
+
+Verdicts:
+1. `thread-live-t3-light` (diff): expected. Only the Scroll-to-end pill and the scrollbar thumb differ. The pill has an opaque
+   ground, a 1 px edge (about #EDEDED on #FAFAFA) and a shadow; it sits centred over the code block without covering its text.
+   The thumb length and position still need the scroll numbers to confirm (see finding 6).
+2. `thread-live-t3-dark` (diff): unexpected. The pill's ground is #000 on a #090909 page, and its edge is about #0C0C0C, so the
+   border the note promises is practically invisible (finding 4).
+3. `thread-timeline-t3-light`: unexpected. The folded prompt's clamp stops in the middle of line 12 (finding 3). Retry icon
+   alignment and the Retry-anyway bar are otherwise as intended (finding 5 for the contrast).
+4. `thread-timeline-t3-dark`: unexpected. Same as 3, plus the dark Retry-anyway contrast (finding 5).
+5. `thread-navigator-t3-light`: unexpected. The hover card covers the text column (finding 1) and cuts its body mid-word
+   (finding 2). Marks, the longer current mark and the swelling under the pointer are as intended.
+6. `thread-navigator-t3-dark`: unexpected. Same as 5; the dark card reads well.
+
+Findings, most severe first (pictures in the scratchpad unless a path is given):
+1. Medium: the navigator's hover card covers the text column, which the note says it never does. At 2x the card spans x 115 to
+   752 px of the crop, from 328 px (the text column), and hides "Reply 17:", visible in the rest crop at the same place. The
+   reference card sits beside the marks in the gutter. Pictures: `c-nav-light-hover.png`, `c-nav-light-rest.png`,
+   `c-nav-dark-hover.png`.
+2. Medium: the card's body is cut mid-word at the right edge ("keep the scroll pos") with no ellipsis. The reference ends with
+   "...". `c-nav-light-hover.png`.
+3. Medium: the folded prompt shows 11 whole lines and half of line 12 under the fade, so the cut falls mid-line, not between
+   lines. Pictures: `c-fold-light.png`, `c-fold-dark.png`.
+4. Low: the dark Scroll-to-end pill is darker than the page and its border is barely visible (edge #0C0C0C, ground #000, page
+   #090909). The light pill is fine (edge #EDEDED on #FAFAFA, plus a shadow). Pictures: `c-scrollend-dark.png` against
+   `c-scrollend-dark-base.png`, and `c-scrollend-light.png`.
+5. Low: "Retry anyway" (white on red) is about 3.8:1 in light and 3.5:1 in dark for 13 px text, below 4.5:1. Pictures:
+   `c-retryask-light.png`, `c-retryask-dark.png`.
+6. Low, not verifiable from pictures: the scrollbar thumb is about 130 px of a 600 px crop (about 22 %) and sits near the middle,
+   while the view shows turns 180 to 185 of a thread of about 185 turns with "Scroll to end" shown. The note's scroll numbers
+   (content height, offset) would settle it. Pictures: `c-scrollbar-light.png`, `c-scrollbar-light-base.png`, and the
+   full-height panel `p4-live-light.png`.
+7. Note: the prompt's Retry is icon-only beside time and copy, while the reply footer's Retry is labelled. Icons are aligned on
+   one row (`c-retryhover-light.png`, `c-retryhover-dark.png`); the mismatch of label style is a design choice to confirm.
+
+Counts: 6 checked, 1 expected, 5 unexpected. Findings: 3 medium, 3 low, 1 note.
+
+Not verified: live scrolling, the real hover and keyboard paths, Tab and arrow navigation, a real retry against the store, the
+changed-files card on real data, the thread-details card (outside CP8.4), the folded prompt at other widths, and the
+navigator's active-mark brightness in dark against the reference. The scroll-to-end pill's hover state is not in the gallery.
+
+### Review (Claude Opus 5.5, 2026-12-02)
+
+Read the whole diff and the new files; spot-checked that the resize and the open-a-block regression tests fail without
+`KeepAnchor`'s remeasure and without `pause_following` (they do). Each new test below was run without its fix and failed.
+
+Fixed:
+1. **Retry could lose the conversation** (serious). `Core::submit` cut the rows, then the turn's start could still be refused
+   (the provider's daily quota, another window's turn lock, a provider that cannot be built): the prompt and every later turn
+   were gone while the view put them back on screen. The cut now returns what it dropped and `undo_cut` writes it back when
+   the start is refused, unless the session changed since (another turn runs, or rows other than the refused prompt were
+   added). Applies to the page's edit and regenerate too. Test `a_retry_refused_after_its_cut_puts_the_conversation_back`.
+2. **Retry could cut in the wrong place** (serious). Row ids are positions; a compaction inserts rows (agent-only copies, its
+   notice) before older messages, and another window may cut the thread, so a row id the view read earlier can name another
+   prompt, and `retry_prompt` checked only that the row held *a* typed prompt. `Backend::retry` / `Core::retry_prompt` take the
+   prompt's text as shown (`shown`); a row that does not hold it is refused and nothing is deleted. The footer's Retry (newest
+   turn, fresh rows) passes `None`. Test `a_retry_of_a_row_that_holds_another_prompt_deletes_nothing`.
+3. **Retry of a turn that changed files did not ask.** Files are not reverted and the new turn starts from them; the
+   confirmation now also shows when the dropped turns' footers name files ("The N files the agent changed stay as they are").
+   Test `retry_of_a_prompt_whose_turn_changed_files_asks_first`.
+4. **The turn base no longer uses `git stash create`**: measured on this repository it rewrote the real index (stat cache, under
+   `index.lock`; a time-limit kill would have left the lock and broken the user's git), took 0.2 to 0.9 s, and had no base with
+   no commit yet or in a conflicted merge. Now: a private copy of the index (`GIT_INDEX_FILE`), `git add -u`, `git write-tree`
+   (a tree id, which `git diff` takes); `HEAD` itself when nothing is uncommitted; 5 s per git call (`SNAPSHOT_TIMEOUT`), then
+   `HEAD`. About 0.25 s here. Leaves only unreferenced loose objects (gc removes them). Still runs on the submitting thread,
+   which is a blocking one (native: GPUI background; queued prompts: `run_queued` under `spawn_blocking`). Tests: the index file
+   byte for byte unchanged; `a_turn_base_is_taken_with_no_commit_yet_and_in_a_conflicted_merge`.
+5. **Scrollbar thumb (visual finding 6)**: GPUI counts never-measured rows as 0 px, so the thumb knew only the 2 x 2048 px band:
+   at row 40 of 200 it sat at 0.30 of the track and was 8 % of it (true: about 0.21 and 3 %). The first page now starts every
+   row at `ROW_ESTIMATE` (96 px, `reset_with_uniform_height`). Test `the_scrollbar_thumb_is_where_the_reader_is_in_a_long_thread`.
+   Rows of an older page loaded later still start at 0 px (no public API to hint them); they are measured as they near the screen.
+6. **Navigator card over the text (visual finding 1)**: the card is as wide as the gutter allows (at most 320 px) and not shown
+   where it would cover the text column (`navigator::card_width`; needs about 1160 px of thread area). A deviation from t3code,
+   whose card does lie over the text. The reply line ends with an ellipsis (finding 2). The story is now 1480 px wide.
+7. **Dark "Scroll to end" border (finding 4)**: ground `card`, edge `input` (visible in both themes; the edge contrast is tested).
+8. **"Retry anyway" contrast (finding 5)**: a new `Variant::DestructiveOutline` (t3code's `destructive-outline`: red text on the
+   outline ground), 4.5:1 or more in both themes at rest and hovered (tested).
+9. Docs: PITFALLS (the base, positional rows, the estimate), TESTING, the user checklist (Retry on a throwaway thread; the
+   card's width). CRLF in seven of the implementer's files normalised to LF.
+
+Checked and left:
+- **Fold clamp (finding 3)**: not a bug. The box is exactly 10 rendered lines of 20 px; the sample prompt's single newlines are
+  soft breaks in markdown, so its "Line 12" is the tenth rendered line, under the 28 px fade (t3code's value). (That a user's
+  line breaks render as spaces is older than CP8.4.)
+- Prompt Retry icon-only, footer Retry labelled: kept (t3code's user row has icon actions; the button is named "Retry").
+- A held Enter cannot confirm: the confirmation takes no focus; Enter on the Retry icon only asks again.
+- Usage rows, checkpoints and learning signals of dropped turns stay (deviation 9): the usage page counts calls that were paid
+  for, which is right; checkpoints are unused data. The Tauri app reads the same rows `replace_messages` writes for its own edit.
+- Untracked files are not in the turn base: one the turn creates shows as added; one that existed and the turn edits shows whole.
+- Kit's scroller also had an overscroll bounce, not kept (no effect on Windows wheels). No keyboard scrolling before or after.
+- Navigator and readiness do per-frame work over all rows (`user_rows`, `mark_preview`) and copy a held text to test it is
+  parsed: fine at hundreds of rows, not timed at thousands.
+
+Snapshots accepted after looking at cropped pictures: `thread-live` light and dark (the pill and the thumb), `thread-timeline`
+and `thread-navigator` light and dark (new).
+
+Not verified: a live retry against a real provider in the app, the Tauri app opening retried data, the pointer cursor, the
+100 % / 150 % pictures.

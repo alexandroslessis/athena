@@ -689,6 +689,8 @@ The thread view's virtual list is the risky part: bugs here are the most annoyin
   the turn's). The card shows the **turn's** changes only, and nothing when there are none.
 Check: a long-scroll test with fixtures, a retry test with a real core, layout tests, `check.ps1`.
 
+**Built 2026-12-02** (branch `native/p8-trial`, not merged): see `progress/phase-8.md`, *CP8.4*.
+
 ### CP8.5 — Tool cards and activity indicators (M)
 
 - [12] A long command line in a tool card leaks out of the card: wrap or clip with an ellipsis and

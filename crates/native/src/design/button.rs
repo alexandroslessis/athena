@@ -46,16 +46,21 @@ pub enum Variant {
     GhostMuted,
     /// A destructive action.
     Destructive,
+    /// A destructive action in an outlined button: red text on the outline ground (t3code's
+    /// `destructive-outline`). White on the destructive red is under 4.5:1 for small text; this
+    /// one reads (the thread's "Retry anyway", CP8.4).
+    DestructiveOutline,
 }
 
 impl Variant {
     /// Every variant, in t3code's order.
-    pub const ALL: [Variant; 5] = [
+    pub const ALL: [Variant; 6] = [
         Variant::Default,
         Variant::Outline,
         Variant::Ghost,
         Variant::GhostMuted,
         Variant::Destructive,
+        Variant::DestructiveOutline,
     ];
 
     /// The name t3code and the gallery use.
@@ -66,6 +71,7 @@ impl Variant {
             Variant::Ghost => "ghost",
             Variant::GhostMuted => "ghost-muted",
             Variant::Destructive => "destructive",
+            Variant::DestructiveOutline => "destructive-outline",
         }
     }
 }
@@ -227,6 +233,20 @@ pub fn variant_colors(variant: Variant, palette: &Palette, dark: bool) -> Varian
             border: palette.destructive,
             hover_background: scale(palette.destructive, 0.9),
             hover_foreground: Color::rgb(0xffffff),
+        },
+        // `border-input bg-popover dark:bg-input/32 text-destructive-foreground`, under the
+        // pointer `bg-destructive/4`.
+        Variant::DestructiveOutline => VariantColors {
+            background: if dark {
+                scale(palette.input, 0.32)
+            } else {
+                palette.popover
+            },
+            foreground: palette.destructive_foreground,
+            icon: palette.destructive_foreground,
+            border: palette.input,
+            hover_background: scale(palette.destructive, 0.04),
+            hover_foreground: palette.destructive_foreground,
         },
     }
 }
@@ -485,7 +505,7 @@ mod tests {
                 assert_eq!(c.border.a, 0);
                 assert_eq!(c.hover_background, palette.accent);
             }
-            // The five variants are five different looks.
+            // The variants are different looks.
             for (i, a) in all.iter().enumerate() {
                 for b in &all[i + 1..] {
                     assert_ne!(a, b);

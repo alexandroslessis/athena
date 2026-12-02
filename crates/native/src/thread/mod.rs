@@ -8,6 +8,9 @@
 //! `chat/MessagesTimeline.tsx`. References: `app-thread-dark.png`,
 //! `app-codeblock_closeup-dark.png`, `app-hover_reply_closeup-dark.png`. The header
 //! ([`header`], CP4.3: title, project, git, model, the actions menu) is the title bar's middle.
+//! CP8.4: the virtual list of our own ([`scroller`]: rows measured once parsed, the reading
+//! position kept across width changes), the message navigator ([`navigator`]), long prompts
+//! folded and Retry on each prompt ([`view`], [`model`]).
 
 use gpui_kit::Action;
 use serde::Deserialize;
@@ -26,7 +29,9 @@ pub mod header_data;
 mod header_tests;
 pub mod markdown;
 pub mod model;
+pub mod navigator;
 pub mod recording;
+pub mod scroller;
 #[cfg(test)]
 mod tests;
 pub mod tools;

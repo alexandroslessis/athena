@@ -5,13 +5,15 @@
 //! words and the start of the turn's last reply; a click brings the message to the top.
 //!
 //! It shows only with two user messages or more and only where it fits left of the text column
-//! (a 48 px gutter, t3code's `TIMELINE_MINIMAP_PERSISTENT_GUTTER`): it never covers the text.
-//! Neither does the card: it is as wide as the gutter allows (at most t3code's 320 px) and not
-//! shown in a gutter too narrow for it ([`card_width`]; t3code's lies over the text there, a
-//! deviation, CP8.4 review). Keyboard: the strip is one Tab stop
-//! named "Jump to message: <first words>"; the arrow keys, Home and End move the highlight, Enter
-//! or Space jumps (t3code's strip is a `<button>` with the same keys). t3code's previous / next
-//! chevrons above and below the strip are not built (the arrow keys do it).
+//! (a 48 px gutter, t3code's `TIMELINE_MINIMAP_PERSISTENT_GUTTER`): the strip never covers the
+//! text. The card, like t3code's (`left-8 w-80`), always shows beside the marks while a mark is
+//! pointed at or chosen with the keys, even where it lies over part of the text column (the
+//! user's decision, 2026-12-02: the CP8.4 review had hidden it below about 1160 px). It stays
+//! inside the thread area ([`card_width`], [`card_centre`]), takes no clicks and no wheel (the
+//! text under it still scrolls), and goes when the pointer leaves the strip. Keyboard: the strip
+//! is one Tab stop named "Jump to message: <first words>"; the arrow keys, Home and End move the
+//! highlight, Enter or Space jumps (t3code's strip is a `<button>` with the same keys). t3code's
+//! previous / next chevrons above and below the strip are not built (the arrow keys do it).
 //!
 //! The rules (sizes, which mark is current, which is under the pointer) are plain functions with
 //! unit tests; the thread view draws them (`view.rs`, `ThreadView::navigator`). Views never call
@@ -61,13 +63,24 @@ pub const CARD_MIN_WIDTH: f32 = 160.;
 /// What the card leaves free before the text column.
 pub const CARD_GAP: f32 = 8.;
 
-/// The card's width in a thread area `width` wide: [`CARD_WIDTH`] where the gutter has room for
-/// it, narrower where it has less, and `None` (no card) where it would have to cover the text
-/// column. t3code's card (`left-8 w-80`) lies over the text when the gutter is narrow; here the
-/// text is never covered (CP8.4 review): the strip, its name and the jump still work.
-pub fn card_width(width: f32) -> Option<f32> {
-    let room = gutter(width) - LEFT - CARD_LEFT - CARD_GAP;
-    (room >= CARD_MIN_WIDTH).then(|| room.min(CARD_WIDTH))
+/// The card's width in a thread area `width` wide: [`CARD_WIDTH`], or what is left right of the
+/// marks when the area is narrower (it never leaves the area). It may lie over the text column, as
+/// t3code's does (user's decision, 2026-12-02).
+pub fn card_width(width: f32) -> f32 {
+    (width - LEFT - CARD_LEFT - CARD_GAP).clamp(0., CARD_WIDTH)
+}
+
+/// The card's tallest: its padding, the title line and three lines of reply.
+pub const CARD_MAX_HEIGHT: f32 = 112.;
+
+/// Where the card's middle goes for a mark at `at` (from the area's top) in an area `height`
+/// high: on the mark, moved in so the whole card stays inside the area.
+pub fn card_centre(at: f32, height: f32) -> f32 {
+    let half = CARD_MAX_HEIGHT / 2.;
+    if height <= CARD_MAX_HEIGHT {
+        return height / 2.;
+    }
+    at.clamp(half, height - half)
 }
 
 /// Whether the navigator shows: enough messages, and room left of the text column.
@@ -157,20 +170,18 @@ mod tests {
     }
 
     #[test]
-    fn the_card_fits_in_the_gutter_or_is_not_shown() {
-        // 1100 px: 182 px of gutter, 130 px of room right of the marks: no card.
-        assert_eq!(card_width(1100.), None);
-        // 1200 px: 232 px of gutter, 180 px of room.
-        assert_eq!(card_width(1200.), Some(180.));
-        assert_eq!(card_width(1600.), Some(CARD_WIDTH));
-        for width in [900., 1100., 1200., 1300., 1600., 2400.] {
-            if let Some(card) = card_width(width) {
-                assert!(
-                    LEFT + CARD_LEFT + card <= gutter(width),
-                    "{width}: over the text"
-                );
-            }
+    fn the_card_always_shows_and_stays_inside_the_area() {
+        // Narrow gutters too (user's decision, 2026-12-02): t3code's 320 px.
+        for width in [832., 900., 1100., 1200., 1600., 2400.] {
+            assert_eq!(card_width(width), CARD_WIDTH, "{width}");
+            assert!(LEFT + CARD_LEFT + card_width(width) <= width);
         }
+        assert_eq!(card_width(300.), 300. - LEFT - CARD_LEFT - CARD_GAP);
+        // On its mark, moved in at the top and the bottom of the area.
+        assert_eq!(card_centre(300., 700.), 300.);
+        assert_eq!(card_centre(10., 700.), CARD_MAX_HEIGHT / 2.);
+        assert_eq!(card_centre(695., 700.), 700. - CARD_MAX_HEIGHT / 2.);
+        assert_eq!(card_centre(40., 80.), 40.);
     }
 
     #[test]

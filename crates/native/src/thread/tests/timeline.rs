@@ -434,18 +434,6 @@ fn hovering_a_mark_shows_its_card_and_a_click_brings_the_message_up() {
     let card = layout.bounds("nav-card");
     assert_eq!(card.size.width, px(navigator::CARD_WIDTH));
     assert!(card.left() > strip.left());
-    // Never over the text (the visual check: it hid a reply).
-    let lanes: Vec<_> = layout
-        .dump()
-        .entries
-        .iter()
-        .filter(|e| e.path.last().is_some_and(|n| n.starts_with("lane:")))
-        .map(|e| e.bounds)
-        .collect();
-    assert!(!lanes.is_empty());
-    for lane in lanes {
-        assert!(card.right() <= lane.left(), "{card:?} over the text {lane:?}");
-    }
     let first_mark = layout.bounds("nav-mark:0");
     assert_eq!(first_mark.size.width, px(navigator::MARK_WIDTH), "the one pointed at is longest");
     assert!(layout.bounds("nav-mark:5").size.width < px(10.));
@@ -460,14 +448,41 @@ fn hovering_a_mark_shows_its_card_and_a_click_brings_the_message_up() {
     rig.with_window(|window, cx| window.pointer_move(point(px(600.), px(300.)), None, cx));
     assert!(rig.layout().get("nav-card").is_err());
 
-    // A gutter too narrow for the card: the marks still swell, no card covers the text.
-    rig.resize(1100., 700.);
-    let strip = rig.layout().bounds("navigator");
-    let at = point(strip.left() + px(6.), strip.top() + px(4.));
-    rig.with_window(|window, cx| window.pointer_move(at, None, cx));
-    let layout = rig.layout();
-    assert_eq!(layout.bounds("nav-mark:0").size.width, px(navigator::MARK_WIDTH));
-    assert!(layout.get("nav-card").is_err());
+    // A narrower area (the right panel open): the card still shows, beside the marks, as
+    // t3code's does, over part of the text column (the user's decision, 2026-12-02), inside the
+    // window; it takes neither the wheel nor clicks from the text under it.
+    for (w, h) in [(1100., 700.), (900., 420.)] {
+        rig.resize(w, h);
+        let strip = rig.layout().bounds("navigator");
+        for at in [strip.top() + px(4.), strip.bottom() - px(4.)] {
+            let at = point(strip.left() + px(6.), at);
+            rig.with_window(|window, cx| window.pointer_move(at, None, cx));
+            let layout = rig.layout();
+            assert!(layout.get("nav-mark:0").is_ok());
+            let card = layout.bounds("nav-card");
+            assert_eq!(card.size.width, px(navigator::CARD_WIDTH), "{w}");
+            assert!(card.left() >= px(0.) && card.right() <= px(w), "{card:?} in {w}");
+            assert!(card.top() >= px(0.) && card.bottom() <= px(h), "{card:?} in {h}");
+        }
+        let card = rig.layout().bounds("nav-card").center();
+        let before = rig.top();
+        rig.with_window(|window, cx| {
+            window.dispatch_event(
+                ScrollEvent {
+                    position: card,
+                    delta: ScrollDelta::Pixels(point(px(0.), px(-300.))),
+                    ..Default::default()
+                }
+                .to_platform_input(),
+                cx,
+            );
+        });
+        rig.settle();
+        assert_ne!(rig.top(), before, "the wheel over the card scrolls the thread ({w})");
+        // The pointer leaves the strip: the card goes.
+        rig.with_window(|window, cx| window.pointer_move(point(px(w - 40.), px(h / 2.)), None, cx));
+        assert!(rig.layout().get("nav-card").is_err());
+    }
 }
 
 #[core::prelude::v1::test]

@@ -257,11 +257,14 @@ impl ThreadView {
             .and_then(|i| model.mark_preview(users[i].0, cx))
             .map(|(title, _)| title)
             .unwrap_or_else(|| "User message".to_string());
-        // Only where it fits beside the text column (`nav::card_width`).
+        // Always beside the marks, like t3code's, over the text column if need be (the user's
+        // decision, 2026-12-02), kept inside the area (`nav::card_width`, `nav::card_centre`).
         let card_width = nav::card_width(area.size.width.as_f32());
-        let card = active.zip(card_width).and_then(|(i, width)| {
+        let card = active.and_then(|i| {
             let (title, reply) = model.mark_preview(users[i].0, cx)?;
-            Some((nav::mark_top(i, count, height), width, title, reply))
+            let centre =
+                nav::card_centre(top + nav::mark_top(i, count, height), area.size.height.as_f32());
+            Some((centre, card_width, title, reply))
         });
         let marks = (0..count).map(|i| {
             let distance = active.map(|a| a.abs_diff(i));
@@ -364,12 +367,14 @@ impl ThreadView {
                 });
             })
             .probe();
-        let card = card.map(|(at, width, title, reply)| {
-            // Centred on its mark: a line of no height at the mark, the card on its middle.
+        let card = card.map(|(centre, width, title, reply)| {
+            // Centred on its mark (moved in at the area's ends): a line of no height there, the
+            // card on its middle. No `occlude` and no handlers: clicks and the wheel reach the
+            // text under it.
             div()
                 .absolute()
                 .left(px(nav::LEFT + nav::CARD_LEFT))
-                .top(px(top + at))
+                .top(px(centre))
                 .h(px(0.))
                 .flex()
                 .items_center()

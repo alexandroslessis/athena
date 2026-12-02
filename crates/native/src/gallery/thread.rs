@@ -235,8 +235,10 @@ fn timeline_cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement
             _ => {}
         });
     }
-    // Wide enough for the navigator's card beside the text column (`navigator::card_width`).
-    let (w, h) = if wide { (1480., 560.) } else { (720., 640.) };
+    // The navigator in a maximised window with the right panel open: its card lies over part of the
+    // text column, as t3code's does (the user's decision, 2026-12-02; it was 1480 px wide so the
+    // card fitted the gutter).
+    let (w, h) = if wide { (1100., 560.) } else { (720., 640.) };
     div()
         .id("thread-frame")
         .w(px(w))

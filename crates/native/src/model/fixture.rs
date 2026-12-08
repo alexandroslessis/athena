@@ -137,6 +137,7 @@ fn user(text: &str, ago_ms: i64) -> HistoryItem {
     HistoryItem::User {
         text: text.into(),
         images: Vec::new(),
+        files: Vec::new(),
         at_ms: NOW_MS - ago_ms,
         row: None,
     }
@@ -198,6 +199,7 @@ pub fn history(id: &str) -> Vec<HistoryItem> {
             HistoryItem::User {
                 text: "Write a primes function like the one in these screenshots.".into(),
                 images: images(),
+                files: Vec::new(),
                 at_ms: NOW_MS - 9 * MIN,
                 row: None,
             },

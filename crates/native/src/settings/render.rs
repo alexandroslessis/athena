@@ -1311,17 +1311,25 @@ impl Render for SettingsView {
                 .into_any_element();
         }
         let compact = self.width < COMPACT_BELOW;
+        // Narrow, the opened navigation lies over the page. It comes after the page in the tree:
+        // GPUI paints children in order, so before it the page would paint over the pane. A spacer
+        // holds the rail's place meanwhile, so the page does not move.
+        let mut overlay = None;
         let nav = if compact && !self.nav_open {
             self.nav(true, window, cx)
         } else if compact {
-            div()
-                .id("nav-overlay")
-                .absolute()
-                .left_0()
-                .top_0()
-                .h_full()
-                .child(self.nav(false, window, cx))
-                .into_any_element()
+            overlay = Some(
+                div()
+                    .id("nav-overlay")
+                    .absolute()
+                    .left_0()
+                    .top_0()
+                    .h_full()
+                    .occlude()
+                    .child(self.nav(false, window, cx))
+                    .probe(),
+            );
+            div().w(px(RAIL_WIDTH)).flex_shrink_0().into_any_element()
         } else {
             self.nav(false, window, cx)
         };
@@ -1348,6 +1356,7 @@ impl Render for SettingsView {
             .line_height(text::SM.line_height)
             .child(nav)
             .child(page)
+            .children(overlay)
             .children(confirm)
             .probe()
             .into_any_element()

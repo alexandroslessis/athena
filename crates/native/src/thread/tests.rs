@@ -492,6 +492,7 @@ fn a_turn_seen_from_the_middle_is_read_back_from_the_store_when_it_ends() {
     let question = HistoryItem::User {
         text: "q".into(),
         images: Vec::new(),
+        files: Vec::new(),
         at_ms: NOW_MS,
         row: None,
     };
@@ -664,6 +665,7 @@ fn copy_message_puts_its_markdown_on_the_clipboard() {
         HistoryItem::User {
             text: "Copy *me*, please.".into(),
             images: Vec::new(),
+            files: Vec::new(),
             at_ms: NOW_MS,
             row: None,
         },
@@ -1196,6 +1198,56 @@ fn a_command_answer_is_a_quiet_card_in_the_lane_at_three_widths() {
 
 const LANE_FOR_TEST: f32 = crate::thread::view::LANE;
 
+/// Files that went with a message are chips in its bubble, read back from history and fitting a
+/// narrow thread; a long name is cut, not the size.
+#[core::prelude::v1::test]
+fn a_message_with_files_shows_a_chip_for_each() {
+    use super::data::FileChip;
+    let chip = |name: &str, size: Option<u64>| FileChip {
+        name: name.into(),
+        size,
+    };
+    let items = |text: &str| {
+        vec![HistoryItem::User {
+            text: text.into(),
+            images: Vec::new(),
+            files: vec![
+                chip("a.pdf", Some(2048)),
+                chip(&"long-name-".repeat(12), Some(1 << 30)),
+                chip("gone.txt", None),
+            ],
+            at_ms: NOW_MS,
+            row: Some(1),
+        }]
+    };
+    for (width, text) in [(900., "read these"), (360., "")] {
+        let mut rig = rig_sized("files", Some(items(text)), PAGE, (width, 600.), false);
+        let key = rig.key_of(0);
+        let layout = rig.layout();
+        let bubble = format!("user-bubble:{key}");
+        let files = format!("files:{key}");
+        let mut check = layout.check();
+        check.inside(&files, &bubble);
+        for i in 0..3 {
+            check
+                .inside(&format!("sent-file:{i}"), &files)
+                .same_row(
+                    &format!("sent-file-name:{i}"),
+                    &format!("sent-file-size:{i}"),
+                )
+                .no_overflow(&format!("sent-file-size:{i}"));
+        }
+        check.assert();
+        assert!(layout.bounds(&bubble).right().as_f32() <= width);
+        // A message of files alone is known in the navigator by their names.
+        let preview = rig.read(|m, cx| m.mark_preview(key, cx)).unwrap().0;
+        assert!(
+            preview.starts_with(if text.is_empty() { "a.pdf, " } else { text }),
+            "{preview}"
+        );
+    }
+}
+
 #[core::prelude::v1::test]
 fn a_sent_message_with_images_shows_their_thumbnails_at_once() {
     let mut rig = rig("t1", Some(Vec::new()), PAGE);
@@ -1205,7 +1257,10 @@ fn a_sent_message_with_images_shows_their_thumbnails_at_once() {
         mime: "image/png".into(),
         bytes: Arc::new(png),
     };
-    rig.model(|m, cx| m.show_user_with("what is this", vec![image.clone(), image], NOW_MS, cx));
+    rig.model(|m, cx| {
+        let images = vec![image.clone(), image];
+        m.show_user_with("what is this", images, Vec::new(), NOW_MS, cx)
+    });
     let key = rig.read(|m, _| m.rows().last().unwrap().key);
     let layout = rig.layout();
     let strip = format!("thumbs:{key}");

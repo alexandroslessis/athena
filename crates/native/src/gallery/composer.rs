@@ -52,6 +52,20 @@ const MENU_STATES: [State; 3] = [
 
 const NEW_STATES: [State; 1] = [at_rest("new-thread")];
 
+/// The line under the card (CP8.7).
+const BRANCH_STATES: [State; 3] = [
+    at_rest("branch"),
+    at_rest("detached"),
+    at_rest("branch-narrow"),
+];
+
+fn checkout(head: hermes_core::git::Head) -> Option<hermes_core::git::Checkout> {
+    Some(hermes_core::git::Checkout {
+        head,
+        git_dir: "C:/no/such/repository/.git".into(),
+    })
+}
+
 const TEXT: &str = "Add a retry button to the turn footer and keep it disabled while a turn runs.";
 
 fn long_text() -> String {
@@ -78,6 +92,8 @@ fn frame_size(name: &str) -> (f32, f32) {
         "mode-menu" => (720., 280.),
         "narrow" => (352., 150.),
         "new-thread" => (720., 420.),
+        "branch" | "detached" => (720., 170.),
+        "branch-narrow" => (352., 170.),
         _ => (720., 150.),
     }
 }
@@ -96,7 +112,18 @@ fn cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
                 c
             };
             let draft = name == "new-thread";
+            use hermes_core::git::Head;
             match name {
+                "branch" => backend.set_checkout("t1", checkout(Head::Branch("master".into()))),
+                "detached" => {
+                    backend.set_checkout("t1", checkout(Head::Detached("49e4600".into())))
+                }
+                "branch-narrow" => backend.set_checkout(
+                    "t1",
+                    checkout(Head::Branch(
+                        "feature/a-very-long-branch-name-that-cannot-fit-a-narrow-card".into(),
+                    )),
+                ),
                 "running" => backend.set_controls(
                     "t1",
                     controls(&|c| {
@@ -228,6 +255,16 @@ pub static COMPOSER_MENUS: Story = Story {
     render: cell,
 };
 
+/// The branch checked out in the thread's folder, under the card.
+pub static COMPOSER_BRANCH: Story = Story {
+    name: "composer-branch",
+    title: "Composer: git branch",
+    size: (760., 600.),
+    themes: Themes::T3,
+    states: &BRANCH_STATES,
+    render: cell,
+};
+
 /// The new-thread screen.
 pub static COMPOSER_NEW: Story = Story {
     name: "composer-new",
@@ -236,6 +273,69 @@ pub static COMPOSER_NEW: Story = Story {
     themes: Themes::T3,
     states: &NEW_STATES,
     render: cell,
+};
+
+// --- CP8.7: sending files, and dropping them -------------------------------------------------------
+
+const DROP_STATES: [State; 3] = [
+    at_rest("copying"),
+    at_rest("drop"),
+    at_rest("drop-running"),
+];
+
+fn cell_drop(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
+    use crate::thread::composer::{attach::Kind, drop};
+    let name = state.name;
+    let palette = cx.design_theme().palette;
+    let view = window.use_keyed_state(
+        gpui_kit::ElementId::Name(format!("composer-drop-story-{name}").into()),
+        cx,
+        |window, cx| {
+            let backend = FixtureBackend::new(fixture::snapshot());
+            let model =
+                cx.new(|cx| ComposerModel::new(Target::Thread("t1".into()), backend, None, cx));
+            if name == "copying" {
+                model.update(cx, |m, cx| {
+                    m.seed_attachments(
+                        vec![
+                            prepared("capture-2026-12-02.pcap", 734_003_200, Kind::File, 1),
+                            prepared("notes.pdf", 245_000, Kind::File, 2),
+                        ],
+                        cx,
+                    );
+                    m.seed_copying(2, 300 << 20, 734_248_200, cx);
+                });
+            }
+            ComposerView::new(model, "t1".into(), None, window, cx)
+        },
+    );
+    let over = (name != "copying").then(|| {
+        drop::layer(view.clone(), name == "drop-running", true, &palette)
+    });
+    let h = if name == "copying" { 260. } else { 320. };
+    div()
+        .id("composer-frame")
+        .relative()
+        .w(px(720.))
+        .h(px(h))
+        .flex()
+        .flex_col()
+        .justify_end()
+        .bg(palette.background.hsla())
+        .child(view)
+        .children(over)
+        .probe()
+        .into_any_element()
+}
+
+/// A send copying its files, and the layer shown while files are dragged over the thread.
+pub static COMPOSER_DROP: Story = Story {
+    name: "composer-drop",
+    title: "Composer: copying and dropping files",
+    size: (760., 600.),
+    themes: Themes::T3,
+    states: &DROP_STATES,
+    render: cell_drop,
 };
 
 // --- CP5.2 -----------------------------------------------------------------------------------------

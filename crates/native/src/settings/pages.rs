@@ -543,9 +543,65 @@ fn models(ctx: &Ctx) -> Vec<GroupSpec> {
     );
     vec![
         GroupSpec::new("main", "Default model", vec![main_row]),
+        GroupSpec::new("vision", "Image input", vision_rows(ctx)),
         GroupSpec::new("aux", "Side jobs", aux_rows),
         GroupSpec::new("fallback", "Fallbacks", fallback_rows),
     ]
+}
+
+/// Whether pictures go to a model: a row for the default model and for each one the user decided
+/// about, and a way to decide about another.
+fn vision_rows(ctx: &Ctx) -> Vec<RowSpec> {
+    let data = ctx.data;
+    let endpoint = |id: &str| {
+        data.endpoints
+            .iter()
+            .find(|e| e.id == id)
+            .map_or_else(|| id.to_string(), |e| e.name.clone())
+    };
+    let mut rows: Vec<RowSpec> = data
+        .vision
+        .iter()
+        .enumerate()
+        .map(|(at, v)| {
+            let says = match v.listed {
+                Some(true) => "its endpoint says it takes images",
+                Some(false) => "its endpoint says it takes no images",
+                None => "its endpoint has not said it takes images",
+            };
+            let value = match v.set {
+                None => "auto",
+                Some(true) => "yes",
+                Some(false) => "no",
+            };
+            // By place, as the fallbacks: a model's name may hold what an element name can't.
+            let row = RowSpec::new(format!("vision.{at}"), v.model.clone())
+                .describe(format!("{}: {says}.", endpoint(&v.provider)))
+                .choice(&[("auto", "Auto"), ("yes", "Yes"), ("no", "No")], value)
+                .keywords("vision images pictures screenshot attach");
+            match (v.set, v.listed) {
+                (None, Some(true)) | (Some(true), _) => row.badge("Sends images", Tone::Good),
+                _ => row.badge("Sends file paths", Tone::Neutral),
+            }
+        })
+        .collect();
+    let mut options = model_options(ctx.models, None);
+    options.retain(|o| {
+        !data
+            .vision
+            .iter()
+            .any(|v| o.value == format!("{}/{}", v.provider, v.model))
+    });
+    let mut add = RowSpec::new("vision.add", "Another model takes images")
+        .describe("Auto goes by what the endpoint says. Choose a model here when its server doesn't say it sees pictures, and attached images go to it as images.")
+        .select(options, "", "Choose a model")
+        .keywords("vision images pictures override llama ollama lm studio");
+    let mode = data.text("agent.image_input_mode");
+    if mode == "native" || mode == "text" {
+        add = add.note("General ▸ Images is not on Auto: it decides for every model, over these.");
+    }
+    rows.push(add);
+    rows
 }
 
 fn aux_label(slot: &str) -> (String, String) {

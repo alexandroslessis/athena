@@ -184,6 +184,41 @@ fn the_screen_replaces_the_thread_and_lists_the_sections_at_three_sizes() {
     }
 }
 
+/// Narrow, the opened navigation lies over the page and takes the clicks on it (it was painted
+/// under the page).
+#[test]
+fn the_narrow_windows_opened_navigation_lies_over_the_page() {
+    let mut rig = rig(SMALL);
+    rig.show(Section::General);
+    let before = rig.layout().bounds("settings-page");
+    rig.click("nav-search");
+    let l = rig.layout();
+    l.check()
+        .inside("settings-nav", "nav-overlay")
+        .inside("nav-overlay", "settings")
+        .assert();
+    assert_eq!(
+        l.bounds("settings-nav").size.width.as_f32(),
+        super::NAV_WIDTH
+    );
+    assert_eq!(l.bounds("settings-page"), before, "the page does not move");
+    // A point of the pane that the page also covers belongs to the pane.
+    assert!(l.bounds("nav-overlay").right() > before.left());
+    let at = gpui_kit::point(before.left() + px(20.), before.center().y);
+    rig.cx
+        .update_window(rig.window, |_, window, cx| {
+            window.pointer_move(at, None, cx);
+        })
+        .unwrap();
+    rig.settle();
+    let l = rig.layout();
+    assert!(l.get("nav-overlay").unwrap().hovered);
+    assert!(
+        !l.get("settings-page").unwrap().hovered,
+        "the page behind is not hit"
+    );
+}
+
 #[test]
 fn a_row_puts_its_label_and_control_on_one_line_when_wide_and_stacks_when_narrow() {
     let mut rig = rig(LARGE);
@@ -451,6 +486,41 @@ fn removing_an_endpoint_and_deleting_an_archived_thread_ask_first() {
     rig.click("confirm-accept");
     assert!(rig.fixture().data().archived.is_empty());
     assert!(rig.has("empty:list"));
+}
+
+#[test]
+fn image_input_is_decided_per_model_and_taken_back() {
+    let mut rig = rig(MEDIUM);
+    rig.show(Section::Models);
+    // The default model has its row; the endpoint says it takes no images.
+    assert!(rig.has("row:vision.0"));
+    rig.press("vision.0", Press::Pick("yes".into()));
+    let decided = |model: &str, vision| Op::ModelVision {
+        provider: model.split('/').next().unwrap().into(),
+        model: model.split_once('/').unwrap().1.into(),
+        vision,
+    };
+    assert_eq!(
+        rig.fixture().ops().last(),
+        Some(&decided("local/qwen3-coder", Some(true)))
+    );
+    // Another model, chosen from the list, gets a row of its own...
+    rig.press("vision.add", Press::Pick("fixture/fixture-model".into()));
+    assert_eq!(
+        rig.fixture().ops().last(),
+        Some(&decided("fixture/fixture-model", Some(true)))
+    );
+    assert!(rig.has("row:vision.1"));
+    // ...which goes when it is handed back to the endpoint; the default model's stays.
+    rig.press("vision.1", Press::Pick("auto".into()));
+    assert!(!rig.has("row:vision.1"));
+    rig.press("vision.0", Press::Pick("auto".into()));
+    assert!(rig.has("row:vision.0"));
+    assert_eq!(
+        rig.fixture().data().vision[0].set,
+        None,
+        "back to what the endpoint says"
+    );
 }
 
 #[test]

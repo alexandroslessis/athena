@@ -291,6 +291,8 @@ impl Core {
             .ok_or_else(|| SubmitError::Failed("No provider is configured".into()))?;
         // The turn's rows start here (its end names them).
         let first_row = self.runtime.messages(&id).map(|m| m.len()).unwrap_or(0);
+        // What the endpoint says of the model, before the options that depend on it.
+        self.ensure_model_facts(&record.provider, &record.model);
         let options = hooks.options(&id);
         // Images attached in the composer, and those held for this prompt (`image.attach`).
         let mut images = turn.images.clone();
@@ -758,7 +760,11 @@ fn shown_as(message: &Message) -> Vec<String> {
             transcript::Entry::Tool(_) => None,
         })
         .collect();
-    texts.extend(hermes_tools::references::typed_text(message).map(str::to_string));
+    if let Some(typed) = hermes_tools::references::typed_text(message) {
+        texts.push(typed.to_string());
+        // As the native thread shows it: the attached files as chips, not as their lines.
+        texts.push(crate::attachments::split_attachment_refs(typed).0);
+    }
     texts.push(hermes_runtime::preinject::user_text(message));
     texts
 }

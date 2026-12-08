@@ -34,13 +34,23 @@ pub struct Attachment {
     pub bytes: Arc<Vec<u8>>,
 }
 
+/// A file attached to a user message, shown as a chip: the agent reads it from the thread's
+/// folder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileChip {
+    pub name: String,
+    /// `None` when the copy is gone.
+    pub size: Option<u64>,
+}
+
 /// One entry of a thread's history as the timeline shows it.
 #[derive(Clone, Debug, PartialEq)]
 pub enum HistoryItem {
-    /// What the user typed, with the images attached to it.
+    /// What the user typed, with the images and files attached to it.
     User {
         text: String,
         images: Vec<Attachment>,
+        files: Vec<FileChip>,
         at_ms: i64,
         /// The stored message's row id (what Retry names; `None` for made-up history).
         row: Option<usize>,
@@ -165,6 +175,7 @@ pub fn items_from_entries(
                         items.push(HistoryItem::User {
                             text: message.text.clone(),
                             images: images(message.row_id, items.len()),
+                            files: Vec::new(),
                             at_ms,
                             row: Some(message.row_id),
                         });
@@ -391,6 +402,7 @@ mod tests {
                 HistoryItem::User {
                     text: "question".into(),
                     images: vec![image],
+                    files: Vec::new(),
                     at_ms: 1_700_000_000_000,
                     row: Some(1),
                 },

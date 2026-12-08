@@ -749,6 +749,8 @@ Check: tests for the menu items per target, a clipboard test, layout tests for t
 Check: tests for the picker description, the branch line, the vision decision and the size rule; a real
 drag and drop is a hand check.
 
+**Built and reviewed 2026-12-08** (branch `native/p8-trial`, not merged): see `progress/phase-8.md`, *CP8.7* and its review (a copy's final name is claimed before the rename, so two copies of one name never replace each other; a send still copying when its thread is left and opened again keeps its progress line, Stop and Send held off; `.hermes/attachments` stays unignored by git, the user's decision).
+
 ### CP8.8 — The diff pane (M)
 
 - [25, 34] The diff opens **all collapsed** and fast, also for a large diff and for a single README

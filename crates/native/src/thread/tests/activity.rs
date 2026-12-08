@@ -447,6 +447,7 @@ fn a_thread_opened_while_its_turn_runs_shows_the_call_running_and_takes_its_outp
             HistoryItem::User {
                 text: "build".into(),
                 images: Vec::new(),
+                files: Vec::new(),
                 at_ms: NOW_MS,
                 row: None,
             },
@@ -498,6 +499,7 @@ fn a_stopped_call_of_an_older_turn_does_not_run_again_when_a_new_turn_starts() {
             HistoryItem::User {
                 text: "build".into(),
                 images: Vec::new(),
+                files: Vec::new(),
                 at_ms: NOW_MS,
                 row: None,
             },

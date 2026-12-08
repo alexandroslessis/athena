@@ -46,6 +46,9 @@ hermes_store.workspace = true
 hermes_tools.workspace = true
 # The `.gitignore` matcher (already used by the runtime and tools): the Files tab and the finder (panel/fs.rs).
 ignore.workspace = true
+# The watch on a repository's HEAD behind the branch under the composer (thread/composer/branch.rs).
+# Already in Cargo.lock (GPUI Kit's).
+notify = "8.2.2"
 # Pinned exactly (AGENTS.md ground rule 3, the GPUI Kit exception); vendor/SOURCES.md records it.
 # `syntect` highlights fenced code: GPUI Kit's `tree-sitter` features pull tree-sitter 0.26,
 # which Cargo refuses next to crates/highlight's 0.27 (both declare `links = "tree-sitter"`).

@@ -7,19 +7,37 @@
 //! (`.hermes/attachments`, [`Core::attach_file`]), and the prompt carries an `@file:` reference to
 //! it, which the agent reads like any `@file:` reference.
 //!
+//! A file's copy is streamed ([`attach_path`]: a chunk at a time, with a limit, progress and a way
+//! to stop), so the native app can take files up to [`MAX_FILE_BYTES`]: only the reference reaches
+//! the model (`hermes_tools::references` inlines a text file only within the context budget, a
+//! binary one never). An image goes to the model whole, in the request, so images keep
+//! [`MAX_BYTES`], as the page's uploads do.
+//!
 //! Hermes: `hermes_cli/web_routers/files.py` (`/api/chat/image-upload`, `/api/fs/read-data-url`),
 //! `hermes_cli/web_routers/uploads.py` (`/api/chat/file-upload`), `tui_gateway/prompt_attachments.py`
 //! (`file.attach`); the page's side is `lib/browser-uploads.ts` and
 //! `app/session/hooks/use-prompt-actions/index.ts`.
 
+use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Duration;
 
 use base64::Engine as _;
 
 use crate::Core;
 
-/// The largest image or file the composer may attach (the page's `BROWSER_UPLOAD_MAX_BYTES`).
+/// The largest image the composer may attach, and the largest file the page may upload (the
+/// page's `BROWSER_UPLOAD_MAX_BYTES`).
 pub const MAX_BYTES: usize = 16 * 1024 * 1024;
+/// The largest file (not an image) copied from disk into a thread's folder (the native app).
+pub const MAX_FILE_BYTES: u64 = 1 << 30;
+/// How much of a file is in memory while it is copied.
+const COPY_CHUNK: usize = 1 << 20;
+/// A copy's name while it is being written, and how long one nobody writes to is kept (the app
+/// was closed under it).
+const PARTIAL: &str = ".partial";
+const PARTIAL_STALE: Duration = Duration::from_secs(60 * 60);
 /// The largest image read back with a prompt (Hermes's `_ATTACH_BYTES_MAX_BYTES`).
 const MAX_IMAGE_BYTES: u64 = 25 * 1024 * 1024;
 
@@ -144,12 +162,12 @@ fn clean_name(name: &str, fallback: &str) -> String {
     }
 }
 
-/// A path in `folder` for `name` that doesn't exist yet (`name`, `name (2)`, …).
-fn unique_path(folder: &Path, name: &str) -> PathBuf {
-    let candidate = folder.join(name);
-    if !candidate.exists() {
-        return candidate;
-    }
+/// A free name in `folder` for `name` (`name`, `name (2)`, …), taken: an empty file is made there
+/// (`create_new`), so two copies finishing at once (two threads of one folder, two files of one
+/// name) never get the same name, and the rename that puts a copy there replaces only this
+/// placeholder. Each name is tried by creating it, not by looking (a dangling link "is not there"
+/// but can't be created).
+fn claim_unique(folder: &Path, name: &str) -> Result<PathBuf, String> {
     let path = Path::new(name);
     let stem = path
         .file_stem()
@@ -159,11 +177,20 @@ fn unique_path(folder: &Path, name: &str) -> PathBuf {
         .extension()
         .map(|e| format!(".{}", e.to_string_lossy()))
         .unwrap_or_default();
-    // The counter is unbounded and each name is checked once: a free one always comes.
-    (2..)
-        .map(|n| folder.join(format!("{stem} ({n}){ext}")))
-        .find(|p| !p.exists())
-        .expect("a free name")
+    let candidates = std::iter::once(folder.join(name))
+        .chain((2..100_000).map(|n| folder.join(format!("{stem} ({n}){ext}"))));
+    for candidate in candidates {
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
+            Ok(_) => return Ok(candidate),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("Can't write {}: {e}", candidate.display())),
+        }
+    }
+    Err(format!("No free name for {name} in {}.", folder.display()))
 }
 
 /// An image sent as a data URL (`data:image/png;base64,...`), saved under `images`.
@@ -339,67 +366,280 @@ pub fn image_bytes(paths: &[String]) -> Result<Vec<Vec<u8>>, String> {
         .collect()
 }
 
-/// A file copied into `cwd`'s `.hermes/attachments` (under `name`, else its own name; a taken
-/// name gets ` (2)`, ...), and the `@file:` reference the prompt carries.
-pub fn attach_file(
+/// How far a copy is, and whether to stop it. Shared with whoever shows it.
+#[derive(Debug, Default)]
+pub struct CopyProgress {
+    done: AtomicU64,
+    cancelled: AtomicBool,
+}
+
+impl CopyProgress {
+    /// Bytes copied so far.
+    pub fn done(&self) -> u64 {
+        self.done.load(Ordering::Relaxed)
+    }
+
+    /// Counts bytes copied.
+    pub fn add(&self, bytes: u64) {
+        self.done.fetch_add(bytes, Ordering::Relaxed);
+    }
+
+    /// Asks the copy to stop; what it wrote is removed.
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Relaxed)
+    }
+}
+
+/// What a stopped copy answers.
+pub const CANCELLED: &str = "The copy was stopped.";
+
+/// A limit as a sentence names it (`1 GiB`, `16 MiB`, `100 bytes`).
+pub fn limit_label(bytes: u64) -> String {
+    if bytes >= 1 << 30 && bytes.is_multiple_of(1 << 30) {
+        format!("{} GiB", bytes >> 30)
+    } else if bytes >= 1 << 20 {
+        format!("{} MiB", bytes >> 20)
+    } else {
+        format!("{bytes} bytes")
+    }
+}
+
+fn file_too_large(limit: u64) -> String {
+    format!("The file is larger than {}.", limit_label(limit))
+}
+
+/// Removes copies nobody finished.
+fn sweep_partials(folder: &Path) {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let stale = name.starts_with(".attach-")
+            && name.ends_with(PARTIAL)
+            && entry
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|at| at.elapsed().ok())
+                .is_some_and(|age| age > PARTIAL_STALE);
+        if stale {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// `source` copied into `partial` a chunk at a time, at most `limit` bytes (a file that grows
+/// while it is read is refused too).
+fn copy_into(
+    source: &Path,
+    partial: &Path,
+    limit: u64,
+    progress: &CopyProgress,
+) -> Result<u64, String> {
+    let shown = source.display();
+    let mut from = std::fs::File::open(source).map_err(|e| format!("Can't read {shown}: {e}"))?;
+    let mut to = std::fs::File::create(partial)
+        .map_err(|e| format!("Can't write {}: {e}", partial.display()))?;
+    let mut chunk = vec![0u8; COPY_CHUNK];
+    let mut total = 0u64;
+    loop {
+        if progress.is_cancelled() {
+            return Err(CANCELLED.to_string());
+        }
+        let read = match from.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(read) => read,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(format!("Can't read {shown}: {e}")),
+        };
+        total += read as u64;
+        if total > limit {
+            return Err(file_too_large(limit));
+        }
+        to.write_all(&chunk[..read])
+            .map_err(|e| format!("Can't write {}: {e}", partial.display()))?;
+        progress.add(read as u64);
+    }
+    to.flush()
+        .map_err(|e| format!("Can't write {}: {e}", partial.display()))?;
+    Ok(total)
+}
+
+/// `cwd`'s attachments folder, made if need be, and the name a file gets in it.
+fn attachments_folder(
     cwd: &Path,
     name: &str,
-    source: Option<AttachSource>,
-) -> Result<Attached, String> {
-    let (bytes, source_name) = match source {
-        Some(AttachSource::Path(path)) => {
-            let size = std::fs::metadata(&path)
-                .map_err(|e| format!("Can't read {path}: {e}"))?
-                .len();
-            if size as usize > MAX_BYTES {
-                return Err(format!("The file is larger than {} MiB.", MAX_BYTES >> 20));
-            }
-            let bytes = std::fs::read(&path).map_err(|e| format!("Can't read {path}: {e}"))?;
-            (
-                bytes,
-                Path::new(&path)
-                    .file_name()
-                    .map(|n| n.to_string_lossy().to_string()),
-            )
-        }
-        Some(AttachSource::DataUrl(data_url)) => {
-            let payload = data_url
-                .split_once(',')
-                .map_or(data_url.as_str(), |(_, p)| p);
-            let bytes = base64::engine::general_purpose::STANDARD
-                .decode(payload.trim())
-                .map_err(|_| "The file data isn't valid base64.".to_string())?;
-            (bytes, None)
-        }
-        None => return Err("path or data_url required".into()),
-    };
+    source_name: Option<&str>,
+) -> Result<(PathBuf, String), String> {
     let folder = cwd.join(".hermes").join("attachments");
     std::fs::create_dir_all(&folder)
         .map_err(|e| format!("Can't create {}: {e}", folder.display()))?;
     let name = clean_name(
         if name.is_empty() {
-            source_name.as_deref().unwrap_or_default()
+            source_name.unwrap_or_default()
         } else {
             name
         },
         "attachment",
     );
-    let target = unique_path(&folder, &name);
-    std::fs::write(&target, &bytes)
-        .map_err(|e| format!("Can't write {}: {e}", target.display()))?;
+    Ok((folder, name))
+}
+
+fn attached(cwd: &Path, target: &Path, bytes: u64) -> Attached {
     let reference = target
         .strip_prefix(cwd)
         .map(|rel| rel.to_string_lossy().replace('\\', "/"))
         .unwrap_or_else(|_| target.display().to_string());
-    Ok(Attached {
+    Attached {
         name: target.file_name().map(|n| n.to_string_lossy().to_string()),
         ref_text: format!(
             "@file:{}",
             hermes_tools::references::format_value(&reference)
         ),
         ref_path: reference,
-        bytes: bytes.len(),
-    })
+        bytes: bytes as usize,
+    }
+}
+
+/// The file at `path` copied into `cwd`'s `.hermes/attachments`, streamed: never more than a
+/// chunk of it in memory. It is written under a passing name and renamed when whole, so a stopped,
+/// refused or failed copy leaves nothing. Blocking.
+pub fn attach_path(
+    cwd: &Path,
+    name: &str,
+    path: &Path,
+    limit: u64,
+    progress: &CopyProgress,
+) -> Result<Attached, String> {
+    let meta =
+        std::fs::metadata(path).map_err(|e| format!("Can't read {}: {e}", path.display()))?;
+    if !meta.is_file() {
+        return Err(format!("{} is not a file.", path.display()));
+    }
+    if meta.len() > limit {
+        return Err(file_too_large(limit));
+    }
+    let source_name = path.file_name().map(|n| n.to_string_lossy().to_string());
+    let (folder, name) = attachments_folder(cwd, name, source_name.as_deref())?;
+    sweep_partials(&folder);
+    let partial = folder.join(format!(
+        ".attach-{}{PARTIAL}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    let copied = copy_into(path, &partial, limit, progress).and_then(|bytes| {
+        let target = claim_unique(&folder, &name)?;
+        if let Err(e) = std::fs::rename(&partial, &target) {
+            let _ = std::fs::remove_file(&target);
+            return Err(format!("Can't write {}: {e}", target.display()));
+        }
+        Ok(attached(cwd, &target, bytes))
+    });
+    if copied.is_err() {
+        let _ = std::fs::remove_file(&partial);
+    }
+    copied
+}
+
+/// A file copied into `cwd`'s `.hermes/attachments` (under `name`, else its own name; a taken
+/// name gets ` (2)`, ...), and the `@file:` reference the prompt carries. At most [`MAX_BYTES`]:
+/// the page's way in.
+pub fn attach_file(
+    cwd: &Path,
+    name: &str,
+    source: Option<AttachSource>,
+) -> Result<Attached, String> {
+    let bytes = match source {
+        Some(AttachSource::Path(path)) => {
+            return attach_path(
+                cwd,
+                name,
+                Path::new(&path),
+                MAX_BYTES as u64,
+                &CopyProgress::default(),
+            );
+        }
+        Some(AttachSource::DataUrl(data_url)) => {
+            let payload = data_url
+                .split_once(',')
+                .map_or(data_url.as_str(), |(_, p)| p);
+            base64::engine::general_purpose::STANDARD
+                .decode(payload.trim())
+                .map_err(|_| "The file data isn't valid base64.".to_string())?
+        }
+        None => return Err("path or data_url required".into()),
+    };
+    let (folder, name) = attachments_folder(cwd, name, None)?;
+    let target = claim_unique(&folder, &name)?;
+    if let Err(e) = std::fs::write(&target, &bytes) {
+        let _ = std::fs::remove_file(&target);
+        return Err(format!("Can't write {}: {e}", target.display()));
+    }
+    Ok(attached(cwd, &target, bytes.len() as u64))
+}
+
+/// A file that went with a sent prompt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SentFile {
+    pub name: String,
+    /// The copy's size now; `None` when it is gone.
+    pub size: Option<u64>,
+}
+
+/// A prompt without the lines that name its attached files (the `@file:.hermes/attachments/...`
+/// references a front end appends under what was typed), and the paths those lines name. A text
+/// that ends in no such line comes back as it is.
+pub fn split_attachment_refs(typed: &str) -> (String, Vec<String>) {
+    let mut rest = typed.trim_end();
+    let mut paths = Vec::new();
+    loop {
+        let (before, line) = rest.rsplit_once('\n').unwrap_or(("", rest));
+        let Some(path) = attachment_ref(line.trim()) else {
+            break;
+        };
+        paths.push(path.to_string());
+        rest = before.trim_end();
+    }
+    if paths.is_empty() {
+        return (typed.to_string(), paths);
+    }
+    paths.reverse();
+    (rest.to_string(), paths)
+}
+
+/// The path of a line that is one reference to an attached file.
+fn attachment_ref(line: &str) -> Option<&str> {
+    let value = line.strip_prefix("@file:")?;
+    let quoted = ['`', '"', '\'']
+        .into_iter()
+        .find_map(|q| value.strip_prefix(q)?.strip_suffix(q));
+    let path = match quoted {
+        Some(path) => path,
+        None if value.contains(char::is_whitespace) => return None,
+        None => value,
+    };
+    let name = path.strip_prefix(".hermes/attachments/")?;
+    (!name.is_empty() && !name.contains(['/', '\\'])).then_some(path)
+}
+
+/// [`split_attachment_refs`], each path as the file it is in `cwd` now. Blocking.
+pub fn sent_prompt(cwd: Option<&Path>, typed: &str) -> (String, Vec<SentFile>) {
+    let (text, paths) = split_attachment_refs(typed);
+    let files = paths
+        .iter()
+        .map(|path| SentFile {
+            name: path.rsplit('/').next().unwrap_or(path).to_string(),
+            size: cwd
+                .and_then(|cwd| std::fs::metadata(cwd.join(path)).ok())
+                .filter(std::fs::Metadata::is_file)
+                .map(|meta| meta.len()),
+        })
+        .collect();
+    (text, files)
 }
 
 impl Core {
@@ -418,6 +658,25 @@ impl Core {
             .flatten()
             .ok_or(format!("No session {session_id}."))?;
         attach_file(Path::new(&record.cwd), name, source)
+    }
+
+    /// [`attach_path`] into the session's folder. Blocking.
+    pub fn attach_path(
+        &self,
+        session_id: &str,
+        name: &str,
+        path: &Path,
+        limit: u64,
+        progress: &CopyProgress,
+    ) -> Result<Attached, String> {
+        let record = self
+            .runtime
+            .store()
+            .session(session_id)
+            .ok()
+            .flatten()
+            .ok_or(format!("No session {session_id}."))?;
+        attach_path(Path::new(&record.cwd), name, path, limit, progress)
     }
 
     /// Holds an image for the session's next prompt (the session's actor keeps it,
@@ -441,6 +700,148 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn names(folder: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(folder)
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn a_big_file_is_copied_in_pieces_up_to_the_limit_it_is_given() {
+        let dir = hermes_testdir::tempdir().unwrap();
+        let (cwd, source) = (dir.path().join("work"), dir.path().join("data.bin"));
+        // More than two chunks, with a pattern a lost or doubled chunk would break.
+        let bytes: Vec<u8> = (0..COPY_CHUNK * 2 + 17).map(|i| (i % 251) as u8).collect();
+        std::fs::write(&source, &bytes).unwrap();
+        let folder = cwd.join(".hermes").join("attachments");
+        let limit = bytes.len() as u64;
+        let progress = CopyProgress::default();
+        let first = attach_path(&cwd, "", &source, limit, &progress).unwrap();
+        assert_eq!(first.ref_text, "@file:.hermes/attachments/data.bin");
+        assert_eq!((first.bytes, progress.done()), (bytes.len(), limit));
+        assert_eq!(std::fs::read(folder.join("data.bin")).unwrap(), bytes);
+        // A taken name; one byte over; a stopped copy: nothing else appears.
+        attach_path(&cwd, "", &source, limit, &CopyProgress::default()).unwrap();
+        let over = attach_path(&cwd, "", &source, limit - 1, &CopyProgress::default());
+        assert_eq!(
+            over.unwrap_err(),
+            format!("The file is larger than {} MiB.", (limit - 1) >> 20)
+        );
+        let stopped = CopyProgress::default();
+        stopped.cancel();
+        assert_eq!(
+            attach_path(&cwd, "", &source, limit, &stopped).unwrap_err(),
+            CANCELLED
+        );
+        assert_eq!(names(&folder), ["data (2).bin", "data.bin"]);
+    }
+
+    /// Copies of one name finishing at once (two threads of one folder, two dropped files called
+    /// alike) each get their own name: none replaces another.
+    #[test]
+    fn copies_of_one_name_made_at_once_never_replace_each_other() {
+        let dir = hermes_testdir::tempdir().unwrap();
+        let cwd = dir.path().join("work");
+        let sources: Vec<PathBuf> = (0..8u8)
+            .map(|i| {
+                let folder = dir.path().join(format!("from{i}"));
+                std::fs::create_dir_all(&folder).unwrap();
+                let source = folder.join("same.txt");
+                std::fs::write(&source, [i; 64]).unwrap();
+                source
+            })
+            .collect();
+        let copies: Vec<Attached> = std::thread::scope(|scope| {
+            let running: Vec<_> = sources
+                .iter()
+                .map(|source| {
+                    let cwd = &cwd;
+                    scope.spawn(move || {
+                        attach_path(cwd, "", source, 100, &CopyProgress::default()).unwrap()
+                    })
+                })
+                .collect();
+            running.into_iter().map(|t| t.join().unwrap()).collect()
+        });
+        let folder = cwd.join(".hermes").join("attachments");
+        assert_eq!(names(&folder).len(), 8, "{:?}", names(&folder));
+        // Each reference names the bytes of its own source.
+        let mut seen: Vec<u8> = copies
+            .iter()
+            .map(|copy| std::fs::read(cwd.join(&copy.ref_path)).unwrap()[0])
+            .collect();
+        seen.sort();
+        assert_eq!(seen, (0..8u8).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_file_that_outgrows_the_limit_while_it_is_read_leaves_nothing() {
+        let dir = hermes_testdir::tempdir().unwrap();
+        let (source, partial) = (dir.path().join("s"), dir.path().join("p"));
+        std::fs::write(&source, vec![1u8; 100]).unwrap();
+        // The size check passed on an older size: the copy itself holds the limit.
+        let refused = copy_into(&source, &partial, 99, &CopyProgress::default());
+        assert_eq!(refused.unwrap_err(), "The file is larger than 99 bytes.");
+    }
+
+    #[test]
+    fn a_sent_prompt_is_shown_without_the_lines_naming_its_files() {
+        let dir = hermes_testdir::tempdir().unwrap();
+        let folder = dir.path().join(".hermes").join("attachments");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("my report.pdf"), [0u8; 7]).unwrap();
+        let source = dir.path().join("my report.pdf");
+        std::fs::write(&source, [0u8; 7]).unwrap();
+        // The reference as the copy writes it (quoted: the name has a space).
+        let copy = attach_path(dir.path(), "", &source, 100, &CopyProgress::default()).unwrap();
+        let typed = format!(
+            "Read @file:src/a.rs and\nthis\n\n{}\n@file:.hermes/attachments/gone.txt",
+            copy.ref_text
+        );
+        let (text, files) = sent_prompt(Some(dir.path()), &typed);
+        assert_eq!(text, "Read @file:src/a.rs and\nthis");
+        assert_eq!(
+            files,
+            [
+                SentFile {
+                    name: "my report (2).pdf".into(),
+                    size: Some(7)
+                },
+                SentFile {
+                    name: "gone.txt".into(),
+                    size: None
+                },
+            ]
+        );
+        // Files only: no text. A reference elsewhere, or one inside a sentence, stays text.
+        assert_eq!(
+            split_attachment_refs("\n\n@file:.hermes/attachments/a.bin").0,
+            ""
+        );
+        for kept in [
+            "see @file:.hermes/attachments/a.bin",
+            "@file:notes.md",
+            "@file:.hermes/attachments/a.bin and more",
+            "  keep my spaces  ",
+        ] {
+            assert_eq!(split_attachment_refs(kept), (kept.to_string(), Vec::new()));
+        }
+    }
+
+    #[test]
+    fn limits_are_named_as_the_user_reads_them() {
+        assert_eq!(limit_label(MAX_FILE_BYTES), "1 GiB");
+        assert_eq!(limit_label(MAX_BYTES as u64), "16 MiB");
+        assert_eq!(limit_label(5), "5 bytes");
+    }
 
     // A 1×1 PNG.
     const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";

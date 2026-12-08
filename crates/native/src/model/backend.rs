@@ -31,7 +31,7 @@
 //! `crates/desktop`, built from the same core calls; the history is what `session.resume` reads).
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use hermes_core::{
@@ -63,7 +63,7 @@ use crate::thread::composer::data::{
     Controls, Mode, ModelChoices, ModelEntry, Pick, Picks, QueueOp, QueuedItem, SendRequest, Sent,
 };
 use crate::thread::composer::mention::{CommandOrigin, CommandSpec, Suggestion};
-use crate::thread::data::{Attachment, HistoryItem, HistoryPage, items_from_entries, page};
+use crate::thread::data::{Attachment, FileChip, HistoryItem, HistoryPage, items_from_entries, page};
 use crate::terminal::{fixture::FixturePty, session::Pty};
 use crate::thread::change_kinds::Breakdown;
 use crate::thread::header_data::{Exported, GitState, GitSummary, HeaderInfo};
@@ -184,6 +184,11 @@ pub trait Backend: Send + Sync + 'static {
     ) -> Result<Vec<Suggestion>, String> {
         Ok(Vec::new())
     }
+    /// What is checked out where the composer works: the thread's folder (a scratch folder has
+    /// nothing to say), or the project's. `None` outside a repository. Runs `git`: it blocks.
+    fn checkout(&self, _scope: &CompletionScope) -> Option<hermes_core::git::Checkout> {
+        None
+    }
     /// The `/` menu's entries the core lists (the coding commands, the skills and bundles). Reads
     /// the skills' folders: it blocks.
     fn commands(&self) -> Result<Vec<CommandSpec>, String> {
@@ -202,10 +207,21 @@ pub trait Backend: Send + Sync + 'static {
     /// Reads what an attachment holds before it is shown in the strip: its size and kind, the
     /// thumbnail of an image. The limits are the core's. Reads files and decodes images: it blocks.
     fn prepare_attachment(&self, source: &AttachmentSource) -> Result<Prepared, Refusal> {
+        let limits = self.attach_limits();
         match source {
-            AttachmentSource::Path(path) => attach::prepare_path(path),
-            AttachmentSource::Bytes { data, name } => attach::prepare_bytes(data.to_vec(), name),
+            AttachmentSource::Path(path) => attach::prepare_path(path, &limits),
+            AttachmentSource::Bytes { data, name } => {
+                attach::prepare_bytes(data.to_vec(), name, &limits)
+            }
         }
+    }
+    /// The largest attachments taken.
+    fn attach_limits(&self) -> attach::Limits {
+        attach::Limits::default()
+    }
+    /// The copies sends are making, by thread (a send outlives the composer that started it).
+    fn running_copies(&self) -> Option<&crate::thread::composer::data::RunningCopies> {
+        None
     }
     /// Takes a queued prompt out, runs it now inside the turn, or replaces its text.
     fn queue_op(&self, _session: &str, _op: &QueueOp) -> Result<(), String> {
@@ -513,8 +529,14 @@ pub fn images_of(message: Option<&Message>) -> Vec<Attachment> {
 
 /// A page of a thread's history (as [`page`]) from its stored messages. Every message is turned
 /// into an item (the page's place depends on all of them: the store has no ranged read), but
-/// only the page's images are decoded.
-pub fn history_page(messages: &[Message], before: Option<usize>, limit: usize) -> HistoryPage {
+/// only the page's images are decoded and only its attached files looked at (in `cwd`, the
+/// thread's folder).
+pub fn history_page(
+    messages: &[Message],
+    cwd: Option<&Path>,
+    before: Option<usize>,
+    limit: usize,
+) -> HistoryPage {
     let entries = hermes_core::transcript::entries(messages);
     let total = items_from_entries(&entries, |_, _| Vec::new()).len();
     let end = before.unwrap_or(total).min(total);
@@ -526,7 +548,44 @@ pub fn history_page(messages: &[Message], before: Option<usize>, limit: usize) -
             Vec::new()
         }
     });
-    page(&items, before, limit)
+    let mut page = page(&items, before, limit);
+    for item in &mut page.items {
+        if let HistoryItem::User {
+            text,
+            files,
+            row: Some(row),
+            ..
+        } = item
+            && let Some(message) = row.checked_sub(1).and_then(|ix| messages.get(ix))
+        {
+            show_typed(message, cwd, text, files);
+        }
+    }
+    page
+}
+
+/// A stored prompt as it was typed: without what the runtime put under it (the context of its
+/// `@` references, where its images were saved), and its attached files as files rather than
+/// the lines naming them. A message the runtime stored as typed is left as it is.
+fn show_typed(
+    message: &Message,
+    cwd: Option<&Path>,
+    text: &mut String,
+    files: &mut Vec<FileChip>,
+) {
+    let Some(typed) = hermes_tools::references::typed_text(message) else {
+        return;
+    };
+    let (shown, sent) = hermes_core::attachments::sent_prompt(cwd, typed);
+    // A loaded skill shows as the command that loaded it (as the transcript does).
+    *text = hermes_core::commands::typed_command(&shown).unwrap_or(shown);
+    *files = sent
+        .into_iter()
+        .map(|file| FileChip {
+            name: file.name,
+            size: file.size,
+        })
+        .collect();
 }
 
 /// One stored session as the project tree groups it.
@@ -640,6 +699,10 @@ pub struct CoreBackend {
     terminals: Arc<hermes_core::terminal::Terminals>,
     /// The editor "open in editor" starts (Settings ▸ General).
     editor: Mutex<Editor>,
+    /// The largest attachments taken.
+    limits: Mutex<attach::Limits>,
+    /// The copies sends are making, by thread.
+    copies: crate::thread::composer::data::RunningCopies,
 }
 
 impl CoreBackend {
@@ -650,10 +713,17 @@ impl CoreBackend {
             picked: PickedRoutes::default(),
             bases: TurnBases::default(),
             editor: Mutex::default(),
+            limits: Mutex::default(),
+            copies: Default::default(),
             terminals: Arc::new(hermes_core::terminal::Terminals::new(env!(
                 "CARGO_PKG_VERSION"
             ))),
         }
+    }
+
+    /// Takes attachments up to `limits` instead of the defaults.
+    pub fn set_attach_limits(&self, limits: attach::Limits) {
+        *self.limits.lock().unwrap_or_else(|e| e.into_inner()) = limits;
     }
 
     /// Uses `terminals` for the shells (the app keeps a handle to end them at quit).
@@ -729,9 +799,10 @@ impl CoreBackend {
         &self,
         session: &str,
         attachments: &[attach::Attachment],
+        copy: &hermes_core::attachments::CopyProgress,
     ) -> Result<SavedAttachments, String> {
         let mut saved = SavedAttachments::default();
-        match self.save_into(session, attachments, &mut saved) {
+        match self.save_into(session, attachments, copy, &mut saved) {
             Ok(()) => Ok(saved),
             Err(why) => {
                 // Nothing of a prompt that was not sent stays behind.
@@ -745,10 +816,12 @@ impl CoreBackend {
         &self,
         session: &str,
         attachments: &[attach::Attachment],
+        copy: &hermes_core::attachments::CopyProgress,
         saved: &mut SavedAttachments,
     ) -> Result<(), String> {
         use base64::Engine as _;
-        use hermes_core::attachments::{AttachSource, MAX_BYTES, image_from_base64};
+        use hermes_core::attachments::{AttachSource, image_from_base64};
+        let limits = self.attach_limits();
         if attachments.is_empty() {
             return Ok(());
         }
@@ -762,6 +835,9 @@ impl CoreBackend {
             .map(|record| PathBuf::from(record.cwd));
         for attachment in attachments {
             let name = &attachment.name;
+            if copy.is_cancelled() {
+                return Err(format!("{name}: {}", hermes_core::attachments::CANCELLED));
+            }
             match (attachment.kind, &attachment.source) {
                 (attach::Kind::Image, source) => {
                     let bytes = match source {
@@ -771,11 +847,8 @@ impl CoreBackend {
                             let size = std::fs::metadata(path)
                                 .map_err(|e| format!("{name}: Can't read it ({e})."))?
                                 .len();
-                            if size as usize > MAX_BYTES {
-                                return Err(format!(
-                                    "{name}: The image is larger than {} MiB.",
-                                    MAX_BYTES >> 20
-                                ));
+                            if size > limits.image {
+                                return Err(attach::too_large(name, attach::Kind::Image, &limits).0);
                             }
                             std::fs::read(path)
                                 .map_err(|e| format!("{name}: Can't read it ({e})."))?
@@ -788,18 +861,21 @@ impl CoreBackend {
                     saved.images.push(image.path.display().to_string());
                 }
                 (attach::Kind::File, source) => {
-                    let source = match source {
+                    let attached = match source {
+                        // Copied a piece at a time: the file may be as large as the limit.
                         attach::Source::Path(path) => {
-                            AttachSource::Path(path.display().to_string())
+                            self.core
+                                .attach_path(session, name, path, limits.file, copy)
                         }
-                        attach::Source::Bytes { data, .. } => AttachSource::DataUrl(
-                            base64::engine::general_purpose::STANDARD.encode(data.as_slice()),
+                        attach::Source::Bytes { data, .. } => self.core.attach_file(
+                            session,
+                            name,
+                            Some(AttachSource::DataUrl(
+                                base64::engine::general_purpose::STANDARD.encode(data.as_slice()),
+                            )),
                         ),
-                    };
-                    let attached = self
-                        .core
-                        .attach_file(session, name, Some(source))
-                        .map_err(|e| format!("{name}: {e}"))?;
+                    }
+                    .map_err(|e| format!("{name}: {e}"))?;
                     // `ref_path` is relative to the thread's folder (absolute when outside it).
                     let copy = cwd
                         .as_ref()
@@ -829,6 +905,14 @@ impl CoreBackend {
 }
 
 impl Backend for CoreBackend {
+    fn running_copies(&self) -> Option<&crate::thread::composer::data::RunningCopies> {
+        Some(&self.copies)
+    }
+
+    fn attach_limits(&self) -> attach::Limits {
+        *self.limits.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     fn snapshot(&self) -> Result<Snapshot, String> {
         // `Core::sessions` reads an unreadable store as "no sessions"; the sidebar must not
         // show an empty list (and the first-run hero) for a database it cannot read, so the store
@@ -962,13 +1046,16 @@ impl Backend for CoreBackend {
     ) -> Result<HistoryPage, String> {
         // From the store, not `Runtime::messages`: that opens the session in the runtime, and an
         // open session counts as live (the sidebar would show every thread looked at as working).
-        let messages = self
-            .core
-            .runtime()
-            .store()
+        let store = self.core.runtime().store();
+        let messages = store
             .load_messages(session)
             .map_err(|e| format!("{e:#}"))?;
-        Ok(history_page(&messages, before, limit))
+        let cwd = store
+            .session(session)
+            .ok()
+            .flatten()
+            .map(|record| PathBuf::from(record.cwd));
+        Ok(history_page(&messages, cwd.as_deref(), before, limit))
     }
 
     /// One step, not "rewind, then submit": `Core::retry_prompt` checks everything that can refuse
@@ -1224,7 +1311,7 @@ impl Backend for CoreBackend {
         let provider = self.provider_of(session)?;
         // Images are saved for the prompt, other files copied into the thread's folder and named
         // in it (`@file:`): the core's own checks run here, and its sentence is what is shown.
-        let saved = self.save_attachments(session, &request.attachments)?;
+        let saved = self.save_attachments(session, &request.attachments, &request.copy.0)?;
         let mut text = request.text.clone();
         if !saved.references.is_empty() {
             text = format!("{text}\n\n{}", saved.references.join("\n"));
@@ -1290,6 +1377,28 @@ impl Backend for CoreBackend {
             .into_iter()
             .map(|item| Suggestion::from_item(&item.text, &item.display, &item.meta))
             .collect())
+    }
+
+    fn checkout(&self, scope: &CompletionScope) -> Option<hermes_core::git::Checkout> {
+        let folder = match scope {
+            CompletionScope::Thread(session) => {
+                let record = self
+                    .core
+                    .runtime()
+                    .store()
+                    .session(session)
+                    .ok()
+                    .flatten()?;
+                // A thread with no folder works in a scratch one: git would find whatever
+                // repository lies above the data folder.
+                if self.core.is_scratch_session(session, &record.cwd) {
+                    return None;
+                }
+                PathBuf::from(record.cwd)
+            }
+            CompletionScope::Project(project) => self.folder_of(project)?,
+        };
+        hermes_core::git::checkout(&folder)
     }
 
     fn commands(&self) -> Result<Vec<CommandSpec>, String> {
@@ -1573,6 +1682,11 @@ pub struct FixtureBackend {
     paths: Mutex<Vec<Suggestion>>,
     /// The `/` menu's entries from the core.
     catalog: Mutex<Vec<CommandSpec>>,
+    /// What is checked out, by thread id or project id; and how often it was asked.
+    checkouts: Mutex<HashMap<String, hermes_core::git::Checkout>>,
+    checkout_reads: Mutex<usize>,
+    limits: Mutex<attach::Limits>,
+    copies: crate::thread::composer::data::RunningCopies,
     /// Answers of commands set by a test; a command without one answers with a line of output.
     answers: Mutex<HashMap<String, CommandAnswer>>,
     /// The questions [`FixtureBackend::ask`] opened and no answer closed yet, with the session
@@ -1673,6 +1787,10 @@ impl FixtureBackend {
             composer_log: Mutex::default(),
             paths: Mutex::new(Self::default_paths()),
             catalog: Mutex::new(Self::default_catalog()),
+            checkouts: Mutex::new(HashMap::new()),
+            checkout_reads: Mutex::new(0),
+            limits: Mutex::default(),
+            copies: Default::default(),
             answers: Mutex::default(),
             open_asks: Mutex::default(),
             answered_asks: Mutex::default(),
@@ -1806,6 +1924,28 @@ impl FixtureBackend {
     /// The `@` menu's entries.
     pub fn set_paths(&self, paths: Vec<Suggestion>) {
         *self.paths.lock().unwrap_or_else(|e| e.into_inner()) = paths;
+    }
+
+    /// What is checked out for a thread or a project (`None`: no repository).
+    pub fn set_checkout(&self, key: &str, checkout: Option<hermes_core::git::Checkout>) {
+        let mut checkouts = self.checkouts.lock().unwrap_or_else(|e| e.into_inner());
+        match checkout {
+            Some(checkout) => checkouts.insert(key.to_string(), checkout),
+            None => checkouts.remove(key),
+        };
+    }
+
+    /// Takes attachments up to `limits` instead of the defaults.
+    pub fn set_attach_limits(&self, limits: attach::Limits) {
+        *self.limits.lock().unwrap_or_else(|e| e.into_inner()) = limits;
+    }
+
+    /// How often the checkout was asked.
+    pub fn checkout_reads(&self) -> usize {
+        *self
+            .checkout_reads
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
     }
 
     /// The `/` menu's entries from the core.
@@ -2295,6 +2435,19 @@ impl Backend for FixtureBackend {
         Ok(Sent::Started)
     }
 
+    fn checkout(&self, scope: &CompletionScope) -> Option<hermes_core::git::Checkout> {
+        *self
+            .checkout_reads
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) += 1;
+        let (CompletionScope::Thread(key) | CompletionScope::Project(key)) = scope;
+        self.checkouts
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(key)
+            .cloned()
+    }
+
     fn complete_path(
         &self,
         scope: &CompletionScope,
@@ -2378,10 +2531,21 @@ impl Backend for FixtureBackend {
 
     fn prepare_attachment(&self, source: &AttachmentSource) -> Result<Prepared, Refusal> {
         self.log_composer(ComposerOp::Prepare(source.clone()));
+        let limits = self.attach_limits();
         match source {
-            AttachmentSource::Path(path) => attach::prepare_path(path),
-            AttachmentSource::Bytes { data, name } => attach::prepare_bytes(data.to_vec(), name),
+            AttachmentSource::Path(path) => attach::prepare_path(path, &limits),
+            AttachmentSource::Bytes { data, name } => {
+                attach::prepare_bytes(data.to_vec(), name, &limits)
+            }
         }
+    }
+
+    fn running_copies(&self) -> Option<&crate::thread::composer::data::RunningCopies> {
+        Some(&self.copies)
+    }
+
+    fn attach_limits(&self) -> attach::Limits {
+        *self.limits.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn stop(&self, session: &str) -> Result<(), String> {

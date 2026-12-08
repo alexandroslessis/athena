@@ -3,8 +3,10 @@
 //! when one is added ([`prepare_path`], [`prepare_bytes`]: check the size and the kind, decode an
 //! image and shrink it to a thumbnail so a 16 MiB photo never reaches the renderer whole).
 //!
-//! What the core enforces and where this module follows it (`hermes_core::attachments`):
-//! - a file or image over [`MAX_BYTES`] (16 MiB) is refused, with the core's sentence;
+//! The limits ([`Limits`]) and what the core does with them (`hermes_core::attachments`):
+//! - a file over 1 GiB is refused. It is never read whole: only its size is looked at here, the
+//!   send copies it into the thread's folder a piece at a time, and the model gets its path;
+//! - an image goes to the model inside the request, so one over 16 MiB is refused;
 //! - an image is one of PNG, JPEG, GIF, WebP, BMP, TIFF (`is_image`, by extension for a file, by
 //!   its first bytes for pasted data); anything else, SVG and PDF included, is an ordinary file
 //!   that the agent reads through an `@file:` reference;
@@ -25,7 +27,26 @@ use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use hermes_core::attachments::{MAX_BYTES, is_image, mime_for};
+use hermes_core::attachments::{MAX_BYTES, MAX_FILE_BYTES, is_image, limit_label, mime_for};
+
+/// The largest attachments taken. A [`crate::model::Backend`] says them, so a test can set small
+/// ones.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Limits {
+    /// A file the agent reads from the thread's folder.
+    pub file: u64,
+    /// An image, sent to the model with the prompt.
+    pub image: u64,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            file: MAX_FILE_BYTES,
+            image: MAX_BYTES as u64,
+        }
+    }
+}
 
 /// The most attachments one message carries (t3code's `PROVIDER_SEND_TURN_MAX_ATTACHMENTS`; the
 /// core has no limit).
@@ -114,8 +135,10 @@ pub fn format_size(bytes: usize) -> String {
         format!("{bytes} B")
     } else if b < KB * KB {
         format!("{} KB", trim_one(b / KB))
-    } else {
+    } else if b < KB * KB * KB {
         format!("{} MB", trim_one(b / (KB * KB)))
+    } else {
+        format!("{} GB", trim_one(b / (KB * KB * KB)))
     }
 }
 
@@ -129,12 +152,18 @@ fn trim_one(value: f64) -> String {
     }
 }
 
-/// The sentence for a file over the core's limit (`AttachError::too_large`'s wording).
-fn too_large(name: &str, what: &str) -> Refusal {
-    Refusal(format!(
-        "{name}: The {what} is larger than {} MiB.",
-        MAX_BYTES >> 20
-    ))
+/// The sentence for a file or an image over its limit.
+pub fn too_large(name: &str, kind: Kind, limits: &Limits) -> Refusal {
+    Refusal(match kind {
+        Kind::File => format!(
+            "{name}: The file is larger than {}.",
+            limit_label(limits.file)
+        ),
+        Kind::Image => format!(
+            "{name}: The image is larger than {}, the most that is sent to a model.",
+            limit_label(limits.image)
+        ),
+    })
 }
 
 /// The sentence for one more attachment than a message takes.
@@ -167,7 +196,7 @@ pub fn duplicate_key(source: &Source) -> String {
 }
 
 /// Checks a file and reads what the strip shows of it. Blocking: run it off the UI thread.
-pub fn prepare_path(path: &Path) -> Result<Prepared, Refusal> {
+pub fn prepare_path(path: &Path, limits: &Limits) -> Result<Prepared, Refusal> {
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -184,8 +213,13 @@ pub fn prepare_path(path: &Path) -> Result<Prepared, Refusal> {
         )));
     }
     let image = is_image(path);
-    if meta.len() as usize > MAX_BYTES {
-        return Err(too_large(&name, if image { "image" } else { "file" }));
+    let (kind, limit) = if image {
+        (Kind::Image, limits.image)
+    } else {
+        (Kind::File, limits.file)
+    };
+    if meta.len() > limit {
+        return Err(too_large(&name, kind, limits));
     }
     let source = Source::Path(path.to_path_buf());
     let key = duplicate_key(&source);
@@ -220,14 +254,14 @@ pub fn prepare_path(path: &Path) -> Result<Prepared, Refusal> {
 }
 
 /// Checks pasted image bytes (named `name`, `pasted-image.png` when empty).
-pub fn prepare_bytes(bytes: Vec<u8>, name: &str) -> Result<Prepared, Refusal> {
+pub fn prepare_bytes(bytes: Vec<u8>, name: &str, limits: &Limits) -> Result<Prepared, Refusal> {
     let name = if name.trim().is_empty() {
         "pasted-image.png".to_string()
     } else {
         name.to_string()
     };
-    if bytes.len() > MAX_BYTES {
-        return Err(too_large(&name, "image"));
+    if bytes.len() as u64 > limits.image {
+        return Err(too_large(&name, Kind::Image, limits));
     }
     let Some(mime) = sniff(&bytes) else {
         return Err(Refusal(format!(
@@ -379,6 +413,8 @@ mod tests {
         assert_eq!(format_size(320 * 1024), "320 KB");
         assert_eq!(format_size(2 * 1024 * 1024), "2 MB");
         assert_eq!(format_size(16 * 1024 * 1024), "16 MB");
+        assert_eq!(format_size(1 << 30), "1 GB");
+        assert_eq!(format_size(3 << 29), "1.5 GB");
     }
 
     #[test]
@@ -386,7 +422,7 @@ mod tests {
         let dir = hermes_testdir::tempdir().unwrap();
         let path = dir.path().join("big.png");
         std::fs::write(&path, png(1200, 800)).unwrap();
-        let prepared = prepare_path(&path).unwrap();
+        let prepared = prepare_path(&path, &Limits::default()).unwrap();
         assert_eq!(prepared.kind, Kind::Image);
         assert_eq!(prepared.name, "big.png");
         let (w, h) = png_size(prepared.thumb.as_ref().unwrap());
@@ -403,56 +439,76 @@ mod tests {
         let dir = hermes_testdir::tempdir().unwrap();
         let path = dir.path().join("notes.txt");
         std::fs::write(&path, "hello").unwrap();
-        let prepared = prepare_path(&path).unwrap();
+        let prepared = prepare_path(&path, &Limits::default()).unwrap();
         assert_eq!(prepared.kind, Kind::File);
         assert_eq!(prepared.size, 5);
         assert!(prepared.thumb.is_none());
         // An svg is not an image the model can be sent: a file.
         let svg = dir.path().join("logo.svg");
         std::fs::write(&svg, "<svg/>").unwrap();
-        assert_eq!(prepare_path(&svg).unwrap().kind, Kind::File);
+        assert_eq!(prepare_path(&svg, &Limits::default()).unwrap().kind, Kind::File);
     }
 
     #[test]
     fn a_missing_file_a_folder_and_a_broken_image_are_refused_with_a_sentence() {
         let dir = hermes_testdir::tempdir().unwrap();
-        let missing = prepare_path(&dir.path().join("gone.txt")).unwrap_err();
+        let missing = prepare_path(&dir.path().join("gone.txt"), &Limits::default()).unwrap_err();
         assert_eq!(missing.0, "gone.txt: No such file.");
-        let folder = prepare_path(dir.path()).unwrap_err();
+        let folder = prepare_path(dir.path(), &Limits::default()).unwrap_err();
         assert!(folder.0.contains("is a folder"), "{folder}");
         let bad = dir.path().join("bad.png");
         std::fs::write(&bad, b"not a png at all").unwrap();
-        let refusal = prepare_path(&bad).unwrap_err();
+        let refusal = prepare_path(&bad, &Limits::default()).unwrap_err();
         assert!(refusal.0.starts_with("bad.png: "), "{refusal}");
     }
 
     #[test]
-    fn a_file_over_the_cores_limit_is_refused_with_its_wording() {
-        let dir = hermes_testdir::tempdir().unwrap();
-        let path = dir.path().join("huge.bin");
-        // Sparse: no real 16 MiB written to disk.
-        let file = std::fs::File::create(&path).unwrap();
-        file.set_len(MAX_BYTES as u64 + 1).unwrap();
-        drop(file);
-        let refusal = prepare_path(&path).unwrap_err();
-        assert_eq!(refusal.0, "huge.bin: The file is larger than 16 MiB.");
-        let image = dir.path().join("huge.png");
-        let file = std::fs::File::create(&image).unwrap();
-        file.set_len(MAX_BYTES as u64 + 1).unwrap();
-        drop(file);
+    fn a_file_may_be_a_gibibyte_and_an_image_only_what_a_request_takes() {
+        let defaults = Limits::default();
+        assert_eq!((defaults.file, defaults.image), (1 << 30, 16 << 20));
         assert_eq!(
-            prepare_path(&image).unwrap_err().0,
-            "huge.png: The image is larger than 16 MiB."
+            too_large("a.bin", Kind::File, &defaults).0,
+            "a.bin: The file is larger than 1 GiB."
         );
+        assert_eq!(
+            too_large("a.png", Kind::Image, &defaults).0,
+            "a.png: The image is larger than 16 MiB, the most that is sent to a model."
+        );
+        // Small limits stand in for the real ones.
+        let limits = Limits {
+            file: 100,
+            image: 50,
+        };
+        let dir = hermes_testdir::tempdir().unwrap();
+        let sized = |name: &str, len: u64| {
+            let path = dir.path().join(name);
+            std::fs::File::create(&path).unwrap().set_len(len).unwrap();
+            path
+        };
+        assert_eq!(prepare_path(&sized("a.bin", 100), &limits).unwrap().size, 100);
+        assert_eq!(
+            prepare_path(&sized("b.bin", 101), &limits).unwrap_err().0,
+            "b.bin: The file is larger than 100 bytes."
+        );
+        assert!(
+            prepare_path(&sized("c.png", 51), &limits)
+                .unwrap_err()
+                .0
+                .starts_with("c.png: The image is larger than 50 bytes")
+        );
+        assert!(prepare_bytes(png(10, 10), "", &limits).is_err());
+        // A 600 MiB file (sparse: nothing of it is written) is taken without being read.
+        let big = prepare_path(&sized("big.iso", 600 << 20), &defaults).unwrap();
+        assert_eq!((big.kind, format_size(big.size)), (Kind::File, "600 MB".into()));
     }
 
     #[test]
     fn pasted_bytes_are_checked_by_their_first_bytes() {
-        let prepared = prepare_bytes(png(10, 10), "").unwrap();
+        let prepared = prepare_bytes(png(10, 10), "", &Limits::default()).unwrap();
         assert_eq!(prepared.name, "pasted-image.png");
         assert!(matches!(&prepared.source, Source::Bytes { mime, .. } if mime == "image/png"));
         assert!(prepared.thumb.is_some());
-        let refusal = prepare_bytes(b"hello".to_vec(), "x").unwrap_err();
+        let refusal = prepare_bytes(b"hello".to_vec(), "x", &Limits::default()).unwrap_err();
         assert!(refusal.0.contains("PNG, JPEG"), "{refusal}");
         assert_eq!(pasted_name("image/jpeg"), "pasted-image.jpg");
     }
@@ -488,7 +544,7 @@ mod tests {
         let dir = hermes_testdir::tempdir().unwrap();
         let path = dir.path().join("wide.png");
         std::fs::write(&path, png(4000, 3000)).unwrap();
-        let prepared = prepare_path(&path).unwrap();
+        let prepared = prepare_path(&path, &Limits::default()).unwrap();
         // 4000 x 3000 decodes (48 MB) and shrinks.
         assert!(prepared.thumb.is_some());
         assert!(prepared.size > 0);

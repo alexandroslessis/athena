@@ -157,6 +157,7 @@ fn fold_history() -> Vec<crate::thread::data::HistoryItem> {
         HistoryItem::User {
             text: fixture::long_prompt(),
             images: Vec::new(),
+            files: Vec::new(),
             at_ms: NOW_MS - 120_000,
             row: Some(1),
         },
@@ -167,6 +168,7 @@ fn fold_history() -> Vec<crate::thread::data::HistoryItem> {
         HistoryItem::User {
             text: "And the navigator?".into(),
             images: Vec::new(),
+            files: Vec::new(),
             at_ms: NOW_MS - 60_000,
             row: Some(3),
         },
@@ -267,6 +269,88 @@ pub static THREAD_NAVIGATOR: Story = Story {
     themes: Themes::T3,
     states: &NAVIGATOR_STATES,
     render: timeline_cell,
+};
+
+// --- attached files (CP8.7) ---------------------------------------------------------------------
+
+const FILE_STATES: [State; 3] = [
+    at_rest("with-text"),
+    at_rest("files-only"),
+    at_rest("narrow"),
+];
+
+fn files_history(name: &str) -> Vec<crate::thread::data::HistoryItem> {
+    use crate::thread::data::{Attachment, FileChip, HistoryItem};
+    let chip = |name: &str, size: Option<u64>| FileChip {
+        name: name.into(),
+        size,
+    };
+    let alone = name == "files-only";
+    let images = if alone {
+        Vec::new()
+    } else {
+        vec![Attachment {
+            name: "image 1".into(),
+            mime: "image/png".into(),
+            bytes: Arc::new(crate::thread::composer::attach::sample_png(96, 72, 90)),
+        }]
+    };
+    vec![
+        HistoryItem::User {
+            text: if alone {
+                String::new()
+            } else {
+                "What do these say about the failed run?".into()
+            },
+            images,
+            files: vec![
+                chip("report.pdf", Some(245_000)),
+                chip("a-very-long-name-of-a-capture-taken-on-the-build-machine.pcap", Some(1 << 30)),
+                chip("old-log.txt", None),
+            ],
+            at_ms: NOW_MS - 60_000,
+            row: Some(1),
+        },
+        HistoryItem::Assistant {
+            text: "The run stopped when the disk filled up.".into(),
+            at_ms: NOW_MS - 50_000,
+        },
+    ]
+}
+
+fn files_cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
+    let name = state.name;
+    let view = window.use_keyed_state(
+        gpui_kit::ElementId::Name(format!("files-story-{name}").into()),
+        cx,
+        |window, cx| {
+            let backend = FixtureBackend::new(fixture::snapshot());
+            backend.set_history("files", files_history(name));
+            let model = cx.new(|cx| {
+                ThreadModel::new("files", Arc::clone(&backend) as _, cx).with_clock(|| NOW_MS)
+            });
+            ThreadView::new(model, None, window, cx)
+        },
+    );
+    let w = if name == "narrow" { 360. } else { 720. };
+    div()
+        .id("thread-frame")
+        .w(px(w))
+        .h(px(300.))
+        .flex()
+        .child(view)
+        .probe()
+        .into_any_element()
+}
+
+/// A sent message with files as chips beside a picture's thumbnail, with and without text.
+pub static THREAD_FILES: Story = Story {
+    name: "thread-files",
+    title: "Thread: attached files",
+    size: (760., 600.),
+    themes: Themes::T3,
+    states: &FILE_STATES,
+    render: files_cell,
 };
 
 // --- the work log (CP4.2) ----------------------------------------------------------------------

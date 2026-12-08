@@ -297,6 +297,7 @@ fn stored_calls_fold_into_groups_and_a_run_cut_by_a_page_is_joined() {
     let mut items = vec![HistoryItem::User {
         text: "go".into(),
         images: Vec::new(),
+        files: Vec::new(),
         at_ms: NOW_MS,
         row: None,
     }];
@@ -1031,6 +1032,7 @@ fn retry_of_a_prompt_whose_turn_changed_files_asks_first() {
     let prompt = HistoryItem::User {
         text: "Make the change.".into(),
         images: Vec::new(),
+        files: Vec::new(),
         at_ms: NOW_MS,
         row: Some(1),
     };

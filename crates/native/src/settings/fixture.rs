@@ -14,7 +14,8 @@ use hermes_core::toolsets;
 use serde_json::{Value, json};
 
 use super::api::{
-    ArchivedRow, Data, Done, EndpointForm, FallbackRow, Folder, ImportScan, Op, SettingsApi, Tested,
+    ArchivedRow, Data, Done, EndpointForm, FallbackRow, Folder, ImportScan, Op, SettingsApi,
+    Tested, VisionRow,
 };
 use super::hermes::data::{EntryRef, Learned, Overview, SkillDetail, SkillsData, Staged};
 use super::hermes::fixture::FixtureHermes;
@@ -110,6 +111,12 @@ impl FixtureSettings {
                 provider: "fixture".into(),
                 model: "fixture-large".into(),
                 warning: None,
+            }],
+            vision: vec![VisionRow {
+                provider: "local".into(),
+                model: "qwen3-coder".into(),
+                set: None,
+                listed: Some(false),
             }],
             toolsets: toolsets::list(&[]),
             curator: CuratorStatus {
@@ -356,6 +363,31 @@ impl SettingsApi for FixtureSettings {
                         warning: None,
                     })
                     .collect();
+            }
+            Op::ModelVision {
+                provider,
+                model,
+                vision,
+            } => {
+                let at = data
+                    .vision
+                    .iter()
+                    .position(|v| v.provider == *provider && v.model == *model);
+                let default = data.current.provider == *provider && data.current.model == *model;
+                match at {
+                    Some(at) if vision.is_none() && !default => {
+                        data.vision.remove(at);
+                    }
+                    Some(at) => data.vision[at].set = *vision,
+                    None if vision.is_some() => data.vision.push(VisionRow {
+                        provider: provider.clone(),
+                        model: model.clone(),
+                        set: *vision,
+                        listed: None,
+                    }),
+                    None => {}
+                }
+                return Ok(Done::say("Used from the next message."));
             }
             Op::Toolset { name, enabled } => {
                 let toolset = data

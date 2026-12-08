@@ -6,7 +6,7 @@
 //! `resolve_rename_path`), which serves `/api/git/status` and `/api/git/review/rev-parse`.
 
 use std::os::windows::process::CommandExt as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -154,6 +154,47 @@ pub fn git_line(cwd: &Path, args: &[&str]) -> String {
     } else {
         String::new()
     }
+}
+
+/// What is checked out in a folder (the line under the native composer, CP8.7; ours).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Head {
+    /// On a branch (also one with no commit yet).
+    Branch(String),
+    /// On no branch: the commit's short hash.
+    Detached(String),
+}
+
+/// A repository's [`Head`] and the folder that says so.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Checkout {
+    pub head: Head,
+    /// The repository's git folder (a linked worktree's own one): its `HEAD` file changes when
+    /// another branch is checked out.
+    pub git_dir: PathBuf,
+}
+
+/// The checkout `cwd` is in; `None` outside a repository. Two or three short `git` calls:
+/// blocking.
+pub fn checkout(cwd: &Path) -> Option<Checkout> {
+    if !cwd.is_dir() {
+        return None;
+    }
+    let git_dir = git_line(cwd, &["rev-parse", "--absolute-git-dir"]);
+    if git_dir.is_empty() {
+        return None;
+    }
+    let branch = git_line(cwd, &["symbolic-ref", "--quiet", "--short", "HEAD"]);
+    let head = if branch.is_empty() {
+        let commit = git_line(cwd, &["rev-parse", "--short", "HEAD"]);
+        (!commit.is_empty()).then_some(Head::Detached(commit))?
+    } else {
+        Head::Branch(branch)
+    };
+    Some(Checkout {
+        head,
+        git_dir: PathBuf::from(git_dir),
+    })
 }
 
 /// The changed-file list's cap (Hermes's `files[:200]`).
@@ -484,6 +525,39 @@ mod tests {
         assert!(status.branch.is_some() || status.detached);
         assert!(rev_parse(repo, None).is_some_and(|sha| sha.len() >= 40));
         assert!(repo_status(&std::env::temp_dir().join("hermes-no-such-dir")).is_none());
+    }
+
+    #[test]
+    fn a_checkout_is_a_branch_a_detached_commit_or_nothing() {
+        let dir = hermes_testdir::tempdir().unwrap();
+        let repo = dir.path();
+        // A folder inside no repository (the test folder is in %TEMP%).
+        assert_eq!(checkout(repo), None);
+        assert_eq!(checkout(&repo.join("missing")), None);
+        git(repo, &["init", "-q", "-b", "trunk"]);
+        let unborn = checkout(repo).unwrap();
+        assert_eq!(unborn.head, Head::Branch("trunk".into()), "no commit yet");
+        assert!(unborn.git_dir.join("HEAD").is_file(), "{unborn:?}");
+        for (key, value) in [("user.email", "t@example.invalid"), ("user.name", "t")] {
+            git(repo, &["config", key, value]);
+        }
+        git(repo, &["commit", "-q", "--allow-empty", "-m", "one"]);
+        git(repo, &["checkout", "-q", "-b", "feature/x"]);
+        assert_eq!(
+            checkout(repo).unwrap().head,
+            Head::Branch("feature/x".into())
+        );
+        git(repo, &["checkout", "-q", "--detach"]);
+        let Head::Detached(commit) = checkout(repo).unwrap().head else {
+            panic!("detached");
+        };
+        assert!(rev_parse(repo, None).unwrap().starts_with(&commit));
+        // A linked worktree has its own HEAD.
+        git(repo, &["worktree", "add", "-q", "wt", "trunk"]);
+        let linked = checkout(&repo.join("wt")).unwrap();
+        assert_eq!(linked.head, Head::Branch("trunk".into()));
+        assert_ne!(linked.git_dir, unborn.git_dir);
+        assert!(linked.git_dir.join("HEAD").is_file(), "{linked:?}");
     }
 
     #[test]

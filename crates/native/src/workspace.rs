@@ -1648,6 +1648,17 @@ impl Workspace {
             }
             Selection::None => empty::no_active_thread().into_any_element(),
         };
+        let dropping = self
+            .composer_view
+            .clone()
+            .filter(|_| {
+                cx.has_active_drag()
+                    && matches!(model.selected(), Selection::Thread(_) | Selection::Draft(_))
+            })
+            .map(|view| {
+                let running = view.read(cx).turn_running(cx);
+                (view, running)
+            });
         div()
             .id("main")
             .flex()
@@ -1668,6 +1679,21 @@ impl Workspace {
                         .top(px(crate::thread::details::GAP))
                         .right(px(crate::thread::details::GAP))
                         .child(card),
+                )
+            })
+            // Files dragged from outside may be dropped anywhere here (CP8.7); the layer is
+            // last, over everything, and only while something is dragged.
+            .when_some(dropping, |d, (view, running)| {
+                d.child(
+                    div()
+                        .id("drop-slot")
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full()
+                        .child(crate::thread::composer::drop::layer(
+                            view, running, false, &palette,
+                        )),
                 )
             })
             .probe()

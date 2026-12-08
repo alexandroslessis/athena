@@ -678,7 +678,8 @@ fn what_the_core_refuses_is_a_toast_with_its_sentence_and_nothing_is_attached() 
     // Over the core's 16 MiB (a sparse file: nothing like that is written).
     let huge = dir.path().join("huge.bin");
     let file = std::fs::File::create(&huge).unwrap();
-    file.set_len(hermes_core::attachments::MAX_BYTES as u64 + 1).unwrap();
+    file.set_len(hermes_core::attachments::MAX_FILE_BYTES + 1)
+        .unwrap();
     drop(file);
     let folder = dir.path().join("sub");
     std::fs::create_dir(&folder).unwrap();
@@ -700,7 +701,7 @@ fn what_the_core_refuses_is_a_toast_with_its_sentence_and_nothing_is_attached() 
         })
         .collect();
     assert_eq!(problems.len(), 4, "{problems:?}");
-    assert_eq!(problems[0], "huge.bin: The file is larger than 16 MiB.");
+    assert_eq!(problems[0], "huge.bin: The file is larger than 1 GiB.");
     assert!(problems[1].contains("is a folder"), "{}", problems[1]);
     assert_eq!(problems[2], "gone.txt: No such file.");
     assert!(problems[3].starts_with("bad.png: "), "{}", problems[3]);
@@ -755,32 +756,111 @@ fn pasted_bytes_that_are_no_image_are_refused() {
     assert!(rig.notices().iter().any(|(k, t)| *k == Kind2::Error && t == "Could not attach"));
 }
 
+/// The row of a prompt just sent has its files at once.
 #[core::prelude::v1::test]
-fn files_dropped_on_the_card_are_attached() {
+fn the_row_of_a_sent_prompt_shows_its_files_when_the_turn_starts() {
     let dir = hermes_testdir::tempdir().unwrap();
     let mut rig = rig();
-    let (a, b) = (png_file(&dir, "a.png", 8, 8), text_file(&dir, "b.txt", "b"));
-    let paths = vec![a, b];
-    let at = rig.layout().bounds("composer").center();
-    let window = rig.window;
-    // The platform's file drag: it enters the window, moves, and is dropped.
-    rig.cx
-        .update_window(window, |_, window, cx| {
-            use gpui_kit::{ExternalPaths, FileDropEvent, PlatformInput};
-            window.dispatch_event(
-                PlatformInput::FileDrop(FileDropEvent::Entered {
-                    position: at,
-                    paths: ExternalPaths(paths.iter().cloned().collect()),
-                }),
-                cx,
-            );
-            window.dispatch_event(PlatformInput::FileDrop(FileDropEvent::Pending { position: at }), cx);
-            window.dispatch_event(PlatformInput::FileDrop(FileDropEvent::Submit { position: at }), cx);
+    rig.add(vec![path_source(&text_file(&dir, "notes.pdf", "12345"))]);
+    rig.model(|m, cx| m.send("read it", false, cx));
+    let admission = rig
+        .ops()
+        .into_iter()
+        .find_map(|op| match op {
+            ComposerOp::Send { request, .. } => Some(request.admission_id),
+            _ => None,
         })
-        .unwrap();
+        .expect("sent");
+    rig.emit(CoreEvent::TurnStarted {
+        session_id: "t1".into(),
+        admission_id: admission,
+    });
+    let thread = rig.thread.clone().unwrap();
+    let files = rig.read(|cx| {
+        thread.read(cx).rows().iter().rev().find_map(|r| match &r.kind {
+            RowKind::User { files, .. } => Some(files.clone()),
+            _ => None,
+        })
+    });
+    assert_eq!(
+        files,
+        Some(vec![crate::thread::data::FileChip {
+            name: "notes.pdf".into(),
+            size: Some(5),
+        }])
+    );
+}
+
+/// A send that copies files says how far it is, with a way to stop it.
+#[core::prelude::v1::test]
+fn a_copy_on_its_way_is_shown_with_its_progress_and_can_be_stopped() {
+    let mut rig = rig();
+    assert!(!rig.present("composer-copy"));
+    rig.model(|m, cx| m.seed_copying(2, 256 << 20, 1 << 30, cx));
+    let layout = rig.layout();
+    layout
+        .check()
+        .inside("composer-copy", "composer")
+        .inside("composer-copy-done", "composer-copy-bar")
+        .no_overflow("composer-copy-text")
+        .assert();
+    let (bar, done) = (
+        layout.bounds("composer-copy-bar"),
+        layout.bounds("composer-copy-done"),
+    );
+    let part = done.size.width.as_f32() / bar.size.width.as_f32();
+    assert!((part - 0.25).abs() < 0.02, "a quarter: {part}");
+    assert!(layout.bounds("composer-input").bottom() <= layout.bounds("composer-copy").top());
+    assert!(
+        layout.bounds("composer-copy").bottom() <= layout.bounds("composer-footer").top()
+    );
+    // While it runs, no second send.
+    rig.model(|m, cx| m.send("again", false, cx));
+    assert!(rig.backend.composer_ops().is_empty());
+    let watch = rig.model(|m, _| m.copying().unwrap().watch.clone());
+    rig.click("composer-copy-stop");
+    assert!(watch.0.is_cancelled());
+}
+
+/// A thread left while its send copies, and opened again: the new composer shows that copy, can
+/// stop it, and sends nothing until it ended (a prompt sent meanwhile would start first).
+#[core::prelude::v1::test]
+fn a_composer_made_while_its_threads_copy_runs_follows_it() {
+    use crate::model::Backend as _;
+    use crate::thread::composer::data::{Copy, RunningCopy};
+    use crate::thread::composer::model::COPY_TICK;
+    let copy = Copy::default();
+    copy.0.add(1 << 20);
+    let running = copy.clone();
+    let mut rig = rig_with(
+        Target::Thread("t1".into()),
+        (800., 600.),
+        move |b: &FixtureBackend| {
+            b.running_copies().unwrap().start(
+                "t1",
+                RunningCopy {
+                    copy: running,
+                    files: 1,
+                    total: 4 << 20,
+                },
+            )
+        },
+    );
+    let shown = rig.model(|m, _| m.copying().map(|c| (c.files, c.total)));
+    assert_eq!(shown, Some((1, 4 << 20)));
+    assert!(rig.present("composer-copy"));
+    rig.model(|m, cx| m.send("meanwhile", false, cx));
+    assert!(rig.backend.composer_ops().is_empty(), "nothing sent");
+    rig.click("composer-copy-stop");
+    assert!(copy.0.is_cancelled());
+    // The send that made it ends: the composer is free again.
+    rig.backend.running_copies().unwrap().end("t1", &copy);
+    rig.cx.advance_clock(COPY_TICK * 2);
     rig.settle();
-    let names: Vec<String> = rig.attachments().into_iter().map(|a| a.name).collect();
-    assert_eq!(names, ["a.png", "b.txt"]);
+    assert!(rig.model(|m, _| m.copying().is_none()));
+    assert!(!rig.present("composer-copy"));
+    rig.model(|m, cx| m.send("now", false, cx));
+    assert!(!rig.backend.composer_ops().is_empty(), "sent");
 }
 
 #[core::prelude::v1::test]

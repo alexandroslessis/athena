@@ -659,6 +659,14 @@ impl SettingsView {
                     // its URL or a key).
                     Err(why) => this.models_error = Some(redact::shown(&why)),
                 }
+                // The listing also said what the models take: read the image input rows again.
+                let unsaid = this
+                    .data
+                    .as_ref()
+                    .is_some_and(|d| d.vision.iter().any(|v| v.listed.is_none()));
+                if unsaid {
+                    this.reload(cx);
+                }
                 cx.notify();
             });
         })
@@ -1195,6 +1203,19 @@ impl SettingsView {
                 }
                 None => self.failed(row, "Choose a model.", cx),
             },
+            ("vision.add", Press::Pick(value)) => match pages::split_model(&value) {
+                Some((provider, model)) => self.write(
+                    row,
+                    Op::ModelVision {
+                        provider,
+                        model,
+                        vision: Some(true),
+                    },
+                    Then::Nothing,
+                    cx,
+                ),
+                None => self.failed(row, "Choose a model.", cx),
+            },
             ("aux.reset", Press::Button(_)) => self.write(row, Op::ResetAux, Then::Nothing, cx),
             ("fb.add", Press::Button(button)) => self.fallbacks(row, &button, cx),
             ("maint.schedule", Press::Toggle(on)) => {
@@ -1301,6 +1322,27 @@ impl SettingsView {
                 Ok(limit) => self.write(id, Op::EndpointLimit { id: endpoint.to_string(), limit }, Then::Nothing, cx),
                 Err(why) => self.failed(id, why, cx),
             }
+        } else if let Some(at) = id
+            .strip_prefix("vision.")
+            .and_then(|n| n.parse::<usize>().ok())
+        {
+            let Press::Pick(value) = press else { return };
+            let shown = self.data.as_ref().and_then(|d| d.vision.get(at));
+            let Some((provider, model)) = shown.map(|v| (v.provider.clone(), v.model.clone()))
+            else {
+                return;
+            };
+            let vision = match value.as_str() {
+                "yes" => Some(true),
+                "no" => Some(false),
+                _ => None,
+            };
+            let op = Op::ModelVision {
+                provider,
+                model,
+                vision,
+            };
+            self.write(id, op, Then::Nothing, cx);
         } else if let Some(rest) = id.strip_prefix("aux.") {
             let (slot, effort_row) = match rest.strip_suffix(".effort") {
                 Some(slot) => (slot, true),

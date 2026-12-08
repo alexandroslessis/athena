@@ -46,7 +46,8 @@ use gpui_kit::{
 
 use super::cards;
 use super::composer::ComposerView;
-use super::data::reasoning_label;
+use super::composer::attach::format_size;
+use super::data::{FileChip, reasoning_label};
 use super::markdown;
 use super::model::{Body, FOLD_LINES, Row, RowKind, ThreadModel, ThreadPhase, Thumb, folds};
 use super::navigator as nav;
@@ -56,7 +57,7 @@ use crate::design::{
     button::{self, Variant, icon_button},
     icons::icon,
     motion,
-    tokens::text,
+    tokens::{Palette, text},
 };
 use crate::dev::ProbeExt as _;
 use crate::theme::DesignTheme as _;
@@ -588,9 +589,10 @@ fn render_row(
         RowKind::User {
             text,
             images,
+            files,
             expanded,
             ..
-        } => user_row(model, row, text, images, *expanded, held, actions, cx),
+        } => user_row(model, row, text, images, files, *expanded, held, actions, cx),
         RowKind::Assistant { body } => assistant_row(model, row, body, held, actions, cx),
         RowKind::Reasoning {
             body,
@@ -781,12 +783,80 @@ fn retry_confirmation(model: &Entity<ThreadModel>, key: u64, cx: &App) -> AnyEle
         .into_any_element()
 }
 
+/// The files that went with a user message, each a chip with its name and size (the images are
+/// thumbnails). `alone`: nothing was typed, so nothing follows them.
+fn sent_files(key: usize, files: &[FileChip], alone: bool, palette: &Palette) -> AnyElement {
+    div()
+        .id(("files", key))
+        .flex()
+        .flex_wrap()
+        .gap(px(6.))
+        .min_w_0()
+        .when(!alone, |d| d.mb(px(8.)))
+        .children(files.iter().enumerate().map(|(i, file)| {
+            let size: SharedString = match file.size {
+                Some(bytes) => format_size(bytes as usize).into(),
+                None => "removed".into(),
+            };
+            let name: SharedString = file.name.clone().into();
+            let tip = name.clone();
+            div()
+                .id(("sent-file", i))
+                .named(
+                    gpui_kit::Role::Label,
+                    format!("Attached file {name}, {size}"),
+                )
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .min_w_0()
+                .max_w(px(280.))
+                .h(px(28.))
+                .px(px(8.))
+                .rounded(px(8.))
+                .border_1()
+                .border_color(palette.border.fade(204).hsla())
+                .bg(palette.background.with_alpha(178).hsla())
+                .text_color(palette.foreground.hsla())
+                .tooltip(move |window, cx| {
+                    crate::design::tooltip::view(tip.clone(), None, window, cx)
+                })
+                .child(
+                    div().flex_shrink_0().child(
+                        icon(IconName::FileText)
+                            .with_size(KitSize::Size(px(14.)))
+                            .text_color(palette.muted_foreground.hsla()),
+                    ),
+                )
+                .child(
+                    div()
+                        .id(("sent-file-name", i))
+                        .min_w_0()
+                        .truncate()
+                        .child(name.clone())
+                        .probe_text(name),
+                )
+                .child(
+                    div()
+                        .id(("sent-file-size", i))
+                        .flex_shrink_0()
+                        .text_color(palette.muted_foreground.hsla())
+                        .child(size.clone())
+                        .probe_text(size),
+                )
+                .probe()
+        }))
+        .probe()
+        .into_any_element()
+}
+
 #[allow(clippy::too_many_arguments)]
 fn user_row(
     model: &Entity<ThreadModel>,
     row: &Row,
     text: &SharedString,
     images: &[Thumb],
+    files: &[FileChip],
     expanded: bool,
     held: Option<Entity<TextViewState>>,
     actions: Actions,
@@ -831,6 +901,7 @@ fn user_row(
             }))
             .probe()
     });
+    let chips = (!files.is_empty()).then(|| sent_files(key, files, text.is_empty(), &palette));
     div()
         .id(("user", key))
         .group("user-row")
@@ -850,6 +921,7 @@ fn user_row(
                 .bg(palette.message_surface.hsla())
                 .text_color(palette.message_foreground.hsla())
                 .when_some(thumbs, |d, thumbs| d.child(thumbs))
+                .when_some(chips, |d, chips| d.child(chips))
                 .when(!text.is_empty(), |d| {
                     let view = match &held {
                         Some(state) => TextView::new(state),

@@ -191,15 +191,16 @@ impl ProviderSettings {
     /// The model ids the picker offers: the endpoint's own list (asked when `discover_models`),
     /// else the configured ones; both when it lists some and others are configured.
     pub async fn model_ids(&self) -> Vec<String> {
-        let mut ids: Vec<String> = if self.discover_models && self.ready() {
-            self.runtime()
-                .list_models()
-                .await
-                .map(|models| models.into_iter().map(|m| m.id).collect())
-                .unwrap_or_default()
+        let listed = if self.discover_models && self.ready() {
+            self.runtime().list_models().await.unwrap_or_default()
         } else {
             Vec::new()
         };
+        self.with_configured(listed.into_iter().map(|m| m.id).collect())
+    }
+
+    /// `ids` (what the endpoint listed) and the configured ones it did not.
+    pub(crate) fn with_configured(&self, mut ids: Vec<String>) -> Vec<String> {
         for model in self.models.iter().chain(self.default_model.as_ref()) {
             if !model.is_empty() && !ids.contains(model) {
                 ids.push(model.clone());

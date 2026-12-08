@@ -766,6 +766,159 @@ fn the_mode_menu_picks_a_mode_and_closes() {
     assert_eq!(rig.controls().mode, Mode::Plan);
 }
 
+impl Rig {
+    /// One move of the pointer straight onto `name`, however far it is.
+    fn point_at(&mut self, name: &str) {
+        let at = self.layout().bounds(name).center();
+        self.with_window(move |window, cx| {
+            window.pointer_move(at, None, cx);
+        });
+    }
+
+    /// The mode the open permissions menu describes.
+    fn described(&mut self) -> Mode {
+        let view = self.view.clone();
+        self.cx
+            .update_window(self.window, |_, window, cx| {
+                view.read(cx).described(window, cx)
+            })
+            .unwrap()
+    }
+
+    /// A key where the focus is (`press` puts it in the message box first).
+    fn key(&mut self, keys: &'static str) {
+        self.with_window(move |window, cx| window.press(keys, cx));
+    }
+}
+
+/// A fast pointer jumps from one segment to another in one move: the new segment's "entered" and
+/// the old one's "left" arrive in one go, the new one first when the pointer moved right.
+#[core::prelude::v1::test]
+fn the_permissions_description_follows_the_segment_under_a_fast_pointer() {
+    let mut rig = rig();
+    rig.click("mode-chip");
+    assert_eq!(rig.described(), Mode::AcceptEdits);
+    let at = |mode: Mode| format!("mode-option-{}", mode.id());
+    // Rightwards, leftwards, and from one end to the other.
+    for mode in [
+        Mode::AcceptEdits,
+        Mode::Yolo,
+        Mode::Manual,
+        Mode::Auto,
+        Mode::Plan,
+        Mode::Yolo,
+    ] {
+        rig.point_at(&at(mode));
+        assert_eq!(rig.described(), mode);
+    }
+    // Off the segments: the thread's own mode again.
+    rig.point_at("mode-description");
+    assert_eq!(rig.described(), Mode::AcceptEdits);
+}
+
+#[core::prelude::v1::test]
+fn the_permissions_description_follows_the_keyboard() {
+    let mut rig = rig();
+    rig.click("mode-chip");
+    // A pointer left on a segment does not hold the description against the keys.
+    rig.point_at("mode-option-manual");
+    rig.key("right");
+    assert_eq!(rig.described(), Mode::Auto);
+    rig.key("right");
+    assert_eq!(rig.described(), Mode::Yolo);
+    rig.key("right");
+    assert_eq!(rig.described(), Mode::Manual, "round the end");
+    rig.key("left");
+    assert_eq!(rig.described(), Mode::Yolo);
+    // Where Tab goes (the app's root binds it), after keys.
+    rig.with_window(|window, cx| window.focus_prev(cx));
+    assert_eq!(rig.described(), Mode::Auto);
+    // The pointer takes over again.
+    rig.point_at("mode-option-plan");
+    assert_eq!(rig.described(), Mode::Plan);
+    // The arrows start where the focus is (Auto), and Enter picks what is described.
+    rig.key("left");
+    rig.key("left");
+    assert_eq!(rig.described(), Mode::Plan);
+    rig.key("enter");
+    assert!(!rig.present("mode-panel"));
+    assert_eq!(rig.controls().mode, Mode::Plan);
+}
+
+impl Rig {
+    fn head(&mut self) -> Option<hermes_core::git::Head> {
+        let model = self.model.clone();
+        self.read(|cx| model.read(cx).head().cloned())
+    }
+}
+
+fn on_head(head: hermes_core::git::Head) -> Option<hermes_core::git::Checkout> {
+    Some(hermes_core::git::Checkout {
+        head,
+        git_dir: "C:/no/such/repository/.git".into(),
+    })
+}
+
+#[core::prelude::v1::test]
+fn the_branch_is_shown_under_the_card_and_follows_the_repository() {
+    use hermes_core::git::Head;
+    // Not a repository: no line.
+    let mut plain = rig();
+    assert!(!plain.present("composer-branch"));
+    assert_eq!(plain.backend.checkout_reads(), 1, "read once, when opened");
+
+    let mut rig = rig_with(Target::Thread("t1".into()), (800., 600.), |backend| {
+        backend.set_checkout("t1", on_head(Head::Branch("main".into())));
+    });
+    let l = rig.layout();
+    l.check()
+        .inside("composer-branch", "composer-area")
+        .no_overflow("composer-branch-name")
+        .assert();
+    let (card, line, name) = (
+        l.bounds("composer"),
+        l.bounds("composer-branch"),
+        l.bounds("composer-branch-name"),
+    );
+    assert!(
+        line.top() >= card.bottom(),
+        "under the card: {card:?} {line:?}"
+    );
+    assert!(
+        card.right() - name.right() < px(24.) && name.right() <= card.right(),
+        "at the right: {card:?} {name:?}"
+    );
+    let before = l.bounds("composer-branch-name").size.width;
+    // Another branch, seen when the thread goes idle after a turn.
+    rig.backend
+        .set_checkout("t1", on_head(Head::Detached("1a2b3c4".into())));
+    let reads = rig.backend.checkout_reads();
+    rig.settle();
+    assert_eq!(rig.backend.checkout_reads(), reads, "nothing polls");
+    rig.emit(CoreEvent::Idle {
+        session_id: "t1".into(),
+    });
+    assert_eq!(rig.head(), Some(Head::Detached("1a2b3c4".into())));
+    assert!(rig.layout().bounds("composer-branch-name").size.width > before);
+    // The folder is no repository any more.
+    rig.backend.set_checkout("t1", None);
+    rig.model(|m, cx| m.refresh_head(cx));
+    assert!(!rig.present("composer-branch"));
+}
+
+#[core::prelude::v1::test]
+fn a_long_branch_name_is_cut_inside_a_narrow_card() {
+    let long = "feature/".to_string() + &"very-long-".repeat(20);
+    let mut rig = rig_with(Target::Thread("t1".into()), (360., 600.), |backend| {
+        backend.set_checkout("t1", on_head(hermes_core::git::Head::Branch(long.clone())));
+    });
+    let l = rig.layout();
+    l.check()
+        .inside("composer-branch-name", "composer-area")
+        .assert();
+    assert!(l.bounds("composer-branch-name").right() <= l.bounds("composer").right());
+}
+
 #[core::prelude::v1::test]
 fn a_menu_closes_on_escape_and_on_a_click_outside_and_the_chip_toggles_it() {
     let mut rig = rig();

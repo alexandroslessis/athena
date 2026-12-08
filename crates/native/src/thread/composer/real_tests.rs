@@ -418,6 +418,41 @@ fn a_model_and_a_mode_picked_during_a_turn_apply_from_the_next_turn_on_a_real_co
     });
 }
 
+/// The branch under the composer through the real core: the thread's folder, a project's on the
+/// new-thread screen, and nothing for a thread with no folder, whatever lies above its scratch
+/// folder.
+#[core::prelude::v1::test]
+fn the_branch_is_read_in_the_threads_folder_and_never_for_a_scratch_one() {
+    use crate::model::Backend as _;
+    use crate::model::backend::CompletionScope;
+    use hermes_core::git::{Head, git};
+    let w = world();
+    let backend = CoreBackend::new(w.core.clone());
+    let thread = CompletionScope::Thread(w.session.clone());
+    assert_eq!(backend.checkout(&thread), None, "not a repository");
+    git(w._work.path(), &["init", "-q", "-b", "work-branch"]);
+    for scope in [thread, CompletionScope::Project(w.project.clone())] {
+        assert_eq!(
+            backend.checkout(&scope).map(|c| c.head),
+            Some(Head::Branch("work-branch".into())),
+            "{scope:?}"
+        );
+    }
+    // A repository around the data folder is not the scratch thread's.
+    git(w._data.path(), &["init", "-q", "-b", "data-branch"]);
+    let provider = hermes_runtime::ProviderConfig {
+        id: "mock".into(),
+        base_url: "http://127.0.0.1:1/v1".into(),
+        api_key: None,
+    };
+    let scratch = w
+        .core
+        .runtime()
+        .create_scratch_session(&provider, "mock", None)
+        .unwrap();
+    assert_eq!(backend.checkout(&CompletionScope::Thread(scratch.id)), None);
+}
+
 #[core::prelude::v1::test]
 fn a_new_thread_from_the_new_thread_screen_is_made_opened_and_answered_on_a_real_core() {
     let mut w = world();
@@ -564,6 +599,110 @@ fn a_prompt_with_a_mention_an_image_and_a_file_reaches_the_provider_and_the_stor
     });
     assert_eq!(thumbs, [1]);
     assert!(w.cx.update(|cx| composer.read(cx).attachments().is_empty()));
+    // Read back from the store (as after a restart): what was typed, with the file as a chip
+    // and none of what the runtime put under it.
+    use crate::model::Backend as _;
+    use crate::thread::data::{FileChip, HistoryItem};
+    let backend = CoreBackend::new(w.core.clone());
+    let read = |backend: &CoreBackend, session: &str| {
+        backend
+            .history(session, None, 50)
+            .unwrap()
+            .items
+            .into_iter()
+            .find_map(|item| match item {
+                HistoryItem::User {
+                    text,
+                    images,
+                    files,
+                    row,
+                    ..
+                } => Some((text, images.len(), files, row)),
+                _ => None,
+            })
+            .expect("the prompt")
+    };
+    let chip = FileChip {
+        name: "log.txt".into(),
+        size: Some(14),
+    };
+    let (text, images, files, row) = read(&backend, &w.session);
+    assert_eq!(text, "look at @file:notes.txt");
+    assert_eq!((images, files), (1, vec![chip.clone()]));
+    // Retry names the message by what it shows, and sends the file and the image again.
+    let before = requests.len();
+    let hooks_runtime = w.core.handle();
+    let _entered = hooks_runtime.enter();
+    backend
+        .retry(&w.session, row.unwrap(), Some(&text))
+        .expect("retried");
+    let (server, runtime) = (&w._server, &w._runtime);
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let again = loop {
+        let requests = runtime.block_on(server.received_requests()).unwrap();
+        if requests.len() > before && !w.core.runtime().is_running(&w.session) {
+            break requests;
+        }
+        assert!(Instant::now() < deadline, "the retried turn");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let body: Value = again.last().unwrap().body_json().unwrap();
+    let sent = body["messages"].to_string();
+    assert!(sent.contains("LOG-CONTENT-7"), "{sent}");
+    assert!(sent.contains("[Attached image: "), "{sent}");
+    let (text, images, files, _) = read(&backend, &w.session);
+    assert_eq!(text, "look at @file:notes.txt");
+    assert_eq!((images, files), (1, vec![chip]));
+}
+
+#[core::prelude::v1::test]
+fn a_file_over_the_limit_or_a_stopped_copy_leaves_nothing_on_a_real_core() {
+    use crate::model::Backend as _;
+    let w = world();
+    let backend = CoreBackend::new(w.core.clone());
+    let outside = hermes_testdir::tempdir().unwrap();
+    let big = outside.path().join("big.bin");
+    std::fs::write(&big, vec![7u8; 4096]).unwrap();
+    let limits = super::attach::Limits {
+        file: 8192,
+        image: 8192,
+    };
+    backend.set_attach_limits(limits);
+    let prepared = backend
+        .prepare_attachment(&crate::model::backend::AttachmentSource::Path(big.clone()))
+        .unwrap();
+    let request = || data::SendRequest {
+        text: "read it".into(),
+        admission_id: "a".into(),
+        attachments: vec![prepared.clone().into_attachment(1)],
+        ..Default::default()
+    };
+    let copies = || {
+        std::fs::read_dir(w._work.path().join(".hermes").join("attachments"))
+            .map(|d| d.count())
+            .unwrap_or(0)
+    };
+    // Stopped before it began.
+    let stopped = request();
+    stopped.copy.0.cancel();
+    let refused = backend.send(&w.session, &stopped, &Default::default());
+    assert_eq!(refused.unwrap_err(), "big.bin: The copy was stopped.");
+    // The file grew past the limit after it was added.
+    std::fs::write(&big, vec![7u8; 9000]).unwrap();
+    let refused = backend.send(&w.session, &request(), &Default::default());
+    assert_eq!(
+        refused.unwrap_err(),
+        "big.bin: The file is larger than 8192 bytes."
+    );
+    assert_eq!(copies(), 0);
+    assert!(
+        w.core
+            .runtime()
+            .store()
+            .load_messages(&w.session)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[core::prelude::v1::test]

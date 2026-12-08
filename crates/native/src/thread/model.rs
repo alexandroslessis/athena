@@ -41,7 +41,7 @@ use super::scroller::TimelineScroller;
 use hermes_core::{CoreEvent, Outcome};
 use serde_json::Value;
 
-use super::data::{Attachment, HistoryItem, HistoryPage, PAGE};
+use super::data::{Attachment, FileChip, HistoryItem, HistoryPage, PAGE};
 use super::header_data::{Exported, HeaderInfo};
 use super::tools::{ChangedFile, Detail, Status, SubTool, ToolCard, ToolKind, changed_files};
 use super::work::{Footer, ToolEntry, Usage, WorkGroup};
@@ -147,6 +147,8 @@ pub enum RowKind {
     User {
         text: SharedString,
         images: Vec<Thumb>,
+        /// The files that went with it, shown as chips.
+        files: Vec<FileChip>,
         /// The stored message (`transcript` row id): what Retry names. A prompt just sent has
         /// none until its turn ends.
         row: Option<usize>,
@@ -336,6 +338,7 @@ pub struct ThreadModel {
 
 /// A prompt the composer sent: what its row shows once its turn starts.
 struct ExpectedPrompt {
+    files: Vec<FileChip>,
     id: String,
     text: String,
     images: Vec<Attachment>,
@@ -861,12 +864,14 @@ impl ThreadModel {
             HistoryItem::User {
                 text,
                 images,
+                files,
                 at_ms,
                 row,
             } => (
                 RowKind::User {
                     text: text.clone().into(),
                     images: images.iter().filter_map(Thumb::from_attachment).collect(),
+                    files: files.clone(),
                     row: *row,
                     expanded: row.is_some_and(|r| self.expanded_rows.contains(&r)),
                 },
@@ -1403,8 +1408,15 @@ impl ThreadModel {
     /// start of the turn's last reply (t3code's `timelineMinimapItems.ts`), as plain text.
     pub fn mark_preview(&self, key: u64, cx: &App) -> Option<(String, Option<String>)> {
         let ix = self.index_of(key)?;
-        let RowKind::User { text, .. } = &self.rows[ix].kind else {
+        let RowKind::User { text, files, .. } = &self.rows[ix].kind else {
             return None;
+        };
+        // A message of files alone is known by their names.
+        let text = if text.trim().is_empty() && !files.is_empty() {
+            let names: Vec<&str> = files.iter().map(|f| f.name.as_str()).collect();
+            names.join(", ")
+        } else {
+            text.to_string()
         };
         let reply = self.rows[ix + 1..]
             .iter()
@@ -1416,7 +1428,7 @@ impl ThreadModel {
             .last()
             .map(|t| plain_preview(&t, 240))
             .filter(|t| !t.is_empty());
-        Some((plain_preview(text, 120), reply))
+        Some((plain_preview(&text, 120), reply))
     }
 
     /// Brings the row `key` to the top of the timeline (the navigator's click).
@@ -1555,6 +1567,7 @@ impl ThreadModel {
             RowKind::User {
                 text: text.clone().into(),
                 images: Vec::new(),
+                files: Vec::new(),
                 row: None,
                 expanded: false,
             },
@@ -1588,12 +1601,20 @@ impl ThreadModel {
 
     /// The composer is sending `text` as admission `id`: its row appears when that turn starts.
     pub fn expect_prompt(&mut self, id: &str, text: &str) {
-        self.expect_prompt_with(id, text, Vec::new());
+        self.expect_prompt_with(id, text, Vec::new(), Vec::new());
     }
 
-    /// [`Self::expect_prompt`] with the images attached to the prompt (thumbnails in its row).
-    pub fn expect_prompt_with(&mut self, id: &str, text: &str, images: Vec<Attachment>) {
+    /// [`Self::expect_prompt`] with what is attached to the prompt (thumbnails and file chips in
+    /// its row).
+    pub fn expect_prompt_with(
+        &mut self,
+        id: &str,
+        text: &str,
+        images: Vec<Attachment>,
+        files: Vec<FileChip>,
+    ) {
         self.expected.push(ExpectedPrompt {
+            files,
             id: id.to_string(),
             text: text.to_string(),
             images,
@@ -1613,14 +1634,15 @@ impl ThreadModel {
     /// Shows `text` as the user's message now (a steer into the running turn has no turn of its
     /// own to start).
     pub fn show_user(&mut self, text: &str, now_ms: i64, cx: &mut Context<Self>) {
-        self.show_user_with(text, Vec::new(), now_ms, cx);
+        self.show_user_with(text, Vec::new(), Vec::new(), now_ms, cx);
     }
 
-    /// [`Self::show_user`] with the images that went with the message.
+    /// [`Self::show_user`] with the images and files that went with the message.
     pub fn show_user_with(
         &mut self,
         text: &str,
         images: Vec<Attachment>,
+        files: Vec<FileChip>,
         now_ms: i64,
         cx: &mut Context<Self>,
     ) {
@@ -1628,6 +1650,7 @@ impl ThreadModel {
             RowKind::User {
                 text: text.to_string().into(),
                 images: images.iter().filter_map(Thumb::from_attachment).collect(),
+                files,
                 row: None,
                 expanded: false,
             },
@@ -1728,7 +1751,7 @@ impl ThreadModel {
                 if let Some(prompt) = prompt
                     && self.phase == ThreadPhase::Ready
                 {
-                    self.show_user_with(&prompt.text, prompt.images, now_ms, cx);
+                    self.show_user_with(&prompt.text, prompt.images, prompt.files, now_ms, cx);
                 }
                 // A retried message is this turn's prompt: it is on screen already.
                 if let Some(key) = self.retried.take() {
@@ -2229,6 +2252,7 @@ impl ThreadModel {
             RowKind::User {
                 text: recording.prompt.clone().into(),
                 images: Vec::new(),
+                files: Vec::new(),
                 row: None,
                 expanded: false,
             },

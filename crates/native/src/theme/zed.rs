@@ -239,6 +239,18 @@ pub fn map_style(appearance: Appearance, style: &Style) -> Palette {
             palette.terminal_selection = color;
         }
     }
+    // The surfaces menus, popovers and drawers stand on are opaque, whatever the theme says: a
+    // translucent one would show what is behind the pane. Composited over the canvas, so it looks
+    // as the theme meant wherever it lies on the canvas. (Tokens meant to blend, such as the
+    // hover and selection washes, keep their alpha.)
+    let canvas = palette
+        .background
+        .over(Palette::default_for(appearance).background);
+    palette.background = canvas;
+    palette.sidebar = palette.sidebar.over(canvas);
+    palette.card = palette.card.over(canvas);
+    palette.surface_raised = palette.surface_raised.over(canvas);
+    palette.popover = palette.popover.over(canvas);
     // t3code's hover colour for a primary control is primary at 90% over the canvas.
     palette.message_action_hover = palette
         .message_action
@@ -384,6 +396,54 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Panes (menus, pickers, drawers, cards over the timeline) stand on these: none may be
+    /// see-through, in no shipped theme and in no theme of the user's.
+    #[test]
+    fn floating_surfaces_are_opaque_in_every_theme() {
+        let translucent = r##"{"name": "Glass", "themes": [
+            {"name": "Glass Dark", "appearance": "dark", "style": {
+                "editor.background": "#10203080",
+                "surface.background": "#ff000040",
+                "elevated_surface.background": "#00ff0020",
+                "panel.background": "#0000ff10"
+            }},
+            {"name": "Glass Light", "appearance": "light", "style": {
+                "elevated_surface.background": "#00000000"
+            }}
+        ]}"##;
+        let mut palettes = vec![
+            ("t3 dark".to_string(), Palette::dark()),
+            ("t3 light".to_string(), Palette::light()),
+        ];
+        for json in [ONE, AYU, translucent] {
+            for theme in parse_family(json).expect("parses").themes {
+                palettes.push((theme.name, theme.palette));
+            }
+        }
+        for (name, p) in &palettes {
+            for (token, color) in [
+                ("background", p.background),
+                ("sidebar", p.sidebar),
+                ("card", p.card),
+                ("surface_raised", p.surface_raised.over(p.background)),
+                ("popover", p.popover),
+                (
+                    "panel_surface over the canvas",
+                    p.panel_surface.over(p.background),
+                ),
+            ] {
+                assert_eq!(color.a, 255, "{name}: {token} is see-through");
+            }
+        }
+        // A translucent popover keeps the colour it had over the canvas.
+        let glass = parse_family(translucent).expect("parses");
+        let dark = &theme(&glass, "Glass Dark").palette;
+        assert_eq!(
+            dark.popover,
+            Color::parse("#00ff0020").unwrap().over(dark.background)
+        );
     }
 
     #[test]

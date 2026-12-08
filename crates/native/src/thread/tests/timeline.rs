@@ -42,6 +42,7 @@ fn user_item(text: &str, row: usize) -> HistoryItem {
     HistoryItem::User {
         text: text.into(),
         images: Vec::new(),
+        files: Vec::new(),
         at_ms: NOW_MS,
         row: Some(row),
     }

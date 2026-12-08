@@ -1812,3 +1812,188 @@ tolerance; those were put back.
 `cargo build --workspace --locked` ok (Hermes's built webapp copied in for the run and removed after);
 `check.ps1` without `-Update` all ok; `native-thread-check.ps1`, `native-approval-check.ps1`, `a11y-check.ps1` ok;
 clippy on the changed files clean (older lints elsewhere left); `clean-test-temp.ps1`: nothing left.
+
+### CP8.7 — Composer and attachments
+
+Worktree: C:\Users\alexandros\repos\hermes-rs-n8   Branch: native/p8-trial   Model: subagent (implementer)
+Built 2026-12-02 to 12-08; reviewed 2026-12-08 (below). Findings 6, 7, 39, 15, 38. t3code (read only): `BranchToolbar.tsx`,
+`ChatView.tsx` (the drop zone), reference `composer-footer_branch-dark.jpg`.
+
+#### Causes
+- **6, see-through panes.** The theme's popover colour was opaque; the composer card's *border* was painted over the
+  menus. GPUI paints an element's border after its children, so every menu opening from the card's footer had the card's
+  outline across it. Two more cases: in a narrow window the settings' opened navigation was painted *under* the page, and a
+  user's theme with translucent surfaces gave translucent panes.
+- **7, the description stuck on the wrong mode.** Moving right quickly, the new segment's "hovered" fires before the old
+  one's "left" (GPUI calls listeners in reverse registration order), and the old one's "left" put the description back to
+  the current mode. The keyboard did not move it at all. The model and effort lists show no hover description: no such
+  fault there.
+- **39.** There was no branch line.
+- **15, "no vision support".** Only the Tauri gateway asked the endpoint about the model before a turn
+  (`Core::model_facts`). The native app never did, so every model counted as blind (and its context window as unknown).
+  LM Studio's and llama.cpp's own APIs, which say it, were not asked by anyone.
+- **38.** Drop was handled by the composer card only; the 16 MiB limit was the page's upload limit; a file was read whole
+  to be copied; a sent message showed no files (and, read back from the store, showed the injected
+  "--- Attached Context ---" and "[Attached image: ...]" text).
+
+#### 1 GB and a model request
+A file that is not a picture reaches the model only as an `@file:` path reference: text is inlined only if it fits the
+context budget, a binary never (`tools/src/references.rs`). So the size does not enter the request and 1 GiB is
+reasonable. A picture goes inside the request as base64, so pictures stay at 16 MiB, and the refusal says why.
+
+#### What changed
+- [6] The composer's outline is a separate layer under its menus; theme import composites `background`, `sidebar`, `card`,
+  `surface_raised` and `popover` to opaque (washes such as hover and selection keep their alpha); the settings'
+  narrow navigation is drawn over the page.
+- [7] Leaving a segment clears the description only if it is still that segment's; arrows move through the modes and the
+  description follows the focused one.
+- [39] The branch (or "detached at 1a2b3c4") at the right under the card, nothing outside a repository or in a thread with
+  no folder. Read off the UI thread (`git::checkout`); re-read when `HEAD` changes (a `notify` watch on the git folder, no
+  polling), when a turn ends and when the window is activated. Display only.
+- [15] The core asks before each turn (`ensure_model_facts`: Ollama `/api/show`, LM Studio `/api/v0/models`, llama.cpp
+  `/props`, OpenRouter's listing; at most about 9 s, once, and not again for 60 s when an endpoint says nothing). Settings
+  ▸ Models ▸ Image input: Auto / Yes / No per model, kept in `model-overrides.json` (the Tauri app reads the same file
+  through the core). Order: General ▸ Images (when not Auto), then this answer, then the endpoint's.
+- [38] Files can be dropped anywhere on the thread or the new-thread screen (`thread/composer/drop.rs`), with a layer
+  saying so; several at once; a folder is refused with a sentence and the rest attached; during a turn or an open approval
+  they wait for the next message. Files up to 1 GiB (`attach::Limits`, injectable), copied a piece at a time into
+  `.hermes/attachments` with a progress line and "Stop copying"; Send is disabled meanwhile. A sent message shows a chip
+  per file (name, size; "removed" when the copy is gone), also after reload; Retry keeps them. `read_file` goes through a
+  file over 32 MiB line by line, and checkpoints leave large attachments out before git reads them.
+
+#### Behaviour changes to know
+- The native app now knows the model's real context window (as the Tauri app did), so the context meter and compaction
+  use it.
+- The first turn on an endpoint that does not answer the question can wait a few seconds.
+
+#### Limits left
+- `.hermes/attachments` inside a repository is not ignored by git (unchanged): "commit all" would include the copies.
+  **Decided by the user (2026-12-08): leave it**; the app does not make git ignore the folder.
+- Closing the app during a copy leaves a hidden `.attach-*.partial` file; the next attachment to that folder removes it
+  once it is an hour old.
+- Fallback providers' models are not asked about before a turn.
+- A queued message is shown in the queue strip with its `@file:` lines.
+- The terminal drawer, the right panel and the sidebar are not drop targets.
+
+#### Tests
+Composer: the description under a fast pointer and with the keyboard; the branch line (repository, detached, none, change,
+long name) and its watch on a real repository; copy progress and Stop; the sent row's chips. App: drops at several places,
+a folder among files, during a turn with an approval, the new-thread screen, a drag taken out again. Real core: chips
+after reload, Retry sends the files again, a refused or stopped copy leaves nothing, a scratch thread has no branch.
+Core: the streamed copy and its limit, `sent_prompt`, overrides, vision decisions for the four endpoint kinds and an
+end-to-end first turn with a picture (mock servers). Tools: large `read_file`, checkpoints. No file near 1 GiB is written.
+
+#### Results (2026-12-08, `CARGO_TARGET_DIR=target/claude`)
+- `cargo test`: `hermes-native` 874 passed, 2 ignored; `hermes_core` 199; `hermes-desktop` 199; `hermes_runtime` lib 265
+  and `--test turns` 259 (7 ignored); `hermes_tools` 377 (2 ignored); `hermes_llm` 483 (7 ignored). No failures.
+- `cargo build --workspace --locked` ok. No built Hermes webapp was on the machine (the main checkout has no `target`), so
+  the desktop build, its tests and the live check ran with a one-line placeholder `dist-webapp`, removed after. The page
+  itself was therefore not exercised.
+- `native-thread-check.ps1`, `native-approval-check.ps1`, `a11y-check.ps1`, `attach-check.mjs` (Tauri backend) ok.
+- `clean-test-temp.ps1 -Delete`: 17 folders removed, none left.
+- `check.ps1` without `-Update` fails on snapshots only, on these 10, none accepted:
+  - `composer-menus-t3-{light,dark}`: the composer's outline no longer crosses the menus (6).
+  - `settings-t3-{light,dark}`: the "Image input" group on the Models page (15).
+  - `composer-branch-t3-{light,dark}`, new: branch, detached, long name (39).
+  - `composer-drop-t3-{light,dark}`, new: copy progress, drop layer idle and during a turn (38).
+  - `thread-files-t3-{light,dark}`, new: file chips, files only, narrow (38).
+
+#### Not verified
+- A real drag from Explorer (only GPUI's own drop events in tests).
+- No real model or real Ollama / LM Studio / llama.cpp / OpenRouter server: mock servers shaped after their APIs.
+- Copying a real 1 GiB file: speed, and the progress line over a long copy.
+
+#### User checklist
+1. Open the model picker and the permissions menu: no line from the composer runs across them.
+2. In the permissions menu sweep the pointer quickly to "Yolo": the description is Yolo's. Then use the arrow keys.
+3. Open a thread of a repository: the branch is under the composer at the right. In the terminal run
+   `git switch -c try-cp87`: the line follows. `git switch --detach`: "detached at ...". A thread with no project: no line.
+4. Pick your vision model, attach a screenshot and ask what it shows: it describes it. If it does not: Settings ▸ Models ▸
+   Image input, set the model to "Yes", send again.
+5. Drag a file from Explorer over the middle of a conversation: "Drop to attach" appears; drop: it is in the composer.
+   Try over the new-thread screen, with several files and a folder among them, and while a turn runs.
+6. Attach a large file (a few hundred MB) and send: a progress line with "Stop copying". Send again and let it finish.
+   Send it once more and, while it copies, open another thread and come back: the progress line is still there, Send
+   stays off until the copy is done, and "Stop copying" still stops it.
+7. Send a message with a PDF and a picture: a chip with name and size, and a thumbnail. Restart the app: both are there.
+   Press Retry on that message: the answer again uses the file.
+
+### Visual check (Haiku 5.5)
+
+- composer-menus-t3-light: expected — the model menu and the permissions popover are opaque; the composer's outline that crossed them in the approved baseline (red lines at about y 483 and y 207 in the diff) is gone.
+- composer-menus-t3-dark: expected — same as light; the card outline no longer shows through the model menu or the permissions popover.
+- settings-t3-light: expected — only the Models page differs (the "Image input" group, about x 875-1045, under "Default model"); other pages, including the narrow ones, match the baseline at this downscaled size (detail not checkable at that scale).
+- settings-t3-dark: expected — same differences as light, Models page only.
+- composer-branch-t3-light: expected — "master" sits right-aligned under the card; "detached at 49e4600" and the truncated long branch name ("feature/a-very-long-branch-name-that-cannot-fit...") are readable, with the branch icon aligned.
+- composer-branch-t3-dark: expected — same as light, readable against the dark card.
+- composer-drop-t3-light: expected — left: "Copying 2 files: 42% of 700 MB" with a progress bar and "Stop copying", chips for capture-2026-12-02.pcap (700 MB) and notes.pdf (239 KB) not clipped; middle: "Drop to attach" card centred over the thread with readable helper text; right: the during-a-turn variant, readable.
+- composer-drop-t3-dark: expected — same layout in dark; the drop card text and border are readable.
+- thread-files-t3-light: expected — user message chips report.pdf (239 KB), a-very-long-name-of-a-capture... (1 GB, truncated with ellipsis, no overflow), old-log.txt "removed"; the thumbnail and text sit correctly in the bubble; no blank icons.
+- thread-files-t3-dark: expected — same chips and layout in dark; contrast of the size and "removed" text is readable.
+
+Expected: 10 | unexpected: 0 (viewed 15 images: the diffs and actuals of composer-menus and settings, light and dark, plus the light composer-menus baseline, and the six actuals of the new snapshots; no images missing).
+
+### Review (Opus 5.5)
+Merged `main` ("Version 0.4.6") into the branch first (a fast-forward under the stashed work; `Cargo.lock` keeps 0.4.6 and
+`notify`). Read the whole diff and the four new files.
+
+**The undone `cargo fmt`.** The implementer's pre-undo copies of every touched file were in its scratch folder: each,
+formatted, equals today's file formatted, except for what was added after (the stories, two tests, the `drop.rs` move).
+The two files restored whole (`llm/examples/registry_probe.rs`, `llm/src/observer.rs`) differed only in formatting. No
+hunk was lost or half reverted, and no formatting churn is left in the diff.
+
+**Fixed**
+1. **Two copies of one name replaced each other.** The final name was picked by looking (`exists`) and then renamed onto;
+   `rename` replaces on Windows, so two copies finishing together (two threads of one folder, two dropped files of one
+   name) got the same name, one file lost and both prompts naming the other. The name is now claimed with `create_new`
+   (`claim_unique`, which also replaces the old unbounded look-up loop) and the copy renamed over its own placeholder;
+   the page's data-URL way in uses it too. Test `copies_of_one_name_made_at_once_never_replace_each_other` (8 at once).
+2. **A copy outlived its composer unseen.** The composer is made per thread; opening another thread during a copy and
+   coming back gave a composer with Send on and no progress line or Stop, so a prompt sent then started before the one
+   still copying. The copies now live in the backend by thread (`RunningCopies`, ended by the send itself, off the UI
+   thread); a composer made meanwhile shows that copy, can stop it and keeps Send off until it ends. Test
+   `a_composer_made_while_its_threads_copy_runs_follows_it`; a step in the user checklist.
+
+**Checked, no change**
+- Copy: streamed a megabyte at a time, the limit held while reading (a file that grows), a partial removed on any error,
+  stop or full disk; a folder, a junction to a folder or a device is refused (`is_file`); a link to a file copies its
+  target; a vanished file is a read error; 0-byte files copy (no progress line). Closing the app mid-copy leaves one hidden
+  partial, swept after an hour (in the note's limits). Images keep 16 MiB, files 1 GiB, both checked when added and when
+  sent.
+- Where copies land: the thread's folder (`record.cwd`); a folderless thread's is its scratch folder in the data folder.
+  Deleting a thread or project removes no attachment copy (as before), never anything of the user's.
+- `read_file` over 32 MiB: same fields, limits, gutter and offsets as the whole-file read (the test compares them), off
+  the async workers, never recorded as fully read; secret redaction runs on the assembled output, so no chunk boundary
+  matters. Checkpoints: only `.hermes/attachments` files over the cap are excluded, ignored paths skipped, restore keeps
+  them (test). Store schema untouched; `model-overrides.json` is a side file the Tauri app reads through the core.
+- Vision: the extra probes (LM Studio, llama.cpp) go only to a local or private-network address and without a key; a
+  remote endpoint is asked only what it was asked before (its `/models`, Ollama's probe on a `/v1` base). Facts are
+  cached per endpoint address, a silent endpoint is left 60 s; the wait before a first turn is at most 9 s, on the
+  thread that starts the turn (the gateway's `blocking`, the native background executor), never an async worker. The
+  override file is written via a temporary file and never over a file it cannot parse (test). The decision applies from
+  the next turn (prompt caching).
+- Drop: the layer exists only while something is dragged and only over the thread or new-thread screen (settings has no
+  main area; the palette and menus are above it); internal drags see nothing; folders are refused one by one.
+- Branch line: `rev-parse --absolute-git-dir` handles worktrees and submodules (`.git` file); unborn and detached HEADs
+  tested; `git` has its timeout and runs off the UI thread; the watcher (one per composer, non-recursive on the git
+  folder) and its task end when the composer is dropped on a thread switch; nothing polls.
+- Themes: every shipped theme's floating surfaces are opaque (test over all of them); the description follows the
+  pointer in either event order and the keyboard.
+- **`.hermes/attachments` and git (finding raised by the implementer).** Hermes keeps attachments in its profile folder
+  unless `attachments.storage: workspace` is set (`tui_gateway/prompt_attachments.py`); our build has copied them into
+  `<cwd>/.hermes/attachments` since CP1.2 (then up to 16 MiB). The user decided to leave the folder unignored. Our own views
+  do not choke on a 1 GiB copy: the diff counts and writes untracked files only up to 1 MiB, the header's line count
+  stops at its size cap, the Files tab opens at most 20 MiB, `search_files` skips files over 10 MiB, checkpoints exclude
+  it. A `git add -A` by the user or the agent would still stage it.
+
+**Snapshots**: accepted the 10 the visual check called expected. I looked at the settings crops myself: the only pixels
+that differ are the Models page (the Image input group, readable in both themes); the narrow strip is pixel-identical to
+its baseline.
+
+**Results (2026-12-08, `CARGO_TARGET_DIR=target/claude`, TEMP the long path)**: `cargo test` `hermes-native` 875 passed,
+2 ignored; `hermes_core` 200; `hermes-desktop` 199; `hermes_runtime` lib 265 and `--test turns` 259 (7 ignored);
+`hermes_tools` 377 (2 ignored); `hermes_llm` 483 (7 ignored). `cargo build --workspace --locked` ok, against Hermes's
+real frontend built in the worktree (`build-hermes-webapp.ps1`). `check.ps1` without `-Update` all ok;
+`native-thread-check.ps1`, `native-approval-check.ps1`, `a11y-check.ps1` ok; `attach-check.mjs` against our own
+`hermes-desktop` serving that real page, all checks passed (instance stopped after, nothing left running);
+`clean-test-temp.ps1 -Delete`: 6 folders removed, none left.

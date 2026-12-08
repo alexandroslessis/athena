@@ -15,8 +15,10 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::{Duration, Instant};
 
+use hermes_llm::discovery::DiscoveredModel;
 use hermes_runtime::{ProviderConfig, TurnOptions};
 use serde_json::Value;
 
@@ -35,9 +37,24 @@ pub struct ModelFacts {
     pub vision: Option<bool>,
 }
 
-/// `provider\nmodel` → its facts, as the provider lists them (asked once).
+/// How long a turn waits for an endpoint to say what its models are.
+const FACTS_TIMEOUT: Duration = Duration::from_secs(8);
+/// How long an endpoint that didn't answer is left alone before a turn asks it again.
+const FACTS_RETRY: Duration = Duration::from_secs(60);
+
+/// `provider\nmodel` → its facts, as the provider lists them (asked once per endpoint address).
 #[derive(Default)]
-pub(crate) struct ModelCache(Mutex<HashMap<String, ModelFacts>>);
+pub(crate) struct ModelCache {
+    facts: Mutex<HashMap<String, Known>>,
+    /// Providers that didn't answer, and when.
+    silent: Mutex<HashMap<String, Instant>>,
+}
+
+struct Known {
+    facts: ModelFacts,
+    /// The address that said so: an edited endpoint is asked again.
+    endpoint: String,
+}
 
 fn cache_key(provider: &str, model: &str) -> String {
     format!("{provider}\n{model}")
@@ -45,22 +62,53 @@ fn cache_key(provider: &str, model: &str) -> String {
 
 impl ModelCache {
     pub(crate) fn get(&self, provider: &str, model: &str) -> Option<ModelFacts> {
-        self.0
+        self.facts
             .lock()
             .ok()?
             .get(&cache_key(provider, model))
-            .copied()
+            .map(|known| known.facts)
     }
 
-    fn insert(&self, provider: &str, model: &str, facts: ModelFacts) {
-        if let Ok(mut facts_by_model) = self.0.lock() {
-            facts_by_model.insert(cache_key(provider, model), facts);
+    /// The facts, if `endpoint` is the address that gave them.
+    fn from(&self, provider: &str, model: &str, endpoint: &str) -> Option<ModelFacts> {
+        self.facts
+            .lock()
+            .ok()?
+            .get(&cache_key(provider, model))
+            .filter(|known| known.endpoint == endpoint)
+            .map(|known| known.facts)
+    }
+
+    fn insert(&self, provider: &str, model: &str, endpoint: &str, facts: ModelFacts) {
+        if let Ok(mut facts_by_model) = self.facts.lock() {
+            let known = Known {
+                facts,
+                endpoint: endpoint.to_string(),
+            };
+            facts_by_model.insert(cache_key(provider, model), known);
+        }
+    }
+
+    fn silent(&self, provider: &str, endpoint: &str) -> bool {
+        self.silent.lock().is_ok_and(|silent| {
+            silent
+                .get(&cache_key(provider, endpoint))
+                .is_some_and(|since| since.elapsed() < FACTS_RETRY)
+        })
+    }
+
+    fn fell_silent(&self, provider: &str, endpoint: &str) {
+        if let Ok(mut silent) = self.silent.lock() {
+            silent.insert(cache_key(provider, endpoint), Instant::now());
         }
     }
 
     fn clear(&self) {
-        if let Ok(mut facts) = self.0.lock() {
+        if let Ok(mut facts) = self.facts.lock() {
             facts.clear();
+        }
+        if let Ok(mut silent) = self.silent.lock() {
+            silent.clear();
         }
     }
 }
@@ -447,7 +495,7 @@ impl Core {
         for provider in &settings.providers {
             providers.push(PickerProvider {
                 is_current: current_provider.as_deref() == Some(provider.id.as_str()),
-                models: provider.model_ids().await,
+                models: self.picker_ids(provider).await,
                 id: provider.id.clone(),
                 name: provider.name.clone(),
                 base_url: provider.base_url.clone(),
@@ -458,6 +506,29 @@ impl Core {
             providers,
             model: current_model,
             provider: current_provider,
+        }
+    }
+
+    /// [`ProviderSettings::model_ids`], keeping what the listing says of each model: the picker
+    /// asks anyway.
+    async fn picker_ids(&self, provider: &ProviderSettings) -> Vec<String> {
+        let listed = if provider.discover_models && provider.ready() {
+            provider.runtime().list_models().await.unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        self.remember_models(&provider.id, &provider.base_url, &listed);
+        provider.with_configured(listed.into_iter().map(|m| m.id).collect())
+    }
+
+    /// Keeps what an endpoint's listing says of its models.
+    fn remember_models(&self, provider: &str, endpoint: &str, listed: &[DiscoveredModel]) {
+        for model in listed {
+            let facts = ModelFacts {
+                context_length: model.context_length,
+                vision: model.supports_vision,
+            };
+            self.models.insert(provider, &model.id, endpoint, facts);
         }
     }
 
@@ -570,29 +641,69 @@ impl Core {
     /// The model's window and whether it takes images, as its provider lists it (filled from the
     /// bundled catalog), asked once.
     pub async fn model_facts(&self, provider: &str, model: &str) -> ModelFacts {
-        if let Some(known) = self.models.get(provider, model) {
+        let settings = Settings::load(&self.data_dir);
+        let Some(entry) = settings.provider(provider) else {
+            return ModelFacts::default();
+        };
+        let endpoint = entry.base_url.as_str();
+        if let Some(known) = self.models.from(provider, model, endpoint) {
             return known;
         }
-        let settings = Settings::load(&self.data_dir);
-        let listed = match settings.provider(provider) {
-            Some(provider) if provider.ready() => provider.runtime().list_models().await.ok(),
-            _ => None,
+        // A server of one's own on the LAN may need no key.
+        let listed = if entry.ready() || hermes_llm::discovery::is_local_network(endpoint) {
+            entry.runtime().list_models().await.ok()
+        } else {
+            None
         };
         // A provider that didn't answer is asked again next time; one that answered without the
         // model is not.
         let Some(models) = listed else {
             return ModelFacts::default();
         };
-        let facts = models
-            .into_iter()
-            .find(|m| m.id == model)
-            .map(|m| ModelFacts {
-                context_length: m.context_length,
-                vision: m.supports_vision,
-            })
+        // The listing speaks of every model: keep it all, so a switch of model asks nothing.
+        self.remember_models(provider, endpoint, &models);
+        let facts = self
+            .models
+            .from(provider, model, endpoint)
+            .filter(|_| models.iter().any(|m| m.id == model))
             .unwrap_or_default();
-        self.models.insert(provider, model, facts);
+        self.models.insert(provider, model, endpoint, facts);
         facts
+    }
+
+    /// Asks a model's endpoint about it before a turn, unless it already said: the turn's window
+    /// and whether images go to the model depend on it, whichever front end starts the turn.
+    /// Waits at most [`FACTS_TIMEOUT`]; an endpoint that doesn't answer is left alone for a
+    /// while. Blocking: for a thread that may wait.
+    pub fn ensure_model_facts(self: &Arc<Self>, provider: &str, model: &str) {
+        let settings = Settings::load(&self.data_dir);
+        let Some(entry) = settings.provider(provider) else {
+            return;
+        };
+        let endpoint = entry.base_url.clone();
+        if self.models.from(provider, model, &endpoint).is_some()
+            || self.models.silent(provider, &endpoint)
+        {
+            return;
+        }
+        // The only thread of a single-threaded runtime can't both wait here and do the asking.
+        if tokio::runtime::Handle::try_current().is_ok_and(|current| {
+            current.runtime_flavor() == tokio::runtime::RuntimeFlavor::CurrentThread
+        }) {
+            return;
+        }
+        let (done, wait) = mpsc::channel();
+        let core = self.clone();
+        let (provider, model) = (provider.to_string(), model.to_string());
+        self.handle.spawn(async move {
+            let asked = core.model_facts(&provider, &model);
+            let _ = tokio::time::timeout(FACTS_TIMEOUT, asked).await;
+            if core.models.from(&provider, &model, &endpoint).is_none() {
+                core.models.fell_silent(&provider, &endpoint);
+            }
+            let _ = done.send(());
+        });
+        let _ = wait.recv_timeout(FACTS_TIMEOUT + Duration::from_secs(1));
     }
 
     /// Forgets what the providers said about their models (an endpoint changed).
@@ -601,18 +712,24 @@ impl Core {
     }
 
     /// Whether attached images go to the model as images (Hermes's `agent.image_input_mode`:
-    /// `native` always, `text` never, `auto` when the model takes them). Otherwise the prompt
-    /// names the image's path, for `vision_analyze`.
+    /// `native` always, `text` never, `auto` when the model takes them: what the user said of
+    /// this model ([`crate::model_overrides`]), else what its endpoint or the catalog says).
+    /// Otherwise the prompt names the image's path, for `vision_analyze`.
     pub fn sends_images(&self, provider: &str, model: &str) -> bool {
         match self.config.value("agent.image_input_mode").as_str() {
             Some("native") => true,
             Some("text") => false,
             _ => self
-                .models
-                .get(provider, model)
-                .and_then(|f| f.vision)
+                .vision_override(provider, model)
+                .or_else(|| self.listed_vision(provider, model))
                 .unwrap_or(false),
         }
+    }
+
+    /// Whether the endpoint (or the catalog) says the model takes images; `None` when neither
+    /// does, or the endpoint wasn't asked yet.
+    pub fn listed_vision(&self, provider: &str, model: &str) -> Option<bool> {
+        self.models.get(provider, model)?.vision
     }
 
     /// The provider a session's turns go to (its own, else the default one).

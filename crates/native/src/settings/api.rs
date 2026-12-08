@@ -44,6 +44,8 @@ pub struct Data {
     pub aux: AuxList,
     /// The fallback chain as stored, each entry with why it is unusable (if it is).
     pub fallbacks: Vec<FallbackRow>,
+    /// Image input: the default model, then every other model the user decided about.
+    pub vision: Vec<VisionRow>,
     pub toolsets: Vec<Toolset>,
     pub curator: CuratorStatus,
     /// The permanent allowlist: the command patterns the user chose "always allow" for.
@@ -142,6 +144,17 @@ pub struct Tested {
     pub models: usize,
 }
 
+/// A model's image input.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VisionRow {
+    pub provider: String,
+    pub model: String,
+    /// What the user decided; `None`: as the endpoint says.
+    pub set: Option<bool>,
+    /// What the endpoint (or the bundled catalog) says, once it was asked.
+    pub listed: Option<bool>,
+}
+
 /// What looking for Hermes sessions found (nothing is imported).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ImportScan {
@@ -192,7 +205,17 @@ pub enum Op {
     ResetAux,
     /// The whole fallback chain, in order.
     Fallbacks(Vec<(String, String)>),
-    Toolset { name: String, enabled: bool },
+    /// Whether pictures go to a model: the user's word over the endpoint's; `None` takes it
+    /// back.
+    ModelVision {
+        provider: String,
+        model: String,
+        vision: Option<bool>,
+    },
+    Toolset {
+        name: String,
+        enabled: bool,
+    },
     CuratorPaused(bool),
     RunCurator,
     Unarchive(String),

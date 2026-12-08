@@ -523,6 +523,160 @@ fn an_app_command_typed_in_the_composer_reaches_the_frame() {
     assert!(ws.cx.update(|cx| wsc.read(cx).settings().is_some()), "the settings screen is open");
 }
 
+// --- CP8.7: files dropped anywhere on the thread ------------------------------------------------
+
+mod dropping {
+    use gpui_kit::{ExternalPaths, FileDropEvent, PlatformInput, Pixels, Point, point};
+
+    use super::*;
+
+    impl Ws {
+        fn file_drag(&mut self, event: FileDropEvent) {
+            self.cx
+                .update_window(self.window, |_, window, cx| {
+                    window.dispatch_event(PlatformInput::FileDrop(event), cx);
+                })
+                .unwrap();
+            self.settle();
+        }
+
+        /// Files from outside brought over `at`.
+        fn hover_files(&mut self, at: Point<Pixels>, paths: &[std::path::PathBuf]) {
+            self.file_drag(FileDropEvent::Entered {
+                position: at,
+                paths: ExternalPaths(paths.iter().cloned().collect()),
+            });
+            self.file_drag(FileDropEvent::Pending { position: at });
+        }
+
+        fn drop_files(&mut self, at: Point<Pixels>, paths: &[std::path::PathBuf]) {
+            self.hover_files(at, paths);
+            self.file_drag(FileDropEvent::Submit { position: at });
+        }
+
+        fn attached(&mut self) -> Vec<String> {
+            let model = self.model.clone();
+            self.cx.update(|cx| {
+                let composer = model.read(cx).composer().expect("a composer").read(cx);
+                composer
+                    .attachments()
+                    .iter()
+                    .map(|a| a.name.clone())
+                    .collect()
+            })
+        }
+
+        fn clear_attached(&mut self) {
+            let model = self.model.clone();
+            self.cx.update(|cx| {
+                let composer = model.read(cx).composer().cloned().expect("a composer");
+                composer.update(cx, |c, cx| {
+                    let ids: Vec<u64> = c.attachments().iter().map(|a| a.id).collect();
+                    for id in ids {
+                        c.remove_attachment(id, cx);
+                    }
+                });
+            });
+            self.settle();
+        }
+
+        fn bounds(&mut self, name: &str) -> gpui_kit::Bounds<Pixels> {
+            draw(&mut self.cx, self.window);
+            layout(&mut self.cx, self.window).bounds(name)
+        }
+
+        fn shows(&mut self, name: &str) -> bool {
+            draw(&mut self.cx, self.window);
+            layout(&mut self.cx, self.window).get(name).is_ok()
+        }
+    }
+
+    fn files(dir: &hermes_testdir::TestDir) -> Vec<std::path::PathBuf> {
+        let a = dir.path().join("a.pdf");
+        std::fs::write(&a, b"%PDF-1.4").unwrap();
+        let b = dir.path().join("b.txt");
+        std::fs::write(&b, "b").unwrap();
+        vec![a, b]
+    }
+
+    #[core::prelude::v1::test]
+    fn files_are_dropped_anywhere_on_the_thread_and_a_layer_says_so_while_they_are_over_it() {
+        let dir = tempdir().unwrap();
+        let paths = files(&dir);
+        let mut ws = workspace((1200., 800.), UiState::default(), None);
+        ws.open("t1");
+        assert!(!ws.shows("drop-layer"));
+        let main = ws.bounds("main");
+        // The top of the timeline, its left edge (the navigator's), the card, the corner the
+        // details card sits in.
+        let places = [
+            point(main.center().x, main.top() + px(60.)),
+            point(main.left() + px(8.), main.center().y),
+            ws.bounds("composer").center(),
+            point(main.right() - px(40.), main.top() + px(40.)),
+        ];
+        for at in places {
+            ws.hover_files(at, &paths);
+            let (layer, card) = (ws.bounds("drop-layer"), ws.bounds("drop-card"));
+            assert_eq!(layer, main, "the whole main area");
+            assert!(card.left() >= layer.left() && card.right() <= layer.right());
+            ws.file_drag(FileDropEvent::Submit { position: at });
+            assert_eq!(ws.attached(), ["a.pdf", "b.txt"], "dropped at {at:?}");
+            assert!(!ws.shows("drop-layer"), "gone after the drop");
+            ws.clear_attached();
+        }
+        // Taken back out of the window: the layer goes and nothing is attached.
+        ws.hover_files(main.center(), &paths);
+        assert!(ws.shows("drop-layer"));
+        ws.file_drag(FileDropEvent::Exited);
+        assert!(!ws.shows("drop-layer"));
+        assert!(ws.attached().is_empty());
+    }
+
+    #[core::prelude::v1::test]
+    fn a_folder_among_the_dropped_files_is_left_out_and_the_rest_is_attached() {
+        let dir = tempdir().unwrap();
+        let mut paths = files(&dir);
+        let folder = dir.path().join("sub");
+        std::fs::create_dir(&folder).unwrap();
+        paths.insert(1, folder);
+        let mut ws = workspace((1100., 700.), UiState::default(), None);
+        ws.open("t1");
+        let at = ws.bounds("main").center();
+        ws.drop_files(at, &paths);
+        assert_eq!(ws.attached(), ["a.pdf", "b.txt"]);
+    }
+
+    #[core::prelude::v1::test]
+    fn files_are_dropped_while_a_turn_runs_while_an_approval_waits_and_on_the_new_thread_screen() {
+        let dir = tempdir().unwrap();
+        let paths = files(&dir);
+        let mut ws = workspace((1100., 700.), UiState::default(), None);
+        ws.backend.update_controls("t2", |c| c.running = true);
+        ws.open("t2");
+        ws.backend.ask(CoreEvent::ApprovalRequested {
+            session_id: "t2".into(),
+            prompt_id: "p1".into(),
+            command: "rm -rf build".into(),
+            description: "recursive delete".into(),
+            choices: vec!["once", "deny"],
+        });
+        ws.settle();
+        let panel = ws.bounds("ask-panel").center();
+        ws.drop_files(panel, &paths);
+        assert_eq!(ws.attached(), ["a.pdf", "b.txt"]);
+        // The approval is still there to answer, the files wait for the next message.
+        assert!(ws.shows("ask-panel"));
+        let model = ws.model.clone();
+        ws.cx
+            .update(|cx| model.update(cx, |m, cx| m.new_thread("prj_structure", cx)));
+        ws.settle();
+        let at = ws.bounds("main").center() - point(px(0.), px(200.));
+        ws.drop_files(at, &paths);
+        assert_eq!(ws.attached(), ["a.pdf", "b.txt"]);
+    }
+}
+
 // --- CP5.3: approvals and questions in the app -------------------------------------------------
 
 mod asking {

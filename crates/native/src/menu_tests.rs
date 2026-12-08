@@ -525,6 +525,7 @@ fn right_click_on_a_message_offers_copy_message(cx: &mut TestAppContext) {
             HistoryItem::User {
                 text: "Say *it*, please.".into(),
                 images: Vec::new(),
+                files: Vec::new(),
                 at_ms: NOW_MS,
                 row: None,
             },
@@ -556,6 +557,7 @@ fn a_message_selection_survives_a_scroll_that_keeps_its_row_on_screen(cx: &mut T
         items.push(HistoryItem::User {
             text: format!("Question {i}"),
             images: Vec::new(),
+            files: Vec::new(),
             at_ms: NOW_MS,
             row: None,
         });

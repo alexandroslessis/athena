@@ -113,13 +113,21 @@ impl ProviderConfig {
     pub async fn list_models(&self) -> Result<Vec<DiscoveredModel>> {
         let mut models =
             hermes_llm::discovery::list_models(&self.client()?, &self.base_url).await?;
-        // Ollama lists bare ids; its native API, beside `/v1`, has the context windows.
+        // Local servers list bare ids; their native APIs, beside `/v1`, know the context windows
+        // and whether a model takes images. What a server says of its own model beats the
+        // catalog's guess from the name, so one's own servers are always asked.
         let base = self.base_url.trim_end_matches('/');
-        if let Some(root) = base.strip_suffix("/v1")
-            && models.iter().any(|model| model.context_length.is_none())
-        {
-            let root = ApiClient::new_with_tls(root.to_string(), AuthMethod::NoAuth, None)?;
-            hermes_llm::discovery::enrich_from_ollama(&root, &mut models).await;
+        let local = hermes_llm::discovery::is_local_network(base);
+        let root = base.strip_suffix("/v1");
+        if local || (root.is_some() && models.iter().any(|m| m.context_length.is_none())) {
+            let root = root.unwrap_or(base).to_string();
+            let root = ApiClient::new_with_tls(root, AuthMethod::NoAuth, None)?;
+            if !hermes_llm::discovery::enrich_from_ollama(&root, &mut models).await
+                && local
+                && !hermes_llm::discovery::enrich_from_lmstudio(&root, &mut models).await
+            {
+                hermes_llm::discovery::enrich_from_llamacpp(&root, &mut models).await;
+            }
         }
         Ok(models)
     }

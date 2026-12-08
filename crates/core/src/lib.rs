@@ -56,6 +56,7 @@ pub mod learning;
 pub mod lock;
 pub mod maintenance;
 pub mod memory;
+pub mod model_overrides;
 pub mod open_file;
 pub mod paths;
 pub mod profiles;
@@ -75,6 +76,8 @@ pub mod toolsets;
 pub mod transcript;
 pub mod turns;
 pub mod usage;
+#[cfg(test)]
+mod vision_tests;
 pub mod workspace;
 
 use std::collections::HashMap;

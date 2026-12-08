@@ -24,7 +24,8 @@ use hermes_core::{
 use serde_json::{Value, json};
 
 use super::api::{
-    ArchivedRow, Data, Done, EndpointForm, FallbackRow, Folder, ImportScan, Op, SettingsApi, Tested,
+    ArchivedRow, Data, Done, EndpointForm, FallbackRow, Folder, ImportScan, Op, SettingsApi,
+    Tested, VisionRow,
 };
 use super::hermes::data::{EntryRef, Learned, Overview, SkillDetail, SkillsData, Staged};
 use super::schema;
@@ -172,6 +173,7 @@ impl SettingsApi for CoreSettings {
         let list = endpoints::list(dir);
         let disabled = toolsets::disabled_toolsets(&core.config().value(toolsets::CONFIG_KEY));
         Ok(Data {
+            vision: self.vision(&list.current),
             fallbacks: self.fallbacks(&config, &settings),
             current: list.current,
             endpoints: list.endpoints,
@@ -250,12 +252,45 @@ impl SettingsApi for CoreSettings {
 }
 
 impl CoreSettings {
+    /// The default model's image input, then that of every other model the user decided about.
+    /// What the endpoint says is what a listing has said so far: nothing is asked here.
+    fn vision(&self, current: &endpoints::Current) -> Vec<VisionRow> {
+        let core = &self.core;
+        let mut models: Vec<(String, String)> = Vec::new();
+        if !current.provider.is_empty() && !current.model.is_empty() {
+            models.push((current.provider.clone(), current.model.clone()));
+        }
+        for decided in core.vision_overrides() {
+            let model = (decided.provider, decided.model);
+            if !models.contains(&model) {
+                models.push(model);
+            }
+        }
+        models
+            .into_iter()
+            .map(|(provider, model)| VisionRow {
+                set: core.vision_override(&provider, &model),
+                listed: core.listed_vision(&provider, &model),
+                provider,
+                model,
+            })
+            .collect()
+    }
+
     fn apply_op(&self, op: &Op) -> Result<Done, String> {
         let core = &self.core;
         let dir = self.data_dir();
         let handle = core.handle();
         match op {
             Op::Config { key, value } => self.set_config(key, value),
+            Op::ModelVision {
+                provider,
+                model,
+                vision,
+            } => {
+                core.set_vision_override(provider, model, *vision)?;
+                Ok(Done::say("Used from the next message."))
+            }
             Op::DefaultModel { provider, model } => {
                 if providers::Settings::load(dir).provider(provider).is_none() {
                     return Err(format!("There is no endpoint {provider}."));

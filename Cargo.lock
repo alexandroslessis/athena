@@ -4772,6 +4772,7 @@ dependencies = [
  "hermes_tools",
  "ignore",
  "image",
+ "notify",
  "raw-window-handle",
  "rfd",
  "serde",

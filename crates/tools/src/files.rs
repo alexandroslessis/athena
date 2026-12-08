@@ -14,6 +14,11 @@ use crate::{SessionTools, ToolOutput, display_path, parse_args};
 const READ_CHAR_BUDGET: usize = 100_000;
 const MAX_LINE_CHARS: usize = 2000;
 const BINARY_SNIFF_BYTES: usize = 8000;
+/// Past this size read_file goes through the file a line at a time instead of holding it (the
+/// composer takes attachments up to 1 GiB).
+const READ_WHOLE_MAX: u64 = 32 * 1024 * 1024;
+/// The most of one line kept while going through such a file.
+const LINE_KEEP_BYTES: usize = MAX_LINE_CHARS * 4;
 const IMAGE_EXTENSIONS: &[&str] = &[
     "png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "tiff", "svgz",
 ];
@@ -286,6 +291,17 @@ async fn read_one(
             display_path(&path)
         ));
     }
+    if let Ok(meta) = tokio::fs::metadata(&path).await
+        && meta.len() > READ_WHOLE_MAX
+    {
+        let max_lines = tools.limits().read_file_max_lines.max(1);
+        let limit = limit.unwrap_or(max_lines).clamp(1, max_lines);
+        let offset = offset.unwrap_or(1).max(1);
+        let from = path.clone();
+        return tokio::task::spawn_blocking(move || read_large(&from, offset, limit, char_budget))
+            .await
+            .unwrap_or_else(|e| ToolOutput::error(format!("Could not read the file: {e}")));
+    }
     let bytes = match tokio::fs::read(&path).await {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return not_found(&path),
@@ -338,6 +354,109 @@ async fn read_one(
         result["next_offset"] = json!(next);
     } else if offset == 1 && SIDE_READ.try_with(|_| ()).is_err() {
         tools.files.record(&path, &bytes);
+    }
+    ToolOutput::ok(result)
+}
+
+/// The next line of `reader` into `line`, its ending left off and at most [`LINE_KEEP_BYTES`] of
+/// it kept; whether more of it was there. `None` at the end of the file.
+fn next_line(
+    reader: &mut impl std::io::BufRead,
+    line: &mut Vec<u8>,
+) -> std::io::Result<Option<bool>> {
+    line.clear();
+    let (mut any, mut cut) = (false, false);
+    loop {
+        let buffer = reader.fill_buf()?;
+        if buffer.is_empty() {
+            break;
+        }
+        any = true;
+        let end = buffer.iter().position(|&b| b == b'\n');
+        let part = &buffer[..end.unwrap_or(buffer.len())];
+        let room = LINE_KEEP_BYTES.saturating_sub(line.len());
+        line.extend_from_slice(&part[..part.len().min(room)]);
+        cut |= part.len() > room;
+        let used = end.map_or(buffer.len(), |at| at + 1);
+        reader.consume(used);
+        if end.is_some() {
+            if !cut && line.last() == Some(&b'\r') {
+                line.pop();
+            }
+            break;
+        }
+    }
+    Ok(any.then_some(cut))
+}
+
+/// [`read_one`] for a file over [`READ_WHOLE_MAX`]: the same answer, made a line at a time. Such
+/// a file is never recorded as fully read, so `write_file` will not overwrite it.
+fn read_large(path: &Path, offset: usize, limit: usize, char_budget: usize) -> ToolOutput {
+    use std::io::BufRead as _;
+    let failed = |error: std::io::Error| {
+        ToolOutput::error(format!("Could not read {}: {error}", display_path(path)))
+    };
+    let (mut reader, size) = match std::fs::File::open(path).and_then(|file| {
+        let size = file.metadata()?.len();
+        Ok((std::io::BufReader::with_capacity(1 << 16, file), size))
+    }) {
+        Ok(opened) => opened,
+        Err(error) => return failed(error),
+    };
+    match reader.fill_buf() {
+        Ok(head) if is_binary(head) => {
+            return ToolOutput::error(format!(
+                "{} is a binary file; read_file only reads text.",
+                display_path(path)
+            ));
+        }
+        Ok(_) => {}
+        Err(error) => return failed(error),
+    }
+    let (mut line, mut rendered) = (Vec::new(), Vec::new());
+    let (mut total_lines, mut chars, mut next, mut full) = (0, 0, offset, false);
+    loop {
+        let cut = match next_line(&mut reader, &mut line) {
+            Ok(Some(cut)) => cut,
+            Ok(None) => break,
+            Err(error) => return failed(error),
+        };
+        total_lines += 1;
+        if full || total_lines < offset || rendered.len() >= limit {
+            continue;
+        }
+        let mut shown = gutter(total_lines, &String::from_utf8_lossy(&line));
+        if cut {
+            // The count `gutter` gives is of what was kept: say only that it was cut.
+            if let Some(at) = shown.rfind("… [line truncated:") {
+                shown.truncate(at);
+            }
+            shown.push_str("… [line truncated]");
+        }
+        if chars + shown.len() > char_budget && !rendered.is_empty() {
+            full = true;
+            continue;
+        }
+        chars += shown.len() + 1;
+        rendered.push(shown);
+        next = total_lines + 1;
+    }
+    if offset > total_lines.max(1) {
+        return ToolOutput::ok(json!({
+            "content": "",
+            "total_lines": total_lines,
+            "file_size": size,
+            "hint": format!("offset {offset} is past the end of the file ({total_lines} lines)."),
+        }));
+    }
+    let mut result = json!({
+        "content": rendered.join("\n"),
+        "total_lines": total_lines,
+        "file_size": size,
+    });
+    if next <= total_lines {
+        result["truncated"] = json!(true);
+        result["next_offset"] = json!(next);
     }
     ToolOutput::ok(result)
 }
@@ -749,6 +868,40 @@ mod tests {
         assert_eq!(text(&out)["next_offset"], 4);
     }
 
+    /// The way through a very large file answers what the whole-file way answers.
+    #[tokio::test]
+    async fn a_large_file_is_read_a_line_at_a_time_with_the_same_answer() {
+        let (dir, tools) = tools_in();
+        let mut body: String = (1..=40).map(|n| format!("line {n}\r\n")).collect();
+        body.push_str("last, with no ending");
+        std::fs::write(dir.path().join("a.txt"), &body).unwrap();
+        let path = dir.path().join("a.txt");
+        for (offset, limit) in [(1, 2000), (7, 3), (41, 5), (99, 1)] {
+            let whole = read_file(
+                &tools,
+                json!({"path": "a.txt", "offset": offset, "limit": limit}),
+            )
+            .await;
+            let streamed = read_large(&path, offset, limit, READ_CHAR_BUDGET);
+            assert_eq!(streamed.value, whole.value, "offset {offset} limit {limit}");
+        }
+        // A line far longer than what is kept of it.
+        std::fs::write(
+            &path,
+            format!("{}\nshort\n", "x".repeat(LINE_KEEP_BYTES * 20)),
+        )
+        .unwrap();
+        let out = read_large(&path, 1, 10, READ_CHAR_BUDGET);
+        let content = out.value["content"].as_str().unwrap();
+        assert!(
+            content.ends_with("… [line truncated]\n2|short"),
+            "{content:.40}"
+        );
+        assert!(content.len() < MAX_LINE_CHARS + 100);
+        assert_eq!(out.value["total_lines"], 2);
+        std::fs::write(&path, [b'a', 0, b'b']).unwrap();
+        assert!(read_large(&path, 1, 10, READ_CHAR_BUDGET).is_error);
+    }
 
     #[tokio::test]
     async fn read_default_lines_follow_the_budget_limits() {

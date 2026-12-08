@@ -26,10 +26,14 @@
 //! are its counterparts).
 
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui_kit::{AppContext as _, Context, Entity, EventEmitter, ImageFormat};
 use hermes_core::CoreEvent;
+use hermes_core::git::{Checkout, Head};
+use tokio::sync::mpsc;
 
 use super::ask::{Answer, Asks, Request};
 use super::attach::{self, Attachment, MAX_ATTACHMENTS};
@@ -154,7 +158,39 @@ pub struct ComposerModel {
     asks: Asks,
     /// Requests whose answer is on its way to the core: a second answer is nothing.
     responding: HashSet<String>,
+    /// The copy the send on its way is making, and how much it has to copy.
+    copying: Option<Copying>,
+    /// What is checked out where this composer works (`None`: no repository, or not read yet).
+    head: Option<Head>,
+    /// A read of it is on its way, and whether to read once more when it lands.
+    head_reading: bool,
+    head_stale: bool,
+    /// The watch on the repository's `HEAD`, and the folder it is on.
+    watch: Option<HeadWatch>,
 }
+
+/// The files a send is copying into the thread's folder.
+#[derive(Clone, Debug)]
+pub struct Copying {
+    pub files: usize,
+    pub total: u64,
+    pub watch: super::data::Copy,
+    /// It has lasted long enough to be shown (a small file's copy never is).
+    pub shown: bool,
+}
+
+/// How often the composer looks at a running copy.
+pub const COPY_TICK: Duration = Duration::from_millis(100);
+
+/// The watch behind the branch line; dropping it ends both.
+struct HeadWatch {
+    git_dir: PathBuf,
+    _watcher: notify::RecommendedWatcher,
+    _told: gpui_kit::Task<()>,
+}
+
+/// How long the writes of one checkout are left to finish before the branch is read.
+const HEAD_SETTLE: Duration = Duration::from_millis(150);
 
 impl EventEmitter<ComposerEvent> for ComposerModel {}
 
@@ -192,7 +228,14 @@ impl ComposerModel {
             mention_seq: 0,
             asks: Asks::default(),
             responding: HashSet::new(),
+            copying: None,
+            head: None,
+            head_reading: false,
+            head_stale: false,
+            watch: None,
         };
+        model.adopt_copy(cx);
+        model.refresh_head(cx);
         model.refresh(cx);
         model
     }
@@ -259,6 +302,211 @@ impl ComposerModel {
     /// The picks a new thread's first send will carry.
     pub fn picks(&self) -> &Picks {
         &self.picks
+    }
+
+    /// The copy a send is making, once it has lasted long enough to be worth showing.
+    pub fn copying(&self) -> Option<&Copying> {
+        self.copying.as_ref().filter(|c| c.shown)
+    }
+
+    /// Stops the copy: the send ends there and the composer keeps the prompt.
+    pub fn cancel_copy(&mut self, cx: &mut Context<Self>) {
+        if let Some(copying) = &self.copying {
+            copying.watch.0.cancel();
+            cx.notify();
+        }
+    }
+
+    /// Shows a copy that far along (stories and tests: nothing is copied).
+    pub fn seed_copying(&mut self, files: usize, done: u64, total: u64, cx: &mut Context<Self>) {
+        let watch = super::data::Copy::default();
+        watch.0.add(done);
+        self.sending = true;
+        self.copying = Some(Copying {
+            files,
+            total,
+            watch,
+            shown: true,
+        });
+        cx.notify();
+    }
+
+    /// Follows a send's copy while it runs: a look every [`COPY_TICK`], and none after.
+    fn follow_copy(&mut self, session: &str, request: &SendRequest, cx: &mut Context<Self>) {
+        let files: Vec<&Attachment> = request
+            .attachments
+            .iter()
+            .filter(|a| a.kind == attach::Kind::File)
+            .collect();
+        let total: u64 = files.iter().map(|a| a.size as u64).sum();
+        if total == 0 {
+            return;
+        }
+        let watch = request.copy.clone();
+        self.copying = Some(Copying {
+            files: files.len(),
+            total,
+            watch: watch.clone(),
+            shown: false,
+        });
+        // Known beyond this composer: the send goes on if another thread is opened.
+        if let Some(copies) = self.backend.running_copies() {
+            copies.start(
+                session,
+                super::data::RunningCopy {
+                    copy: watch.clone(),
+                    files: files.len(),
+                    total,
+                },
+            );
+        }
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(COPY_TICK).await;
+                let running = this.update(cx, |this, cx| {
+                    let Some(copying) = this
+                        .copying
+                        .as_mut()
+                        .filter(|c| std::sync::Arc::ptr_eq(&c.watch.0, &watch.0))
+                    else {
+                        return false;
+                    };
+                    copying.shown = true;
+                    cx.notify();
+                    copying.watch.0.done() < copying.total
+                });
+                if !running.unwrap_or(false) {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// A composer made while a send of its thread is still copying (the thread was left and
+    /// opened again): it shows that copy, can stop it, and keeps Send off until the send is done.
+    fn adopt_copy(&mut self, cx: &mut Context<Self>) {
+        let Target::Thread(session) = self.target.clone() else {
+            return;
+        };
+        let Some(running) = self
+            .backend
+            .running_copies()
+            .and_then(|copies| copies.get(&session))
+        else {
+            return;
+        };
+        let watch = running.copy.clone();
+        self.sending = true;
+        self.copying = Some(Copying {
+            files: running.files,
+            total: running.total,
+            watch: watch.clone(),
+            shown: true,
+        });
+        let backend = self.backend.clone();
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(COPY_TICK).await;
+                let still = backend
+                    .running_copies()
+                    .and_then(|copies| copies.get(&session))
+                    .is_some_and(|r| Arc::ptr_eq(&r.copy.0, &watch.0));
+                let follow = this.update(cx, |this, cx| {
+                    let ours = this
+                        .copying
+                        .as_ref()
+                        .is_some_and(|c| Arc::ptr_eq(&c.watch.0, &watch.0));
+                    if !ours {
+                        return false;
+                    }
+                    if !still {
+                        // The send ended in the composer that started it: what it did shows
+                        // in the thread's events.
+                        this.copying = None;
+                        this.sending = false;
+                        this.invalidate(cx);
+                    }
+                    cx.notify();
+                    still
+                });
+                if !follow.unwrap_or(false) {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// What is checked out in the thread's (or the project's) folder, as last read.
+    pub fn head(&self) -> Option<&Head> {
+        self.head.as_ref()
+    }
+
+    /// Reads the checkout again, off the UI thread, and watches the repository it is in. One
+    /// read at a time; asked during one, it reads once more after.
+    pub fn refresh_head(&mut self, cx: &mut Context<Self>) {
+        if self.head_reading {
+            self.head_stale = true;
+            return;
+        }
+        self.head_reading = true;
+        let backend = self.backend.clone();
+        let scope = match &self.target {
+            Target::Thread(session) => CompletionScope::Thread(session.clone()),
+            Target::Draft(project) => CompletionScope::Project(project.clone()),
+        };
+        cx.spawn(async move |this, cx| {
+            let found = cx
+                .background_spawn(async move { backend.checkout(&scope) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.head_reading = false;
+                this.take_checkout(found, cx);
+                if std::mem::take(&mut this.head_stale) {
+                    this.refresh_head(cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn take_checkout(&mut self, found: Option<Checkout>, cx: &mut Context<Self>) {
+        let git_dir = found.as_ref().map(|c| c.git_dir.clone());
+        if self.watch.as_ref().map(|w| &w.git_dir) != git_dir.as_ref() {
+            self.watch = git_dir.and_then(|dir| Self::watch_head(dir, cx));
+        }
+        let head = found.map(|c| c.head);
+        if self.head != head {
+            let known = self.head.is_some();
+            self.head = head;
+            // The header's folder card shows the branch too.
+            if let Some(thread) = self.thread.clone().filter(|_| known) {
+                thread.update(cx, |thread, cx| thread.refresh_header(cx));
+            }
+            cx.notify();
+        }
+    }
+
+    fn watch_head(git_dir: PathBuf, cx: &mut Context<Self>) -> Option<HeadWatch> {
+        let (send, mut told) = mpsc::unbounded_channel::<()>();
+        let watcher = super::branch::watch(&git_dir, move || {
+            let _ = send.send(());
+        })?;
+        let task = cx.spawn(async move |this, cx| {
+            while told.recv().await.is_some() {
+                cx.background_executor().timer(HEAD_SETTLE).await;
+                while told.try_recv().is_ok() {}
+                if this.update(cx, |this, cx| this.refresh_head(cx)).is_err() {
+                    break;
+                }
+            }
+        });
+        Some(HeadWatch {
+            git_dir,
+            _watcher: watcher,
+            _told: task,
+        })
     }
 
     /// Reads the controls again, in the background. One read at a time; an event during a read
@@ -449,6 +697,8 @@ impl ComposerModel {
                 self.controls.running = false;
                 cx.notify();
                 self.invalidate(cx);
+                // The turn may have made the folder a repository, or moved it.
+                self.refresh_head(cx);
             }
             // Each request of a turn tells how big its prompt was: the context meter follows.
             CoreEvent::TurnEnded { .. }
@@ -520,6 +770,7 @@ impl ComposerModel {
             steer: steer && self.controls.running,
             display,
             attachments: self.attachments.clone(),
+            copy: Default::default(),
         };
         match self.target.clone() {
             Target::Thread(session) => {
@@ -870,6 +1121,18 @@ impl ComposerModel {
             .collect()
     }
 
+    /// The other files of the attachments as the thread's row shows them.
+    fn row_files(attachments: &[Attachment]) -> Vec<crate::thread::data::FileChip> {
+        attachments
+            .iter()
+            .filter(|a| a.kind == attach::Kind::File)
+            .map(|a| crate::thread::data::FileChip {
+                name: a.name.clone(),
+                size: Some(a.size as u64),
+            })
+            .collect()
+    }
+
     /// A new admission id for a prompt this composer hands the core.
     fn next_admission(&mut self) -> String {
         self.counter += 1;
@@ -900,19 +1163,29 @@ impl ComposerModel {
             let id = request.admission_id.clone();
             let text = request.shown_text().to_string();
             let images = Self::row_images(&request.attachments);
+            let files = Self::row_files(&request.attachments);
             thread.update(cx, |thread, _| {
-                thread.expect_prompt_with(&id, &text, images)
+                thread.expect_prompt_with(&id, &text, images, files)
             });
         }
+        self.follow_copy(session, &request, cx);
         cx.notify();
         let (backend, session) = (self.backend.clone(), session.to_string());
         let sent_request = request.clone();
         cx.spawn(async move |this, cx| {
             let sent = cx
-                .background_spawn(async move { backend.send(&session, &sent_request, &picks) })
+                .background_spawn(async move {
+                    let sent = backend.send(&session, &sent_request, &picks);
+                    // Here, not in the composer: it may be gone (another thread opened).
+                    if let Some(copies) = backend.running_copies() {
+                        copies.end(&session, &sent_request.copy);
+                    }
+                    sent
+                })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.sending = false;
+                this.copying = None;
                 match sent {
                     Ok(how) => {
                         match how {

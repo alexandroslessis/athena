@@ -12,7 +12,7 @@
 //!
 //! Hermes: `acp_adapter/modes.py` (the modes), the frontend's `REASONING_EFFORTS` (the efforts).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};
 
@@ -34,6 +34,63 @@ pub struct SendRequest {
     pub display: Option<String>,
     /// Images and files that go with the prompt.
     pub attachments: Vec<super::attach::Attachment>,
+    /// How far the copy of its files is, and the way to stop it.
+    pub copy: Copy,
+}
+
+/// A send's copy of its files, shared between the composer and the thread that makes it. It is
+/// no part of what is sent: any two compare equal.
+#[derive(Clone, Debug, Default)]
+pub struct Copy(pub std::sync::Arc<hermes_core::attachments::CopyProgress>);
+
+impl PartialEq for Copy {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Copy {}
+
+/// The copies sends are making, by thread, kept by the [`crate::model::Backend`]: a send outlives
+/// its composer (another thread opened meanwhile), so the composer made when the user comes back
+/// shows the copy, can stop it, and keeps Send off until it ends (a prompt sent meanwhile would
+/// otherwise start before the one still copying).
+#[derive(Debug, Default)]
+pub struct RunningCopies(std::sync::Mutex<HashMap<String, RunningCopy>>);
+
+/// One send's copy: its watch, how many files and how many bytes.
+#[derive(Clone, Debug)]
+pub struct RunningCopy {
+    pub copy: Copy,
+    pub files: usize,
+    pub total: u64,
+}
+
+impl RunningCopies {
+    fn map(&self) -> std::sync::MutexGuard<'_, HashMap<String, RunningCopy>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// A send in `session` starts copying.
+    pub fn start(&self, session: &str, running: RunningCopy) {
+        self.map().insert(session.to_string(), running);
+    }
+
+    /// That send's copy ended (done, refused or stopped); another send's is left.
+    pub fn end(&self, session: &str, copy: &Copy) {
+        let mut map = self.map();
+        if map
+            .get(session)
+            .is_some_and(|r| std::sync::Arc::ptr_eq(&r.copy.0, &copy.0))
+        {
+            map.remove(session);
+        }
+    }
+
+    /// The copy running in `session`, if any.
+    pub fn get(&self, session: &str) -> Option<RunningCopy> {
+        self.map().get(session).cloned()
+    }
 }
 
 impl SendRequest {

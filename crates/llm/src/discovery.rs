@@ -182,8 +182,8 @@ pub async fn list_models(
 /// Ollama's OpenAI-compatible `/v1/models` lists bare ids. Its native API (`root` is the server
 /// without `/v1`) knows the rest: `/api/show` gives a model's trained context window, the
 /// `num_ctx` it was configured with, and its capabilities; `/api/ps` the context a loaded model
-/// actually runs with. Does nothing when the server isn't Ollama.
-pub async fn enrich_from_ollama(root: &ApiClient, models: &mut [DiscoveredModel]) {
+/// actually runs with. Does nothing when the server isn't Ollama; says whether it was.
+pub async fn enrich_from_ollama(root: &ApiClient, models: &mut [DiscoveredModel]) -> bool {
     let is_ollama = match root.api_get("api/version").await {
         Ok(response) => {
             response.status.is_success()
@@ -195,7 +195,7 @@ pub async fn enrich_from_ollama(root: &ApiClient, models: &mut [DiscoveredModel]
         Err(_) => false,
     };
     if !is_ollama {
-        return;
+        return false;
     }
     let running: std::collections::HashMap<String, usize> = match root.api_get("api/ps").await {
         Ok(response) => response
@@ -221,6 +221,114 @@ pub async fn enrich_from_ollama(root: &ApiClient, models: &mut [DiscoveredModel]
                 apply_ollama_show(model, &show, running.get(&model.id).copied());
             }
         }
+    }
+    true
+}
+
+/// A successful JSON answer of a server's native API, or nothing.
+async fn native_json(root: &ApiClient, path: &str) -> Option<Value> {
+    let response = root.api_get(path).await.ok()?;
+    response.payload.filter(|_| response.status.is_success())
+}
+
+/// LM Studio's OpenAI-compatible `/v1/models` lists bare ids too. Its native `/api/v0/models`
+/// says what each model is (`type`: `vlm` takes images, `llm` doesn't) and its context window.
+/// Does nothing when the server doesn't answer that; says whether it did.
+pub async fn enrich_from_lmstudio(root: &ApiClient, models: &mut [DiscoveredModel]) -> bool {
+    let Some(listed) = native_json(root, "api/v0/models").await else {
+        return false;
+    };
+    let Some(entries) = listed.get("data").and_then(Value::as_array) else {
+        return false;
+    };
+    if !entries.iter().any(|entry| entry.get("type").is_some()) {
+        return false;
+    }
+    for model in models.iter_mut() {
+        if let Some(entry) = entries
+            .iter()
+            .find(|entry| entry.get("id").and_then(Value::as_str) == Some(model.id.as_str()))
+        {
+            apply_lmstudio(model, entry);
+        }
+    }
+    true
+}
+
+fn apply_lmstudio(model: &mut DiscoveredModel, entry: &Value) {
+    match entry.get("type").and_then(Value::as_str) {
+        Some("vlm") => model.supports_vision = Some(true),
+        Some("llm") => model.supports_vision = Some(false),
+        _ => {}
+    }
+    // What a loaded model runs with beats what it could be loaded with, and the catalog's guess.
+    let paths: [&[&str]; 2] = [&["loaded_context_length"], &["max_context_length"]];
+    if let Some(context) = usize_field(entry, &paths) {
+        model.context_length = Some(context);
+    }
+    if entry
+        .get("capabilities")
+        .and_then(Value::as_array)
+        .is_some_and(|list| list.iter().any(|c| c.as_str() == Some("tool_use")))
+    {
+        model.supports_tools = Some(true);
+    }
+    model.input_price.get_or_insert(0.);
+    model.output_price.get_or_insert(0.);
+}
+
+/// llama.cpp's `llama-server` says in `/props` whether the model it serves takes images
+/// (`modalities.vision`, true with a projector loaded) and its context window. `/props` speaks of
+/// one model: nothing is changed when the endpoint lists several. Says whether it answered.
+pub async fn enrich_from_llamacpp(root: &ApiClient, models: &mut [DiscoveredModel]) -> bool {
+    let Some(props) = native_json(root, "props").await else {
+        return false;
+    };
+    if props.get("default_generation_settings").is_none() {
+        return false;
+    }
+    if let [model] = models {
+        apply_llamacpp(model, &props);
+    }
+    true
+}
+
+fn apply_llamacpp(model: &mut DiscoveredModel, props: &Value) {
+    if let Some(vision) = props.pointer("/modalities/vision").and_then(Value::as_bool) {
+        model.supports_vision = Some(vision);
+    }
+    if let Some(context) = usize_field(props, &[&["default_generation_settings", "n_ctx"]]) {
+        model.context_length = Some(context);
+    }
+    model.input_price.get_or_insert(0.);
+    model.output_price.get_or_insert(0.);
+}
+
+/// Whether an endpoint is a server of one's own: this machine, a private network, or a bare
+/// host name on the LAN. Only those are asked for the native APIs of LM Studio and llama.cpp.
+pub fn is_local_network(base_url: &str) -> bool {
+    let Some(url) = url::Url::parse(base_url).ok() else {
+        return false;
+    };
+    match url.host() {
+        Some(url::Host::Domain(name)) => {
+            let name = name.trim_end_matches('.').to_ascii_lowercase();
+            !name.contains('.')
+                || name.ends_with(".local")
+                || name.ends_with(".localhost")
+                || name.ends_with(".lan")
+        }
+        Some(url::Host::Ipv4(ip)) => {
+            let [a, b, ..] = ip.octets();
+            ip.is_loopback()
+                || ip.is_private()
+                || ip.is_link_local()
+                || ip.is_unspecified()
+                // Carrier-grade NAT space, which Tailscale uses.
+                || (a == 100 && (64..128).contains(&b))
+        }
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback() || (ip.segments()[0] & 0xfe00) == 0xfc00,
+        None => false,
     }
 }
 
@@ -289,6 +397,57 @@ mod tests {
         let show = json!({"model_info": {"llama.context_length": 131072}});
         apply_ollama_show(&mut model, &show, None);
         assert_eq!(model.context_length, Some(131072));
+    }
+
+    #[test]
+    fn lm_studio_and_llama_cpp_say_whether_a_model_takes_images() {
+        let mut model = DiscoveredModel {
+            id: "qwen2.5-vl-7b".into(),
+            ..Default::default()
+        };
+        apply_lmstudio(
+            &mut model,
+            &json!({"type": "vlm", "max_context_length": 128000, "loaded_context_length": 8192}),
+        );
+        assert_eq!(model.supports_vision, Some(true));
+        assert_eq!(model.context_length, Some(8192));
+        apply_lmstudio(&mut model, &json!({"type": "llm"}));
+        assert_eq!(model.supports_vision, Some(false));
+        apply_llamacpp(
+            &mut model,
+            &json!({"default_generation_settings": {"n_ctx": 4096}, "modalities": {"vision": true}}),
+        );
+        assert_eq!(model.supports_vision, Some(true));
+        assert_eq!(model.context_length, Some(4096));
+        // An older server says nothing about images: what was known stays.
+        apply_llamacpp(&mut model, &json!({"default_generation_settings": {}}));
+        assert_eq!(model.supports_vision, Some(true));
+    }
+
+    #[test]
+    fn only_ones_own_servers_count_as_local() {
+        for url in [
+            "http://localhost:11434/v1",
+            "http://127.0.0.1:1234/v1",
+            "http://[::1]:8080/v1",
+            "http://192.168.1.20:8080/v1",
+            "http://10.0.0.5/v1",
+            "http://172.20.1.1/v1",
+            "http://100.101.5.9:1234/v1",
+            "http://gpubox:8000/v1",
+            "http://gpubox.local:8000/v1",
+        ] {
+            assert!(is_local_network(url), "{url}");
+        }
+        for url in [
+            "https://openrouter.ai/api/v1",
+            "https://api.openai.com/v1",
+            "http://8.8.8.8/v1",
+            "http://172.32.0.1/v1",
+            "not a url",
+        ] {
+            assert!(!is_local_network(url), "{url}");
+        }
     }
 
     #[test]

@@ -374,7 +374,24 @@ impl Checkpoints {
                 let _ = std::fs::remove_file(&index);
             }
         }
-        let (ok, _, err) = self.git(&["add", "-A"], workdir, Some(&index));
+        // A large attachment (up to 1 GiB, copied into the folder) is left out before `add`
+        // reads it, not only dropped from the index afterwards.
+        // Only the ones nothing ignores: git refuses an exclusion that names an ignored path.
+        let excluded: Vec<String> = large_attachments(workdir)
+            .into_iter()
+            .filter(|path| {
+                !self
+                    .git(&["check-ignore", "-q", "--", path], workdir, Some(&index))
+                    .0
+            })
+            .map(|path| format!(":(exclude,literal){path}"))
+            .collect();
+        let mut add = vec!["add", "-A"];
+        if !excluded.is_empty() {
+            add.extend(["--", "."]);
+            add.extend(excluded.iter().map(String::as_str));
+        }
+        let (ok, _, err) = self.git(&add, workdir, Some(&index));
         if !ok {
             return Err(format!("git add failed: {err}"));
         }
@@ -897,6 +914,24 @@ fn exceeds_size_cap(path: &Path) -> bool {
     std::fs::metadata(path).is_ok_and(|m| m.len() > MAX_FILE_SIZE)
 }
 
+/// The composer's attachments over the size cap, relative to `workdir`.
+fn large_attachments(workdir: &Path) -> Vec<String> {
+    let folder = workdir.join(".hermes").join("attachments");
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter(|entry| exceeds_size_cap(&entry.path()))
+        .map(|entry| {
+            format!(
+                ".hermes/attachments/{}",
+                entry.file_name().to_string_lossy()
+            )
+        })
+        .collect()
+}
+
 fn file_count_exceeds(dir: &Path, limit: usize) -> bool {
     ignore::WalkBuilder::new(dir)
         .standard_filters(false)
@@ -1100,6 +1135,58 @@ mod tests {
         assert!(!dir.join("b.txt").exists());
         assert_eq!(checkpoints.list(dir).len(), 3);
         assert!(checkpoints.revert_file(dir, &hash, "../x.txt").is_err());
+    }
+
+    /// The bytes everything under `dir` takes.
+    fn size_of(dir: &Path) -> u64 {
+        std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| match entry.metadata() {
+                Ok(meta) if meta.is_dir() => size_of(&entry.path()),
+                Ok(meta) => meta.len(),
+                Err(_) => 0,
+            })
+            .sum()
+    }
+
+    #[test]
+    fn a_large_attachment_is_never_read_into_the_checkpoint_store() {
+        // With the project ignoring the folder and without: git must take the exclusion in both.
+        for ignored in [false, true] {
+            let (data, project, checkpoints) = setup();
+            let dir = project.path();
+            if ignored {
+                std::fs::write(dir.join(".gitignore"), ".hermes/\n").unwrap();
+            }
+            let folder = dir.join(".hermes").join("attachments");
+            std::fs::create_dir_all(&folder).unwrap();
+            // Noise, so that a stored copy could not hide by compressing.
+            let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+            let noise: Vec<u8> = (0..MAX_FILE_SIZE as usize + 1024)
+                .map(|_| {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 7;
+                    seed ^= seed << 17;
+                    seed as u8
+                })
+                .collect();
+            std::fs::write(folder.join("big [1].bin"), noise).unwrap();
+            std::fs::write(folder.join("small.txt"), "s\n").unwrap();
+            assert!(
+                checkpoints.ensure(dir, "before write_file", &home(), &mut HashSet::new()),
+                "ignored: {ignored}"
+            );
+            assert!(
+                size_of(&data.path().join("checkpoints")) < 1024 * 1024,
+                "the attachment was stored (ignored: {ignored})"
+            );
+            let hash = checkpoints.list(dir).pop().unwrap().hash;
+            std::fs::write(dir.join("a.txt"), "two\n").unwrap();
+            let restored = checkpoints.restore(dir, &hash, None, false).unwrap();
+            assert!(folder.join("big [1].bin").exists(), "{restored:?}");
+        }
     }
 
     #[test]

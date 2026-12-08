@@ -41,7 +41,7 @@ use std::rc::Rc;
 use crate::design::a11y::AccessibleExt as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClickEvent, ClipboardEntry, Context, ElementId, Entity,
-    EntityInputHandler as _, EventEmitter, ExternalPaths, FocusHandle, Focusable, FontWeight,
+    EntityInputHandler as _, EventEmitter, FocusHandle, Focusable, FontWeight,
     ImageFormat, InteractiveElement as _, IntoElement, MouseDownEvent, ParentElement as _, Pixels,
     Point, Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _,
     Subscription, Task, Window,
@@ -107,20 +107,29 @@ gpui_kit::actions!(
     hermes_composer,
     [
         /// Escape in an open composer menu: close it.
-        CloseMenu
+        CloseMenu,
+        /// Left or Up in the permissions menu: the segment before.
+        PrevMode,
+        /// Right or Down in the permissions menu: the segment after.
+        NextMode
     ]
 );
 
 /// The key context of an open menu (active while the focus is inside it).
 pub const MENU_CONTEXT: &str = "ComposerMenu";
+/// The added key context of the permissions menu: the arrows go along its segments.
+const MODES_CONTEXT: &str = "ComposerModes";
 
-/// Registers the composer's key binding.
+/// Registers the composer's key bindings.
 pub fn bind(cx: &mut App) {
-    cx.bind_keys([gpui_kit::KeyBinding::new(
-        "escape",
-        CloseMenu,
-        Some(MENU_CONTEXT),
-    )]);
+    use gpui_kit::KeyBinding;
+    cx.bind_keys([
+        KeyBinding::new("escape", CloseMenu, Some(MENU_CONTEXT)),
+        KeyBinding::new("left", PrevMode, Some(MODES_CONTEXT)),
+        KeyBinding::new("up", PrevMode, Some(MODES_CONTEXT)),
+        KeyBinding::new("right", NextMode, Some(MODES_CONTEXT)),
+        KeyBinding::new("down", NextMode, Some(MODES_CONTEXT)),
+    ]);
 }
 
 /// Which menu is open.
@@ -154,8 +163,11 @@ pub struct ComposerView {
     /// The menu that closed itself on a mouse-down outside it, and where that press went down:
     /// the click that the same press makes on the menu's chip must not open it again.
     closed_by_outside: Option<(Menu, Point<Pixels>)>,
-    /// The mode whose description the menu shows (hovered), if not the current one.
+    /// The mode under the pointer, whose description the menu shows.
     preview: Option<Mode>,
+    /// One focus handle per segment of the permissions menu (in [`Mode::ALL`]'s order): used
+    /// with the keyboard, the description follows the focused one.
+    mode_focus: [FocusHandle; Mode::ALL.len()],
     /// The text the input held before a queued prompt was loaded into it to be edited.
     stash: Option<String>,
     /// What the caret asks a menu for now (`@` entries, the commands, a command's arguments).
@@ -239,6 +251,12 @@ impl ComposerView {
             // The caret moving is no change of the text, but it moves the trigger.
             cx.observe(&input, |this, _, cx| this.sync_trigger(cx)),
             cx.subscribe_in(&search, window, Self::on_search_event),
+            // The window coming forward: a folder may have become a repository meanwhile.
+            cx.observe_window_activation(window, |this, window, cx| {
+                if window.is_window_active() {
+                    this.model.update(cx, |model, cx| model.refresh_head(cx));
+                }
+            }),
         ];
         let view = Self {
             model,
@@ -249,6 +267,7 @@ impl ComposerView {
             menu: None,
             closed_by_outside: None,
             preview: None,
+            mode_focus: std::array::from_fn(|_| cx.focus_handle().tab_index(0).tab_stop(true)),
             stash: None,
             trigger: None,
             dismissed: None,
@@ -296,6 +315,11 @@ impl ComposerView {
     /// The open menu.
     pub fn open_menu(&self) -> Option<Menu> {
         self.menu
+    }
+
+    /// The mode the open permissions menu describes in `window`.
+    pub fn described(&self, window: &Window, cx: &App) -> Mode {
+        self.described_mode(self.model.read(cx).controls().mode, window)
     }
 
     /// What the input holds.
@@ -356,6 +380,11 @@ impl ComposerView {
     }
 
     // --- attachments --------------------------------------------------------------------------
+
+    /// Whether the thread runs a turn (what a drop onto it is told).
+    pub fn turn_running(&self, cx: &gpui_kit::App) -> bool {
+        self.model.read(cx).running()
+    }
 
     /// The paperclip: asks for files, which are attached once chosen.
     pub fn pick_files(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
@@ -672,6 +701,52 @@ impl ComposerView {
         }
     }
 
+    /// The pointer came onto (`true`) or left a segment of the permissions menu. A fast pointer
+    /// reaches the next segment and leaves the last one in one move, and the two are told in
+    /// either order (the new segment first when it moves to the right): leaving only takes back
+    /// what the same segment set.
+    fn hover_mode(&mut self, mode: Mode, hovered: bool, cx: &mut Context<Self>) {
+        let next = match (hovered, self.preview) {
+            (true, _) => Some(mode),
+            (false, Some(shown)) if shown == mode => None,
+            (false, kept) => kept,
+        };
+        if self.preview != next {
+            self.preview = next;
+            cx.notify();
+        }
+    }
+
+    /// An arrow in the permissions menu: the focus moves `by` segments from the focused one
+    /// (from the thread's mode when none is), round the ends.
+    fn step_mode(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let current = self.model.read(cx).controls().mode;
+        let from = self
+            .focused_mode(window)
+            .unwrap_or_else(|| Mode::ALL.iter().position(|&m| m == current).unwrap_or(0));
+        let to = (from as isize + by).rem_euclid(Mode::ALL.len() as isize) as usize;
+        window.focus(&self.mode_focus[to], cx);
+        cx.notify();
+    }
+
+    /// The focused segment of the permissions menu, as an index of [`Mode::ALL`].
+    fn focused_mode(&self, window: &Window) -> Option<usize> {
+        self.mode_focus
+            .iter()
+            .position(|handle| handle.is_focused(window))
+    }
+
+    /// The mode the permissions menu describes: the focused segment's while the keyboard is
+    /// used, else the one under the pointer, else the thread's.
+    fn described_mode(&self, current: Mode, window: &Window) -> Mode {
+        let focused = window
+            .last_input_was_keyboard()
+            .then(|| self.focused_mode(window))
+            .flatten()
+            .map(|at| Mode::ALL[at]);
+        focused.or(self.preview).unwrap_or(current)
+    }
+
     fn close_by_outside_click(
         &mut self,
         down: &MouseDownEvent,
@@ -731,6 +806,40 @@ impl ComposerView {
     }
 }
 
+/// The line under the card: the branch checked out, at the right (t3code's footer). Shown only;
+/// there is nothing to press.
+fn branch_line(name: SharedString, palette: &Palette) -> AnyElement {
+    div()
+        .id("composer-branch")
+        .named(gpui_kit::Role::Status, format!("Git branch: {name}"))
+        .flex()
+        .justify_end()
+        .items_center()
+        .gap(px(6.))
+        .w_full()
+        .min_w_0()
+        .px(px(12.))
+        .pt(px(6.))
+        .text_size(text::XS.size)
+        .line_height(text::XS.line_height)
+        .text_color(palette.muted_foreground.hsla())
+        .child(
+            div()
+                .flex_shrink_0()
+                .child(icon(IconName::GitBranch).with_size(KitSize::Size(px(14.)))),
+        )
+        .child(
+            div()
+                .id("composer-branch-name")
+                .min_w_0()
+                .truncate()
+                .child(name.clone())
+                .probe_text(name),
+        )
+        .probe()
+        .into_any_element()
+}
+
 fn mode_icon(mode: Mode) -> IconName {
     match mode {
         Mode::Manual => IconName::Lock,
@@ -767,6 +876,7 @@ impl Render for ComposerView {
         // Attachments alone can be sent; not while one is still being read.
         let has_text = (sendable(&self.input.read(cx).value()) || has_attachments) && !preparing;
         let strip = self.attachment_strip(&palette, cx);
+        let copy = self.copy_line(&palette, cx);
         let drawer = self.suggest_drawer(&palette, window, cx);
         let ask_panel = self.ask_panel(&palette, dark, cx);
 
@@ -783,6 +893,9 @@ impl Render for ComposerView {
         let primary =
             self.primary_button(running, has_text, sending, editing.is_some(), &palette, cx);
 
+        let branch = self.model.read(cx).head().map(super::branch::label);
+        let branch = branch.map(|name| branch_line(name.into(), &palette));
+
         let footer = div()
             .id("composer-footer")
             .flex()
@@ -792,29 +905,36 @@ impl Render for ComposerView {
             .pb(px(12.))
             .min_w_0()
             .child(self.attach_button(&palette, cx))
-            .child(self.mode_menu(&controls, &palette, cx))
+            .child(self.mode_menu(&controls, &palette, window, cx))
             .child(div().flex_1().min_w(px(4.)))
             .child(self.model_menu(&controls, &palette, window, cx))
             .child(div().ml(px(4.)).flex_shrink_0().child(primary))
             .probe();
 
-        let ring = palette.ring.hsla();
-        let dropped = cx.entity();
         let card = div()
             .id("composer")
             .relative()
-            .drag_over::<ExternalPaths>(move |style, _, _, _| style.border_color(ring))
-            .on_drop(move |paths: &ExternalPaths, _, cx| {
-                let paths = paths.paths().to_vec();
-                dropped.update(cx, |this, cx| this.attach_paths(paths, cx));
-            })
             .flex()
             .flex_col()
             .w_full()
             .rounded(radius::XL2)
             .border_1()
-            .border_color(outline)
+            // The outline is drawn by the first child, not by this border: GPUI paints an
+            // element's border after its children, so it would run across the menus that open
+            // from the footer over the card's top edge.
+            .border_color(gpui_kit::transparent_black())
             .bg(surface)
+            .child(
+                div()
+                    .absolute()
+                    .top(px(-1.))
+                    .left(px(-1.))
+                    .right(px(-1.))
+                    .bottom(px(-1.))
+                    .rounded(radius::XL2)
+                    .border_1()
+                    .border_color(outline),
+            )
             .child(
                 div()
                     .id("composer-body")
@@ -880,6 +1000,7 @@ impl Render for ComposerView {
                             .probe(),
                     ),
             )
+            .children(copy)
             .child(footer)
             .children(drawer)
             .probe();
@@ -891,7 +1012,7 @@ impl Render for ComposerView {
             .items_center()
             .w_full()
             .px(px(16.))
-            .pb(px(16.))
+            .pb(px(if branch.is_some() { 8. } else { 16. }))
             .child(
                 div()
                     .flex()
@@ -908,13 +1029,95 @@ impl Render for ComposerView {
                         ))
                     })
                     .children(ask_panel)
-                    .child(card),
+                    .child(card)
+                    .children(branch),
             )
             .probe()
     }
 }
 
 impl ComposerView {
+    /// While a send copies files into the thread's folder: how far it is, and Stop.
+    fn copy_line(&self, palette: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let copying = self.model.read(cx).copying()?.clone();
+        let total = copying.total.max(1);
+        let done = copying.watch.0.done().min(total);
+        let percent = done.saturating_mul(100) / total;
+        let files = match copying.files {
+            1 => "1 file".to_string(),
+            n => format!("{n} files"),
+        };
+        let stopping = copying.watch.0.is_cancelled();
+        let says: SharedString = if stopping {
+            "Stopping the copy\u{2026}".into()
+        } else {
+            format!(
+                "Copying {files}: {percent}% of {}",
+                super::attach::format_size(copying.total as usize)
+            )
+            .into()
+        };
+        let model = self.model.clone();
+        Some(
+            div()
+                .id("composer-copy")
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .px(px(16.))
+                .pb(px(8.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(8.))
+                        .child(
+                            div()
+                                .id("composer-copy-text")
+                                .named(gpui_kit::Role::Status, says.clone())
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(text::XS.size)
+                                .line_height(text::XS.line_height)
+                                .text_color(palette.muted_foreground.hsla())
+                                .child(says.clone())
+                                .probe_text(says),
+                        )
+                        .child(
+                            Button::new("composer-copy-stop", "Stop copying")
+                                .variant(Variant::GhostMuted)
+                                .size(Size::Xs)
+                                .disabled(stopping)
+                                .on_click(move |_, _, cx| {
+                                    model.update(cx, |m, cx| m.cancel_copy(cx))
+                                }),
+                        ),
+                )
+                .child(
+                    div()
+                        .id("composer-copy-bar")
+                        .w_full()
+                        .h(px(4.))
+                        .rounded_full()
+                        .overflow_hidden()
+                        .bg(palette.foreground.hsla().opacity(0.1))
+                        .child(
+                            div()
+                                .id("composer-copy-done")
+                                .h_full()
+                                .w(relative(percent as f32 / 100.))
+                                .bg(palette.message_action.hsla())
+                                .probe(),
+                        )
+                        .probe(),
+                )
+                .probe()
+                .into_any_element(),
+        )
+    }
+
     /// The paperclip at the left of the footer.
     fn attach_button(&self, _palette: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let view = cx.entity();
@@ -1173,6 +1376,7 @@ impl ComposerView {
         &self,
         controls: &super::data::Controls,
         palette: &Palette,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let open = self.menu == Some(Menu::Mode);
@@ -1205,14 +1409,22 @@ impl ComposerView {
             .flex_shrink(0.001)
             .child(chip)
             .when(open, |d| {
-                d.child(self.mode_panel(controls.mode, palette, cx))
+                d.child(self.mode_panel(controls.mode, palette, window, cx))
             })
             .into_any_element()
     }
 
-    fn mode_panel(&self, current: Mode, palette: &Palette, cx: &mut Context<Self>) -> AnyElement {
-        let shown = self.preview.unwrap_or(current);
+    fn mode_panel(
+        &self,
+        current: Mode,
+        palette: &Palette,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let shown = self.described_mode(current, window);
+        let mut handles = self.mode_focus.iter();
         let segments = Mode::ALL.map(|mode| {
+            let focus = handles.next().expect("one handle per mode");
             let view = cx.entity();
             let hover = cx.entity();
             let selected = mode == current;
@@ -1223,6 +1435,7 @@ impl ComposerView {
                     format!("Mode: {}", mode.label()),
                     palette.ring.hsla(),
                 )
+                .track_focus(focus)
                 .aria_selected(selected)
                 .flex()
                 .flex_1()
@@ -1245,13 +1458,7 @@ impl ComposerView {
                 })
                 .on_hover(move |hovered, _, cx| {
                     let hovered = *hovered;
-                    hover.update(cx, |this, cx| {
-                        let next = hovered.then_some(mode);
-                        if this.preview != next {
-                            this.preview = next;
-                            cx.notify();
-                        }
-                    });
+                    hover.update(cx, |this, cx| this.hover_mode(mode, hovered, cx));
                 })
                 .on_click(move |_, window, cx| {
                     view.update(cx, |this, cx| this.pick_mode(mode, window, cx))
@@ -1262,9 +1469,11 @@ impl ComposerView {
         let out = cx.entity();
         div()
             .id("mode-panel")
-            .key_context(MENU_CONTEXT)
+            .key_context(format!("{MENU_CONTEXT} {MODES_CONTEXT}").as_str())
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &CloseMenu, window, cx| this.close_menu(window, cx)))
+            .on_action(cx.listener(|this, _: &PrevMode, window, cx| this.step_mode(-1, window, cx)))
+            .on_action(cx.listener(|this, _: &NextMode, window, cx| this.step_mode(1, window, cx)))
             .on_mouse_down_out(move |down: &MouseDownEvent, window, cx| {
                 out.update(cx, |this, cx| this.close_by_outside_click(down, window, cx))
             })
@@ -1325,7 +1534,8 @@ impl ComposerView {
                             .text_size(text::XS.size)
                             .line_height(px(16.))
                             .text_color(palette.muted_foreground.hsla())
-                            .child(shown.description()),
+                            .child(shown.description())
+                            .probe(),
                     ),
             )
             .probe()

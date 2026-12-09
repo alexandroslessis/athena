@@ -1,5 +1,4 @@
-//! Hermes's `web_search` and `web_extract` (`tools/web_tools*.py`, `plugins/web/keyless_mcp.py`;
-//! MIT) on its keyless tier: the public free endpoints of Exa and Parallel (MCP `tools/call` over
+//! The `web_search` and `web_extract` tools on their keyless tier: the public free endpoints of Exa and Parallel (MCP `tools/call` over
 //! HTTPS), Firecrawl and Keenable, taken round-robin with failover when one is rate-limited or
 //! refuses. No keys and no user identifiers are sent (Parallel gets a random per-run session id).
 //!
@@ -17,7 +16,7 @@ const EXA_MCP_URL: &str = "https://mcp.exa.ai/mcp";
 const PARALLEL_MCP_URL: &str = "https://search.parallel.ai/mcp";
 const FIRECRAWL_API_URL: &str = "https://api.firecrawl.dev";
 const KEENABLE_API_URL: &str = "https://api.keenable.ai";
-const KEENABLE_TITLE: &str = "hermes-agent";
+const KEENABLE_TITLE: &str = "athena-agent";
 const TIMEOUT: Duration = Duration::from_secs(30);
 const FIRECRAWL_TIMEOUT: Duration = Duration::from_secs(60);
 /// `DEFAULT_EXTRACT_CHAR_LIMIT` and its clamp.
@@ -65,7 +64,7 @@ impl Vendor {
         }
     }
 
-    /// `_fail_msg` (Hermes points at `hermes tools`; keyed backends aren't in hermes-rs yet).
+    /// `_fail_msg`.
     fn failure(self, kind: &str, error: &str) -> String {
         let (label, _, _) = self.hint();
         format!("Keyless {label} {kind} failed: {error}.")
@@ -263,7 +262,7 @@ impl Web {
         let start = usize::from_str_radix(&session_id[..8], 16).unwrap_or(0) % RING.len();
         Self {
             client: reqwest::Client::builder()
-                .user_agent("hermes-agent")
+                .user_agent("athena-agent")
                 .build()
                 .unwrap_or_default(),
             cursor: AtomicUsize::new(start),
@@ -984,11 +983,11 @@ mod tests {
         assert!(is_safe_url("https://93.184.215.14/").await);
     }
 
-    /// The real keyless ring: `cargo test -p hermes_tools live_web -- --ignored --nocapture`.
+    /// The real keyless ring: `cargo test -p athena_tools live_web -- --ignored --nocapture`.
     #[tokio::test]
     #[ignore]
     async fn live_web_search_and_extract() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let web = Web::new(dir.path().to_path_buf());
         for _ in 0..RING.len() {
             let found = web.search("rust programming language", Some(3)).await;
@@ -1007,7 +1006,7 @@ mod tests {
 
     #[tokio::test]
     async fn long_pages_get_a_window_and_a_saved_copy() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let web = Web::new(dir.path().to_path_buf());
         let page: String = (0..3000).map(|i| format!("line {i}\n")).collect();
         let text = web.truncate_with_footer(&page, "https://example.com/a", 2_000);

@@ -20,15 +20,15 @@
 //! Windows stops it then) from the `windows` crate already in `Cargo.lock`, and a toast through
 //! `tauri-winrt-notification`, also already in `Cargo.lock` (the Tauri app's notification stack).
 //! A toast needs an application id the shell knows: an installed app uses its own, which the
-//! installer names "Hermes" ([`crate::app_id`]); a build run from `target/` uses Windows
+//! installer names "Athena" ([`crate::app_id`]); a build run from `target/` uses Windows
 //! PowerShell's, so its toast is headed with that name. Its own title therefore starts
-//! "Hermes:", and its text never holds the command, the path or the question
+//! "Athena:", and its text never holds the command, the path or the question
 //! (a lock screen shows it; a command line may carry a token). Clicking the
 //! toast sends the thread's id on a channel the frame reads, and the frame opens the thread and
 //! brings the window to the front.
 //!
 //! t3code: `apps/web/src/components/ThreadNotificationCoordinator.tsx` (when a thread's status
-//! becomes approval or input while the window is hidden). Hermes: none.
+//! becomes approval or input while the window is hidden). 
 
 use std::collections::HashSet;
 use std::time::Duration;
@@ -69,11 +69,11 @@ impl Attention {
         })
     }
 
-    /// The toast's heading: says it is Hermes (a build that is not installed shows its toast
+    /// The toast's heading: says it is Athena (a build that is not installed shows its toast
     /// under Windows PowerShell's name, so it must not read as a shell's or the system's
     /// prompt), then the thread's title, cut short.
     pub fn heading(&self) -> String {
-        format!("Hermes: {}", super::thread::composer::ask::one_line(&self.title, 60))
+        format!("Athena: {}", super::thread::composer::ask::one_line(&self.title, 60))
     }
 
     /// The toast's text: what waits (never the command itself, see [`Request::summary`]) and
@@ -81,7 +81,7 @@ impl Attention {
     ///
     /// [`Request::summary`]: crate::thread::composer::ask::Request::summary
     pub fn text(&self) -> String {
-        format!("{}. Open Hermes to answer.", self.body)
+        format!("{}. Open Athena to answer.", self.body)
     }
 }
 
@@ -192,9 +192,9 @@ impl Notifier for OsNotifier {
         // in through the XML DOM's `SetInnerText` (the crate's `create_template`), so a `<` or an
         // `&` in a title is text, never markup.
         let spawned = std::thread::Builder::new()
-            .name("hermes-toast".into())
+            .name("athena-toast".into())
             .spawn(move || {
-                // Installed, our own id (the toast is headed "Hermes"); else PowerShell's,
+                // Installed, our own id; else PowerShell's,
                 // since Windows drops a toast under an id it does not know.
                 let app_id = if crate::app_id::is_installed() {
                     crate::app_id::APP_USER_MODEL_ID
@@ -223,7 +223,7 @@ impl Notifier for OsNotifier {
 mod tests {
     use super::*;
     use crate::thread::composer::ask::Request;
-    use hermes_core::CoreEvent;
+    use athena_core::CoreEvent;
 
     fn asks_with(count: usize) -> Asks {
         let mut asks = Asks::default();
@@ -249,8 +249,8 @@ mod tests {
         assert_eq!(one.title, "My thread");
         assert_eq!(one.body, "A command needs your approval");
         assert!(!one.text().contains("rm -rf"), "the command never goes in a toast");
-        assert_eq!(one.heading(), "Hermes: My thread");
-        assert!(one.text().contains("Hermes"));
+        assert_eq!(one.heading(), "Athena: My thread");
+        assert!(one.text().contains("Athena"));
         let three = Attention::of(&asks_with(3), "s1", "").unwrap();
         assert_eq!(three.title, "A thread");
         assert!(three.body.ends_with("(and 2 more)"), "{}", three.body);

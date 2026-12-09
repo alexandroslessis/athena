@@ -8,7 +8,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use hermes_core::CoreEvent;
+use athena_core::CoreEvent;
 use serde_json::json;
 
 use super::*;

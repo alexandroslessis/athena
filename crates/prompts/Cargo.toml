@@ -1,5 +1,5 @@
 [package]
-name = "hermes_prompts"
+name = "athena_prompts"
 version = "0.1.0"
 edition.workspace = true
 publish.workspace = true
@@ -11,7 +11,7 @@ workspace = true
 
 [dependencies]
 tracing.workspace = true
-hermes_memory.workspace = true
+athena_memory.workspace = true
 anyhow.workspace = true
 chrono = { workspace = true, features = ["clock"] }
 serde_json.workspace = true

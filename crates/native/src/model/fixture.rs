@@ -1,5 +1,5 @@
-//! Fake projects and threads for the gallery, the snapshots, the tests and `hermes-native
-//! --fixture`: the names are the ones in t3code's screenshots (structure, engine, hermes-rs; the
+//! Fake projects and threads for the gallery, the snapshots, the tests and `athena
+//! --fixture`: the names are the ones in t3code's screenshots (structure, engine, athena; the
 //! threads halo, ayo, hi), plus a project with no thread, an automatic repository, a "No project"
 //! thread and enough threads in one project to show "Show more". The clock is fixed
 //! ([`NOW_MS`]), so the relative times in a snapshot never change.
@@ -50,10 +50,10 @@ pub fn snapshot() -> Snapshot {
         ProjectKind::User,
     );
     let engine = project("prj_engine", "engine", r"C:\work\engine", ProjectKind::User);
-    let hermes = project(
-        "prj_hermes",
-        "hermes-rs",
-        r"C:\Users\me\repos\hermes-rs",
+    let athena = project(
+        "prj_athena",
+        "athena",
+        r"C:\Users\me\repos\athena",
         ProjectKind::User,
     );
     let docs = project("prj_docs", "docs", r"C:\work\docs", ProjectKind::User);
@@ -66,9 +66,9 @@ pub fn snapshot() -> Snapshot {
     let threads = vec![
         thread("t1", "halo", &structure, 5 * MIN),
         thread("t2", "ayo", &engine, 7 * MIN),
-        thread("t3", "hi", &hermes, 20 * HOUR),
-        thread("t4", "Fix the sidebar width", &hermes, 3 * MIN),
-        thread("t5", "Port the command palette", &hermes, DAY + HOUR),
+        thread("t3", "hi", &athena, 20 * HOUR),
+        thread("t4", "Fix the sidebar width", &athena, 3 * MIN),
+        thread("t5", "Port the command palette", &athena, DAY + HOUR),
         thread("t7", "Try the repository", &auto, 3 * DAY),
     ];
     let mut threads = threads;
@@ -79,7 +79,7 @@ pub fn snapshot() -> Snapshot {
     scratch.cwd = r"C:\Users\me".into();
     threads.push(scratch);
     Snapshot {
-        projects: vec![structure, engine, hermes, docs, auto, none],
+        projects: vec![structure, engine, athena, docs, auto, none],
         threads,
         ..Default::default()
     }
@@ -94,9 +94,9 @@ pub fn containers() -> Snapshot {
     ideas.icon = Some(crate::sidebar::data::ProjectIcon::Glyph("rocket".into()));
     let notes = ProjectItem::new("prj_notes", "notes", None, ProjectKind::User);
     let mut brainstorm = thread("t8", "Brainstorm the launch", &ideas, 2 * MIN);
-    brainstorm.cwd = r"C:\Users\me\AppData\Roaming\hermes-rs\scratch\t8".into();
+    brainstorm.cwd = r"C:\Users\me\AppData\Roaming\athena\scratch\t8".into();
     snapshot.threads.push(brainstorm);
-    snapshot.scratch = Some(r"C:\Users\me\AppData\Roaming\hermes-rs\scratch".into());
+    snapshot.scratch = Some(r"C:\Users\me\AppData\Roaming\athena\scratch".into());
     // After the user's other projects.
     snapshot.projects.insert(4, notes);
     snapshot.projects.insert(4, ideas);

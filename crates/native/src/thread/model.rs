@@ -38,7 +38,7 @@ use gpui_kit::{
 };
 
 use super::scroller::TimelineScroller;
-use hermes_core::{CoreEvent, Outcome};
+use athena_core::{CoreEvent, Outcome};
 use serde_json::Value;
 
 use super::data::{Attachment, FileChip, HistoryItem, HistoryPage, PAGE};
@@ -558,7 +558,7 @@ impl ThreadModel {
     /// Makes the thread's file in the background (`Backend::export`: the core's export over the
     /// stored messages) and tells the header ([`ThreadEvent::ExportReady`]), which asks where to
     /// save it.
-    pub fn export(&mut self, format: hermes_core::export::Format, cx: &mut Context<Self>) {
+    pub fn export(&mut self, format: athena_core::export::Format, cx: &mut Context<Self>) {
         if self.exporting {
             return;
         }
@@ -1484,7 +1484,7 @@ impl ThreadModel {
     }
 
     /// Whether the footer `key` may Retry: it is the newest turn's (a retry re-runs the last
-    /// prompt, as Hermes's `/retry`; an older turn is branched from instead) and no turn runs.
+    /// prompt; an older turn is branched from instead) and no turn runs.
     pub fn can_retry(&self, key: u64) -> bool {
         self.live.is_none()
             && self
@@ -2076,7 +2076,7 @@ impl ThreadModel {
         group.entries.iter_mut().find(|e| e.key == entry).map(f)
     }
 
-    /// A subagent's activity under the running `delegate_task` card (Hermes's `subagent.*`:
+    /// A subagent's activity under the running `delegate_task` card (the `subagent.*`:
     /// `start`, `tool`, `complete`; its thinking and progress text are not shown).
     fn subagent(&mut self, kind: &str, payload: &Value, cx: &mut Context<Self>) {
         let Some(call) = self.live.as_ref().and_then(|l| l.delegate.clone()) else {
@@ -2224,7 +2224,7 @@ impl ThreadModel {
 
     /// The footer a live turn ends with: the files its edit cards changed, its usage and
     /// duration, and the stored rows its actions name.
-    fn footer_of(&self, end: &hermes_core::TurnEnd, now_ms: i64) -> Footer {
+    fn footer_of(&self, end: &athena_core::TurnEnd, now_ms: i64) -> Footer {
         let live = self.live.as_ref();
         let mut cards: Vec<&ToolCard> = Vec::new();
         for key in live.map(|l| l.work_rows.as_slice()).unwrap_or_default() {

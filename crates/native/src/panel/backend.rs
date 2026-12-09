@@ -1,8 +1,8 @@
-//! The right panel's calls on `hermes_core`, one function each (the [`crate::model::Backend`]
+//! The right panel's calls on `athena_core`, one function each (the [`crate::model::Backend`]
 //! trait's `diff`, `revert_file`, `turn_base` and `open_in_editor` for the real core, kept out of
 //! `model/backend.rs`). They block: the panel calls them from a background task.
 //!
-//! - **Working tree:** `hermes_core::git_review::review_patch` (`git diff HEAD` and the untracked
+//! - **Working tree:** `athena_core::git_review::review_patch` (`git diff HEAD` and the untracked
 //!   files as all-added diffs). Revert is `git_review::revert` (`checkout HEAD` then `clean`):
 //!   destructive, nothing brings the file back.
 //! - **This turn:** `review_patch("lastTurn", base)` with the working tree as it was when the turn
@@ -32,9 +32,9 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use hermes_core::Core;
-use hermes_core::git::{self, GIT_TIMEOUT};
-use hermes_core::git_review;
+use athena_core::Core;
+use athena_core::git::{self, GIT_TIMEOUT};
+use athena_core::git_review;
 
 use super::fs::{self, Refused};
 use crate::settings::editor::{Editor, Plan, plan};
@@ -109,7 +109,7 @@ pub fn worktree_snapshot(cwd: &Path) -> Option<String> {
     let index = cwd.join(index.trim().replace('/', "\\"));
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let copy = std::env::temp_dir().join(format!(
-        "hermes-turn-base-{}-{}.index",
+        "athena-turn-base-{}-{}.index",
         std::process::id(),
         NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
@@ -186,7 +186,7 @@ pub fn read_diff(core: &Core, request: &DiffRequest) -> Result<DiffData, String>
                 .changes(&request.session)
                 .map_err(|e| format!("{e:#}"))?;
             let revert = match changes.source {
-                Some(hermes_runtime::changes::ChangesSource::Session) => Revert::ToThreadStart,
+                Some(athena_runtime::changes::ChangesSource::Session) => Revert::ToThreadStart,
                 _ => Revert::None,
             };
             Ok(DiffData {
@@ -451,7 +451,7 @@ pub fn revert(
 }
 
 /// Opens `path` (as the diff names it) at `line`: in Zed or VS Code when one is on the `PATH`,
-/// else with the system's default program (`hermes_core::open_file`, which shows an executable
+/// else with the system's default program (`athena_core::open_file`, which shows an executable
 /// in Explorer instead of running it). `editor` is the user's choice (Settings ▸ General). The
 /// name of what opened it.
 pub fn open_in_editor(
@@ -489,7 +489,7 @@ pub fn open_folder(core: &Core, session: &str, editor: &Editor) -> Result<String
     launch_editor(&cwd, None, editor)
 }
 
-/// Pushes the thread's branch to the upstream it has (`hermes_core::git_review::push_upstream`:
+/// Pushes the thread's branch to the upstream it has (`athena_core::git_review::push_upstream`:
 /// that branch alone, never forced, no tags, no new upstream, no prompt, a time limit). What
 /// happened, as a sentence; git's refusal (credentials in URLs masked) otherwise.
 pub fn push(core: &Core, session: &str) -> Result<String, String> {
@@ -516,8 +516,8 @@ fn launch_editor(file: &Path, line: Option<u32>, editor: &Editor) -> Result<Stri
             .map_err(|e| format!("{} did not start: {e}", command.editor))?;
         return Ok(command.editor);
     }
-    let plan = hermes_core::open_file::plan(&file.to_string_lossy())?;
-    hermes_core::open_file::run(&plan)?;
+    let plan = athena_core::open_file::plan(&file.to_string_lossy())?;
+    athena_core::open_file::run(&plan)?;
     Ok("the default app".to_string())
 }
 

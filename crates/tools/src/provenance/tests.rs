@@ -19,13 +19,13 @@ fn a_skill_without_sources_gets_the_block_before_the_closing_line() {
 #[test]
 fn user_written_frontmatter_is_untouched_except_for_the_appended_block() {
     // Comments, odd key order, mixed quoting, a folded description, extra spaces.
-    let user = "---\n# my deploy skill\nname:   'deploy'\ndescription: >\n  Use when deploying\n  the app.\n\ntags: [a,   b]  # keep\nversion: 1.0\nmetadata:\n    hermes:\n        tags: [x]\n---\n\n# Body\n---\nnot frontmatter\n";
+    let user = "---\n# my deploy skill\nname:   'deploy'\ndescription: >\n  Use when deploying\n  the app.\n\ntags: [a,   b]  # keep\nversion: 1.0\nmetadata:\n    athena:\n        tags: [x]\n---\n\n# Body\n---\nnot frontmatter\n";
     let out = append_source(user, &note("why")).unwrap();
     let (head, tail) = out.split_once("sources:\n").unwrap();
     // Everything before and after the new block is the original, byte for byte.
     assert_eq!(
         head,
-        "---\n# my deploy skill\nname:   'deploy'\ndescription: >\n  Use when deploying\n  the app.\n\ntags: [a,   b]  # keep\nversion: 1.0\nmetadata:\n    hermes:\n        tags: [x]\n"
+        "---\n# my deploy skill\nname:   'deploy'\ndescription: >\n  Use when deploying\n  the app.\n\ntags: [a,   b]  # keep\nversion: 1.0\nmetadata:\n    athena:\n        tags: [x]\n"
     );
     assert!(
         tail.ends_with("---\n\n# Body\n---\nnot frontmatter\n"),

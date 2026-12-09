@@ -307,7 +307,7 @@ fn the_keys_walk_the_tree_open_folders_and_open_files() {
 
 #[core::prelude::v1::test]
 fn refresh_lists_the_open_folders_again_and_keeps_the_rows() {
-    let dir = hermes_testdir::tempdir().unwrap();
+    let dir = athena_testdir::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join("src")).unwrap();
     std::fs::write(dir.path().join("src/a.rs"), "").unwrap();
     let mut rig = files_rig(MEDIUM);

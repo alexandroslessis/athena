@@ -13,7 +13,7 @@ use gpui_kit::{
     AnyWindowHandle, AppContext as _, Entity, HeadlessAppContext, Window,
     test::{TestEventExt as _, TestWindowExt as _},
 };
-use hermes_core::CoreEvent;
+use athena_core::CoreEvent;
 
 use super::data::{NO_PROJECT, Op, RowKey, Snapshot};
 use super::*;
@@ -200,7 +200,7 @@ fn rows_have_t3codes_heights_and_line_up_with_their_folder() {
     check.same_height(&[
         "folder-prj_structure",
         "folder-prj_engine",
-        "folder-prj_hermes",
+        "folder-prj_athena",
     ]);
     check.assert();
     assert_eq!(
@@ -228,7 +228,7 @@ fn rows_have_t3codes_heights_and_line_up_with_their_folder() {
     let edges = [
         layout.bounds("thread-t1"),
         layout.bounds("thread-t4"),
-        layout.bounds("folder-prj_hermes"),
+        layout.bounds("folder-prj_athena"),
     ];
     for b in &edges {
         assert_eq!(b.origin.x, edges[0].origin.x);
@@ -240,7 +240,7 @@ fn rows_have_t3codes_heights_and_line_up_with_their_folder() {
         .inside("thread-t1", "sidebar")
         .inside("title-t1", "thread-t1")
         .inside("slot-t1", "thread-t1")
-        .no_overflow("name-prj_hermes")
+        .no_overflow("name-prj_athena")
         .same_row("title-t1", "slot-t1");
     check.assert();
 }
@@ -395,7 +395,7 @@ fn the_empty_project_says_so_and_no_project_is_last() {
     let layout = rig.layout();
     assert!(layout.get("empty-prj_docs").is_ok());
     let none = layout.bounds(&format!("folder-{NO_PROJECT}"));
-    for folder in ["prj_structure", "prj_engine", "prj_hermes", "prj_docs"] {
+    for folder in ["prj_structure", "prj_engine", "prj_athena", "prj_docs"] {
         assert!(layout.bounds(&format!("folder-{folder}")).origin.y < none.origin.y);
     }
 }
@@ -443,7 +443,7 @@ fn left_and_right_close_and_open_a_folder_and_the_choice_is_reported() {
         });
     }
     rig.focus();
-    rig.press("down"); // the first folder: hermes-rs (its newest thread is the newest)
+    rig.press("down"); // the first folder: athena (its newest thread is the newest)
     let RowKey::Folder(project) = rig.cursor().unwrap() else {
         panic!("a folder")
     };
@@ -458,7 +458,7 @@ fn left_and_right_close_and_open_a_folder_and_the_choice_is_reported() {
         layout.get(&format!("count-{project}")).is_ok(),
         "a closed folder counts"
     );
-    assert!(layout.get("thread-t4").is_err() || project != "prj_hermes");
+    assert!(layout.get("thread-t4").is_err() || project != "prj_athena");
     rig.press("right");
     assert!(!rig.with(|s, _, _| s.prefs().collapsed.contains(&project)));
     assert!(rig.layout().get(&format!("count-{project}")).is_err());
@@ -572,7 +572,7 @@ fn archive_pin_and_move_reach_the_backend_as_the_right_operations() {
     rig.with(|s, _, cx| s.toggle_pin("t2", cx));
     rig.with(|s, _, cx| s.move_to_project("t3", "prj_engine", cx));
     // Not moves: the same project, a group without a folder.
-    rig.with(|s, _, cx| s.move_to_project("t4", "prj_hermes", cx));
+    rig.with(|s, _, cx| s.move_to_project("t4", "prj_athena", cx));
     rig.with(|s, _, cx| s.move_to_project("t4", NO_PROJECT, cx));
     assert_eq!(
         rig.ops(),
@@ -740,7 +740,7 @@ fn core_events_set_the_marks_and_a_few_become_toasts() {
     rig.backend.emit(CoreEvent::Settled {
         session_id: "t3".into(),
         prompt_id: "p".into(),
-        kind: hermes_core::QuestionKind::Approval,
+        kind: athena_core::QuestionKind::Approval,
     });
     rig.backend.emit(CoreEvent::TitleChanged {
         session_id: "t1".into(),
@@ -820,16 +820,16 @@ fn opening_a_thread_and_a_new_thread_choose_what_the_main_area_shows() {
 
 #[cfg(windows)]
 #[core::prelude::v1::test]
-fn a_second_app_on_the_data_folder_is_told_hermes_is_open() {
-    let dir = hermes_testdir::tempdir().unwrap();
-    let first = hermes_core::AppLock::acquire(dir.path()).unwrap();
+fn a_second_app_on_the_data_folder_is_told_athena_is_open() {
+    let dir = athena_testdir::tempdir().unwrap();
+    let first = athena_core::AppLock::acquire(dir.path()).unwrap();
     assert!(first.is_held());
-    let refused = hermes_core::AppLock::acquire(dir.path())
+    let refused = athena_core::AppLock::acquire(dir.path())
         .err()
         .expect("refused");
-    assert!(refused.to_string().contains("Hermes is already open"));
+    assert!(refused.to_string().contains("Athena is already open"));
     drop(first);
-    assert!(hermes_core::AppLock::acquire(dir.path()).unwrap().is_held());
+    assert!(athena_core::AppLock::acquire(dir.path()).unwrap().is_held());
 }
 
 // --- review (CP3.1): ordering, focus, side data ---------------------------------------------
@@ -1171,7 +1171,7 @@ fn the_dialog_is_driven_by_clicks_and_escape_closes_it() {
 fn a_refused_picture_says_why_and_is_not_kept() {
     let mut rig = rig();
     rig.with(|s, window, cx| s.open_new_project(window, cx));
-    let dir = hermes_testdir::tempdir().unwrap();
+    let dir = athena_testdir::tempdir().unwrap();
     let text = dir.path().join("notes.txt");
     std::fs::write(&text, "not a picture").unwrap();
     rig.in_dialog(|d, _, cx| d.set_picture(text.clone(), cx));
@@ -1360,8 +1360,8 @@ fn a_store_that_cannot_be_read_says_so_instead_of_an_empty_list() {
 // --- the real core --------------------------------------------------------------------------
 
 mod core_backend {
-    use hermes_core::{Core, NewSession};
-    use hermes_runtime::{ProviderConfig, RuntimeConfig};
+    use athena_core::{Core, NewSession};
+    use athena_runtime::{ProviderConfig, RuntimeConfig};
 
     use super::super::data::{NO_PROJECT, Op, ProjectKind};
     use crate::model::{Backend, CoreBackend};
@@ -1371,8 +1371,8 @@ mod core_backend {
         backend: CoreBackend,
         // After the core: the runtime holds files in these until it drops. The folders last.
         _runtime: tokio::runtime::Runtime,
-        work: hermes_testdir::TestDir,
-        _data: hermes_testdir::TestDir,
+        work: athena_testdir::TestDir,
+        _data: athena_testdir::TestDir,
     }
 
     fn fx() -> Fx {
@@ -1381,7 +1381,7 @@ mod core_backend {
             .enable_all()
             .build()
             .unwrap();
-        let data = hermes_testdir::tempdir().unwrap();
+        let data = athena_testdir::tempdir().unwrap();
         let config = RuntimeConfig {
             data_dir: data.path().to_path_buf(),
             ..RuntimeConfig::for_current_user().unwrap()
@@ -1391,7 +1391,7 @@ mod core_backend {
         Fx {
             backend: CoreBackend::new(core.clone()),
             core,
-            work: hermes_testdir::tempdir().unwrap(),
+            work: athena_testdir::tempdir().unwrap(),
             _runtime: runtime,
             _data: data,
         }
@@ -1541,7 +1541,7 @@ mod core_backend {
     fn a_broken_projects_file_is_said_and_kept_and_network_folders_are_refused() {
         let f = fx();
         assert!(f.backend.snapshot().unwrap().problem.is_none());
-        let file = f._data.path().join(hermes_core::project_data::FILE);
+        let file = f._data.path().join(athena_core::project_data::FILE);
         std::fs::write(&file, "{ \"sessions\": ").unwrap();
         let snap = f.backend.snapshot().unwrap();
         assert!(
@@ -1871,14 +1871,14 @@ mod core_backend {
     }
 
     /// Fills a data folder with a synthetic history for running the app on it
-    /// (`HERMES_NATIVE_SEED=<folder>`: an empty folder of your own such as
+    /// (`ATHENA_NATIVE_SEED=<folder>`: an empty folder of your own such as
     /// `target\native-test-seed`, never the real one): three projects, fifty threads with mixed
     /// titles (emoji, a newline, a very long one, an untitled one), some pinned, some archived,
-    /// eight in no project. `cargo test -p hermes-native seed_synthetic -- --ignored --nocapture`.
+    /// eight in no project. `cargo test -p athena seed_synthetic -- --ignored --nocapture`.
     #[core::prelude::v1::test]
-    #[ignore = "needs HERMES_NATIVE_SEED"]
+    #[ignore = "needs ATHENA_NATIVE_SEED"]
     fn seed_synthetic_data_folder() {
-        let Some(folder) = std::env::var_os("HERMES_NATIVE_SEED") else {
+        let Some(folder) = std::env::var_os("ATHENA_NATIVE_SEED") else {
             return;
         };
         let folder = std::path::PathBuf::from(folder);
@@ -2007,21 +2007,21 @@ mod core_backend {
     }
 }
 
-/// Opens the core on a COPY of a data folder (`HERMES_NATIVE_COPY=<folder>`, never the real one)
-/// and prints what the sidebar would list. `cargo test -p hermes-native real_copy -- --ignored --nocapture`.
+/// Opens the core on a COPY of a data folder (`ATHENA_NATIVE_COPY=<folder>`, never the real one)
+/// and prints what the sidebar would list. `cargo test -p athena real_copy -- --ignored --nocapture`.
 #[core::prelude::v1::test]
-#[ignore = "needs HERMES_NATIVE_COPY"]
+#[ignore = "needs ATHENA_NATIVE_COPY"]
 fn real_copy_lists_projects_and_threads() {
     use crate::model::{Backend, CoreBackend};
-    let Some(folder) = std::env::var_os("HERMES_NATIVE_COPY") else {
+    let Some(folder) = std::env::var_os("ATHENA_NATIVE_COPY") else {
         return;
     };
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let config = hermes_runtime::RuntimeConfig {
+    let config = athena_runtime::RuntimeConfig {
         data_dir: folder.into(),
-        ..hermes_runtime::RuntimeConfig::for_current_user().unwrap()
+        ..athena_runtime::RuntimeConfig::for_current_user().unwrap()
     };
-    let core = hermes_core::Core::new(config, runtime.handle().clone()).unwrap();
+    let core = athena_core::Core::new(config, runtime.handle().clone()).unwrap();
     println!(
         "raw sessions: {:?}",
         core.runtime().store().list_sessions(5).map(|v| v.len())

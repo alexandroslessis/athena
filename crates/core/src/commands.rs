@@ -1,40 +1,33 @@
-//! The composer's `/` menu: the catalog (the coding commands, `/import-hermes`, `/sandbox`, and the
+//! The composer's `/` menu: the catalog (the coding commands, `/sandbox`, and the
 //! runtime's skills and bundles), completions as the user types, and running a pick
 //! ([`Core::run_command`]): a coding command answers with a prompt to send, a skill with the
 //! loaded skill (sent as the prompt), a built-in report (`/status`, `/context`, `/usage`,
-//! `/insights`, `/diff`, `/tools`, `/memory`, `/sandbox`, `/refine`, `/import-hermes`) with text
-//! the chat shows as a note. Hermes's built-in commands the page runs itself (`/new`, `/model`,
+//! `/insights`, `/diff`, `/tools`, `/memory`, `/sandbox`, `/refine`) with text
+//! The chat shows as a note. the built-in commands the page runs itself (`/new`, `/model`,
 //! ...) never reach here. Also: what a typed message was as a command (the transcript and titles
 //! show `/name instruction` for a message that loaded a skill, a bundle or a coding command's
 //! prompt), and `/review`'s reviewer briefing.
 //!
 //! What the commands need from the front end (the model's context window, the provider a session
-//! talks to, the importer of the original Hermes's sessions) is a [`CommandEnv`]; [`CoreCommands`]
+//! talks to, ...) is a [`CommandEnv`]; [`CoreCommands`]
 //! is the one over the core's own Settings, which every front end can use.
-//!
-//! Hermes: `tui_gateway/methods_complete.py` (`complete.slash`), `tui_gateway/command_discovery.py`,
-//! `tui_gateway/server.py` (`slash.exec`, `command.dispatch`), `hermes_cli/commands.py` (the
-//! coding commands), `cli_commands_mixin.py` (the reports), `tools/skills_tool.py` (the skill
-//! invocation a message carries), `agent/review.py` (`snapshot_recent_messages`,
-//! `collect_parent_loaded_skills`).
 
 use std::path::Path;
 use std::sync::Arc;
 
-use hermes_llm::conversation::message::{Message, MessageContent};
-use hermes_runtime::{ProviderConfig, TurnOptions};
-use hermes_tools::SkillStore;
+use athena_llm::conversation::message::{Message, MessageContent};
+use athena_runtime::{ProviderConfig, TurnOptions};
+use athena_tools::SkillStore;
 use serde_json::Value;
 
 use crate::Core;
 
-/// The built-in commands this backend runs and offers in the `/` menu: Hermes's coding commands
-/// ([`coding_command`]), as `hermes_cli/commands.py` describes them, and `/import-hermes` and
-/// `/sandbox` (ours).
-pub const CODING_COMMANDS: [(&str, &str); 6] = [
+/// The built-in commands this backend runs and offers in the `/` menu: the coding commands
+/// ([`coding_command`]) and `/sandbox` (ours).
+pub const CODING_COMMANDS: [(&str, &str); 5] = [
     (
         "plan",
-        "Write a markdown implementation plan to .hermes/plans/ without executing anything",
+        "Write a markdown implementation plan to .athena/plans/ without executing anything",
     ),
     (
         "init",
@@ -47,10 +40,6 @@ pub const CODING_COMMANDS: [(&str, &str); 6] = [
     (
         "learn",
         "Learn a reusable skill from anything you describe (dirs, URLs, this chat, notes)",
-    ),
-    (
-        "import-hermes",
-        "Import every session from the original Hermes on this computer",
     ),
     (
         "sandbox",
@@ -119,7 +108,7 @@ pub fn entries(skills: &SkillStore) -> Vec<CommandEntry> {
         };
         entry(skill.name, skill.description, origin)
     }));
-    // A skill named like a coding command can't be run by name (the command wins, as in Hermes).
+    // A skill named like a coding command can't be run by name.
     let builtin = |name: &str| CODING_COMMANDS.iter().any(|(command, _)| *command == name);
     out.retain(|e| e.origin == Origin::Builtin || !builtin(&e.name));
     out
@@ -196,15 +185,13 @@ pub trait CommandEnv: Send + Sync {
     async fn context_length(&self, provider: &str, model: &str) -> usize;
     /// The provider a session's turns go to and the options a turn of it would get now.
     fn route(&self, session_id: &str) -> Result<(ProviderConfig, TurnOptions), CommandError>;
-    /// `/import-hermes`: imports every session of the original Hermes; the report.
-    async fn import_hermes(&self) -> Result<String, CommandError>;
 }
 
-/// The context window assumed when a provider lists none (Hermes's `DEFAULT_FALLBACK_CONTEXT`).
+/// The context window assumed when a provider lists none.
 pub const FALLBACK_CONTEXT: usize = 256_000;
 
 /// The [`CommandEnv`] over the core's own Settings: what every front end that has no Settings of
-/// its own to give uses (a model's window, a session's provider and options, the importer).
+/// its own to give uses (a model's window, a session's provider and options).
 pub struct CoreCommands {
     core: Arc<Core>,
     settings: crate::providers::Settings,
@@ -238,53 +225,9 @@ impl CommandEnv for CoreCommands {
             .map_err(|e| CommandError::Failed(e.to_string()))?;
         Ok((provider, self.core.turn_options(session_id)))
     }
-
-    /// Every session of the original Hermes not imported yet (`hermes_import.rs`).
-    async fn import_hermes(&self) -> Result<String, CommandError> {
-        let (provider, model) = self
-            .core
-            .import_route(&self.settings)
-            .map_err(|e| CommandError::Failed(e.to_string()))?;
-        let runtime = self.core.runtime().clone();
-        let data_dir = self.core.data_dir().to_path_buf();
-        let found = tokio::task::spawn_blocking(move || {
-            let sources = crate::hermes_import::sources();
-            let target = crate::hermes_import::Target {
-                runtime: &runtime,
-                provider,
-                model,
-                data_dir: &data_dir,
-            };
-            (sources, crate::hermes_import::import_all(&target))
-        })
-        .await;
-        match found {
-            Ok((sources, _)) if sources.is_empty() => Ok(
-                "No Hermes data found here (looked in HERMES_HOME, %LOCALAPPDATA%\\hermes and ~\\.hermes)."
-                    .to_string(),
-            ),
-            Ok((sources, (imported, already, failed))) => {
-                let mut text = format!(
-                    "Imported {imported} session{} from Hermes ({} database{}); {already} already here.",
-                    if imported == 1 { "" } else { "s" },
-                    sources.len(),
-                    if sources.len() == 1 { "" } else { "s" },
-                );
-                if !failed.is_empty() {
-                    text.push_str(&format!(
-                        "\nNot imported ({}):\n{}",
-                        failed.len(),
-                        failed.join("\n")
-                    ));
-                }
-                Ok(text)
-            }
-            Err(e) => Err(CommandError::Failed(e.to_string())),
-        }
-    }
 }
 
-/// `/plan`, `/init`, `/learn`: Hermes's `send` dispatch, a prompt sent as a normal turn (the agent
+/// `/plan`, `/init`, `/learn`: the `send` dispatch, a prompt sent as a normal turn (the agent
 /// does the work with its own tools), shown as the command typed. `/review` sends itself
 /// (`/review [instructions]`): the turn starts its reviewer (`Core::submit`). `None` for another
 /// command; `cwd` and `existing_agents` are the session's folder and its AGENTS.md.
@@ -294,7 +237,7 @@ pub fn coding_command(
     cwd: &str,
     existing_agents: Option<&str>,
 ) -> Option<CommandOutcome> {
-    use hermes_prompts::{coding, review};
+    use athena_prompts::{coding, review};
     let argument = argument.trim();
     let message = match name.trim_start_matches('/') {
         "plan" => coding::plan_message(argument),
@@ -312,9 +255,9 @@ pub fn coding_command(
 /// The command a stored message was typed as (`/name instruction`) when it loads a skill or a
 /// bundle; `None` for an ordinary message. The transcript and titles show the command.
 pub fn typed_command(text: &str) -> Option<String> {
-    use hermes_prompts::{coding, review};
-    let (command, argument) = hermes_tools::describe_bundle_invocation(text)
-        .or_else(|| hermes_tools::skills::describe_invocation(text))
+    use athena_prompts::{coding, review};
+    let (command, argument) = athena_tools::describe_bundle_invocation(text)
+        .or_else(|| athena_tools::skills::describe_invocation(text))
         // The coding commands send a prompt of their own (`coding_command`).
         .or_else(|| coding::plan_request(text).map(|task| ("plan".to_string(), task)))
         .or_else(|| coding::init_request(text).map(|notes| ("init".to_string(), notes)))
@@ -348,7 +291,7 @@ pub fn review_task(messages: &[Message], instructions: &str) -> (String, String)
             let text = text.join("\n");
             // What the user wrote, without the skills the local index attached.
             let text = if is_user {
-                hermes_runtime::preinject::strip(m, text)
+                athena_runtime::preinject::strip(m, text)
             } else {
                 text
             };
@@ -357,7 +300,7 @@ pub fn review_task(messages: &[Message], instructions: &str) -> (String, String)
             let text = typed_command(&text).unwrap_or(text);
             (!text.is_empty()).then_some((is_user, text))
         })
-        .take(hermes_prompts::coding::REVIEW_CONTEXT_MESSAGES)
+        .take(athena_prompts::coding::REVIEW_CONTEXT_MESSAGES)
         .collect();
     recent.reverse();
     let mut skills: Vec<String> = Vec::new();
@@ -370,7 +313,7 @@ pub fn review_task(messages: &[Message], instructions: &str) -> (String, String)
     for message in messages {
         if let Some(names) = message
             .metadata
-            .operation_note(hermes_runtime::preinject::NOTE, "skills")
+            .operation_note(athena_runtime::preinject::NOTE, "skills")
             .and_then(Value::as_array)
         {
             names.iter().filter_map(Value::as_str).for_each(&mut add);
@@ -393,7 +336,7 @@ pub fn review_task(messages: &[Message], instructions: &str) -> (String, String)
             add(name);
         }
     }
-    hermes_prompts::coding::review_task(&recent, instructions, &skills)
+    athena_prompts::coding::review_task(&recent, instructions, &skills)
 }
 
 /// `name argument` split as the `/` menu sends it: the name without its slash, the rest trimmed.
@@ -506,7 +449,7 @@ impl Core {
         coding_command(name, argument, &cwd, existing.as_deref()).map(Ok)
     }
 
-    /// A skill or bundle as Hermes's `skill` dispatch: its loaded message. Blocking.
+    /// A skill or bundle: its loaded message. Blocking.
     pub fn skill_command(&self, name: &str, argument: &str) -> Option<CommandOutcome> {
         let name = name.trim_start_matches('/');
         let invocation = format!("/{name} {argument}").trim_end().to_string();
@@ -519,7 +462,7 @@ impl Core {
         })
     }
 
-    /// Hermes's built-in commands that report on the session (shown as a note in the chat), and
+    /// The built-in commands that report on the session (shown as a note in the chat), and
     /// `/refine`, which starts a review. `None` for anything else.
     async fn report(
         self: &Arc<Self>,
@@ -534,8 +477,6 @@ impl Core {
                 .ok_or(CommandError::Invalid("session_id is required".into()))
         };
         let output = match name {
-            // Every session of the original Hermes not imported yet.
-            "import-hermes" => env.import_hermes().await,
             // The shell sandbox (`terminal.sandbox`, Phase 15). The record and the labels are
             // files: off the async workers.
             "sandbox" => {
@@ -732,7 +673,7 @@ impl Core {
                 .staging()
                 .list()
                 .iter()
-                .filter(|item| item.kind == hermes_tools::staging::Kind::Memory)
+                .filter(|item| item.kind == athena_tools::staging::Kind::Memory)
                 .count();
             (memory.pending(), gate, staged)
         })
@@ -765,10 +706,10 @@ impl Core {
 
 /// `/sandbox` (the level, the grants and the labelled folders) and `/sandbox remove-labels`.
 pub fn sandbox_text(data_dir: &Path, arg: &str) -> String {
-    use hermes_tools::sandbox_labels;
-    let level = match hermes_tools::sandbox_level() {
-        hermes_tools::Sandbox::Low => "low",
-        hermes_tools::Sandbox::Off => "off",
+    use athena_tools::sandbox_labels;
+    let level = match athena_tools::sandbox_level() {
+        athena_tools::Sandbox::Low => "low",
+        athena_tools::Sandbox::Off => "off",
     };
     let listed = |out: &mut Vec<String>, paths: &[std::path::PathBuf]| {
         out.extend(paths.iter().map(|p| format!("  {}", p.display())));
@@ -924,8 +865,8 @@ mod tests {
         assert_eq!(split_command("status"), ("status", ""));
     }
 
-    fn store_with(skills: &[(&str, &str)]) -> (SkillStore, hermes_testdir::TestDir) {
-        let root = hermes_testdir::tempdir().unwrap();
+    fn store_with(skills: &[(&str, &str)]) -> (SkillStore, athena_testdir::TestDir) {
+        let root = athena_testdir::tempdir().unwrap();
         for (name, description) in skills {
             let dir = root.path().join(name);
             std::fs::create_dir_all(&dir).unwrap();

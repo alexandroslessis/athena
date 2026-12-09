@@ -1,14 +1,14 @@
-//! Hermes's background memory/skill review (`agent/background_review.py`, MIT): after a turn,
+//! The background memory/skill review: after a turn,
 //! the conversation is replayed with a review prompt to a copy of the agent, which may save
 //! memories and improve skills. The copy has the session's frozen prompt and tool list (so its
 //! requests reuse the prompt cache), may only dispatch the review tools, and its messages never
 //! join the session. `/refine` runs the same review on request.
 //!
 //! Phase 7 (`docs/backend/PHASES.md`) diverges on when it runs (`budget.review_mode`): under
-//! `nudges` (the `balanced` and `tokens` profiles) Hermes's counters start it as before and a
+//! `nudges` (the `balanced` and `tokens` profiles) the counters start it as before and a
 //! learning-signal score at the threshold (`signals.rs`) starts it too, and a finished review of
-//! memory and skills marks the signals it saw reviewed; under `agentic` it is exactly Hermes's
-//! (kept for comparison, to be deleted a few weeks after Phase 7); under `idle_once` (the
+//! memory and skills marks the signals it saw reviewed; under `agentic` it is the plain
+//! interval review; under `idle_once` (the
 //! `requests` profile) only `/refine` runs it, and the evidence review (`review_once.rs`,
 //! scheduled by `review_schedule.rs`) replaces it.
 
@@ -16,14 +16,14 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use anyhow::Result;
-use hermes_agent::inference::InferenceRunner;
-use hermes_agent::operation::Emitter;
-use hermes_agent::tool::{ToolOperation, ToolProvider};
-use hermes_llm::base::Provider;
-use hermes_llm::conversation::message::{Message, MessageContent};
-use hermes_llm::model::ModelConfig;
-use hermes_store::Store;
-use hermes_tools::{ReviewTools, SessionTools, UserBridge};
+use athena_agent::inference::InferenceRunner;
+use athena_agent::operation::Emitter;
+use athena_agent::tool::{ToolOperation, ToolProvider};
+use athena_llm::base::Provider;
+use athena_llm::conversation::message::{Message, MessageContent};
+use athena_llm::model::ModelConfig;
+use athena_store::Store;
+use athena_tools::{ReviewTools, SessionTools, UserBridge};
 use serde_json::Value;
 use tokio::sync::mpsc;
 
@@ -33,14 +33,14 @@ use crate::session_actor::{Command, SessionHandle};
 
 /// How often a paused review checks whether the turn that paused it has ended.
 const PAUSE_POLL: std::time::Duration = std::time::Duration::from_millis(100);
-/// Model calls one review may make (Hermes's `_REVIEW_MAX_ITERATIONS`).
+/// Model calls one review may make.
 const REVIEW_MAX_ITERATIONS: u32 = 16;
-/// User turns between memory reviews (Hermes's `memory.nudge_interval`).
+/// User turns between memory reviews.
 pub const MEMORY_NUDGE_INTERVAL: u32 = 10;
 /// Model calls without a `skill_manage` before a skill review (`skills.creation_nudge_interval`).
 pub const SKILL_NUDGE_INTERVAL: u32 = 10;
 
-/// Hermes's nudge counters for one session.
+/// The nudge counters for one session.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Nudges {
     pub turns_since_memory: u32,
@@ -49,7 +49,7 @@ pub struct Nudges {
 
 impl Nudges {
     /// Counters for a session reopened with `user_turns` turns behind it: the memory counter
-    /// resumes where the turn count leaves it, as Hermes hydrates it from history.
+    /// resumes where the turn count leaves it.
     pub fn resumed(user_turns: usize) -> Self {
         Self {
             turns_since_memory: (user_turns as u32) % MEMORY_NUDGE_INTERVAL,
@@ -226,7 +226,7 @@ async fn review(job: ReviewJob) -> Result<(Vec<String>, Option<u64>)> {
         }
     };
     let reviewed = conversation.messages().len();
-    let prompt = hermes_prompts::review::review_message(memory, skills, focus.as_deref());
+    let prompt = athena_prompts::review::review_message(memory, skills, focus.as_deref());
     conversation.push(
         Message::user()
             .with_text(prompt)
@@ -235,7 +235,7 @@ async fn review(job: ReviewJob) -> Result<(Vec<String>, Option<u64>)> {
     // The review has the whole tool list (`skill_manage` among it): the deferred-tools block of a
     // `tokens` session's prompt, which says the opposite, is left out (Phase 11).
     let mut record = session.record.lock().clone();
-    record.system_prompt = hermes_prompts::deferred::strip_block(&record.system_prompt);
+    record.system_prompt = athena_prompts::deferred::strip_block(&record.system_prompt);
     let fork = Arc::new(OpenSession::new(
         record,
         conversation,
@@ -310,7 +310,7 @@ async fn review(job: ReviewJob) -> Result<(Vec<String>, Option<u64>)> {
     Ok((summarize(messages.get(reviewed..).unwrap_or_default()), covered))
 }
 
-/// Hermes's `summarize_background_review_actions`: one line per change the review's memory and
+/// The `summarize_background_review_actions`: one line per change the review's memory and
 /// skill calls made, without repeats.
 pub fn summarize(messages: &[Arc<Message>]) -> Vec<String> {
     let mut calls: HashMap<String, (String, Value)> = HashMap::new();
@@ -404,7 +404,7 @@ fn action_lines(name: &str, args: &Value, data: &Value) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hermes_llm::conversation::message::Message;
+    use athena_llm::conversation::message::Message;
     use rmcp::model::{CallToolRequestParams, CallToolResult, ContentBlock};
     use serde_json::json;
 
@@ -452,7 +452,7 @@ mod tests {
             result("e", json!({"success": false, "error": "no"})),
         ];
         assert_eq!(
-            summarize(&hermes_llm::conversation::arcs(messages)),
+            summarize(&athena_llm::conversation::arcs(messages)),
             vec![
                 "Skill 'deploy' patched",
                 "Skill 'deploy' written (references/ci.md)",
@@ -463,26 +463,26 @@ mod tests {
     }
 
     #[test]
-    fn nudges_follow_hermes() {
+    fn nudges_follow_reference() {
         let mut nudges = Nudges::resumed(19);
         assert_eq!(nudges.turns_since_memory, 9);
         assert!(nudges.tick_memory());
         assert_eq!(nudges.turns_since_memory, 0);
 
-        let calls = hermes_llm::conversation::arcs(
+        let calls = athena_llm::conversation::arcs(
             (0..9).map(|i| call(&i.to_string(), "terminal", json!({}))),
         );
         assert!(!nudges.finish_turn(&calls));
         assert_eq!(nudges.iters_since_skill, 9);
         // A skill_manage call resets the count.
-        assert!(!nudges.finish_turn(&hermes_llm::conversation::arcs([call(
+        assert!(!nudges.finish_turn(&athena_llm::conversation::arcs([call(
             "s",
             "skill_manage",
             json!({})
         )])));
         assert_eq!(nudges.iters_since_skill, 0);
         assert!(
-            nudges.finish_turn(&hermes_llm::conversation::arcs((0..10).map(|i| call(
+            nudges.finish_turn(&athena_llm::conversation::arcs((0..10).map(|i| call(
                 &i.to_string(),
                 "read_file",
                 json!({})

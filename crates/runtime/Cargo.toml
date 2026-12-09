@@ -1,5 +1,5 @@
 [package]
-name = "hermes_runtime"
+name = "athena_runtime"
 version = "0.1.0"
 edition.workspace = true
 publish.workspace = true
@@ -14,14 +14,14 @@ anyhow.workspace = true
 async-trait.workspace = true
 chrono = { workspace = true, features = ["clock"] }
 dirs.workspace = true
-hermes_agent.workspace = true
+athena_agent.workspace = true
 futures.workspace = true
 uuid = { workspace = true, features = ["v4"] }
-hermes_llm.workspace = true
-hermes_memory.workspace = true
-hermes_prompts.workspace = true
-hermes_store.workspace = true
-hermes_tools.workspace = true
+athena_llm.workspace = true
+athena_memory.workspace = true
+athena_prompts.workspace = true
+athena_store.workspace = true
+athena_tools.workspace = true
 ignore.workspace = true
 parking_lot.workspace = true
 # `signals.rs` matches words (`\b`, case-insensitive letters), which needs the Unicode tables.
@@ -35,7 +35,7 @@ tokio-util.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
-hermes_testdir.workspace = true
+athena_testdir.workspace = true
 image.workspace = true
 # turns.rs backdates `memory.db` rows to test the hygiene pass.
 rusqlite.workspace = true

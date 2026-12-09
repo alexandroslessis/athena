@@ -17,7 +17,7 @@
 //! * a test binary that exits while the reaper still has folders leaves those (the last test or
 //!   two of a run at most); `scripts/clean-test-temp.ps1` sweeps them;
 //! * its name is `tempfile`'s default (`.tmpXXXX`) on purpose: some tests read the workspace
-//!   folder's name as words (the local skill retrieval), and a prefix such as `hermes-test-`
+//!   folder's name as words (the local skill retrieval), and a prefix such as `athena-test-`
 //!   made "hello" attach the `test-driven-development` skill. `scripts/test.ps1` keeps every test
 //!   run's folders in one place and sweeps them instead.
 //!
@@ -135,7 +135,7 @@ impl Reaper {
                 if since.elapsed() >= REAP_FOR {
                     // Not a panic, but loud: the test output names the folder.
                     eprintln!(
-                        "hermes_testdir: could not remove {}; a file in it is still open. \
+                        "athena_testdir: could not remove {}; a file in it is still open. \
                          Declare the TestDir after whatever holds files open, so it drops last.",
                         path.display()
                     );
@@ -158,7 +158,7 @@ fn reaper() -> &'static Reaper {
             wake: std::sync::Condvar::new(),
         }));
         std::thread::Builder::new()
-            .name("hermes_testdir-reaper".into())
+            .name("athena_testdir-reaper".into())
             .spawn(move || reaper.run())
             .expect("start the test-folder reaper");
         reaper

@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, HeadlessAppContext, px, size};
-use hermes_core::{CoreEvent, QuestionKind};
+use athena_core::{CoreEvent, QuestionKind};
 
 use crate::model::{AppModel, FixtureBackend, fixture};
 use crate::notify::{Attention, HOLD, Notifier};
@@ -163,7 +163,7 @@ fn a_background_thread_that_waits_flashes_the_taskbar_and_shows_one_notice() {
     // What waits, never the command line itself (a toast shows on the lock screen).
     assert!(toasts[0].body.contains("command"), "{}", toasts[0].body);
     assert!(!toasts[0].text().contains("rm -rf build"), "{}", toasts[0].text());
-    assert!(toasts[0].heading().starts_with("Hermes: "));
+    assert!(toasts[0].heading().starts_with("Athena: "));
     assert!(!toasts[0].title.is_empty());
     // The window is in front: nothing to flash for.
     assert_eq!(rig.flashes(), 0);

@@ -1,8 +1,7 @@
-//! `hermes_core`: the backend's application layer, one crate every front end calls. The Tauri
+//! `athena_core`: the backend's application layer, one crate every front end calls. The Tauri
 //! page's gateway (`crates/desktop/src/gateway/`), the ACP agent (through that gateway) and the
 //! native UI (`crates/native`) all reach the runtime through a [`Core`]: typed Rust calls and one
-//! event stream ([`CoreEvent`]), no JSON-RPC and no Hermes field names. Those (the protocol's
-//! *shape*) stay in `crates/desktop`; the *logic* lives here.
+//! event stream ([`CoreEvent`]), no JSON-RPC and no protocol field names.
 //!
 //! What it holds beside the runtime: the questions waiting for the user (the runtime's
 //! `UserBridge`, `questions.rs`), the event bus (`events.rs`), and the side files the store's frozen
@@ -20,8 +19,8 @@
 //! | `turns.rs` | a prompt and its turn: submit, the queue, the turn's loop, titles |
 //! | `commands.rs` | the `/` menu: catalog, completion, running a command; what a message was |
 //! | `attachments.rs` | images and files attached in the composer |
-//! | `lock.rs` | "Hermes is already open": one app per data folder |
-//! | `config.rs` | Hermes's config record (`desktop-config.json`), read over the defaults by dotted key |
+//! | `lock.rs` | "Athena is already open": one app per data folder |
+//! | `config.rs` | the config record (`desktop-config.json`), read over the defaults by dotted key |
 //! | `providers.rs`, `endpoints.rs` | the providers in `config.json`, their keys, custom endpoints (add, test, default, remove) |
 //! | `aux_models.rs`, `fallback.rs` | the side jobs' models (and "use a local model"), the fallback chain |
 //! | `settings.rs` | Settings put on the runtime, the model picker and switching, a model's window, a session's provider, a turn's options |
@@ -29,7 +28,6 @@
 //! | `toolsets.rs`, `skills.rs`, `profiles.rs` | Capabilities ▸ Tools and Skills, the SOUL.md editor |
 //! | `maintenance.rs` | the skills curator (run, schedule, pause), the built-in memory files, background actions |
 //! | `staging.rs`, `learning.rs` | the writes waiting for review, the Star map |
-//! | `hermes_import.rs` | sessions from the original Hermes |
 //! | `git.rs` | running `git` quietly |
 //!
 //! Threads (README "Architecture"): `Core` holds the tokio runtime's `Handle`; a front end on
@@ -51,7 +49,6 @@ pub mod fallback;
 pub mod files;
 pub mod git;
 pub mod git_review;
-pub mod hermes_import;
 pub mod learning;
 pub mod lock;
 pub mod maintenance;
@@ -85,8 +82,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
-use hermes_runtime::{Runtime, RuntimeConfig};
-use hermes_tools::approval::ApprovalChoice;
+use athena_runtime::{Runtime, RuntimeConfig};
+use athena_tools::approval::ApprovalChoice;
 use tokio::sync::mpsc;
 
 pub use events::{CoreEvent, EventBus, Listener, QuestionKind};
@@ -105,7 +102,7 @@ pub struct Core {
     data_dir: PathBuf,
     events: Arc<EventBus>,
     questions: Arc<questions::Questions>,
-    /// Hermes's config record, as Settings writes it (`config.rs`).
+    /// The config record, as Settings writes it (`config.rs`).
     config: Arc<config::ConfigRecord>,
     /// What the providers said about their models (windows, vision), asked once (`settings.rs`).
     models: settings::ModelCache,
@@ -180,12 +177,12 @@ impl Core {
         &self.runtime
     }
 
-    /// The data folder (`%APPDATA%\hermes-rs`, or `HERMES_RS_HOME`).
+    /// The data folder (`%APPDATA%\athena`, or `ATHENA_HOME`).
     pub fn data_dir(&self) -> &Path {
         &self.data_dir
     }
 
-    /// Hermes's config record (`desktop-config.json`): Settings' keys, read and written one dotted
+    /// The config record (`desktop-config.json`): Settings' keys, read and written one dotted
     /// key at a time.
     pub fn config(&self) -> &Arc<config::ConfigRecord> {
         &self.config

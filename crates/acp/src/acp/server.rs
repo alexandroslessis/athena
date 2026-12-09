@@ -5,10 +5,6 @@
 //! One reader (the caller's `read_lines`), one writer (`rpc::Sender`), one event pump (reads the
 //! gateway's outbox), and one task per request, so a long `session/prompt` never holds up a
 //! `session/cancel`.
-//!
-//! Hermes: `acp_adapter/gateway_server.py` (`GatewayACPAgent`: `initialize`, `new_session`,
-//! `prompt`, `cancel`, `_events`, `_project`, `_answer_permission`, `_answer_clarify`),
-//! `acp_adapter/server.py` (`initialize`, `list_sessions`, `_replay_session_history`).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -23,7 +19,7 @@ use super::{controls, history, permissions, prompt};
 use crate::gateway::Gateway;
 use crate::hub::Outbox;
 
-const NO_MODEL: &str = "Hermes has no model set up. Open the Hermes desktop app, go to \
+const NO_MODEL: &str = "Athena has no model set up. Open the Athena desktop app, go to \
     Settings \u{25b8} Providers, add one, then start a new thread.";
 
 /// Files bigger than this aren't read for a diff's "before".
@@ -172,7 +168,7 @@ impl AcpServer {
                         Err(error) => {
                             tracing::error!("{method} crashed: {error}");
                             Err(RpcError::internal(format!(
-                                "Hermes hit an internal error on {method} (a bug; it is in logs\\acp.log). \
+                                "Athena hit an internal error on {method} (a bug; it is in logs\\acp.log). \
                                  Other threads are not affected."
                             )))
                         }
@@ -262,8 +258,8 @@ impl AcpServer {
                 "sessionCapabilities": {"list": {}, "close": {}, "resume": {}},
             },
             "agentInfo": {
-                "name": "hermes-rs",
-                "title": "Hermes (rs)",
+                "name": "athena",
+                "title": "Athena",
                 "version": env!("CARGO_PKG_VERSION"),
             },
             "authMethods": [],
@@ -394,7 +390,7 @@ impl AcpServer {
         let set = tokio::task::spawn_blocking(move || {
             gateway
                 .runtime
-                .set_approval_mode(&session, hermes_tools::ApprovalMode::Manual)
+                .set_approval_mode(&session, athena_tools::ApprovalMode::Manual)
         })
         .await;
         if !matches!(set, Ok(Ok(()))) {
@@ -428,7 +424,7 @@ impl AcpServer {
     }
 
     /// What the effort picker shows must be what a turn sends: a thread with nothing picked gets
-    /// Settings' effort, else Hermes's default (medium), picked for it.
+    /// Settings' effort, else the default (medium), picked for it.
     async fn settle_effort(&self, id: &str) {
         if self.gateway.core.picked_effort(id).is_some() {
             return;
@@ -602,7 +598,7 @@ impl AcpServer {
     }
 
     /// `/undo [N]` and `/retry`: the conversation cut back to before the Nth last typed prompt
-    /// (Hermes's `/undo` and `/retry`, over the gateway's `session.rewind`). `None` for any other
+    ///. `None` for any other
     /// text.
     async fn rewind_command(self: &Arc<Self>, id: &str, text: &str) -> Option<Rewound> {
         let (name, arg) = text

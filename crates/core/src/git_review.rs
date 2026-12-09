@@ -2,9 +2,6 @@
 //! stage / unstage / revert, commit (and push), the commit-message context, branches and
 //! worktrees, and the GitHub ship flow through `gh`. Reads answer empty outside a repository;
 //! a failed change is an `Err` with git's own message, which the page shows.
-//!
-//! Hermes: `hermes_cli/web_git.py` (all of it but `repo_status`, which is `git.rs`), served by
-//! `hermes_cli/web_routers/git.py` (the routes and their JSON: `crates/desktop/src/git_review.rs`).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -109,7 +106,7 @@ pub struct Worktree {
 pub struct WorktreeRequest {
     /// Its folder's name (`work-<hex>` when empty).
     pub name: String,
-    /// Its branch (`hermes/<name>` when empty).
+    /// Its branch (`athena/<name>` when empty).
     pub branch: String,
     /// What to branch from.
     pub base: String,
@@ -967,7 +964,7 @@ pub fn push(cwd: &Path) -> Outcome {
 }
 
 /// Pushes the checked-out branch to the upstream it already has, and nothing else: the native
-/// thread details' Push (CP8.2; ours, not Hermes's). Stricter than [`push`]:
+/// thread details' Push. Stricter than [`push`]:
 /// - only a branch with an upstream (no `-u origin` publishing a new branch from a click);
 /// - `push.default=simple` for this call whatever the user's config says (a `matching` config
 ///   would push every branch), so git pushes the current branch alone, and refuses when the
@@ -1353,8 +1350,8 @@ fn trunk(cwd: &Path) -> String {
     if !origin.is_empty() {
         return origin.trim_start_matches("origin/").to_string();
     }
-    // The configured default counts only when the branch exists here (Hermes takes it as is, so
-    // a global `master` would hide a repository's `main`).
+    // The configured default counts only when the branch exists here (taking it as is, a
+    // global `master` would hide a repository's `main`).
     let configured = git_line(cwd, &["config", "--get", "init.defaultBranch"]);
     if !configured.is_empty()
         && git(
@@ -1386,9 +1383,9 @@ fn ensure_repo(cwd: &Path) -> Result<(), String> {
             cwd,
             &[
                 "-c",
-                "user.email=hermes@localhost",
+                "user.email=athena@localhost",
                 "-c",
-                "user.name=Hermes",
+                "user.name=Athena",
                 "commit",
                 "--allow-empty",
                 "-m",
@@ -1467,7 +1464,7 @@ pub fn worktree_add(cwd: &Path, request: &WorktreeRequest) -> Outcome<AddedWorkt
         return Ok(added(target_text, local));
     }
     let name = request.name.trim().to_string();
-    // (Unnamed: `work-<8 hex>`, as Hermes's `work-{os.urandom(4).hex()}`.)
+    //
     let slug = if name.is_empty() {
         format!("work-{}", &uuid::Uuid::new_v4().simple().to_string()[..8])
     } else {
@@ -1475,7 +1472,7 @@ pub fn worktree_add(cwd: &Path, request: &WorktreeRequest) -> Outcome<AddedWorkt
     };
     let branch = Some(sanitize_branch(request.branch.trim()))
         .filter(|b| !b.is_empty())
-        .unwrap_or_else(|| format!("hermes/{slug}"));
+        .unwrap_or_else(|| format!("athena/{slug}"));
     let target = unique_dir(root.join(".worktrees").join(&slug));
     let target_text = target.display().to_string().replace('\\', "/");
     let base = request.base.trim().to_string();
@@ -1618,8 +1615,8 @@ mod tests {
     use super::*;
 
     /// A repository with one commit, and git's identity set for it.
-    fn repo() -> hermes_testdir::TestDir {
-        let dir = hermes_testdir::tempdir().unwrap();
+    fn repo() -> athena_testdir::TestDir {
+        let dir = athena_testdir::tempdir().unwrap();
         let cwd = dir.path();
         git_ok(cwd, &["init", "-q", "-b", "main"]).unwrap();
         git_ok(cwd, &["config", "user.email", "test@example.com"]).unwrap();
@@ -1752,7 +1749,7 @@ mod tests {
             ReviewPatch::default()
         );
         assert!(review_patch(cwd, "lastTurn", Some("deadbeef")).is_err());
-        let plain = hermes_testdir::tempdir().unwrap();
+        let plain = athena_testdir::tempdir().unwrap();
         assert_eq!(
             review_patch(plain.path(), "uncommitted", None).unwrap(),
             ReviewPatch::default()
@@ -1765,7 +1762,7 @@ mod tests {
 
     #[test]
     fn a_repository_with_no_commit_compares_with_the_empty_tree() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let cwd = dir.path();
         git_ok(cwd, &["init", "-q", "-b", "main"]).unwrap();
         std::fs::write(cwd.join("staged.txt"), "s\n").unwrap();
@@ -1842,8 +1839,8 @@ mod tests {
         std::fs::write(cwd.join("brand new.txt"), "x\ny\nno newline").unwrap();
         std::fs::write(cwd.join("latin1.txt"), [b'c', b'a', b'f', 0xE9, b'\n']).unwrap();
         std::fs::write(cwd.join("blob.dat"), [1u8, 0, 2]).unwrap();
-        std::fs::create_dir_all(cwd.join(".hermes/attachments")).unwrap();
-        let big = std::fs::File::create(cwd.join(".hermes/attachments/video.bin")).unwrap();
+        std::fs::create_dir_all(cwd.join(".athena/attachments")).unwrap();
+        let big = std::fs::File::create(cwd.join(".athena/attachments/video.bin")).unwrap();
         big.set_len(UNTRACKED_READ_MAX + 1).unwrap();
 
         let stats = review_stats(cwd, "uncommitted", None, &|_| true)
@@ -1873,11 +1870,11 @@ mod tests {
         assert_eq!(counts("blob.dat"), ('A', 0, 0, true, true));
         // The big copy is listed and never read: 0 lines, as the details card counts it.
         assert_eq!(
-            counts(".hermes/attachments/video.bin"),
+            counts(".athena/attachments/video.bin"),
             ('A', 0, 0, false, true)
         );
         assert_eq!(
-            row(".hermes/attachments/video.bin").size,
+            row(".athena/attachments/video.bin").size,
             Some(UNTRACKED_READ_MAX + 1)
         );
         // The counts are git's own (the whole patch agrees).
@@ -1895,7 +1892,7 @@ mod tests {
             review_stats(cwd, "lastTurn", None, &|_| true).unwrap(),
             None
         );
-        let plain = hermes_testdir::tempdir().unwrap();
+        let plain = athena_testdir::tempdir().unwrap();
         assert_eq!(
             review_stats(plain.path(), "uncommitted", None, &|_| true).unwrap(),
             None
@@ -1946,7 +1943,7 @@ mod tests {
             &[
                 asked("blob.dat"),
                 asked("logo.bin"),
-                asked(".hermes/attachments/video.bin"),
+                asked(".athena/attachments/video.bin"),
             ],
         )
         .unwrap();
@@ -1963,7 +1960,7 @@ mod tests {
 
     #[test]
     fn stats_with_no_commit_and_since_the_branch_left_its_trunk() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let cwd = dir.path();
         git_ok(cwd, &["init", "-q", "-b", "main"]).unwrap();
         git_ok(cwd, &["config", "user.email", "test@example.com"]).unwrap();
@@ -2032,7 +2029,7 @@ mod tests {
             ..WorktreeRequest::default()
         };
         let added = worktree_add(cwd, &request).unwrap();
-        assert_eq!(added.branch, "hermes/my-task");
+        assert_eq!(added.branch, "athena/my-task");
         assert!(Path::new(&added.path).is_dir());
         assert_eq!(worktrees(cwd).len(), 2);
         worktree_remove(cwd, &added.path, true).unwrap();
@@ -2059,7 +2056,7 @@ mod tests {
 
     #[test]
     fn a_folder_that_is_not_a_repository_reads_empty() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         assert!(
             review_list(dir.path(), "uncommitted", None)
                 .files
@@ -2076,7 +2073,7 @@ mod tests {
     fn push_upstream_pushes_the_current_branch_to_its_upstream_and_nothing_else() {
         let dir = repo();
         let cwd = dir.path();
-        let remote_dir = hermes_testdir::tempdir().unwrap();
+        let remote_dir = athena_testdir::tempdir().unwrap();
         let remote = remote_dir.path().join("remote.git");
         let remote_arg = remote.display().to_string();
         git_ok(cwd, &["init", "-q", "--bare", "-b", "main", &remote_arg]).unwrap();

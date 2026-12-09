@@ -197,17 +197,17 @@ pub fn palette_threads() -> Vec<(&'static str, &'static str, &'static str, &'sta
     vec![
         ("t1", "halo", "structure", "master"),
         ("t2", "ayo", "engine", "main"),
-        ("t3", "hi", "hermes-rs", "main"),
+        ("t3", "hi", "athena", "main"),
         (
             "t4",
             "Fix the sidebar width",
-            "hermes-rs",
+            "athena",
             "native/p2-design",
         ),
         (
             "t5",
             "Port the command palette",
-            "hermes-rs",
+            "athena",
             "native/p2-design",
         ),
     ]
@@ -218,7 +218,7 @@ pub fn palette_projects() -> Vec<(&'static str, &'static str)> {
     vec![
         (r"C:\work\structure", "structure"),
         (r"C:\work\engine", "engine"),
-        (r"C:\Users\me\repos\hermes-rs", "hermes-rs"),
+        (r"C:\Users\me\repos\athena", "athena"),
     ]
 }
 

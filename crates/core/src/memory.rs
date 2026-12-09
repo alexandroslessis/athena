@@ -3,7 +3,7 @@
 //! edits and deletes.
 //!
 //! **A user's edit goes through the same protections as the agent's write**: the threat scan
-//! (`hermes_memory::threats`, the strict scope the `memory` tool uses), the character limits (the
+//! (`athena_memory::threats`, the strict scope the `memory` tool uses), the character limits (the
 //! file's, the project's, the archive entry's), the drift guard of a file that holds free text, and
 //! a match on the entry's exact text, so an entry changed since the screen read it is refused
 //! instead of overwritten. Two things differ from the agent's write, on purpose: it is never
@@ -19,14 +19,11 @@
 //! Nothing here touches a session: its system prompt holds the snapshot taken when it started
 //! (`MemoryStore::snapshot`), so a change applies from the next thread. Every call blocks (files,
 //! SQLite): call them off the async workers.
-//!
-//! Hermes: `agent/learning_mutations.py` (`edit_node`, `delete_node`: the user's edit under the
-//! store's lock), `tools/memory_tool_store.py` (the limits and the scan).
 
 use std::collections::HashSet;
 
-use hermes_memory::threats::{Scope, first_threat_message, scan_for_threats};
-use hermes_memory::{
+use athena_memory::threats::{Scope, first_threat_message, scan_for_threats};
+use athena_memory::{
     ENTRY_DELIMITER, Extras, MemoryStore, Operation, Target, Tier, TierEntry, TurnFailures,
 };
 use serde_json::Value;
@@ -258,16 +255,16 @@ pub fn note(memory: &MemoryStore, at: &EntryRef) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hermes_memory::MemoryConfig;
+    use athena_memory::MemoryConfig;
 
     struct Fixture {
         memory: MemoryStore,
         // Last: the store lets go of its files first.
-        dir: hermes_testdir::TestDir,
+        dir: athena_testdir::TestDir,
     }
 
     fn fixture() -> Fixture {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let memory = MemoryStore::new(
             dir.path().join("memories"),
             MemoryConfig {

@@ -90,8 +90,9 @@ const DETAILS_TOGGLE_WIDTH: f32 = 32.;
 /// The details toggle's tooltip (and accessible name) while there is no room for the card.
 pub const DETAILS_NO_ROOM: &str =
     "Thread details: no room beside the text. Widen the window or narrow the sidebar or the right panel.";
-/// The title bar's left block while the sidebar is collapsed: padding, toggle, gap, "Hermes".
-const BRAND_BLOCK: f32 = 100.;
+/// The title bar's left block while the sidebar is collapsed: padding, toggle, gap, the mark, a
+/// 6 px gap, "Athena": 114 px measured (the collapse test in `workspace_tests` pins it).
+const BRAND_BLOCK: f32 = 114.;
 
 /// The sizes of the regions for one window size.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1807,7 +1808,7 @@ impl Workspace {
                     crate::model::Phase::Failed(why) => why.clone(),
                     _ => String::new(),
                 };
-                EmptyState::new("open-failed", "Hermes could not open its data")
+                EmptyState::new("open-failed", "Athena could not open its data")
                     .icon(IconName::CircleAlert)
                     .description(why)
                     .into_any_element()
@@ -1937,9 +1938,14 @@ impl Render for Workspace {
                 .child(
                     div()
                         .id("brand")
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                        .child("Hermes"),
+                        .child(crate::design::icons::brand_mark(16., palette.foreground.hsla()))
+                        .child("Athena"),
                 )
+                .probe()
         });
         // With a thread open the bar's middle is its header (interactive: the title edits, a
         // menu opens), told how much room it has; otherwise the text title in the drag zone.

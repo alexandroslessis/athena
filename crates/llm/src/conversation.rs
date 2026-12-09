@@ -14,7 +14,7 @@ pub mod token_usage;
 mod tool_request;
 mod tool_result_serde;
 
-/// The messages of a conversation, each behind an `Arc` (hermes-rs, Phase 13a). Cloning a
+/// The messages of a conversation, each behind an `Arc` (athena, Phase 13a). Cloning a
 /// conversation, taking a snapshot of it for a turn step or a review, or projecting it for a
 /// request copies pointers, not messages (like a shallow copy of a Python list). A message is
 /// copied only when someone changes it while another holder still has it
@@ -664,7 +664,7 @@ fn is_signed_thinking(content: &MessageContentBlock) -> bool {
 /// This runs before any provider formatter, so it covers every Claude transport
 /// (direct Anthropic, Bedrock, Databricks, Vertex) in one place.
 ///
-/// hermes-rs: two passes, so blocks are compared by reference and only a message that
+/// athena: two passes, so blocks are compared by reference and only a message that
 /// loses a block is copied (the Goose version cloned every signed block into `seen`).
 fn dedupe_signed_thinking(mut messages: Vec<Arc<Message>>) -> (Vec<Arc<Message>>, Vec<String>) {
     let mut issues = Vec::new();

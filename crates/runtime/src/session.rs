@@ -9,21 +9,21 @@
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
-use hermes_agent::events::AgentEvent;
-use hermes_agent::inference::InferenceEffect;
-use hermes_agent::operation::{ConversationEffect, Emitter, MachineEffect, MachineSession};
-use hermes_llm::conversation::Conversation;
-use hermes_llm::conversation::message::{Message, MessageContent};
-use hermes_llm::conversation::token_usage::ProviderUsage;
-use hermes_store::{SessionRecord, Store, StoreOp};
-use hermes_tools::SessionTools;
+use athena_agent::events::AgentEvent;
+use athena_agent::inference::InferenceEffect;
+use athena_agent::operation::{ConversationEffect, Emitter, MachineEffect, MachineSession};
+use athena_llm::conversation::Conversation;
+use athena_llm::conversation::message::{Message, MessageContent};
+use athena_llm::conversation::token_usage::ProviderUsage;
+use athena_store::{SessionRecord, Store, StoreOp};
+use athena_tools::SessionTools;
 use parking_lot::Mutex;
 use tokio_util::sync::CancellationToken;
 
 use crate::ops::{SharedTurnState, TurnState};
 use crate::session_actor::{Busy, Command, Gone, SessionHandle};
 
-pub enum HermesEffect {
+pub enum AthenaEffect {
     Conversation(ConversationEffect),
     RecordUsage(ProviderUsage),
     /// Replaces a message by id (a repaired tool call, or a withdrawn one hidden from the model).
@@ -36,32 +36,32 @@ pub enum HermesEffect {
     },
 }
 
-impl MachineEffect for HermesEffect {
+impl MachineEffect for AthenaEffect {
     fn ensure_message_ids(&mut self) {
         match self {
-            HermesEffect::Conversation(effect) => effect.ensure_message_ids(),
-            HermesEffect::UpdateMessage(_)
-            | HermesEffect::RecordUsage(_)
-            | HermesEffect::Compacted { .. } => {}
+            AthenaEffect::Conversation(effect) => effect.ensure_message_ids(),
+            AthenaEffect::UpdateMessage(_)
+            | AthenaEffect::RecordUsage(_)
+            | AthenaEffect::Compacted { .. } => {}
         }
     }
 }
 
-impl From<Message> for HermesEffect {
+impl From<Message> for AthenaEffect {
     fn from(message: Message) -> Self {
-        HermesEffect::Conversation(ConversationEffect::AppendMessage(message))
+        AthenaEffect::Conversation(ConversationEffect::AppendMessage(message))
     }
 }
 
-impl From<ConversationEffect> for HermesEffect {
+impl From<ConversationEffect> for AthenaEffect {
     fn from(effect: ConversationEffect) -> Self {
-        HermesEffect::Conversation(effect)
+        AthenaEffect::Conversation(effect)
     }
 }
 
-impl InferenceEffect for HermesEffect {
+impl InferenceEffect for AthenaEffect {
     fn record_usage(usage: ProviderUsage) -> Self {
-        HermesEffect::RecordUsage(usage)
+        AthenaEffect::RecordUsage(usage)
     }
 }
 
@@ -223,7 +223,7 @@ impl OpenSession {
     }
 
     /// Stores a compacted conversation and, when rebuilt, the new frozen prompt (compaction is
-    /// the one place it may change, as in Hermes). The next request is measured afresh.
+    /// The one place it may change). The next request is measured afresh.
     pub fn apply_compaction(
         &self,
         store: &Store,
@@ -361,14 +361,14 @@ impl TurnRuntime {
     }
 
     /// Applies one pass's effects in order: memory, the store's queue, the event stream.
-    pub fn apply_effects(&self, effects: &mut [HermesEffect], emit: &Emitter) -> Result<()> {
+    pub fn apply_effects(&self, effects: &mut [AthenaEffect], emit: &Emitter) -> Result<()> {
         for effect in effects.iter_mut() {
             effect.ensure_message_ids();
             match effect {
-                HermesEffect::Conversation(ConversationEffect::AppendMessage(message)) => {
+                AthenaEffect::Conversation(ConversationEffect::AppendMessage(message)) => {
                     self.append(message.clone())?;
                 }
-                HermesEffect::Conversation(ConversationEffect::ReplaceConversation(
+                AthenaEffect::Conversation(ConversationEffect::ReplaceConversation(
                     conversation,
                 )) => {
                     let session_id = self.session.record.lock().id.clone();
@@ -381,7 +381,7 @@ impl TurnRuntime {
                     *self.session.conversation.lock() = conversation.clone();
                     emit.emit(AgentEvent::HistoryReplaced(conversation.clone()));
                 }
-                HermesEffect::Conversation(ConversationEffect::PatchToolRequestMeta {
+                AthenaEffect::Conversation(ConversationEffect::PatchToolRequestMeta {
                     tool_call_id,
                     patch,
                 }) => {
@@ -418,7 +418,7 @@ impl TurnRuntime {
                         })?;
                     }
                 }
-                HermesEffect::Conversation(ConversationEffect::SetMessageOperationNote {
+                AthenaEffect::Conversation(ConversationEffect::SetMessageOperationNote {
                     message_id,
                     operation,
                     key,
@@ -429,7 +429,7 @@ impl TurnRuntime {
                         message.metadata.set_operation_note(&operation, &key, value);
                     })?;
                 }
-                HermesEffect::Conversation(ConversationEffect::SetMessageVisibility {
+                AthenaEffect::Conversation(ConversationEffect::SetMessageVisibility {
                     message_id,
                     user_visible,
                     agent_visible,
@@ -440,7 +440,7 @@ impl TurnRuntime {
                         message.metadata.agent_visible = agent_visible;
                     })?;
                 }
-                HermesEffect::Compacted {
+                AthenaEffect::Compacted {
                     conversation,
                     system_prompt,
                     notice,
@@ -455,14 +455,14 @@ impl TurnRuntime {
                         tokens: notice.tokens_after,
                     });
                 }
-                HermesEffect::UpdateMessage(message) => {
+                AthenaEffect::UpdateMessage(message) => {
                     let id = message.id.clone().context("updated message has no id")?;
                     let message = message.clone();
                     self.update_message(&id, |stored| *stored = message)?;
                     let conversation = self.session.conversation.lock().clone();
                     emit.emit(AgentEvent::HistoryReplaced(conversation));
                 }
-                HermesEffect::RecordUsage(usage) => {
+                AthenaEffect::RecordUsage(usage) => {
                     let tokens = usage.usage.input_tokens.unwrap_or(0).max(0) as usize
                         + usage.usage.output_tokens.unwrap_or(0).max(0) as usize;
                     if self.persist && tokens > 0 {
@@ -503,8 +503,8 @@ fn merge_json(target: &mut serde_json::Value, patch: &serde_json::Value) {
 pub(crate) mod testing {
     use super::*;
     use async_trait::async_trait;
-    use hermes_store::NewSession;
-    use hermes_tools::{
+    use athena_store::NewSession;
+    use athena_tools::{
         ClarifyOutcome, ClarifyRequest, ProcessNotice, SessionToolsConfig, UserBridge,
     };
 
@@ -535,7 +535,7 @@ pub(crate) mod testing {
             home: dir.to_path_buf(),
             data_dir: dir.join("data"),
             scratch_dir: dir.join("scratch"),
-            shell: hermes_tools::detect_shell(),
+            shell: athena_tools::detect_shell(),
             bridge: Arc::new(NoBridge),
             todos: Vec::new(),
             memory: None,
@@ -572,7 +572,7 @@ mod tests {
 
     #[test]
     fn a_snapshot_shares_the_messages_and_does_not_see_later_changes() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let (runtime, session) = open_session(dir.path());
         let snapshot = session.snapshot();
         for (live, seen) in session
@@ -615,9 +615,9 @@ mod tests {
 
     #[test]
     fn dropping_trailing_errors_leaves_a_snapshot_whole() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let (runtime, session) = open_session(dir.path());
-        let error = hermes_llm::errors::ProviderError::RequestFailed("boom".into());
+        let error = athena_llm::errors::ProviderError::RequestFailed("boom".into());
         session
             .conversation
             .lock()

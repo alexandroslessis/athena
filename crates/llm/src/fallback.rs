@@ -1,8 +1,7 @@
 //! Which provider failures send a request to the next provider of the fallback chain.
 //!
-//! Not from Hermes (backend behaviour is ours, AGENTS.md rule 1; `docs/backend/PHASES.md`
-//! Phase 12; Hermes's own chain is `agent/agent_init_fallback.py`, which switches on far more
-//! failures). A switch sends the conversation to ANOTHER provider, so the list is short and each
+//! (backend behaviour is ours, AGENTS.md rule 1; `docs/backend/PHASES.md`
+//! Phase 12). A switch sends the conversation to ANOTHER provider, so the list is short and each
 //! entry is about the provider being unable to serve, never about the request being wrong:
 //!
 //! | failure | switch? |

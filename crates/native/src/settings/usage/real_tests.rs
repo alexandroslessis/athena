@@ -1,14 +1,14 @@
-//! The Usage page over a real `hermes_core::Core` on a temporary data folder (`hermes_testdir`; the
+//! The Usage page over a real `athena_core::Core` on a temporary data folder (`athena_testdir`; the
 //! user's own folder is never touched): model calls written through the store's own usage API and
 //! requests through the ledger's own API, read back through `SettingsApi::usage`.
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use hermes_core::Core;
-use hermes_llm::conversation::token_usage::{ProviderUsage, Usage};
-use hermes_llm::observer::Purpose;
-use hermes_runtime::RuntimeConfig;
+use athena_core::Core;
+use athena_llm::conversation::token_usage::{ProviderUsage, Usage};
+use athena_llm::observer::Purpose;
+use athena_runtime::RuntimeConfig;
 
 use super::super::api::SettingsApi;
 use super::super::backend::CoreSettings;
@@ -19,7 +19,7 @@ struct World {
     dir: PathBuf,
     // Drop order: the core, then the runtime that ran it, then the folder.
     _runtime: tokio::runtime::Runtime,
-    _data: hermes_testdir::TestDir,
+    _data: athena_testdir::TestDir,
 }
 
 fn world() -> World {
@@ -28,7 +28,7 @@ fn world() -> World {
         .enable_all()
         .build()
         .unwrap();
-    let data = hermes_testdir::tempdir().unwrap();
+    let data = athena_testdir::tempdir().unwrap();
     let dir = data.path().to_path_buf();
     let config = RuntimeConfig {
         data_dir: dir.clone(),
@@ -59,8 +59,8 @@ fn calls_and_requests_written_through_the_core_read_back_on_the_page() {
     let w = world();
     let (record, _) = w
         .core
-        .create_session(hermes_core::NewSession {
-            provider: hermes_runtime::ProviderConfig {
+        .create_session(athena_core::NewSession {
+            provider: athena_runtime::ProviderConfig {
                 id: "mock".into(),
                 base_url: "http://127.0.0.1:9/v1".into(),
                 api_key: None,
@@ -128,5 +128,5 @@ fn an_empty_store_reads_as_an_empty_report() {
     assert_eq!(report.totals.cost, None, "unknown, not 0");
     assert!(report.per_day.is_empty() && report.per_model.is_empty());
     assert!(report.per_purpose.is_empty() && report.quotas.is_empty());
-    assert_eq!(report.days, hermes_core::usage::REPORT_DAYS);
+    assert_eq!(report.days, athena_core::usage::REPORT_DAYS);
 }

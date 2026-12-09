@@ -3,26 +3,21 @@
 //! left), the rows a cut or a rewind names, the turn a finished prompt wrote, and the error a turn
 //! ended on with the words that explain it. Typed; the Tauri page's `TranscriptMessage` JSON is
 //! built from these in `crates/desktop/src/transcript.rs`.
-//!
-//! Hermes: `tui_gateway/methods_session.py` (`session.resume`), the failed-turn boundary a
-//! provider-error turn leaves (`agent/conversation_loop.py` `_close_durable_failed_turn` +
-//! `agent/turn_failure_copy.py` `failed_turn_notice`), `error_surface.py` and
-//! `tui_gateway/user_messages.py` (`_TURN_ERROR_CODE_COPY`).
 
 use std::collections::HashMap;
 
-use hermes_llm::conversation::message::{Message, MessageContent, MessageErrorKind};
+use athena_llm::conversation::message::{Message, MessageContent, MessageErrorKind};
 use rmcp::model::Role;
 use serde_json::{Value, json};
 
 /// The error a turn ended on, as `(kind, text)` from its last message (`ops::ExitOnError`
-/// yields a provider error as one): the turn is reported like Hermes's failed turn result.
+/// yields a provider error as one): the turn is reported like the failed turn result.
 pub fn message_error(messages: &[Message]) -> Option<(MessageErrorKind, String)> {
     let error = messages.last()?.content.iter().find_map(|c| c.as_error())?;
     Some((error.kind, error.message.clone()))
 }
 
-/// Which layer of the stack failed and the classifier's code (Hermes's `error_surface.py`), so
+/// Which layer of the stack failed and the classifier's code, so
 /// the error says what happened in plain words and offers the fitting next step.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ErrorSurface {
@@ -41,7 +36,7 @@ pub fn error_surface(kind: MessageErrorKind, text: &str) -> ErrorSurface {
         K::RateLimit => (
             "provider",
             "rate_limit",
-            !hermes_llm::retry::is_usage_limit(text),
+            !athena_llm::retry::is_usage_limit(text),
         ),
         K::ServerError => ("provider", "server_error", true),
         K::Network => ("endpoint", "timeout", true),
@@ -56,8 +51,7 @@ pub fn error_surface(kind: MessageErrorKind, text: &str) -> ErrorSurface {
     }
 }
 
-/// The copy's `(title, hint)` for a failure code, else its layer (Hermes's
-/// `_TURN_ERROR_CODE_COPY`, desktop words).
+/// The copy's `(title, hint)` for a failure code, else its layer.
 fn turn_error_copy(code: &str) -> Option<(&'static str, &'static str)> {
     match code {
         "auth" => Some((
@@ -88,7 +82,7 @@ fn turn_error_copy(code: &str) -> Option<(&'static str, &'static str)> {
     }
 }
 
-/// The account of a turn that produced no reply (Hermes's `turn_error_text`): title, what it
+/// The account of a turn that produced no reply: title, what it
 /// means for the user, the raw provider detail on its own line, and the next step.
 pub fn turn_error_text(kind: MessageErrorKind, detail: &str, provider: &str) -> String {
     let surface = error_surface(kind, detail);
@@ -180,7 +174,7 @@ impl Entry {
     }
 }
 
-/// The failed-turn notice a boundary shows (Hermes's `failed_turn_notice`).
+/// The failed-turn notice a boundary shows.
 const NOT_COMPLETED: &str = "This turn did not complete. Some actions may have already run; verify their effects before resending.";
 const NOT_PROCESSED: &str =
     "Your request was not processed. Send it again if you still want me to carry it out.";
@@ -234,7 +228,7 @@ pub fn entries(messages: &[Message]) -> Vec<Entry> {
                         tool.is_error = tool_result_is_error(content);
                     }
                 }
-                // A provider error the turn ended on: the boundary entry. It gets Hermes's short
+                // A provider error the turn ended on: the boundary entry. It gets the short
                 // failed-turn notice as its text; the account itself lives on the live turn.
                 MessageContent::Error(error) if message.role == Role::Assistant => {
                     text.push_str(if turn_called_a_tool(&messages[..=index]) {
@@ -256,7 +250,7 @@ pub fn entries(messages: &[Message]) -> Vec<Entry> {
         let speaker = match message.role {
             Role::User => {
                 // The skills and memory the index attached are the model's, not the user's.
-                text = hermes_runtime::preinject::strip(message, text);
+                text = athena_runtime::preinject::strip(message, text);
                 // A loaded skill shows as the command that loaded it.
                 if let Some(command) = crate::commands::typed_command(&text) {
                     text = command;
@@ -356,7 +350,7 @@ pub fn typed_prompts(messages: &[Message]) -> Vec<(usize, String, bool)> {
                 .any(|c| matches!(c, MessageContent::Image(_)));
             (
                 row_id(index),
-                hermes_runtime::preinject::user_text(message),
+                athena_runtime::preinject::user_text(message),
                 image,
             )
         })
@@ -403,7 +397,7 @@ pub fn user_turn_index(messages: &[Message], ordinal: usize) -> Option<usize> {
 }
 
 /// A reply's text without the bare `<think>` / `</think>` tags a reasoning model sometimes leaves
-/// in it (its reasoning arrives separately). Hermes strips them before showing the reply too.
+/// in it (its reasoning arrives separately).
 pub fn without_think_tags(text: &str) -> std::borrow::Cow<'_, str> {
     if text.contains("think>") {
         std::borrow::Cow::Owned(text.replace("<think>", "").replace("</think>", ""))
@@ -415,7 +409,7 @@ pub fn without_think_tags(text: &str) -> std::borrow::Cow<'_, str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hermes_llm::errors::ProviderError;
+    use athena_llm::errors::ProviderError;
     use std::time::Duration;
 
     fn texts(entries: &[Entry]) -> Vec<(Speaker, String)> {
@@ -432,7 +426,7 @@ mod tests {
     /// conversation, the editor's typed prompts and the rewind box all show only what was typed.
     #[test]
     fn the_block_the_index_attached_is_not_shown() {
-        let block = hermes_runtime::preinject::Block {
+        let block = athena_runtime::preinject::Block {
             text: "<context>\n<relevant-skills>\nsecret steps\n</relevant-skills>\n</context>"
                 .into(),
             skills: vec!["deploy".into()],

@@ -1,4 +1,4 @@
-//! The snapshot harness (`cargo test -p hermes-native --features snapshots`): each registered
+//! The snapshot harness (`cargo test -p athena --features snapshots`): each registered
 //! story, in each of its states, in GPUI Kit's light and dark theme, rendered off-screen to one PNG
 //! (the states side by side, each cropped to the story's element) and compared with the approved
 //! image `crates/native/snapshots/<story>-<theme>.png`.

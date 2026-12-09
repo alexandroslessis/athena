@@ -1,10 +1,10 @@
-// Talks to `hermes-acp.exe` like an editor does and prints every line both ways, for
+// Talks to `athena-acp.exe` like an editor does and prints every line both ways, for
 // seeing what goes over the wire and for checking a build (debug or release) by hand.
 //
 //   node scripts/acp/acp-probe.mjs --exe <path> --home <data folder> [--cwd <folder>]
 //        [--prompt "text"] [--allow] [--forms]
 //
-// - `--home` is HERMES_RS_HOME: use a folder of your own (target/acp-home), never the real one
+// - `--home` is ATHENA_HOME: use a folder of your own (target/acp-home), never the real one
 //   unless you mean to. Put a config.json in it with a provider (docs/acp/TESTING.md).
 // - Without `--prompt` it only does initialize + session/new + session/list, then closes stdin.
 // - Permission and question requests from the agent are answered: denied, or allowed with
@@ -24,7 +24,7 @@ const value = name => {
 const exe = value('exe')
 const home = value('home')
 if (!exe || !home) {
-  console.error('usage: acp-probe.mjs --exe <hermes-acp.exe> --home <data folder> [--cwd dir] [--prompt text] [--allow] [--forms]')
+  console.error('usage: acp-probe.mjs --exe <athena-acp.exe> --home <data folder> [--cwd dir] [--prompt text] [--allow] [--forms]')
   process.exit(2)
 }
 const cwd = value('cwd') ?? process.cwd()
@@ -35,7 +35,7 @@ const stamp = () => `${String(Date.now() - started).padStart(6)}ms`
 let failed = 0
 
 const child = spawn(exe, [], {
-  env: { ...process.env, HERMES_RS_HOME: home },
+  env: { ...process.env, ATHENA_HOME: home },
   stdio: ['pipe', 'pipe', 'pipe']
 })
 child.stderr.on('data', data => {

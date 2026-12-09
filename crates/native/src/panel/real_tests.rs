@@ -1,5 +1,5 @@
-//! The diff over a real `hermes_core::Core` and temporary git repositories (made with `git init`
-//! in `hermes_testdir` folders, a local identity, no network, nothing of the user's): the three
+//! The diff over a real `athena_core::Core` and temporary git repositories (made with `git init`
+//! in `athena_testdir` folders, a local identity, no network, nothing of the user's): the three
 //! scopes' patches parse into the right files (modified, renamed, deleted, binary, untracked),
 //! a revert really restores or removes the file on disk and only after its confirmation, a
 //! thread in a subfolder of the repository, the missing-file and no-repository answers; and the
@@ -13,8 +13,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui_kit::{AppContext as _, Entity, HeadlessAppContext, px, size};
-use hermes_core::Core;
-use hermes_runtime::RuntimeConfig;
+use athena_core::Core;
+use athena_runtime::RuntimeConfig;
 use serde_json::{Value, json};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
@@ -28,7 +28,7 @@ use crate::ui_state::UiState;
 use crate::workspace::Workspace;
 
 fn git(cwd: &Path, args: &[&str]) -> String {
-    let (ok, out) = hermes_core::git::git(cwd, args);
+    let (ok, out) = athena_core::git::git(cwd, args);
     assert!(ok, "git {args:?} failed in {}", cwd.display());
     out
 }
@@ -65,7 +65,7 @@ struct CoreWorld {
     session: String,
     // Drop order: the core, then the runtime that ran it, then the folders.
     _runtime: tokio::runtime::Runtime,
-    _data: hermes_testdir::TestDir,
+    _data: athena_testdir::TestDir,
 }
 
 fn core_world(cwd: &Path, base_url: &str) -> CoreWorld {
@@ -74,7 +74,7 @@ fn core_world(cwd: &Path, base_url: &str) -> CoreWorld {
         .enable_all()
         .build()
         .unwrap();
-    let data = hermes_testdir::tempdir().unwrap();
+    let data = athena_testdir::tempdir().unwrap();
     std::fs::write(
         data.path().join("config.json"),
         json!({
@@ -95,13 +95,13 @@ fn core_world(cwd: &Path, base_url: &str) -> CoreWorld {
     let core = runtime
         .block_on(async { Core::new(config, tokio::runtime::Handle::current()) })
         .unwrap();
-    let provider = hermes_runtime::ProviderConfig {
+    let provider = athena_runtime::ProviderConfig {
         id: "mock".into(),
         base_url: base_url.to_string(),
         api_key: Some("key".into()),
     };
     let (record, _) = core
-        .create_session(hermes_core::NewSession {
+        .create_session(athena_core::NewSession {
             provider,
             model: "mock".into(),
             cwd: cwd.to_path_buf(),
@@ -140,7 +140,7 @@ fn letters(patch: &str) -> Vec<(String, char)> {
 
 #[core::prelude::v1::test]
 fn the_three_scopes_read_a_real_repository() {
-    let repo = hermes_testdir::tempdir().unwrap();
+    let repo = athena_testdir::tempdir().unwrap();
     make_repo(repo.path());
     let w = core_world(repo.path(), "http://127.0.0.1:9/v1");
     let before = w.backend.turn_base(&w.session).expect("a commit");
@@ -259,7 +259,7 @@ fn the_three_scopes_read_a_real_repository() {
 /// since; making that commit changes nothing in the folder, the index or the stash list.
 #[core::prelude::v1::test]
 fn a_turn_in_a_folder_with_uncommitted_changes_counts_only_its_own() {
-    let repo = hermes_testdir::tempdir().unwrap();
+    let repo = athena_testdir::tempdir().unwrap();
     make_repo(repo.path());
     let w = core_world(repo.path(), "http://127.0.0.1:9/v1");
     std::fs::write(repo.path().join("a.txt"), "one\nbefore the turn\n").unwrap();
@@ -324,7 +324,7 @@ fn a_turn_in_a_folder_with_uncommitted_changes_counts_only_its_own() {
 #[core::prelude::v1::test]
 fn a_turn_base_is_taken_with_no_commit_yet_and_in_a_conflicted_merge() {
     use crate::panel::backend::base_of;
-    let fresh = hermes_testdir::tempdir().unwrap();
+    let fresh = athena_testdir::tempdir().unwrap();
     git(fresh.path(), &["init", "-q", "-b", "main"]);
     std::fs::write(fresh.path().join("new.txt"), "staged
 ").unwrap();
@@ -333,12 +333,12 @@ fn a_turn_base_is_taken_with_no_commit_yet_and_in_a_conflicted_merge() {
     std::fs::write(fresh.path().join("new.txt"), "staged
 by the turn
 ").unwrap();
-    let patch = hermes_core::git_review::review_patch(fresh.path(), "lastTurn", Some(&base))
+    let patch = athena_core::git_review::review_patch(fresh.path(), "lastTurn", Some(&base))
         .unwrap()
         .patch;
     assert!(patch.contains("+by the turn") && !patch.contains("+staged"), "{patch}");
 
-    let repo = hermes_testdir::tempdir().unwrap();
+    let repo = athena_testdir::tempdir().unwrap();
     make_repo(repo.path());
     git(repo.path(), &["checkout", "-q", "-b", "other"]);
     std::fs::write(repo.path().join("a.txt"), "other
@@ -348,7 +348,7 @@ by the turn
     std::fs::write(repo.path().join("a.txt"), "main
 ").unwrap();
     git(repo.path(), &["commit", "-q", "-am", "main"]);
-    let (merged, _) = hermes_core::git::git(repo.path(), &["merge", "-q", "other"]);
+    let (merged, _) = athena_core::git::git(repo.path(), &["merge", "-q", "other"]);
     assert!(!merged, "a conflict");
     let status = git(repo.path(), &["status", "--porcelain"]);
     let base = base_of(repo.path()).expect("a base in a conflicted merge");
@@ -356,7 +356,7 @@ by the turn
     std::fs::write(repo.path().join("b.txt"), "b1
 by the turn
 ").unwrap();
-    let patch = hermes_core::git_review::review_patch(repo.path(), "lastTurn", Some(&base))
+    let patch = athena_core::git_review::review_patch(repo.path(), "lastTurn", Some(&base))
         .unwrap()
         .patch;
     assert!(patch.contains("b.txt") && !patch.contains("a.txt"), "{patch}");
@@ -364,7 +364,7 @@ by the turn
 
 #[core::prelude::v1::test]
 fn a_folder_that_is_not_a_repository_or_is_gone_answers_with_a_note() {
-    let plain = hermes_testdir::tempdir().unwrap();
+    let plain = athena_testdir::tempdir().unwrap();
     std::fs::write(plain.path().join("a.txt"), "x").unwrap();
     let w = core_world(plain.path(), "http://127.0.0.1:9/v1");
     let data = w
@@ -392,7 +392,7 @@ fn a_folder_that_is_not_a_repository_or_is_gone_answers_with_a_note() {
         assert!(error.contains("not a file of this repository"), "{outside}: {error}");
     }
 
-    let gone = hermes_testdir::tempdir().unwrap();
+    let gone = athena_testdir::tempdir().unwrap();
     let w = core_world(gone.path(), "http://127.0.0.1:9/v1");
     let path = gone.path().to_path_buf();
     drop(gone);
@@ -411,7 +411,7 @@ fn a_folder_that_is_not_a_repository_or_is_gone_answers_with_a_note() {
 
 #[core::prelude::v1::test]
 fn a_revert_restores_or_removes_the_file_on_disk() {
-    let repo = hermes_testdir::tempdir().unwrap();
+    let repo = athena_testdir::tempdir().unwrap();
     make_repo(repo.path());
     let w = core_world(repo.path(), "http://127.0.0.1:9/v1");
     // As the panel does it: with the blob the diff it showed names for the file.
@@ -478,7 +478,7 @@ fn a_revert_restores_or_removes_the_file_on_disk() {
 
 #[core::prelude::v1::test]
 fn a_file_changed_after_the_diff_was_read_is_not_reverted() {
-    let repo = hermes_testdir::tempdir().unwrap();
+    let repo = athena_testdir::tempdir().unwrap();
     make_repo(repo.path());
     let w = core_world(repo.path(), "http://127.0.0.1:9/v1");
     let tree = request(&w, Scope::WorkingTree, None, &[]);
@@ -521,7 +521,7 @@ fn a_file_changed_after_the_diff_was_read_is_not_reverted() {
 
 #[core::prelude::v1::test]
 fn a_thread_in_a_subfolder_names_files_from_the_repository_root() {
-    let repo = hermes_testdir::tempdir().unwrap();
+    let repo = athena_testdir::tempdir().unwrap();
     make_repo(repo.path());
     let sub = repo.path().join("sub");
     let w = core_world(&sub, "http://127.0.0.1:9/v1");
@@ -657,7 +657,7 @@ fn an_agents_edits_show_in_the_turn_footer_and_in_the_diff_tab_from_git() {
             .await;
         server
     });
-    let repo = hermes_testdir::tempdir().unwrap();
+    let repo = athena_testdir::tempdir().unwrap();
     make_repo(repo.path());
     // Untracked clutter that was there before the turn: not the turn's.
     std::fs::write(repo.path().join("scratch.txt"), "old clutter\n").unwrap();
@@ -666,7 +666,7 @@ fn an_agents_edits_show_in_the_turn_footer_and_in_the_diff_tab_from_git() {
     world
         .core
         .runtime()
-        .set_approval_mode(&world.session, hermes_tools::ApprovalMode::Yolo)
+        .set_approval_mode(&world.session, athena_tools::ApprovalMode::Yolo)
         .unwrap();
 
     let mut cx = headless_app();
@@ -867,7 +867,7 @@ fn an_agents_edits_show_in_the_turn_footer_and_in_the_diff_tab_from_git() {
 
 #[core::prelude::v1::test]
 fn the_files_tab_lists_reads_and_refuses_through_the_real_core_for_a_threads_folder() {
-    let repo = hermes_testdir::tempdir().unwrap();
+    let repo = athena_testdir::tempdir().unwrap();
     make_repo(repo.path());
     std::fs::write(repo.path().join(".gitignore"), "ignored/\n").unwrap();
     std::fs::create_dir_all(repo.path().join("ignored")).unwrap();
@@ -930,7 +930,7 @@ fn the_files_tab_lists_reads_and_refuses_through_the_real_core_for_a_threads_fol
 #[test]
 fn open_in_editor_uses_the_editor_the_settings_chose() {
     use crate::settings::editor::Editor;
-    let dir = hermes_testdir::tempdir().unwrap();
+    let dir = athena_testdir::tempdir().unwrap();
     std::fs::write(dir.path().join("a.txt"), "x\n").unwrap();
     let w = core_world(dir.path(), "http://127.0.0.1:9/v1");
     // A custom editor that is not there: the file exists, so the refusal can only come from the
@@ -951,7 +951,7 @@ fn open_in_editor_uses_the_editor_the_settings_chose() {
 /// of the files asked for come back in one patch, the big copy left out.
 #[core::prelude::v1::test]
 fn the_list_and_the_opened_files_read_every_kind_of_file() {
-    let repo = hermes_testdir::tempdir().unwrap();
+    let repo = athena_testdir::tempdir().unwrap();
     make_repo(repo.path());
     let top = repo.path();
     std::fs::write(top.join("crlf.txt"), "a\r\nb\r\nc\r\n").unwrap();
@@ -965,7 +965,7 @@ fn the_list_and_the_opened_files_read_every_kind_of_file() {
     std::fs::write(top.join("crlf.txt"), "a\r\nB\r\nc\r\nd\r\n").unwrap();
     std::fs::write(top.join("latin.txt"), [b'c', b'a', b'f', 0xE8, b'\n']).unwrap();
     std::fs::write(top.join("brand new.txt"), "x\ny\n").unwrap();
-    let attachments = top.join(".hermes").join("attachments");
+    let attachments = top.join(".athena").join("attachments");
     std::fs::create_dir_all(&attachments).unwrap();
     std::fs::write(attachments.join("note.txt"), "n1\nn2\nn3\n").unwrap();
     let big = std::fs::File::create(attachments.join("video.bin")).unwrap();
@@ -989,8 +989,8 @@ fn the_list_and_the_opened_files_read_every_kind_of_file() {
         .map(|e| (e.path.clone(), e.status.letter()))
         .collect();
     for (name, letter) in [
-        (".hermes/attachments/note.txt", 'A'),
-        (".hermes/attachments/video.bin", 'A'),
+        (".athena/attachments/note.txt", 'A'),
+        (".athena/attachments/video.bin", 'A'),
         ("a.txt", 'M'),
         ("brand new.txt", 'A'),
         ("crlf.txt", 'M'),
@@ -1012,14 +1012,14 @@ fn the_list_and_the_opened_files_read_every_kind_of_file() {
         (found("latin.txt").added, found("latin.txt").removed),
         (1, 1)
     );
-    let video = found(".hermes/attachments/video.bin");
+    let video = found(".athena/attachments/video.bin");
     assert!(video.untracked && video.size == Some(1 << 30), "{video:?}");
-    assert_eq!(found(".hermes/attachments/note.txt").added, 3);
+    assert_eq!(found(".athena/attachments/note.txt").added, 3);
     assert!(found("brand new.txt").untracked && !found("a.txt").untracked);
     assert!(list.sections.is_empty(), "the list reads no hunk");
 
     // The details card's "Changes" counts the same lines.
-    let card = hermes_core::git_review::review_list(top, "uncommitted", None);
+    let card = athena_core::git_review::review_list(top, "uncommitted", None);
     for file in &card.files {
         if let Some(entry) = list.entries.iter().find(|e| e.path == file.path) {
             assert_eq!(
@@ -1039,7 +1039,7 @@ fn the_list_and_the_opened_files_read_every_kind_of_file() {
     assert!(parsed.unreadable.is_empty(), "{:?}", parsed.unreadable);
     let paths: Vec<&str> = parsed.entries.iter().map(|e| e.path.as_str()).collect();
     assert!(
-        !paths.contains(&".hermes/attachments/video.bin"),
+        !paths.contains(&".athena/attachments/video.bin"),
         "{paths:?}"
     );
     for name in [
@@ -1050,7 +1050,7 @@ fn the_list_and_the_opened_files_read_every_kind_of_file() {
         "latin.txt",
         "logo.bin",
         "new name.txt",
-        ".hermes/attachments/note.txt",
+        ".athena/attachments/note.txt",
     ] {
         assert!(paths.contains(&name), "{name} in {paths:?}");
     }

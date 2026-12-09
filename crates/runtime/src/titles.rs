@@ -1,5 +1,5 @@
-//! Session titles without a request (Phase 4 of docs/backend/PHASES.md; not in Hermes, which always
-//! asks a model: `agent/title_generator.py`, see `generate_title` in `lib.rs`).
+//! Session titles without a request (Phase 4 of docs/backend/PHASES.md; the model-written title is
+//! `generate_title` in `lib.rs`).
 //!
 //! Under the `requests` budget profile, with no auxiliary title model set, a session is named from
 //! its opening message by [`heuristic_title`]. Once an auxiliary title model is configured, new

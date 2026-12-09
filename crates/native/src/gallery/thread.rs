@@ -436,7 +436,7 @@ fn generic() -> Vec<Recorded> {
 pub fn long_calls() -> Vec<Recorded> {
     let token = "A".repeat(300);
     let command = format!(
-        "cargo test -p hermes-native --features snapshots -- --nocapture --test-threads=1 {} && echo {token}",
+        "cargo test -p athena --features snapshots -- --nocapture --test-threads=1 {} && echo {token}",
         "--skip some_very_long_test_name ".repeat(6)
     );
     let path = format!(
@@ -825,8 +825,8 @@ fn activity_recording(name: &str) -> Recording {
     let output = |tool: &str| Recorded::ToolProgress {
         tool: tool.into(),
         name: "terminal".into(),
-        message: "   Compiling serde v1.0\n   Compiling gpui v0.3\n   Compiling hermes_core\n   \
-                  Compiling hermes-native\n\u{1b}[33mwarning\u{1b}[0m: unused variable `x`\n\
+        message: "   Compiling serde v1.0\n   Compiling gpui v0.3\n   Compiling athena_core\n   \
+                  Compiling athena\n\u{1b}[33mwarning\u{1b}[0m: unused variable `x`\n\
                   \u{1b}[32m   Finished\u{1b}[0m 2 of 9 crates\n   Running tests\n"
             .into(),
     };

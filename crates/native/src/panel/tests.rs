@@ -12,7 +12,7 @@ use gpui_kit::{
     AnyWindowHandle, AppContext as _, Entity, HeadlessAppContext, MouseButton, px, size,
     test::TestEventExt as _,
 };
-use hermes_core::CoreEvent;
+use athena_core::CoreEvent;
 
 use super::data::{Revert, Scope, Status, parse_patch};
 use super::diff::{self, DiffPanel, ListRow, Phase};
@@ -895,7 +895,7 @@ fn huge_files_and_large_new_files_are_never_read() {
     let gib = 1024 * 1024 * 1024;
     let big = diff::not_shown_why(&entry("video.bin", 0, true, Some(gib))).unwrap();
     assert!(big.contains("1.0 GiB"), "{big}");
-    let limit = hermes_core::git_review::UNTRACKED_READ_MAX;
+    let limit = athena_core::git_review::UNTRACKED_READ_MAX;
     assert_eq!(
         diff::not_shown_why(&entry("ok", 3, true, Some(limit))),
         None

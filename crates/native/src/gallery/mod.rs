@@ -1,6 +1,6 @@
 //! The gallery: every component and screen as a story, with fake data, in each of its states. The
-//! `hermes-native-gallery` binary shows them ([`GalleryView`]); the snapshot tests
-//! (`cargo test -p hermes-native --features snapshots`) render each story's states to PNG and
+//! `athena-gallery` binary shows them ([`GalleryView`]); the snapshot tests
+//! (`cargo test -p athena --features snapshots`) render each story's states to PNG and
 //! compare them with the approved images in `crates/native/snapshots/`.
 //!
 //! A story is a [`Story`] constant listed once in [`register_stories!`] below; that list is what
@@ -14,7 +14,7 @@ mod design;
 mod frame;
 mod details;
 mod header;
-mod hermes;
+mod athena;
 mod menus;
 mod panel;
 mod panel_files;
@@ -176,10 +176,10 @@ register_stories![
     panel_files::PANEL_FILES,
     panel_files::FILE_FINDER,
     settings::SETTINGS,
-    hermes::HERMES_MEMORY,
-    hermes::HERMES_SKILLS,
-    hermes::HERMES_STAGING,
-    hermes::HERMES_LEARNED,
+    athena::ATHENA_MEMORY,
+    athena::ATHENA_SKILLS,
+    athena::ATHENA_STAGING,
+    athena::ATHENA_LEARNED,
     usage::USAGE_PAGE,
     welcome::WELCOME_PAGE,
     terminal::TERMINAL,

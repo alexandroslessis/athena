@@ -1,4 +1,4 @@
-use hermes_llm::conversation::{
+use athena_llm::conversation::{
     message::{Message, MessageUsage},
     token_usage::ProviderUsage,
     Conversation,
@@ -29,8 +29,8 @@ pub enum AgentEvent {
         task: usize,
         text: String,
     },
-    /// A `delegate_task` child's activity for the desktop page (Hermes's `subagent.*` events):
-    /// `kind` is `start`, `tool`, `thinking`, `progress` or `complete`; `payload` is Hermes's
+    /// A `delegate_task` child's activity for the desktop page:
+    /// `kind` is `start`, `tool`, `thinking`, `progress` or `complete`; `payload` is the
     /// `SubagentEventPayload`.
     Subagent {
         kind: &'static str,
@@ -42,8 +42,7 @@ pub enum AgentEvent {
         kind: &'static str,
         text: String,
     },
-    /// Live progress from inside a running tool call (the terminal's output tail; Hermes's
-    /// `agent/tool_progress_relay.py` fires the same `tool.progress` wire event for MCP tools).
+    /// Live progress from inside a running tool call (the terminal's output tail).
     /// Emitted from the tool's own thread, throttled there.
     ToolProgress {
         tool_call_id: String,

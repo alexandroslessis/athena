@@ -1,0 +1,26 @@
+# Where the old project name may still appear (scripts/check-names.ps1 reads this).
+# One entry per line: `path | pattern | why`, the three parts separated by ' | '.
+#   path     a file, a folder ending in '/', or a wildcard (-like) against the repository path
+#   pattern  a regex a hit line must match; '-' allows the whole file (and its file name)
+#   why      the reason, mandatory
+# An entry that allows nothing is itself an error, so the list cannot go stale.
+# A temporary entry's reason starts with 'TEMPORARY:' and names the checkpoint that removes it;
+# `check-names.ps1 -Strict` ignores temporary entries (CP9.5 requires -Strict to pass).
+# The script and this file are exempt (they must hold the words).
+
+# --- permanent: attribution and third-party data ---------------------------------------------------
+THIRD_PARTY_NOTICES.md | - | the attribution of the MIT-licensed prompts and skills taken from the upstream project
+licenses/ | - | the licence texts (folder and file names included), kept verbatim
+assets/skills/productivity/pdf/LICENSE | - | a third-party licence text, copyright line kept verbatim
+assets/skills/productivity/microsoft-office/LICENSE | - | a third-party licence text, copyright line kept verbatim
+crates/llm/src/canonical/data/canonical_models.json | - | third-party model catalogue: real model ids of other vendors (nousresearch/...), data not ours
+
+# --- temporary, until CP9.3 (README, AGENTS.md, docs/) and CP9.5 (CHANGELOG) rewrite them -----------
+# Delete each line when its file is rewritten; CP9.5 must leave none of these.
+README.md | - | TEMPORARY: CP9.3 writes the new README with the acknowledgement paragraph (the only permanent entry then)
+AGENTS.md | - | TEMPORARY: CP9.3 rewrites the guide
+GAPS.md | - | TEMPORARY: CP9.3 (history of the old name)
+PLAN.md | - | TEMPORARY: CP9.3
+FEATURES.md | - | TEMPORARY: CP9.3
+CHANGELOG.md | - | TEMPORARY: CP9.5
+docs/ | - | TEMPORARY: CP9.3 rewrites the guides and moves or removes the old plans and phase notes (any history kept needs its own permanent entry, the user's decision)

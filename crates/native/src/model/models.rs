@@ -17,7 +17,7 @@
 //! - a failed read **keeps the list** it had (a server that is down for a moment does not empty
 //!   the picker); with no list yet the failure is shown, and the next opening of a menu asks again.
 //!   An endpoint that does not answer is *not* a failed read: the core lists it with only its
-//!   configured models (`hermes_core` `picker_ids`, `list_models().unwrap_or_default()`), so the
+//!   configured models (`athena_core` `picker_ids`, `list_models().unwrap_or_default()`), so the
 //!   picker shows that until the next read (at most [`REFRESH`], or an endpoint saved).
 //!
 //! The list is the same for every thread: which model is a thread's own is the composer's

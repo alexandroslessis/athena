@@ -1,11 +1,8 @@
-//! The composer's `@` path completions (`complete.path`; Hermes's `tui_gateway/methods_complete.py`
+//! The composer's `@` path completions (`complete.path`,
 //! for a local folder): a bare `@` offers the reference kinds, `@file:…` / `@folder:…` and plain
 //! paths list a directory, and a bare `@name` searches the project's files and folders by name.
 //! The texts are the references the runtime expands when the message is sent (`@file:src/a.rs`).
 //! Also the file browser's folder listing (`/api/fs/list`).
-//!
-//! Hermes: `tui_gateway/methods_complete.py` (`complete.path`, `_fuzzy_basename_rank`,
-//! `_fuzzy_basename_items`), `hermes_cli/web_routers/files.py` (`fs_list`).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -14,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use crate::git;
 
-/// At most this many completions (Hermes's 30).
+/// At most this many completions.
 const MAX_ITEMS: usize = 30;
 /// Files a name search looks at (`_FUZZY_CACHE_MAX_FILES`), and how long a listing is reused.
 const MAX_FILES: usize = 20_000;
@@ -390,8 +387,8 @@ mod tests {
         items.iter().map(|i| i.text.clone()).collect()
     }
 
-    fn project() -> hermes_testdir::TestDir {
-        let dir = hermes_testdir::tempdir().unwrap();
+    fn project() -> athena_testdir::TestDir {
+        let dir = athena_testdir::tempdir().unwrap();
         let root = dir.path();
         std::fs::create_dir_all(root.join("src/app")).unwrap();
         std::fs::create_dir_all(root.join("node_modules/x")).unwrap();

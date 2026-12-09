@@ -16,7 +16,7 @@
 //!   core's text under the row and changes nothing. Nothing blocks the UI thread.
 //! - Native-only preferences (notifications, the editor, the theme) are the workspace's: the view
 //!   says so with a [`SettingsEvent`] and the workspace keeps them in `native-ui.json`.
-//! - CP7.2's pages (Memory, Skills, Staging, Review results) are in [`hermes`]; they read their
+//! - CP7.2's pages (Memory, Skills, Staging, Review results) are in [`athena`]; they read their
 //!   own data when shown. CP7.3's Usage page is in [`usage`], the same way.
 //!
 //! t3code: `apps/web/src/routes/_chat.settings.tsx` (the page), `components/settings/
@@ -29,7 +29,7 @@ pub mod api;
 pub mod backend;
 pub mod editor;
 pub mod fixture;
-pub mod hermes;
+pub mod athena;
 pub mod pages;
 pub mod redact;
 pub mod render;
@@ -56,7 +56,7 @@ use serde_json::{Value, json};
 pub use api::{Op, SettingsApi};
 use api::{Data, EndpointForm, Folder};
 use editor::Editor;
-use pages::{Ctx, Draft, ModelOpt, Native, ScanState, TestState, ThemeInfo};
+use pages::{Ctx, Draft, ModelOpt, Native, TestState, ThemeInfo};
 use spec::{Control, FieldKind, GroupSpec, Press, RowSpec, RowState};
 
 use crate::design::toast::{Kind, ToastSpec};
@@ -205,21 +205,21 @@ impl Section {
         }
     }
 
-    /// One of the pages that read their own data ([`hermes`]).
-    pub fn is_hermes(self) -> bool {
+    /// One of the pages that read their own data ([`athena`]).
+    pub fn is_reference(self) -> bool {
         matches!(
             self,
             Section::Memory | Section::Skills | Section::Staging | Section::Learning
         )
     }
 
-    /// Whether the page reads its own data when shown (the Hermes pages and Usage), so it has a
+    /// Whether the page reads its own data when shown, so it has a
     /// loading and a failed state of its own.
     pub fn reads_own_data(self) -> bool {
-        self.is_hermes() || self == Section::Usage
+        self.is_reference() || self == Section::Usage
     }
 
-    /// The nav group: 0 the settings, 1 the Hermes screens.
+    /// The nav group: 0 the settings, 1 the Athena screens.
     pub fn group(self) -> usize {
         usize::from(!matches!(
             self,
@@ -330,7 +330,6 @@ pub(crate) enum Then {
     Nothing,
     CloseForm,
     ClearField,
-    ScanAgain,
     /// Say what happened in a toast with this title (the row it happened to may be gone).
     Notice(&'static str),
     /// Close the editor and say so (the toast's title).
@@ -373,9 +372,8 @@ pub struct SettingsView {
     models_list: Option<(gpui_kit::Subscription, Option<std::time::Instant>)>,
     /// Why the endpoints' models could not be listed.
     pub(crate) models_error: Option<String>,
-    pub(crate) scan: ScanState,
     /// The Memory, Skills, Staging and Review results pages' data and state.
-    pub(crate) hermes: hermes::Hermes,
+    pub(crate) athena: athena::Athena,
     /// The Usage page's report (CP7.3).
     pub(crate) usage: usage::Usage,
     /// The rendered markdown of the shown blocks, by block id.
@@ -425,12 +423,12 @@ impl SettingsView {
                 _ => {}
             }),
             // The curator's run is the app's: the page follows it. A review or a curator run
-            // that ended changed what the Hermes pages show.
+            // that ended changed what the Athena pages show.
             cx.observe(&app, |this: &mut Self, app, cx| {
                 let revision = app.read(cx).learning_revision();
-                if this.hermes.revision != revision {
-                    this.hermes.revision = revision;
-                    this.load_hermes(this.section, cx);
+                if this.athena.revision != revision {
+                    this.athena.revision = revision;
+                    this.load_reference(this.section, cx);
                 }
                 cx.notify();
             }),
@@ -456,8 +454,7 @@ impl SettingsView {
             models_asked: false,
             models_list: None,
             models_error: None,
-            scan: ScanState::Idle,
-            hermes: hermes::Hermes::default(),
+            athena: athena::Athena::default(),
             usage: usage::Usage::default(),
             markdown: HashMap::new(),
             query,
@@ -479,7 +476,7 @@ impl SettingsView {
             _subs: subs,
         };
         view.section = section;
-        view.hermes.revision = view.app.read(cx).learning_revision();
+        view.athena.revision = view.app.read(cx).learning_revision();
         view.reload(cx);
         view.load_own(section, cx);
         view
@@ -502,16 +499,16 @@ impl SettingsView {
         self.welcome
     }
 
-    /// Reads a section's own data when it has some: the Hermes pages, or the Usage page (CP7.3).
+    /// Reads a section's own data when it has some: the Athena pages, or the Usage page (CP7.3).
     pub(crate) fn load_own(&mut self, section: Section, cx: &mut Context<Self>) {
         if section == Section::Usage {
             self.load_usage(cx);
         } else {
-            self.load_hermes(section, cx);
+            self.load_reference(section, cx);
         }
     }
 
-    /// Opens on a section of the Hermes group too (a card's "Open memory").
+    /// Opens on a section of the Athena group too (a card's "Open memory").
     pub fn section(&self) -> Section {
         self.section
     }
@@ -538,10 +535,6 @@ impl SettingsView {
 
     pub fn draft(&self) -> Option<&Draft> {
         self.draft.as_ref()
-    }
-
-    pub fn scan(&self) -> &ScanState {
-        &self.scan
     }
 
     pub fn hits(&self) -> &[Hit] {
@@ -583,10 +576,10 @@ impl SettingsView {
         self.scroll_to = Some(0);
         self.nav_reveal = true;
         // "Skills" means the list, unless an editor of a skill is open.
-        if section == Section::Skills && self.hermes.editing.is_none() {
-            self.hermes.open_skill = None;
-            self.hermes.detail = None;
-            self.hermes.files.clear();
+        if section == Section::Skills && self.athena.editing.is_none() {
+            self.athena.open_skill = None;
+            self.athena.detail = None;
+            self.athena.files.clear();
         }
         self.load_own(section, cx);
         cx.notify();
@@ -734,13 +727,13 @@ impl SettingsView {
             // The app's clock, not the screen's opening time: "Resets in" counts down.
             return usage::page(self.usage.report(), self.app.read(cx).now_ms());
         }
-        if section.is_hermes() {
+        if section.is_reference() {
             let query = self.text_of("skills.search", cx);
             let typed = self.text_of("edit.text", cx);
-            return hermes::pages::page(
+            return athena::pages::page(
                 section,
-                &hermes::pages::Ctx {
-                    hermes: &self.hermes,
+                &athena::pages::Ctx {
+                    athena: &self.athena,
                     reviews: self.app.read(cx).reviews(),
                     now_ms: self.now_ms,
                     query: &query,
@@ -762,7 +755,6 @@ impl SettingsView {
             models_error: self.models_error.as_deref(),
             draft: self.draft.as_ref(),
             curator: &curator,
-            scan: &self.scan,
             version: env!("CARGO_PKG_VERSION"),
             now_ms: self.now_ms,
         };
@@ -1114,7 +1106,6 @@ impl SettingsView {
                             }
                             this.pending_clear = Some(row.clone());
                         }
-                        Then::ScanAgain => this.scan = ScanState::Idle,
                         Then::Notice(title) => {
                             this.notice(Kind::Success, title, &redact::shown(&done.message), cx)
                         }
@@ -1124,12 +1115,12 @@ impl SettingsView {
                         }
                     }
                     this.reload(cx);
-                    this.load_hermes(this.section, cx);
+                    this.load_reference(this.section, cx);
                 }
                 Err(why) => {
                     this.failed(&row, redact::shown(&why), cx);
                     // What was refused may have changed underneath (a stale entry or item).
-                    this.load_hermes(this.section, cx);
+                    this.load_reference(this.section, cx);
                 }
             });
         })
@@ -1169,8 +1160,8 @@ impl SettingsView {
     /// What the user did to a control. Every change of a setting is made here.
     pub fn press(&mut self, row: &str, press: Press, window: &mut Window, cx: &mut Context<Self>) {
         self.open_select = None;
-        if self.section.is_hermes() {
-            return self.press_hermes(row, press, window, cx);
+        if self.section.is_reference() {
+            return self.press_reference(row, press, window, cx);
         }
         match (row, press) {
             ("native.notifications", Press::Toggle(on)) => {
@@ -1302,24 +1293,6 @@ impl SettingsView {
                 }
             },
             ("data.export", Press::Button(_)) => self.pick_export_folder(cx),
-            ("data.import", Press::Button(button)) => match button.as_str() {
-                "scan" => self.scan_import(cx),
-                _ => {
-                    let new = match &self.scan {
-                        ScanState::Found(f) => f.new,
-                        _ => 0,
-                    };
-                    self.confirm = Some(Confirm {
-                        title: format!("Import {new} Hermes session(s)?"),
-                        detail: "They are copied here as threads that use your default endpoint and model. Hermes itself is not changed.".into(),
-                        accept: "Import".into(),
-                        danger: false,
-                        row: row.to_string(),
-                        op: Some(Op::ImportAll),
-                    });
-                    cx.notify();
-                }
-            },
             ("about.notices", Press::Button(_)) => {
                 cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(pages::NOTICES.to_string()));
                 self.saved(row, "Copied.", cx);
@@ -1540,7 +1513,6 @@ impl SettingsView {
         match c.op {
             Some(op) => {
                 let then = match &op {
-                    Op::ImportAll => Then::ScanAgain,
                     Op::MemoryDelete(_) => Then::Notice("Memory deleted"),
                     Op::SkillArchive(_) => Then::Notice("Skill archived"),
                     Op::StagedDiscard { .. } => Then::Notice("Change discarded"),
@@ -1569,23 +1541,6 @@ impl SettingsView {
                 if let Err(why) = done {
                     this.notice(Kind::Error, "Could not open the folder", &why, cx);
                 }
-            });
-        })
-        .detach();
-    }
-
-    fn scan_import(&mut self, cx: &mut Context<Self>) {
-        let Some(api) = self.api.clone() else { return };
-        self.scan = ScanState::Scanning;
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            let found = cx.background_spawn(async move { api.scan_import() }).await;
-            let _ = this.update(cx, |this, cx| {
-                this.scan = match found {
-                    Ok(found) => ScanState::Found(found),
-                    Err(why) => ScanState::Failed(why),
-                };
-                cx.notify();
             });
         })
         .detach();

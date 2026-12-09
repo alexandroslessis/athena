@@ -1,5 +1,5 @@
 [package]
-name = "hermes_agent"
+name = "athena_agent"
 version = "0.1.0"
 edition = "2021"
 publish.workspace = true
@@ -13,7 +13,7 @@ workspace = true
 anyhow.workspace = true
 async-trait.workspace = true
 futures.workspace = true
-hermes_llm.workspace = true
+athena_llm.workspace = true
 rmcp.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

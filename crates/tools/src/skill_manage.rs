@@ -1,7 +1,6 @@
-//! `skill_manage`: the agent creates, patches and deletes skills. Ported from Hermes's
-//! `tools/skill_manager_tool.py` and `tools/skill_manager_batch.py` (MIT): one call is an
+//! `skill_manage`: the agent creates, patches and deletes skills: one call is an
 //! `operations` array applied atomically (any failure restores every touched skill), with
-//! Hermes's validation and messages. Every successful batch is one git commit in the skills
+//! The validation and messages. Every successful batch is one git commit in the skills
 //! folder. With `skills.write_approval` on, the batch is staged for the user instead.
 
 use std::path::{Path, PathBuf};
@@ -18,7 +17,7 @@ use crate::skills::{
 };
 
 const MAX_NAME_LENGTH: usize = 64;
-/// The largest SKILL.md, in characters (Hermes's `MAX_SKILL_CONTENT_CHARS`).
+/// The largest SKILL.md, in characters.
 pub const MAX_SKILL_CONTENT_CHARS: usize = 100_000;
 const MAX_SKILL_FILE_BYTES: usize = 1_048_576;
 const MAX_BATCH_OPS: usize = 20;
@@ -155,7 +154,7 @@ pub struct PendingSkillWrite {
     pub origin: WriteOrigin,
 }
 
-/// Who is writing (Hermes's write origin): the agent in a session, a background review, or the
+/// Who is writing: the agent in a session, a background review, or the
 /// curator. Skills a review creates are agent-created, so the curator may tidy them; a curator
 /// delete archives the skill instead of removing it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -183,7 +182,7 @@ fn check_identifier(value: &str, label: &str, invalid: String) -> Option<String>
     (!valid).then_some(invalid)
 }
 
-/// Why `name` can't name a skill (Hermes's `_validate_name`), or `None` when it can. Writers
+/// Why `name` can't name a skill, or `None` when it can. Writers
 /// other than the tool (the evidence review) check model-chosen names with this first.
 pub fn validate_skill_name(name: &str) -> Option<String> {
     validate_name(name)
@@ -391,8 +390,8 @@ pub(crate) fn scan_skill(dir: &Path) -> Option<String> {
                     stack.push((path, depth + 1));
                 }
             } else if let Ok(text) = std::fs::read_to_string(&path) {
-                let scope = hermes_memory::threats::Scope::All;
-                if let Some(threat) = hermes_memory::threats::first_threat_message(&text, scope) {
+                let scope = athena_memory::threats::Scope::All;
+                if let Some(threat) = athena_memory::threats::first_threat_message(&text, scope) {
                     let rel = path
                         .strip_prefix(dir)
                         .unwrap_or(&path)
@@ -487,7 +486,7 @@ impl SkillStore {
         })
     }
 
-    /// The `skill_manage` tool: the `operations` batch shape, or Hermes's legacy flat shape.
+    /// The `skill_manage` tool: the `operations` batch shape, or the legacy flat shape.
     pub fn manage_tool(&self, args: &Value) -> Value {
         self.manage_with(args, WriteOrigin::Foreground)
     }
@@ -530,7 +529,7 @@ impl SkillStore {
         self.apply_ops(&ops, origin)
     }
 
-    /// Reads a `skill_manage` call (the `operations` batch, or Hermes's flat single-op shape)
+    /// Reads a `skill_manage` call
     /// into its operations, with the checks the tool makes before it writes anything. `Err` is the
     /// tool's own refusal. The taint-driven staging area reads a call through this too.
     pub(crate) fn parse_call(&self, args: &Value) -> Result<Vec<SkillOp>, Value> {
@@ -597,7 +596,7 @@ impl SkillStore {
     }
 
     /// A write the user makes in the app (create or edit from Capabilities ▸ Skills): applied
-    /// without the write-approval queue, which is for the agent's writes (Hermes's dashboard
+    /// without the write-approval queue, which is for the agent's writes (the dashboard
     /// `POST /api/skills` / `PUT /api/skills/content`, "an authenticated dashboard write IS the
     /// user").
     pub fn user_write(&self, mut op: SkillOp) -> Value {
@@ -680,7 +679,7 @@ impl SkillStore {
     /// [`Self::apply_ops`] with the write lock already held by the caller.
     fn apply_ops_locked(&self, ops: &[SkillOp], origin: WriteOrigin) -> Value {
         let Ok(backup) = tempfile::Builder::new()
-            .prefix("hermes-skill-batch")
+            .prefix("athena-skill-batch")
             .tempdir()
         else {
             return err("Could not create a temporary folder for the batch snapshot.");
@@ -1324,8 +1323,8 @@ fn file_diff(skill: &str, file: &str, old: Option<&str>, new: Option<&str>) -> S
 }
 
 fn scan_text(text: &str, label: &str) -> Option<String> {
-    let scope = hermes_memory::threats::Scope::All;
-    hermes_memory::threats::first_threat_message(text, scope)
+    let scope = athena_memory::threats::Scope::All;
+    athena_memory::threats::first_threat_message(text, scope)
         .map(|threat| format!("Security scan blocked this skill ({label}): {threat}"))
 }
 
@@ -1665,8 +1664,8 @@ mod tests {
 
     const SKILL: &str = "---\nname: deploy\ndescription: Use when deploying the app. Runs the script.\n---\n# Deploy\nRun `make deploy`.\n";
 
-    fn store() -> (hermes_testdir::TestDir, SkillStore) {
-        let dir = hermes_testdir::tempdir().unwrap();
+    fn store() -> (athena_testdir::TestDir, SkillStore) {
+        let dir = athena_testdir::tempdir().unwrap();
         let store = SkillStore::new(dir.path().join("skills"), SkillsConfig::default());
         (dir, store)
     }
@@ -1726,7 +1725,7 @@ mod tests {
     }
 
     #[test]
-    fn validation_matches_hermes() {
+    fn validation_matches_reference() {
         let (_dir, store) = store();
         let call = |ops: Value| {
             store.manage_tool(&json!({"operations": ops}))["error"]

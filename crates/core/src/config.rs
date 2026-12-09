@@ -1,11 +1,8 @@
-//! Hermes's config record as the Settings pages write it: `desktop-config.json` in the data
-//! folder, read over Hermes's defaults for the keys this backend honours. Switched-off toolsets
+//! The config record as the Settings pages write it: `desktop-config.json` in the data
+//! folder, read over the defaults for the keys this backend honours. Switched-off toolsets
 //! and skills, the approval mode, the budget profile, the memory sizes, the sessions' auto-archive
 //! and the rest of Settings are kept here, one dotted key at a time. The model and provider are
-//! the hermes-rs settings' instead (`providers.rs`, `config.json`).
-//!
-//! Hermes: `hermes_cli/config.py` (`DEFAULT_CONFIG`: the defaults), `hermes_cli/web_routers/
-//! config.py` (`/api/config`: a `PUT` deep-merges onto what is stored).
+//! the athena settings' instead (`providers.rs`, `config.json`).
 //!
 //! The page's REST routes over this (`/api/config`, `/api/config/defaults`, the schema) are
 //! `crates/desktop/src/rest.rs`.
@@ -15,7 +12,7 @@ use std::sync::Mutex;
 
 use serde_json::{Value, json};
 
-/// The model new sessions use, from the hermes-rs settings (`config.json`).
+/// The model new sessions use, from the athena settings (`config.json`).
 #[derive(Clone, Debug, Default)]
 pub struct DefaultModel {
     pub provider: String,
@@ -33,8 +30,7 @@ pub fn default_model(data_dir: &Path) -> DefaultModel {
     }
 }
 
-/// Hermes's config defaults for the keys this backend honours (`hermes_cli/config.py`'s
-/// `DEFAULT_CONFIG`): what `/api/config/defaults` reports and `/api/config` starts from.
+/// The config defaults for the keys this backend honours: what `/api/config/defaults` reports and `/api/config` starts from.
 pub fn defaults() -> Value {
     json!({
         "agent": {"reasoning_effort": ""},
@@ -50,13 +46,13 @@ pub fn defaults() -> Value {
         // up, server down, unknown model): `[{provider, model}, ...]`, in order, at most three
         // (`fallback.rs`). Empty: no fallback.
         "fallback_providers": [],
-        // How the agent spends model requests and tokens (`hermes_runtime::budget`): `requests`
+        // How the agent spends model requests and tokens (`athena_runtime::budget`): `requests`
         // (the default, also for a config without the key), `balanced` (how it worked before
         // profiles) or `tokens`. Per-knob overrides sit beside it (`budget.max_iterations`...).
         // `review_mode` "" is the profile's own background review (Phase 7: `idle_once` under
         // `requests`, `nudges` otherwise); a Settings select can pick another.
         "budget": {"profile": "requests", "review_mode": ""},
-        // On by default (Hermes's is opt-in): a coding harness keeps a way back from the agent's
+        // On by default: a coding harness keeps a way back from the agent's
         // edits, as Claude Code does. Settings ▸ Safety ▸ Checkpoints switches it.
         // The skills curator (backend v2 Phase 8): `auto_apply` applies its merge and repair
         // proposals at once, through the same checks as an approval; off, they wait in Capabilities
@@ -66,8 +62,7 @@ pub fn defaults() -> Value {
         "stt": {"enabled": false},
         // Settings ▸ Sessions: hide sessions idle this many days (`archive.rs`); off by default.
         "sessions": {"auto_archive": false, "auto_archive_days": 3},
-        // The built-in memory (MEMORY.md, USER.md), applied to new sessions (Hermes's
-        // `memory.*`; `write_approval` is ours: stage the agent's writes for review).
+        // The built-in memory (MEMORY.md, USER.md), applied to new sessions.
         "memory": {
             "memory_enabled": true,
             "user_profile_enabled": true,
@@ -79,7 +74,7 @@ pub fn defaults() -> Value {
     })
 }
 
-/// `PUT /api/config` deep-merges onto what's stored, as Hermes's does.
+/// `PUT /api/config` deep-merges onto what's stored
 pub fn deep_merge(target: &mut Value, changes: &Value) {
     match (target.as_object_mut(), changes.as_object()) {
         (Some(target), Some(changes)) => {
@@ -118,7 +113,7 @@ impl ConfigRecord {
     }
 
     /// The stored record over the defaults (unless `with_defaults` is off), with the model from
-    /// the hermes-rs settings. `None` when the record's lock is poisoned.
+    /// the athena settings. `None` when the record's lock is poisoned.
     pub fn merged(&self, with_defaults: bool) -> Option<Value> {
         let stored = self.record.lock().ok()?.clone();
         let mut record = if with_defaults { defaults() } else { json!({}) };
@@ -131,7 +126,7 @@ impl ConfigRecord {
     }
 
     /// Merges `changes` (a partial record) into the stored one and writes it. The model is the
-    /// hermes-rs settings' (the model picker changes it), so a `model` key is dropped; budget
+    /// athena settings' (the model picker changes it), so a `model` key is dropped; budget
     /// settings the runtime would refuse (an unknown profile, a 0 cap) are dropped, and a `budget`
     /// that isn't an object (it would replace the stored one whole) is too. `false` when the
     /// record's lock is poisoned.
@@ -183,7 +178,7 @@ impl ConfigRecord {
         if let Some(changes) = changes.as_object_mut() {
             match changes.get_mut("budget") {
                 Some(Value::Object(budget)) => budget.retain(|key, value| {
-                    hermes_runtime::budget::check_config_value(key, value).is_ok()
+                    athena_runtime::budget::check_config_value(key, value).is_ok()
                 }),
                 Some(_) => {
                     changes.remove("budget");
@@ -219,7 +214,7 @@ mod tests {
 
     #[test]
     fn saved_config_merges_over_the_defaults_and_keeps_the_model_out() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         std::fs::write(
             dir.path().join("config.json"),
             r#"{"provider":"ollama","model":"qwen"}"#,
@@ -231,7 +226,7 @@ mod tests {
         );
         let config = record.merged(true).unwrap();
         assert_eq!(config["display"]["show_reasoning"], false);
-        // Untouched defaults stay, and the model is the hermes-rs settings'.
+        // Untouched defaults stay, and the model is the athena settings'.
         assert_eq!(config["display"]["busy_input_mode"], "steer");
         assert_eq!(config["model"]["default"], "qwen");
         assert_eq!(record.value("approvals.mode"), "manual");
@@ -246,7 +241,7 @@ mod tests {
 
     #[test]
     fn a_dotted_key_is_set_and_read_back() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let record = ConfigRecord::load(dir.path());
         record.set_value("projects.active_id", json!("p1"));
         record.set_value("terminal.sandbox_grants", json!(["C:\\a"]));
@@ -259,7 +254,7 @@ mod tests {
 
     #[test]
     fn budget_values_the_runtime_would_refuse_are_dropped() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let record = ConfigRecord::load(dir.path());
         assert_eq!(record.value("budget.profile"), "requests");
         record.save(json!({"budget": {"profile": "tokens", "max_iterations": 0}}));
@@ -279,7 +274,7 @@ mod tests {
 
     #[test]
     fn try_save_reports_a_failed_write_and_changes_nothing() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let record = ConfigRecord::load(dir.path());
         record.try_set_value("display.timestamps", json!(true)).unwrap();
         assert_eq!(record.value("display.timestamps"), true);

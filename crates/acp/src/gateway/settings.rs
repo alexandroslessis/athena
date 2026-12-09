@@ -1,13 +1,12 @@
-//! Settings calls (`config.set`, the model picker `model.options`). Hermes: `tui_gateway/server.py`
-//! (`config.*`), `tui_gateway/methods_session.py`.
+//! Settings calls (`config.set`, the model picker `model.options`).
 //!
 //! The logic (Settings put on the runtime, the model picker's data, switching a model, a model's
-//! window, the provider a session talks to, a turn's options) is `hermes_core::settings`; this
+//! window, the provider a session talks to, a turn's options) is `athena_core::settings`; this
 //! file is the page's JSON, the RPC errors and the `session.info` frames a change triggers.
 
 use std::sync::Arc;
 
-use hermes_core::settings::ModelSwitch;
+use athena_core::settings::ModelSwitch;
 use serde_json::{Value, json};
 
 use super::Gateway;
@@ -36,7 +35,7 @@ impl Gateway {
             // `budget.profile` and the per-knob overrides: a bad value is refused here
             // (0 for a cap, an unknown profile), not stored and then ignored.
             (key, _) if key.starts_with("budget.") => {
-                hermes_runtime::budget::check_config_value(&key["budget.".len()..], &value)
+                athena_runtime::budget::check_config_value(&key["budget.".len()..], &value)
                     .map_err(RpcError::invalid)?;
                 self.core.config().set_value(key, value.clone());
                 self.apply_settings();
@@ -70,7 +69,7 @@ impl Gateway {
         self.core.sweep_archive();
     }
 
-    /// Hermes's model picker: each provider and its models (listed live from the provider). For
+    /// The model picker: each provider and its models (listed live from the provider). For
     /// a session, its own model is the current one.
     pub(super) async fn model_options(
         &self,
@@ -132,7 +131,7 @@ impl Gateway {
         &self,
         id: &str,
         settings: &Settings,
-    ) -> Result<hermes_runtime::ProviderConfig, RpcError> {
+    ) -> Result<athena_runtime::ProviderConfig, RpcError> {
         self.core
             .provider_for(id, settings)
             .map_err(|e| RpcError::server(e.to_string()))

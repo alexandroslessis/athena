@@ -2,11 +2,11 @@
 name: youtube-content
 description: "YouTube transcripts to summaries, threads, blogs."
 version: 1.0.0
-author: Teknium (teknium1), Hermes Agent
+author: Teknium (teknium1), Athena
 license: MIT
 platforms: [linux, macos, windows]
 metadata:
-  hermes:
+  athena:
     tags: [YouTube, Video, Transcripts, Media]
     related_skills: []
 ---
@@ -21,25 +21,15 @@ Extract transcripts from YouTube videos and convert them into useful formats.
 
 ## Setup
 
-Use `terminal` with the Python from a PM-prepared Hermes source checkout. The
-`youtube` extra declares the helper's dependency; do not install packages into
-Hermes with raw pip or project-discovering `uv run`.
-
-From that checkout, first follow the isolated development-home setup in
-[Package Management](https://hermes-agent.nousresearch.com/docs/reference/package-management#developer-workflow),
-then prepare the extra and reactivate before running the helper:
+Use `terminal` with uv, which builds an isolated environment for the helper's
+dependency; do not install packages into the system Python with raw pip:
 
 ```bash
-source ./activate
-python -c "import pm; pm.sync_venv(['youtube'], explicit=True)"
-source ./activate
-python -c "import youtube_transcript_api; print(youtube_transcript_api.__file__)"
+uv run --no-project --with youtube-transcript-api python -c "import youtube_transcript_api; print(youtube_transcript_api.__file__)"
 ```
 
-On Windows, use `. .\activate.ps1` instead of `source ./activate`. If the terminal
-runs on a different host or in a sandbox, use an explicitly isolated helper
-environment there, not the agent's production environment. Run every command
-below with the interpreter whose import check succeeded.
+Run every command below the same way: `uv run --no-project --with youtube-transcript-api python SKILL_DIR/scripts/fetch_transcript.py ...`
+(or `python` directly when the import check above already works there).
 
 ## Helper Script
 

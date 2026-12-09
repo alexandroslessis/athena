@@ -2,8 +2,8 @@
 //! so the agent can be handed the skills and memories that matter for a message without asking
 //! for them (Backend v2, Phase 5; the per-turn injection itself is CP5.2).
 //!
-//! **Ours, not ported from Hermes.** Hermes has no local index: it lists every skill in the system
-//! prompt and the model loads them with `skill_view`. This replaces that with retrieval.
+//! A local index instead of listing every skill in the system
+//! prompt for the model to load with `skill_view`: retrieval.
 //!
 //! - **Separate file.** `index.db`, never `sessions.db` (its schema is frozen). The index is only a
 //!   cache: it can be deleted at any time and is rebuilt from the SKILL.md files and MEMORY.md /
@@ -21,7 +21,7 @@
 //!   exists but can't be read right now is left as indexed).
 //! - **Scoring.** Only the first 2 000 characters of a body are indexed (see `MAX_BODY_CHARS`), and
 //!   a hit must pass an absolute score and 30% of the best hit's score. Tuned on the 37 bundled
-//!   skills and checked on Hermes's ~230 (`goldens_hold_on_hermess_full_skill_set`).
+//!   skills and checked on the 37 bundled ones.
 //! - **Fresh.** [`LocalIndex::attach`] hooks the skill and memory stores: every write (`skill_manage`,
 //!   the Skills screen, the curator, restore, import, `memory`) marks the index dirty and a
 //!   background thread refreshes it (writes never wait). [`LocalIndex::query`] refreshes first when
@@ -43,7 +43,7 @@
 //! of each such query, so an edit made outside the app is seen at once. A project skill that
 //! fails the threat scan (or whose name the skill rules refuse) is remembered as not indexed. A
 //! name served from the user's library is never served from a repository (D5: the library wins,
-//! then `.agents/skills`, `.hermes/skills`, `.claude/skills`), and two repositories' skills of
+//! then `.agents/skills`, `.athena/skills`, `.claude/skills`), and two repositories' skills of
 //! one name don't shadow each other. The version of the file is 3: an older `index.db` is dropped
 //! and rebuilt like any other schema change.
 
@@ -56,7 +56,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
-use hermes_memory::{MemoryStore, Target};
+use athena_memory::{MemoryStore, Target};
 use parking_lot::Mutex;
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -77,7 +77,7 @@ const RACY_NANOS: i64 = 2_000_000_000;
 const SMUDGED_MTIME: i64 = -1;
 /// The most of a skill's body that is indexed. FTS5's BM25 normalizes by the length of the whole
 /// row, so a long body would drown a match in the name or description (with 40 000 characters,
-/// `github` fell out of the top 3 for "open a pull request on github" among Hermes's 230 skills);
+/// `github` fell out of the top 3 for "open a pull request on github" among the 230 skills);
 /// the opening of a SKILL.md (overview, when to use) carries its topic.
 const MAX_BODY_CHARS: usize = 2_000;
 /// Query tokens taken from the user's message, the last assistant message and the project name.
@@ -288,7 +288,7 @@ impl LocalIndex {
         }
         let this = self.clone();
         let spawned = std::thread::Builder::new()
-            .name("hermes-index".into())
+            .name("athena-index".into())
             .spawn(move || {
                 loop {
                     let mut failed = false;
@@ -807,7 +807,7 @@ impl LocalIndex {
         // stemmed): the tier rows must share some (below).
         let mut own: Vec<String> = Vec::new();
         push_tokens(&query.message, MESSAGE_CHARS, MESSAGE_TOKENS, &mut own);
-        let message_words = hermes_memory::word_set(&own.join(" "));
+        let message_words = athena_memory::word_set(&own.join(" "));
         let own_words = own.len() >= MIN_TIER_MESSAGE_WORDS;
         let tier_ids: Vec<i64> = rows
             .iter()
@@ -816,7 +816,7 @@ impl LocalIndex {
             .collect();
         // What the rows are worth now; a row removed since the index was built has no stats and
         // is dropped here (a refresh is only a cache).
-        let stats: HashMap<i64, hermes_memory::RowStats> = self
+        let stats: HashMap<i64, athena_memory::RowStats> = self
             .memory
             .row_stats(&tier_ids)
             .into_iter()
@@ -866,7 +866,7 @@ impl LocalIndex {
             // not enough whatever its BM25 score: in an archive of hundreds of entries any rare
             // word scores high ("thanks" pulled in "thanks the reviewers in the changelog"). No
             // BM25 floor: over a handful of rows SQLite's idf makes every score near zero.
-            let shared = hermes_memory::word_set(&format!("{} {}", hit.text, tags))
+            let shared = athena_memory::word_set(&format!("{} {}", hit.text, tags))
                 .intersection(&message_words)
                 .count();
             if shared < MIN_TIER_SHARED_WORDS {
@@ -904,8 +904,8 @@ impl LocalIndex {
         let refs = hits.iter().filter_map(|hit| {
             let (tier, rest) = hit.id.split_once(':')?;
             match tier {
-                "project" | "archive" => rest.parse().ok().map(hermes_memory::HitRef::Row),
-                "memory" | "user" => Some(hermes_memory::HitRef::Core {
+                "project" | "archive" => rest.parse().ok().map(athena_memory::HitRef::Row),
+                "memory" | "user" => Some(athena_memory::HitRef::Core {
                     target: Target::parse(tier)?,
                     text: hit.text.clone(),
                 }),
@@ -1082,11 +1082,11 @@ pub(super) mod tests {
         memory: Arc<MemoryStore>,
         index: Arc<LocalIndex>,
         // Last: fields drop in order, so the stores let go of their files first.
-        _dir: hermes_testdir::TestDir,
+        _dir: athena_testdir::TestDir,
     }
 
     fn fixture() -> Fixture {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let skills = Arc::new(SkillStore::new(
             dir.path().join("skills"),
             Default::default(),
@@ -1206,7 +1206,7 @@ pub(super) mod tests {
         ("", None),
     ];
 
-    /// CP11.1 review: `hermes-tools-guide` (23 KB) names memory, sessions, search, skills and
+    /// CP11.1 review: `athena-tools-guide` (23 KB) names memory, sessions, search, skills and
     /// subagents, so ordinary coding messages scored up to 10.5 against it, over the 5.0 that
     /// pre-injection attaches at (clipped to 12,000 characters, ~3k tokens on such a turn). It is
     /// reference text loaded with `skill_view` only: the index never retrieves it, whatever the
@@ -1228,7 +1228,7 @@ pub(super) mod tests {
             "delegate the tests to subagents in parallel",
             "use delegate_task to search sessions",
             "the skill_manage call failed",
-            "hermes tools guide",
+            "athena tools guide",
         ] {
             let hits = f.index.query(&q(message), &anything).unwrap().skills;
             assert!(
@@ -1253,40 +1253,6 @@ pub(super) mod tests {
                 .skills;
             let got = hits.first().map(|h| h.name.as_str());
             if got != *expected {
-                failures.push(format!(
-                    "{message:?}: expected {expected:?}, got {:?}",
-                    hits.iter().map(|h| (&h.name, h.score)).collect::<Vec<_>>()
-                ));
-            }
-        }
-        assert!(failures.is_empty(), "{}", failures.join("\n"));
-    }
-
-    /// The thresholds were tuned on 37 skills; the same goldens must hold with Hermes's whole
-    /// skill set (~190 more, its `skills/` and `optional-skills/` as external folders, so each
-    /// bundled skill is also there as a shadowed copy). Skipped when `../hermes-agent` is absent.
-    #[test]
-    fn goldens_hold_on_hermess_full_skill_set() {
-        let hermes = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../hermes-agent");
-        if !hermes.join("optional-skills").is_dir() {
-            eprintln!("skipped: no {}", hermes.display());
-            return;
-        }
-        let f = bundled();
-        let mut config = f.skills.config();
-        config.external_dirs.push(hermes.join("skills"));
-        config.external_dirs.push(hermes.join("optional-skills"));
-        f.skills.set_config(config);
-        let report = f.index.refresh().unwrap();
-        assert!(report.added >= 150, "{report:?}");
-        let mut failures = Vec::new();
-        for (message, expected) in GOLDENS {
-            let hits = f
-                .index
-                .query(&q(message), &Limits::default())
-                .unwrap()
-                .skills;
-            if hits.first().map(|h| h.name.as_str()) != *expected {
                 failures.push(format!(
                     "{message:?}: expected {expected:?}, got {:?}",
                     hits.iter().map(|h| (&h.name, h.score)).collect::<Vec<_>>()
@@ -1366,7 +1332,7 @@ pub(super) mod tests {
 
     #[test]
     fn project_name_is_the_git_root_folder_or_the_cwd() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let repo = dir.path().join("my-repo");
         std::fs::create_dir_all(repo.join(".git")).unwrap();
         std::fs::create_dir_all(repo.join("src/deep")).unwrap();
@@ -1427,14 +1393,14 @@ pub(super) mod tests {
     // --- memory ---
 
     fn add_memory(f: &Fixture, target: Target, content: &str) {
-        let op = hermes_memory::Operation {
+        let op = athena_memory::Operation {
             action: "add".into(),
             content: Some(content.into()),
             ..Default::default()
         };
         let reply = f
             .memory
-            .apply(target, &[op], &mut hermes_memory::TurnFailures::default());
+            .apply(target, &[op], &mut athena_memory::TurnFailures::default());
         assert_eq!(reply["success"], true, "{reply}");
     }
 
@@ -1555,7 +1521,7 @@ pub(super) mod tests {
             .unwrap();
         assert_eq!(hits.memory.len(), 1);
         // A replace and a remove are seen too.
-        let op = hermes_memory::Operation {
+        let op = athena_memory::Operation {
             action: "remove".into(),
             old_text: Some("staging database".into()),
             ..Default::default()
@@ -1563,7 +1529,7 @@ pub(super) mod tests {
         let reply = f.memory.apply(
             Target::Memory,
             &[op],
-            &mut hermes_memory::TurnFailures::default(),
+            &mut athena_memory::TurnFailures::default(),
         );
         assert_eq!(reply["success"], true, "{reply}");
         let hits = f
@@ -1791,7 +1757,7 @@ pub(super) mod tests {
         let f = fixture();
         f.index.attach();
         f.index.refresh().unwrap();
-        let external = hermes_testdir::tempdir().unwrap();
+        let external = athena_testdir::tempdir().unwrap();
         let dir = external.path().join("zebra-care");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
@@ -1830,7 +1796,7 @@ pub(super) mod tests {
     #[test]
     fn the_first_copy_of_a_name_is_the_one_served() {
         let f = fixture();
-        let external = hermes_testdir::tempdir().unwrap();
+        let external = athena_testdir::tempdir().unwrap();
         let mut config = f.skills.config();
         config.external_dirs.push(external.path().to_path_buf());
         f.skills.set_config(config);
@@ -1917,7 +1883,7 @@ pub(super) mod tests {
 
     #[test]
     fn a_stale_schema_or_a_corrupt_file_is_rebuilt() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let skills = Arc::new(SkillStore::new(
             dir.path().join("skills"),
             Default::default(),

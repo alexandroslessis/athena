@@ -11,12 +11,12 @@ use gpui_kit::{
     AnyWindowHandle, AppContext as _, Entity, HeadlessAppContext, MouseButton, px, size,
     test::{TestEventExt as _, TestWindowExt as _},
 };
-use hermes_core::CoreEvent;
+use athena_core::CoreEvent;
 use serde_json::json;
 
 use super::api::Op;
 use super::editor::Editor;
-use super::pages::{self, ScanState};
+use super::pages;
 use super::spec::{Control, Press, RowState};
 use super::{Load, Section, SettingsView};
 use crate::model::{AppModel, FixtureBackend, fixture as app_fixture};
@@ -251,7 +251,7 @@ fn rig_small_general() -> Rig {
 fn long_values_paths_and_errors_stay_inside_their_rows() {
     for window in [SMALL, MEDIUM] {
         let mut rig = rig(window);
-        let long = format!(r"C:\Users\{}\AppData\Roaming\hermes-rs", "very-long-folder-name-".repeat(12));
+        let long = format!(r"C:\Users\{}\AppData\Roaming\athena", "very-long-folder-name-".repeat(12));
         rig.fixture().update(|d| d.data_dir = long.clone());
         rig.show(Section::Data);
         let l = rig.layout();
@@ -608,18 +608,9 @@ fn maintenance_runs_the_curator_and_follows_its_events() {
 }
 
 #[test]
-fn the_import_looks_first_and_asks_before_it_imports() {
+fn the_data_page_opens_the_data_folder() {
     let mut rig = rig(MEDIUM);
     rig.show(Section::Data);
-    rig.press("data.import", Press::Button("scan".into()));
-    let scan = rig.with(|v, _, _| v.scan().clone());
-    assert!(matches!(scan, ScanState::Found(ref f) if f.new == 5 && f.found == 7));
-    assert!(rig.fixture().ops().is_empty(), "looking imports nothing");
-    rig.press("data.import", Press::Button("import".into()));
-    assert!(rig.has("confirm") && rig.fixture().ops().is_empty());
-    rig.click("confirm-accept");
-    assert_eq!(rig.fixture().ops(), vec![Op::ImportAll]);
-    assert!(matches!(rig.state_of("data.import"), Some(RowState::Saved(m)) if m.contains("Imported 5")));
     rig.press("data.open", Press::Button("open".into()));
     assert_eq!(rig.fixture().folders(), vec![super::api::Folder::Data]);
 }

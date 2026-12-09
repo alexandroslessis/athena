@@ -1,5 +1,5 @@
-//! The first run: over a real `hermes_core::Core` on an **empty** temporary data folder
-//! (`hermes_testdir`; the user's own folder is never touched), and over the fixture for the layout
+//! The first run: over a real `athena_core::Core` on an **empty** temporary data folder
+//! (`athena_testdir`; the user's own folder is never touched), and over the fixture for the layout
 //! at three window sizes.
 //!
 //! The endpoints' ids come from their names and the core asks Windows Credential Manager for a
@@ -13,8 +13,8 @@ use gpui_kit::{
     AnyWindowHandle, AppContext as _, Entity, HeadlessAppContext, MouseButton, px, size,
     test::{TestEventExt as _, TestWindowExt as _},
 };
-use hermes_core::Core;
-use hermes_runtime::RuntimeConfig;
+use athena_core::Core;
+use athena_runtime::RuntimeConfig;
 use serde_json::json;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -152,7 +152,7 @@ struct World {
     core: Arc<Core>,
     // Drop order: the core, the runtime that ran it, then the folder (last in the struct).
     _runtime: tokio::runtime::Runtime,
-    _data: hermes_testdir::TestDir,
+    _data: athena_testdir::TestDir,
 }
 
 fn world(config: Option<serde_json::Value>) -> World {
@@ -161,7 +161,7 @@ fn world(config: Option<serde_json::Value>) -> World {
         .enable_all()
         .build()
         .unwrap();
-    let data = hermes_testdir::tempdir().unwrap();
+    let data = athena_testdir::tempdir().unwrap();
     if let Some(config) = config {
         std::fs::write(data.path().join("config.json"), config.to_string()).unwrap();
     }
@@ -240,7 +240,7 @@ fn an_empty_data_folder_asks_for_an_endpoint_then_a_folder() {
     rig.until("an enabled Start", |r| {
         !r.layout().get("welcome-start").unwrap().disabled
     });
-    let settings = hermes_core::providers::Settings::load(world.core.data_dir());
+    let settings = athena_core::providers::Settings::load(world.core.data_dir());
     assert_eq!(
         settings.provider.as_deref(),
         Some("welcome-test-endpoint-cp81")
@@ -249,7 +249,7 @@ fn an_empty_data_folder_asks_for_an_endpoint_then_a_folder() {
     assert!(!rig.has("welcome-skip"));
 
     // Add a folder from the sidebar's own operation (the button opens the system's dialog).
-    let folder = hermes_testdir::tempdir().unwrap();
+    let folder = athena_testdir::tempdir().unwrap();
     let path = folder.path().to_path_buf();
     let workspace = rig.workspace.clone();
     rig.cx.update(|cx| {
@@ -317,7 +317,7 @@ fn a_config_that_does_not_parse_is_never_written_over_by_the_page() {
     assert!(rig.view().is_none());
     assert_eq!(std::fs::read_to_string(&config).unwrap(), broken);
 
-    let empty = hermes_testdir::tempdir().unwrap();
+    let empty = athena_testdir::tempdir().unwrap();
     assert!(!crate::onboarding::config_unreadable(empty.path()));
     std::fs::write(empty.path().join("config.json"), "{}").unwrap();
     assert!(!crate::onboarding::config_unreadable(empty.path()));

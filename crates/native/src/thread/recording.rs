@@ -10,16 +10,14 @@
 //! tests make their own.
 //!
 //! The recording is made by `the_recorded_session_is_what_the_real_core_sends` below: a real
-//! `Core` on a `hermes_testdir` folder, a `wiremock` provider streaming fixed chunks, a prompt sent
+//! `Core` on a `athena_testdir` folder, a `wiremock` provider streaming fixed chunks, a prompt sent
 //! through `Core::submit`. It fails when what the core sends no longer matches the file;
 //! `UPDATE_FIXTURES=1` writes the file again.
-//!
-//! Hermes: none (the event kinds are `hermes_core::events`).
 
 use std::time::Duration;
 
-use hermes_core::{CoreEvent, Outcome, TurnEnd, transcript::PersistedTurn};
-use hermes_runtime::TurnStatus;
+use athena_core::{CoreEvent, Outcome, TurnEnd, transcript::PersistedTurn};
+use athena_runtime::TurnStatus;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -339,8 +337,8 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use hermes_core::{Core, NewSession, NoHooks, SubmitTurn};
-    use hermes_runtime::{ProviderConfig, RuntimeConfig};
+    use athena_core::{Core, NewSession, NoHooks, SubmitTurn};
+    use athena_runtime::{ProviderConfig, RuntimeConfig};
     use serde_json::json;
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
@@ -546,8 +544,8 @@ mod tests {
             .enable_all()
             .build()
             .unwrap();
-        let data = hermes_testdir::tempdir().unwrap();
-        let work = hermes_testdir::tempdir().unwrap();
+        let data = athena_testdir::tempdir().unwrap();
+        let work = athena_testdir::tempdir().unwrap();
         std::fs::write(
             work.path().join("notes.md"),
             "# Notes\n\nStreaming re-parses the whole message on every delta.\n",
@@ -589,7 +587,7 @@ mod tests {
                 .unwrap();
             // The mock's commands run without asking (nobody is there to answer).
             core.runtime()
-                .set_approval_mode(&record.id, hermes_tools::ApprovalMode::Yolo)
+                .set_approval_mode(&record.id, athena_tools::ApprovalMode::Yolo)
                 .unwrap();
             let mut events = core.subscribe();
             let hooks = Arc::new(NoHooks {
@@ -665,10 +663,10 @@ mod tests {
                 .await
                 .expect("the turn's events within two minutes");
             let messages = core.runtime().store().load_messages(&record.id).unwrap();
-            let stored: Vec<ToolCard> = hermes_core::transcript::entries(&messages)
+            let stored: Vec<ToolCard> = athena_core::transcript::entries(&messages)
                 .into_iter()
                 .filter_map(|entry| match entry {
-                    hermes_core::transcript::Entry::Tool(tool) => Some(ToolCard::from_stored(
+                    athena_core::transcript::Entry::Tool(tool) => Some(ToolCard::from_stored(
                         &tool.name,
                         &tool.args,
                         tool.result.as_deref(),

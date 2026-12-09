@@ -104,7 +104,7 @@ const PICKER_WIDTH: f32 = 560.;
 const PICKER_HEIGHT: f32 = 340.;
 
 gpui_kit::actions!(
-    hermes_composer,
+    athena_composer,
     [
         /// Escape in an open composer menu: close it.
         CloseMenu,

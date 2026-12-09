@@ -1,24 +1,23 @@
-//! The checks a Hermes turn runs, in pass order (the loop is `agent_loop.rs`). The plumbing was
+//! The checks a turn runs, in pass order (the loop is `agent_loop.rs`). The plumbing was
 //! adapted from Goose's `goose/src/agents/state_machine/ops_*.rs` (Apache-2.0) and, since Phase 13
 //! CP13e, is our own: each check is a plain method returning [`Checked`] (`None`: nothing to do;
-//! else effects and a [`crate::agent_loop::Next`]). The behavior is Hermes's turn loop
-//! (`agent/turn_tool_validation.py`, `turn_truncation.py`, `turn_empty_response.py`,
-//! `iteration_budget.py`, `tool_guardrails.py`; MIT), one check per behavior.
+//! else effects and a [`crate::agent_loop::Next`]). The behavior is the turn loop's
+//! (tool validation, truncation, empty responses, the iteration budget, the guardrails), one
+//! check per behavior.
 //!
-//! Hermes keeps its retry counters on the agent object; here they live in [`TurnState`], shared
-//! by the checks of one turn. "Withdrawing" a model response (Hermes simply doesn't append
-//! it) hides the stored message from both the model and the user.
+//! The retry counters live in [`TurnState`], shared
+//! by the checks of one turn. "Withdrawing" a model response hides the stored message from both the model and the user.
 
 use std::collections::HashSet;
 use std::sync::Arc;
 
 use anyhow::Result;
 use async_trait::async_trait;
-use hermes_agent::inference::is_empty_response_marker;
-use hermes_agent::operation::{Emitter, assistant_turn_count, ends_turn, messages_since_kickoff};
-use hermes_agent::tool::ToolProvider;
-use hermes_llm::conversation::Conversation;
-use hermes_llm::conversation::message::{Message, MessageContent, ToolRequest};
+use athena_agent::inference::is_empty_response_marker;
+use athena_agent::operation::{Emitter, assistant_turn_count, ends_turn, messages_since_kickoff};
+use athena_agent::tool::ToolProvider;
+use athena_llm::conversation::Conversation;
+use athena_llm::conversation::message::{Message, MessageContent, ToolRequest};
 use parking_lot::Mutex;
 use rmcp::model::{CallToolRequestParams, CallToolResult, ContentBlock, ErrorData, Role, Tool};
 use serde_json::Value;
@@ -26,11 +25,11 @@ use serde_json::Value;
 use crate::agent_loop::{Checked, Reason, done, proceed, retry};
 use crate::budget::BudgetKnobs;
 use crate::guards::{ToolGuardrails, classify_failure, is_repetition_dominated, repair_tool_name};
-use crate::session::{HermesEffect, TurnSession};
+use crate::session::{AthenaEffect, TurnSession};
 
-// ---- copy (Hermes's wording) --------------------------------------------------------------------
+// ---- copy --------------------------------------------------------------------
 
-/// `MAX_ITERATIONS_SUMMARY_REQUEST` from `agent/context_compressor.py`.
+/// `MAX_ITERATIONS_SUMMARY_REQUEST`.
 pub const SUMMARY_REQUEST: &str = "You've reached the maximum number of tool-calling iterations allowed. Please provide a final response summarizing what you've found and accomplished so far, without calling any more tools.";
 /// `site_copy("max_iterations_no_summary")`.
 pub fn no_summary_message(limit: u32) -> String {
@@ -39,9 +38,9 @@ pub fn no_summary_message(limit: u32) -> String {
     )
 }
 /// `site_copy("truncated")`.
-pub const TRUNCATED_MESSAGE: &str = "The model's reply was cut off before it finished (it hit its output length limit), so Hermes didn't run the incomplete action. Nothing was changed. Send `continue`, ask for the work in smaller steps, or raise max_tokens for this model.";
+pub const TRUNCATED_MESSAGE: &str = "The model's reply was cut off before it finished (it hit its output length limit), so Athena didn't run the incomplete action. Nothing was changed. Send `continue`, ask for the work in smaller steps, or raise max_tokens for this model.";
 /// `site_copy("truncated_unreported")`.
-pub const TRUNCATED_UNREPORTED_MESSAGE: &str = "The model's action arrived cut off partway through, so Hermes didn't run it. Nothing was changed. The model didn't report hitting its output limit, so this was most likely a dropped connection or a provider/router cutting the reply short. Use Retry; if it keeps happening, ask for the work in smaller steps.";
+pub const TRUNCATED_UNREPORTED_MESSAGE: &str = "The model's action arrived cut off partway through, so Athena didn't run it. Nothing was changed. The model didn't report hitting its output limit, so this was most likely a dropped connection or a provider/router cutting the reply short. Use Retry; if it keeps happening, ask for the work in smaller steps.";
 /// `_LENGTH_CONTINUATION_OUTPUT_LIMIT`.
 const LENGTH_CONTINUATION_NUDGE: &str = "[System: Your previous response was truncated by the output length limit. Continue exactly where you left off. Do not restart or repeat prior text. Finish the answer directly.]";
 /// `_CEILING_NO_TEXT`.
@@ -50,10 +49,10 @@ const CEILING_NO_TEXT: &str = "⚠️ **No visible answer was produced.** The mo
 const REPETITION_MESSAGE: &str = "⚠️ **Response Stopped — Repetition Detected**\n\nThe model fell into a repetition loop while writing this response, so continuing would only produce more repeated text. The partial response was discarded.\n\n→ Switch to a different model\n→ Or resend your message (your conversation history is preserved)";
 /// `_EMPTY_TOOL_RESPONSE_NUDGE`.
 const EMPTY_AFTER_TOOLS_NUDGE: &str = "You just executed tool calls but returned an empty response. Please process the tool results above and continue with the task.";
-/// `_CODEX_INCOMPLETE_NUDGE`: Hermes prefills a thinking-only reply as an assistant row; chat
-/// completions endpoints can't continue an assistant row, so it gets the reasoning-only nudge.
+/// A thinking-only reply can't be continued as an assistant row on a chat
+/// completions endpoint, so it gets the reasoning-only nudge.
 const THINKING_ONLY_NUDGE: &str = "[System: Your previous response contained only internal reasoning and never produced a visible answer or tool call. Do not keep thinking. Produce your final answer as plain text now (or make the tool call you were planning).]";
-/// Shown when every empty-response recovery ran out (Hermes's `(empty)` terminal).
+/// Shown when every empty-response recovery ran out.
 pub const EMPTY_TERMINAL_MESSAGE: &str = "The model returned no visible response, even after being asked to continue. Use Retry, or try a different model.";
 
 const MAX_INVALID_JSON_RETRIES: u32 = 3;
@@ -61,7 +60,7 @@ const MAX_THINKING_PREFILLS: u32 = 2;
 /// Tools whose call next to a text reply doesn't make that reply mid-task narration.
 const HOUSEKEEPING_TOOLS: &[&str] = &["todo_list"];
 
-/// Hermes's per-turn loop counters (`agent._invalid_tool_retries`, …).
+/// The per-turn loop counters (`agent._invalid_tool_retries`, …).
 #[derive(Default)]
 pub struct TurnState {
     pub guardrails: ToolGuardrails,
@@ -81,7 +80,7 @@ pub struct TurnState {
     pub max_tokens: Option<i32>,
     /// `/steer` text waiting for the next tool batch to finish.
     pub pending_steer: Option<String>,
-    /// A summary request failed this turn: the context stays as it is (Hermes's cooldown).
+    /// A summary request failed this turn: the context stays as it is.
     pub compression_failed: bool,
     /// The conversation length right after the last compaction: no second one until it grows.
     pub compacted_at: Option<usize>,
@@ -124,17 +123,17 @@ fn tool_requests(message: &Message) -> impl Iterator<Item = &ToolRequest> {
         .filter_map(MessageContent::as_tool_request)
 }
 
-fn hidden(message: &Message) -> HermesEffect {
-    HermesEffect::UpdateMessage(message.clone().with_visibility(false, false))
+fn hidden(message: &Message) -> AthenaEffect {
+    AthenaEffect::UpdateMessage(message.clone().with_visibility(false, false))
 }
 
 /// A runtime nudge: the model reads it, the chat doesn't show it.
-fn nudge(text: &str, emit: &Emitter) -> HermesEffect {
+fn nudge(text: &str, emit: &Emitter) -> AthenaEffect {
     emit.message(Message::user().with_text(text).with_visibility(false, true))
         .into()
 }
 
-fn assistant_notice(text: &str, emit: &Emitter) -> HermesEffect {
+fn assistant_notice(text: &str, emit: &Emitter) -> AthenaEffect {
     emit.message(Message::assistant().with_text(text)).into()
 }
 
@@ -167,7 +166,7 @@ fn is_output_limit_error(error: &ErrorData) -> bool {
     error.message.contains("reached its output token limit")
 }
 
-/// Hermes's rule: arguments were cut off mid-stream only if they don't end in `}` or `]`.
+/// The rule: arguments were cut off mid-stream only if they don't end in `}` or `]`.
 /// Anything else that fails to parse (a stray bracket, say) is malformed and gets retried. The
 /// parse error carries the arguments' tail after "cut off at: ".
 fn is_truncated_args_error(error: &ErrorData) -> bool {
@@ -190,7 +189,7 @@ fn boosted_output_cap(current: Option<i32>, n: u32) -> i32 {
 
 // ---- iteration budget ---------------------------------------------------------------------------
 
-/// Hermes's iteration budget (`iteration_budget.py` + `handle_max_iterations`): after
+/// The iteration budget: after
 /// `max_iterations` model calls in one turn, one last toolless call asks for a summary.
 pub struct IterationBudget {
     pub state: SharedTurnState,
@@ -330,7 +329,7 @@ impl ValidateToolCalls {
         }
         let mut effects = Vec::new();
         if changed {
-            effects.push(HermesEffect::UpdateMessage(repaired.clone()));
+            effects.push(AthenaEffect::UpdateMessage(repaired.clone()));
         }
 
         let invalid_names: Vec<String> = tool_requests(&repaired)
@@ -535,8 +534,8 @@ impl DeliverSteer {
         self.state.lock().steers.push(text.clone());
         let marked = format!(
             "{}\n{text}\n{}",
-            hermes_prompts::text::STEER_MARKER_OPEN.trim_end(),
-            hermes_prompts::text::STEER_MARKER_CLOSE
+            athena_prompts::text::STEER_MARKER_OPEN.trim_end(),
+            athena_prompts::text::STEER_MARKER_CLOSE
         );
         proceed([
             emit.message(
@@ -552,7 +551,7 @@ impl DeliverSteer {
 
 // ---- tool guardrails ----------------------------------------------------------------------------
 
-/// Hermes's per-result size cap (`tools/budget_config.py`): 100K characters, scaled down to 15%
+/// The per-result size cap: 100K characters, scaled down to 15%
 /// of a smaller model's context window (never below 8K).
 /// The budget profile scales the result (`result_size_pct`: 100 = as is, 400 = four times, 50 = half).
 pub fn result_size_limit(context_length: Option<usize>, budget: &BudgetKnobs) -> usize {
@@ -568,7 +567,7 @@ pub fn result_size_limit(context_length: Option<usize>, budget: &BudgetKnobs) ->
 /// [`spill_oversized`] for async code: the file is written on a blocking thread, and only when the
 /// result is over the limit (the check is in memory, so a normal result copies nothing).
 /// `cancel`: the turn's Stop; a stopped call's result must not be lost waiting for the save
-/// (`hermes_tools::off_worker_unless_stopped`).
+/// (`athena_tools::off_worker_unless_stopped`).
 async fn spill_oversized_off_worker(
     text: &str,
     tool: &str,
@@ -586,7 +585,7 @@ async fn spill_oversized_off_worker(
         call_id.to_string(),
         dir.to_path_buf(),
     );
-    hermes_tools::off_worker_unless_stopped(Some(cancel), move || {
+    athena_tools::off_worker_unless_stopped(Some(cancel), move || {
         spill_oversized(&text, &tool, &call_id, limit, &dir)
     })
     .await
@@ -667,7 +666,7 @@ fn spill_oversized(
     ))
 }
 
-/// The session's tools behind Hermes's loop guardrails: every result is observed, repeated
+/// The session's tools behind the loop guardrails: every result is observed, repeated
 /// identical results become a reference stub, oversized ones are spilled to a file, and loop
 /// warnings are appended to the result. During the budget summary the model gets no tools.
 pub struct GuardedTools {
@@ -681,10 +680,10 @@ pub struct GuardedTools {
     pub disabled: Arc<std::collections::HashSet<String>>,
     /// The session's tools, whose taint a result can raise (web, outside files...) and whose
     /// Yolo warnings are shown after the call. `None` for the review and curator agents.
-    pub taint: Option<Arc<hermes_tools::SessionTools>>,
+    pub taint: Option<Arc<athena_tools::SessionTools>>,
 }
 
-/// The `status.update` kind the page shows as a line in the transcript. Hermes uses it for
+/// The `status.update` kind the page shows as a line in the transcript. It carries
 /// "switched to fallback model"; it is the one status kind the page keeps in the conversation
 /// (`status.ts`), so a Yolo warning rides on it. See PITFALLS.md.
 pub const TAINT_STATUS_KIND: &str = "fallback";
@@ -697,7 +696,7 @@ impl GuardedTools {
         };
         tools.taint_after_call(name, args, failed).await;
         for text in tools.take_taint_warnings() {
-            emit.emit(hermes_agent::events::AgentEvent::Status {
+            emit.emit(athena_agent::events::AgentEvent::Status {
                 kind: TAINT_STATUS_KIND,
                 text,
             });
@@ -863,7 +862,7 @@ impl LengthContinuation {
         let mut effects = Vec::new();
         if text.trim().is_empty() {
             // Never send an assistant row with no visible content; the user keeps its reasoning.
-            effects.push(HermesEffect::UpdateMessage(
+            effects.push(AthenaEffect::UpdateMessage(
                 last.clone().with_visibility(true, false),
             ));
         }
@@ -974,7 +973,7 @@ impl EmptyResponseRecovery {
             return retry(
                 Reason::EmptyAfterTools,
                 [
-                    HermesEffect::UpdateMessage(placeholder.with_visibility(false, true)),
+                    AthenaEffect::UpdateMessage(placeholder.with_visibility(false, true)),
                     nudge(EMPTY_AFTER_TOOLS_NUDGE, emit),
                 ],
             );
@@ -1039,7 +1038,7 @@ mod tests {
 
     #[test]
     fn oversized_results_are_spilled_with_a_preview() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let line = "0123456789".repeat(9) + "\n";
         let big = line.repeat(200);
         assert!(spill_oversized(&big, "terminal", "call_1", 100_000, dir.path()).is_none());
@@ -1087,29 +1086,29 @@ mod tests {
     struct QuietBridge;
 
     #[async_trait]
-    impl hermes_tools::UserBridge for QuietBridge {
+    impl athena_tools::UserBridge for QuietBridge {
         async fn clarify(
             &self,
             _session_id: &str,
-            _request: hermes_tools::ClarifyRequest,
-        ) -> hermes_tools::ClarifyOutcome {
-            hermes_tools::ClarifyOutcome::Undelivered
+            _request: athena_tools::ClarifyRequest,
+        ) -> athena_tools::ClarifyOutcome {
+            athena_tools::ClarifyOutcome::Undelivered
         }
 
-        fn process_finished(&self, _session_id: &str, _notice: hermes_tools::ProcessNotice) {}
+        fn process_finished(&self, _session_id: &str, _notice: athena_tools::ProcessNotice) {}
     }
 
     /// Calls `name` through `GuardedTools` over a canned provider; returns the session's tools.
-    async fn guarded_call(name: &str, error: bool) -> Arc<hermes_tools::SessionTools> {
-        let dir = hermes_testdir::tempdir().unwrap();
-        let tools = Arc::new(hermes_tools::SessionTools::new(
-            hermes_tools::SessionToolsConfig {
+    async fn guarded_call(name: &str, error: bool) -> Arc<athena_tools::SessionTools> {
+        let dir = athena_testdir::tempdir().unwrap();
+        let tools = Arc::new(athena_tools::SessionTools::new(
+            athena_tools::SessionToolsConfig {
                 session_id: "s1".into(),
                 cwd: dir.path().to_path_buf(),
                 home: dir.path().join("home"),
                 data_dir: dir.path().join("data"),
                 scratch_dir: dir.path().join("scratch"),
-                shell: hermes_tools::detect_shell(),
+                shell: athena_tools::detect_shell(),
                 bridge: Arc::new(QuietBridge),
                 todos: Vec::new(),
                 memory: None,

@@ -137,7 +137,7 @@ pub fn human_size(bytes: u64) -> String {
 pub fn not_shown_why(entry: &Entry) -> Option<String> {
     let lines = entry.added + entry.removed;
     match entry.size {
-        Some(size) if entry.untracked && size > hermes_core::git_review::UNTRACKED_READ_MAX => {
+        Some(size) if entry.untracked && size > athena_core::git_review::UNTRACKED_READ_MAX => {
             Some(format!(
                 "This new file is too large to show here ({}).",
                 human_size(size)

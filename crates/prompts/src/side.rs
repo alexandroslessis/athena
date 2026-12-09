@@ -1,11 +1,11 @@
-//! Hermes's `/btw` side question (MIT, `agent/side_question.py`): a question about the
+//! The `/btw` side question : a question about the
 //! conversation answered from a snapshot of it, in one request with no tools, leaving the
-//! conversation untouched. This is Hermes's one-shot path (a rendered transcript); its
+//! conversation untouched. This is the one-shot path (a rendered transcript); its
 //! cache-parity fork of the live agent is not ported.
 
 /// The instructions the side question is asked under (`_ONESHOT_INSTRUCTIONS`).
 pub const INSTRUCTIONS: &str =
-    include_str!("../../../prompts/hermes/agent.side_question/ONESHOT_INSTRUCTIONS.txt");
+    include_str!("../../../prompts/text/ONESHOT_INSTRUCTIONS.txt");
 
 /// Each message's cap in the transcript (`_PER_MESSAGE_CHAR_CAP`) and the transcript's
 /// (`_TRANSCRIPT_CHAR_BUDGET`).

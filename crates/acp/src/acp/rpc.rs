@@ -4,8 +4,6 @@
 //! Both sides send requests, so [`Sender::request`] waits for the peer's answer, which the reader
 //! hands back through [`Sender::resolve`]. Everything outgoing goes through one channel and one
 //! writer task, a line per message, flushed at once.
-//!
-//! Hermes: `acp` (the Python SDK's `run_agent` connection), `acp_adapter/entry.py` (stdio only).
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};

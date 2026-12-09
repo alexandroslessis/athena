@@ -1,14 +1,12 @@
-//! The composer's `/` menu in Hermes's JSON: the catalog (`commands.catalog`), completions as the
+//! The composer's `/` menu in the JSON: the catalog (`commands.catalog`), completions as the
 //! user types (`complete.slash`), and what running a pick answers (`slash.exec`,
 //! `command.dispatch`: `exec` output, a prompt to `send`, or a loaded `skill`). The menu itself
-//! (which commands, which skills, what each does) is `hermes_core::commands`.
-//!
-//! Hermes: `tui_gateway/methods_complete.py` (`complete.slash`), `tui_gateway/command_discovery.py`.
+//! (which commands, which skills, what each does) is `athena_core::commands`.
 
-use hermes_core::commands::{CommandEntry, CommandOutcome, Origin};
+use athena_core::commands::{CommandEntry, CommandOutcome, Origin};
 use serde_json::{Value, json};
 
-/// What a typed message was as a command (`hermes_core::commands`: the transcript reads it).
+/// What a typed message was as a command (`athena_core::commands`: the transcript reads it).
 /// `commands.catalog`: the coding commands, and the skills with their use counts (`uses`).
 pub fn catalog(entries: &[CommandEntry], uses: impl Fn(&str) -> u64) -> Value {
     let listed: serde_json::Map<String, Value> = entries
@@ -53,7 +51,7 @@ pub fn completions(matches: &[CommandEntry]) -> Value {
     json!({"items": items, "replace_from": 1})
 }
 
-/// A command's answer as Hermes's `slash.exec` / `command.dispatch` result.
+/// A command's answer.exec` / `command.dispatch` result.
 pub fn outcome(outcome: CommandOutcome) -> Value {
     match outcome {
         CommandOutcome::Output(output) => json!({"type": "exec", "output": output}),
@@ -99,7 +97,7 @@ mod tests {
     }
 
     #[test]
-    fn completions_and_answers_are_hermes_shapes() {
+    fn completions_and_answers_are_athena_shapes() {
         let items = completions(&[entry("plan", Origin::Builtin), entry("x", Origin::External)]);
         assert_eq!(items["replace_from"], 1);
         assert_eq!(items["items"][0]["kind"], "command");

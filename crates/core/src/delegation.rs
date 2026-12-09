@@ -1,9 +1,7 @@
 //! A session's background processes (the `process` tool's list: list, kill, stop all), its
 //! subagents (`delegate_task` children: list, tail, interrupt, steer) and the delegation switch.
-//! The rows of both lists are the runtime's own (the process tool's and Hermes's
+//! The rows of both lists are the runtime's own (the process tool's and the
 //! `SubagentEventPayload`), passed through.
-//!
-//! Hermes: `tui_gateway/server.py` (`process.*`, `subagent.*`, `delegation.*`).
 
 use serde_json::Value;
 
@@ -85,7 +83,7 @@ impl Core {
         self.runtime.subagents().interrupt(session_id, subagent_id)
     }
 
-    /// A message for a subagent's next tool results (Hermes's `SteerStatus`): `None` for an empty
+    /// A message for a subagent's next tool results: `None` for an empty
     /// text, else whether it was queued.
     pub fn steer_subagent(&self, session_id: &str, subagent_id: &str, text: &str) -> Option<bool> {
         if text.is_empty() {
@@ -120,10 +118,10 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn an_unknown_process_or_subagent_is_not_found() {
-        let data = hermes_testdir::tempdir().unwrap();
-        let config = hermes_runtime::RuntimeConfig {
+        let data = athena_testdir::tempdir().unwrap();
+        let config = athena_runtime::RuntimeConfig {
             data_dir: data.path().to_path_buf(),
-            ..hermes_runtime::RuntimeConfig::for_current_user().unwrap()
+            ..athena_runtime::RuntimeConfig::for_current_user().unwrap()
         };
         let core = Core::new(config, tokio::runtime::Handle::current()).unwrap();
         assert_eq!(core.kill_process("s", "p").await, KillOutcome::NotFound);

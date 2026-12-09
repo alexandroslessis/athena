@@ -12,8 +12,8 @@
 //! showed it, and those still go through the skill store's own validation and threat scan, the
 //! staging area's diff for the user, and (on approval) the same checks again.
 
-use hermes_tools::provenance::{self, SourceNote};
-use hermes_tools::skill_manage::{ARCHIVE_ACTION, SkillOp};
+use athena_tools::provenance::{self, SourceNote};
+use athena_tools::skill_manage::{ARCHIVE_ACTION, SkillOp};
 use serde_json::Value;
 
 use crate::review_once::contract::{MAX_PATCH, MAX_WHY, extract};
@@ -172,7 +172,7 @@ pub fn judge(reply: &Reply, kind: &JobKind, known: &[Known<'_>]) -> Proposal {
         return out;
     };
     // The text must be a SKILL.md for `keep`: front matter naming it.
-    let (frontmatter, _) = hermes_tools::skills::parse_frontmatter(content);
+    let (frontmatter, _) = athena_tools::skills::parse_frontmatter(content);
     let named = frontmatter
         .get("name")
         .and_then(|v| v.as_str())

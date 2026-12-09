@@ -41,14 +41,14 @@ use std::path::Path;
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
-use hermes_llm::base::Provider;
-use hermes_llm::conversation::message::Message;
-use hermes_llm::model::ModelConfig;
-use hermes_tools::curator::{Outcome, SkillRecord, SkillState};
-use hermes_tools::redact::{Source, redact};
-use hermes_tools::skill_manage::{SkillOp, StagedSkillError, WriteOrigin, fingerprint};
-use hermes_tools::skills::SkillStore;
-use hermes_tools::staging::{Meta, StagingStore};
+use athena_llm::base::Provider;
+use athena_llm::conversation::message::Message;
+use athena_llm::model::ModelConfig;
+use athena_tools::curator::{Outcome, SkillRecord, SkillState};
+use athena_tools::redact::{Source, redact};
+use athena_tools::skill_manage::{SkillOp, StagedSkillError, WriteOrigin, fingerprint};
+use athena_tools::skills::SkillStore;
+use athena_tools::staging::{Meta, StagingStore};
 
 use super::cluster::{self, Doc};
 use super::contract::{self, JobKind, Known, Proposal};
@@ -274,7 +274,7 @@ fn waiting_names(staging: &StagingStore) -> std::collections::HashSet<String> {
     staging
         .list()
         .iter()
-        .filter(|item| item.kind == hermes_tools::staging::Kind::Skill)
+        .filter(|item| item.kind == athena_tools::staging::Kind::Skill)
         .flat_map(|item| {
             item.op["operations"]
                 .as_array()
@@ -455,8 +455,8 @@ pub fn message(job: &Job, budget_tokens: usize) -> Result<String, String> {
 /// The message budget for a model window (`context_length`, when known): the job cap, but no more
 /// than half of what the window leaves after the fixed prompts (the reply is as long as the text).
 pub fn budget(context_length: Option<usize>) -> usize {
-    let fixed = estimate_tokens(&hermes_prompts::curator::curator_job_prompt())
-        + estimate_tokens(&hermes_prompts::curator::curator_job_repair(
+    let fixed = estimate_tokens(&athena_prompts::curator::curator_job_prompt())
+        + estimate_tokens(&athena_prompts::curator::curator_job_repair(
             &"x".repeat(MAX_REPAIR_REASON),
         ))
         + REPAIR_QUOTE_TOKENS;
@@ -487,7 +487,7 @@ pub async fn ask(
     config: &ModelConfig,
     message: &str,
 ) -> (Answer, usize) {
-    let system = hermes_prompts::curator::curator_job_prompt();
+    let system = athena_prompts::curator::curator_job_prompt();
     let mut messages = vec![Arc::new(Message::user().with_text(message.to_string()))];
     let mut requests = 0usize;
     let mut repaired = false;
@@ -527,7 +527,7 @@ pub async fn ask(
                 )));
                 let why: String = why.chars().take(MAX_REPAIR_REASON).collect();
                 messages.push(Arc::new(
-                    Message::user().with_text(hermes_prompts::curator::curator_job_repair(&why)),
+                    Message::user().with_text(athena_prompts::curator::curator_job_repair(&why)),
                 ));
             }
             Err(why) => {
@@ -540,7 +540,7 @@ pub async fn ask(
 
 /// A daily-limit 429 in a failed request's text teaches the ledger the provider's limit.
 pub fn learn_limit(ledger: &ledger::Ledger, provider_id: &str, error: &str) {
-    if hermes_llm::retry::is_usage_limit(error)
+    if athena_llm::retry::is_usage_limit(error)
         && let Some(limit) = ledger::daily_limit_in(error)
     {
         ledger.learn_limit(provider_id, limit);

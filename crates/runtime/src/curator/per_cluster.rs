@@ -7,8 +7,8 @@ use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 use chrono::Utc;
-use hermes_llm::model::ModelConfig;
-use hermes_llm::observer::Purpose;
+use athena_llm::model::ModelConfig;
+use athena_llm::observer::Purpose;
 
 use super::propose::{self, Answer, Delivery, Job};
 use super::{CuratorModel, contract};

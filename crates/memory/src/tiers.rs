@@ -1,10 +1,10 @@
-//! Memory tiers and scopes (Backend v2 Phase 9, CP9.2). Not from Hermes (it has the two files
-//! only): see `PORTING.md`, `diverged`.
+//! Memory tiers and scopes (Backend v2 Phase 9, CP9.2). (it has the two files
+//! only).
 //!
 //! - `core`: the entries of `MEMORY.md` / `USER.md`, in every session's system prompt. Unchanged:
 //!   `store.rs`, `sync.rs` (the file is the view of `core`, and wins).
 //! - `project`: in `memory.db` only, scope = the git root of the session's working folder
-//!   (`hermes_tools::project_skills::find_root`, a linked worktree folded into its main checkout:
+//!   (`athena_tools::project_skills::find_root`, a linked worktree folded into its main checkout:
 //!   `memory_scope_key`, passed in by the caller as a scope key; this crate knows no paths). Enters the system prompt of sessions in that repository, when the session
 //!   starts (frozen with it), and of no other: [`MemoryStore::snapshot_for`] reads one scope's rows.
 //!   Limited in characters per project (`MemoryConfig::project_char_limit`, default 1500).

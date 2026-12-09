@@ -1,6 +1,5 @@
 //! The session rows and list the ACP server's `session/list` reads (`/api/profiles/sessions`
-//! when the Tauri page read it: `PaginatedSessions`), and the data folder. Hermes:
-//! `hermes_cli/web_server.py`.
+//! when the Tauri page read it: `PaginatedSessions`), and the data folder.
 
 use serde_json::{Value, json};
 
@@ -10,7 +9,7 @@ use super::*;
 fn query_param(query: Option<&str>, name: &str) -> Option<String> {
     query?.split('&').find_map(|pair| {
         let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
-        (key == name).then(|| hermes_core::files::percent_decode(value))
+        (key == name).then(|| athena_core::files::percent_decode(value))
     })
 }
 
@@ -22,7 +21,7 @@ impl Gateway {
 
     /// One session as the sidebar lists it (`SessionInfo`). `message_count` must be true: the page
     /// treats a resume that returns no messages for a row it counted as a lost transcript.
-    pub(super) fn session_row(&self, s: &hermes_core::SessionSummary) -> Value {
+    pub(super) fn session_row(&self, s: &athena_core::SessionSummary) -> Value {
         let record = &s.record;
         json!({
             "id": record.id,

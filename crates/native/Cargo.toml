@@ -1,27 +1,27 @@
 [package]
-name = "hermes-native"
+name = "athena"
 version = "0.4.6"
 edition.workspace = true
 publish.workspace = true
 license.workspace = true
 
 [lib]
-name = "hermes_native"
+name = "athena_native"
 path = "src/lib.rs"
 
 [[bin]]
-name = "hermes-native"
+name = "athena"
 path = "src/main.rs"
 
 [[bin]]
-name = "hermes-native-gallery"
+name = "athena-gallery"
 path = "src/bin/gallery.rs"
 
 [features]
 # The element dump (`dev::dump`, `--dump <file>`, F12): GPUI Kit's observation of named
 # elements is compiled in only with its `test-support` feature.
 dev = ["gpui-kit/test-support"]
-# The snapshot tests: `cargo test -p hermes-native --features snapshots`. GPUI's offscreen
+# The snapshot tests: `cargo test -p athena --features snapshots`. GPUI's offscreen
 # renderer on Windows is its wgpu one (`gpui-pre-wgpu`'s `WgpuHeadlessRenderer`):
 # `gpui-pre-platform` offers it on Linux only, so it is depended on directly.
 snapshots = ["dev", "dep:gpui-pre-wgpu"]
@@ -36,14 +36,14 @@ base64.workspace = true
 chrono = { workspace = true, features = ["clock"] }
 dirs.workspace = true
 # The application layer (docs/native-ui/README.md, "Architecture"): the app's models call it, views never.
-hermes_core.workspace = true
+athena_core.workspace = true
 # The stored messages' types (a user message's attached images), read by the model's backend only.
-hermes_llm.workspace = true
-hermes_memory.workspace = true
-hermes_runtime.workspace = true
-hermes_store.workspace = true
+athena_llm.workspace = true
+athena_memory.workspace = true
+athena_runtime.workspace = true
+athena_store.workspace = true
 # The runtime's `ApprovalMode`, which the composer's mode picker sets (the backend module only).
-hermes_tools.workspace = true
+athena_tools.workspace = true
 # The `.gitignore` matcher (already used by the runtime and tools): the Files tab and the finder (panel/fs.rs).
 ignore.workspace = true
 # The watch on a repository's HEAD behind the branch under the composer (thread/composer/branch.rs).
@@ -77,10 +77,14 @@ tauri-winrt-notification = "0.8"
 windows.workspace = true
 
 [dev-dependencies]
-hermes_testdir.workspace = true
+athena_testdir.workspace = true
 gpui-kit = { version = "=0.10.0", features = ["syntect", "test-support"] }
-# The mock provider of the recorded thread fixture (`thread/recording.rs`), as hermes_core's tests.
+# The mock provider of the recorded thread fixture (`thread/recording.rs`), as athena_core's tests.
 wiremock = "0.6"
 
 [lints]
 workspace = true
+
+[build-dependencies]
+# The app icon as the exes' resource 1 (build.rs). Already in the lock (GPUI's build scripts use it).
+embed-resource = "3"

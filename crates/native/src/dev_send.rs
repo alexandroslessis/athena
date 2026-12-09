@@ -13,8 +13,6 @@
 //! (the same call the panel's buttons and keys make): an approval with `<choice>`, a question
 //! with its first choice. When `--dump <file>` is given, the element dump of each panel is written
 //! first, to `<file>.approval` or `<file>.question`, so the check can see the panel on screen.
-//!
-//! Hermes: none (a test driver of our own).
 
 use std::time::{Duration, Instant};
 

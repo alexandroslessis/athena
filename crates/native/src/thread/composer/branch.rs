@@ -1,6 +1,6 @@
 //! The branch under the composer (CP8.7): what is checked out in the thread's folder (or the
 //! project's, on the new-thread screen), shown and nothing more. The reading is
-//! `hermes_core::git::checkout` through the [`crate::model::Backend`], off the UI thread
+//! `athena_core::git::checkout` through the [`crate::model::Backend`], off the UI thread
 //! (ground rule 7). It is read again when the repository's `HEAD` file changes (a watch on the
 //! git folder: the operating system tells us, nothing polls), when the thread goes idle after a turn and when the
 //! window is activated (a folder that became a repository has no git folder to watch yet).
@@ -10,7 +10,7 @@
 
 use std::path::Path;
 
-use hermes_core::git::Head;
+use athena_core::git::Head;
 use notify::{RecommendedWatcher, RecursiveMode, Watcher as _};
 
 /// What the line says.
@@ -47,13 +47,13 @@ mod tests {
     use std::sync::mpsc;
     use std::time::Duration;
 
-    use hermes_core::git::{checkout, git};
+    use athena_core::git::{checkout, git};
 
     use super::*;
 
     #[core::prelude::v1::test]
     fn another_branch_checked_out_is_told_and_a_commit_is_not_needed() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let repo = dir.path();
         git(repo, &["init", "-q", "-b", "one"]);
         for (key, value) in [("user.email", "t@example.invalid"), ("user.name", "t")] {
@@ -80,7 +80,7 @@ mod tests {
 
     #[core::prelude::v1::test]
     fn a_folder_that_is_not_there_is_not_watched() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         assert!(watch(&dir.path().join("none"), || {}).is_none());
     }
 }

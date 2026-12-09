@@ -7,10 +7,6 @@
 //! Typed [`Graph`] and node calls with [`LearningError`]; the page's JSON (`StarmapGraph`, the
 //! `{ok, message, detail}` answers) is `crates/desktop/src/learning.rs`.
 //!
-//! Hermes: `agent/learning_graph.py` (`build_learning_graph`), `agent/learning_mutations.py`
-//! (`node_detail`, `edit_node`, `delete_node`), served as `/api/learning/*` by
-//! `hermes_cli/web_routers/status.py`.
-//!
 //! **Links (Backend v2 Phase 9, CP9.3).** A memory entry may link to skills, files, sessions and
 //! other memories (`memory.db`'s `links`). The page's graph knows nodes and `{source, target}`
 //! edges between nodes (edges to a missing node are ignored by the page), so:
@@ -30,11 +26,11 @@
 use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
 
-use hermes_memory::{CoreRow, MemoryStore, Target};
-use hermes_tools::SkillStore;
+use athena_memory::{CoreRow, MemoryStore, Target};
+use athena_tools::SkillStore;
 use sha2::{Digest, Sha256};
 
-/// `(source, file target)`: MEMORY.md cards first, then USER.md (Hermes's order).
+/// `(source, file target)`: MEMORY.md cards first, then USER.md.
 const MEMORY_SOURCES: [(&str, Target); 2] = [("memory", Target::Memory), ("profile", Target::User)];
 
 /// `memory_fingerprint`: the first 12 hex digits of the entry's SHA-256, so a node names its
@@ -143,7 +139,7 @@ fn learned_skills(skills: &SkillStore) -> Vec<Skill> {
                     .unwrap_or_else(|| "active".into()),
                 created_by: record.created_by.clone(),
                 pinned: record.pinned,
-                related: hermes_tools::skills::skill_md_list(&text, "related_skills"),
+                related: athena_tools::skills::skill_md_list(&text, "related_skills"),
                 name: entry.name,
             })
         })
@@ -288,7 +284,7 @@ fn link_rows(
     memory: &MemoryStore,
     cards: &[Card],
     rows: &[Option<CoreRow>],
-    archive: &[hermes_memory::ArchiveRow],
+    archive: &[athena_memory::ArchiveRow],
 ) -> Vec<MemoryLink> {
     let core_ids: HashSet<i64> = rows.iter().flatten().map(|r| r.id).collect();
     let mut out = Vec::new();
@@ -380,7 +376,7 @@ pub struct Graph {
     pub clusters: Vec<(String, usize)>,
     pub memory: Vec<MemoryCard>,
     /// The newest entries of the global archive (the page has no node kind for them).
-    pub archive: Vec<hermes_memory::ArchiveRow>,
+    pub archive: Vec<athena_memory::ArchiveRow>,
     pub memory_links: Vec<MemoryLink>,
     pub stats: Stats,
 }
@@ -650,7 +646,7 @@ pub fn edit(
         let (target, entry) = located.map_err(LearningError::Rejected)?;
         return memory_outcome(memory.edit_entry(target, &entry, Some(content)));
     }
-    let result = skills.user_write(hermes_tools::SkillOp {
+    let result = skills.user_write(athena_tools::SkillOp {
         action: "edit".into(),
         name: id.to_string(),
         content: Some(content.to_string()),
@@ -672,8 +668,8 @@ pub fn edit(
 mod tests {
     use super::*;
 
-    fn stores() -> (hermes_testdir::TestDir, SkillStore, MemoryStore) {
-        let dir = hermes_testdir::tempdir().unwrap();
+    fn stores() -> (athena_testdir::TestDir, SkillStore, MemoryStore) {
+        let dir = athena_testdir::tempdir().unwrap();
         let skills = SkillStore::new(dir.path().join("skills"), Default::default());
         let memory = MemoryStore::new(dir.path().join("memories"), Default::default());
         (dir, skills, memory)
@@ -682,11 +678,11 @@ mod tests {
     fn remember(memory: &MemoryStore, target: Target, entries: &[&str]) {
         let path = memory.path(target);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, entries.join(hermes_memory::ENTRY_DELIMITER)).unwrap();
+        std::fs::write(path, entries.join(athena_memory::ENTRY_DELIMITER)).unwrap();
     }
 
     #[test]
-    fn fingerprints_match_hermes() {
+    fn fingerprints_match_reference() {
         // Python: hashlib.sha256("The user likes Rust.".strip().encode()).hexdigest()[:12]
         assert_eq!(fingerprint("The user likes Rust."), "19a1881b8db2");
         assert_eq!(fingerprint("  The user likes Rust.\n"), "19a1881b8db2");

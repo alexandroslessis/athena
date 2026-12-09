@@ -1,6 +1,6 @@
 # Phase 5 live check of the native UI (docs/native-ui/PHASES.md, Phase 5 "Done"): a real turn
 # against the mock provider asks for an answer to a question and for an approval of a flagged
-# command; our own hermes-native shows both panels, answers them through the composer's model
+# command; our own athena shows both panels, answers them through the composer's model
 # (`--dev-answer`), and the turn goes on to its end with what was answered. Run twice: the command
 # allowed, then denied. Everything is ours: a synthetic data folder (target\native-live, seeded by
 # the sidebar's seed test), mock_llm.py on its own port (47902), our build in target\claude. The
@@ -8,7 +8,7 @@
 # does not know it, so allowing it changes nothing. Nothing is flashed or notified (a run that
 # answers by itself makes no notification, and the folder's native-ui.json has them off). A window
 # opens for a few seconds; no pointer or keyboard input is used.
-#   powershell -NoProfile -File scripts/perf/native-approval-check.ps1 [-Exe <hermes-native.exe>] [-Keep] [-NoBuild]
+#   powershell -NoProfile -File scripts/perf/native-approval-check.ps1 [-Exe <athena.exe>] [-Keep] [-NoBuild]
 # Prints "native-approval-check: ok" or the reason it failed (exit 1).
 param([string]$Exe = '', [switch]$Keep, [switch]$NoBuild)
 $ErrorActionPreference = 'Stop'
@@ -23,10 +23,10 @@ function Fail($why) { if (-not $script:failed) { $script:failed = $why } }
 try {
   # 0. The app with the element dump (`--dump` needs `--features dev`), in our own target folder.
   $env:CARGO_TARGET_DIR = 'target/claude'
-  if (-not $Exe) { $Exe = Join-Path $repo 'target\claude\debug\hermes-native.exe' }
+  if (-not $Exe) { $Exe = Join-Path $repo 'target\claude\debug\athena.exe' }
   if (-not $NoBuild) {
     Push-Location $repo
-    $build = & cmd /c "cargo build -p hermes-native --features dev --bins 2>&1" | Out-String
+    $build = & cmd /c "cargo build -p athena --features dev --bins 2>&1" | Out-String
     $code = $LASTEXITCODE
     Pop-Location
     if ($code -ne 0) { throw "build failed: $build" }
@@ -38,11 +38,11 @@ try {
   # 1. A synthetic data folder of our own (never %APPDATA%), with notifications off.
   if (Test-Path $home_) { Remove-Item -Recurse -Force $home_ }
   New-Item -ItemType Directory $home_ | Out-Null
-  $env:HERMES_NATIVE_SEED = $home_
+  $env:ATHENA_NATIVE_SEED = $home_
   Push-Location $repo
-  $seed = & cmd /c "cargo test -q -p hermes-native --lib seed_synthetic_data_folder -- --ignored --nocapture 2>&1" | Out-String
+  $seed = & cmd /c "cargo test -q -p athena --lib seed_synthetic_data_folder -- --ignored --nocapture 2>&1" | Out-String
   Pop-Location
-  Remove-Item Env:HERMES_NATIVE_SEED
+  Remove-Item Env:ATHENA_NATIVE_SEED
   if ($seed -notmatch 'seeded \d+ threads') { throw "seeding failed: $seed" }
   '{"notifications": false}' | Set-Content -Path (Join-Path $home_ 'native-ui.json') -Encoding ascii
 
@@ -60,11 +60,11 @@ try {
   foreach ($choice in @('once', 'deny')) {
     $dump = Join-Path $home_ "layout-$choice.txt"
     $err = Join-Path $home_ "native-stderr-$choice.txt"
-    $env:HERMES_RS_HOME = $home_
+    $env:ATHENA_HOME = $home_
     $app = Start-Process -FilePath $Exe -PassThru -RedirectStandardError $err -ArgumentList @(
       '--dev', '--dev-provider', "http://127.0.0.1:$port/v1", '--dev-send', '"please ask for a colour and run the command"',
       '--dev-answer', $choice, '--dump', $dump, '--quit-after', '150')
-    Remove-Item Env:HERMES_RS_HOME
+    Remove-Item Env:ATHENA_HOME
     if (-not $app.WaitForExit(170000)) { Stop-Process -Id $app.Id -Force; throw "[$choice] the app did not quit" }
     $log = Get-Content $err -Raw
     $lines = ($log -split "`r?`n") | Where-Object { $_ -like 'dev-send:*' }

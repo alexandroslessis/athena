@@ -42,7 +42,7 @@
 use gpui_kit::{Action, App, KeyBinding};
 
 gpui_kit::actions!(
-    hermes_native,
+    athena_native,
     [
         ToggleSidebar,
         ToggleRightPanel,

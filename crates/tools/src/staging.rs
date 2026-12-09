@@ -36,13 +36,13 @@
 //! `<U+XXXX>` ([`display_text`]). Everything here is blocking file work: call it through
 //! `spawn_blocking` from async code.
 //!
-//! Not from Hermes (its `write_approval` queues, kept as they are in the stores, are per store and
+//! (its `write_approval` queues, kept as they are in the stores, are per store and
 //! switched on by a setting); the PORTING.md row is `diverged`.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use hermes_memory::{Extras, MemoryStore, Operation, Target, TurnFailures};
+use athena_memory::{Extras, MemoryStore, Operation, Target, TurnFailures};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -753,7 +753,7 @@ fn apply_skill(skills: &SkillStore, op: &Value) -> Result<String, Failure> {
 mod tests {
     use super::*;
     use crate::skills::SkillsConfig;
-    use hermes_memory::MemoryConfig;
+    use athena_memory::MemoryConfig;
 
     const SKILL: &str = "---\nname: deploy\ndescription: Use when deploying the app. Runs the script.\n---\n# Deploy\nRun `make deploy`.\n";
 
@@ -763,11 +763,11 @@ mod tests {
         skills: SkillStore,
         meta: Meta,
         // Last: fields drop in order, so the stores let go of their files first.
-        _dir: hermes_testdir::TestDir,
+        _dir: athena_testdir::TestDir,
     }
 
     fn fixture() -> Fixture {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         Fixture {
             staging: StagingStore::new(dir.path()),
             memory: MemoryStore::new(dir.path().join("memories"), MemoryConfig::default()),
@@ -820,7 +820,7 @@ mod tests {
         let result = f.staging.stage_memory_call_in(&f.memory, Some(scope), &call, &f.meta);
         assert_eq!(result["success"], true, "{result}");
         // Nothing yet: no entry, no note file.
-        assert!(f.memory.tier_entries(Target::Memory, hermes_memory::Tier::Project, Some(scope)).is_empty());
+        assert!(f.memory.tier_entries(Target::Memory, athena_memory::Tier::Project, Some(scope)).is_empty());
         let item = &f.staging.list()[0];
         assert!(item.diff.contains("# tier: project"), "{}", item.diff);
         assert!(item.diff.contains("+ uses xtask") && item.diff.contains("+ [note] details"), "{}", item.diff);

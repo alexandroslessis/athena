@@ -1,10 +1,6 @@
 //! The questions the agent asks the editor: a flagged command's approval (`session/request_permission`)
 //! and the clarify tool's questions (`elicitation/create`, or a permission card when the editor
 //! has no forms). Pure: builds the requests and reads the answers; `server.rs` sends them.
-//!
-//! Hermes: `acp_adapter/permissions.py` (`_build_permission_options`, `_build_permission_tool_call`,
-//! `_map_outcome_to_hermes`), `acp_adapter/elicitation.py`, `acp_adapter/gateway_server.py`
-//! (`_answer_permission`, `_answer_clarify`).
 
 use serde_json::{Value, json};
 

@@ -1,13 +1,13 @@
 //! Learning signals: what in a session suggests there is something worth learning from it (a
 //! correction, an undone turn, a denied command, a workaround the agent found, a long procedure,
 //! an explicit "remember this"). Phase 7 of `docs/backend/PHASES.md` reviews a session only when
-//! its signals add up, instead of Hermes's fixed every-N-turns nudges; this module is the
+//! its signals add up, instead of the fixed every-N-turns nudges; this module is the
 //! detection half (CP7.1). The review that reads them (the evidence packet, the one-shot request,
 //! when it runs) is CP7.2/7.3.
 //!
-//! Not from Hermes (backend behaviour is ours, AGENTS.md rule 1); `PORTING.md` marks it
-//! `diverged`. Hermes's `agent/background_review.py` has no signals: it replays the whole
-//! conversation every 10 turns or 10 model calls.
+//!
+//! `diverged`: a review without signals replays the whole conversation every 10 turns or 10
+//! model calls.
 //!
 //! ## How it works
 //!
@@ -23,10 +23,10 @@
 //!   schema is frozen, ground rule 6). One plain OS thread ([`SignalStore`]) applies every change
 //!   in order (read, change, write the file whole through a temp file), so no async worker ever
 //!   touches the disk (ground rule 7): callers only send it a message. Each change re-reads the
-//!   file, so two processes on one data folder (the app and `hermes-acp`) lose at most a change
+//!   file, so two processes on one data folder (the app and `athena-acp`) lose at most a change
 //!   made in the same instant (last writer wins, as for the other side files). A panic in one
 //!   change is caught (the thread goes on); a file a newer version wrote is never rewritten.
-//! - **Private**: excerpts go through `hermes_tools::redact` (vendor keys, auth headers, private
+//! - **Private**: excerpts go through `athena_tools::redact` (vendor keys, auth headers, private
 //!   keys, JWTs, credentials in URLs are masked) before they are kept: they live on disk and will
 //!   be sent to the user's own review model (CP7.2), never anywhere else.
 //! - **Bounded**: at most [`MAX_SIGNALS`] signals per session, each with at most
@@ -76,7 +76,7 @@
 //! later. Undoing, retrying (the page's `/retry` is a rewind and resend), editing and resending
 //! a message, or restoring a checkpoint adds a [`SignalKind::Rewind`] and never removes earlier
 //! signals: what the user said before is still what they said, even if the turn it was in is
-//! gone. Hermes's own `/retry` after a provider error (`Runtime::retry_turn`) is not a signal:
+//! gone. the own `/retry` after a provider error (`Runtime::retry_turn`) is not a signal:
 //! the provider failed, not the agent. A branch (`/branch`) starts with no signals (the parent
 //! keeps them; copying would review the same evidence twice). Deleting a session deletes its
 //! file. A resumed or reopened session reads its file again. The same words sent again to the
@@ -91,7 +91,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, mpsc};
 
-use hermes_llm::conversation::message::{Message, MessageContent};
+use athena_llm::conversation::message::{Message, MessageContent};
 use regex::Regex;
 use rmcp::model::Role;
 use serde::{Deserialize, Serialize};
@@ -465,7 +465,7 @@ pub fn push_call(calls: &mut Vec<CallRecord>, count: &mut usize, record: CallRec
     }
 }
 
-/// Whether a tool result is the user's "Deny" (`hermes_tools::approval::denied_message`), not a
+/// Whether a tool result is the user's "Deny" (`athena_tools::approval::denied_message`), not a
 /// timeout or the approval judge.
 pub fn is_user_denial(output: &str) -> bool {
     output.contains("BLOCKED: User denied this command.")
@@ -477,7 +477,7 @@ pub fn is_user_denial(output: &str) -> bool {
 pub struct TurnBase {
     /// The user turn's number (1 = the first message).
     pub turn: usize,
-    /// What the user typed (`None` for Hermes's `/retry` after an error).
+    /// What the user typed.
     pub typed: Option<String>,
     /// The user's previous message and the assistant's last answer (context for evidence).
     pub prior_user: Option<String>,
@@ -577,7 +577,7 @@ pub fn analyze(base: &TurnBase, outcome: &TurnOutcome) -> Analysis {
     if let Some(request) = base
         .typed
         .as_deref()
-        .and_then(hermes_prompts::review::learn_request)
+        .and_then(athena_prompts::review::learn_request)
     {
         let asked = if request.is_empty() {
             "/learn (from this conversation)".to_string()
@@ -1576,11 +1576,11 @@ pub fn is_generated_prompt(text: &str) -> bool {
     text.starts_with('/')
         || text.starts_with("[/")
         || text.starts_with("[IMPORTANT:")
-        || hermes_prompts::review::learn_request(text).is_some()
-        || hermes_prompts::coding::plan_request(text).is_some()
-        || hermes_prompts::coding::init_request(text).is_some()
-        || hermes_tools::skills::describe_invocation(text).is_some()
-        || hermes_tools::describe_bundle_invocation(text).is_some()
+        || athena_prompts::review::learn_request(text).is_some()
+        || athena_prompts::coding::plan_request(text).is_some()
+        || athena_prompts::coding::init_request(text).is_some()
+        || athena_tools::skills::describe_invocation(text).is_some()
+        || athena_tools::describe_bundle_invocation(text).is_some()
 }
 
 static INLINE_CODE: LazyLock<Regex> = LazyLock::new(|| regex(r"`[^`\n]*`"));
@@ -1838,7 +1838,7 @@ fn is_typed_user(message: &Message) -> bool {
 
 /// What the user typed in a stored message: without `@` expansions and attached context.
 fn typed_text(message: &Message) -> String {
-    hermes_tools::references::typed_text(message)
+    athena_tools::references::typed_text(message)
         .map(str::to_string)
         .unwrap_or_else(|| crate::preinject::user_text(message))
 }
@@ -1853,14 +1853,14 @@ fn response_text(content: &MessageContent) -> String {
 
 /// `text` trimmed to `max` characters, with an ellipsis when cut.
 /// `text` trimmed to `max` characters, with an ellipsis when cut, and with the secrets it holds
-/// masked (`hermes_tools::redact`: vendor-prefixed keys, auth headers, private keys, JWTs,
+/// masked (`athena_tools::redact`: vendor-prefixed keys, auth headers, private keys, JWTs,
 /// credentials in URLs): excerpts are kept on disk and go to the review's model later, and the
 /// user may have pasted a key. Masked before the cut (with some slack), so a key at the cut is
 /// never kept half-unmasked.
 pub fn excerpt(text: &str, max: usize) -> String {
     let text = text.trim();
     let head: String = text.chars().take(max + 512).collect();
-    let text = hermes_tools::redact::redact(&head, hermes_tools::redact::Source::Output);
+    let text = athena_tools::redact::redact(&head, athena_tools::redact::Source::Output);
     let text = text.trim();
     if text.chars().count() <= max {
         return text.to_string();
@@ -1997,7 +1997,7 @@ impl SignalStore {
     pub fn open(dir: PathBuf) -> Self {
         let (tx, rx) = mpsc::channel::<Op>();
         let thread = std::thread::Builder::new()
-            .name("hermes-signals".into())
+            .name("athena-signals".into())
             .spawn(move || {
                 for op in rx {
                     // A bug in one change must not stop the thread (every later change and

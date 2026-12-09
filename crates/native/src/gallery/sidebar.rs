@@ -58,8 +58,8 @@ fn cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
         snapshot.threads[4].pinned = true;
     }
     if name == "closed-folders" {
-        snapshot.threads[3].waiting = true; // t4, in hermes-rs: its closed folder shows the dot
-        prefs.collapsed.insert("prj_hermes".into());
+        snapshot.threads[3].waiting = true; // t4, in athena: its closed folder shows the dot
+        prefs.collapsed.insert("prj_athena".into());
         prefs.collapsed.insert("prj_engine".into());
     }
     let backend = FixtureBackend::new(snapshot.clone());
@@ -181,9 +181,9 @@ pub static SIDEBAR_WAITING: Story = Story {
             snapshot.threads[2].waiting = true; // t3 waits for an answer
             snapshot.threads[2].asking = true;
         } else {
-            snapshot.threads[3].waiting = true; // t4, in hermes-rs
+            snapshot.threads[3].waiting = true; // t4, in athena
             snapshot.threads[3].asking = true;
-            prefs.collapsed.insert("prj_hermes".into());
+            prefs.collapsed.insert("prj_athena".into());
             prefs.collapsed.insert("prj_engine".into());
         }
         let backend = FixtureBackend::new(snapshot.clone());

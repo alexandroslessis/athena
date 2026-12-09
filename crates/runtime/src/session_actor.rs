@@ -6,7 +6,7 @@
 //! What the actor owns (`SessionState`): which [`OpenSession`] is loaded; the **run slot** (the
 //! turn or `/compress` holding the session, its cancel token, the turn's steer box), claimed and
 //! freed through [`crate::session::RunGuard`]; the agentic review's slot and the paused review's
-//! start; Hermes's review counters; and [`PageState`], what the desktop gateway keeps for the
+//! start; the review counters; and [`PageState`], what the desktop gateway keeps for the
 //! session between the page's calls (queued prompts, live, the model picked mid-turn, the effort
 //! pick, the revision, images held for the next prompt). The session's *data* (record,
 //! conversation, last request's size) stays on `OpenSession` under its own locks: the running
@@ -47,7 +47,7 @@
 //!   per streamed chunk), and senders include code that must not wait (drops, other locks held):
 //!   a bounded queue would only add a way to block.
 //!
-//! Hermes: no counterpart (Hermes keeps this state on its Python session objects, guarded by the
+//! 
 //! GIL and a few `threading.Lock`s); ours.
 
 use std::collections::{HashMap, VecDeque};
@@ -63,7 +63,7 @@ use tokio_util::sync::CancellationToken;
 use crate::ops::SharedTurnState;
 use crate::review::Nudges;
 use crate::session::{OpenSession, ReviewHandle};
-use hermes_llm::conversation::message::Message;
+use athena_llm::conversation::message::Message;
 
 /// The actor thread's stack: its handlers are small, in-memory functions.
 const ACTOR_STACK: usize = 256 * 1024;
@@ -276,7 +276,7 @@ pub struct PageState {
     pub pending_route: Option<(String, String)>,
     /// The reasoning effort picked in the composer for this session (`None`: Settings').
     pub effort: Option<String>,
-    /// The session's edit counter (Hermes's CAS revision), starting at 1.
+    /// The session's edit counter, starting at 1.
     pub revision: u64,
     /// Images attached for the next prompt (`image.attach`, `image.attach_bytes`): file paths.
     pub images: Vec<String>,
@@ -333,7 +333,7 @@ struct SessionState {
     /// gone since?" check.
     claims: u64,
     review: Option<ReviewHandle>,
-    /// Hermes's nudge counters, which decide when a turn is followed by a review.
+    /// The nudge counters, which decide when a turn is followed by a review.
     nudges: Nudges,
     page: PageState,
 }
@@ -583,7 +583,7 @@ impl SessionHandle {
             .skip(id.chars().count().saturating_sub(8))
             .collect();
         std::thread::Builder::new()
-            .name(format!("hermes-session-{short}"))
+            .name(format!("athena-session-{short}"))
             .stack_size(ACTOR_STACK)
             .spawn(move || run(SessionState::default(), inbox, published, living))?;
         Ok(Self {

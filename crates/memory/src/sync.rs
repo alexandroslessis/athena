@@ -34,7 +34,7 @@
 //!   works again. A newer schema, or a damaged file that could not be moved aside, switches the
 //!   database off for the life of the process.
 //!
-//! Not from Hermes: see `db.rs`.
+//! see `db.rs`.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};

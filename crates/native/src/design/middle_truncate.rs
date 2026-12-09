@@ -170,10 +170,10 @@ mod tests {
 
     #[core::prelude::v1::test]
     fn a_long_segment_keeps_ten_characters_on_a_word() {
-        let (head, tail) = split("hermes-rs-feature-branch-for-the-native-ui", None).unwrap();
+        let (head, tail) = split("athena-feature-branch-for-the-native-ui", None).unwrap();
         assert_eq!(
             format!("{head}{tail}"),
-            "hermes-rs-feature-branch-for-the-native-ui"
+            "athena-feature-branch-for-the-native-ui"
         );
         assert!(tail.starts_with("native-ui") || tail.starts_with("-ui") || tail.len() >= 4);
         assert!(tail.len() <= 16, "{tail}");

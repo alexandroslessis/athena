@@ -2,26 +2,22 @@
 //! questions. The runtime asks through [`CoreBridge`] (its `UserBridge`); each question goes out as
 //! a [`CoreEvent`] (`ApprovalRequested` / `ClarifyRequested`) and waits for the front end's answer
 //! (`Core::answer_approval` / `Core::answer_clarify`), then `Settled` closes its card. A question no
-//! front end shows is answered "no answer" at once: an approval is denied, as Hermes does when
+//! front end shows is answered "no answer" at once: an approval is denied when
 //! nobody answers.
-//!
-//! Hermes: `tui_gateway/server.py` (`_request_approval`, `_request_clarify`, the canonical prompt
-//! events `approval.request` / `clarify.request` and their `*.settled`), `tools/approval.py` (the
-//! four choices).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use hermes_runtime::{ClarifyOutcome, ClarifyRequest, ProcessNotice};
-use hermes_tools::UserBridge;
-use hermes_tools::approval::{ApprovalChoice, CommandApproval};
-use hermes_tools::{ClarifyAnswer, ClarifyResponse};
+use athena_runtime::{ClarifyOutcome, ClarifyRequest, ProcessNotice};
+use athena_tools::UserBridge;
+use athena_tools::approval::{ApprovalChoice, CommandApproval};
+use athena_tools::{ClarifyAnswer, ClarifyResponse};
 use tokio::sync::oneshot;
 
 use crate::events::{CoreEvent, EventBus, QuestionKind};
 
-/// Hermes's approval choices, in its order.
+/// The approval choices, in its order.
 pub const APPROVAL_CHOICES: [&str; 4] = ["once", "session", "always", "deny"];
 
 /// What a question asks.
@@ -281,7 +277,7 @@ impl UserBridge for CoreBridge {
             description: request.description,
             choices,
         };
-        // No front end to ask (or the card was dropped): deny, as Hermes does when nobody answers.
+        // No front end to ask (or the card was dropped): deny.
         choice(self.questions.ask(session_id, ask).await.as_deref())
     }
 
@@ -485,7 +481,7 @@ mod tests {
                     .clarify(
                         "s1",
                         ClarifyRequest {
-                            questions: vec![hermes_tools::ClarifyQuestion {
+                            questions: vec![athena_tools::ClarifyQuestion {
                                 question: "Which?".into(),
                                 choices: vec!["a".into(), "b".into()],
                                 multi_select: true,
@@ -527,7 +523,7 @@ mod tests {
             .clarify(
                 "none",
                 ClarifyRequest {
-                    questions: vec![hermes_tools::ClarifyQuestion {
+                    questions: vec![athena_tools::ClarifyQuestion {
                         question: "Which?".into(),
                         choices: vec![],
                         multi_select: false,

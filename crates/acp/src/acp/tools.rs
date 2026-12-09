@@ -2,16 +2,14 @@
 //! and the content of its result (a diff for an edit, the output of a command). Pure functions;
 //! `translate.rs` calls them.
 //!
-//! Hermes: `acp_adapter/tools.py` (`TOOL_KIND_MAP`, `build_tool_title`, `extract_locations`,
-//! `build_tool_complete`, `_parse_unified_diff_content`, `_tool_result_failed`), with *our* tool
-//! names (`todo_list`, `process_manage`, …). Unlike Hermes, a file write's "before" text is read by
-//! the server when the call starts (`server.rs`), since our `write_file` result carries no diff.
+//! A file write's "before" text is read by the server when the call starts (`server.rs`), since
+//! our `write_file` result carries no diff.
 
 use std::path::Path;
 
 use serde_json::{Value, json};
 
-/// The longest result text shown in a card; the rest is cut (Hermes: 5000).
+/// The longest result text shown in a card; the rest is cut.
 const RESULT_LIMIT: usize = 5000;
 
 /// Our tool → ACP `ToolKind`; anything unlisted (MCP tools included) is `other`.
@@ -285,7 +283,7 @@ fn text_content(text: &str) -> Value {
 }
 
 /// A unified diff as one `diff` item per hunk: the lines of the old side, the lines of the new
-/// side (Hermes `_parse_unified_diff_content`). The editor shows each hunk as its own change.
+/// side. The editor shows each hunk as its own change.
 pub fn diff_items(path: &str, diff: &str) -> Vec<Value> {
     let mut items = Vec::new();
     let mut old: Vec<&str> = Vec::new();
@@ -390,7 +388,7 @@ pub fn complete_content(
     }
 }
 
-/// The todo list as an ACP plan: the whole list each time (Hermes `_build_plan_update_from_todo_result`).
+/// The todo list as an ACP plan: the whole list each time.
 /// A cancelled task is kept as a finished entry marked as cancelled, so a client that replaces its
 /// plan with ours doesn't lose it.
 pub fn plan_from_todo(result: &Value) -> Option<Value> {

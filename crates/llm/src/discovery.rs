@@ -1,4 +1,4 @@
-//! hermes-rs: automatic model discovery for OpenAI-compatible providers.
+//! athena: automatic model discovery for OpenAI-compatible providers.
 //!
 //! `GET {base_url}/models` lists every model a provider serves. OpenRouter (and some others)
 //! include context length, pricing and capabilities per model; when a field is missing, the

@@ -1,6 +1,6 @@
 //! The evidence review: one request, no tools, a JSON answer applied deterministically (Phase 7
 //! of `docs/backend/PHASES.md`, CP7.2). It replaces replaying the conversation to a forked agent
-//! (`review.rs`, Hermes's `agent/background_review.py`), which costs up to 16 requests and lets
+//!, which costs up to 16 requests and lets
 //! the model write through tools as it goes.
 //!
 //! [`run_review_once`] takes a session's unreviewed learning signals (`signals.rs`) and:
@@ -8,7 +8,7 @@
 //!    the session used and the top related ones from the local index in full, and the current
 //!    MEMORY.md / USER.md, within a token budget, secrets masked;
 //! 2. sends **one request** with the packet and the review prompt
-//!    (`hermes_prompts::review::evidence_review_prompt`), asking for the reply schema through
+//!    (`athena_prompts::review::evidence_review_prompt`), asking for the reply schema through
 //!    `response_format: json_schema` (`contract.rs`). A server that refuses that field with a 400
 //!    or 422 gets the same request once more with the format stated in text, and, when that one
 //!    goes through, is remembered (per endpoint and model, for the life of the process) so later
@@ -21,7 +21,7 @@
 //! 4. validates each operation on its own (`contract.rs`) and **applies** the valid ones through
 //!    the stores' own write paths, or stages them for the user when the session is tainted or
 //!    `review.require_approval` is on (`apply.rs`); a memory replace or remove is always staged
-//!    (nobody watches a background review; Hermes's `_background_delete_gate`, which the agentic
+//!    (nobody watches a background review; the `_background_delete_gate`, which the agentic
 //!    review keeps too). Every refused operation is logged with why.
 //!
 //! The request is a `review` request in the ledger (the caller sets the request context) on the
@@ -34,7 +34,7 @@
 //! profile), once a session has gone quiet with signals at the threshold; `Runtime::review_once`
 //! runs it on demand. `nudges` and `agentic` keep the agentic review of `review.rs`.
 //!
-//! Not from Hermes; `PORTING.md` marks the review `diverged`.
+//!`diverged`.
 
 mod apply;
 pub mod contract;
@@ -48,14 +48,14 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, LazyLock};
 
-use hermes_llm::base::Provider;
-use hermes_llm::conversation::message::{Message, MessageContent};
-use hermes_llm::errors::ProviderError;
-use hermes_llm::model::ModelConfig;
-use hermes_memory::{MemoryStore, Target};
-use hermes_store::Store;
-use hermes_tools::index::{IndexQuery, Limits, LocalIndex};
-use hermes_tools::skills::SkillStore;
+use athena_llm::base::Provider;
+use athena_llm::conversation::message::{Message, MessageContent};
+use athena_llm::errors::ProviderError;
+use athena_llm::model::ModelConfig;
+use athena_memory::{MemoryStore, Target};
+use athena_store::Store;
+use athena_tools::index::{IndexQuery, Limits, LocalIndex};
+use athena_tools::skills::SkillStore;
 use parking_lot::Mutex;
 use rmcp::model::Role;
 use serde_json::Value;
@@ -156,7 +156,7 @@ impl ReviewOutcome {
         Self::ended(ReviewStatus::Failed(why.into()))
     }
 
-    /// One line per change for the app (Hermes's review summary wording), without repeats.
+    /// One line per change for the app, without repeats.
     pub fn actions(&self) -> Vec<String> {
         let mut lines: Vec<String> = Vec::new();
         for line in self.ops.iter().filter_map(OpReport::action_line) {
@@ -208,11 +208,11 @@ pub const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(
 /// prompt, the response schema, the repair turn (the quoted reply and the repair text) and the
 /// reply itself.
 fn reserved_tokens(memory: bool, user: bool, context_length: Option<usize>) -> usize {
-    let system = packet::estimate_tokens(&hermes_prompts::review::evidence_review_prompt(
+    let system = packet::estimate_tokens(&athena_prompts::review::evidence_review_prompt(
         memory, user, false,
     ));
     let schema = packet::estimate_tokens(&contract::response_format().to_string());
-    let repair = packet::estimate_tokens(&hermes_prompts::review::evidence_review_repair(
+    let repair = packet::estimate_tokens(&athena_prompts::review::evidence_review_repair(
         &"x".repeat(MAX_REPAIR_REASON),
     )) + REPAIR_QUOTE_TOKENS;
     let reply = match context_length {
@@ -294,7 +294,7 @@ pub(crate) async fn run_review_once(job: OnceJob, evidence: Vec<Signal>) -> Revi
     let (mut fell_back, mut repaired) = (false, false);
     let parsed = loop {
         let system =
-            hermes_prompts::review::evidence_review_prompt(memory_on, user_on, json_schema);
+            athena_prompts::review::evidence_review_prompt(memory_on, user_on, json_schema);
         let mut config = ModelConfig::new(&model.model).with_context_limit(model.context_length);
         let mut params = model.effort_params.clone().unwrap_or_default();
         if json_schema {
@@ -358,7 +358,7 @@ pub(crate) async fn run_review_once(job: OnceJob, evidence: Vec<Signal>) -> Revi
                 )));
                 let why: String = why.chars().take(MAX_REPAIR_REASON).collect();
                 messages.push(Arc::new(
-                    Message::user().with_text(hermes_prompts::review::evidence_review_repair(&why)),
+                    Message::user().with_text(athena_prompts::review::evidence_review_repair(&why)),
                 ));
             }
             Err(why) => {
@@ -401,7 +401,7 @@ pub(crate) async fn run_review_once(job: OnceJob, evidence: Vec<Signal>) -> Revi
 async fn record_usage(
     store: &Arc<Store>,
     session_id: &str,
-    usage: hermes_llm::conversation::token_usage::ProviderUsage,
+    usage: athena_llm::conversation::token_usage::ProviderUsage,
 ) {
     let (store, id) = (store.clone(), session_id.to_string());
     let result = tokio::task::spawn_blocking(move || store.record_usage(&id, &usage)).await;
@@ -433,7 +433,7 @@ pub fn used_skills(messages: &[Arc<Message>]) -> Vec<String> {
                 list.iter().filter_map(Value::as_str).for_each(&mut add);
             }
             if let Some((name, _)) =
-                hermes_tools::skills::describe_invocation(&message.as_concat_text())
+                athena_tools::skills::describe_invocation(&message.as_concat_text())
             {
                 add(&name);
             }
@@ -491,13 +491,13 @@ pub fn topic(messages: &[Arc<Message>], evidence: &[Signal]) -> String {
 fn read_skill(skills: &SkillStore, project: Option<&Path>, name: &str) -> Option<SkillText> {
     let entry = skills.find_any_for(project, name)?;
     let bytes = if entry.is_project() {
-        hermes_tools::project_skills::read_skill_md(&entry.skill_md())
+        athena_tools::project_skills::read_skill_md(&entry.skill_md())
             .ok()?
             .into_bytes()
     } else {
         std::fs::read(entry.skill_md()).ok()?
     };
-    let fingerprint = hermes_tools::skill_manage::fingerprint(&bytes);
+    let fingerprint = athena_tools::skill_manage::fingerprint(&bytes);
     let text = String::from_utf8(bytes).ok()?;
     Some(SkillText {
         name: entry.name,
@@ -518,9 +518,9 @@ pub fn evidence_scope(
     cwd: &Path,
     project: Option<&Path>,
     scratch_root: &Path,
-) -> hermes_tools::skill_manage::SkillScope {
-    use hermes_tools::project_skills as ps;
-    use hermes_tools::skill_manage::SkillScope;
+) -> athena_tools::skill_manage::SkillScope {
+    use athena_tools::project_skills as ps;
+    use athena_tools::skill_manage::SkillScope;
     let Some(root) = project else {
         return SkillScope::Global;
     };

@@ -59,8 +59,8 @@ const BRANCH_STATES: [State; 3] = [
     at_rest("branch-narrow"),
 ];
 
-fn checkout(head: hermes_core::git::Head) -> Option<hermes_core::git::Checkout> {
-    Some(hermes_core::git::Checkout {
+fn checkout(head: athena_core::git::Head) -> Option<athena_core::git::Checkout> {
+    Some(athena_core::git::Checkout {
         head,
         git_dir: "C:/no/such/repository/.git".into(),
     })
@@ -112,7 +112,7 @@ fn cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
                 c
             };
             let draft = name == "new-thread";
-            use hermes_core::git::Head;
+            use athena_core::git::Head;
             match name {
                 "branch" => backend.set_checkout("t1", checkout(Head::Branch("master".into()))),
                 "detached" => {
@@ -525,8 +525,8 @@ const ASK_STATES: [State; 9] = [
 
 const EDIT_PATH: &str = "crates/native/src/thread/composer/view.rs";
 
-fn asks_for(name: &str) -> Vec<hermes_core::CoreEvent> {
-    use hermes_core::CoreEvent::{ApprovalRequested, ClarifyRequested};
+fn asks_for(name: &str) -> Vec<athena_core::CoreEvent> {
+    use athena_core::CoreEvent::{ApprovalRequested, ClarifyRequested};
     let approval = |id: &str, command: &str, reason: &str, choices: Vec<&'static str>| {
         ApprovalRequested {
             session_id: "t1".into(),
@@ -614,14 +614,14 @@ fn cell_cp53(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
                     // The edit call the approval is about, running in the timeline.
                     thread.update(cx, |t, cx| {
                         t.on_event(
-                            &hermes_core::CoreEvent::TurnStarted {
+                            &athena_core::CoreEvent::TurnStarted {
                                 session_id: "t1".into(),
                                 admission_id: "a".into(),
                             },
                             cx,
                         );
                         t.on_event(
-                            &hermes_core::CoreEvent::ToolStarted {
+                            &athena_core::CoreEvent::ToolStarted {
                                 session_id: "t1".into(),
                                 tool_id: "c1".into(),
                                 name: "patch".into(),

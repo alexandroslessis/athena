@@ -1,4 +1,4 @@
-//! The gallery window (`hermes-native-gallery`): the stories on the left, the selected story in
+//! The gallery window (`athena-gallery`): the stories on the left, the selected story in
 //! each of its states on the right, and switches for the theme (t3code's default, GPUI Kit's own
 //! or Zed's One) and for light or dark. Hover, press and focus are the person's to do with the mouse and Tab;
 //! the snapshot harness reaches them on its own.
@@ -57,7 +57,7 @@ impl GalleryView {
                 div()
                     .flex_1()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child("Hermes native gallery"),
+                    .child("Athena native gallery"),
             )
             .child(switch(
                 "theme-t3",

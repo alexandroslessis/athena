@@ -6,7 +6,7 @@ use gpui_kit::{
     AnyWindowHandle, HeadlessAppContext, Point,
     test::{TestEventExt as _, TestWindowExt as _},
 };
-use hermes_testdir::tempdir;
+use athena_testdir::tempdir;
 
 use super::*;
 use crate::testing::{Layout, draw, headless_app, layout, open_window};
@@ -341,6 +341,12 @@ fn the_sidebar_collapses_and_its_toggle_moves_to_the_title_bar() {
             .same_row("toggle-sidebar", "drag/title");
         check.assert();
         assert!(l.bounds("toggle-sidebar").right() <= l.bounds("drag/title").left());
+        // The left block (toggle, mark, "Athena") fits the width the header's room reserves.
+        let brand = width(&l, "topbar-left");
+        assert!(
+            brand <= BRAND_BLOCK && brand > BRAND_BLOCK - 4.,
+            "{window:?}: the brand block is {brand} px, BRAND_BLOCK is {BRAND_BLOCK}"
+        );
         with(&mut cx, handle, |ws, _, _| {
             assert!(!ws.state().sidebar.open)
         });

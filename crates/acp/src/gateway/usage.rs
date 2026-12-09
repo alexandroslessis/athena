@@ -1,7 +1,7 @@
 //! What a turn cost, as `session.usage` and `message.complete` carry it. The numbers are
-//! `hermes_core::usage`; this file is the JSON.
+//! `athena_core::usage`; this file is the JSON.
 
-use hermes_core::usage::UsageSnapshot;
+use athena_core::usage::UsageSnapshot;
 use serde_json::{Value, json};
 
 use super::Gateway;

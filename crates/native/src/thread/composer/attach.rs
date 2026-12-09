@@ -3,7 +3,7 @@
 //! when one is added ([`prepare_path`], [`prepare_bytes`]: check the size and the kind, decode an
 //! image and shrink it to a thumbnail so a 16 MiB photo never reaches the renderer whole).
 //!
-//! The limits ([`Limits`]) and what the core does with them (`hermes_core::attachments`):
+//! The limits ([`Limits`]) and what the core does with them (`athena_core::attachments`):
 //! - a file over 1 GiB is refused. It is never read whole: only its size is looked at here, the
 //!   send copies it into the thread's folder a piece at a time, and the model gets its path;
 //! - an image goes to the model inside the request, so one over 16 MiB is refused;
@@ -19,15 +19,13 @@
 //! t3code: `apps/web/src/components/chat/ComposerAttachmentStrip.tsx` (the 64 px tiles, the file
 //! rows with a name and a size), `ComposerImageThumbnail.tsx` (a thumbnail made off the render
 //! path), `composerAttachmentFiles.ts` (duplicates, limits), `lib/imageCompression.ts`.
-//!
-//! Hermes: `lib/browser-uploads.ts` of the page (`BROWSER_UPLOAD_MAX_BYTES`).
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use hermes_core::attachments::{MAX_BYTES, MAX_FILE_BYTES, is_image, limit_label, mime_for};
+use athena_core::attachments::{MAX_BYTES, MAX_FILE_BYTES, is_image, limit_label, mime_for};
 
 /// The largest attachments taken. A [`crate::model::Backend`] says them, so a test can set small
 /// ones.
@@ -419,7 +417,7 @@ mod tests {
 
     #[test]
     fn an_image_file_gets_a_small_thumbnail() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let path = dir.path().join("big.png");
         std::fs::write(&path, png(1200, 800)).unwrap();
         let prepared = prepare_path(&path, &Limits::default()).unwrap();
@@ -436,7 +434,7 @@ mod tests {
 
     #[test]
     fn another_file_is_a_file_without_a_thumbnail() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let path = dir.path().join("notes.txt");
         std::fs::write(&path, "hello").unwrap();
         let prepared = prepare_path(&path, &Limits::default()).unwrap();
@@ -451,7 +449,7 @@ mod tests {
 
     #[test]
     fn a_missing_file_a_folder_and_a_broken_image_are_refused_with_a_sentence() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let missing = prepare_path(&dir.path().join("gone.txt"), &Limits::default()).unwrap_err();
         assert_eq!(missing.0, "gone.txt: No such file.");
         let folder = prepare_path(dir.path(), &Limits::default()).unwrap_err();
@@ -479,7 +477,7 @@ mod tests {
             file: 100,
             image: 50,
         };
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let sized = |name: &str, len: u64| {
             let path = dir.path().join(name);
             std::fs::File::create(&path).unwrap().set_len(len).unwrap();
@@ -515,7 +513,7 @@ mod tests {
 
     #[test]
     fn the_same_file_has_the_same_key_however_it_is_spelled() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let path = dir.path().join("a.txt");
         std::fs::write(&path, "a").unwrap();
         let spelled = dir.path().join(".").join("A.TXT");
@@ -541,7 +539,7 @@ mod tests {
     fn an_image_the_decoder_may_not_hold_is_attached_without_a_thumbnail() {
         // A 1x1 header claiming a huge size cannot be built cheaply; the limit path is the
         // decoder's own `Limits` error, which maps to "no thumbnail".
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let path = dir.path().join("wide.png");
         std::fs::write(&path, png(4000, 3000)).unwrap();
         let prepared = prepare_path(&path, &Limits::default()).unwrap();

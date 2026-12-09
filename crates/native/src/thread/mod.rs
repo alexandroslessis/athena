@@ -62,7 +62,7 @@ pub struct OpenDiffTab {
     pub path: Option<String>,
 }
 
-/// Open a Hermes screen (a memory or skill write card, a toast): `screen` is `memory`, `user`,
+/// Open an Athena screen (a memory or skill write card, a toast): `screen` is `memory`, `user`,
 /// `skill` (`target`: the skill's name), `skills`, `staging` or `learned` (the review results).
 /// The workspace opens the settings on that page.
 #[derive(Action, Clone, Debug, PartialEq, Eq, Deserialize)]

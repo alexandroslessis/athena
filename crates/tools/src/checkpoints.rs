@@ -1,4 +1,4 @@
-//! Hermes's filesystem checkpoints (`tools/checkpoint_manager.py`, MIT): before the first
+//! The filesystem checkpoints: before the first
 //! file-changing tool call of a turn in a project, the project's files are committed to one shared
 //! shadow git store (`checkpoints/store`, a bare repository with a ref and an index per project), so
 //! `/rollback` can bring them back. The project's own `.git` is never touched, and the user's git
@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::hints::{canonical, is_under};
 
-const REFS_PREFIX: &str = "refs/hermes";
+const REFS_PREFIX: &str = "refs/athena";
 const GIT_TIMEOUT: Duration = Duration::from_secs(30);
 /// Directories with more files than this aren't snapshotted (`_MAX_FILES`).
 const MAX_FILES: usize = 50_000;
@@ -119,7 +119,7 @@ pub struct Restored {
     pub reason: String,
     pub directory: PathBuf,
     pub file: Option<String>,
-    /// Files changed by hand after Hermes last wrote them, left as they are.
+    /// Files changed by hand after Athena last wrote them, left as they are.
     pub skipped_user_edits: Vec<String>,
     /// Files too large for checkpoints, which no checkpoint holds a copy of.
     pub skipped_oversize: Vec<String>,
@@ -143,7 +143,7 @@ struct ProjectMeta {
 pub struct Checkpoints {
     base: PathBuf,
     enabled: AtomicBool,
-    /// Serializes git work on the store (Hermes's `store_lock`).
+    /// Serializes git work on the store.
     lock: Mutex<()>,
 }
 
@@ -233,8 +233,8 @@ impl Checkpoints {
             return Err(format!("Shadow store init failed: {err}"));
         }
         for (key, value) in [
-            ("user.email", "hermes@local"),
-            ("user.name", "Hermes Checkpoint"),
+            ("user.email", "athena@local"),
+            ("user.name", "Athena Checkpoint"),
             ("commit.gpgsign", "false"),
             ("tag.gpgSign", "false"),
             ("gc.auto", "0"),
@@ -252,7 +252,7 @@ impl Checkpoints {
     }
 
     fn project_hash(workdir: &Path) -> String {
-        // Stable across runs: FNV-1a of the lowercased path (Hermes: sha256(path)[:16]).
+        // Stable across runs: FNV-1a of the lowercased path.
         let key = workdir.to_string_lossy().replace('\\', "/").to_lowercase();
         let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
         for byte in key.bytes() {
@@ -527,7 +527,7 @@ impl Checkpoints {
             .unwrap_or_default()
     }
 
-    /// `record_agent_write`: what Hermes's write left, so a later restore can tell a hand edit
+    /// `record_agent_write`: what the write left, so a later restore can tell a hand edit
     /// apart. Best effort.
     pub fn record_write(&self, path: &Path, home: &Path) {
         if !self.enabled() {
@@ -725,14 +725,14 @@ impl Checkpoints {
     }
 
     /// `session_diff`: everything changed since the oldest kept checkpoint (the state before
-    /// Hermes's first recorded edit); `None` when there are no checkpoints.
+    /// The first recorded edit); `None` when there are no checkpoints.
     pub fn session_diff(&self, workdir: &Path) -> Option<Result<Diff, String>> {
         let oldest = self.list(workdir).pop()?;
         Some(self.diff(workdir, &oldest.hash))
     }
 
     /// `restore`: the project's files (or one file) as they were at a checkpoint. `safe` (a whole
-    /// folder only) keeps files changed by hand since Hermes last wrote them. A snapshot of the
+    /// folder only) keeps files changed by hand since Athena last wrote them. A snapshot of the
     /// current state is taken first, so the rollback itself can be undone.
     pub fn restore(
         &self,
@@ -822,7 +822,7 @@ impl Checkpoints {
     }
 
     /// `_safe_restore_plan`: of the files changed since the checkpoint, those whose content is
-    /// still what Hermes wrote (or deleted since) are restored, the rest kept. `None` when there's
+    /// still what Athena wrote (or deleted since) are restored, the rest kept. `None` when there's
     /// no ledger yet (a full restore then).
     fn safe_restore_plan(
         &self,
@@ -916,7 +916,7 @@ fn exceeds_size_cap(path: &Path) -> bool {
 
 /// The composer's attachments over the size cap, relative to `workdir`.
 fn large_attachments(workdir: &Path) -> Vec<String> {
-    let folder = workdir.join(".hermes").join("attachments");
+    let folder = workdir.join(".athena").join("attachments");
     let Ok(entries) = std::fs::read_dir(folder) else {
         return Vec::new();
     };
@@ -925,7 +925,7 @@ fn large_attachments(workdir: &Path) -> Vec<String> {
         .filter(|entry| exceeds_size_cap(&entry.path()))
         .map(|entry| {
             format!(
-                ".hermes/attachments/{}",
+                ".athena/attachments/{}",
                 entry.file_name().to_string_lossy()
             )
         })
@@ -1071,9 +1071,9 @@ pub fn is_destructive_command(command: &str) -> bool {
 mod tests {
     use super::*;
 
-    fn setup() -> (hermes_testdir::TestDir, hermes_testdir::TestDir, Checkpoints) {
-        let data = hermes_testdir::tempdir().unwrap();
-        let project = hermes_testdir::tempdir().unwrap();
+    fn setup() -> (athena_testdir::TestDir, athena_testdir::TestDir, Checkpoints) {
+        let data = athena_testdir::tempdir().unwrap();
+        let project = athena_testdir::tempdir().unwrap();
         std::fs::write(project.path().join("Cargo.toml"), "[package]").unwrap();
         std::fs::write(project.path().join("a.txt"), "one\n").unwrap();
         let checkpoints = Checkpoints::new(data.path().join("checkpoints"), true);
@@ -1158,9 +1158,9 @@ mod tests {
             let (data, project, checkpoints) = setup();
             let dir = project.path();
             if ignored {
-                std::fs::write(dir.join(".gitignore"), ".hermes/\n").unwrap();
+                std::fs::write(dir.join(".gitignore"), ".athena/\n").unwrap();
             }
-            let folder = dir.join(".hermes").join("attachments");
+            let folder = dir.join(".athena").join("attachments");
             std::fs::create_dir_all(&folder).unwrap();
             // Noise, so that a stored copy could not hide by compressing.
             let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
@@ -1194,7 +1194,7 @@ mod tests {
         let (_data, project, checkpoints) = setup();
         let dir = project.path();
         checkpoints.ensure(dir, "before write_file", &home(), &mut HashSet::new());
-        std::fs::write(dir.join("a.txt"), "hermes\n").unwrap();
+        std::fs::write(dir.join("a.txt"), "athena\n").unwrap();
         checkpoints.record_write(&dir.join("a.txt"), &home());
         // The user edits it afterwards.
         std::fs::write(dir.join("a.txt"), "mine\n").unwrap();

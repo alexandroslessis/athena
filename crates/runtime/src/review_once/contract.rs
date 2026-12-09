@@ -11,7 +11,7 @@
 //! name the skill rules refuse, a second operation on the same skill, more operations than
 //! [`MAX_MEMORY_OPS`] / [`MAX_SKILL_OPS`].
 
-use hermes_memory::Target;
+use athena_memory::Target;
 use serde_json::{Value, json};
 
 /// Memory operations one review may make (the rest are rejected).
@@ -24,7 +24,7 @@ pub const MAX_MEMORY_TEXT: usize = 1_000;
 /// A `why`, in characters.
 pub const MAX_WHY: usize = 500;
 /// A skill `patch` (a diff or a whole SKILL.md), in characters: SKILL.md's own limit.
-pub const MAX_PATCH: usize = hermes_tools::skill_manage::MAX_SKILL_CONTENT_CHARS;
+pub const MAX_PATCH: usize = athena_tools::skill_manage::MAX_SKILL_CONTENT_CHARS;
 /// A reply longer than this (bytes) is not read at all.
 pub const MAX_REPLY_BYTES: usize = 512 * 1024;
 
@@ -91,7 +91,7 @@ pub struct SkillChange {
     pub patch: String,
     /// Where a `create` puts the skill (the reply's `scope`); `None`: the reply didn't say, and
     /// the review picks by the evidence (`review_once::evidence_scope`). Always `None` for a patch.
-    pub scope: Option<hermes_tools::skill_manage::SkillScope>,
+    pub scope: Option<athena_tools::skill_manage::SkillScope>,
     pub why: String,
 }
 
@@ -395,7 +395,7 @@ fn skill_change(index: usize, item: &Value) -> Result<Option<SkillChange>, Strin
         other => return Err(format!("unknown op '{}'", cut(other, 20))),
     };
     let name = text_field(object, "name", 200)?.ok_or("'name' is missing")?;
-    if let Some(error) = hermes_tools::skill_manage::validate_skill_name(&name) {
+    if let Some(error) = athena_tools::skill_manage::validate_skill_name(&name) {
         return Err(error);
     }
     let patch = text_field(object, "patch", MAX_PATCH)?.ok_or("'patch' is missing")?;
@@ -404,8 +404,8 @@ fn skill_change(index: usize, item: &Value) -> Result<Option<SkillChange>, Strin
     // a place to choose: on a patch the field is ignored.
     let scope = match (text_field(object, "scope", 20)?.as_deref(), action) {
         (_, SkillAction::Patch) | (None, _) => None,
-        (Some("global"), _) => Some(hermes_tools::skill_manage::SkillScope::Global),
-        (Some("project"), _) => Some(hermes_tools::skill_manage::SkillScope::Project),
+        (Some("global"), _) => Some(athena_tools::skill_manage::SkillScope::Global),
+        (Some("project"), _) => Some(athena_tools::skill_manage::SkillScope::Project),
         (Some(other), _) => return Err(format!("unknown scope '{}'", cut(other, 20))),
     };
     Ok(Some(SkillChange {
@@ -515,7 +515,7 @@ mod tests {
 
     #[test]
     fn a_skills_scope_is_global_project_or_left_to_the_review() {
-        use hermes_tools::skill_manage::SkillScope;
+        use athena_tools::skill_manage::SkillScope;
         let item = |op: &str, scope: Value| {
             json!({"op": op, "name": "deploy", "patch": "body", "scope": scope, "why": ""})
         };

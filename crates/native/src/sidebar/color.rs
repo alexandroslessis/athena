@@ -15,7 +15,7 @@
 //! `projectIconColors.ts` (the 18 colours, 400 in dark and 600 in light),
 //! `components/ProjectMonogram.tsx` (the tile). The hex values are Tailwind v3's table; v4's
 //! oklch values differ by a few units. Reference: `button-session-variants-selected.png` and
-//! `app-sidebar_closeup-dark.png` (violet "SE" structure, green "EE" engine, indigo "HR" hermes-rs).
+//! `app-sidebar_closeup-dark.png` (violet "SE" structure, green "EE" engine, indigo "HR" athena).
 
 use crate::design::{Color, tokens::Appearance};
 
@@ -137,7 +137,7 @@ impl ProjectColor {
 
 /// A project's two letters (t3code's `projectMonogram`): the first letter of its first word, then
 /// the first digit after it, else the first letter of its last word when it has several, else the
-/// last letter of its first word. "engine" is "EE", "hermes-rs" "HR", "v2" "V2"; no word at all is
+/// last letter of its first word. "engine" is "EE", "athena" "HR", "v2" "V2"; no word at all is
 /// "PR".
 pub fn monogram(name: &str) -> String {
     let words: Vec<&str> = name
@@ -194,7 +194,7 @@ mod tests {
         // As t3code computes them (node, `projectColor`): the screenshots show these tints.
         assert_eq!(ProjectColor::for_name("structure"), ProjectColor::Violet);
         assert_eq!(ProjectColor::for_name("engine"), ProjectColor::Green);
-        assert_eq!(ProjectColor::for_name("hermes-rs"), ProjectColor::Indigo);
+        assert_eq!(ProjectColor::for_name("athena"), ProjectColor::Emerald);
         assert_eq!(
             ProjectColor::for_name(" Engine "),
             ProjectColor::for_name("engine")
@@ -209,7 +209,7 @@ mod tests {
     fn monograms_are_t3codes() {
         assert_eq!(monogram("structure"), "SE");
         assert_eq!(monogram("engine"), "EE");
-        assert_eq!(monogram("hermes-rs"), "HR");
+        assert_eq!(monogram("athena"), "AA");
         assert_eq!(monogram("v2 tools"), "V2");
         assert_eq!(monogram("x"), "XX");
         assert_eq!(monogram("--"), "PR");

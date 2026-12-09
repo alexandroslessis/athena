@@ -204,12 +204,19 @@ impl SettingsView {
                     .pb(px(32.))
                     .child(
                         div()
+                            .id("welcome-mark")
+                            .mb(px(16.))
+                            .child(crate::design::icons::brand_mark(40., palette.foreground.hsla()))
+                            .probe(),
+                    )
+                    .child(
+                        div()
                             .id("welcome-title")
-                            .named_heading("Welcome to Hermes")
+                            .named_heading("Welcome to Athena")
                             .text_size(text::XL2.size())
                             .line_height(text::XL2.line_height())
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child("Welcome to Hermes")
+                            .child("Welcome to Athena")
                             .probe(),
                     )
                     .child(

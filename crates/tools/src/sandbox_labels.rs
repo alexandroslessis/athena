@@ -26,15 +26,15 @@
 //! `.cargo`, `.rustup`, `.ssh`), in or around them; other users' profiles; anything in the data
 //! folder but the scratch and cache folders; and a folder that already has a label we did not
 //! set (someone else's choice: we neither override it nor would know how to restore it). The
-//! record is locked across processes (`sandbox-labels.lock`: the app and `hermes-acp.exe` share
+//! record is locked across processes (`sandbox-labels.lock`: the app and `athena-acp.exe` share
 //! it). A folder already Low by inheritance
 //! (inside a grant, or under `AppData\LocalLow`) is left alone and not recorded.
 //!
 //! [`blocked_hint`] reads a sandboxed command's output for an access-denied error and adds the
 //! hint the model needs ("blocked by sandbox: <path>; ...").
 //!
-//! Hermes: none (ours, as `sandbox.rs`). The label is the one Microsoft's "Windows Integrity
-//! Mechanism Design" and `icacls /setintegritylevel (OI)(CI)low` use.
+//! The label is the one Microsoft's "Windows Integrity Mechanism Design" and `icacls
+//! /setintegritylevel (OI)(CI)low` use.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -76,7 +76,7 @@ struct Record {
 /// One read-modify-write of the record at a time (sessions start commands concurrently).
 static RECORD_LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 
-/// The lock file beside the record: the desktop app and `hermes-acp.exe` share the data folder,
+/// The lock file beside the record: the desktop app and `athena-acp.exe` share the data folder,
 /// so the in-process mutex alone could let two processes each save a record without the
 /// other's folder (a label without a record).
 const LOCK_FILE: &str = "sandbox-labels.lock";

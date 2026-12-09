@@ -24,7 +24,7 @@
 //!
 //! t3code: `apps/web/src/components/settings/projectIconOptions.ts` (the icon kinds and the popular
 //! glyphs), `apps/server/src/project/ManagedProjectFolders.ts` (a chat with no project folder gets
-//! one of its own: `Runtime::create_scratch_session`). Hermes's `projects_db` has an `icon` column
+//! one of its own: `Runtime::create_scratch_session`). the `projects_db` has an `icon` column
 //! the page reads as null here; the Tauri page's shapes do not change.
 
 use std::collections::HashMap;
@@ -543,7 +543,7 @@ mod tests {
 
     #[test]
     fn a_missing_file_is_empty_and_the_first_write_makes_it() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let data = ProjectData::new(dir.path());
         assert!(data.icons().is_empty());
         assert!(data.members().is_empty());
@@ -561,7 +561,7 @@ mod tests {
 
     #[test]
     fn a_broken_file_reads_empty_and_is_never_overwritten() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         std::fs::write(dir.path().join(FILE), "{ not json").unwrap();
         let data = ProjectData::new(dir.path());
         assert!(data.members().is_empty());
@@ -579,7 +579,7 @@ mod tests {
 
     #[test]
     fn hand_edits_survive_and_bad_entries_are_skipped_alone() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         std::fs::write(
             dir.path().join(FILE),
             r#"{
@@ -608,7 +608,7 @@ mod tests {
 
     #[test]
     fn a_picture_is_copied_small_and_replaced_cleanly() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let source = dir.path().join("logo.png");
         std::fs::write(&source, png(300)).unwrap();
         let data = ProjectData::new(dir.path());
@@ -636,7 +636,7 @@ mod tests {
 
     #[test]
     fn pictures_are_checked_before_anything_is_copied() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let data = ProjectData::new(dir.path());
         let cases: Vec<(PathBuf, Option<Vec<u8>>)> = vec![
             (PathBuf::from(r"\\server\share\logo.png"), None),
@@ -667,7 +667,7 @@ mod tests {
 
     #[test]
     fn a_picture_too_large_once_decoded_is_refused_from_its_header() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         // A few hundred bytes on disk, 5000 px wide: refused before any pixel is decoded.
         let wide = image::RgbaImage::from_pixel(MAX_PICTURE_SIDE + 904, 1, image::Rgba([0; 4]));
         let path = dir.path().join("wide.png");
@@ -686,7 +686,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn a_picture_behind_a_junction_is_refused() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let real = dir.path().join("real");
         std::fs::create_dir(&real).unwrap();
         std::fs::write(real.join("logo.png"), png(64)).unwrap();
@@ -722,7 +722,7 @@ mod tests {
 
     #[test]
     fn forgetting_a_project_drops_its_icon_members_and_picture() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let source = dir.path().join("logo.png");
         std::fs::write(&source, png(64)).unwrap();
         let data = ProjectData::new(dir.path());

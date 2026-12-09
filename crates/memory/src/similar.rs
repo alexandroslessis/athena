@@ -1,5 +1,5 @@
-//! Near-duplicate detection for `add` (Backend v2 Phase 9, CP9.3). Not from Hermes (it has no
-//! dedupe): see `PORTING.md`, `diverged`.
+//! Near-duplicate detection for `add` (Backend v2 Phase 9, CP9.3). (it has no
+//! dedupe).
 //!
 //! The plan says "BM25 top-1 above a tuned threshold". This is a deterministic token-set
 //! comparison instead, for three reasons: it works for the `core` tier too (whose entries the
@@ -134,7 +134,7 @@ mod tests {
     fn rewordings_are_similar_and_different_facts_are_not() {
         let existing = entries(&[
             "The user prefers tabs over spaces",
-            "Build with cargo build -p hermes-desktop",
+            "Build with cargo build -p athena-desktop",
             "The staging server is at staging.example.com",
         ]);
         let hit = most_similar("User prefers tabs, not spaces", &existing);

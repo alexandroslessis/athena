@@ -59,7 +59,7 @@ use crate::theme::DesignTheme as _;
 use crate::thread::ThreadModel;
 
 actions!(
-    hermes_files,
+    athena_files,
     [
         /// Down: the next row.
         TreeDown,

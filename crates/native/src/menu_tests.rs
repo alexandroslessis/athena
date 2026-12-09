@@ -21,7 +21,7 @@ use gpui_kit::{
     div, point, px, size,
     test::TestEventExt as _,
 };
-use hermes_core::CoreEvent;
+use athena_core::CoreEvent;
 use serde_json::json;
 
 use super::*;

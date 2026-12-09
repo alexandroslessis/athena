@@ -1,8 +1,7 @@
 //! Where may the agent's file tools write? One answer, used by `check_edit` (and from CP1.2 on by
 //! the terminal guard).
 //!
-//! Not from Hermes: Hermes has no such policy. Backend behaviour is ours (AGENTS.md rule 1,
-//! `docs/backend/PHASES.md` Phase 1); the PORTING.md row is `diverged`.
+//! Backend behaviour is ours (`docs/backend/PHASES.md` Phase 1).
 //!
 //! A path is classified into one of five [`PathClass`]es after being made canonical: the longest
 //! existing prefix goes through `fs::canonicalize` (so junctions, symlinks, 8.3 short names and
@@ -43,7 +42,7 @@ pub enum PathClass {
 pub struct PolicyContext {
     pub cwd: PathBuf,
     pub scratch: PathBuf,
-    /// `HERMES_RS_HOME`; empty when unknown (then `AppData` and `SelfImprove` never match).
+    /// `ATHENA_HOME`; empty when unknown (then `AppData` and `SelfImprove` never match).
     pub data_dir: PathBuf,
     pub home: PathBuf,
     /// `%ProgramData%` (the all-users Startup folder lives in it).
@@ -461,7 +460,7 @@ fn expand_variables(word: &str, ctx: &PolicyContext) -> String {
         ("appdata", &roaming),
         ("localappdata", &local),
         ("programdata", &program_data),
-        ("hermes_rs_home", &data),
+        ("athena_home", &data),
     ];
     let mut out = word.to_string();
     for (name, value) in vars {
@@ -502,13 +501,13 @@ mod tests {
     use super::*;
 
     struct Fixture {
-        _root: hermes_testdir::TestDir,
+        _root: athena_testdir::TestDir,
         ctx: PolicyContext,
     }
 
     impl Fixture {
         fn new() -> Self {
-            let root = hermes_testdir::tempdir().unwrap();
+            let root = athena_testdir::tempdir().unwrap();
             let base = root.path().canonicalize().unwrap();
             let base = strip_verbatim(&base);
             let ctx = PolicyContext {
@@ -701,7 +700,7 @@ mod tests {
             DESC_APP_DATA
         );
         assert_eq!(
-            flag(&f, "echo x >> $env:HERMES_RS_HOME/desktop-config.json")
+            flag(&f, "echo x >> $env:ATHENA_HOME/desktop-config.json")
                 .unwrap()
                 .description,
             DESC_APP_DATA

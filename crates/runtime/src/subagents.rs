@@ -1,7 +1,5 @@
 //! The subagents running now (`delegate_task` children), so the page can list, follow, steer
-//! and stop them: Hermes's live subagent registry (`tools/delegate_tool_registry.py`, served as
-//! `subagent.list`, `subagent.tail`, `subagent.steer`, `subagent.interrupt` and
-//! `delegation.status` / `delegation.pause` in `tui_gateway`).
+//! and stop them: the live subagent registry.
 //!
 //! A child registers when it starts and leaves when it ends; its activity also goes out as
 //! `AgentEvent::Subagent` events (`subagent.start`, `.tool`, `.thinking`, `.progress`,

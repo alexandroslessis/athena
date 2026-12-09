@@ -3,7 +3,7 @@
 //! moves only while something runs, the work clock standing while the agent waits for the user,
 //! the language tag's room, and a thread opened during its turn.
 
-use hermes_core::{CoreEvent, QuestionKind};
+use athena_core::{CoreEvent, QuestionKind};
 use serde_json::json;
 
 use super::*;

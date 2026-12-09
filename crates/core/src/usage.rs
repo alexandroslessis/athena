@@ -1,7 +1,6 @@
 //! What the model was asked and what it cost: a session's token totals and how full its context
 //! is (the status bar), the generation speed, the request ledger's numbers for a provider
-//! (`requests.status`), and the activity summary (`insights.get`). `requests.status` is ours, not
-//! Hermes's.
+//! (`requests.status`), and the activity summary (`insights.get`). 
 //!
 //! Typed; the page's `session.usage` / `requests.status` / `insights.get` JSON is
 //! `crates/desktop/src/gateway/usage.rs`.
@@ -10,9 +9,9 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::Mutex;
 
-use hermes_llm::observer::Purpose;
-use hermes_runtime::ledger::{Snapshot, Usage as RequestUsage, day_key};
-use hermes_store::{UsageRow, UsageTotals};
+use athena_llm::observer::Purpose;
+use athena_runtime::ledger::{Snapshot, Usage as RequestUsage, day_key};
+use athena_store::{UsageRow, UsageTotals};
 
 use crate::Core;
 use crate::settings::FALLBACK_CONTEXT;
@@ -21,7 +20,7 @@ use crate::settings::FALLBACK_CONTEXT;
 pub const REPORT_DAYS: i64 = 30;
 
 /// The sums of some model calls (a day, a model, the whole window). `input_tokens` is the whole
-/// prompt; the cache counts are parts of it (`hermes_llm`'s `Usage`).
+/// prompt; the cache counts are parts of it (`athena_llm`'s `Usage`).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Bucket {
     pub calls: u64,
@@ -507,7 +506,7 @@ mod tests {
 
     #[test]
     fn purposes_count_only_the_window_and_keep_the_order() {
-        use hermes_runtime::ledger::{DayCounts, ProviderDays};
+        use athena_runtime::ledger::{DayCounts, ProviderDays};
         let counts = |main: u64, review: u64, limited: u64| DayCounts {
             by_purpose: [("main".to_string(), main), ("review".to_string(), review)].into(),
             rate_limited: limited,
@@ -540,7 +539,7 @@ mod tests {
 
     #[test]
     fn every_purpose_is_counted_over_providers_each_in_its_own_zone() {
-        use hermes_runtime::ledger::{DayCounts, ProviderDays};
+        use athena_runtime::ledger::{DayCounts, ProviderDays};
         let day = |date: &str| {
             let counts = DayCounts {
                 by_purpose: Purpose::ALL

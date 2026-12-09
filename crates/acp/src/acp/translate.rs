@@ -5,10 +5,6 @@
 //! The events are the ones `gateway/turn.rs` `submit` emits for the page: `message.delta`,
 //! `reasoning.delta`, `tool.start`, `tool.complete`, `approval.request`, `clarify.request`,
 //! `status.update`, `message.complete`.
-//!
-//! Hermes: `acp_adapter/gateway_server.py` (`_project`), `gateway_reply.py` (`_project_tool`,
-//! `_finish_reply`, `_chunk`, `_project_side_update`), `events.py` (`flush_open_tool_calls`,
-//! `AssistantMessageIdAllocator`).
 
 use std::collections::HashMap;
 
@@ -191,8 +187,7 @@ impl Turn {
                 let id = self.thought_id.get_or_insert_with(new_id).clone();
                 vec![chunk("agent_thought_chunk", &id, text)]
             }
-            // Compression progress: Zed has no status line, so it reads as a thought (Hermes does
-            // the same).
+            // Compression progress: Zed has no status line, so it reads as a thought.
             "status.update" => {
                 let text = payload["text"].as_str().unwrap_or_default();
                 if text.is_empty() {

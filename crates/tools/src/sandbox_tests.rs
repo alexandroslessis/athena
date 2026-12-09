@@ -56,7 +56,7 @@ impl Probe {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let name = format!("hermes-sandbox-probe-{}-{nanos}.txt", std::process::id());
+        let name = format!("athena-sandbox-probe-{}-{nanos}.txt", std::process::id());
         Self(PathBuf::from(profile).join(name))
     }
 }
@@ -149,7 +149,7 @@ fn the_environment_block_is_sorted_and_leaves_removed_variables_out() {
 
 #[test]
 fn programs_are_found_on_the_childs_path_then_in_system32() {
-    let dir = hermes_testdir::tempdir().unwrap();
+    let dir = athena_testdir::tempdir().unwrap();
     std::fs::write(dir.path().join("tool.exe"), b"").unwrap();
     // An extensionless script beside it (as in Git's `usr\bin`) is not the program, as in std.
     std::fs::write(dir.path().join("tool"), b"#!/bin/sh").unwrap();
@@ -180,7 +180,7 @@ fn programs_are_found_on_the_childs_path_then_in_system32() {
 
 #[tokio::test]
 async fn a_low_shell_runs_with_the_low_integrity_label() {
-    let dir = hermes_testdir::tempdir().unwrap();
+    let dir = athena_testdir::tempdir().unwrap();
     let shell = powershell_shell(dir.path(), Sandbox::Low);
     let result = run(&shell, WHOAMI_PS).await;
     assert_eq!(result.exit_code, Some(0), "{}", result.output);
@@ -190,7 +190,7 @@ async fn a_low_shell_runs_with_the_low_integrity_label() {
 
 #[tokio::test]
 async fn an_off_shell_runs_at_the_apps_own_level() {
-    let dir = hermes_testdir::tempdir().unwrap();
+    let dir = athena_testdir::tempdir().unwrap();
     let shell = powershell_shell(dir.path(), Sandbox::Off);
     let result = run(&shell, WHOAMI_PS).await;
     assert_eq!(result.exit_code, Some(0), "{}", result.output);
@@ -204,7 +204,7 @@ async fn an_off_shell_runs_at_the_apps_own_level() {
 
 #[tokio::test]
 async fn a_low_shell_cannot_write_to_the_user_profile_but_can_write_where_low_may() {
-    let dir = hermes_testdir::tempdir().unwrap();
+    let dir = athena_testdir::tempdir().unwrap();
     let allowed = dir.path().join("low");
     std::fs::create_dir(&allowed).unwrap();
     let labelled = label_low(&allowed);
@@ -254,7 +254,7 @@ fn git_bash_shell(dir: &Path) -> Option<ShellSession> {
 /// PowerShell and the result says so (`RAN_IN_POWERSHELL`); nothing reaches the profile.
 #[tokio::test]
 async fn a_low_git_bash_session_runs_in_powershell_and_says_so() {
-    let dir = hermes_testdir::tempdir().unwrap();
+    let dir = athena_testdir::tempdir().unwrap();
     let Some(shell) = git_bash_shell(dir.path()) else {
         return;
     };
@@ -287,7 +287,7 @@ async fn a_low_git_bash_session_runs_in_powershell_and_says_so() {
 /// the PowerShell command moved to.
 #[tokio::test]
 async fn switching_low_on_and_off_moves_a_git_bash_session_between_shells() {
-    let dir = hermes_testdir::tempdir().unwrap();
+    let dir = athena_testdir::tempdir().unwrap();
     let Some(shell) = git_bash_shell(dir.path()) else {
         return;
     };
@@ -319,7 +319,7 @@ struct LowSession {
     ws: PathBuf,
     data: PathBuf,
     _unlabel: Unlabel,
-    dir: hermes_testdir::TestDir,
+    dir: athena_testdir::TestDir,
 }
 
 /// Puts back every folder the test's record lists, on drop (also when the test panics).
@@ -334,7 +334,7 @@ impl Drop for Unlabel {
 }
 
 fn low_session(shell: ShellKind, level: Sandbox) -> LowSession {
-    let dir = hermes_testdir::tempdir().unwrap();
+    let dir = athena_testdir::tempdir().unwrap();
     let ws = dir.path().join("ws");
     let data = dir.path().join("data");
     std::fs::create_dir_all(&ws).unwrap();
@@ -593,7 +593,7 @@ async fn msys_programs_do_not_start_at_low() {
     if !msys_echo.is_file() {
         return;
     }
-    let dir = hermes_testdir::tempdir().unwrap();
+    let dir = athena_testdir::tempdir().unwrap();
     let shell = powershell_shell(dir.path(), Sandbox::Low);
     let command = format!(
         "& {} hello; & \"$env:SystemRoot\\System32\\cmd.exe\" /c echo native",
@@ -606,7 +606,7 @@ async fn msys_programs_do_not_start_at_low() {
 
 #[tokio::test]
 async fn a_low_command_is_killed_on_timeout_and_on_stop() {
-    let dir = hermes_testdir::tempdir().unwrap();
+    let dir = athena_testdir::tempdir().unwrap();
     let shell = powershell_shell(dir.path(), Sandbox::Low);
     let started = Instant::now();
     let result = shell
@@ -755,7 +755,7 @@ fn handle_count_child() {
         .enable_all()
         .build()
         .unwrap();
-    let dir = hermes_testdir::tempdir().unwrap();
+    let dir = athena_testdir::tempdir().unwrap();
     let shell = powershell_shell(dir.path(), Sandbox::Low);
     let once = |n: usize| {
         let result = runtime.block_on(run(&shell, &format!("'run {n}'")));

@@ -4,19 +4,14 @@
 //! (`SubmitTurn::images`), or is held for the session's next prompt ([`Core::hold_image`]); the
 //! runtime sends it to the model, or describes it when the model can't see. Another file is
 //! uploaded (saved under `uploads`), then copied into the session's folder
-//! (`.hermes/attachments`, [`Core::attach_file`]), and the prompt carries an `@file:` reference to
+//! (`.athena/attachments`, [`Core::attach_file`]), and the prompt carries an `@file:` reference to
 //! it, which the agent reads like any `@file:` reference.
 //!
 //! A file's copy is streamed ([`attach_path`]: a chunk at a time, with a limit, progress and a way
 //! to stop), so the native app can take files up to [`MAX_FILE_BYTES`]: only the reference reaches
-//! the model (`hermes_tools::references` inlines a text file only within the context budget, a
+//! the model (`athena_tools::references` inlines a text file only within the context budget, a
 //! binary one never). An image goes to the model whole, in the request, so images keep
 //! [`MAX_BYTES`], as the page's uploads do.
-//!
-//! Hermes: `hermes_cli/web_routers/files.py` (`/api/chat/image-upload`, `/api/fs/read-data-url`),
-//! `hermes_cli/web_routers/uploads.py` (`/api/chat/file-upload`), `tui_gateway/prompt_attachments.py`
-//! (`file.attach`); the page's side is `lib/browser-uploads.ts` and
-//! `app/session/hooks/use-prompt-actions/index.ts`.
 
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
@@ -38,7 +33,7 @@ const COPY_CHUNK: usize = 1 << 20;
 /// was closed under it).
 const PARTIAL: &str = ".partial";
 const PARTIAL_STALE: Duration = Duration::from_secs(60 * 60);
-/// The largest image read back with a prompt (Hermes's `_ATTACH_BYTES_MAX_BYTES`).
+/// The largest image read back with a prompt.
 const MAX_IMAGE_BYTES: u64 = 25 * 1024 * 1024;
 
 /// Why an upload or a read failed.
@@ -476,7 +471,7 @@ fn attachments_folder(
     name: &str,
     source_name: Option<&str>,
 ) -> Result<(PathBuf, String), String> {
-    let folder = cwd.join(".hermes").join("attachments");
+    let folder = cwd.join(".athena").join("attachments");
     std::fs::create_dir_all(&folder)
         .map_err(|e| format!("Can't create {}: {e}", folder.display()))?;
     let name = clean_name(
@@ -499,14 +494,14 @@ fn attached(cwd: &Path, target: &Path, bytes: u64) -> Attached {
         name: target.file_name().map(|n| n.to_string_lossy().to_string()),
         ref_text: format!(
             "@file:{}",
-            hermes_tools::references::format_value(&reference)
+            athena_tools::references::format_value(&reference)
         ),
         ref_path: reference,
         bytes: bytes as usize,
     }
 }
 
-/// The file at `path` copied into `cwd`'s `.hermes/attachments`, streamed: never more than a
+/// The file at `path` copied into `cwd`'s `.athena/attachments`, streamed: never more than a
 /// chunk of it in memory. It is written under a passing name and renamed when whole, so a stopped,
 /// refused or failed copy leaves nothing. Blocking.
 pub fn attach_path(
@@ -545,7 +540,7 @@ pub fn attach_path(
     copied
 }
 
-/// A file copied into `cwd`'s `.hermes/attachments` (under `name`, else its own name; a taken
+/// A file copied into `cwd`'s `.athena/attachments` (under `name`, else its own name; a taken
 /// name gets ` (2)`, ...), and the `@file:` reference the prompt carries. At most [`MAX_BYTES`]:
 /// the page's way in.
 pub fn attach_file(
@@ -590,7 +585,7 @@ pub struct SentFile {
     pub size: Option<u64>,
 }
 
-/// A prompt without the lines that name its attached files (the `@file:.hermes/attachments/...`
+/// A prompt without the lines that name its attached files (the `@file:.athena/attachments/...`
 /// references a front end appends under what was typed), and the paths those lines name. A text
 /// that ends in no such line comes back as it is.
 pub fn split_attachment_refs(typed: &str) -> (String, Vec<String>) {
@@ -622,7 +617,7 @@ fn attachment_ref(line: &str) -> Option<&str> {
         None if value.contains(char::is_whitespace) => return None,
         None => value,
     };
-    let name = path.strip_prefix(".hermes/attachments/")?;
+    let name = path.strip_prefix(".athena/attachments/")?;
     (!name.is_empty() && !name.contains(['/', '\\'])).then_some(path)
 }
 
@@ -716,16 +711,16 @@ mod tests {
 
     #[test]
     fn a_big_file_is_copied_in_pieces_up_to_the_limit_it_is_given() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let (cwd, source) = (dir.path().join("work"), dir.path().join("data.bin"));
         // More than two chunks, with a pattern a lost or doubled chunk would break.
         let bytes: Vec<u8> = (0..COPY_CHUNK * 2 + 17).map(|i| (i % 251) as u8).collect();
         std::fs::write(&source, &bytes).unwrap();
-        let folder = cwd.join(".hermes").join("attachments");
+        let folder = cwd.join(".athena").join("attachments");
         let limit = bytes.len() as u64;
         let progress = CopyProgress::default();
         let first = attach_path(&cwd, "", &source, limit, &progress).unwrap();
-        assert_eq!(first.ref_text, "@file:.hermes/attachments/data.bin");
+        assert_eq!(first.ref_text, "@file:.athena/attachments/data.bin");
         assert_eq!((first.bytes, progress.done()), (bytes.len(), limit));
         assert_eq!(std::fs::read(folder.join("data.bin")).unwrap(), bytes);
         // A taken name; one byte over; a stopped copy: nothing else appears.
@@ -748,7 +743,7 @@ mod tests {
     /// alike) each get their own name: none replaces another.
     #[test]
     fn copies_of_one_name_made_at_once_never_replace_each_other() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let cwd = dir.path().join("work");
         let sources: Vec<PathBuf> = (0..8u8)
             .map(|i| {
@@ -771,7 +766,7 @@ mod tests {
                 .collect();
             running.into_iter().map(|t| t.join().unwrap()).collect()
         });
-        let folder = cwd.join(".hermes").join("attachments");
+        let folder = cwd.join(".athena").join("attachments");
         assert_eq!(names(&folder).len(), 8, "{:?}", names(&folder));
         // Each reference names the bytes of its own source.
         let mut seen: Vec<u8> = copies
@@ -784,7 +779,7 @@ mod tests {
 
     #[test]
     fn a_file_that_outgrows_the_limit_while_it_is_read_leaves_nothing() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let (source, partial) = (dir.path().join("s"), dir.path().join("p"));
         std::fs::write(&source, vec![1u8; 100]).unwrap();
         // The size check passed on an older size: the copy itself holds the limit.
@@ -794,8 +789,8 @@ mod tests {
 
     #[test]
     fn a_sent_prompt_is_shown_without_the_lines_naming_its_files() {
-        let dir = hermes_testdir::tempdir().unwrap();
-        let folder = dir.path().join(".hermes").join("attachments");
+        let dir = athena_testdir::tempdir().unwrap();
+        let folder = dir.path().join(".athena").join("attachments");
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join("my report.pdf"), [0u8; 7]).unwrap();
         let source = dir.path().join("my report.pdf");
@@ -803,7 +798,7 @@ mod tests {
         // The reference as the copy writes it (quoted: the name has a space).
         let copy = attach_path(dir.path(), "", &source, 100, &CopyProgress::default()).unwrap();
         let typed = format!(
-            "Read @file:src/a.rs and\nthis\n\n{}\n@file:.hermes/attachments/gone.txt",
+            "Read @file:src/a.rs and\nthis\n\n{}\n@file:.athena/attachments/gone.txt",
             copy.ref_text
         );
         let (text, files) = sent_prompt(Some(dir.path()), &typed);
@@ -823,13 +818,13 @@ mod tests {
         );
         // Files only: no text. A reference elsewhere, or one inside a sentence, stays text.
         assert_eq!(
-            split_attachment_refs("\n\n@file:.hermes/attachments/a.bin").0,
+            split_attachment_refs("\n\n@file:.athena/attachments/a.bin").0,
             ""
         );
         for kept in [
-            "see @file:.hermes/attachments/a.bin",
+            "see @file:.athena/attachments/a.bin",
             "@file:notes.md",
-            "@file:.hermes/attachments/a.bin and more",
+            "@file:.athena/attachments/a.bin and more",
             "  keep my spaces  ",
         ] {
             assert_eq!(split_attachment_refs(kept), (kept.to_string(), Vec::new()));
@@ -848,7 +843,7 @@ mod tests {
 
     #[test]
     fn an_uploaded_image_is_saved_and_read_back_with_the_prompt() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let saved = image_from_data_url(
             dir.path(),
             &format!("data:image/png;base64,{PNG}"),
@@ -884,25 +879,25 @@ mod tests {
 
     #[test]
     fn an_uploaded_file_is_copied_into_the_session_and_referenced() {
-        let data = hermes_testdir::tempdir().unwrap();
-        let session = hermes_testdir::tempdir().unwrap();
+        let data = athena_testdir::tempdir().unwrap();
+        let session = athena_testdir::tempdir().unwrap();
         let staged = store_upload(data.path(), "my notes.txt", b"hello").unwrap();
         assert_eq!(staged.size, 5);
         let source = || Some(AttachSource::Path(staged.path.display().to_string()));
         let attached = attach_file(session.path(), "my notes.txt", source()).unwrap();
-        assert_eq!(attached.ref_path, ".hermes/attachments/my notes.txt");
+        assert_eq!(attached.ref_path, ".athena/attachments/my notes.txt");
         assert_eq!(
             attached.ref_text,
-            "@file:`.hermes/attachments/my notes.txt`"
+            "@file:`.athena/attachments/my notes.txt`"
         );
         assert_eq!(
-            std::fs::read_to_string(session.path().join(".hermes/attachments/my notes.txt"))
+            std::fs::read_to_string(session.path().join(".athena/attachments/my notes.txt"))
                 .unwrap(),
             "hello"
         );
         // The same name again gets its own copy.
         let again = attach_file(session.path(), "my notes.txt", source()).unwrap();
-        assert_eq!(again.ref_path, ".hermes/attachments/my notes (2).txt");
+        assert_eq!(again.ref_path, ".athena/attachments/my notes (2).txt");
         // Bytes from the page (data_url) work too; nothing at all is refused.
         let inline = attach_file(
             session.path(),
@@ -910,7 +905,7 @@ mod tests {
             Some(AttachSource::DataUrl("data:text/plain;base64,aGk=".into())),
         )
         .unwrap();
-        assert_eq!(inline.ref_text, "@file:.hermes/attachments/a.md");
+        assert_eq!(inline.ref_text, "@file:.athena/attachments/a.md");
         assert!(attach_file(session.path(), "x", None).is_err());
     }
 }

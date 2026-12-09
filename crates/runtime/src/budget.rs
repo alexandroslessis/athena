@@ -1,7 +1,7 @@
 //! Budget profiles: one setting, `requests | balanced | tokens`, sets a bundle of knobs that
 //! decide how many model requests, retries and tokens the backend spends.
 //!
-//! Not in Hermes (it has no profiles): `docs/backend/PHASES.md`, Phase 3. `balanced` is exactly
+//! `docs/backend/PHASES.md`, Phase 3. `balanced` is exactly
 //! the behaviour before profiles existed (every value below is the constant it replaced, and a
 //! unit test pins them), so a user can switch back to it. `requests` is the default profile
 //! ([`BudgetProfile::default`]); `tokens` spends requests freely and saves tokens.
@@ -60,7 +60,7 @@ impl BudgetProfile {
 /// When the background review runs, and which one (Phase 7, `review_schedule.rs`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReviewMode {
-    /// Hermes's counters (every 10 user turns for memory, every 10 model calls without a
+    /// The counters (every 10 user turns for memory, every 10 model calls without a
     /// `skill_manage` for skills) start the agentic review (`review.rs`: the conversation replayed
     /// to a forked agent with tools), and so does a learning-signal score at the threshold. The
     /// `balanced` and `tokens` value.

@@ -1,11 +1,11 @@
 //! What the settings screens show of a text that came from the core or a provider (an error, a
 //! test's result, an endpoint's URL): keys masked as the tools mask them
-//! (`hermes_tools::redact`), and the credentials of a URL (`http://user:pass@host`) hidden, which
+//! (`athena_tools::redact`), and the credentials of a URL (`http://user:pass@host`) hidden, which
 //! that pass leaves alone. The form's own URL field keeps the real text (it is what is edited and
 //! saved); every other place (a row's description, a status line, a toast, the test's note) goes
-//! through [`shown`]. Ours (CP7.1 review); Hermes: none.
+//! through [`shown`]. Ours (CP7.1 review); 
 
-use hermes_tools::redact::{Source, redact};
+use athena_tools::redact::{Source, redact};
 
 /// `text` with secrets masked, for the screen.
 pub fn shown(text: &str) -> String {

@@ -5,7 +5,7 @@
 //! the same, so the tests run the real code on real temporary trees.
 //!
 //! **Where files may be:** a path (a link in a message, a row of the tree) is resolved against
-//! `root` with `hermes_core::files::resolve` (relative, absolute, `file:`, `~`) and refused unless
+//! `root` with `athena_core::files::resolve` (relative, absolute, `file:`, `~`) and refused unless
 //! it is lexically below `root` (names compared without case) **before the disk is asked**
 //! ([`Refused::Outside`]: `../x`, another drive, `C:foo`, `\\host\share`, `\\?\`, `\\.\pipe`);
 //! `src/../Cargo.toml` is fine. Names Windows reads as something else are refused (`a.txt:stream`,
@@ -13,7 +13,7 @@
 //! followed, and a path whose links lead out (or to another machine: opening `\\host\share` sends
 //! the Windows sign-in there) is [`Refused::Escapes`]; only then is it made canonical and checked
 //! again against the canonical `root`. Credentials are refused with the core's project-browser
-//! rule (`hermes_core::files::is_private`: the Tauri preview's `is_sensitive`, plus the runtime's
+//! rule (`athena_core::files::is_private`: the Tauri preview's `is_sensitive`, plus the runtime's
 //! secret files (keys, `.pem`, `.netrc`...), credential folders (`.ssh`, `.aws`...), and `.git`),
 //! on the asked path and on what it resolves to, and the app's data folder is kept out
 //! ([`keep_out`]). A file is opened once and the handle is checked (a disk file, its final path
@@ -35,7 +35,7 @@
 
 use std::path::{Component, Path, PathBuf};
 
-use hermes_core::files;
+use athena_core::files;
 use ignore::Match;
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 
@@ -184,7 +184,7 @@ fn kept_out(path: &Path, root: &Path) -> bool {
         .any(|k| path.starts_with(k) && !root.starts_with(k))
 }
 
-/// Not to be shown: credentials, keys, git's own folder (`hermes_core::files::is_private`) or a
+/// Not to be shown: credentials, keys, git's own folder (`athena_core::files::is_private`) or a
 /// kept-out folder. `path` canonical.
 fn private(path: &Path, root: &Path) -> bool {
     files::is_private(path) || kept_out(path, root)
@@ -570,7 +570,7 @@ pub struct FileRead {
     pub content: Content,
 }
 
-/// `_fs_looks_binary` (`hermes_core::files`): a NUL, or over 12% control characters, near the start.
+/// `_fs_looks_binary` (`athena_core::files`): a NUL, or over 12% control characters, near the start.
 fn looks_binary(data: &[u8]) -> bool {
     let data = &data[..data.len().min(4096)];
     if data.is_empty() {
@@ -1012,8 +1012,8 @@ pub(crate) mod tests {
     }
 
     /// A project: a repository with a `.gitignore`, a nested one with a negation, a build folder.
-    pub(crate) fn project() -> hermes_testdir::TestDir {
-        let dir = hermes_testdir::tempdir().unwrap();
+    pub(crate) fn project() -> athena_testdir::TestDir {
+        let dir = athena_testdir::tempdir().unwrap();
         let root = dir.path();
         std::fs::create_dir_all(root.join(".git").join("info")).unwrap();
         write(root, ".git/HEAD", "ref: refs/heads/main\n");
@@ -1101,7 +1101,7 @@ pub(crate) mod tests {
 
     #[core::prelude::v1::test]
     fn a_folder_that_is_not_a_repository_still_reads_its_own_gitignore() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         write(dir.path(), ".gitignore", "build/\n");
         write(dir.path(), "build/x.o", "");
         write(dir.path(), "a.c", "");
@@ -1140,7 +1140,7 @@ pub(crate) mod tests {
 
     #[core::prelude::v1::test]
     fn a_long_listing_is_cut_and_says_how_many_are_left() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         for n in 0..(LIST_LIMIT + 25) {
             std::fs::write(dir.path().join(format!("f{n:05}.txt")), "").unwrap();
         }
@@ -1185,7 +1185,7 @@ pub(crate) mod tests {
 
     #[core::prelude::v1::test]
     fn the_index_is_cut_at_its_limit_and_can_be_stopped() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         for n in 0..50 {
             write(dir.path(), &format!("d{}/f{n}.txt", n % 5), "");
         }
@@ -1212,7 +1212,7 @@ pub(crate) mod tests {
     #[core::prelude::v1::test]
     fn paths_outside_the_folder_and_dot_dot_are_refused_and_benign_ones_are_not() {
         let dir = project();
-        let outer = hermes_testdir::tempdir().unwrap();
+        let outer = athena_testdir::tempdir().unwrap();
         write(outer.path(), "secret.txt", "x");
         let root = dir.path().join("src");
         // `..` out of the folder, an absolute path elsewhere, `~`.
@@ -1313,15 +1313,15 @@ pub(crate) mod tests {
     #[core::prelude::v1::test]
     fn a_kept_out_folder_is_refused_inside_a_project_but_not_as_the_project_itself() {
         let dir = project();
-        write(dir.path(), "appdata/hermes/config.json", "{\"key\": 1}");
-        write(dir.path(), "appdata/hermes/notes.md", "x");
-        keep_out(&dir.path().join("appdata").join("hermes"));
+        write(dir.path(), "appdata/athena/config.json", "{\"key\": 1}");
+        write(dir.path(), "appdata/athena/notes.md", "x");
+        keep_out(&dir.path().join("appdata").join("athena"));
         assert_eq!(
-            read_file(dir.path(), "appdata/hermes/notes.md"),
+            read_file(dir.path(), "appdata/athena/notes.md"),
             Err(Refused::Sensitive)
         );
         assert_eq!(
-            list_dir(dir.path(), "appdata/hermes", false),
+            list_dir(dir.path(), "appdata/athena", false),
             Err(Refused::Sensitive)
         );
         let mut all = Vec::new();
@@ -1330,9 +1330,9 @@ pub(crate) mod tests {
             true
         })
         .unwrap();
-        assert!(!all.iter().any(|p| p.starts_with("appdata/hermes")));
+        assert!(!all.iter().any(|p| p.starts_with("appdata/athena")));
         // A thread whose folder is that folder still sees its own files.
-        let inner = dir.path().join("appdata").join("hermes");
+        let inner = dir.path().join("appdata").join("athena");
         assert_eq!(read_file(&inner, "notes.md").unwrap().rel, "notes.md");
     }
 
@@ -1461,7 +1461,7 @@ pub(crate) mod tests {
     #[core::prelude::v1::test]
     fn a_link_that_leads_out_is_listed_but_not_followed() {
         let dir = project();
-        let outer = hermes_testdir::tempdir().unwrap();
+        let outer = athena_testdir::tempdir().unwrap();
         write(outer.path(), "secret.txt", "outside");
         if !make_dir_link(outer.path(), &dir.path().join("elsewhere")) {
             eprintln!("skipped: this user can make neither a symbolic link nor a junction");
@@ -1535,7 +1535,7 @@ pub(crate) mod tests {
 
     #[core::prelude::v1::test]
     fn copy_contents_takes_the_whole_text_or_says_why_not() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let put = |name: &str, bytes: &[u8]| std::fs::write(dir.path().join(name), bytes).unwrap();
         // A line the view cuts is copied whole; the byte order mark is not part of the text.
         let long = format!("\u{FEFF}first\n{}\nlast\n", "x".repeat(LINE_MAX + 50));
@@ -1628,7 +1628,7 @@ pub(crate) mod tests {
 
     #[core::prelude::v1::test]
     fn a_file_over_two_megabytes_is_plain_text_and_one_over_twenty_is_refused() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let big = vec![b'a'; (HIGHLIGHT_MAX + 10) as usize];
         std::fs::write(dir.path().join("big.rs"), &big).unwrap();
         let read = read_file(dir.path(), "big.rs").unwrap();
@@ -1666,8 +1666,8 @@ pub(crate) mod tests {
     // --- the big tree ---
 
     /// 100,000 empty files in 1,000 folders, made quickly.
-    pub(crate) fn big_tree(files: usize, folders: usize) -> hermes_testdir::TestDir {
-        let dir = hermes_testdir::tempdir().unwrap();
+    pub(crate) fn big_tree(files: usize, folders: usize) -> athena_testdir::TestDir {
+        let dir = athena_testdir::tempdir().unwrap();
         for d in 0..folders {
             std::fs::create_dir_all(dir.path().join(format!("pkg{d:04}/src"))).unwrap();
         }

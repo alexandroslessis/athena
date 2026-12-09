@@ -21,12 +21,12 @@ use super::{Source, ThemeDef, zed};
 /// How often the folder is looked at.
 pub const POLL_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
 
-/// The app's data folder: `HERMES_RS_HOME` (tests and our own instances set it), else
-/// `%APPDATA%\hermes-rs`, the same rule as the runtime's (`RuntimeConfig::for_current_user`).
+/// The app's data folder: `ATHENA_HOME` (tests and our own instances set it), else
+/// `%APPDATA%\athena`, the same rule as the runtime's (`RuntimeConfig::for_current_user`).
 pub fn data_dir() -> Option<PathBuf> {
-    match std::env::var_os("HERMES_RS_HOME") {
+    match std::env::var_os("ATHENA_HOME") {
         Some(home) => Some(PathBuf::from(home)),
-        None => dirs::data_dir().map(|dir| dir.join("hermes-rs")),
+        None => dirs::data_dir().map(|dir| dir.join("athena")),
     }
 }
 
@@ -190,11 +190,11 @@ mod tests {
     /// A data folder with a `themes` folder in it; the `TestDir` comes last so it is removed last.
     struct Fixture {
         themes: PathBuf,
-        _dir: hermes_testdir::TestDir,
+        _dir: athena_testdir::TestDir,
     }
 
     fn fixture() -> Fixture {
-        let dir = hermes_testdir::tempdir().expect("temp folder");
+        let dir = athena_testdir::tempdir().expect("temp folder");
         let themes = themes_dir(dir.path());
         fs::create_dir_all(&themes).expect("themes folder");
         Fixture { themes, _dir: dir }
@@ -202,7 +202,7 @@ mod tests {
 
     #[test]
     fn a_missing_folder_is_just_empty() {
-        let dir = hermes_testdir::tempdir().expect("temp folder");
+        let dir = athena_testdir::tempdir().expect("temp folder");
         let scan = scan(&themes_dir(dir.path()));
         assert!(scan.themes.is_empty() && scan.problems.is_empty());
         assert!(!themes_dir(dir.path()).exists(), "the app only reads here");

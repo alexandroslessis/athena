@@ -7,7 +7,7 @@
 //! the card under the panel).
 
 use gpui_kit::{Entity, Focusable as _, component::input::TextareaState};
-use hermes_core::{CoreEvent, QuestionKind};
+use athena_core::{CoreEvent, QuestionKind};
 
 use super::*;
 use crate::model::Backend as _;

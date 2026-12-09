@@ -1,5 +1,4 @@
-//! The `memory` tool and the pending-write store behind `memory.write_approval`, ported from
-//! Hermes's `tools/memory_tool.py` and `tools/write_approval.py` (MIT).
+//! The `memory` tool and the pending-write store behind `memory.write_approval`.
 
 use std::path::PathBuf;
 
@@ -227,7 +226,7 @@ impl MemoryStore {
         std::fs::remove_file(self.pending_dir().join(format!("{id}.json"))).is_ok()
     }
 
-    /// The `memory` tool. Accepts Hermes's batch shape (`target` + `operations`) and the legacy
+    /// The `memory` tool. Accepts the batch shape (`target` + `operations`) and the legacy
     /// single-op shape (`action`, `content`/`new_text`, `old_text`).
     pub fn tool(&self, args: &Value, failures: &mut TurnFailures) -> Value {
         self.tool_as(args, failures, false, None)
@@ -244,7 +243,7 @@ impl MemoryStore {
         self.tool_as(args, failures, false, project)
     }
 
-    /// The `memory` tool for an unattended background review (Hermes's `_background_delete_gate`):
+    /// The `memory` tool for an unattended background review:
     /// adding stays available, but patches and removals are staged for the user's approval
     /// instead of applied, since nobody is watching.
     pub fn unattended_tool(&self, args: &Value, failures: &mut TurnFailures) -> Value {
@@ -304,7 +303,7 @@ impl MemoryStore {
 
     /// Reads a `memory` call into its store and operations, with every check the tool makes
     /// before it writes (shape, target, the store being enabled). `Err` is the tool's own refusal.
-    /// The taint-driven staging area (`hermes_tools::staging`) reads a call through this too, so a
+    /// The taint-driven staging area (`athena_tools::staging`) reads a call through this too, so a
     /// staged write is the same write the tool would have made.
     ///
     /// `project` is the session's project scope key (the repository it works in), or `None`

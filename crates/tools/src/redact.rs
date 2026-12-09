@@ -1,10 +1,10 @@
-//! Secret redaction for tool output, ported from Hermes's `agent/redact.py` (MIT): API keys with
+//! Secret redaction for tool output: API keys with
 //! known vendor prefixes, private keys, auth headers, JWTs and credentials in connection strings
 //! are masked before the model (and the transcript) sees them. `KEY=value` assignments are masked
 //! only where they are expected to be secrets: environment dumps and secret files (`.env`, shell
 //! profiles), never ordinary source code (`MAX_TOKENS=100`).
 //!
-//! Masks follow Hermes: short tokens become `***`, longer ones keep their first 6 and last 4
+//! Short tokens become `***`, longer ones keep their first 6 and last 4
 //! characters (`sk-pro...7890`); file contents get a sentinel instead (`«redacted:ghp_…»`), which
 //! can't be mistaken for a real key and written back into a config file.
 
@@ -26,7 +26,7 @@ pub enum Source {
     File { secret_file: bool },
 }
 
-/// Hermes's `_PREFIX_PATTERNS`: credentials with a known vendor prefix.
+/// The `_PREFIX_PATTERNS`: credentials with a known vendor prefix.
 const PREFIX_PATTERNS: &[&str] = &[
     r"sk-[A-Za-z0-9_-](?:\.?[A-Za-z0-9_-]){9,}",
     r"ctx7sk-[A-Za-z0-9_-]{10,}",
@@ -111,7 +111,7 @@ static URL_BARE_TOKEN: LazyLock<Regex> = LazyLock::new(|| {
 });
 static JWT: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"eyJ[A-Za-z0-9_-]{10,}(?:\.[A-Za-z0-9_=-]{4,}){0,2}").unwrap());
-/// `KEY=value` with a secret-like name (Hermes's `_ENV_ASSIGN_RE` and its lowercase twin).
+/// `KEY=value` with a secret-like name.
 static ENV_ASSIGN: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?<![A-Za-z0-9_])([A-Za-z0-9_]{1,100})\s*=\s*(['"]?)(\S+?)\2(?=\s|$)"#).unwrap()
 });
@@ -140,14 +140,14 @@ const SECRET_WORDS: &[&str] = &[
 ];
 
 /// Whether an assignment's name is a secret (`OPENAI_API_KEY`, `db_password`), not merely
-/// containing the letters (`KEYBOARD`, `MAX_TOKENS` is still a TOKEN-word name, as in Hermes).
+/// containing the letters.
 fn secret_name(name: &str) -> bool {
     name.split('_')
         .any(|part| SECRET_WORDS.contains(&part.to_uppercase().as_str()))
         && !name.eq_ignore_ascii_case("pass")
 }
 
-/// Hermes's `_mask_token`: `***` below 18 characters, else the first 6 and last 4.
+/// The `_mask_token`: `***` below 18 characters, else the first 6 and last 4.
 pub fn mask(token: &str) -> String {
     let chars: Vec<char> = token.chars().collect();
     if chars.len() < 18 {
@@ -158,7 +158,7 @@ pub fn mask(token: &str) -> String {
     format!("{head}...{tail}")
 }
 
-/// Hermes's `_mask_token_nonreusable`: the vendor label only.
+/// The `_mask_token_nonreusable`: the vendor label only.
 fn sentinel(token: &str) -> String {
     PREFIX_PATTERNS
         .iter()
@@ -327,7 +327,7 @@ pub fn is_secret_file(path: &Path) -> bool {
         || name.ends_with(".key")
 }
 
-/// Hermes's `redact_terminal_output`: the assignment pass runs only for environment dumps and
+/// The `redact_terminal_output`: the assignment pass runs only for environment dumps and
 /// commands that read a secret file.
 pub fn redact_terminal_output(output: &str, command: &str) -> String {
     let source = if is_env_dump(command) || reads_secret_file(command) {

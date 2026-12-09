@@ -1,25 +1,22 @@
 //! The sidebar's projects: the user's projects first (from the shared store, the GPUI app's too),
 //! each owning the sessions whose folder lies in one of its folders; then one automatic project
 //! per git repository the other sessions ran in; and a "Home" bucket, first, for the rest. A
-//! repository shows as one lane (Hermes splits lanes by branch and worktree; hermes-rs records
-//! neither per session). Typed over any session row ([`TreeRow`]); the Tauri page's
+//! repository shows as one lane (not split by branch or worktree: neither is recorded
+//! per session). Typed over any session row ([`TreeRow`]); the Tauri page's
 //! `projects.tree` JSON is built from it in `crates/desktop/src/projects.rs`.
 //!
-//! Hermes: `tui_gateway/project_tree.py` (`build_tree`, `_build_repos`, `_seed_folder_repos`,
-//! `_project_node`, `_path_key`).
-//!
-//! Diverged (native CP8.3, `PORTING.md`): [`tree_with`] takes a [`Placement`]: a session put in
+//! Diverged (native CP8.3): [`tree_with`] takes a [`Placement`]: a session put in
 //! a project by choice (`projects.json`, [`crate::project_data`]) goes there, and threads working
 //! in their own scratch folder (`<data>/scratch/<id>`) share one "No folder" lane instead of each
 //! making a repository. A project may have no folder at all. With an empty `Placement` the
-//! grouping is Hermes's.
+//! grouping is by folder only.
 
 use std::collections::HashMap;
 use std::path::Path;
 
-use hermes_store::{Project, project_for_path};
+use athena_store::{Project, project_for_path};
 
-/// Hermes's synthetic bucket for sessions no project claims.
+/// The synthetic bucket for sessions no project claims.
 pub const NO_PROJECT_ID: &str = "__no_project__";
 /// Its label.
 pub const NO_PROJECT_LABEL: &str = "Home";
@@ -71,7 +68,7 @@ pub fn base_name(path: &str) -> String {
         .to_string()
 }
 
-/// A path's identity for grouping (Hermes's `_path_key`): its segments, split on either slash,
+/// A path's identity for grouping: its segments, split on either slash,
 /// case-folded, without a trailing slash. Windows spells one folder `C:\a\b`, `C:/a/b` or
 /// `c:\a\b\` depending on who recorded it (the folder dialog, the page, a terminal); compared as
 /// text they were different folders, and a project showed its folder twice.
@@ -536,7 +533,7 @@ mod tests {
     #[test]
     fn sessions_go_to_their_project_then_their_repository_then_home() {
         let repo = env!("CARGO_MANIFEST_DIR").to_string();
-        let elsewhere = hermes_testdir::tempdir().unwrap();
+        let elsewhere = athena_testdir::tempdir().unwrap();
         let rows = vec![
             Row("a", "C:/work/mine/src".into(), 3.0),
             Row("b", repo, 2.0),
@@ -662,7 +659,7 @@ mod tests {
 
     #[test]
     fn previews_are_the_newest_and_the_node_knows_its_last_activity() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let cwd = dir.path().display().to_string();
         let rows = vec![
             Row("old", cwd.clone(), 1.0),

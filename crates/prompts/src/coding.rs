@@ -1,31 +1,23 @@
-//! Hermes's coding-workflow commands (MIT), each the message a normal turn sends: `/plan`
-//! (`agent/plan_prompt.py`), `/init` (`hermes_cli/init_command.py`) and the `/review` reviewer's
-//! briefing (`agent/review_engine.py`). The module-level texts come from `prompts/hermes/`
-//! (`scripts/extract_hermes_prompts.py`); the glue inside Hermes's functions is copied here.
+//! The coding-workflow commands, each the message a normal turn sends: `/plan`, `/init` and the
+//! `/review` reviewer's briefing. The module-level texts are in `prompts/text/`.
 
-macro_rules! hermes {
-    ($module:literal, $name:literal) => {
-        include_str!(concat!(
-            "../../../prompts/hermes/",
-            $module,
-            "/",
-            $name,
-            ".txt"
-        ))
+macro_rules! athena {
+    ($name:literal) => {
+        include_str!(concat!("../../../prompts/text/", $name, ".txt"))
     };
 }
 
-const PLAN_MODE_RULES: &str = hermes!("agent.plan_prompt", "PLAN_MODE_RULES");
-const PLAN_CRAFT: &str = hermes!("agent.plan_prompt", "PLAN_CRAFT");
-const INIT_QUALITY_BAR: &str = hermes!("hermes_cli.init_command", "QUALITY_BAR");
-const REVIEW_GOAL: &str = hermes!("agent.review_engine", "REVIEW_GOAL");
+const PLAN_MODE_RULES: &str = athena!("PLAN_MODE_RULES");
+const PLAN_CRAFT: &str = athena!("PLAN_CRAFT");
+const INIT_QUALITY_BAR: &str = athena!("QUALITY_BAR");
+const REVIEW_GOAL: &str = athena!("REVIEW_GOAL");
 
 /// How many recent user/assistant messages the reviewer gets (`DEFAULT_CONTEXT_MESSAGES`).
 pub const REVIEW_CONTEXT_MESSAGES: usize = 10;
 /// Each message's cap in the reviewer's excerpt (`_MESSAGE_CHAR_CAP`).
 const REVIEW_MESSAGE_CHARS: usize = 12_000;
 
-/// `build_plan_prompt`: plan only, saved under `.hermes/plans/`; an empty task is inferred from
+/// `build_plan_prompt`: plan only, saved under `.athena/plans/`; an empty task is inferred from
 /// the conversation.
 pub fn plan_message(task: &str) -> String {
     let task = task.trim();
@@ -55,7 +47,7 @@ pub fn init_message(cwd: &str, existing: Option<&str>, extra: &str) -> String {
                 "generate an"
             }
         ),
-        "AGENTS.md is the instruction file coding agents (Hermes included) load as project \
+        "AGENTS.md is the instruction file coding agents (Athena included) load as project \
 context every session. It should teach an agent how to work in THIS repo: what the project is, how \
 to set up, the exact build/test/lint commands, the conventions the code actually follows, and the \
 pitfalls that waste time.\n"
@@ -205,7 +197,7 @@ mod tests {
         let named = plan_message("add a cache");
         assert!(named.starts_with("[/plan — plan mode]"));
         assert!(named.contains("Task to plan:\nadd a cache\n"));
-        assert!(named.contains(".hermes/plans/"));
+        assert!(named.contains(".athena/plans/"));
         assert!(plan_message("  ").contains("infer the task from the current conversation"));
     }
 

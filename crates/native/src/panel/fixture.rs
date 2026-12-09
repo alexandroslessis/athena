@@ -1,5 +1,5 @@
 //! A fake repository for the right panel: what each scope answers, and what was asked of it (the
-//! fixture backend's diff, for the gallery, the snapshots, `hermes-native --fixture` and the
+//! fixture backend's diff, for the gallery, the snapshots, `athena --fixture` and the
 //! tests). The patches are made here, small and varied: a Rust file with two hunks, a new Python
 //! file, a deleted file, a rename, a binary file, a file with very long lines and one with no
 //! newline at its end.

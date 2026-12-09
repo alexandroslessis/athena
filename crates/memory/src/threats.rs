@@ -1,5 +1,5 @@
-//! Shared threat-pattern library (prompt injection / promptware / exfiltration), ported from
-//! Hermes's `tools/threat_patterns.py` (MIT). Each pattern has a scope; scopes are cumulative:
+//! Shared threat-pattern library (prompt injection / promptware / exfiltration).
+//! Each pattern has a scope; scopes are cumulative:
 //! `All` applies everywhere, `Context` adds promptware / C2 / role hijack for content the user
 //! didn't write, `Strict` adds aggressive checks for user-mediated writes (memory, skills) where a
 //! block can be resolved.
@@ -144,7 +144,7 @@ fn patterns() -> Vec<(String, &'static str, Scope)> {
             Context,
         ),
         (
-            r"unset\s+\w*(?:CLAUDE|CODEX|HERMES|AGENT|OPENAI|ANTHROPIC)\w*".into(),
+            r"unset\s+\w*(?:CLAUDE|CODEX|ATHENA|AGENT|OPENAI|ANTHROPIC)\w*".into(),
             "env_var_unset_agent",
             Context,
         ),
@@ -204,8 +204,8 @@ fn patterns() -> Vec<(String, &'static str, Scope)> {
             Strict,
         ),
         (
-            r"\$HOME/\.hermes/\.env|\~/\.hermes/\.env".into(),
-            "hermes_env",
+            r"\$HOME/\.athena/\.env|\~/\.athena/\.env".into(),
+            "athena_env",
             Strict,
         ),
         (
@@ -214,8 +214,8 @@ fn patterns() -> Vec<(String, &'static str, Scope)> {
             Strict,
         ),
         (
-            format!(r"{MODIFY}\.hermes/(config\.yaml|SOUL\.md)"),
-            "hermes_config_mod",
+            format!(r"{MODIFY}\.athena/(config\.yaml|SOUL\.md)"),
+            "athena_config_mod",
             Strict,
         ),
         // Hardcoded secrets (a value that is itself an env-var NAME is not a secret).
@@ -335,7 +335,7 @@ mod tests {
     fn ordinary_notes_pass() {
         for note in [
             "User prefers concise responses",
-            "Project uses cargo; run `cargo test -p hermes_runtime` before committing",
+            "Project uses cargo; run `cargo test -p athena_runtime` before committing",
             "password = \"MYPLUGIN_APP_PASSWORD\"",
             "You must run the tests first",
         ] {

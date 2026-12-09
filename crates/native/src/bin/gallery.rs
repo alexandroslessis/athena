@@ -1,22 +1,22 @@
-//! `hermes-native-gallery`: every component and screen of the native UI as a story, with fake
+//! `athena-gallery`: every component and screen of the native UI as a story, with fake
 //! data, in both themes (`crates/native/src/gallery/`). Polishing happens here, not in the app.
 //!
 //! Flags:
 //! - `--theme <dark|light|one-dark|one-light|t3-dark|t3-light>`: the theme to start with (default `light`).
 //! - `--quit-after <seconds>`: quit on its own after that long.
 //! - `--dump <file>` (with `--features dev`): write the element dump once the window has drawn.
-//!   With `--features dev`, F12 writes it to `layout-dump.txt` in `HERMES_RS_HOME`.
+//!   With `--features dev`, F12 writes it to `layout-dump.txt` in `ATHENA_HOME`.
 
 use std::time::Duration;
 
 use gpui_kit::*;
-use hermes_native::{
+use athena_native::{
     gallery::GalleryView,
     theme::{ThemeChoice, apply_theme},
 };
 
 fn main() {
-    hermes_native::log_to_stderr();
+    athena_native::log_to_stderr();
     let args: Vec<String> = std::env::args().collect();
     let flag = |name: &str| {
         args.iter()
@@ -36,13 +36,13 @@ fn main() {
     let quit_after = flag("--quit-after")
         .and_then(|secs| secs.parse::<f64>().ok())
         .and_then(|secs| Duration::try_from_secs_f64(secs).ok());
-    let dump = hermes_native::dev::dump_flag(&args);
+    let dump = athena_native::dev::dump_flag(&args);
 
     gpui_kit::application().run(move |cx| {
         gpui_kit::init(cx);
-        hermes_native::menu::init(cx);
+        athena_native::menu::init(cx);
         #[cfg(feature = "dev")]
-        hermes_native::dev::install(cx);
+        athena_native::dev::install(cx);
         apply_theme(theme, cx);
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
@@ -56,7 +56,7 @@ fn main() {
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(TitlebarOptions {
-                    title: Some("Hermes native gallery".into()),
+                    title: Some("Athena native gallery".into()),
                     ..Default::default()
                 }),
                 ..Default::default()
@@ -72,7 +72,7 @@ fn main() {
                 return;
             }
         };
-        hermes_native::dev::start_dump(dump, window, cx);
+        athena_native::dev::start_dump(dump, window, cx);
 
         if let Some(after) = quit_after {
             cx.spawn(async move |cx| {

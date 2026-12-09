@@ -11,8 +11,6 @@
 //! integrity, Git Bash or not (Git Bash can't start at Low), after the session's folders are
 //! labelled (`sandbox_labels.rs`); the result's `sandbox` field says so ("sandbox=low: ran in
 //! PowerShell, not bash"), and names a write the sandbox blocked.
-//!
-//! Hermes: `tools/terminal_tool.py`.
 
 use std::os::windows::process::CommandExt as _;
 use std::path::{Path, PathBuf};
@@ -21,7 +19,7 @@ use std::time::{Duration, Instant};
 
 use std::sync::Arc;
 
-use hermes_agent::operation::Emitter;
+use athena_agent::operation::Emitter;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -42,7 +40,7 @@ const DEFAULT_TIMEOUT_SECS: u64 = 180;
 const MAX_TIMEOUT_SECS: u64 = 600;
 const MAX_OUTPUT_CHARS: usize = 30_000;
 
-/// One `tool.progress` event at most per this interval per call (Hermes's `tool.progress`
+/// One `tool.progress` event at most per this interval per call (the `tool.progress`
 /// `_MIN_INTERVAL_S = 0.5`); the first update always passes.
 const RELAY_INTERVAL: Duration = Duration::from_millis(500);
 /// The relayed message is the accumulated output's tail, this many chars, so the clicked-open
@@ -598,7 +596,7 @@ impl ShellSession {
         let process = slot.as_mut().expect("shell started");
 
         let nonce = uuid::Uuid::new_v4().simple().to_string();
-        let sentinel = format!("__HERMES_DONE_{nonce}__ ");
+        let sentinel = format!("__ATHENA_DONE_{nonce}__ ");
         let body = match workdir {
             Some(dir) => format!(
                 "( cd -- {} || exit 1\n{command}\n)",
@@ -607,7 +605,7 @@ impl ShellSession {
             None => format!("{{ {command}\n}}"),
         };
         let script = format!(
-            "{body} </dev/null 2>&1\n__hermes_ec=$?\nprintf '\\n%s%d %s\\n' '{sentinel}' \"$__hermes_ec\" \"$(pwd -W 2>/dev/null || pwd)\"\n"
+            "{body} </dev/null 2>&1\n__athena_ec=$?\nprintf '\\n%s%d %s\\n' '{sentinel}' \"$__athena_ec\" \"$(pwd -W 2>/dev/null || pwd)\"\n"
         );
         if process.stdin.write_all(script.as_bytes()).await.is_err()
             || process.stdin.flush().await.is_err()
@@ -718,14 +716,14 @@ impl ShellSession {
         low: Option<&LowStart>,
     ) -> RunResult {
         let nonce = uuid::Uuid::new_v4().simple().to_string();
-        let sentinel = format!("__HERMES_DONE_{nonce}__ ");
+        let sentinel = format!("__ATHENA_DONE_{nonce}__ ");
         let cwd = workdir.map(Path::to_path_buf).unwrap_or_else(|| self.cwd());
         let script = format!(
             "[Console]::OutputEncoding = [Text.Encoding]::UTF8\n\
              Set-Location -LiteralPath {}\n\
              try {{ . {{\n{command}\n}} 2>&1 | Out-String -Stream -Width 4096 | ForEach-Object {{ $_.TrimEnd() }} }} catch {{ $_ | Out-String }}\n\
-             $hermesExit = if ($null -ne $LASTEXITCODE) {{ $LASTEXITCODE }} elseif ($?) {{ 0 }} else {{ 1 }}\n\
-             \"{sentinel}$hermesExit $((Get-Location).Path)\"\n",
+             $athenaExit = if ($null -ne $LASTEXITCODE) {{ $LASTEXITCODE }} elseif ($?) {{ 0 }} else {{ 1 }}\n\
+             \"{sentinel}$athenaExit $((Get-Location).Path)\"\n",
             powershell_quote(&cwd.display().to_string())
         );
         let mut builder = command_for_powershell(&cwd, &self.scratch_dir);
@@ -1059,7 +1057,7 @@ pub async fn terminal(
     let started = Instant::now();
     // Live output: each captured chunk is masked (the same redaction the full result gets)
     // and relayed as a `tool.progress` event, the accumulated tail so the clicked-open row
-    // shows the output growing. Throttled to one per 500 ms (Hermes's `tool.progress`
+    // shows the output growing. Throttled to one per 500 ms (the `tool.progress`
     // `_MIN_INTERVAL_S`); the finished result's masking still runs on the whole output, so
     // a secret split across chunk boundaries can only flash in the relay, never in the result.
     let relay = std::sync::Mutex::new(Relay::default());
@@ -1072,7 +1070,7 @@ pub async fn terminal(
             .unwrap_or_else(|e| e.into_inner())
             .due(Instant::now());
         if let Some((bytes, message)) = due {
-            emit.emit(hermes_agent::events::AgentEvent::ToolProgress {
+            emit.emit(athena_agent::events::AgentEvent::ToolProgress {
                 tool_call_id: tool_call_id.to_string(),
                 name: "terminal".to_string(),
                 progress: bytes as f64,
@@ -1112,7 +1110,7 @@ pub async fn terminal(
             }
         }
     };
-    // Secrets are masked before the output is trimmed or saved (Hermes redacts the spill too).
+    // Secrets are masked before the output is trimmed or saved.
     let output = crate::redact::redact_terminal_output(&result.output, &args.command);
     let cancel = live.map(|(_, emit)| emit.cancel_token());
     let (output, saved) = limit_output_off_worker(output, tools.shell.scratch_dir(), cancel).await;
@@ -1190,7 +1188,7 @@ mod tests {
                 "DB_PASSWORD",
                 "AWS_SECRET_ACCESS_KEY",
                 "SSH_AUTH_SOCK",
-                "hermes_rs_or_api_key",
+                "athena_or_api_key",
                 "MY_CREDENTIALS",
                 "PASSWD_FILE",
                 "GIT_AUTHOR_TOKEN",
@@ -1220,15 +1218,15 @@ mod tests {
     async fn the_shell_does_not_see_secret_variables_but_keeps_the_basics() {
         // Process-global state: names unique to this test.
         unsafe {
-            std::env::set_var("HERMES_TEST_SCRUB_TOKEN", "scrub-me-12345");
-            std::env::set_var("HERMES_TEST_KEEP_TOKEN", "keep-me-67890");
+            std::env::set_var("ATHENA_TEST_SCRUB_TOKEN", "scrub-me-12345");
+            std::env::set_var("ATHENA_TEST_KEEP_TOKEN", "keep-me-67890");
         }
-        set_env_passthrough(vec!["hermes_test_keep_token".into()]);
+        set_env_passthrough(vec!["athena_test_keep_token".into()]);
         let (_dir, tools) = tools_in();
         let list = if bash_available(&tools) {
-            "echo keep=$HERMES_TEST_KEEP_TOKEN scrub=$HERMES_TEST_SCRUB_TOKEN root=$SYSTEMROOT utf=$PYTHONUTF8 path=${PATH:+set}"
+            "echo keep=$ATHENA_TEST_KEEP_TOKEN scrub=$ATHENA_TEST_SCRUB_TOKEN root=$SYSTEMROOT utf=$PYTHONUTF8 path=${PATH:+set}"
         } else {
-            "\"keep=$($env:HERMES_TEST_KEEP_TOKEN) scrub=$($env:HERMES_TEST_SCRUB_TOKEN) root=$($env:SystemRoot) utf=$($env:PYTHONUTF8) path=$(if ($env:Path) {'set'})\""
+            "\"keep=$($env:ATHENA_TEST_KEEP_TOKEN) scrub=$($env:ATHENA_TEST_SCRUB_TOKEN) root=$($env:SystemRoot) utf=$($env:PYTHONUTF8) path=$(if ($env:Path) {'set'})\""
         };
         let out = terminal(&tools, json!({"command": list}), None).await;
         set_env_passthrough(Vec::new());
@@ -1337,7 +1335,7 @@ mod tests {
 
     #[test]
     fn long_output_keeps_head_and_tail_and_saves_the_rest() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let output = format!("START{}END", "x".repeat(50_000));
         let (limited, saved) = limit_output(output.clone(), dir.path());
         assert!(limited.starts_with("START") && limited.ends_with("END"));
@@ -1349,7 +1347,7 @@ mod tests {
     /// thousands of spaces wide per row).
     #[tokio::test]
     async fn a_powershell_table_has_no_trailing_padding() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let shell = ShellSession::new(
             ShellKind::PowerShell,
             dir.path().to_path_buf(),
@@ -1374,7 +1372,7 @@ mod tests {
     /// A command Windows PowerShell can't parse (`&&`) says why, instead of returning nothing.
     #[tokio::test]
     async fn a_powershell_syntax_error_is_reported() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let shell = ShellSession::new(
             ShellKind::PowerShell,
             dir.path().to_path_buf(),
@@ -1416,7 +1414,7 @@ mod tests {
                 tokio::select! {
                     biased;
                     Some(event) = received.recv() => {
-                        if let hermes_agent::events::AgentEvent::ToolProgress { message, .. } = event
+                        if let athena_agent::events::AgentEvent::ToolProgress { message, .. } = event
                         {
                             seen = message;
                         }
@@ -1469,7 +1467,7 @@ mod tests {
     /// would flash in the relay).
     #[tokio::test]
     async fn the_powershell_relay_takes_whole_lines_without_the_sentinel() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let shell = ShellSession::new(
             ShellKind::PowerShell,
             dir.path().to_path_buf(),
@@ -1497,7 +1495,7 @@ mod tests {
             "{relayed:?}"
         );
         assert!(
-            relayed.iter().all(|line| !line.contains("__HERMES_DONE_")),
+            relayed.iter().all(|line| !line.contains("__ATHENA_DONE_")),
             "{relayed:?}"
         );
     }

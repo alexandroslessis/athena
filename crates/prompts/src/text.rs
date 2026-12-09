@@ -1,26 +1,20 @@
-//! Prompt text, embedded at compile time. Hermes originals live in `prompts/hermes/` (MIT,
-//! see `licenses/MIT-hermes-agent.txt`); our adapted texts live directly in `prompts/`.
+//! Prompt text, embedded at compile time: the shared texts live in `prompts/text/`, the identity
+//! in `prompts/`, the tool schemas in `prompts/tools/`.
 
-macro_rules! hermes {
-    ($module:literal, $name:literal) => {
-        include_str!(concat!(
-            "../../../prompts/hermes/",
-            $module,
-            "/",
-            $name,
-            ".txt"
-        ))
+macro_rules! athena {
+    ($name:literal) => {
+        include_str!(concat!("../../../prompts/text/", $name, ".txt"))
     };
 }
 
-/// Hermes's default identity with the "built by Nous Research" line adapted to this app.
+/// The default identity.
 pub const IDENTITY: &str = include_str!("../../../prompts/identity.md");
 
 pub const TASK_COMPLETION_GUIDANCE: &str =
-    hermes!("agent.prompt_builder", "TASK_COMPLETION_GUIDANCE");
+    athena!("TASK_COMPLETION_GUIDANCE");
 pub const PARALLEL_TOOL_CALL_GUIDANCE: &str =
-    hermes!("agent.prompt_builder", "PARALLEL_TOOL_CALL_GUIDANCE");
-/// Not in Hermes (it has no script tool): added after Hermes's parallel-calls text when `run_script`
+    athena!("PARALLEL_TOOL_CALL_GUIDANCE");
+/// added after the parallel-calls text when `run_script`
 /// is offered (Phase 10). In every profile: it carries no number and is frozen with the prompt.
 pub const BATCHING_GUIDANCE: &str = "When a task needs several independent reads, searches or commands, issue them as parallel tool calls in one response, or do them in one `run_script` that prints only what you need. `read_file` takes several files in one call (`paths`).";
 pub const SKILLS_GUIDANCE: &str =
@@ -28,17 +22,17 @@ pub const SKILLS_GUIDANCE: &str =
 pub const SESSION_SEARCH_GUIDANCE: &str = "When the user references something from a past conversation or you suspect relevant cross-session context exists, use session_search to recall it before asking them to repeat themselves.";
 /// Explains the `/steer` marker; steering lands after tool results, so only sessions with tools
 /// get it.
-pub const STEER_CHANNEL_NOTE: &str = hermes!("agent.prompt_builder", "STEER_CHANNEL_NOTE");
-pub const STEER_MARKER_OPEN: &str = hermes!("agent.prompt_builder", "STEER_MARKER_OPEN");
+pub const STEER_CHANNEL_NOTE: &str = athena!("STEER_CHANNEL_NOTE");
+pub const STEER_MARKER_OPEN: &str = athena!("STEER_MARKER_OPEN");
 pub const STEER_MARKER_CLOSE: &str = "[/OUT-OF-BAND USER MESSAGE]";
 pub const TOOL_USE_ENFORCEMENT_GUIDANCE: &str =
-    hermes!("agent.prompt_builder", "TOOL_USE_ENFORCEMENT_GUIDANCE");
+    athena!("TOOL_USE_ENFORCEMENT_GUIDANCE");
 pub const GOOGLE_MODEL_OPERATIONAL_GUIDANCE: &str =
-    hermes!("agent.prompt_builder", "GOOGLE_MODEL_OPERATIONAL_GUIDANCE");
+    athena!("GOOGLE_MODEL_OPERATIONAL_GUIDANCE");
 pub const OPENAI_MODEL_EXECUTION_GUIDANCE: &str =
-    hermes!("agent.prompt_builder", "OPENAI_MODEL_EXECUTION_GUIDANCE");
+    athena!("OPENAI_MODEL_EXECUTION_GUIDANCE");
 pub const WINDOWS_BASH_SHELL_HINT: &str =
-    hermes!("agent.prompt_builder", "WINDOWS_BASH_SHELL_HINT");
+    athena!("WINDOWS_BASH_SHELL_HINT");
 
 /// Models that get `TOOL_USE_ENFORCEMENT_GUIDANCE` (substring match on the model id).
 pub const TOOL_USE_ENFORCEMENT_MODELS: &[&str] = &[

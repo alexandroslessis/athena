@@ -1,4 +1,4 @@
-//! Skill bundles, after Hermes's `agent/skill_bundles.py` (MIT): named groups of skills that one
+//! Skill bundles: named groups of skills that one
 //! slash command loads together. Each bundle is a YAML file in `skill-bundles/` next to the
 //! skills folder (`name`, `description`, `skills: [...]`, optional `instruction`; the file stem is
 //! the fallback name). `/<bundle>` loads every member skill into one message; a bundle wins over
@@ -35,7 +35,7 @@ struct BundleFile {
     instruction: String,
 }
 
-/// Hermes's `slugify_skill_name`: lowercase, runs of anything but letters and digits become `-`.
+/// The `slugify_skill_name`: lowercase, runs of anything but letters and digits become `-`.
 pub fn slugify(name: &str) -> String {
     name.to_lowercase()
         .split(|c: char| !c.is_ascii_alphanumeric())
@@ -44,7 +44,7 @@ pub fn slugify(name: &str) -> String {
         .join("-")
 }
 
-/// Hermes's `_scaffold_header`: what a multi-skill message says before the skill blocks.
+/// The `_scaffold_header`: what a multi-skill message says before the skill blocks.
 fn scaffold_header(
     bundle: &str,
     loaded: &[String],
@@ -121,7 +121,7 @@ impl SkillStore {
         self.bundles().into_iter().find(|b| b.slug == slug)
     }
 
-    /// The message `/<bundle> instruction` sends (Hermes's `build_bundle_invocation_message`):
+    /// The message `/<bundle> instruction` sends:
     /// every member skill, with missing ones noted. `None` when there's no such bundle or none of
     /// its skills exist.
     pub fn bundle_message(&self, name: &str, instruction: &str) -> Option<String> {
@@ -164,7 +164,7 @@ impl SkillStore {
         )
     }
 
-    /// Writes a bundle (Hermes's `save_bundle`). `replacing` names the bundle being edited, whose
+    /// Writes a bundle. `replacing` names the bundle being edited, whose
     /// file goes when the name changes.
     pub fn save_bundle(
         &self,
@@ -297,8 +297,8 @@ mod tests {
     use crate::skills::SkillsConfig;
     use serde_json::json;
 
-    fn store() -> (hermes_testdir::TestDir, SkillStore) {
-        let dir = hermes_testdir::tempdir().unwrap();
+    fn store() -> (athena_testdir::TestDir, SkillStore) {
+        let dir = athena_testdir::tempdir().unwrap();
         let store = SkillStore::new(dir.path().join("skills"), SkillsConfig::default());
         for (name, body) in [("alpha", "Do A."), ("beta", "Do B.")] {
             let content = format!(

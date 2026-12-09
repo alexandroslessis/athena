@@ -1,10 +1,6 @@
 //! Command Center ▸ Maintenance: the skills curator (status, pause, run now, and its schedule) and
 //! the built-in memory files (sizes, reset), with the action status the page follows a run by.
 //!
-//! Hermes: `hermes_cli/web_routers/status.py` (`/api/curator*`, `/api/actions/{name}`),
-//! `hermes_cli/web_routers/ops.py` (`/api/memory`, `/api/memory/reset`), `agent/curator.py`
-//! (`maybe_run_curator`: the schedule).
-//!
 //! A curator run reports through [`CoreEvent::CuratorStarted`] / [`CoreEvent::CuratorFinished`]
 //! (it belongs to no session) and through [`Actions`], which the page polls by name. The page's
 //! JSON is `crates/desktop/src/maintenance.rs`.
@@ -13,16 +9,16 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use hermes_memory::{MemoryStore, Target};
-use hermes_runtime::budget::CuratorMode;
-use hermes_runtime::{CuratorModel, Runtime, TurnOptions};
-use hermes_tools::SkillStore;
-use hermes_tools::curator::{ARCHIVE_AFTER_DAYS, INTERVAL_HOURS, MIN_IDLE_HOURS, STALE_AFTER_DAYS};
+use athena_memory::{MemoryStore, Target};
+use athena_runtime::budget::CuratorMode;
+use athena_runtime::{CuratorModel, Runtime, TurnOptions};
+use athena_tools::SkillStore;
+use athena_tools::curator::{ARCHIVE_AFTER_DAYS, INTERVAL_HOURS, MIN_IDLE_HOURS, STALE_AFTER_DAYS};
 
 use crate::events::{CoreEvent, EventBus};
 use crate::providers::Settings;
 
-/// The curator's action name, as Hermes's (`curator-run`).
+/// The curator's action name, as the (`curator-run`).
 pub const CURATOR_RUN: &str = "curator-run";
 
 /// The built-in memory files and the key each is reported and reset by.
@@ -211,7 +207,7 @@ pub fn run_curator(
     true
 }
 
-/// The scheduled curator (Hermes's `maybe_run_curator`): checked every ten minutes, it runs when
+/// The scheduled curator: checked every ten minutes, it runs when
 /// a week has passed, it isn't paused, and nothing has been used for two hours. It archives idle
 /// skills; under the `requests` profile it also asks the model once per duplicate cluster or low
 /// performer and stages what it proposes (`curator_model`); the other profiles keep archiving only.
@@ -325,7 +321,7 @@ mod tests {
 
     #[test]
     fn memory_status_and_reset() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let folder = dir.path().join("memories");
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join("MEMORY.md"), "abc").unwrap();
@@ -360,7 +356,7 @@ mod tests {
 
     #[test]
     fn pausing_the_curator_is_kept() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let skills = SkillStore::new(dir.path().join("skills"), Default::default());
         assert!(!curator_status(&skills).paused);
         set_curator_paused(&skills, true);

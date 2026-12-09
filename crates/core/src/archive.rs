@@ -7,11 +7,6 @@
 //!
 //! The store's schema (shared with the GPUI app) has no archived column, so the set lives in the
 //! data folder's `archived-sessions.json`.
-//!
-//! Hermes: `hermes_cli/web_routers/sessions.py` (`archived=exclude|only|include`, PATCH
-//! `archived`), `hermes_state_maintenance.py` (`maybe_auto_archive`, `archive_stale_sessions`:
-//! pinned sessions exempt, `min_interval_hours` 24, sweep provenance un-hidden on reuse),
-//! `hermes_cli/config_defaults.py` (`sessions.auto_archive` false, `auto_archive_days` 3).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -21,10 +16,10 @@ use serde::{Deserialize, Serialize};
 
 const FILE: &str = "archived-sessions.json";
 
-/// Hermes's `min_interval_hours`: auto-archive sweeps at most this often.
+/// The `min_interval_hours`: auto-archive sweeps at most this often.
 const SWEEP_INTERVAL_MS: i64 = 24 * 3600 * 1000;
 
-/// Hermes's `auto_archive_days` default.
+/// The `auto_archive_days` default.
 pub const DEFAULT_IDLE_DAYS: f64 = 3.0;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -179,7 +174,7 @@ pub enum Filter {
 }
 
 impl Filter {
-    /// The query value; anything unknown is Hermes's default, `exclude`.
+    /// The query value; anything unknown is the default, `exclude`.
     pub fn parse(value: Option<&str>) -> Self {
         match value {
             Some("only") => Filter::Only,
@@ -214,7 +209,7 @@ mod tests {
 
     #[test]
     fn archiving_survives_a_restart_and_deleting_forgets_it() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let archive = Archive::load(dir.path());
         assert!(archive.set("a", true, 1));
         assert!(
@@ -231,7 +226,7 @@ mod tests {
 
     #[test]
     fn the_sweep_hides_idle_unpinned_sessions_once_a_day() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let archive = Archive::load(dir.path());
         let now = 100 * DAY;
         let mut pinned = candidate("pinned", now - 10 * DAY);
@@ -260,7 +255,7 @@ mod tests {
 
     #[test]
     fn a_swept_session_comes_back_when_used_but_a_users_archive_stays() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let archive = Archive::load(dir.path());
         archive.sweep(&[candidate("idle", 0)], 3.0, 10 * DAY);
         archive.set("mine", true, 10 * DAY);

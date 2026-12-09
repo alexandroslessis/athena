@@ -1,4 +1,4 @@
-//! Images an editor sends with a prompt (`hermes_core::attachments` holds the logic,
+//! Images an editor sends with a prompt (`athena_core::attachments` holds the logic,
 //! `crate::attachments` the shapes): `image.attach_bytes` holds an image for the session's next
 //! prompt.
 

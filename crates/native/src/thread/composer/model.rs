@@ -22,9 +22,6 @@
 //!
 //! t3code: `apps/web/src/components/chat/ChatComposer.tsx` (the send, the stop, the queue),
 //! `QueuedRunsControl.tsx` (send now, edit, remove), `ComposerModelEffort.tsx`.
-//!
-//! Hermes: none (`hermes_core::turns` is the queue; the page's `prompt.submit` and the queue panel
-//! are its counterparts).
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -32,8 +29,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::{AppContext as _, Context, Entity, EventEmitter, ImageFormat};
-use hermes_core::CoreEvent;
-use hermes_core::git::{Checkout, Head};
+use athena_core::CoreEvent;
+use athena_core::git::{Checkout, Head};
 use tokio::sync::mpsc;
 
 use super::ask::{Answer, Asks, Request};

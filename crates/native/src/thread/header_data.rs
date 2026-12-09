@@ -10,8 +10,8 @@
 //! the change counts). Reference: `app-thread-dark.png` (the breadcrumb), `app-thread-options.png`
 //! (the actions menu), `sidebar-thread-details.png` (branch and "Changes +N -M").
 
-use hermes_core::export::Format;
-use hermes_core::git::RepoStatus;
+use athena_core::export::Format;
+use athena_core::git::RepoStatus;
 
 use super::change_kinds::Breakdown;
 
@@ -295,12 +295,12 @@ impl HeaderInfo {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Exported {
     pub content: String,
-    /// The core's suggested file name (`hermes-<title words>.md`).
+    /// The core's suggested file name (`athena-<title words>.md`).
     pub file_name: String,
 }
 
-/// The kinds of file the menu exports. JSON is Hermes's transcript shape and is built by the page's
-/// gateway (`crates/desktop/src/export.rs`), not by `hermes_core`, so the native app offers the
+/// The kinds of file the menu exports. JSON is the transcript shape and is built by the page's
+/// gateway (`crates/desktop/src/export.rs`), not by `athena_core`, so the native app offers the
 /// two formats the core builds.
 pub const EXPORT_FORMATS: [(Format, &str); 2] =
     [(Format::Markdown, "Markdown"), (Format::Html, "HTML")];
@@ -491,7 +491,7 @@ pub fn title_min_width(title: &str, room: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use hermes_core::git::FileStatus;
+    use athena_core::git::FileStatus;
 
     use super::*;
 

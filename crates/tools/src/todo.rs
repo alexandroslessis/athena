@@ -1,4 +1,4 @@
-//! todo_list: the agent's task list, ported from Hermes's `tools/todo_tool.py`.
+//! todo_list: the agent's task list.
 
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};

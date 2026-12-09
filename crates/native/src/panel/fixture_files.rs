@@ -1,5 +1,5 @@
 //! A fake project for the Files tab, and what was asked of it: the fixture backend's answers for
-//! the gallery, `hermes-native --fixture` and the tests. Two kinds: a **virtual** project (files
+//! the gallery, `athena --fixture` and the tests. Two kinds: a **virtual** project (files
 //! held in memory, nothing on disk: the stories and the recorded app) and a **disk** project (the
 //! same calls answered by [`super::fs`] over a real folder: the tests that need real `.gitignore`
 //! files, links and size limits). Both answer through the same [`super::fs`] types, so a view
@@ -68,7 +68,7 @@ impl VirtualProject {
             }
         }
         let rel = parts.join("/");
-        if hermes_core::files::is_private(std::path::Path::new(&rel)) {
+        if athena_core::files::is_private(std::path::Path::new(&rel)) {
             return Err(Refused::Sensitive);
         }
         // A link on the way that leads out.
@@ -174,7 +174,7 @@ impl VirtualProject {
             .keys()
             .filter(|k| {
                 !self.is_ignored(k)
-                    && !hermes_core::files::is_private(std::path::Path::new(k.as_str()))
+                    && !athena_core::files::is_private(std::path::Path::new(k.as_str()))
             })
             .take(INDEX_LIMIT)
             .cloned()

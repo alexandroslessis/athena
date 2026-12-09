@@ -15,7 +15,7 @@ use gpui_kit::{
     AnyWindowHandle, AppContext as _, ClipboardItem, Entity, HeadlessAppContext, InputEvent as _,
     MouseButton, Point, ScrollDelta, ScrollEvent, Window, point, px, size, test::TestEventExt as _,
 };
-use hermes_core::CoreEvent;
+use athena_core::CoreEvent;
 
 use super::data::{HistoryItem, PAGE};
 use super::model::{Body, RowKind};
@@ -1052,9 +1052,9 @@ fn streaming_into_a_two_thousand_row_thread_stays_cheap_per_frame() {
 #[core::prelude::v1::test]
 fn the_core_backend_reads_a_stored_thread_a_page_at_a_time() {
     use base64::Engine as _;
-    use hermes_core::{Core, NewSession};
-    use hermes_llm::conversation::message::Message;
-    use hermes_runtime::{ProviderConfig, RuntimeConfig};
+    use athena_core::{Core, NewSession};
+    use athena_llm::conversation::message::Message;
+    use athena_runtime::{ProviderConfig, RuntimeConfig};
 
     use crate::model::{Backend, CoreBackend};
 
@@ -1063,8 +1063,8 @@ fn the_core_backend_reads_a_stored_thread_a_page_at_a_time() {
         .enable_all()
         .build()
         .unwrap();
-    let data = hermes_testdir::tempdir().unwrap();
-    let work = hermes_testdir::tempdir().unwrap();
+    let data = athena_testdir::tempdir().unwrap();
+    let work = athena_testdir::tempdir().unwrap();
     let config = RuntimeConfig {
         data_dir: data.path().to_path_buf(),
         ..RuntimeConfig::for_current_user().unwrap()
@@ -1128,7 +1128,7 @@ fn the_core_backend_reads_a_stored_thread_a_page_at_a_time() {
 
     // Retry: a row that is not a typed prompt is refused and nothing is cut.
     let stored =
-        |core: &hermes_core::Core| core.runtime().store().load_messages(&record.id).unwrap();
+        |core: &athena_core::Core| core.runtime().store().load_messages(&record.id).unwrap();
     assert!(
         backend.retry(&record.id, 142, None).is_err(),
         "row 142 is a reply"

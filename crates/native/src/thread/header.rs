@@ -31,7 +31,7 @@
 //! The actions go through the same seam as everything else: rename, pin and archive are [`Op`]s
 //! of the [`AppModel`] (the backend's queue, optimistic list), branch is the turn footer's own
 //! operation (`ThreadModel::branch_latest`: `Core::branch` through the latest reply), export is
-//! `hermes_core::export` over the stored messages (`Backend::export`), written to the file a
+//! `athena_core::export` over the stored messages (`Backend::export`), written to the file a
 //! save dialog picks.
 //!
 //! t3code: `apps/web/src/components/chat/ChatHeader.tsx` (the breadcrumb, `resolveRenameCommit`,
@@ -93,7 +93,7 @@ const CHIP_MAX: f32 = 160.;
 const FIELD_WIDTH: f32 = 260.;
 
 gpui_kit::actions!(
-    hermes_thread_header,
+    athena_thread_header,
     [
         /// Escape in the title field: keep the old title.
         CancelRename
@@ -452,7 +452,7 @@ pub fn write_whole(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> 
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| "export".to_string());
-    let partial = path.with_file_name(format!(".{name}.hermes-partial"));
+    let partial = path.with_file_name(format!(".{name}.athena-partial"));
     let written = std::fs::write(&partial, bytes).and_then(|()| std::fs::rename(&partial, path));
     if written.is_err() {
         let _ = std::fs::remove_file(&partial);

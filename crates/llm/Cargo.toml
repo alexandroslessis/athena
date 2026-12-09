@@ -1,5 +1,5 @@
 [package]
-name = "hermes_llm"
+name = "athena_llm"
 version = "0.1.0"
 edition = "2021"
 publish.workspace = true

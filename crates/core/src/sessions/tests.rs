@@ -2,8 +2,8 @@
 
 use std::sync::Arc;
 
-use hermes_llm::conversation::message::Message;
-use hermes_runtime::{ProviderConfig, RuntimeConfig};
+use athena_llm::conversation::message::Message;
+use athena_runtime::{ProviderConfig, RuntimeConfig};
 
 use super::*;
 use crate::events::CoreEvent;
@@ -11,13 +11,13 @@ use crate::events::CoreEvent;
 struct Fixture {
     core: Arc<Core>,
     events: tokio::sync::mpsc::UnboundedReceiver<CoreEvent>,
-    work: hermes_testdir::TestDir,
+    work: athena_testdir::TestDir,
     // Last: the runtime above holds files in it until it drops.
-    _data: hermes_testdir::TestDir,
+    _data: athena_testdir::TestDir,
 }
 
 fn fixture() -> Fixture {
-    let data = hermes_testdir::tempdir().unwrap();
+    let data = athena_testdir::tempdir().unwrap();
     let config = RuntimeConfig {
         data_dir: data.path().to_path_buf(),
         ..RuntimeConfig::for_current_user().unwrap()
@@ -27,7 +27,7 @@ fn fixture() -> Fixture {
     Fixture {
         core,
         events,
-        work: hermes_testdir::tempdir().unwrap(),
+        work: athena_testdir::tempdir().unwrap(),
         _data: data,
     }
 }

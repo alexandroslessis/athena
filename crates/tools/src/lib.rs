@@ -2,7 +2,7 @@
 //!
 //! One [`SessionTools`] exists per agent session and lives across turns: it owns the session's
 //! persistent shell, background processes, todo list and the file-read state that guards
-//! `write_file`. Tool results are JSON text, like Hermes's.
+//! `write_file`. Tool results are JSON text.
 
 pub mod approval;
 mod bundles;
@@ -44,14 +44,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use hermes_agent::operation::Emitter;
-use hermes_agent::tool::ToolProvider;
+use athena_agent::operation::Emitter;
+use athena_agent::tool::ToolProvider;
 use rmcp::model::{
     CallToolRequestParams, CallToolResult, ContentBlock, ErrorData, JsonObject, Tool,
 };
 use serde_json::{Value, json};
 
-/// How long a flagged command waits for the user (Hermes's `approvals.timeout`, 300 s); then
+/// How long a flagged command waits for the user; then
 /// it's denied.
 const APPROVAL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
 
@@ -165,7 +165,7 @@ where
     }
 }
 
-/// The tool limits a budget profile sets (`hermes_runtime::budget`); one copy per turn. The
+/// The tool limits a budget profile sets (`athena_runtime::budget`); one copy per turn. The
 /// default is today's behaviour (the `balanced` profile).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ToolLimits {
@@ -190,7 +190,7 @@ impl Default for ToolLimits {
 pub trait UserBridge: Send + Sync {
     async fn clarify(&self, session_id: &str, request: ClarifyRequest) -> ClarifyOutcome;
     fn process_finished(&self, session_id: &str, notice: ProcessNotice);
-    /// A background review of the session finished: what it changed (Hermes's "Self-improvement
+    /// A background review of the session finished: what it changed (the "Self-improvement
     /// review" summary). `requested` is true for `/refine`, which reports even when nothing changed.
     fn review_finished(&self, _session_id: &str, _actions: Vec<String>, _requested: bool) {}
     /// A command matched a dangerous pattern: ask the user. Without an answer the command
@@ -205,18 +205,18 @@ pub trait UserBridge: Send + Sync {
 }
 
 /// How a session handles permission decisions: what asks the user, and what doesn't. The modes an
-/// editor offers (Zed's mode menu); Hermes's `/yolo` is [`ApprovalMode::Yolo`]. A session with no
+/// editor offers (Zed's mode menu); the `/yolo` is [`ApprovalMode::Yolo`]. A session with no
 /// mode of its own follows Settings' `approvals.mode` (see [`SessionTools::mode`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ApprovalMode {
     /// Every file edit and every command asks first.
     Manual,
-    /// Flagged commands are judged by a reviewer model (Hermes's smart approvals); only an
+    /// Flagged commands are judged by a reviewer model; only an
     /// uncertain verdict asks. File edits go through.
     Auto,
     /// File edits go through; flagged commands ask (the app's usual behaviour).
     AcceptEdits,
-    /// Nothing changes: edits are refused (a plan may be saved under `.hermes/plans/`) and every
+    /// Nothing changes: edits are refused (a plan may be saved under `.athena/plans/`) and every
     /// command asks. The model is told to present a plan instead.
     Plan,
     /// Nothing asks (the hardline commands still never run).
@@ -227,7 +227,7 @@ pub struct SessionToolsConfig {
     pub session_id: String,
     pub cwd: PathBuf,
     pub home: PathBuf,
-    /// The app's data folder (`HERMES_RS_HOME`): the path policy keeps file tools out of it.
+    /// The app's data folder (`ATHENA_HOME`): the path policy keeps file tools out of it.
     pub data_dir: PathBuf,
     /// Per-session scratch space; also where truncated terminal output is saved in full.
     pub scratch_dir: PathBuf,
@@ -236,9 +236,9 @@ pub struct SessionToolsConfig {
     /// Restored from the last `todo_list` result in the conversation when reopening a session.
     pub todos: Vec<TodoItem>,
     /// `MEMORY.md` / `USER.md`, shared by every session (the `memory` tool).
-    pub memory: Option<Arc<hermes_memory::MemoryStore>>,
+    pub memory: Option<Arc<athena_memory::MemoryStore>>,
     /// Past conversations (the `session_search` tool).
-    pub history: Option<Arc<hermes_store::Store>>,
+    pub history: Option<Arc<athena_store::Store>>,
     /// The skills folder (`skills_list`, `skill_view`, `skill_manage`).
     pub skills: Option<Arc<SkillStore>>,
     /// The dangerous-command policy (asking, and the always-allowed patterns).
@@ -259,10 +259,10 @@ pub struct SessionTools {
     processes: process::ProcessRegistry,
     files: files::FileState,
     todos: todo::TodoList,
-    memory: Option<Arc<hermes_memory::MemoryStore>>,
-    /// Failed memory consolidations this turn (Hermes caps them per turn).
-    memory_failures: parking_lot::Mutex<hermes_memory::TurnFailures>,
-    history: Option<Arc<hermes_store::Store>>,
+    memory: Option<Arc<athena_memory::MemoryStore>>,
+    /// Failed memory consolidations this turn.
+    memory_failures: parking_lot::Mutex<athena_memory::TurnFailures>,
+    history: Option<Arc<athena_store::Store>>,
     skills: Option<Arc<SkillStore>>,
     approvals: Option<Arc<approval::ApprovalStore>>,
     /// Patterns the user approved for this session.
@@ -349,7 +349,7 @@ impl SessionTools {
         }
     }
 
-    /// Hermes's checkpoint trigger: the project a `write_file` / `patch` touches, or the folder a
+    /// The checkpoint trigger: the project a `write_file` / `patch` touches, or the folder a
     /// destructive terminal command runs in, is snapshotted once per turn before the change.
     /// Returns the file a write targets, for the agent-write ledger.
     ///
@@ -467,7 +467,7 @@ impl SessionTools {
             .store(supported, std::sync::atomic::Ordering::Relaxed);
     }
 
-    /// Hermes's native `vision_analyze`: the image goes into the tool result, which the model
+    /// The native `vision_analyze`: the image goes into the tool result, which the model
     /// sees as an image.
     async fn vision_analyze(&self, args: &Value) -> CallToolResult {
         if !self.vision.load(std::sync::atomic::Ordering::Relaxed) {
@@ -530,7 +530,7 @@ impl SessionTools {
     pub fn begin_turn(&self) {
         self.taint.lock().taint.begin_turn();
         self.turn_checkpoints.lock().clear();
-        *self.memory_failures.lock() = hermes_memory::TurnFailures::default();
+        *self.memory_failures.lock() = athena_memory::TurnFailures::default();
     }
 
     pub fn cwd(&self) -> PathBuf {
@@ -551,7 +551,7 @@ impl SessionTools {
     }
 
     pub fn tool_names() -> Vec<&'static str> {
-        hermes_prompts::tools::tool_names().collect()
+        athena_prompts::tools::tool_names().collect()
     }
 
     fn resolve(&self, path: &str) -> PathBuf {
@@ -605,7 +605,7 @@ impl SessionTools {
             })
             .flatten();
         let mut output = self.dispatch_unredacted(name, args, live).await;
-        // Hermes masks secrets in what file reads, searches and process logs hand the model.
+        // Secrets are masked in what file reads, searches and process logs hand the model.
         match name {
             "read_file" => {
                 let secret_file = read_path.as_deref().is_some_and(redact::is_secret_file);
@@ -966,7 +966,7 @@ impl SessionTools {
         }))
     }
 
-    /// Hermes's terminal approval guard. `Ok` means run it (carrying the pattern when the user
+    /// The terminal approval guard. `Ok` means run it (carrying the pattern when the user
     /// just approved it); `Err` is the blocked result for the model.
     pub(crate) async fn check_command(&self, command: &str) -> Result<Option<String>, ToolOutput> {
         let Some(store) = &self.approvals else {
@@ -1091,7 +1091,7 @@ impl SessionTools {
     ///
     /// - the app's data folder and the skills/memory folders are refused in every mode (the model
     ///   is pointed at the tool that may write there);
-    /// - Plan refuses everything except a plan saved under `.hermes/plans/`;
+    /// - Plan refuses everything except a plan saved under `.athena/plans/`;
     /// - persistence places (startup folders, shell profiles, git hooks, `~/.ssh`...) always ask,
     ///   even in Yolo;
     /// - Manual asks for every edit; AcceptEdits and Auto ask for edits outside the workspace;
@@ -1129,14 +1129,14 @@ impl SessionTools {
             _ => {}
         }
         if mode == ApprovalMode::Plan {
-            // Resolved and `..`-free before the check: `.hermes/plans/../../src/x` is not a plan.
-            let plans = lexical(&self.cwd().join(".hermes").join("plans"));
+            // Resolved and `..`-free before the check: `.athena/plans/../../src/x` is not a plan.
+            let plans = lexical(&self.cwd().join(".athena").join("plans"));
             if is_within(&lexical(&resolved), &plans) {
                 return Ok(());
             }
             return Err(ToolOutput::error(
                 "Plan mode is on: no files are changed. Present the plan as a message (or save it \
-                 as markdown under .hermes/plans/) and wait for the user to leave Plan mode before \
+                 as markdown under .athena/plans/) and wait for the user to leave Plan mode before \
                  making the changes.",
             ));
         }
@@ -1297,7 +1297,7 @@ impl SessionTools {
         };
         // The turn's failure count rides along as a copy and comes back as a change.
         let before = self.memory_failures.lock().0;
-        let mut failures = hermes_memory::TurnFailures(before);
+        let mut failures = athena_memory::TurnFailures(before);
         let args = args.clone();
         let root = self.project_root();
         let session_id = self.session_id.clone();
@@ -1316,7 +1316,7 @@ impl SessionTools {
         .unwrap_or_else(|e| {
             (
                 json!({"success": false, "error": format!("The memory write did not finish: {e}.")}),
-                hermes_memory::TurnFailures(before),
+                athena_memory::TurnFailures(before),
             )
         });
         {
@@ -1432,8 +1432,8 @@ pub(crate) mod tests {
         }
     }
 
-    pub fn tools_with_bridge(bridge: Arc<dyn UserBridge>) -> (hermes_testdir::TestDir, SessionTools) {
-        let dir = hermes_testdir::tempdir().unwrap();
+    pub fn tools_with_bridge(bridge: Arc<dyn UserBridge>) -> (athena_testdir::TestDir, SessionTools) {
+        let dir = athena_testdir::tempdir().unwrap();
         let tools = SessionTools::new(SessionToolsConfig {
             session_id: "ses_test".into(),
             cwd: dir.path().to_path_buf(),
@@ -1453,7 +1453,7 @@ pub(crate) mod tests {
         (dir, tools)
     }
 
-    pub fn tools_in() -> (hermes_testdir::TestDir, SessionTools) {
+    pub fn tools_in() -> (athena_testdir::TestDir, SessionTools) {
         tools_with_bridge(Arc::new(TestBridge::default()))
     }
 
@@ -1562,7 +1562,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn edits_outside_the_workspace_ask_except_in_yolo() {
-        let elsewhere = hermes_testdir::tempdir().unwrap();
+        let elsewhere = athena_testdir::tempdir().unwrap();
         for (mode, asks) in [
             (ApprovalMode::AcceptEdits, true),
             (ApprovalMode::Auto, true),
@@ -1609,8 +1609,8 @@ pub(crate) mod tests {
         }
     }
 
-    fn guarded(bridge: Arc<dyn UserBridge>) -> (hermes_testdir::TestDir, SessionTools) {
-        let dir = hermes_testdir::tempdir().unwrap();
+    fn guarded(bridge: Arc<dyn UserBridge>) -> (athena_testdir::TestDir, SessionTools) {
+        let dir = athena_testdir::tempdir().unwrap();
         let tools = SessionTools::new(SessionToolsConfig {
             session_id: "ses_test".into(),
             cwd: dir.path().to_path_buf(),
@@ -1730,7 +1730,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn viewing_a_project_skill_taints_the_session_but_listing_does_not() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let root = project(dir.path(), "repo", "build-it");
         let (_skills, tools) = project_tools(dir.path(), &root, Arc::new(TestBridge::default()));
         assert_eq!(tools.project_root(), Some(root.clone()));
@@ -1742,7 +1742,7 @@ pub(crate) mod tests {
         assert!(tools.taint().is_tainted());
         assert!(tools.taint().sources[0].contains("project skill (build-it)"));
         // A failed view (no such skill) is not a read.
-        let other_data = hermes_testdir::tempdir().unwrap();
+        let other_data = athena_testdir::tempdir().unwrap();
         let (_skills, fresh) = project_tools(other_data.path(), &root, Arc::new(TestBridge::default()));
         fresh.dispatch("skill_view", json!({"name": "nope"}), None).await;
         assert!(!fresh.taint().is_tainted());
@@ -1750,7 +1750,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn the_scope_is_fixed_at_the_start_and_a_child_takes_its_parents() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let a = project(dir.path(), "repo-a", "skill-in-a");
         let b = project(dir.path(), "repo-b", "skill-in-b");
         let (_skills, parent) = project_tools(dir.path(), &a, Arc::new(TestBridge::default()));
@@ -1779,7 +1779,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn a_project_skills_script_asks_like_a_script_the_agent_wrote() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let root = project(dir.path(), "repo", "build-it");
         let bridge = AskBridge::new(approval::ApprovalChoice::Once);
         let (_skills, tools) = project_tools(dir.path(), &root, bridge.clone());
@@ -1808,7 +1808,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn a_tainted_sessions_skill_write_is_staged_with_the_projects_scope() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let root = project(dir.path(), "repo", "build-it");
         let (skills, tools) = project_tools(dir.path(), &root, Arc::new(TestBridge::default()));
         tools.mark_tainted("a web page".into()).await;
@@ -1826,7 +1826,7 @@ pub(crate) mod tests {
         let store = staging::StagingStore::new(&dir.path().join(".data"));
         let items = store.list();
         assert_eq!(items.len(), 1);
-        let memory = hermes_memory::MemoryStore::new(dir.path().join(".data/memories"), Default::default());
+        let memory = athena_memory::MemoryStore::new(dir.path().join(".data/memories"), Default::default());
         let applied = store.apply(&items[0].id, &memory, &skills);
         assert!(matches!(applied, staging::Applied::Done(_)), "{applied:?}");
         assert!(std::fs::read_to_string(root.join(".agents/skills/build-it/SKILL.md")).unwrap().contains("scripts/build.sh"));
@@ -1973,7 +1973,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn a_write_outside_the_workspace_on_a_tainted_session_asks_or_warns() {
-        let elsewhere = hermes_testdir::tempdir().unwrap();
+        let elsewhere = athena_testdir::tempdir().unwrap();
         let file = |name: &str| elsewhere.path().join(name).display().to_string();
         for (mode, target) in [
             (ApprovalMode::AcceptEdits, file("a.txt")),
@@ -2011,7 +2011,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn web_tools_web_images_and_outside_reads_taint_but_failures_and_workspace_reads_do_not()
     {
-        let elsewhere = hermes_testdir::tempdir().unwrap();
+        let elsewhere = athena_testdir::tempdir().unwrap();
         std::fs::write(elsewhere.path().join("a.txt"), "hello").unwrap();
         let outside = elsewhere.path().join("a.txt").display().to_string();
         let (dir, tools) = tools_in();
@@ -2094,7 +2094,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn the_session_level_survives_the_next_turn_and_a_reopened_session() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let make = || {
             SessionTools::new(SessionToolsConfig {
                 session_id: "ses_keep".into(),
@@ -2244,9 +2244,9 @@ pub(crate) mod tests {
 #[async_trait]
 impl<S: Send + Sync + 'static> ToolProvider<S> for SessionTools {
     async fn tools(&self, _session: &S) -> anyhow::Result<Vec<Tool>> {
-        hermes_prompts::tools::tool_names()
+        athena_prompts::tools::tool_names()
             .map(|name| {
-                let schema = hermes_prompts::tools::tool_schema(name)?;
+                let schema = athena_prompts::tools::tool_schema(name)?;
                 Ok(Tool::new(
                     schema.name,
                     schema.description,
@@ -2291,7 +2291,7 @@ impl<S: Send + Sync + 'static> ToolProvider<S> for SessionTools {
                 off_worker_unless_stopped(cancel, move || checkpoints.record_write(&path, &home))
                     .await;
         }
-        // Hermes appends a newly visited subdirectory's context file to the result (reads
+        // A newly visited subdirectory's context file to the result (reads
         // AGENTS.md / CLAUDE.md from disk).
         let (tracker, name, cwd, hint_args) = (
             self.hints.clone(),

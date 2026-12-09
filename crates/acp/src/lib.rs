@@ -1,10 +1,10 @@
-//! The hermes-rs agent for an editor (Zed, t3code) over the Agent Client Protocol: `hermes-acp.exe`
-//! (`src/bin/hermes-acp.rs`), on stdin and stdout. See `docs/acp/`.
+//! The athena agent for an editor (Zed, t3code) over the Agent Client Protocol: `athena-acp.exe`
+//! (`src/bin/athena-acp.rs`), on stdin and stdout. See `docs/acp/`.
 //!
 //! The ACP server (`acp/`) drives a [`gateway::Gateway`] in this process: the JSON-RPC methods and
-//! events the Tauri page used to speak (Hermes's `tui_gateway` shapes), kept here as the agent's
+//! events the Tauri page used to speak, kept here as the agent's
 //! engine when the Tauri app was retired (Phase 9 CP9.1) and trimmed to what the agent calls. The
-//! other modules turn `hermes_core`'s typed answers into that JSON.
+//! other modules turn `athena_core`'s typed answers into that JSON.
 
 pub mod acp;
 pub mod attachments;
@@ -13,8 +13,8 @@ pub mod gateway;
 pub mod hub;
 pub mod transcript;
 
-// Moved to `hermes_core` (CP1.1); kept under their old paths for the modules that name them.
-pub use hermes_core::{archive, providers};
+// Moved to `athena_core` (CP1.1); kept under their old paths for the modules that name them.
+pub use athena_core::{archive, providers};
 
 /// The app's version, as the gateway reports it.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -41,6 +41,6 @@ pub fn log_missing(call: &str, detail: &str) {
         })
         .unwrap_or(true);
     if first {
-        tracing::info!(target: "hermes_acp::missing", "{call} {detail}");
+        tracing::info!(target: "athena_acp::missing", "{call} {detail}");
     }
 }

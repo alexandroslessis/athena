@@ -1,6 +1,6 @@
 {
   "name": "skill_manage",
-  "description": "Create, update or delete skills (procedural memory). `operations` is an ordered array (one edit = list of one), applied atomically: any failure rolls everything back. create (full SKILL.md; before that skill's other ops), patch (old_string/new_string preferred; `content` alone REPLACES the whole file, skill_view first), write_file/remove_file (supporting files), delete (sole op only). Existing skills are edited wherever they live. Skill description: max 60 chars, 'Use when <trigger>. <behavior>.', never the category name. Write lessons, not logs: imperative rule + why, one rule per lesson, no PR numbers/dates/incident narration. Details: skill_view hermes-tools-guide",
+  "description": "Create, update or delete skills (procedural memory). `operations` is an ordered array (one edit = list of one), applied atomically: any failure rolls everything back. create (full SKILL.md; before that skill's other ops), patch (old_string/new_string preferred; `content` alone REPLACES the whole file, skill_view first), write_file/remove_file (supporting files), delete (sole op only). Existing skills are edited wherever they live. Skill description: max 60 chars, 'Use when <trigger>. <behavior>.', never the category name. Write lessons, not logs: imperative rule + why, one rule per lesson, no PR numbers/dates/incident narration. Details: skill_view athena-tools-guide",
   "parameters": {
     "type": "object",
     "properties": {

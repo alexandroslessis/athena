@@ -1,4 +1,4 @@
-//! Hermes's MCP client (`tools/mcp_tool*.py`, MIT): connects to the configured MCP servers (a
+//! The MCP client (`tools/mcp_tool*.py`, MIT): connects to the configured MCP servers (a
 //! local command over stdio, or a Streamable HTTP URL), lists their tools and offers them to the
 //! agent as `mcp__<server>__<tool>`. Servers connect in the background; a server that fails shows
 //! its error in Settings and its tools are simply absent.
@@ -25,7 +25,7 @@ fn default_true() -> bool {
     true
 }
 
-/// One `mcp_servers` entry (Hermes's keys; also the shape Claude Desktop and Cursor use).
+/// One `mcp_servers` entry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct McpServerConfig {
     /// A local server: the program to run and its arguments.
@@ -52,7 +52,7 @@ pub struct McpServerConfig {
     pub connect_timeout: Option<u64>,
     #[serde(default, skip_serializing_if = "ToolFilter::is_empty")]
     pub tools: ToolFilter,
-    /// Not Hermes's: `true` says the server's results are the user's own (a local notes server),
+    /// `true` says the server's results are the user's own (a local notes server),
     /// so reading them doesn't make the session "careful" (taint, Phase 6). Off by default: what
     /// an MCP server returns may be text a stranger wrote.
     #[serde(default, skip_serializing_if = "is_false")]
@@ -83,7 +83,7 @@ impl ToolFilter {
     }
 }
 
-/// Reads `mcp_servers` as Hermes users write it, or a pasted `{"mcpServers": {...}}`.
+/// Reads `mcp_servers` as users usually write it, or a pasted `{"mcpServers": {...}}`.
 pub fn parse_servers(text: &str) -> Result<BTreeMap<String, McpServerConfig>, String> {
     let value: Value = serde_json::from_str(text).map_err(|e| format!("Not valid JSON: {e}"))?;
     let servers = value
@@ -518,7 +518,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn names_follow_hermes() {
+    fn names_follow_reference() {
         assert_eq!(
             prefixed_name("my-server", "get.time"),
             "mcp__my_server__get_time"
@@ -529,7 +529,7 @@ mod tests {
     }
 
     #[test]
-    fn parses_hermes_and_pasted_configs() {
+    fn parses_athena_and_pasted_configs() {
         let servers = parse_servers(
             r#"{"mcpServers": {"time": {"command": "uvx", "args": ["mcp-server-time"]},
                 "remote": {"url": "https://example.com/mcp", "headers": {"Authorization": "Bearer x"}, "enabled": false}}}"#,
@@ -546,7 +546,7 @@ mod tests {
     }
 
     #[test]
-    fn results_render_like_hermes() {
+    fn results_render_like_reference() {
         let ok = render_result(CallToolResult::success(vec![ContentBlock::text("12:00")]));
         assert_eq!(
             ok.content[0].as_text().unwrap().text,

@@ -39,20 +39,20 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use anyhow::Result;
-use hermes_agent::inference::InferenceRunner;
-use hermes_agent::operation::{
+use athena_agent::inference::InferenceRunner;
+use athena_agent::operation::{
     Emitter, Inference, InferenceInput, MachineEffect, Operation, OperationResult, RunStatus,
     messages_since_kickoff,
 };
-use hermes_agent::tool::ToolOperation;
-use hermes_llm::conversation::message::{Message, MessageContent};
+use athena_agent::tool::ToolOperation;
+use athena_llm::conversation::message::{Message, MessageContent};
 use tokio_util::sync::CancellationToken;
 
 use crate::compress::AutoCompress;
 use crate::ops;
-use crate::session::{HermesEffect, TurnRuntime, TurnSession};
+use crate::session::{AthenaEffect, TurnRuntime, TurnSession};
 
-/// Why a check asked the model again (a recovery or a limit rule of Hermes's turn loop). Counts
+/// Why a check asked the model again. Counts
 /// are 1-based: the first retry is `attempt: 1`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Reason {
@@ -89,7 +89,7 @@ pub enum Next {
 
 /// A check's result: its effects, applied in order, and what follows.
 pub struct Outcome {
-    pub effects: Vec<HermesEffect>,
+    pub effects: Vec<AthenaEffect>,
     pub next: Next,
 }
 
@@ -106,21 +106,21 @@ impl std::fmt::Debug for Outcome {
 pub type Checked = Result<Option<Outcome>>;
 
 /// The turn goes on with `effects`.
-pub fn proceed(effects: impl IntoIterator<Item = HermesEffect>) -> Checked {
+pub fn proceed(effects: impl IntoIterator<Item = AthenaEffect>) -> Checked {
     outcome(effects, Next::Continue)
 }
 
 /// The model is asked again, for `reason`, after `effects`.
-pub fn retry(reason: Reason, effects: impl IntoIterator<Item = HermesEffect>) -> Checked {
+pub fn retry(reason: Reason, effects: impl IntoIterator<Item = AthenaEffect>) -> Checked {
     outcome(effects, Next::Retry(reason))
 }
 
 /// The turn ends with `effects`.
-pub fn done(effects: impl IntoIterator<Item = HermesEffect>) -> Checked {
+pub fn done(effects: impl IntoIterator<Item = AthenaEffect>) -> Checked {
     outcome(effects, Next::Done)
 }
 
-fn outcome(effects: impl IntoIterator<Item = HermesEffect>, next: Next) -> Checked {
+fn outcome(effects: impl IntoIterator<Item = AthenaEffect>, next: Next) -> Checked {
     Ok(Some(Outcome {
         effects: effects.into_iter().collect(),
         next,
@@ -128,7 +128,7 @@ fn outcome(effects: impl IntoIterator<Item = HermesEffect>, next: Next) -> Check
 }
 
 /// An agent-crate step's result as a check's (`ToolOperation`, `InferenceRunner`).
-fn from_operation(result: OperationResult<HermesEffect>) -> Option<Outcome> {
+fn from_operation(result: OperationResult<AthenaEffect>) -> Option<Outcome> {
     match result {
         OperationResult::NotApplicable => None,
         OperationResult::Applied(result) => Some(Outcome {
@@ -197,7 +197,7 @@ enum Status {
 }
 
 struct Pass {
-    effects: Vec<HermesEffect>,
+    effects: Vec<AthenaEffect>,
     status: Status,
 }
 
@@ -212,7 +212,7 @@ pub struct AgentLoop<'a> {
     pub length: ops::LengthContinuation,
     pub empty: ops::EmptyResponseRecovery,
     pub compress: Option<AutoCompress>,
-    pub inference: InferenceRunner<'a, TurnSession, HermesEffect>,
+    pub inference: InferenceRunner<'a, TurnSession, AthenaEffect>,
     /// The run's Stop.
     pub cancel: CancellationToken,
 }
@@ -301,7 +301,7 @@ impl AgentLoop<'_> {
             Check::Budget => self.budget.check(conversation, emit),
             Check::Validate => self.validate.check(conversation, emit),
             Check::Tools => Ok(from_operation(
-                Operation::<TurnSession, HermesEffect>::run(
+                Operation::<TurnSession, AthenaEffect>::run(
                     &self.tools,
                     session,
                     conversation,
@@ -345,7 +345,7 @@ impl AgentLoop<'_> {
     /// (never changed mid-session, so the provider's prompt cache stays valid) and the tools.
     async fn inference_input(&self, session: &TurnSession) -> Result<InferenceInput> {
         Ok(InferenceInput {
-            tools: Operation::<TurnSession, HermesEffect>::inference_tools(&self.tools, session)
+            tools: Operation::<TurnSession, AthenaEffect>::inference_tools(&self.tools, session)
                 .await?,
             prompt_parts: vec![("system".into(), session.system_prompt.clone())],
             moim_parts: Vec::new(),
@@ -358,11 +358,11 @@ impl AgentLoop<'_> {
         check: Check,
         session: &TurnSession,
         emit: &Emitter,
-    ) -> Vec<HermesEffect> {
+    ) -> Vec<AthenaEffect> {
         let conversation = &session.conversation;
         match check {
             Check::Tools => {
-                Operation::<TurnSession, HermesEffect>::finalize_cancellation(
+                Operation::<TurnSession, AthenaEffect>::finalize_cancellation(
                     &self.tools,
                     session,
                     conversation,
@@ -371,7 +371,7 @@ impl AgentLoop<'_> {
                 .await
             }
             Check::Infer => {
-                Operation::<TurnSession, HermesEffect>::finalize_cancellation(
+                Operation::<TurnSession, AthenaEffect>::finalize_cancellation(
                     &self.inference,
                     session,
                     conversation,
@@ -403,7 +403,7 @@ impl AgentLoop<'_> {
             .ok()
             .and_then(interrupted_response);
         if let Some(response) = unanswered {
-            let effects = vec![HermesEffect::from(emit.message(response))];
+            let effects = vec![AthenaEffect::from(emit.message(response))];
             session = save(runtime, session, effects, emit)?;
         }
         for check in PASS {
@@ -420,7 +420,7 @@ impl AgentLoop<'_> {
 fn save(
     runtime: &TurnRuntime,
     session: TurnSession,
-    mut effects: Vec<HermesEffect>,
+    mut effects: Vec<AthenaEffect>,
     emit: &Emitter,
 ) -> Result<TurnSession> {
     if effects.is_empty() {

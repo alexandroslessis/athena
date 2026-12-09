@@ -44,13 +44,13 @@ if ($acpToml -notmatch '(?m)^version = "([^"]+)"' -or $Matches[1] -ne $version) 
     Fail "crates/acp/Cargo.toml disagrees with crates/native/Cargo.toml ($version). Run scripts/bump-version.ps1."
 }
 $lock = Get-Content (Join-Path $root 'Cargo.lock') -Raw
-foreach ($package in @('hermes-native', 'hermes-acp')) {
+foreach ($package in @('athena', 'athena-acp')) {
     if ($lock -notmatch "(?m)name = `"$package`"\r?\nversion = `"([^`"]+)`"" -or $Matches[1] -ne $version) {
         Fail "Cargo.lock disagrees with Cargo.toml for $package ($version). Run scripts/bump-version.ps1."
     }
 }
 $tag = "v$version"
-Step "Releasing Hermes $version as $tag"
+Step "Releasing Athena $version as $tag"
 
 # --- the repository is in a shippable state ----------------------------------------------------
 $branch = (git rev-parse --abbrev-ref HEAD).Trim()
@@ -80,7 +80,7 @@ if ($gh -and -not $DryRun) {
 
 # --- build -------------------------------------------------------------------------------------
 # The Tauri bundle's name; the installer that replaces it (CP9.1: none yet) sets its own.
-$installer = Join-Path $TargetDir "release\bundle\nsis\Hermes_${version}_x64-setup.exe"
+$installer = Join-Path $TargetDir "release\bundle\nsis\Athena_${version}_x64-setup.exe"
 if ($SkipBuild) {
     if (-not (Test-Path $installer)) { Fail "-SkipBuild, but there is no installer at $installer" }
 } elseif ($DryRun) {
@@ -101,7 +101,7 @@ if (Test-Path $installer) {
     $files += $checksum
     Step ("Installer: {0} ({1:N1} MB), sha256 {2}" -f (Split-Path -Leaf $installer), ((Get-Item $installer).Length / 1MB), $hash)
 }
-$arguments = @('release', 'create', $tag) + $files + @('--title', "Hermes $version", '--target', $head)
+$arguments = @('release', 'create', $tag) + $files + @('--title', "Athena $version", '--target', $head)
 if ($Notes) { $arguments += @('--notes-file', $Notes) } else { $arguments += '--generate-notes' }
 if ($Draft) { $arguments += '--draft' }
 

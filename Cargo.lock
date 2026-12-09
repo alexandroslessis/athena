@@ -533,6 +533,279 @@ dependencies = [
 ]
 
 [[package]]
+name = "athena"
+version = "0.4.6"
+dependencies = [
+ "alacritty_terminal",
+ "anyhow",
+ "athena_core",
+ "athena_llm",
+ "athena_memory",
+ "athena_runtime",
+ "athena_store",
+ "athena_testdir",
+ "athena_tools",
+ "base64 0.23.1",
+ "chrono",
+ "dirs 7.0.0",
+ "embed-resource",
+ "gpui-kit",
+ "gpui-pre-wgpu",
+ "ignore",
+ "image",
+ "notify",
+ "raw-window-handle",
+ "rfd",
+ "serde",
+ "serde_json",
+ "similar 3.2.1",
+ "tauri-winrt-notification",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "windows 0.62.2",
+ "wiremock",
+]
+
+[[package]]
+name = "athena-acp"
+version = "0.4.6"
+dependencies = [
+ "anyhow",
+ "athena_core",
+ "athena_llm",
+ "athena_runtime",
+ "athena_store",
+ "athena_testdir",
+ "athena_tools",
+ "chrono",
+ "dirs 7.0.0",
+ "rmcp",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "url",
+ "uuid",
+ "wiremock",
+]
+
+[[package]]
+name = "athena_agent"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "athena_llm",
+ "futures",
+ "rmcp",
+ "schemars",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "tracing-futures",
+ "uuid",
+]
+
+[[package]]
+name = "athena_core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "athena_agent",
+ "athena_llm",
+ "athena_memory",
+ "athena_prompts",
+ "athena_runtime",
+ "athena_store",
+ "athena_testdir",
+ "athena_tools",
+ "base64 0.23.1",
+ "chrono",
+ "dirs 7.0.0",
+ "futures",
+ "image",
+ "keyring",
+ "portable-pty",
+ "rmcp",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "tracing",
+ "uuid",
+ "windows 0.62.2",
+ "wiremock",
+]
+
+[[package]]
+name = "athena_llm"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-stream",
+ "async-trait",
+ "base64 0.23.1",
+ "chrono",
+ "env-lock",
+ "flate2",
+ "futures",
+ "http",
+ "once_cell",
+ "parking_lot",
+ "rand 0.10.2",
+ "regex",
+ "reqwest",
+ "rmcp",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "test-case",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-stream",
+ "tokio-util",
+ "tracing",
+ "unicode-normalization",
+ "url",
+ "uuid",
+ "wiremock",
+ "zstd",
+]
+
+[[package]]
+name = "athena_memory"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "fancy-regex 0.14.0",
+ "parking_lot",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tracing",
+ "unicode-normalization",
+ "uuid",
+]
+
+[[package]]
+name = "athena_prompts"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "athena_memory",
+ "chrono",
+ "serde_json",
+ "tempfile",
+ "tracing",
+]
+
+[[package]]
+name = "athena_runtime"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "athena_agent",
+ "athena_llm",
+ "athena_memory",
+ "athena_prompts",
+ "athena_store",
+ "athena_testdir",
+ "athena_tools",
+ "base64 0.23.1",
+ "chrono",
+ "dirs 7.0.0",
+ "futures",
+ "http",
+ "ignore",
+ "image",
+ "parking_lot",
+ "regex",
+ "rmcp",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "uuid",
+ "wiremock",
+]
+
+[[package]]
+name = "athena_store"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "athena_llm",
+ "chrono",
+ "parking_lot",
+ "rmcp",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "athena_testdir"
+version = "0.1.0"
+dependencies = [
+ "tempfile",
+]
+
+[[package]]
+name = "athena_tools"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "athena_agent",
+ "athena_llm",
+ "athena_memory",
+ "athena_prompts",
+ "athena_store",
+ "athena_testdir",
+ "base64 0.23.1",
+ "chrono",
+ "dirs 7.0.0",
+ "fancy-regex 0.14.0",
+ "futures",
+ "ignore",
+ "image",
+ "parking_lot",
+ "regex",
+ "reqwest",
+ "rmcp",
+ "rusqlite",
+ "rust-embed",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "similar 3.2.1",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "toml 0.9.8",
+ "tracing",
+ "unicode-normalization",
+ "url",
+ "uuid",
+ "windows 0.62.2",
+]
+
+[[package]]
 name = "atomic"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3567,278 +3840,6 @@ name = "heck"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
-
-[[package]]
-name = "hermes-acp"
-version = "0.4.6"
-dependencies = [
- "anyhow",
- "chrono",
- "dirs 7.0.0",
- "hermes_core",
- "hermes_llm",
- "hermes_runtime",
- "hermes_store",
- "hermes_testdir",
- "hermes_tools",
- "rmcp",
- "serde",
- "serde_json",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "url",
- "uuid",
- "wiremock",
-]
-
-[[package]]
-name = "hermes-native"
-version = "0.4.6"
-dependencies = [
- "alacritty_terminal",
- "anyhow",
- "base64 0.23.1",
- "chrono",
- "dirs 7.0.0",
- "gpui-kit",
- "gpui-pre-wgpu",
- "hermes_core",
- "hermes_llm",
- "hermes_memory",
- "hermes_runtime",
- "hermes_store",
- "hermes_testdir",
- "hermes_tools",
- "ignore",
- "image",
- "notify",
- "raw-window-handle",
- "rfd",
- "serde",
- "serde_json",
- "similar 3.2.1",
- "tauri-winrt-notification",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "windows 0.62.2",
- "wiremock",
-]
-
-[[package]]
-name = "hermes_agent"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "async-trait",
- "futures",
- "hermes_llm",
- "rmcp",
- "schemars",
- "serde_json",
- "tempfile",
- "tokio",
- "tokio-util",
- "tracing",
- "tracing-futures",
- "uuid",
-]
-
-[[package]]
-name = "hermes_core"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "async-trait",
- "base64 0.23.1",
- "chrono",
- "dirs 7.0.0",
- "futures",
- "hermes_agent",
- "hermes_llm",
- "hermes_memory",
- "hermes_prompts",
- "hermes_runtime",
- "hermes_store",
- "hermes_testdir",
- "hermes_tools",
- "image",
- "keyring",
- "portable-pty",
- "rmcp",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2",
- "tokio",
- "tracing",
- "uuid",
- "windows 0.62.2",
- "wiremock",
-]
-
-[[package]]
-name = "hermes_llm"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "async-stream",
- "async-trait",
- "base64 0.23.1",
- "chrono",
- "env-lock",
- "flate2",
- "futures",
- "http",
- "once_cell",
- "parking_lot",
- "rand 0.10.2",
- "regex",
- "reqwest",
- "rmcp",
- "serde",
- "serde_json",
- "tempfile",
- "test-case",
- "thiserror 2.0.21",
- "tokio",
- "tokio-stream",
- "tokio-util",
- "tracing",
- "unicode-normalization",
- "url",
- "uuid",
- "wiremock",
- "zstd",
-]
-
-[[package]]
-name = "hermes_memory"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "fancy-regex 0.14.0",
- "parking_lot",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "tracing",
- "unicode-normalization",
- "uuid",
-]
-
-[[package]]
-name = "hermes_prompts"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "chrono",
- "hermes_memory",
- "serde_json",
- "tempfile",
- "tracing",
-]
-
-[[package]]
-name = "hermes_runtime"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "async-trait",
- "base64 0.23.1",
- "chrono",
- "dirs 7.0.0",
- "futures",
- "hermes_agent",
- "hermes_llm",
- "hermes_memory",
- "hermes_prompts",
- "hermes_store",
- "hermes_testdir",
- "hermes_tools",
- "http",
- "ignore",
- "image",
- "parking_lot",
- "regex",
- "rmcp",
- "rusqlite",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "tokio-util",
- "tracing",
- "uuid",
- "wiremock",
-]
-
-[[package]]
-name = "hermes_store"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "chrono",
- "hermes_llm",
- "parking_lot",
- "rmcp",
- "rusqlite",
- "serde",
- "serde_json",
- "tempfile",
- "tracing",
- "uuid",
-]
-
-[[package]]
-name = "hermes_testdir"
-version = "0.1.0"
-dependencies = [
- "tempfile",
-]
-
-[[package]]
-name = "hermes_tools"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "async-trait",
- "base64 0.23.1",
- "chrono",
- "dirs 7.0.0",
- "fancy-regex 0.14.0",
- "futures",
- "hermes_agent",
- "hermes_llm",
- "hermes_memory",
- "hermes_prompts",
- "hermes_store",
- "hermes_testdir",
- "ignore",
- "image",
- "parking_lot",
- "regex",
- "reqwest",
- "rmcp",
- "rusqlite",
- "rust-embed",
- "serde",
- "serde_json",
- "serde_yaml",
- "similar 3.2.1",
- "tempfile",
- "tokio",
- "tokio-util",
- "toml 0.9.8",
- "tracing",
- "unicode-normalization",
- "url",
- "uuid",
- "windows 0.62.2",
-]
 
 [[package]]
 name = "hermit-abi"

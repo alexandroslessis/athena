@@ -4,8 +4,8 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use hermes_runtime::{ProviderConfig, RuntimeConfig, TurnOptions};
-use hermes_store::SessionRecord;
+use athena_runtime::{ProviderConfig, RuntimeConfig, TurnOptions};
+use athena_store::SessionRecord;
 use serde_json::{Value, json};
 use wiremock::matchers::{body_partial_json, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -17,17 +17,17 @@ struct Fixture {
     core: Arc<Core>,
     server: MockServer,
     session: String,
-    _work: hermes_testdir::TestDir,
+    _work: athena_testdir::TestDir,
     // Last: the core holds files in it until it drops.
-    _data: hermes_testdir::TestDir,
+    _data: athena_testdir::TestDir,
 }
 
 /// A core whose one endpoint is a mock server listing `models` at `/v1/models`.
 async fn fixture(model: &str, models: Value) -> Fixture {
     let server = MockServer::start().await;
     get(&server, "/v1/models", json!({ "data": models })).await;
-    let data = hermes_testdir::tempdir().unwrap();
-    let work = hermes_testdir::tempdir().unwrap();
+    let data = athena_testdir::tempdir().unwrap();
+    let work = athena_testdir::tempdir().unwrap();
     let base_url = format!("{}/v1", server.uri());
     std::fs::write(
         data.path().join("config.json"),

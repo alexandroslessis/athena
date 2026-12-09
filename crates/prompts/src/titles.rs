@@ -1,4 +1,4 @@
-//! Hermes's session titles (`agent/title_generator.py`, MIT): a short model-written name from the
+//! The session titles: a short model-written name from the
 //! opening message.
 
 /// `MAX_TITLE_INPUT_CHARS`.

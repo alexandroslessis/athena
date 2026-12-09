@@ -1,4 +1,4 @@
-//! The composer's model over a real `hermes_core::Core` on a temporary data folder and a mock
+//! The composer's model over a real `athena_core::Core` on a temporary data folder and a mock
 //! provider (wiremock): it sends, queues behind a running turn, removes a queued prompt, stops,
 //! picks a model that applies from the next turn, and starts a new thread from the new-thread
 //! screen, through [`CoreBackend`] and the app model as the app wires them. No window: the models
@@ -13,8 +13,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui_kit::{AppContext as _, Entity, HeadlessAppContext};
-use hermes_core::Core;
-use hermes_runtime::RuntimeConfig;
+use athena_core::Core;
+use athena_runtime::RuntimeConfig;
 use serde_json::{Value, json};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
@@ -68,9 +68,9 @@ struct World {
     // Drop order: the models and the core first, then the server, the runtime, the folders.
     _server: MockServer,
     _runtime: tokio::runtime::Runtime,
-    _work: hermes_testdir::TestDir,
+    _work: athena_testdir::TestDir,
     // Last: the runtime above holds files in it until it drops.
-    _data: hermes_testdir::TestDir,
+    _data: athena_testdir::TestDir,
 }
 
 fn world() -> World {
@@ -90,8 +90,8 @@ fn world_with<R: Respond + 'static>(
         .enable_all()
         .build()
         .unwrap();
-    let data = hermes_testdir::tempdir().unwrap();
-    let work = hermes_testdir::tempdir().unwrap();
+    let data = athena_testdir::tempdir().unwrap();
+    let work = athena_testdir::tempdir().unwrap();
     let (release, hold) = std::sync::mpsc::channel();
     let server = runtime.block_on(async {
         let server = MockServer::start().await;
@@ -130,13 +130,13 @@ fn world_with<R: Respond + 'static>(
             Some(work.path().display().to_string()),
         )
         .unwrap();
-    let provider = hermes_runtime::ProviderConfig {
+    let provider = athena_runtime::ProviderConfig {
         id: "mock".into(),
         base_url: format!("{}/v1", server.uri()),
         api_key: Some("key".into()),
     };
     let (record, _) = core
-        .create_session(hermes_core::NewSession {
+        .create_session(athena_core::NewSession {
             provider,
             model: "mock".into(),
             cwd: work.path().to_path_buf(),
@@ -302,8 +302,8 @@ fn the_composer_sends_queues_removes_and_a_queued_prompt_runs_after_the_turn_on_
     let stored = w.core.runtime().store().load_messages(&w.session).unwrap();
     let typed: Vec<String> = stored
         .iter()
-        .filter(|m| hermes_core::transcript::is_typed(m))
-        .map(hermes_runtime::preinject::user_text)
+        .filter(|m| athena_core::transcript::is_typed(m))
+        .map(athena_runtime::preinject::user_text)
         .collect();
     assert_eq!(typed, ["first", "second"], "the removed prompt never ran");
     // The context meter has numbers once a call reported its usage.
@@ -375,7 +375,7 @@ fn a_model_and_a_mode_picked_during_a_turn_apply_from_the_next_turn_on_a_real_co
     assert_eq!(record.model, "mock", "the running turn keeps its model");
     assert_eq!(
         w.core.runtime().approval_mode(&w.session),
-        hermes_tools::ApprovalMode::Plan,
+        athena_tools::ApprovalMode::Plan,
         "the mode is the session's at once"
     );
     assert_eq!(w.core.effort(&w.session), "high");
@@ -425,7 +425,7 @@ fn a_model_and_a_mode_picked_during_a_turn_apply_from_the_next_turn_on_a_real_co
 fn the_branch_is_read_in_the_threads_folder_and_never_for_a_scratch_one() {
     use crate::model::Backend as _;
     use crate::model::backend::CompletionScope;
-    use hermes_core::git::{Head, git};
+    use athena_core::git::{Head, git};
     let w = world();
     let backend = CoreBackend::new(w.core.clone());
     let thread = CompletionScope::Thread(w.session.clone());
@@ -440,7 +440,7 @@ fn the_branch_is_read_in_the_threads_folder_and_never_for_a_scratch_one() {
     }
     // A repository around the data folder is not the scratch thread's.
     git(w._data.path(), &["init", "-q", "-b", "data-branch"]);
-    let provider = hermes_runtime::ProviderConfig {
+    let provider = athena_runtime::ProviderConfig {
         id: "mock".into(),
         base_url: "http://127.0.0.1:1/v1".into(),
         api_key: None,
@@ -505,7 +505,7 @@ fn a_new_thread_from_the_new_thread_screen_is_made_opened_and_answered_on_a_real
     assert_eq!(user_rows(&mut w.cx, &thread), ["build it"]);
     assert_eq!(
         w.core.runtime().approval_mode(&id),
-        hermes_tools::ApprovalMode::Manual,
+        athena_tools::ApprovalMode::Manual,
         "the mode picked on the screen went to the new thread"
     );
 }
@@ -518,7 +518,7 @@ fn a_prompt_with_a_mention_an_image_and_a_file_reaches_the_provider_and_the_stor
     let (composer, thread) = w.open();
     w.release.take();
     // An image and another file, from outside the thread's folder.
-    let outside = hermes_testdir::tempdir().unwrap();
+    let outside = athena_testdir::tempdir().unwrap();
     let image = outside.path().join("shot.png");
     std::fs::write(&image, super::attach::test_png(40, 30)).unwrap();
     let log = outside.path().join("log.txt");
@@ -558,7 +558,7 @@ fn a_prompt_with_a_mention_an_image_and_a_file_reaches_the_provider_and_the_stor
     assert!(
         w._work
             .path()
-            .join(".hermes")
+            .join(".athena")
             .join("attachments")
             .join("log.txt")
             .is_file(),
@@ -572,16 +572,16 @@ fn a_prompt_with_a_mention_an_image_and_a_file_reaches_the_provider_and_the_stor
     assert_eq!(saved.len(), 1);
     // What the store holds: the typed text with the file's reference, and the image.
     let stored = w.core.runtime().store().load_messages(&w.session).unwrap();
-    let typed: Vec<&hermes_llm::conversation::message::Message> = stored
+    let typed: Vec<&athena_llm::conversation::message::Message> = stored
         .iter()
-        .filter(|m| hermes_core::transcript::is_typed(m))
+        .filter(|m| athena_core::transcript::is_typed(m))
         .collect();
     assert_eq!(typed.len(), 1);
     // The message starts with what was typed and the reference the send added (what follows is
     // the runtime's expansion of both).
-    let text = hermes_runtime::preinject::user_text(typed[0]);
+    let text = athena_runtime::preinject::user_text(typed[0]);
     assert!(
-        text.starts_with("look at @file:notes.txt\n\n@file:.hermes/attachments/log.txt\n\n"),
+        text.starts_with("look at @file:notes.txt\n\n@file:.athena/attachments/log.txt\n\n"),
         "{text}"
     );
     assert_eq!(crate::model::backend::images_of(Some(typed[0])).len(), 1);
@@ -660,7 +660,7 @@ fn a_file_over_the_limit_or_a_stopped_copy_leaves_nothing_on_a_real_core() {
     use crate::model::Backend as _;
     let w = world();
     let backend = CoreBackend::new(w.core.clone());
-    let outside = hermes_testdir::tempdir().unwrap();
+    let outside = athena_testdir::tempdir().unwrap();
     let big = outside.path().join("big.bin");
     std::fs::write(&big, vec![7u8; 4096]).unwrap();
     let limits = super::attach::Limits {
@@ -678,7 +678,7 @@ fn a_file_over_the_limit_or_a_stopped_copy_leaves_nothing_on_a_real_core() {
         ..Default::default()
     };
     let copies = || {
-        std::fs::read_dir(w._work.path().join(".hermes").join("attachments"))
+        std::fs::read_dir(w._work.path().join(".athena").join("attachments"))
             .map(|d| d.count())
             .unwrap_or(0)
     };
@@ -712,7 +712,7 @@ fn the_core_refuses_an_image_that_is_not_one_and_nothing_is_sent_on_a_real_core(
     w.release.take();
     // A file with an image's name that the core's sniffing refuses at send time (the strip's
     // own check is lighter: it decodes a thumbnail, which fails first).
-    let outside = hermes_testdir::tempdir().unwrap();
+    let outside = athena_testdir::tempdir().unwrap();
     let image = outside.path().join("fake.png");
     std::fs::write(&image, b"not an image").unwrap();
     let failures = Rc::new(RefCell::new(Vec::<ComposerEvent>::new()));
@@ -747,7 +747,7 @@ fn a_send_the_core_refuses_leaves_no_copies_behind_on_a_real_core() {
     let (composer, thread) = w.open();
     w.release.take();
     // A file (copied first into the thread's folder) and an image that is broken by send time.
-    let outside = hermes_testdir::tempdir().unwrap();
+    let outside = athena_testdir::tempdir().unwrap();
     let log = outside.path().join("log.txt");
     std::fs::write(&log, "LOG\n").unwrap();
     let image = outside.path().join("later.png");
@@ -787,7 +787,7 @@ fn a_send_the_core_refuses_leaves_no_copies_behind_on_a_real_core() {
     });
     // The copy of log.txt made before the image was refused is gone again, no image was saved,
     // the attachments stay in the strip and nothing reached the thread.
-    let copies: Vec<_> = std::fs::read_dir(w._work.path().join(".hermes").join("attachments"))
+    let copies: Vec<_> = std::fs::read_dir(w._work.path().join(".athena").join("attachments"))
         .map(|d| d.flatten().map(|e| e.file_name()).collect())
         .unwrap_or_default();
     assert!(copies.is_empty(), "{copies:?}");

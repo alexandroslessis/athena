@@ -1,17 +1,15 @@
-//! Capabilities ▸ Tools: the agent's tools in Hermes's toolsets, each switchable. A toolset switched
+//! Capabilities ▸ Tools: the agent's tools in the toolsets, each switchable. A toolset switched
 //! off is kept in `desktop-config.json` (`disabled_toolsets`) and its tools are neither offered to the model
 //! nor run, from the next turn on (subagents included).
 //!
-//! Hermes: `hermes_cli/web_routers/tools.py` (`/api/tools/toolsets*`), `hermes_cli/tools_config.py`
-//! (`CONFIGURABLE_TOOLSETS`: names, labels, descriptions); Hermes keeps the enabled set per
-//! platform (`platform_toolsets`), this keeps the disabled ones.
+//! This keeps the disabled toolsets, not the enabled ones.
 
 use serde_json::Value;
 
 /// The config key the switched-off toolsets are kept under.
 pub const CONFIG_KEY: &str = "disabled_toolsets";
 
-/// `(name, label, description, tools)`: Hermes's toolsets that this runtime has tools for.
+/// `(name, label, description, tools)`: the toolsets that this runtime has tools for.
 pub const TOOLSETS: [(&str, &str, &str, &[&str]); 10] = [
     (
         "web",
@@ -142,7 +140,7 @@ mod tests {
         seen.sort_unstable();
         seen.dedup();
         assert_eq!(seen.len(), total, "a tool in two toolsets");
-        let mut runtime: Vec<&str> = hermes_tools::SessionTools::tool_names();
+        let mut runtime: Vec<&str> = athena_tools::SessionTools::tool_names();
         runtime.sort_unstable();
         assert_eq!(seen, runtime, "the runtime's tools and the toolsets differ");
     }

@@ -9,15 +9,15 @@ license = "GPL-3.0-or-later"
 
 [workspace.dependencies]
 # Our own crates.
-hermes_agent = { path = "crates/agent" }
-hermes_core = { path = "crates/core" }
-hermes_memory = { path = "crates/memory" }
-hermes_llm = { path = "crates/llm" }
-hermes_prompts = { path = "crates/prompts" }
-hermes_runtime = { path = "crates/runtime" }
-hermes_store = { path = "crates/store" }
-hermes_tools = { path = "crates/tools" }
-hermes_testdir = { path = "crates/testdir" }
+athena_agent = { path = "crates/agent" }
+athena_core = { path = "crates/core" }
+athena_memory = { path = "crates/memory" }
+athena_llm = { path = "crates/llm" }
+athena_prompts = { path = "crates/prompts" }
+athena_runtime = { path = "crates/runtime" }
+athena_store = { path = "crates/store" }
+athena_tools = { path = "crates/tools" }
+athena_testdir = { path = "crates/testdir" }
 
 # Our own choices.
 # Versions for the Goose-derived crates follow Goose's root Cargo.toml.

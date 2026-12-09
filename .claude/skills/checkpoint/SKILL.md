@@ -19,13 +19,13 @@ files. That is what makes this setup cheap.
 | | Backend (`backend`) | Native UI (`native`) |
 |---|---|---|
 | Plan | `docs/backend/PHASES.md` | `docs/native-ui/PHASES.md` (and its `README.md`) |
-| Worktree `<WT>` | `C:\Users\alexandros\repos\hermes-rs-p<N>` | `C:\Users\alexandros\repos\hermes-rs-n<N>` |
+| Worktree `<WT>` | `C:\Users\alexandros\repos\athena-p<N>` | `C:\Users\alexandros\repos\athena-n<N>` |
 | Branch | `backend/p<N>-<slug>` | `native/p<N>-<slug>` |
 | Progress note | `docs/backend/progress/phase-<N>.md` | `docs/native-ui/progress/phase-<N>.md` |
 | Commit prefix | `backend p<N> cp<x>:` | `native p<N> cp<x>:` |
 | Models | phase map's *Coding* column; reviewer Opus | the *Roles and models* table (Implement and Review columns) |
 | Extra checks | request-budget assertions in `turns.rs` | `scripts/native/check.ps1` (from CP0.2 on); visual check step |
-| Live instance | `scripts/perf/perf.ps1` (port 47810) | `HERMES_RS_HOME=target/native-test` |
+| Live instance | `scripts/perf/perf.ps1` (port 47810) | `ATHENA_HOME=target/native-test` |
 
 Which plan: the one the user names ("native CP0.1", "backend CP3.1"). If they don't name one, use
 the plan in which that checkpoint is still open; if it is open in both, ask. Below, `<PLAN>`,
@@ -68,9 +68,9 @@ model: `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>` (or `Claude Son
 3. Worktree: `<WT>` on branch `<BRANCH>` (slug: one or two words from the phase title, e.g.
    `p3-budget`, `p4-thread`). If the phase already has a worktree (see `git worktree list` or the
    progress note's `Worktree:` line), reuse it. Otherwise:
-   `git worktree add ../hermes-rs-p<N> -b backend/p<N>-<slug> main` (backend) or
-   `git worktree add ../hermes-rs-n<N> -b native/p<N>-<slug> main` (native).
-   Backend Phase 13's sub-phases each get their own: `hermes-rs-p13a`, branch `backend/p13a-<slug>`.
+   `git worktree add ../athena-p<N> -b backend/p<N>-<slug> main` (backend) or
+   `git worktree add ../athena-n<N> -b native/p<N>-<slug> main` (native).
+   Backend Phase 13's sub-phases each get their own: `athena-p13a`, branch `backend/p13a-<slug>`.
 
 Don't use the Agent tool's `isolation: "worktree"`: it invents its own branch and path, and the
 reviewer must work in the implementer's worktree.
@@ -86,7 +86,7 @@ You are the implementer for checkpoint CP<N>.<x> of <PLAN> (Phase <N>: <title>).
 
 Work ONLY in the worktree <WT> (branch <BRANCH>). Your shell may start elsewhere: use absolute
 paths, `git -C <WT>`, and run cargo from <WT> (`cd <WT>` at the start of every command). Never edit
-files in C:\Users\alexandros\repos\hermes-rs itself.
+files in C:\Users\alexandros\repos\athena itself.
 
 Read, in this order and from <WT>: AGENTS.md (whole), <PLAN> (the intro, "How the work is run",
 and Phase <N>), <native only: docs/native-ui/README.md>, <NOTE> if it exists, and the docs
@@ -97,11 +97,11 @@ or done criteria>. Do the steps in order. Don't start the next checkpoint.
 
 Stop at the checkpoint, per the plan's checkpoint protocol:
 - the checkpoint's tests pass; `cargo build --workspace` too if shared crates changed. Always
-  CARGO_TARGET_DIR=target/claude. Never touch the user's running app or %APPDATA%\hermes-rs.
+  CARGO_TARGET_DIR=target/claude. Never touch the user's running app or %APPDATA%\athena.
   <backend: live checks use scripts/perf/perf.ps1 (port 47810).>
   <native: run scripts/native/check.ps1 (once it exists) and list in the progress note every
   snapshot difference it reports with the paths of its .diff.png/.actual.png files. Our instance
-  runs with HERMES_RS_HOME=target/native-test. Don't look at images yourself unless a test needs
+  runs with ATHENA_HOME=target/native-test. Don't look at images yourself unless a test needs
   it; a separate check does that. Cite the t3code source in the header of every module that copies
   a layout. Don't accept new snapshot baselines (UPDATE_SNAPSHOTS) for screens you changed: list
   them, the visual check and the reviewer decide.>
@@ -157,7 +157,7 @@ You are the reviewer for checkpoint CP<N>.<x> of <PLAN> (Phase <N>: <title>). Yo
 this code; review it with fresh eyes.
 
 Work ONLY in the worktree <WT> (branch <BRANCH>). Use absolute paths, `git -C <WT>`, and run cargo
-from <WT>. Never edit files in C:\Users\alexandros\repos\hermes-rs itself.
+from <WT>. Never edit files in C:\Users\alexandros\repos\athena itself.
 
 Read from <WT>: AGENTS.md (whole), <PLAN> ("How the work is run" and Phase <N>), <native only:
 docs/native-ui/README.md>, <NOTE>, then the uncommitted diff (`git -C <WT> status`, `git -C <WT>
@@ -172,10 +172,9 @@ diff`, and read every untracked file).
    - the checkpoint's review focus or done criteria: <paste it>, point by point, each answered
      with evidence;
    - the ground rules in AGENTS.md: protocol shapes unchanged unless ported, store schema frozen,
-     no blocking work on async workers, prompt caching (nothing per-turn in the system prompt),
-     module docs say where we deviate from Hermes;
+     no blocking work on async workers, prompt caching (nothing per-turn in the system prompt);
    - <backend: request-budget assertions in turns.rs where request counts changed;>
-   - <native: views never call the runtime (only hermes_core through the app's models); no Zed
+   - <native: views never call the runtime (only athena_core through the app's models); no Zed
      code outside gpui-kit; t3code cited in module headers; new UI has layout assertions, gallery
      stories and snapshots; the Tauri app's tests and the ACP tests still pass; every
      "unexpected" line of the visual check is fixed or explained; accept snapshot baselines

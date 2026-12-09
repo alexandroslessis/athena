@@ -3,12 +3,12 @@
 
 use std::sync::{Arc, Mutex};
 
-use hermes_llm::api_client::{ApiClient, AuthMethod};
-use hermes_llm::base::Provider;
-use hermes_llm::conversation::message::Message;
-use hermes_llm::model::ModelConfig;
-use hermes_llm::observer::{self, Outcome, Purpose, RequestContext, RequestMeta, RequestObserver};
-use hermes_llm::openai_compatible::OpenAiCompatibleProvider;
+use athena_llm::api_client::{ApiClient, AuthMethod};
+use athena_llm::base::Provider;
+use athena_llm::conversation::message::Message;
+use athena_llm::model::ModelConfig;
+use athena_llm::observer::{self, Outcome, Purpose, RequestContext, RequestMeta, RequestObserver};
+use athena_llm::openai_compatible::OpenAiCompatibleProvider;
 use serde_json::json;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -56,7 +56,7 @@ fn provider_for(server: &MockServer) -> OpenAiCompatibleProvider {
     OpenAiCompatibleProvider::new("test".into(), client, String::new())
 }
 
-async fn ask(provider: &OpenAiCompatibleProvider) -> Result<(), hermes_llm::errors::ProviderError> {
+async fn ask(provider: &OpenAiCompatibleProvider) -> Result<(), athena_llm::errors::ProviderError> {
     provider
         .complete(
             &ModelConfig::new("test-model"),
@@ -171,6 +171,6 @@ async fn a_loopback_server_is_told_the_purpose_in_a_header() {
     // A request with no context carries no purpose header.
     ask(&provider_for(&server)).await.unwrap();
     let received = server.received_requests().await.unwrap();
-    assert_eq!(received[0].headers.get("x-hermes-rs-purpose").unwrap(), "curator");
-    assert!(received[1].headers.get("x-hermes-rs-purpose").is_none());
+    assert_eq!(received[0].headers.get("x-athena-purpose").unwrap(), "curator");
+    assert!(received[1].headers.get("x-athena-purpose").is_none());
 }

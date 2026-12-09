@@ -1,12 +1,11 @@
 //! The page's JSON-RPC methods as a type: `Request` (one variant per method this backend serves,
 //! tagged by `method`, its params as `params`) and `RpcError` (the three codes the page reads).
 //!
-//! Hermes's `tui_gateway/server.py` routes by a dict of method name to handler; the page's side is
-//! `apps/desktop/src/api/canonical-protocol.ts`. A name that is not a variant is -32601 ("not
+//! A name that is not a variant is -32601 ("not
 //! here", ground rule 5): `Request::parse` answers it, with the old message, for any spelling
 //! that is not exactly a served name (other case, spaces, empty).
 //!
-//! Params are **lenient on purpose**. Hermes's page sends loose JSON (a missing field, a number
+//! Params are **lenient on purpose**. the page sends loose JSON (a missing field, a number
 //! where a string was expected, `null` params, an object with fields a method ignores) and the
 //! handlers always read it as `params["field"].as_str()...`, so the old backend never answered
 //! "invalid params" for the shape of the JSON itself: a field of the wrong type was the same as an

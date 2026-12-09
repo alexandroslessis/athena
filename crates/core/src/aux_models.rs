@@ -1,21 +1,17 @@
-//! Settings ▸ Model ▸ Auxiliary: which model runs each side job. Four of Hermes's slots are jobs
-//! hermes-rs runs: compression (context summaries), approval (judging flagged commands under
+//! Settings ▸ Model ▸ Auxiliary: which model runs each side job. Four of the slots are jobs
+//! athena runs: compression (context summaries), approval (judging flagged commands under
 //! smart approvals), title generation and the background review (memories and skills after a
 //! turn). Each follows the session's model ("auto") until a model is picked for it, with its own
 //! reasoning effort if one is chosen.
 //!
 //! The choices live in `config.json` `aux_models` (the GPUI app's place and names: `compression`,
-//! `approval`, `titles`, `review`), each `{provider, model, effort?}`, so both apps agree. Hermes's
-//! other slots (vision, MCP, the skills hub, voice, kanban, the curator's consolidation) are jobs
-//! this backend doesn't run with a model; their rows are hidden (`hide.css`).
+//! `approval`, `titles`, `review`), each `{provider, model, effort?}`, so both apps agree. Other
+//! slots (vision, MCP, the skills hub, voice, kanban, the curator's consolidation) are jobs
+//! this backend doesn't run with a model.
 //!
-//! Hermes: `hermes_cli/web_routers/models.py` (`get_auxiliary_models`),
-//! `hermes_cli/web_server_config.py` (`_apply_aux_assignment_sync`, `_AUX_TASK_SLOTS`).
-//!
-//! Hermes-rs, diverged (backend v2 Phase 4): [`local_servers`] / [`use_local`] are ours, not
-//! Hermes's contract: one click puts every side job on a local model server so they stop costing
-//! requests on the main provider's quota. The page reaches them only through patch 0023; Hermes's
-//! own routes keep their shapes.
+//! Athena, diverged (backend v2 Phase 4): [`local_servers`] / [`use_local`] are ours, not
+//! The contract: one click puts every side job on a local model server so they stop costing
+//! requests on the main provider's quota.
 //!
 //! Typed inputs and outputs and [`AuxError`]; the page's JSON is `crates/desktop/src/aux_models.rs`.
 
@@ -25,7 +21,7 @@ use serde_json::{Value, json};
 
 use crate::providers::{ModelChoice, Settings};
 
-/// One side job: Hermes's slot name, its key in `config.json` `aux_models`, and, for a slot the
+/// One side job: the slot name, its key in `config.json` `aux_models`, and, for a slot the
 /// page doesn't list itself, the label and hint it shows (as for a plugin's task).
 pub struct Task {
     pub slot: &'static str,
@@ -59,7 +55,7 @@ pub const TASKS: [Task; 4] = [
     },
 ];
 
-/// Hermes's reasoning levels (`hermes_constants.VALID_REASONING_EFFORTS`, plus `none`).
+/// The reasoning levels, `none` included.
 pub const EFFORTS: [&str; 6] = ["none", "minimal", "low", "medium", "high", "xhigh"];
 
 /// Why an assignment failed. The gateway answers 400 and 500 for these.
@@ -288,7 +284,7 @@ pub struct LocalServer {
 
 /// The chat models of a server (embedding models left out, sorted), or `None` when it doesn't
 /// answer within [`PROBE_TIMEOUT`].
-async fn probe(provider: hermes_runtime::ProviderConfig) -> Option<Vec<String>> {
+async fn probe(provider: athena_runtime::ProviderConfig) -> Option<Vec<String>> {
     let listed = tokio::time::timeout(PROBE_TIMEOUT, provider.list_models()).await;
     let Ok(Ok(models)) = listed else {
         return None;
@@ -347,7 +343,7 @@ pub async fn local_servers(data_dir: &Path, well_known: &[(&str, &str, &str)]) -
             {
                 continue;
             }
-            let runtime = hermes_runtime::ProviderConfig {
+            let runtime = athena_runtime::ProviderConfig {
                 id: id.clone(),
                 base_url: base_url.clone(),
                 api_key: None,
@@ -471,10 +467,10 @@ pub fn runtime_model(
     settings: &Settings,
     choice: Option<&ModelChoice>,
     context: &dyn Fn(&str, &str) -> Option<usize>,
-) -> Option<hermes_runtime::AuxModel> {
+) -> Option<athena_runtime::AuxModel> {
     let choice = choice?;
     let provider = settings.provider(&choice.provider)?;
-    Some(hermes_runtime::AuxModel {
+    Some(athena_runtime::AuxModel {
         provider: provider.runtime(),
         model: choice.model.clone(),
         context_length: context(&choice.provider, &choice.model),
@@ -486,9 +482,9 @@ pub fn runtime_model(
 pub fn runtime_models(
     settings: &Settings,
     context: &dyn Fn(&str, &str) -> Option<usize>,
-) -> hermes_runtime::AuxModels {
+) -> athena_runtime::AuxModels {
     let aux = &settings.aux_models;
-    hermes_runtime::AuxModels {
+    athena_runtime::AuxModels {
         compression: runtime_model(settings, aux.compression.as_ref(), context),
         review: runtime_model(settings, aux.review.as_ref(), context),
         approval: runtime_model(settings, aux.approval.as_ref(), context),
@@ -514,8 +510,8 @@ fn write_config(data_dir: &Path, config: &Value) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    fn home() -> hermes_testdir::TestDir {
-        let dir = hermes_testdir::tempdir().unwrap();
+    fn home() -> athena_testdir::TestDir {
+        let dir = athena_testdir::tempdir().unwrap();
         std::fs::write(
             dir.path().join("config.json"),
             r#"{"providers":[{"id":"local","name":"Local","base_url":"http://127.0.0.1:11434/v1"},
@@ -740,7 +736,7 @@ mod tests {
     #[tokio::test]
     async fn one_click_sets_every_job_to_a_configured_local_server() {
         let server = models_server(&["nomic-embed-text", "qwen-small", "zed"]).await;
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let url = format!("{}/v1", server.uri());
         std::fs::write(
             dir.path().join("config.json"),
@@ -794,7 +790,7 @@ mod tests {
     #[tokio::test]
     async fn a_server_on_a_well_known_port_is_added_as_a_provider() {
         let server = models_server(&["llama3"]).await;
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         std::fs::write(
             dir.path().join("config.json"),
             json!({"providers": [], "window": {"w": 1}}).to_string(),
@@ -820,7 +816,7 @@ mod tests {
 
     #[tokio::test]
     async fn with_no_local_server_up_nothing_changes() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         // A configured local server that is down, and a well-known one that is down too.
         std::fs::write(
             dir.path().join("config.json"),
@@ -853,7 +849,7 @@ mod tests {
     /// when there are two of them (probed side by side).
     #[tokio::test]
     async fn hung_servers_are_bounded_by_the_probe_timeout() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         std::fs::write(
             dir.path().join("config.json"),
             json!({"providers": []}).to_string(),

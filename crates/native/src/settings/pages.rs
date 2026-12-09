@@ -6,18 +6,18 @@
 //! [`super::SettingsView::press`] (a toggle writes a flag, a choice or a select its text, a field
 //! its number or text); the other ids name what they do (`ep.<id>`, `aux.<slot>`, `fb.<n>`,
 //! `native.*`, `theme.*`, `data.*`). What each setting means, and when it takes effect, is the
-//! core's (`hermes_core::config::defaults`, `Core::apply_settings`): the notes under the rows say
+//! core's (`athena_core::config::defaults`, `Core::apply_settings`): the notes under the rows say
 //! "applies from the next turn" where the core does.
 //!
 //! t3code: `components/settings/SettingsPanels.tsx` (General, Appearance, Archived, Maintenance
 //! rows), `KeybindingsSettings.tsx`, `AboutVersionTitle.tsx`; the providers page is ours (t3code's
 //! lists other agents' providers).
 
-use hermes_core::aux_models::EFFORTS;
+use athena_core::aux_models::EFFORTS;
 use serde_json::Value;
 
 use super::Section;
-use super::api::{Data, EndpointForm, ImportScan, Tested};
+use super::api::{Data, EndpointForm, Tested};
 use super::editor::Editor;
 use super::spec::{
     ButtonSpec, Control, FieldKind, FieldSpec, GroupSpec, Look, Opt, RowSpec, Tone,
@@ -87,15 +87,6 @@ pub enum TestState {
     Refused(String),
 }
 
-/// Looking for Hermes sessions.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ScanState {
-    Idle,
-    Scanning,
-    Found(ImportScan),
-    Failed(String),
-}
-
 /// Everything a page needs.
 pub struct Ctx<'a> {
     pub data: &'a Data,
@@ -107,7 +98,6 @@ pub struct Ctx<'a> {
     pub models_error: Option<&'a str>,
     pub draft: Option<&'a Draft>,
     pub curator: &'a CuratorRun,
-    pub scan: &'a ScanState,
     /// The app's version, for About.
     pub version: &'a str,
     /// The time the ages are told from.
@@ -129,7 +119,7 @@ pub fn page(section: Section, ctx: &Ctx) -> Vec<GroupSpec> {
         Section::Maintenance => maintenance(ctx),
         Section::Data => data(ctx),
         Section::About => about(ctx),
-        // Memory, skills, staging and review results are `hermes::pages`; usage is `usage::page`.
+        // Memory, skills, staging and review results are `athena::pages`; usage is `usage::page`.
         Section::Memory
         | Section::Skills
         | Section::Staging
@@ -208,7 +198,7 @@ fn general(ctx: &Ctx) -> Vec<GroupSpec> {
                         "Model default",
                     )
                     .keywords("thinking effort"),
-                // Hermes's `agent.image_input_mode`, read by the core at each turn
+                // The `agent.image_input_mode`, read by the core at each turn
                 // (`Core::sends_images`) for every front end.
                 RowSpec::new(cfg("agent.image_input_mode"), "Images")
                     .describe("How attached images reach the model: as images when it can see them, always, or never (the prompt names the file for the vision tool instead).")
@@ -559,12 +549,12 @@ fn models(ctx: &Ctx) -> Vec<GroupSpec> {
         }
         fallback_rows.push(row);
     }
-    let full = data.fallbacks.len() >= hermes_runtime::fallback::MAX_FALLBACKS;
+    let full = data.fallbacks.len() >= athena_runtime::fallback::MAX_FALLBACKS;
     fallback_rows.push(
         RowSpec::new("fb.add", "Add a fallback")
             .describe(format!(
                 "When the default endpoint cannot answer (its daily quota is used up, it is down, or it lacks the model) the request moves to the next one, in order. At most {}. Each one receives your conversation when that happens.",
-                hermes_runtime::fallback::MAX_FALLBACKS
+                athena_runtime::fallback::MAX_FALLBACKS
             ))
             .buttons(vec![
                 ButtonSpec::new("add", "Add", Look::Outline)
@@ -945,8 +935,8 @@ fn maintenance(ctx: &Ctx) -> Vec<GroupSpec> {
                     "Project memory size",
                     &format!(
                         "The most one project's memory may hold, given to threads in that repository ({} to {} characters).",
-                        hermes_memory::PROJECT_LIMIT_MIN,
-                        hermes_memory::PROJECT_LIMIT_MAX
+                        athena_memory::PROJECT_LIMIT_MIN,
+                        athena_memory::PROJECT_LIMIT_MAX
                     ),
                     "characters",
                 ),
@@ -958,36 +948,6 @@ fn maintenance(ctx: &Ctx) -> Vec<GroupSpec> {
 // --- Data ---------------------------------------------------------------------------------------
 
 fn data(ctx: &Ctx) -> Vec<GroupSpec> {
-    let scan_row = {
-        let row = RowSpec::new("data.import", "Import from Hermes")
-            .describe("Reads the sessions of an installed Hermes (the original, Python) and copies them here as threads. Nothing is changed in Hermes, and a session already imported is not imported twice. \"Look\" only counts them.");
-        match ctx.scan {
-            ScanState::Idle => row.buttons(vec![ButtonSpec::new("scan", "Look for sessions", Look::Outline)]),
-            ScanState::Scanning => row
-                .note("Looking…")
-                .buttons(vec![ButtonSpec::new("scan", "Look for sessions", Look::Outline).disabled(true)]),
-            ScanState::Failed(why) => row
-                .note(why.clone())
-                .buttons(vec![ButtonSpec::new("scan", "Look again", Look::Outline)]),
-            ScanState::Found(found) => {
-                let mut note = format!(
-                    "{} session(s) found, {} not imported yet.",
-                    found.found, found.new
-                );
-                if !found.examples.is_empty() {
-                    note.push_str(&format!(" For example: {}.", found.examples.join("; ")));
-                }
-                if found.unreadable > 0 {
-                    note.push_str(&format!(" {} database(s) could not be read.", found.unreadable));
-                }
-                row.note(note).buttons(vec![
-                    ButtonSpec::new("scan", "Look again", Look::Ghost),
-                    ButtonSpec::new("import", format!("Import {}", found.new), Look::Primary)
-                        .disabled(found.new == 0),
-                ])
-            }
-        }
-    };
     vec![
         GroupSpec::new(
             "folder",
@@ -1006,12 +966,11 @@ fn data(ctx: &Ctx) -> Vec<GroupSpec> {
         ),
         GroupSpec::new(
             "move",
-            "Export and import",
+            "Export",
             vec![
                 RowSpec::new("data.export", "Export threads")
                     .describe("Saves every thread as a Markdown file in a folder you choose.")
                     .buttons(vec![ButtonSpec::new("export", "Export all…", Look::Outline)]),
-                scan_row,
             ],
         ),
     ]
@@ -1027,7 +986,7 @@ fn about(ctx: &Ctx) -> Vec<GroupSpec> {
     vec![
         GroupSpec::new(
             "build",
-            "Hermes",
+            "Athena",
             vec![
                 RowSpec::new("about.version", "Version").text(ctx.version.to_string(), false),
                 RowSpec::new("about.build", "Build")
@@ -1041,7 +1000,7 @@ fn about(ctx: &Ctx) -> Vec<GroupSpec> {
             "notices",
             "Third-party notices",
             vec![RowSpec::new("about.notices", "Notices")
-                .describe("What this app contains of other projects (Zed, goose, Hermes Agent, models.dev, GPUI Kit and the crates it builds on) and their licences.")
+                .describe("What this app contains of other projects (Zed, goose, models.dev, GPUI Kit and the crates it builds on, and the MIT-licensed prompts and skills) and their licences.")
                 .buttons(vec![ButtonSpec::new("copy", "Copy the notices", Look::Outline)])
                 .keywords("licences licenses open source credits")],
         ),
@@ -1060,7 +1019,6 @@ mod tests {
         themes: &'a [ThemeInfo],
         models: &'a [ModelOpt],
         curator: &'a CuratorRun,
-        scan: &'a ScanState,
     ) -> Ctx<'a> {
         Ctx {
             data,
@@ -1071,7 +1029,6 @@ mod tests {
             models_error: None,
             draft: None,
             curator,
-            scan,
             version: "0.0.0-test",
             now_ms: 0,
         }
@@ -1080,13 +1037,13 @@ mod tests {
     #[test]
     fn every_page_has_rows_with_unique_ids() {
         let data = FixtureSettings::sample().read().unwrap();
-        let (native, curator, scan) = (Native::default(), CuratorRun::default(), ScanState::Idle);
+        let (native, curator) = (Native::default(), CuratorRun::default());
         let models = vec![ModelOpt {
             provider: "local".into(),
             provider_name: "Local".into(),
             model: "qwen3-coder".into(),
         }];
-        let ctx = ctx_for(&data, &native, &[], &models, &curator, &scan);
+        let ctx = ctx_for(&data, &native, &[], &models, &curator);
         let mut ids = std::collections::HashSet::new();
         for section in Section::ALL.iter().filter(|s| !s.reads_own_data()) {
             let groups = page(*section, &ctx);

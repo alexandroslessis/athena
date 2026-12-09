@@ -1,6 +1,6 @@
 //! Counting model requests where they leave the machine.
 //!
-//! Not from Goose or Hermes (backend behaviour is ours, AGENTS.md rule 1; `docs/backend/PHASES.md`
+//! (backend behaviour is ours, AGENTS.md rule 1; `docs/backend/PHASES.md`
 //! Phase 2). [`ApiClient`](crate::api_client::ApiClient) tells the *observer* of the current
 //! [`RequestContext`] about every HTTP attempt of a POST (one call into `response_post` /
 //! `multipart_post` is one attempt, so a retried request shows up once per try, streaming requests
@@ -24,7 +24,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Why a request is sent. The ledger counts by it; tests read it from the
-/// `x-hermes-rs-purpose` header (loopback hosts only).
+/// `x-athena-purpose` header (loopback hosts only).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Purpose {
     /// The user's turn: every model call of the agent loop.

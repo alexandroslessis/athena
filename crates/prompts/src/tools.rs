@@ -1,8 +1,7 @@
-//! Tool schemas sent to the model, embedded from `prompts/tools/` (see its README for how they
-//! differ from Hermes's).
+//! Tool schemas sent to the model, embedded from `prompts/tools/` (see its README).
 //!
-//! `skill_manage`, `session_search`, `memory` and `delegate_task` are **diverged** from Hermes (Phase 11
-//! CP11.1): short descriptions ending in a pointer to the bundled skill `hermes-tools-guide`, which keeps
+//! `skill_manage`, `session_search`, `memory` and `delegate_task` have short descriptions (Phase 11
+//! CP11.1): short descriptions ending in a pointer to the bundled skill `athena-tools-guide`, which keeps
 //! the long text. Their byte budgets and a snapshot of their shape are tests below.
 
 use anyhow::{Context as _, Result};
@@ -179,7 +178,7 @@ mod tests {
     /// The four schemas CP11.1 shortened, with the budget for all their `description` strings (the
     /// top-level one and every parameter's, in bytes). A bigger description is a decision: raise
     /// the number here and say why in `prompts/tools/README.md`; text that does not change how a
-    /// call must be formed belongs in the `hermes-tools-guide` skill instead.
+    /// call must be formed belongs in the `athena-tools-guide` skill instead.
     const SHORTENED: &[(&str, usize)] = &[
         ("skill_manage", 1_500),
         ("session_search", 1_750),
@@ -188,7 +187,7 @@ mod tests {
     ];
 
     /// The pointer every shortened schema ends with: a few words of frozen prompt text.
-    const GUIDE_POINTER: &str = "Details: skill_view hermes-tools-guide";
+    const GUIDE_POINTER: &str = "Details: skill_view athena-tools-guide";
 
     fn raw(name: &str) -> Value {
         serde_json::from_str(SCHEMAS.iter().find(|(n, _)| *n == name).unwrap().1).unwrap()

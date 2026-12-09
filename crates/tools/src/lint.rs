@@ -1,4 +1,4 @@
-//! Hermes's post-write syntax lint (`tools/file_operations_lint.py`, MIT): after `write_file` /
+//! The post-write syntax lint: after `write_file` /
 //! `patch`, JSON, YAML and TOML are parsed in-process and Python and JavaScript go through
 //! `python -m py_compile` / `node --check` when those are installed. When the file was already
 //! broken, only the errors this edit introduced are reported.

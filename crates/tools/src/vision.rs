@@ -1,6 +1,5 @@
-//! Images for vision models (Hermes's `tools/vision_tools.py` native path and
-//! `agent/image_routing.py`, MIT): load an image from a path, an http(s) URL or a `data:` URL,
-//! crop a region at full resolution, and shrink it to Hermes's embed budget (it is re-sent with
+//! Images for vision models: load an image from a path, an http(s) URL or a `data:` URL,
+//! crop a region at full resolution, and shrink it to the embed budget (it is re-sent with
 //! every later request), so the model sees it natively.
 
 use std::io::Cursor;
@@ -58,7 +57,7 @@ pub async fn load_source(source: &str, cwd: &Path, home: &Path) -> Result<Vec<u8
         }
         let response = reqwest::Client::new()
             .get(source)
-            .header("User-Agent", "hermes-agent")
+            .header("User-Agent", "athena-agent")
             .timeout(std::time::Duration::from_secs(60))
             .send()
             .await
@@ -245,8 +244,8 @@ pub fn native_result_text(question: &str, note: Option<&str>) -> String {
     text
 }
 
-/// What `vision_analyze` says when the session's model can't see images (Hermes would route to
-/// an auxiliary vision model, which hermes-rs doesn't have yet).
+/// What `vision_analyze` says when the session's model can't see images (an auxiliary vision
+/// model is not used yet).
 pub const NO_VISION_MESSAGE: &str = "The current model has no vision support, so the image can't be shown to it. Tell the user to switch to a vision-capable model (one that accepts image input) to look at images.";
 
 #[cfg(test)]
@@ -292,7 +291,7 @@ mod tests {
 
     #[tokio::test]
     async fn sources() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         std::fs::write(dir.path().join("a.png"), png(4, 4)).unwrap();
         assert!(load_source("a.png", dir.path(), dir.path()).await.is_ok());
         let data = format!(

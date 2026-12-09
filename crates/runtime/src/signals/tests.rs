@@ -2,7 +2,7 @@
 //! non-textual signal.
 
 use super::*;
-use hermes_llm::conversation::message::Message;
+use athena_llm::conversation::message::Message;
 use rmcp::model::{CallToolRequestParams, CallToolResult, ContentBlock};
 use serde_json::json;
 
@@ -374,11 +374,11 @@ fn every_pattern_compiles() {
 }
 
 #[test]
-fn the_denial_marker_matches_hermes_s_denial_message() {
-    assert!(is_user_denial(&hermes_tools::approval::denied_message()));
-    assert!(!is_user_denial(&hermes_tools::approval::timeout_message()));
+fn the_denial_marker_matches_athena_s_denial_message() {
+    assert!(is_user_denial(&athena_tools::approval::denied_message()));
+    assert!(!is_user_denial(&athena_tools::approval::timeout_message()));
     assert!(!is_user_denial(
-        &hermes_tools::approval::smart_denied_message("recursive delete")
+        &athena_tools::approval::smart_denied_message("recursive delete")
     ));
 }
 
@@ -413,7 +413,7 @@ fn result(id: &str, text: &str) -> Message {
 
 fn base(history: &[Message], typed: &str) -> TurnBase {
     TurnBase::before(
-        &hermes_llm::conversation::arcs(history.to_vec()),
+        &athena_llm::conversation::arcs(history.to_vec()),
         Some(typed),
     )
 }
@@ -490,7 +490,7 @@ fn the_assistant_s_own_words_and_tool_output_never_count() {
 #[test]
 fn learn_is_an_explicit_signal() {
     let history = vec![user("Build it."), assistant("Built.")];
-    let message = hermes_prompts::review::learn_message("the build steps");
+    let message = athena_prompts::review::learn_message("the build steps");
     let analysis = analyze(&base(&history, &message), &outcome(Vec::new()));
     assert_eq!(analysis.signals.len(), 1);
     assert_eq!(
@@ -519,7 +519,7 @@ fn a_denied_command_is_a_signal_and_the_next_message_is_its_reason() {
     let denied = CallRecord::new(
         "terminal",
         &json!({"command": "rm -rf build"}),
-        &json!({"success": false, "error": hermes_tools::approval::denied_message()}).to_string(),
+        &json!({"success": false, "error": athena_tools::approval::denied_message()}).to_string(),
         true,
     );
     assert!(denied.denied && !denied.failed);
@@ -542,7 +542,7 @@ fn a_denied_command_is_a_signal_and_the_next_message_is_its_reason() {
     let history = vec![
         user("Clean up the build."),
         call("c1", "terminal", json!({"command": "rm -rf build"})),
-        result("c1", &hermes_tools::approval::denied_message()),
+        result("c1", &athena_tools::approval::denied_message()),
         assistant("I stopped."),
     ];
     let next = base(&history, "build/ holds my release notes, keep it.");
@@ -692,7 +692,7 @@ fn rewinding_past_an_answer_is_a_strong_signal() {
         result("c1", "x"),
         assistant("answer two"),
     ];
-    let messages = hermes_llm::conversation::arcs(messages);
+    let messages = athena_llm::conversation::arcs(messages);
     let signal = rewind_signal(&messages, 2, "undo", |_| false).unwrap();
     assert_eq!(signal.weight, REWIND_WEIGHT);
     assert_eq!(
@@ -714,7 +714,7 @@ fn rewinding_past_an_answer_is_a_strong_signal() {
     assert!(rewind_signal(&messages, 6, "rewind", |_| false).is_none());
     assert!(
         rewind_signal(
-            &hermes_llm::conversation::arcs([user("only a question")]),
+            &athena_llm::conversation::arcs([user("only a question")]),
             0,
             "rewind",
             |_| false
@@ -724,7 +724,7 @@ fn rewinding_past_an_answer_is_a_strong_signal() {
     let report = assistant("Undid 1 turn.");
     assert!(
         rewind_signal(
-            &hermes_llm::conversation::arcs([user("x"), report.clone()]),
+            &athena_llm::conversation::arcs([user("x"), report.clone()]),
             0,
             "rewind",
             |m| m.id == report.id
@@ -798,7 +798,7 @@ fn explicit_signals_trigger_and_survive_the_cap() {
 
 #[test]
 fn the_file_round_trips_and_a_damaged_one_starts_afresh() {
-    let dir = hermes_testdir::tempdir().unwrap();
+    let dir = athena_testdir::tempdir().unwrap();
     let mut stored = SessionSignals::default();
     stored.add(correction(1.5), 7);
     stored.add(
@@ -831,7 +831,7 @@ fn the_file_round_trips_and_a_damaged_one_starts_afresh() {
 
 #[tokio::test]
 async fn the_store_applies_changes_in_order_and_survives_a_restart() {
-    let dir = hermes_testdir::tempdir().unwrap();
+    let dir = athena_testdir::tempdir().unwrap();
     let store = SignalStore::open(dir.path().to_path_buf());
     let history = vec![user("x"), assistant("y")];
     store.record(
@@ -1154,7 +1154,7 @@ fn probing_and_unrelated_commands_are_not_workarounds() {
 
 #[test]
 fn a_file_from_a_newer_version_is_left_alone() {
-    let dir = hermes_testdir::tempdir().unwrap();
+    let dir = athena_testdir::tempdir().unwrap();
     let newer = r#"{"v": 99, "signals": [{"kind": "something_new", "weight": 1.0}]}"#;
     std::fs::write(dir.path().join("s1.json"), newer).unwrap();
     let history = vec![user("x"), assistant("y")];

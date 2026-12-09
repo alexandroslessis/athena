@@ -14,10 +14,10 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-pub use hermes_core::project_data::{GLYPHS, IconChoice, ProjectIcon};
+pub use athena_core::project_data::{GLYPHS, IconChoice, ProjectIcon};
 
 /// The id of the group for threads no project claims (the core's bucket, shown last here).
-pub const NO_PROJECT: &str = hermes_core::projects::NO_PROJECT_ID;
+pub const NO_PROJECT: &str = athena_core::projects::NO_PROJECT_ID;
 /// What that group is called.
 pub const NO_PROJECT_LABEL: &str = "No project";
 /// How many threads a folder shows before "Show more" (t3code's folder preview).

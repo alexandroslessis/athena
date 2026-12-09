@@ -1,0 +1,991 @@
+//! The Athena pages as data: [`super::super::spec`] groups from what was read. Text that came
+//! from the agent or from files is shown with hidden characters spelled out
+//! (`athena_tools::staging::display_text`); the editors hold the real text.
+
+use athena_memory::{Target, Tier, TierEntry};
+use athena_tools::staging::{display_line, display_text};
+
+use super::super::spec::{Block, ButtonSpec, FieldKind, FieldSpec, GroupSpec, Look, RowSpec, Tone};
+use super::data::{CoreStore, EntryRef, Overview, Queue, SkillDetail, SkillRow, Staged};
+use super::{Editing, Athena, NEW_SKILL, Text};
+use crate::model::ReviewNote;
+use crate::settings::Section;
+use crate::sidebar::data::relative_time;
+
+/// A title shows at most this many characters of an entry; a longer or multi-line entry is shown
+/// whole under it.
+pub const TITLE_CHARS: usize = 90;
+/// Entries of one memory store shown at first, and added by each "Show more".
+pub const PAGE_ENTRIES: usize = 50;
+/// A tag's badge shows at most this many characters.
+const TAG_CHARS: usize = 24;
+/// A skill's description in the list.
+const DESCRIPTION_CHARS: usize = 220;
+
+/// What the pages are built from.
+pub struct Ctx<'a> {
+    pub athena: &'a Athena,
+    /// The reviews that finished since the app started, newest first.
+    pub reviews: &'a [ReviewNote],
+    pub now_ms: i64,
+    /// The text of the skills search box.
+    pub query: &'a str,
+    /// The text of the open memory editor.
+    pub typed: &'a str,
+}
+
+/// The groups of an Athena page; empty until it is read.
+pub fn page(section: Section, ctx: &Ctx) -> Vec<GroupSpec> {
+    let h = ctx.athena;
+    match section {
+        Section::Memory => match &h.memory {
+            Some(Ok(memory)) => memory_page(ctx, memory),
+            _ => Vec::new(),
+        },
+        Section::Skills => match (&h.open_skill, &h.skills) {
+            (Some(name), _) => skill_page(ctx, name),
+            (None, Some(Ok(_))) => skills_page(ctx),
+            _ => Vec::new(),
+        },
+        Section::Staging => match &h.staged {
+            Some(Ok(items)) => staging_page(ctx, items),
+            _ => Vec::new(),
+        },
+        Section::Learning => match &h.learned {
+            Some(Ok(_)) => learned_page(ctx),
+            _ => Vec::new(),
+        },
+        _ => Vec::new(),
+    }
+}
+
+/// `12,345`.
+pub fn count(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// `once`, `twice`, `3 times`.
+fn times(n: u64) -> String {
+    match n {
+        1 => "once".to_string(),
+        2 => "twice".to_string(),
+        n => format!("{n} times"),
+    }
+}
+
+fn clip(text: &str, max: usize) -> String {
+    if text.chars().count() > max {
+        format!("{}…", text.chars().take(max).collect::<String>())
+    } else {
+        text.to_string()
+    }
+}
+
+fn age(now_ms: i64, then_ms: i64) -> String {
+    let short = relative_time(now_ms, then_ms);
+    if short == "now" {
+        "just now".to_string()
+    } else {
+        format!("{short} ago")
+    }
+}
+
+fn age_of(now_ms: i64, rfc3339: &str) -> Option<String> {
+    chrono::DateTime::parse_from_rfc3339(rfc3339)
+        .ok()
+        .map(|t| age(now_ms, t.timestamp_millis()))
+}
+
+fn button(id: &str, label: &str, look: Look) -> ButtonSpec {
+    ButtonSpec::new(id, label, look)
+}
+
+fn multiline(value: &str) -> FieldSpec {
+    FieldSpec::new(FieldKind::Multiline, value).form()
+}
+
+fn editor_buttons(save: &str) -> Vec<ButtonSpec> {
+    vec![
+        button("save", save, Look::Primary),
+        button("cancel", "Cancel", Look::Ghost),
+    ]
+}
+
+/// A text read on demand (already through `display_text`) as a block.
+fn text_block(text: &Text, markdown: bool) -> Block {
+    match text {
+        None => Block::Text {
+            text: "Reading…".into(),
+            mono: false,
+        },
+        Some(Err(why)) => Block::Text {
+            text: why.clone(),
+            mono: false,
+        },
+        // Escaped when read (`Athena::files`, `Athena::notes`), not on every redraw.
+        Some(Ok(text)) if markdown => Block::Markdown(text.clone()),
+        Some(Ok(text)) => Block::Text {
+            text: text.clone(),
+            mono: true,
+        },
+    }
+}
+
+// --- memory ---------------------------------------------------------------------------------------
+
+/// The row id of an entry: from what it says and where it is, so it stays when others change.
+pub fn entry_id(at: &EntryRef) -> String {
+    let key = format!(
+        "{}|{}|{}|{}",
+        at.tier.name(),
+        at.target.name(),
+        at.scope.as_deref().unwrap_or_default(),
+        at.text
+    );
+    format!("mem:e:{}", athena_core::learning::fingerprint(&key))
+}
+
+fn core_ref(target: Target, text: &str) -> EntryRef {
+    EntryRef {
+        tier: Tier::Core,
+        target,
+        scope: None,
+        text: text.to_string(),
+    }
+}
+
+fn tier_ref(tier: Tier, scope: Option<&str>, entry: &TierEntry) -> EntryRef {
+    EntryRef {
+        tier,
+        target: entry.target,
+        scope: scope.map(str::to_string),
+        text: entry.text.clone(),
+    }
+}
+
+/// Every entry the page shows, with what its row needs besides: the tags and whether it has a
+/// note.
+fn entries(memory: &Overview) -> Vec<(EntryRef, Vec<String>, bool)> {
+    let mut all = Vec::new();
+    for store in &memory.core {
+        all.extend(
+            store
+                .entries
+                .iter()
+                .map(|e| (core_ref(store.target, e), Vec::new(), false)),
+        );
+    }
+    for project in &memory.projects {
+        all.extend(project.entries.iter().map(|e| {
+            (
+                tier_ref(Tier::Project, Some(&project.scope), e),
+                e.tags.clone(),
+                e.has_note,
+            )
+        }));
+    }
+    all.extend(
+        memory
+            .archive
+            .iter()
+            .map(|e| (tier_ref(Tier::Archive, None, e), e.tags.clone(), e.has_note)),
+    );
+    all
+}
+
+/// The entry a row id names.
+pub fn entry_of(memory: &Overview, row: &str) -> Option<EntryRef> {
+    entries(memory)
+        .into_iter()
+        .map(|(at, _, _)| at)
+        .find(|at| entry_id(at) == row)
+}
+
+/// Whether the entry `at` names is still there.
+fn exists(memory: &Overview, at: &EntryRef) -> bool {
+    match at.tier {
+        Tier::Core => memory
+            .core
+            .iter()
+            .any(|s| s.target == at.target && s.entries.contains(&at.text)),
+        Tier::Project => memory.projects.iter().any(|p| {
+            Some(&p.scope) == at.scope.as_ref()
+                && p.entries
+                    .iter()
+                    .any(|e| e.target == at.target && e.text == at.text)
+        }),
+        Tier::Archive => memory
+            .archive
+            .iter()
+            .any(|e| e.target == at.target && e.text == at.text),
+    }
+}
+
+/// The first rows of the group `key`: [`PAGE_ENTRIES`], more once asked, then a row that asks.
+fn paged<T>(ctx: &Ctx, key: &str, items: &[T], row: impl Fn(&T) -> RowSpec) -> Vec<RowSpec> {
+    let shown = ctx
+        .athena
+        .shown
+        .get(key)
+        .copied()
+        .unwrap_or(PAGE_ENTRIES);
+    let mut rows: Vec<RowSpec> = items.iter().take(shown).map(row).collect();
+    if items.len() > shown {
+        rows.push(
+            RowSpec::new(format!("more:{key}"), "")
+                .describe(format!(
+                    "{} of {} shown.",
+                    count(shown),
+                    count(items.len())
+                ))
+                .buttons(vec![button("more", "Show more", Look::Outline)]),
+        );
+    }
+    rows
+}
+
+fn editor_rows(ctx: &Ctx, at: &EntryRef, budget: Option<(usize, usize, usize)>) -> Vec<RowSpec> {
+    let typed = ctx.typed.trim().chars().count();
+    let sizes = match budget {
+        // used, limit, the entry's own characters
+        Some((used, limit, own)) => {
+            let after = used.saturating_sub(own) + typed;
+            format!(
+                "{} characters. With it: {} of {} characters.",
+                count(typed),
+                count(after),
+                count(limit)
+            )
+        }
+        None => format!("{} characters.", count(typed)),
+    };
+    vec![
+        RowSpec::new("edit.text", "").field(multiline(&at.text)),
+        RowSpec::new("edit.actions", "")
+            .describe(sizes)
+            .buttons(editor_buttons("Save")),
+    ]
+}
+
+fn entry_row(
+    ctx: &Ctx,
+    at: &EntryRef,
+    tags: &[String],
+    has_note: bool,
+    badge_target: bool,
+    budget: Option<(usize, usize)>,
+) -> RowSpec {
+    let id = entry_id(at);
+    let first = display_line(at.text.lines().next().unwrap_or_default());
+    let title = clip(&first, TITLE_CHARS);
+    let long = at.text.lines().count() > 1 || first.chars().count() > TITLE_CHARS;
+    let mut row = RowSpec::new(&id, title).keywords(at.text.clone());
+    if badge_target {
+        row = row.badge(
+            if at.target == Target::User {
+                "Profile"
+            } else {
+                "Notes"
+            },
+            Tone::Neutral,
+        );
+    }
+    for tag in tags.iter().take(3) {
+        row = row.badge(clip(&display_line(tag), TAG_CHARS), Tone::Neutral);
+    }
+    if matches!(&ctx.athena.memory, Some(Ok(m)) if m.blocked.contains(&at.text)) {
+        row = row
+            .badge("Blocked in prompts", Tone::Warn)
+            .note("A threat pattern matches it, so prompts carry a [BLOCKED] note instead. Edit or delete it.");
+    }
+    if ctx.athena.editing.as_ref() == Some(&Editing::Memory(at.clone())) {
+        let budget = budget.map(|(used, limit)| (used, limit, at.text.chars().count()));
+        return row
+            .badge("Editing", Tone::Good)
+            .children(editor_rows(ctx, at, budget));
+    }
+    let mut buttons = Vec::new();
+    if has_note {
+        let open = ctx.athena.notes.contains_key(&id);
+        buttons.push(button(
+            "note",
+            if open { "Hide note" } else { "Note" },
+            Look::Ghost,
+        ));
+    }
+    buttons.push(button("edit", "Edit", Look::Outline));
+    buttons.push(button("delete", "Delete", Look::Danger));
+    row = row.buttons(buttons);
+    if long {
+        row = row.block(Block::Text {
+            text: display_text(&at.text),
+            mono: false,
+        });
+    }
+    if let Some(note) = ctx.athena.notes.get(&id) {
+        row = row.block(text_block(note, true));
+    }
+    row
+}
+
+fn percent(used: usize, limit: usize) -> usize {
+    if limit == 0 {
+        0
+    } else {
+        used * 100 / limit
+    }
+}
+
+fn size_row(id: &str, title: &str, description: &str, used: usize, limit: usize) -> RowSpec {
+    RowSpec::new(id, title)
+        .describe(description)
+        .text(
+            format!(
+                "{} / {} characters ({}%)",
+                count(used),
+                count(limit),
+                percent(used, limit)
+            ),
+            false,
+        )
+        .block(Block::Meter { used, limit })
+}
+
+fn core_group(ctx: &Ctx, store: &CoreStore) -> GroupSpec {
+    let (id, title, description) = match store.target {
+        Target::Memory => (
+            "memory",
+            "Memory (MEMORY.md)",
+            "What the agent keeps about its work. Every new thread's prompt holds it.",
+        ),
+        Target::User => (
+            "user",
+            "Your profile (USER.md)",
+            "What the agent knows about you. Every new thread's prompt holds it.",
+        ),
+    };
+    let mut size = size_row(
+        &format!("mem:budget:{id}"),
+        "Size",
+        description,
+        store.used,
+        store.limit,
+    )
+    .keywords(title);
+    if !store.enabled {
+        size = size
+            .badge("Off", Tone::Warn)
+            .note("Switched off in Maintenance: prompts do not carry it and the agent cannot write it.");
+    }
+    if !store.readable {
+        size = size
+            .badge("Unreadable", Tone::Warn)
+            .note("The file cannot be read right now (locked, or not text). Nothing is shown or written.");
+    }
+    let mut rows = vec![size];
+    rows.extend(paged(ctx, id, &store.entries, |e| {
+        entry_row(
+            ctx,
+            &core_ref(store.target, e),
+            &[],
+            false,
+            false,
+            Some((store.used, store.limit)),
+        )
+    }));
+    if store.entries.is_empty() {
+        rows.push(RowSpec::new(format!("mem:none:{id}"), "").describe("No entries."));
+    }
+    GroupSpec::new(format!("mem-{id}"), title, rows)
+}
+
+fn memory_page(ctx: &Ctx, memory: &Overview) -> Vec<GroupSpec> {
+    let mut groups = Vec::new();
+    let mut about = RowSpec::new("mem:about", "When changes count").describe(
+        "Threads started after a change see it; open threads keep the memory they started with. Delete erases an entry for good. Editing a project or archive entry keeps the replaced text in memory.db's history.",
+    );
+    if let Some(problem) = &memory.problem {
+        about = about.note(format!("memory.db: {problem}"));
+    }
+    let mut top = vec![about];
+    // The entry being edited left the lists (changed elsewhere): its text is not lost.
+    if let Some(Editing::Memory(at)) = &ctx.athena.editing
+        && !exists(memory, at)
+    {
+        top.push(
+            RowSpec::new("mem:orphan", "Your unsaved edit")
+                .badge("Entry changed", Tone::Warn)
+                .describe("The entry changed or was removed while you edited it. Copy what you need, then cancel.")
+                .children(editor_rows(ctx, at, None)),
+        );
+    }
+    groups.push(GroupSpec::new("mem-about", "About", top));
+    groups.extend(memory.core.iter().map(|store| core_group(ctx, store)));
+    for (at, project) in memory.projects.iter().enumerate() {
+        let mut rows = vec![size_row(
+            &format!("mem:budget:project:{at}"),
+            &clip(&display_line(project.folder()), TITLE_CHARS),
+            "Only threads in this repository carry these.",
+            project.used,
+            project.limit,
+        )];
+        rows.extend(paged(ctx, &format!("project:{at}"), &project.entries, |e| {
+            entry_row(
+                ctx,
+                &tier_ref(Tier::Project, Some(&project.scope), e),
+                &e.tags,
+                e.has_note,
+                true,
+                None,
+            )
+        }));
+        let title = if at == 0 { "Project memory" } else { "" };
+        groups.push(GroupSpec::new(format!("mem-project-{at}"), title, rows));
+    }
+    if memory.projects.is_empty() {
+        groups.push(
+            GroupSpec::new("mem-projects", "Project memory", Vec::new())
+                .empty("No repository has project entries yet."),
+        );
+    }
+    let archive = paged(ctx, "archive", &memory.archive, |e| {
+        entry_row(
+            ctx,
+            &tier_ref(Tier::Archive, None, e),
+            &e.tags,
+            e.has_note,
+            true,
+            None,
+        )
+    });
+    groups.push(
+        GroupSpec::new(
+            "mem-archive",
+            format!("Archive ({})", count(memory.archive.len())),
+            archive,
+        )
+        .empty("The archive is empty. It is not in prompts; matching entries are found per message."),
+    );
+    groups
+}
+
+// --- skills ---------------------------------------------------------------------------------------
+
+fn provenance(provenance: &str) -> &'static str {
+    match provenance {
+        "bundled" => "Built in",
+        "external" => "Shared folder",
+        _ => "Yours",
+    }
+}
+
+fn skill_badges(mut row: RowSpec, skill: &SkillRow) -> RowSpec {
+    row = row.badge(provenance(skill.info.provenance), Tone::Neutral);
+    if skill.curation.state == "stale" {
+        row = row.badge("Stale", Tone::Warn);
+    }
+    if skill.curation.pinned {
+        row = row.badge("Pinned", Tone::Good);
+    }
+    row
+}
+
+/// The skills the search box and the filter leave.
+pub fn matching<'a>(skills: &'a [SkillRow], query: &str, filter: &str) -> Vec<&'a SkillRow> {
+    let words: Vec<String> = query
+        .to_lowercase()
+        .split_whitespace()
+        .map(str::to_string)
+        .collect();
+    skills
+        .iter()
+        .filter(|s| match filter {
+            "on" => s.info.enabled,
+            "off" => !s.info.enabled,
+            "own" => s.info.provenance == "agent",
+            _ => true,
+        })
+        .filter(|s| {
+            let text = format!(
+                "{} {} {}",
+                s.info.name, s.info.description, s.info.category
+            )
+            .to_lowercase();
+            words.iter().all(|w| text.contains(w))
+        })
+        .collect()
+}
+
+fn new_skill_group() -> GroupSpec {
+    GroupSpec::new(
+        "skill-new",
+        "New skill",
+        vec![
+            RowSpec::new("edit.name", "Name")
+                .describe("Lowercase letters, numbers, hyphens, dots and underscores.")
+                .field(FieldSpec::new(FieldKind::Text, "").form().placeholder("my-skill")),
+            RowSpec::new("edit.category", "Category")
+                .describe("A folder to file it under; may be empty.")
+                .field(FieldSpec::new(FieldKind::Text, "").form()),
+            RowSpec::new("edit.content", "SKILL.md").field(multiline(NEW_SKILL)),
+            RowSpec::new("edit.actions", "")
+                .describe("Checked like the agent's own writes, the security scan included.")
+                .buttons(editor_buttons("Create")),
+        ],
+    )
+}
+
+fn skills_page(ctx: &Ctx) -> Vec<GroupSpec> {
+    let Some(Ok(data)) = &ctx.athena.skills else {
+        return Vec::new();
+    };
+    let filter = if ctx.athena.filter.is_empty() {
+        "all"
+    } else {
+        &ctx.athena.filter
+    };
+    let found = matching(&data.skills, ctx.query, filter);
+    let enabled = data.skills.iter().filter(|s| s.info.enabled).count();
+    let mut groups = vec![
+        GroupSpec::new(
+            "skills-find",
+            "Skills",
+            vec![
+                RowSpec::new("skills.search", "Search")
+                    .describe(format!(
+                        "{} shown of {}; {} switched on.",
+                        found.len(),
+                        data.skills.len(),
+                        enabled
+                    ))
+                    .field(
+                        FieldSpec::new(FieldKind::Text, "")
+                            .form()
+                            .placeholder("Name, description or category"),
+                    ),
+                RowSpec::new("skills.filter", "Show").choice(
+                    &[
+                        ("all", "All"),
+                        ("on", "On"),
+                        ("off", "Off"),
+                        ("own", "Yours"),
+                    ],
+                    filter,
+                ),
+            ],
+        )
+        .action(button("new", "New skill", Look::Outline)),
+    ];
+    if ctx.athena.editing == Some(Editing::NewSkill) {
+        groups.push(new_skill_group());
+    }
+    // The catalog is sorted by category, then name.
+    let mut at = 0;
+    while at < found.len() {
+        let category = found[at].info.category.clone();
+        let rows: Vec<RowSpec> = found[at..]
+            .iter()
+            .take_while(|s| s.info.category == category)
+            .map(|s| {
+                let name = &s.info.name;
+                skill_badges(
+                    RowSpec::new(format!("skill:{name}"), display_line(name)),
+                    s,
+                )
+                .describe(clip(&display_line(&s.info.description), DESCRIPTION_CHARS))
+                .switch_and_buttons(s.info.enabled, vec![button("view", "View", Look::Outline)])
+            })
+            .collect();
+        at += rows.len();
+        let (id, title) = if category.is_empty() {
+            ("skills-cat:".to_string(), "Uncategorized".to_string())
+        } else {
+            (format!("skills-cat:{category}"), display_line(&category))
+        };
+        groups.push(GroupSpec::new(id, title, rows));
+    }
+    if found.is_empty() {
+        groups.push(
+            GroupSpec::new("skills-none", "Installed", Vec::new()).empty(if data.skills.is_empty() {
+                "No skills are installed."
+            } else {
+                "No skill matches."
+            }),
+        );
+    }
+    if !data.archived.is_empty() {
+        let rows = data
+            .archived
+            .iter()
+            .map(|a| {
+                let when = a
+                    .archived_at
+                    .as_deref()
+                    .and_then(|t| age_of(ctx.now_ms, t))
+                    .map(|age| format!("Archived {age}."))
+                    .unwrap_or_else(|| "In the archive.".into());
+                RowSpec::new(format!("archived:{}", a.name), display_line(&a.name))
+                    .describe(when)
+                    .buttons(vec![button("restore", "Restore", Look::Outline)])
+            })
+            .collect();
+        groups.push(GroupSpec::new("skills-archived", "Archived", rows));
+    }
+    groups
+}
+
+/// A SKILL.md's frontmatter (without the fences) and its body.
+pub fn split_frontmatter(text: &str) -> (Option<&str>, &str) {
+    let Some(rest) = text
+        .strip_prefix("---\n")
+        .or_else(|| text.strip_prefix("---\r\n"))
+    else {
+        return (None, text);
+    };
+    let mut at = 0;
+    for line in rest.split_inclusive('\n') {
+        if line.trim_end() == "---" {
+            return (Some(rest[..at].trim_end()), &rest[at + line.len()..]);
+        }
+        at += line.len();
+    }
+    (None, text)
+}
+
+fn curator_line(ctx: &Ctx, detail: &SkillDetail) -> String {
+    let c = &detail.curation;
+    let mut parts = vec![
+        match c.state {
+            "stale" => "Stale",
+            "archived" => "Archived",
+            _ => "Active",
+        }
+        .to_string(),
+        if c.pinned {
+            "pinned (the curator leaves it alone)".to_string()
+        } else if c.managed {
+            "managed by the curator (stale, then archived, when unused)".to_string()
+        } else {
+            "not managed by the curator".to_string()
+        },
+        format!("loaded {} and viewed {}", times(c.uses), times(c.views)),
+    ];
+    if let Some(age) = c.last_activity.as_deref().and_then(|t| age_of(ctx.now_ms, t)) {
+        parts.push(format!("last activity {age}"));
+    }
+    if let Some(rate) = c.clean_rate {
+        parts.push(format!("{}% of its turns went well", (rate * 100.).round()));
+    }
+    format!("{}.", parts.join("; "))
+}
+
+fn skill_page(ctx: &Ctx, name: &str) -> Vec<GroupSpec> {
+    let back = RowSpec::new("skill.back", "")
+        .buttons(vec![button("back", "← All skills", Look::Outline)]);
+    let detail = match &ctx.athena.detail {
+        Some(Ok(detail)) if detail.info.name == name => detail,
+        Some(Err(why)) => {
+            return vec![GroupSpec::new(
+                "skill-head",
+                display_line(name),
+                vec![
+                    back,
+                    RowSpec::new("skill.missing", "This skill cannot be shown").describe(why.clone()),
+                ],
+            )];
+        }
+        _ => {
+            return vec![GroupSpec::new(
+                "skill-head",
+                display_line(name),
+                vec![back, RowSpec::new("skill.loading", "").describe("Reading…")],
+            )];
+        }
+    };
+    let row = SkillRow {
+        info: detail.info.clone(),
+        curation: detail.curation.clone(),
+    };
+    let own = detail.info.provenance == "agent";
+    let external = detail.info.provenance == "external";
+    let editor = match &ctx.athena.editing {
+        Some(Editing::Skill { name: n, initial }) if n == name => Some(initial),
+        _ => None,
+    };
+    let editing = editor.is_some();
+    let mut buttons = Vec::new();
+    if own && !editing {
+        buttons.push(button("edit", "Edit", Look::Outline));
+    }
+    if !external {
+        buttons.push(if detail.curation.pinned {
+            button("unpin", "Unpin", Look::Outline)
+        } else {
+            button("pin", "Pin", Look::Outline)
+        });
+    }
+    if own {
+        buttons.push(button("archive", "Archive", Look::Danger).disabled(detail.curation.pinned));
+    }
+    let main = skill_badges(
+        RowSpec::new(format!("skill:{name}"), display_line(name)),
+        &row,
+    )
+    .describe(display_line(&detail.info.description))
+    .switch_and_buttons(detail.info.enabled, buttons);
+    let mut curator = RowSpec::new("skill.curator", "Curator").describe(curator_line(ctx, detail));
+    if !own {
+        curator = curator.note(if external {
+            "It lives in a shared folder: it can be switched off, not changed here."
+        } else {
+            "It came with the app: it can be pinned or switched off, not edited or archived."
+        });
+    }
+    let head = GroupSpec::new(
+        "skill-head",
+        "Skill",
+        vec![
+            back,
+            main,
+            curator,
+            RowSpec::new("skill.path", "File").text(detail.path.clone(), true),
+        ],
+    );
+    let text = if let Some(initial) = editor {
+        RowSpec::new("skill.md", "")
+            .children(vec![
+                RowSpec::new("edit.content", "").field(multiline(initial)),
+                RowSpec::new("edit.actions", "")
+                    .describe("Checked like the agent's own writes, the security scan included.")
+                    .buttons(editor_buttons("Save")),
+            ])
+    } else {
+        let (front, body) = split_frontmatter(&detail.content);
+        let mut text = RowSpec::new("skill.md", "");
+        if let Some(front) = front {
+            text = text.block(Block::Text {
+                text: display_text(front),
+                mono: true,
+            });
+        }
+        text.block(Block::Markdown(display_text(body)))
+    };
+    let files: Vec<RowSpec> = detail
+        .files
+        .iter()
+        .enumerate()
+        .map(|(at, file)| {
+            let open = ctx.athena.files.get(file);
+            let mut row = RowSpec::new(format!("file:{at}"), display_line(file)).buttons(vec![
+                button(
+                    "view",
+                    if open.is_some() { "Hide" } else { "View" },
+                    Look::Outline,
+                ),
+            ]);
+            if let Some(content) = open {
+                row = row.block(text_block(content, file.to_lowercase().ends_with(".md")));
+            }
+            row
+        })
+        .collect();
+    vec![
+        head,
+        GroupSpec::new("skill-text", "SKILL.md", vec![text]),
+        GroupSpec::new("skill-files", "Files", files).empty("No other files."),
+    ]
+}
+
+// --- staging --------------------------------------------------------------------------------------
+
+/// A staged write's row id.
+pub fn staged_id(staged: &Staged) -> String {
+    let queue = match staged.waiting.queue {
+        Queue::Staging => "staging",
+        Queue::MemoryApproval => "memory",
+        Queue::SkillApproval => "skill",
+    };
+    format!("staged:{queue}:{}", staged.waiting.item.id)
+}
+
+fn staged_row(ctx: &Ctx, staged: &Staged) -> RowSpec {
+    let id = staged_id(staged);
+    let item = &staged.waiting.item;
+    let open = ctx.athena.open_staged.contains(&id);
+    let mut about = vec![format!("Held because {}", item.reason)];
+    if let Some(thread) = &staged.thread {
+        about.push(format!("thread \"{}\"", display_line(thread)));
+    }
+    about.push(age(ctx.now_ms, item.created));
+    let mut row = RowSpec::new(&id, item.summary.clone())
+        .badge(
+            if item.kind == "memory" {
+                "Memory"
+            } else {
+                "Skill"
+            },
+            Tone::Neutral,
+        )
+        .describe(format!("{}.", about.join(" · ")));
+    if item.status == "stale" {
+        row = row.badge("Stale", Tone::Warn);
+    }
+    let mut notes = Vec::new();
+    if !item.sources.is_empty() {
+        notes.push(format!("Read in that turn: {}", item.sources.join(", ")));
+    }
+    if let Some(error) = &item.error {
+        notes.push(format!("It could not be applied: {error}"));
+    }
+    if !notes.is_empty() {
+        row = row.note(notes.join("\n"));
+    }
+    if open {
+        row.buttons(vec![
+            button("apply", "Apply", Look::Primary),
+            button("discard", "Discard", Look::Danger),
+            button("hide", "Hide", Look::Ghost),
+        ])
+        .block(Block::Diff(ctx.athena.diff_of(&id, &item.diff)))
+    } else {
+        row.buttons(vec![button("review", "Review", Look::Outline)])
+    }
+}
+
+fn staging_page(ctx: &Ctx, items: &[Staged]) -> Vec<GroupSpec> {
+    let rows: Vec<RowSpec> = items.iter().map(|s| staged_row(ctx, s)).collect();
+    let mut groups = vec![
+        GroupSpec::new(
+            "staged",
+            format!("Waiting for you ({})", items.len()),
+            rows,
+        )
+        .empty(
+            "Nothing waits for you. Writes the agent makes after reading content you did not write, and writes you asked to approve, are held here.",
+        ),
+    ];
+    if !items.is_empty() {
+        groups.push(GroupSpec::new(
+            "staged-about",
+            "",
+            vec![RowSpec::new("staged.about", "What applying does").describe(
+                "Apply writes exactly the change shown under the item, after checking it again (limits, security scan, whether the files are still as they were). Threads started afterwards see it.",
+            )],
+        ));
+    }
+    groups
+}
+
+// --- review results -------------------------------------------------------------------------------
+
+fn learned_page(ctx: &Ctx) -> Vec<GroupSpec> {
+    let Some(Ok(learned)) = &ctx.athena.learned else {
+        return Vec::new();
+    };
+    let reviews: Vec<RowSpec> = ctx
+        .reviews
+        .iter()
+        .enumerate()
+        .map(|(at, note)| {
+            let what = if note.actions.is_empty() {
+                "Nothing needed saving.".to_string()
+            } else {
+                note.actions
+                    .iter()
+                    .map(|a| display_line(a))
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            };
+            let mut buttons = vec![button("thread", "Open thread", Look::Outline)];
+            if note.waiting() {
+                buttons.insert(0, button("staging", "Review changes", Look::Primary));
+            }
+            RowSpec::new(
+                format!("review:{at}:{}", note.session_id),
+                display_line(&note.title),
+            )
+            .describe(what)
+            .note(age(ctx.now_ms, note.at_ms))
+            .buttons(buttons)
+        })
+        .collect();
+    let skills: Vec<RowSpec> = learned
+        .skills
+        .iter()
+        .map(|s| {
+            let by = match s.created_by.as_deref() {
+                Some("agent") => "made by a review",
+                Some("learn") => "made in a thread",
+                _ => "used",
+            };
+            RowSpec::new(format!("learned:{}", s.name), display_line(&s.name))
+                .describe(format!(
+                    "{} · {by} · loaded {} · {}",
+                    display_line(&s.category),
+                    times(s.uses),
+                    s.state
+                ))
+                .buttons(vec![button("view", "View", Look::Outline)])
+        })
+        .collect();
+    let history: Vec<RowSpec> = learned
+        .history
+        .iter()
+        .map(|h| {
+            RowSpec::new(format!("history:{}", h.id), display_line(&h.message))
+                .describe(format!("{} · {}", h.when, h.id))
+        })
+        .collect();
+    vec![
+        GroupSpec::new("learn-reviews", "Reviews since the app started", reviews).empty(
+            "No review has finished since the app started. Past reviews are not listed: what they learned is below.",
+        ),
+        GroupSpec::new("learn-skills", "Learned skills", skills)
+            .empty("No skill has been learned or used yet."),
+        GroupSpec::new(
+            "learn-memory",
+            "Memory",
+            vec![
+                RowSpec::new("learn.memory", "Remembered")
+                    .describe(format!(
+                        "{} entries in MEMORY.md and USER.md.",
+                        count(learned.memory_entries)
+                    ))
+                    .buttons(vec![button("open", "Open memory", Look::Outline)]),
+            ],
+        ),
+        GroupSpec::new("learn-history", "Skill changes", history)
+            .empty("The skills folder has no history yet."),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numbers_frontmatter_and_the_skill_filter() {
+        assert_eq!(count(7), "7");
+        assert_eq!(count(1375), "1,375");
+        assert_eq!(count(1_000_000), "1,000,000");
+        assert_eq!(
+            split_frontmatter("---\nname: a\n---\nbody\n"),
+            (Some("name: a"), "body\n")
+        );
+        assert_eq!(split_frontmatter("no front"), (None, "no front"));
+        assert_eq!(split_frontmatter("---\nunclosed"), (None, "---\nunclosed"));
+        let skills = super::super::fixture::FixtureAthena::sample().skills.skills;
+        assert_eq!(matching(&skills, "", "all").len(), skills.len());
+        assert_eq!(matching(&skills, "RELEASE cut", "all").len(), 1);
+        assert_eq!(matching(&skills, "", "own").len(), 2);
+        assert_eq!(matching(&skills, "", "off").len(), 0);
+    }
+}

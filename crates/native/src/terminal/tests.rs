@@ -3,7 +3,7 @@
 //! attribute, cursor movement and erasing, wide characters, the alternate screen, scrolling
 //! regions, a full-screen program's screen, resize and reflow, the program's questions answered,
 //! titles and the bell, selection text, damage-based updates, and a million lines of output with
-//! bounded memory and time (the numbers are printed: `cargo test -p hermes-native --lib
+//! bounded memory and time (the numbers are printed: `cargo test -p athena --lib
 //! terminal::tests -- --nocapture`).
 
 use std::sync::Arc;
@@ -205,7 +205,7 @@ fn a_full_screen_programs_screen_with_box_drawing_and_mouse_reporting() {
     assert_eq!(s.lines[0][39].c, '┐');
     assert_eq!(s.lines[8][0].c, '└');
     assert!(s.row_text(0).contains("htop-ish"));
-    assert!(s.row_text(2).contains("hermes-native"));
+    assert!(s.row_text(2).contains("athena"));
     // The status bar is inverse across the whole width.
     assert!(s.lines[9].iter().all(|g| g.bg == colors().foreground));
     assert_eq!(s.cursor.map(|c| (c.row, c.col)), Some((2, 1)));

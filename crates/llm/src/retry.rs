@@ -11,10 +11,10 @@ pub const DEFAULT_INITIAL_RETRY_INTERVAL_MS: u64 = 1000;
 pub const DEFAULT_BACKOFF_MULTIPLIER: f64 = 2.0;
 pub const DEFAULT_MAX_RETRY_INTERVAL_MS: u64 = 30_000;
 
-/// The longest Retry-After honored as a sleep (Hermes's `RETRY_AFTER_CAP_S`): 600s covers
+/// The longest Retry-After honored as a sleep: 600s covers
 /// realistic provider rate-limit windows while rejecting pathological ones (a daily-limit 429
 /// with `retry_after_seconds: 19919` would otherwise freeze the turn for hours per retry).
-/// hermes-rs: until Phase 14 CP14.1 the cap sat only in Goose's unused `retry_operation`, so the
+/// athena: until Phase 14 CP14.1 the cap sat only in Goose's unused `retry_operation`, so the
 /// provider's retry loop slept a Retry-After as given (anything under an hour; an hour or more
 /// is a daily quota, `fallback::is_daily_quota`, and is not retried at all).
 pub const MAX_RETRY_WAIT_SECS: u64 = 600;
@@ -105,7 +105,7 @@ const PERMANENT_REQUEST_FAILURE_MARKERS: &[&str] = &[
     "Reasoning is mandatory for this endpoint",
 ];
 
-/// Quota 429s a retry cannot fix within the turn (Hermes's `_USAGE_LIMIT_MESSAGE_TOKENS` and
+/// Quota 429s a retry cannot fix within the turn (the `_USAGE_LIMIT_MESSAGE_TOKENS` and
 /// `usage_limit_reached` reason, plus OpenRouter's per-account shape): a daily/monthly request
 /// limit is reached and the reset is hours away — retrying sleeps out the Retry-After and the
 /// turn's timer runs the whole time, instead of ending with the error the chat shows.

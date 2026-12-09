@@ -10,7 +10,7 @@
 use gpui_kit::{App, KeyBinding};
 
 gpui_kit::actions!(
-    hermes_sidebar,
+    athena_sidebar,
     [
         /// Down: the next row.
         NextRow,

@@ -1,4 +1,4 @@
-//! `hermes-acp.exe` as an editor sees it: the real exe on pipes, a scripted
+//! `athena-acp.exe` as an editor sees it: the real exe on pipes, a scripted
 //! OpenAI-compatible model behind it, and the JSON-RPC lines both ways. The data folder and the
 //! working folder are temporary; nothing here touches the user's own.
 //!
@@ -184,14 +184,14 @@ struct Agent {
     answered: HashSet<String>,
     next_id: u64,
     model: Model,
-    home: hermes_testdir::TestDir,
-    work: hermes_testdir::TestDir,
+    home: athena_testdir::TestDir,
+    work: athena_testdir::TestDir,
 }
 
 impl Drop for Agent {
     /// Ends the agent process AND what it started, and waits for them, before the folders below
     /// are removed. `kill_on_drop` alone kills only the process: its background `git init` of the
-    /// skills folder kept running and made `skills/.git` again after `hermes_testdir` had removed
+    /// skills folder kept running and made `skills/.git` again after `athena_testdir` had removed
     /// the folder, leaving one `.tmpXXXXXX` per test in %TEMP% (2026-11-18).
     fn drop(&mut self) {
         if let Some(pid) = self.child.id() {
@@ -222,8 +222,8 @@ impl Agent {
 
     async fn start_profile(replies: Vec<String>, delay: Duration, profile: &str) -> Self {
         let model = Model::start(replies, delay).await;
-        let home = hermes_testdir::tempdir().unwrap();
-        let work = hermes_testdir::tempdir().unwrap();
+        let home = athena_testdir::tempdir().unwrap();
+        let work = athena_testdir::tempdir().unwrap();
         let config = json!({
             "providers": [{"id": "mock", "name": "Mock", "base_url": format!("{}/v1", model.server.uri())}],
             "provider": "mock", "model": "mock",
@@ -244,12 +244,12 @@ impl Agent {
         let model = Model::start(Vec::new(), Duration::ZERO).await;
         Self::spawn(
             model,
-            hermes_testdir::tempdir().unwrap(),
-            hermes_testdir::tempdir().unwrap(),
+            athena_testdir::tempdir().unwrap(),
+            athena_testdir::tempdir().unwrap(),
         )
     }
 
-    fn spawn(model: Model, home: hermes_testdir::TestDir, work: hermes_testdir::TestDir) -> Self {
+    fn spawn(model: Model, home: athena_testdir::TestDir, work: athena_testdir::TestDir) -> Self {
         let data = home.path().to_path_buf();
         Self::spawn_at(model, home, work, &data)
     }
@@ -260,21 +260,21 @@ impl Agent {
         let data = first.home.path().to_path_buf();
         Self::spawn_at(
             model,
-            hermes_testdir::tempdir().unwrap(),
-            hermes_testdir::tempdir().unwrap(),
+            athena_testdir::tempdir().unwrap(),
+            athena_testdir::tempdir().unwrap(),
             &data,
         )
     }
 
     fn spawn_at(
         model: Model,
-        home: hermes_testdir::TestDir,
-        work: hermes_testdir::TestDir,
+        home: athena_testdir::TestDir,
+        work: athena_testdir::TestDir,
         data: &Path,
     ) -> Self {
-        let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_hermes-acp"))
-            .env("HERMES_RS_HOME", data)
-            .env("RUST_LOG", "info,hermes_acp::acp=debug")
+        let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_athena-acp"))
+            .env("ATHENA_HOME", data)
+            .env("RUST_LOG", "info,athena_acp::acp=debug")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -492,7 +492,7 @@ async fn initialize_answers_version_1_and_names_the_agent() {
     let answer = agent.initialize(json!({})).await;
     let result = &answer["result"];
     assert_eq!(result["protocolVersion"], 1);
-    assert_eq!(result["agentInfo"]["name"], "hermes-rs");
+    assert_eq!(result["agentInfo"]["name"], "athena");
     assert_eq!(result["authMethods"], json!([]));
     assert!(result["agentCapabilities"]["promptCapabilities"].is_object());
     agent.clean_stdout();
@@ -1538,7 +1538,7 @@ async fn the_mode_is_a_config_option_that_switches_yolo() {
 }
 
 #[tokio::test]
-async fn the_efforts_are_hermes_levels_and_off_is_sent_as_none() {
+async fn the_efforts_are_athena_levels_and_off_is_sent_as_none() {
     let (mut agent, session) = Agent::with_session(vec![text_reply("ok")]).await;
     let answer = agent.new_session_answer().await;
     let effort = option(&answer["result"]["configOptions"], "effort");
@@ -1881,7 +1881,7 @@ async fn a_thread_running_in_the_desktop_app_refuses_the_editors_prompt() {
     assert!(
         answer["error"]["message"]
             .as_str()
-            .is_some_and(|m| m.contains("another Hermes window")),
+            .is_some_and(|m| m.contains("another Athena window")),
         "{answer}"
     );
     assert!(agent.model.requests().is_empty());
@@ -1968,17 +1968,17 @@ async fn two_agent_processes_share_threads_and_continue_each_others() {
 async fn plan_mode_allows_a_plan_file_but_not_an_escape_from_the_plans_folder() {
     let (mut agent, session) = Agent::with_session(Vec::new()).await;
     let escape = work_file(&agent, "escaped.txt");
-    let plan = agent.work.path().join(".hermes").join("plans").join("p.md");
+    let plan = agent.work.path().join(".athena").join("plans").join("p.md");
     agent.model.set_replies(vec![
         tool_reply(&[(
             "w1",
             "write_file",
-            json!({"path": ".hermes/plans/../../escaped.txt", "content": "x"}),
+            json!({"path": ".athena/plans/../../escaped.txt", "content": "x"}),
         )]),
         tool_reply(&[(
             "w2",
             "write_file",
-            json!({"path": ".hermes/plans/p.md", "content": "# plan"}),
+            json!({"path": ".athena/plans/p.md", "content": "# plan"}),
         )]),
         text_reply("Planned."),
     ]);

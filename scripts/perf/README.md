@@ -11,12 +11,12 @@ own data folder; your app, its data and its settings are never touched.
 | `native-thread-check.ps1` | The native UI's live turn (Phase 4) |
 | `native-approval-check.ps1` | The native UI's question and approval panels in a live turn (Phase 5) |
 
-`native-thread-check.ps1` is the native UI's live turn (Phase 4): our `hermes-native --dev --dev-send` on a
+`native-thread-check.ps1` is the native UI's live turn (Phase 4): our `athena --dev --dev-send` on a
 seeded synthetic folder (`target/native-live`) against `mock_llm.py` on :47901; the streamed reply and the same reply
-read back from the store must hold the mock's text (docs/TESTING.md §6). It needs `cargo build -p hermes-native --bins`
+read back from the store must hold the mock's text (docs/TESTING.md §6). It needs `cargo build -p athena --bins`
 in `target/claude`; no page, no DevTools port.
 
-`native-approval-check.ps1` is Phase 5's: our `hermes-native --dev --dev-send --dev-answer` against `mock_llm.py` on :47902 ("please ask": a clarify question, then a flagged `chmod 777`), run twice (allowed, denied); both panels must show in the element dump and the reply must carry the outcome (docs/TESTING.md section 6). It builds `hermes-native --features dev` itself.
+`native-approval-check.ps1` is Phase 5's: our `athena --dev --dev-send --dev-answer` against `mock_llm.py` on :47902 ("please ask": a clarify question, then a flagged `chmod 777`), run twice (allowed, denied); both panels must show in the element dump and the reply must carry the outcome (docs/TESTING.md section 6). It builds `athena --features dev` itself.
 
 The native UI's CPU, 2026-12-02 (native CP8.5; release without LTO, the app's own process time over 15 s, % of one core;
 the running turn is `--dev-send` against `mock_llm.py --tps 0.5`): idle 0.1 to 0.4 before and 0.2 to 0.3 after;
@@ -30,12 +30,12 @@ the shared clock at 12 frames a second; the dots alone 12.3 before the fix and 7
 that do not move (sidebar, composer) is the next step if this is too much.
 
 The native diff tab's open time (native CP8.8) is a test, not a script: `crates/native/src/panel/perf_tests.rs`, ignored by
-default, `cargo test -p hermes-native --lib panel::perf_tests -- --ignored --nocapture --test-threads 1` (add `--release`
+default, `cargo test -p athena --lib panel::perf_tests -- --ignored --nocapture --test-threads 1` (add `--release`
 with `CARGO_PROFILE_RELEASE_LTO=false` for optimized numbers). Over a real `Core`, headless, it opens the tab five times
 on temporary repositories (a README with +100 lines; the same with 31 untracked attachment copies, one of 64 MiB; 200
 changed files) and on this repository, and prints `diff-open:` lines: the backend's reads (the whole patch, the list),
 the list shown, settled, the first file opened, and what the UI thread pays to install the list against giving Kit every
 file (the cost before CP8.8). The numbers are in `docs/native-ui/progress/phase-8.md`, CP8.8.
 
-The ACP agent's checks are its integration tests (`cargo test -p hermes-acp`) and the hand probe
+The ACP agent's checks are its integration tests (`cargo test -p athena-acp`) and the hand probe
 `scripts/acp/acp-probe.mjs` (docs/acp/TESTING.md).

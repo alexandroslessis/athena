@@ -1,5 +1,4 @@
 //! Session calls: create, resume, delete, rewind, and the session's `session.info`.
-//! Hermes: `tui_gateway/methods_session.py`, `tui_gateway/server.py`.
 
 use std::sync::Arc;
 
@@ -110,10 +109,10 @@ impl Gateway {
         let rewound = match self.core.rewind_to_row(&id, row as usize) {
             Ok(Some(rewound)) => rewound,
             Ok(None) => return Ok(nothing()),
-            Err(hermes_core::sessions::RewindError::Busy) => {
+            Err(athena_core::sessions::RewindError::Busy) => {
                 return Err(RpcError::server("session busy"));
             }
-            Err(hermes_core::sessions::RewindError::Failed(e)) => {
+            Err(athena_core::sessions::RewindError::Failed(e)) => {
                 return Err(RpcError::server(format!("{e:#}")));
             }
         };
@@ -127,7 +126,7 @@ impl Gateway {
         }))
     }
 
-    /// The session's edit counter (Hermes's CAS revision), which the page presents with each edit.
+    /// The session's edit counter, which the page presents with each edit.
     /// (Kept by the session's actor: `PageState::revision`.)
     pub(super) fn revision(&self, id: &str) -> u64 {
         self.runtime
@@ -160,7 +159,7 @@ impl Gateway {
                 "running": running,
                 "version": crate::VERSION,
                 // The protocol this backend speaks; the page warns "out of date" without it.
-                "desktop_protocol": "hermes-gateway-v1",
+                "desktop_protocol": "athena-gateway-v1",
                 "profile_name": "default",
                 "reasoning_effort": self.core.effort(id),
                 "revision": self.revision(id),
@@ -202,7 +201,7 @@ impl Gateway {
             .or_else(dirs::home_dir)
             .unwrap_or_else(|| PathBuf::from("C:/"));
         // A branch the page builds itself: the messages it starts with, and its parent.
-        let seeded: Vec<hermes_llm::conversation::message::Message> = params["messages"]
+        let seeded: Vec<athena_llm::conversation::message::Message> = params["messages"]
             .as_array()
             .map(|rows| {
                 rows.iter()
@@ -210,10 +209,10 @@ impl Gateway {
                         let text = row["content"].as_str().filter(|t| !t.trim().is_empty())?;
                         let message = match row["role"].as_str() {
                             Some("assistant") => {
-                                hermes_llm::conversation::message::Message::assistant()
+                                athena_llm::conversation::message::Message::assistant()
                                     .with_text(text)
                             }
-                            _ => hermes_llm::conversation::message::Message::user().with_text(text),
+                            _ => athena_llm::conversation::message::Message::user().with_text(text),
                         };
                         Some(message.with_generated_id_if_missing())
                     })
@@ -222,7 +221,7 @@ impl Gateway {
             .unwrap_or_default();
         let (record, seeded) = self
             .core
-            .create_session(hermes_core::NewSession {
+            .create_session(athena_core::NewSession {
                 provider: provider.runtime(),
                 model,
                 cwd,
@@ -246,7 +245,7 @@ impl Gateway {
 
     pub(super) fn resume_session(&self, params: &Value, outbox: &Outbox) -> Reply {
         let id = session_id(params)?;
-        // Hermes's wording: the page drops an id it doesn't know to a fresh draft.
+        // The wording: the page drops an id it doesn't know to a fresh draft.
         let record = self
             .runtime
             .store()

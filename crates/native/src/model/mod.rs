@@ -1,5 +1,5 @@
 //! The app-level model: the one GPUI entity the views read the projects and threads from, and the
-//! only thing that talks to the backend ([`Backend`]: `hermes_core::Core`, or a fixture). Views
+//! only thing that talks to the backend ([`Backend`]: `athena_core::Core`, or a fixture). Views
 //! never call the runtime or the core (docs/native-ui/README.md, "Architecture"): they read this
 //! model, and ask it to do things.
 //!
@@ -36,8 +36,8 @@ use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
 
 use gpui_kit::{AppContext as _, Context, Entity, EventEmitter, Subscription, Task};
-use hermes_core::CoreEvent;
-use hermes_runtime::TurnStatus;
+use athena_core::CoreEvent;
+use athena_runtime::TurnStatus;
 
 use crate::design::toast::{Kind, ToastSpec};
 use crate::settings::editor::{Editor, EditorChoice};

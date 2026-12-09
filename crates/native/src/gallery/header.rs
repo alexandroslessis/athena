@@ -84,7 +84,7 @@ fn bars(state: &str) -> Vec<Bar> {
             },
             Bar {
                 title: "Fix the sidebar width",
-                project: "hermes-rs",
+                project: "athena",
                 info: info(
                     "qwen/qwen3-coder",
                     repo("native/p4-thread", 2, 1, 4, 6770, 3),

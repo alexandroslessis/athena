@@ -1,11 +1,7 @@
-//! The engine `hermes-acp` drives: Hermes's `tui_gateway` JSON-RPC methods over the hermes-rs
-//! runtime, called in this process by the ACP server (`Gateway::call`), with agent progress as
-//! `event` frames on the caller's outbox (`tui_gateway/server.py`). Result shapes follow the
-//! contract Hermes's frontend was generated from (`apps/shared/src/gateway-contract.openrpc.json`),
-//! because the Tauri page spoke them first; the page and its socket are gone (Phase 9 CP9.1) and
+//! The engine `athena-acp` drives: the gateway's JSON-RPC methods over the Athena runtime,
+//! called in this process by the ACP server (`Gateway::call`), with agent progress as `event`
+//! frames on the caller's outbox. Result shapes are those the Tauri page spoke; the page and its socket are gone (Phase 9 CP9.1) and
 //! only the methods the ACP server calls are left. A method not served answers JSON-RPC's -32601.
-//!
-//! Hermes: `tui_gateway/server.py`, `tui_gateway/methods_prompt.py`, `tui_gateway/methods_session.py`.
 //!
 //! Layout (Phase 13 CP13f). This file holds `Gateway` itself, `call` and `dispatch`, one `match`
 //! over `rpc::Request` whose arms call the handlers; the handlers and the helpers they share are
@@ -28,7 +24,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use hermes_runtime::{Runtime, TurnOptions};
+use athena_runtime::{Runtime, TurnOptions};
 use serde_json::Value;
 
 use crate::hub::{Hub, Outbox};
@@ -52,13 +48,13 @@ use rpc::{P, Raw, Reply, Request, RpcError};
 /// message of an `RpcError`.
 type RpcResult = Result<Value, (i64, String)>;
 
-/// Hermes fences turn control and prompt answers by an execution generation. This backend runs
+/// Turn control and prompt answers are fenced by an execution generation. This backend runs
 /// one agent per session in-process, so a single generation serves every turn.
 pub const EXECUTION_GENERATION: u64 = 0;
 
 pub struct Gateway {
-    /// The application layer (`hermes_core`): sessions, questions, events, the side files.
-    pub core: Arc<hermes_core::Core>,
+    /// The application layer (`athena_core`): sessions, questions, events, the side files.
+    pub core: Arc<athena_core::Core>,
     /// `core`'s runtime.
     pub runtime: Arc<Runtime>,
     data_dir: PathBuf,
@@ -75,7 +71,7 @@ impl Gateway {
     /// The gateway the ACP agent talks to, without the background jobs (the curator, the
     /// auto-archive sweep): the app, which may run at the same time on the same data folder,
     /// owns those.
-    pub fn new_for_acp(core: Arc<hermes_core::Core>) -> Self {
+    pub fn new_for_acp(core: Arc<athena_core::Core>) -> Self {
         let data_dir = core.data_dir().to_path_buf();
         // Every event the core publishes reaches the caller through the hub, in order with the
         // gateway's own frames.

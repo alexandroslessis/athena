@@ -477,7 +477,7 @@ pub fn folders(entries: &[Entry]) -> HashSet<String> {
 
 /// A patch for what the runtime's per-thread review knows (its files carry hunks without the
 /// git header): the header lines a parser needs, then the hunks.
-pub fn patch_from_changes(files: &[hermes_runtime::changes::FileChange]) -> String {
+pub fn patch_from_changes(files: &[athena_runtime::changes::FileChange]) -> String {
     let mut out = String::new();
     for file in files {
         let path = &file.path;
@@ -688,7 +688,7 @@ mod tests {
 
     #[test]
     fn the_runtime_changes_become_a_patch_that_parses() {
-        use hermes_runtime::changes::FileChange;
+        use athena_runtime::changes::FileChange;
         let files = [
             FileChange {
                 path: "src/a.rs".into(),
@@ -758,7 +758,7 @@ mod tests {
 
     #[test]
     fn programs_are_found_on_the_path() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         std::fs::write(dir.path().join("zed.exe"), b"").unwrap();
         let path = std::env::join_paths([Path::new(r"C:\no\such\folder"), dir.path()]).unwrap();
         assert_eq!(

@@ -1,12 +1,12 @@
 //! The request ledger: how many requests went to each provider today, and why.
 //!
-//! Not from Hermes (backend behaviour is ours, AGENTS.md rule 1; `docs/backend/PHASES.md`
+//! (backend behaviour is ours, AGENTS.md rule 1; `docs/backend/PHASES.md`
 //! Phase 2): the user's provider allows a fixed number of requests per day, so every request is
-//! counted per provider, per day and per [`Purpose`]. `PORTING.md` marks it `diverged`.
+//! counted per provider, per day and per [`Purpose`].`diverged`.
 //!
 //! ## How it works
 //!
-//! - [`hermes_llm::observer`] reports each HTTP attempt to [`LedgerObserver`], which only *sends a
+//! - [`athena_llm::observer`] reports each HTTP attempt to [`LedgerObserver`], which only *sends a
 //!   message* to the ledger thread (a channel send: no lock, no file I/O on the request's task).
 //! - One plain OS thread owns the state and the file `data_dir/requests.json` (a side file: the
 //!   store schema is frozen, ground rule 6). It applies messages, and writes the file at most
@@ -34,7 +34,7 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use hermes_llm::observer::{Outcome, Purpose, RequestContext, RequestMeta, RequestObserver};
+use athena_llm::observer::{Outcome, Purpose, RequestContext, RequestMeta, RequestObserver};
 use serde::{Deserialize, Serialize};
 
 /// How long a change waits before the file is written.
@@ -199,7 +199,7 @@ fn prune(entry: &mut ProviderDays, now: i64) {
 /// The daily limit a provider's 429 message states as "N of N" ("...daily request limit reached
 /// (800 of 800)"): `Some(N)` when both numbers are the same, `None` otherwise.
 pub fn daily_limit_in(message: &str) -> Option<u32> {
-    hermes_llm::fallback::daily_limit_in(message)
+    athena_llm::fallback::daily_limit_in(message)
 }
 
 fn unix_now() -> i64 {
@@ -266,7 +266,7 @@ impl Ledger {
         let shared = Arc::new(parking_lot::RwLock::new(load(&path)));
         let (tx, rx) = mpsc::channel();
         let thread = std::thread::Builder::new()
-            .name("hermes-ledger".into())
+            .name("athena-ledger".into())
             .spawn({
                 let shared = shared.clone();
                 move || run(rx, shared, &path, flush_every)
@@ -395,7 +395,7 @@ impl Ledger {
         session_id: Option<&str>,
         future: F,
     ) -> F::Output {
-        hermes_llm::observer::scope(self.context(purpose, session_id), future).await
+        athena_llm::observer::scope(self.context(purpose, session_id), future).await
     }
 
     /// The counts as they are now (including requests still waiting for the next file write).
@@ -415,7 +415,7 @@ impl Ledger {
         }
     }
 
-    /// What `hermes_llm` calls for each request: counts it for the context's provider.
+    /// What `athena_llm` calls for each request: counts it for the context's provider.
     pub fn observer(&self) -> Arc<dyn RequestObserver> {
         Arc::new(LedgerObserver {
             ledger: self.clone(),
@@ -423,7 +423,7 @@ impl Ledger {
     }
 
     /// A request context that counts into this ledger; wrap a task's future with
-    /// [`hermes_llm::observer::scope`].
+    /// [`athena_llm::observer::scope`].
     pub fn context(&self, purpose: Purpose, session_id: Option<&str>) -> RequestContext {
         RequestContext {
             purpose,
@@ -623,7 +623,7 @@ mod tests {
 
     #[tokio::test]
     async fn changes_are_written_after_the_debounce_and_on_drop_and_survive_a_restart() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let path = dir.path().join("requests.json");
         let ledger = Ledger::open_with(path.clone(), Duration::from_millis(100));
         ledger.record_at("p", Purpose::Main, NOON);
@@ -649,7 +649,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_burst_of_requests_from_many_threads_loses_none() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let ledger = Ledger::open_with(dir.path().join("requests.json"), Duration::from_secs(60));
         let threads: Vec<_> = (0..8)
             .map(|_| {
@@ -669,7 +669,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_unreadable_file_is_set_aside_and_counting_starts_again() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let path = dir.path().join("requests.json");
         std::fs::write(&path, "{ not json").unwrap();
         let ledger = Ledger::open(path.clone());
@@ -682,7 +682,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_failed_write_is_tried_again_at_the_next_interval() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let path = dir.path().join("requests.json");
         // The temp file's name is taken by a folder: writing fails until it is gone.
         let blocker = path.with_extension("json.tmp");
@@ -702,7 +702,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_file_that_exists_but_cannot_be_read_is_set_aside_not_overwritten() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let path = dir.path().join("requests.json");
         // A folder in the file's place: reading fails with something other than "not found".
         std::fs::create_dir(&path).unwrap();
@@ -733,7 +733,7 @@ mod tests {
         state.learn_limit("p", 900);
         state.learn_limit("p", 0);
         assert_eq!(state.providers["p"].learned_limit, Some(900));
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let ledger = Ledger::open(dir.path().join("requests.json"));
         ledger.learn_limit("p", 800);
         ledger.set_limit("p", Some(500));
@@ -781,7 +781,7 @@ mod tests {
         assert_eq!(next_reset(NOON, 0), NOON + 12 * 3600);
         assert_eq!(next_reset(NOON, 120), NOON + 10 * 3600);
         assert_eq!(next_reset(NOON, -300), NOON + 17 * 3600);
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let ledger = Ledger::open(dir.path().join("requests.json"));
         assert_eq!(ledger.usage_at("none", NOON).resets_at, NOON + 12 * 3600);
         assert_eq!(ledger.usage_at("none", NOON).limit, None);
@@ -789,7 +789,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_observer_counts_requests_and_429s_for_the_providers_in_the_context() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let ledger = Ledger::open(dir.path().join("requests.json"));
         let observer = ledger.observer();
         let meta = |provider: &'static str, purpose| RequestMeta {

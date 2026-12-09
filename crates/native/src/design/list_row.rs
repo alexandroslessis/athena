@@ -479,9 +479,9 @@ mod tests {
     #[core::prelude::v1::test]
     fn a_projects_monogram_is_stable_and_two_letters() {
         let p = Palette::dark();
-        let (a, ..) = monogram("hermes-rs", &p);
-        assert_eq!(a, "HE");
-        assert_eq!(monogram("hermes-rs", &p), monogram("hermes-rs", &p));
+        let (a, ..) = monogram("athena", &p);
+        assert_eq!(a, "AT");
+        assert_eq!(monogram("athena", &p), monogram("athena", &p));
         assert_eq!(monogram("x", &p).0, "X");
     }
 

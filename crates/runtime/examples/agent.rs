@@ -1,13 +1,13 @@
 //! Dev-only: run full agent turns against a real OpenAI-compatible endpoint (default OpenRouter),
-//! in the current directory, with streaming output. Sessions go to `%APPDATA%\hermes-rs-dev`.
+//! in the current directory, with streaming output. Sessions go to `%APPDATA%\athena-dev`.
 //!
 //! PowerShell:
 //!   $env:OPENROUTER_API_KEY = "sk-or-..."
-//!   cargo run -p hermes_runtime --example agent -- --models            # list models
-//!   $env:HERMES_MODEL = "anthropic/claude-sonnet-4.5"
-//!   cargo run -p hermes_runtime --example agent -- "List the files here and summarize the README"
+//!   cargo run -p athena_runtime --example agent -- --models            # list models
+//!   $env:ATHENA_MODEL = "anthropic/claude-sonnet-4.5"
+//!   cargo run -p athena_runtime --example agent -- "List the files here and summarize the README"
 //!
-//! Other endpoints: set HERMES_BASE_URL (e.g. http://localhost:1234/v1) and HERMES_API_KEY.
+//! Other endpoints: set ATHENA_BASE_URL (e.g. http://localhost:1234/v1) and ATHENA_API_KEY.
 //! Pass `--session <id>` to continue an earlier session.
 
 use std::io::Write as _;
@@ -15,13 +15,13 @@ use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
-use hermes_agent::events::AgentEvent;
-use hermes_llm::conversation::message::MessageContent;
-use hermes_runtime::{
+use athena_agent::events::AgentEvent;
+use athena_llm::conversation::message::MessageContent;
+use athena_runtime::{
     ClarifyAnswer, ClarifyOutcome, ClarifyRequest, ClarifyResponse, ProcessNotice, ProviderConfig,
     Runtime, RuntimeConfig, RuntimeEvent,
 };
-use hermes_tools::UserBridge;
+use athena_tools::UserBridge;
 
 /// Answers `clarify` on the console.
 struct ConsoleBridge;
@@ -82,9 +82,9 @@ async fn main() -> Result<()> {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let provider = ProviderConfig {
         id: "openrouter".into(),
-        base_url: std::env::var("HERMES_BASE_URL")
+        base_url: std::env::var("ATHENA_BASE_URL")
             .unwrap_or_else(|_| "https://openrouter.ai/api/v1".into()),
-        api_key: std::env::var("HERMES_API_KEY")
+        api_key: std::env::var("ATHENA_API_KEY")
             .or_else(|_| std::env::var("OPENROUTER_API_KEY"))
             .ok(),
     };
@@ -123,10 +123,10 @@ async fn main() -> Result<()> {
     });
     let prompt = args.join(" ");
     anyhow::ensure!(!prompt.is_empty(), "pass a prompt, or --models");
-    let model = std::env::var("HERMES_MODEL").context("set HERMES_MODEL")?;
+    let model = std::env::var("ATHENA_MODEL").context("set ATHENA_MODEL")?;
 
     let mut config = RuntimeConfig::for_current_user()?;
-    config.data_dir = config.data_dir.with_file_name("hermes-rs-dev");
+    config.data_dir = config.data_dir.with_file_name("athena-dev");
     let runtime = Runtime::new(config, Arc::new(ConsoleBridge))?;
     let context_length = provider
         .list_models()
@@ -147,10 +147,10 @@ async fn main() -> Result<()> {
     let mut turn = runtime.start_turn(
         &session_id,
         &provider,
-        hermes_runtime::TurnOptions {
+        athena_runtime::TurnOptions {
             context_length,
-            effort: std::env::var("HERMES_EFFORT").ok(),
-            supports_vision: std::env::var("HERMES_VISION").is_ok(),
+            effort: std::env::var("ATHENA_EFFORT").ok(),
+            supports_vision: std::env::var("ATHENA_VISION").is_ok(),
             aux: Default::default(),
             fallback: Vec::new(),
         },

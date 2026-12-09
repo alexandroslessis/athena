@@ -1,6 +1,6 @@
 //! Starting the app: the themes (t3code's two, the bundled Zed families, the user's folder,
 //! watched while the app runs), the remembered layout, the key bindings, and the one window with
-//! its [`Workspace`]. `hermes-native.exe` calls [`run`]; the spike (CP0.1) is still reachable with
+//! its [`Workspace`]. `athena.exe` calls [`run`]; the spike (CP0.1) is still reachable with
 //! `--spike`.
 //!
 //! The window has no system frame: `appears_transparent` makes GPUI strip it and the frame draws
@@ -71,7 +71,7 @@ fn stop(level: rfd::MessageLevel, message: &str) -> ! {
     tracing::warn!("not starting: {message}");
     rfd::MessageDialog::new()
         .set_level(level)
-        .set_title("Hermes")
+        .set_title("Athena")
         .set_description(message)
         .show();
     std::process::exit(1)
@@ -80,8 +80,8 @@ fn stop(level: rfd::MessageLevel, message: &str) -> ! {
 /// Opens the app and runs until the window closes.
 ///
 /// With the real core (the default): takes `<data>/app.lock` first (a second app on the folder
-/// says "Hermes is already open" and exits, as the desktop app does; the folder is the same
-/// `HERMES_RS_HOME` / `%APPDATA%\hermes-rs`), starts a tokio runtime for the core, opens the
+/// says "Athena is already open" and exits; the folder is
+/// `ATHENA_HOME` / `%APPDATA%\athena`), starts a tokio runtime for the core, opens the
 /// window at once and builds the core on a background thread (`Core::new` seeds the bundled
 /// skills on a first run), then `Core::start(true)`: Settings on the runtime, the auto-archive
 /// sweep and the scheduled curator. `background = true` because this app is the one app on the
@@ -97,24 +97,24 @@ pub fn run(options: Options) {
         let Some(dir) = &data_dir else {
             stop(
                 rfd::MessageLevel::Error,
-                "Hermes could not find its data folder.",
+                "Athena could not find its data folder.",
             );
         };
-        match hermes_core::AppLock::acquire(dir) {
+        match athena_core::AppLock::acquire(dir) {
             Ok(lock) => Some(lock),
             Err(error) => stop(rfd::MessageLevel::Info, &error.to_string()),
         }
     };
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(4)
-        .thread_name("hermes-runtime")
+        .thread_name("athena-runtime")
         .enable_all()
         .build()
         .expect("a tokio runtime");
     let handle = runtime.handle().clone();
     // The terminals' shells: the core backend starts them; whatever is still running when the
     // window closes is ended below, with everything it started (no orphans).
-    let terminals = Arc::new(hermes_core::terminal::Terminals::new(env!(
+    let terminals = Arc::new(athena_core::terminal::Terminals::new(env!(
         "CARGO_PKG_VERSION"
     )));
     let shells = terminals.clone();
@@ -162,7 +162,7 @@ pub fn run(options: Options) {
                 WindowOptions {
                     window_bounds: Some(bounds),
                     titlebar: Some(TitlebarOptions {
-                        title: Some("Hermes".into()),
+                        title: Some("Athena".into()),
                         appears_transparent: true,
                         ..Default::default()
                     }),
@@ -300,14 +300,14 @@ fn start_core(
     model: gpui_kit::Entity<AppModel>,
     handle: tokio::runtime::Handle,
     dev_provider: Option<String>,
-    terminals: Arc<hermes_core::terminal::Terminals>,
+    terminals: Arc<athena_core::terminal::Terminals>,
     cx: &mut App,
 ) {
     cx.spawn(async move |cx| {
         let built = cx
             .background_spawn(async move {
-                let config = hermes_runtime::RuntimeConfig::for_current_user()?;
-                let core = hermes_core::Core::new(config, handle)?;
+                let config = athena_runtime::RuntimeConfig::for_current_user()?;
+                let core = athena_core::Core::new(config, handle)?;
                 core.start(true);
                 Ok::<_, anyhow::Error>(core)
             })

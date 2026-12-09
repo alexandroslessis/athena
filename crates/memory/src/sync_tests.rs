@@ -916,11 +916,11 @@ fn two_stores_writing_at_once_lose_nothing() {
 }
 
 /// The child half of [`two_processes_writing_at_once_lose_nothing`]: does nothing unless the
-/// parent started this test binary with `HERMES_MEMORY_TEST_CHILD`.
+/// parent started this test binary with `ATHENA_MEMORY_TEST_CHILD`.
 #[test]
 #[ignore = "run by two_processes_writing_at_once_lose_nothing"]
 fn child_process_writer() {
-    let Ok(spec) = std::env::var("HERMES_MEMORY_TEST_CHILD") else {
+    let Ok(spec) = std::env::var("ATHENA_MEMORY_TEST_CHILD") else {
         return;
     };
     let (data, name) = spec.split_once('|').unwrap();
@@ -954,7 +954,7 @@ fn two_processes_writing_at_once_lose_nothing() {
                     "--test-threads=1",
                 ])
                 .env(
-                    "HERMES_MEMORY_TEST_CHILD",
+                    "ATHENA_MEMORY_TEST_CHILD",
                     format!("{}|{name}", world.dir.path().display()),
                 )
                 .stdout(std::process::Stdio::null())

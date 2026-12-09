@@ -1,11 +1,11 @@
 //! End-to-end check of the OpenAI-compatible provider: request building, HTTP, SSE parsing and
 //! tool-call reassembly, against a mock server that streams like an OpenAI-compatible endpoint.
 
-use hermes_llm::api_client::{ApiClient, AuthMethod};
-use hermes_llm::base::Provider;
-use hermes_llm::conversation::message::Message;
-use hermes_llm::model::ModelConfig;
-use hermes_llm::openai_compatible::OpenAiCompatibleProvider;
+use athena_llm::api_client::{ApiClient, AuthMethod};
+use athena_llm::base::Provider;
+use athena_llm::conversation::message::Message;
+use athena_llm::model::ModelConfig;
+use athena_llm::openai_compatible::OpenAiCompatibleProvider;
 use serde_json::{json, Value};
 use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};

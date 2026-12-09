@@ -1,23 +1,20 @@
 //! Capabilities ▸ Skills: the installed skills, their on/off switches, and reading, creating
 //! and editing them from the app.
 //!
-//! Hermes: `hermes_cli/web_routers/skills.py` (`/api/skills*`), `hermes_cli/skills_config.py`
-//! (`skills.disabled`, kept in `desktop-config.json` under Hermes's own key). The skill hub
-//! (`/api/skills/hub/*`, `tools/skills_hub*.py`) isn't ported: the gateway's routes answer with no
-//! sources and no official catalog, and installing says so.
+//! The skill hub (`/api/skills/hub/*`, `tools/skills_hub*.py`) isn't ported: the gateway's routes
+//! answer with no sources and no official catalog, and installing says so.
 //!
 //! Typed calls and [`SkillError`]; the page's routes and JSON are `crates/desktop/src/skills.rs`.
 //!
 //! The native screen also reads each skill's curator record ([`curation`]), its files
 //! ([`detail`], [`file`]) and pins, archives and restores skills ([`set_pinned`], [`archive`],
-//! [`restore`]) through the skill store's own rules. Hermes: `tools/skill_usage.py` (pin,
-//! archive, restore).
+//! [`restore`]) through the skill store's own rules.
 
 use std::collections::{BTreeSet, HashMap};
 
-use hermes_tools::curator::{SkillRecord, SkillState};
-use hermes_tools::skills::SkillEntry;
-use hermes_tools::{SkillOp, SkillStore, SkillsConfig};
+use athena_tools::curator::{SkillRecord, SkillState};
+use athena_tools::skills::SkillEntry;
+use athena_tools::{SkillOp, SkillStore, SkillsConfig};
 use serde_json::Value;
 
 use crate::config::ConfigRecord;
@@ -83,7 +80,7 @@ pub struct SkillInfo {
     /// Views plus uses.
     pub usage: u64,
     /// `"bundled"`, `"external"` or `"agent"` (learned or hand-made: the ones the user may edit
-    /// or delete). Hermes's order is hub > bundled > external > agent; nothing here is from the
+    /// or delete). the order is hub > bundled > external > agent; nothing here is from the
     /// hub.
     pub provenance: &'static str,
 }
@@ -397,10 +394,10 @@ pub fn edit_seen(
     }
     // Pinned on the bytes just compared and checked again under the store's write lock: a write
     // that lands between this read and the edit is refused, never overwritten.
-    let base = hermes_tools::FileBase {
+    let base = athena_tools::FileBase {
         skill: skill.name.clone(),
         file: "SKILL.md".into(),
-        fingerprint: Some(hermes_tools::skill_manage::fingerprint(&bytes)),
+        fingerprint: Some(athena_tools::skill_manage::fingerprint(&bytes)),
         project: None,
     };
     let op = SkillOp {
@@ -411,7 +408,7 @@ pub fn edit_seen(
         ..Default::default()
     };
     let result = store
-        .apply_staged(&[op], hermes_tools::WriteOrigin::Foreground, &[base])
+        .apply_staged(&[op], athena_tools::WriteOrigin::Foreground, &[base])
         .map_err(|_| changed())?;
     if result["success"] == true {
         return Ok(result);
@@ -444,8 +441,8 @@ mod tests {
     const SKILL: &str =
         "---\nname: deploy\ndescription: Ships the app.\n---\n\n# Deploy\n\nSteps.\n";
 
-    fn setup() -> (hermes_testdir::TestDir, SkillStore, ConfigRecord) {
-        let dir = hermes_testdir::tempdir().unwrap();
+    fn setup() -> (athena_testdir::TestDir, SkillStore, ConfigRecord) {
+        let dir = athena_testdir::tempdir().unwrap();
         let store = SkillStore::new(dir.path().join("skills"), SkillsConfig::default());
         let config = ConfigRecord::load(dir.path());
         (dir, store, config)

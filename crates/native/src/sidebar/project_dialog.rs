@@ -88,12 +88,12 @@ impl EventEmitter<DialogEvent> for ProjectDialog {}
 
 /// A path's identity (case, slashes and a trailing separator do not make another folder).
 fn folder_key(path: &str) -> String {
-    hermes_core::projects::path_key(path)
+    athena_core::projects::path_key(path)
 }
 
 /// Why a picture is refused before Save, if it is (the core checks it again, and decodes it).
 pub fn picture_problem(path: &Path) -> Option<String> {
-    use hermes_core::project_data::{
+    use athena_core::project_data::{
         MAX_PICTURE_BYTES, PICTURE_TYPES, is_local_path, link_on_the_way,
     };
     if !is_local_path(path) {
@@ -213,7 +213,7 @@ impl ProjectDialog {
     /// sidebar would look into it on every refresh, sending the user's credentials to its server.
     pub fn add_folder(&mut self, folder: &str, cx: &mut Context<Self>) {
         if !folder.trim().is_empty()
-            && !hermes_core::project_data::is_local_path(Path::new(folder.trim()))
+            && !athena_core::project_data::is_local_path(Path::new(folder.trim()))
         {
             self.error =
                 Some("Pick a folder on this computer: network folders can't be added.".into());
@@ -309,7 +309,7 @@ impl ProjectDialog {
         cx.notify();
         let source = path.clone();
         let checked = cx.background_spawn(async move {
-            hermes_core::project_data::picture_preview(&source).map_err(|e| format!("{e:#}"))
+            athena_core::project_data::picture_preview(&source).map_err(|e| format!("{e:#}"))
         });
         cx.spawn(async move |this, cx| {
             let result = checked.await;
@@ -792,7 +792,7 @@ mod tests {
     #[test]
     fn pictures_are_checked_before_they_are_kept() {
         assert!(picture_problem(Path::new(r"\\server\share\logo.png")).is_some());
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let svg = dir.path().join("logo.svg");
         std::fs::write(&svg, "<svg/>").unwrap();
         assert!(picture_problem(&svg).is_some());

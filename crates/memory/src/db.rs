@@ -19,7 +19,7 @@
 //! CP9.1 fills only `core` entries (the files' entries, in the files' order). The other columns
 //! exist so the later checkpoints need no schema change.
 //!
-//! Not from Hermes (Hermes keeps memory in the two files only): see `PORTING.md`, `diverged`.
+//!.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -162,7 +162,7 @@ impl MemoryDb {
             std::fs::create_dir_all(parent).map_err(|e| OpenError::Other(e.to_string()))?;
         }
         let mut conn = Connection::open(path).map_err(classify)?;
-        // The desktop app, `hermes-acp.exe` and the GPUI app may have it open at once.
+        // The desktop app, `athena-acp.exe` and the GPUI app may have it open at once.
         conn.busy_timeout(BUSY_TIMEOUT).map_err(classify)?;
         // Deleted text is overwritten, not just unlinked (a purge must erase it).
         conn.pragma_update(None, "secure_delete", true)

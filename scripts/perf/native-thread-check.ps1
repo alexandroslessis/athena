@@ -1,15 +1,15 @@
 # Phase 4 live check of the native UI (docs/native-ui/PHASES.md, Phase 4 "Done"): a real turn
-# against the mock provider streams into our own hermes-native and reads back the same from the
+# against the mock provider streams into our own athena and reads back the same from the
 # store. Everything is ours: a synthetic data folder (target\native-live, seeded by the sidebar's
 # seed test), mock_llm.py on its own port (47901), our build in target\claude. The app drives the
 # turn itself (`--dev --dev-send`): no pointer or keyboard input. A window opens for a few seconds.
-#   powershell -NoProfile -File scripts/perf/native-thread-check.ps1 [-Exe <hermes-native.exe>] [-Keep]
+#   powershell -NoProfile -File scripts/perf/native-thread-check.ps1 [-Exe <athena.exe>] [-Keep]
 # Prints "native-thread-check: ok" or the reason it failed (exit 1).
 param([string]$Exe = '', [switch]$Keep)
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-if (-not $Exe) { $Exe = Join-Path $repo 'target\claude\debug\hermes-native.exe' }
-if (-not (Test-Path $Exe)) { "no build at $Exe (cargo build -p hermes-native --bins, CARGO_TARGET_DIR=target/claude)"; exit 1 }
+if (-not $Exe) { $Exe = Join-Path $repo 'target\claude\debug\athena.exe' }
+if (-not (Test-Path $Exe)) { "no build at $Exe (cargo build -p athena --bins, CARGO_TARGET_DIR=target/claude)"; exit 1 }
 $Exe = (Resolve-Path $Exe).Path
 if ($Exe -notlike (Join-Path $repo 'target\claude\*')) { "the build must be under target\claude"; exit 1 }
 $home_ = Join-Path $repo 'target\native-live'
@@ -24,11 +24,11 @@ try {
   if (Test-Path $home_) { Remove-Item -Recurse -Force $home_ }
   New-Item -ItemType Directory $home_ | Out-Null
   $env:CARGO_TARGET_DIR = 'target/claude'
-  $env:HERMES_NATIVE_SEED = $home_
+  $env:ATHENA_NATIVE_SEED = $home_
   Push-Location $repo
-  $seed = & cargo test -q -p hermes-native --lib seed_synthetic_data_folder -- --ignored --nocapture 2>&1 | Out-String
+  $seed = & cargo test -q -p athena --lib seed_synthetic_data_folder -- --ignored --nocapture 2>&1 | Out-String
   Pop-Location
-  Remove-Item Env:HERMES_NATIVE_SEED
+  Remove-Item Env:ATHENA_NATIVE_SEED
   if ($seed -notmatch 'seeded \d+ threads') { throw "seeding failed: $seed" }
 
   # 2. The mock provider (the interpreter itself, so stopping it stops it).
@@ -43,12 +43,12 @@ try {
 
   # 3. Our app drives one turn and quits.
   $err = Join-Path $home_ 'native-stderr.txt'
-  $env:HERMES_RS_HOME = $home_
+  $env:ATHENA_HOME = $home_
   $app = Start-Process -FilePath $Exe -PassThru -RedirectStandardError $err -ArgumentList @(
     # Start-Process joins -ArgumentList with spaces and does not quote: the prompt carries its own
     # quotes, or the app gets only "hello" (found in the CP5.3 review).
     '--dev', '--dev-provider', "http://127.0.0.1:$port/v1", '--dev-send', '"hello from the live check"', '--quit-after', '150')
-  Remove-Item Env:HERMES_RS_HOME
+  Remove-Item Env:ATHENA_HOME
   if (-not $app.WaitForExit(170000)) { Stop-Process -Id $app.Id -Force; throw 'the app did not quit' }
   $log = Get-Content $err -Raw
   $lines = ($log -split "`r?`n") | Where-Object { $_ -like 'dev-send:*' }

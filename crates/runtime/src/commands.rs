@@ -1,18 +1,17 @@
-//! Hermes's `/rollback` and `/diff` (`hermes_cli/cli_commands_mixin.py`, `tools/working_diff.py`;
-//! MIT). The CLI prints their output; here it becomes a chat message the user sees and the model
+//! The `/rollback` and `/diff` commands. Their output becomes a chat message the user sees and the model
 //! doesn't.
 
 use std::io::Read as _;
 use std::path::Path;
 
-use hermes_tools::checkpoints::{self, Checkpoints};
+use athena_tools::checkpoints::{self, Checkpoints};
 
 /// Rollback diffs show this many lines (`rollback.more_lines`); `/diff` 400.
 const ROLLBACK_DIFF_LINES: usize = 80;
 const DIFF_LINES: usize = 400;
 const MAX_UNTRACKED_FILES: usize = 50;
 
-pub const NOT_ENABLED: &str = "Checkpoints are not enabled. Turn them on in Settings → Safety → Checkpoints; snapshots are taken before Hermes changes files from then on.";
+pub const NOT_ENABLED: &str = "Checkpoints are not enabled. Turn them on in Settings → Safety → Checkpoints; snapshots are taken before Athena changes files from then on.";
 
 /// What `/rollback` did: its report, and whether files were restored (the last chat turn is then
 /// undone so the conversation matches the files).
@@ -25,7 +24,7 @@ fn fenced(language: &str, text: &str) -> String {
     format!("```{language}\n{text}\n```")
 }
 
-/// Up to `limit` lines of a diff, with Hermes's "more lines" note.
+/// Up to `limit` lines of a diff, with the "more lines" note.
 fn capped_diff(diff: &str, limit: usize, note: impl Fn(usize) -> String) -> String {
     let lines: Vec<&str> = diff.lines().collect();
     if lines.len() <= limit {
@@ -58,7 +57,7 @@ pub fn rollback(checkpoints: &Checkpoints, cwd: &Path, home: &Path, args: &str) 
         return plain(NOT_ENABLED.into());
     }
     let workdir = checkpoints.working_dir_for(cwd, home);
-    let shown = hermes_tools::display_path(&workdir);
+    let shown = athena_tools::display_path(&workdir);
     let mut args: Vec<&str> = args.split_whitespace().collect();
     let restore_all = args
         .iter()
@@ -170,10 +169,10 @@ pub fn diff(checkpoints: &Checkpoints, cwd: &Path, home: &Path, args: &str) -> S
         }
         let workdir = checkpoints.working_dir_for(cwd, home);
         return match checkpoints.session_diff(&workdir) {
-            None => "No changes — Hermes hasn't edited any files here yet.".into(),
+            None => "No changes — Athena hasn't edited any files here yet.".into(),
             Some(Err(error)) => format!("❌ {error}"),
             Some(Ok(diff)) if diff.stat.is_empty() && diff.diff.is_empty() => {
-                "No changes — Hermes hasn't edited any files here yet.".into()
+                "No changes — Athena hasn't edited any files here yet.".into()
             }
             Some(Ok(diff)) => render(
                 &diff.stat,
@@ -361,10 +360,10 @@ fn thousands(n: i64) -> String {
     if n < 0 { format!("-{out}") } else { out }
 }
 
-/// Hermes's `/usage`: the session's token use, cost and context, with the estimated breakdown.
+/// The `/usage`: the session's token use, cost and context, with the estimated breakdown.
 pub fn usage_report(
     model: &str,
-    totals: &hermes_store::UsageTotals,
+    totals: &athena_store::UsageTotals,
     context_length: Option<usize>,
     compressions: usize,
     breakdown: &crate::ContextBreakdown,
@@ -437,8 +436,8 @@ pub fn usage_report(
     lines.join("\n")
 }
 
-/// Hermes's `/insights [--days N]`: activity, tokens, models and tools over the last N days.
-pub fn insights_report(store: &hermes_store::Store, args: &str) -> String {
+/// The `/insights [--days N]`: activity, tokens, models and tools over the last N days.
+pub fn insights_report(store: &athena_store::Store, args: &str) -> String {
     let mut days = 30i64;
     let mut words = args.split_whitespace();
     while let Some(word) = words.next() {
@@ -470,7 +469,7 @@ pub fn insights_report(store: &hermes_store::Store, args: &str) -> String {
             .unwrap_or_default()
     };
     let mut lines = vec![
-        format!("📊 **Hermes Insights**: last {days} days"),
+        format!("📊 **Athena Insights**: last {days} days"),
         format!(
             "Period: {} — {}",
             day(insights.first_ms),

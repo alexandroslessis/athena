@@ -1,17 +1,16 @@
-//! The settings operations over a real `hermes_core::Core` on a temporary data folder
-//! (`hermes_testdir`; `HERMES_RS_HOME` and the user's own folder are never touched): each setting
+//! The settings operations over a real `athena_core::Core` on a temporary data folder
+//! (`athena_testdir`; `ATHENA_HOME` and the user's own folder are never touched): each setting
 //! round-trips through the core and is there after a restart, a refused value says why and changes
 //! nothing, secrets are masked, archived threads come back or go, the curator runs and reports.
 //!
 //! Not exercised here, on purpose: storing an API key (Windows Credential Manager is the
-//! user's, whatever the provider id) and looking for Hermes sessions (it reads the Hermes folders
-//! of this machine). Both are the core's own tested code; the fixture tests cover the screen.
+//! user's, whatever the provider id). It is the core's own tested code; the fixture tests cover the screen.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use hermes_core::{Core, CoreEvent};
-use hermes_runtime::RuntimeConfig;
+use athena_core::{Core, CoreEvent};
+use athena_runtime::RuntimeConfig;
 use serde_json::json;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -25,7 +24,7 @@ struct World {
     dir: std::path::PathBuf,
     // Drop order: the core, then the runtime that ran it, then the folder.
     _runtime: tokio::runtime::Runtime,
-    _data: hermes_testdir::TestDir,
+    _data: athena_testdir::TestDir,
 }
 
 fn start(runtime: &tokio::runtime::Runtime, dir: &std::path::Path) -> Arc<Core> {
@@ -46,7 +45,7 @@ fn world() -> World {
         .enable_all()
         .build()
         .unwrap();
-    let data = hermes_testdir::tempdir().unwrap();
+    let data = athena_testdir::tempdir().unwrap();
     std::fs::write(
         data.path().join("config.json"),
         json!({
@@ -227,8 +226,8 @@ fn archived_threads_are_listed_restored_and_deleted() {
     let make = |title: &str| {
         let (record, _) = w
             .core
-            .create_session(hermes_core::NewSession {
-                provider: hermes_runtime::ProviderConfig { id: "mock".into(), base_url: "http://127.0.0.1:9/v1".into(), api_key: None },
+            .create_session(athena_core::NewSession {
+                provider: athena_runtime::ProviderConfig { id: "mock".into(), base_url: "http://127.0.0.1:9/v1".into(), api_key: None },
                 model: "m1".into(),
                 cwd: w.dir.clone(),
                 title: Some(title.into()),
@@ -274,7 +273,7 @@ fn the_curator_runs_on_request_and_the_core_reports_it() {
 #[test]
 fn export_writes_markdown_and_the_data_folder_is_the_cores() {
     let w = world();
-    let out = hermes_testdir::tempdir().unwrap();
+    let out = athena_testdir::tempdir().unwrap();
     let done = w.api.apply(&Op::ExportAll(out.path().join("exports"))).unwrap();
     assert!(done.message.contains("Saved 0 thread(s)"), "{}", done.message);
     assert!(out.path().join("exports").is_dir());

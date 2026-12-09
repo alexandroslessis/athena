@@ -1,5 +1,5 @@
 //! Tests of the sandbox's folder labels (`sandbox_labels.rs`). Every label a test sets is on a
-//! folder in its own `hermes_testdir` folder (`ensure_low` asserts it under `cfg(test)`), and an
+//! folder in its own `athena_testdir` folder (`ensure_low` asserts it under `cfg(test)`), and an
 //! [`Unlabel`] guard puts every recorded folder back when the test ends, passed or failed.
 
 use std::path::{Path, PathBuf};
@@ -30,8 +30,8 @@ impl Drop for ClearLabel {
 
 /// `<temp>/data` (the data folder) and `<temp>/ws` (a workspace), the guard declared after the
 /// folder so it runs first.
-fn setup() -> (hermes_testdir::TestDir, PathBuf, PathBuf) {
-    let dir = hermes_testdir::tempdir().unwrap();
+fn setup() -> (athena_testdir::TestDir, PathBuf, PathBuf) {
+    let dir = athena_testdir::tempdir().unwrap();
     let data = dir.path().join("data");
     let ws = dir.path().join("ws");
     std::fs::create_dir_all(&data).unwrap();

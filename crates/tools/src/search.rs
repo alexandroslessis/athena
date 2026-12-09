@@ -1,6 +1,4 @@
 //! search_files: file-name globs and regex content search over a gitignore-aware walk.
-//!
-//! Hermes: `tools/file_tools.py` (`search_files`), `tools/file_operations_search.py`.
 
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -347,7 +345,7 @@ mod tests {
     use super::*;
     use crate::tests::tools_in;
 
-    fn setup() -> (hermes_testdir::TestDir, SessionTools) {
+    fn setup() -> (athena_testdir::TestDir, SessionTools) {
         let (dir, tools) = tools_in();
         let root = dir.path();
         std::fs::create_dir_all(root.join("src")).unwrap();

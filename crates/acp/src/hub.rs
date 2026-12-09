@@ -1,25 +1,22 @@
 //! Which socket each session's events go to, and the page's JSON for the core's events. Every
 //! event the page sees goes out here: the gateway's own (`emit`) and the core's (`CoreEvent`s,
-//! translated by the [`Listener`] impl into Hermes's frames: `message.delta`, `tool.start`, the
+//! translated by the [`Listener`] impl into the frames: `message.delta`, `tool.start`, the
 //! canonical prompt events `approval.request` / `clarify.request` and their `*.settled`, ...). The
 //! questions themselves (waiting for an answer, `approval.respond` / `clarify.respond`) are the
-//! core's (`hermes_core::questions`).
-//!
-//! Hermes: `tui_gateway/server.py` (`_emit`), `apps/desktop/src/api/canonical-protocol.ts` (what the
-//! page reads from the prompt events).
+//! core's (`athena_core::questions`).
 
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use hermes_core::{Ask, CoreEvent, Listener, OpenQuestion};
+use athena_core::{Ask, CoreEvent, Listener, OpenQuestion};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 /// Where a connection's outgoing frames go.
 pub type Outbox = mpsc::UnboundedSender<String>;
 
-/// Hermes's approval choices, in its order.
-pub use hermes_core::APPROVAL_CHOICES;
+/// The approval choices, in its order.
+pub use athena_core::APPROVAL_CHOICES;
 
 #[derive(Default)]
 pub struct Hub {
@@ -58,11 +55,11 @@ impl Hub {
 
     /// Sends a session event to the socket following that session. `false` when none is.
     pub fn emit(&self, session_id: &str, event: &str, payload: Value) -> bool {
-        // The wire log (`RUST_LOG=hermes_acp::wire=debug`): every event but the streamed
+        // The wire log (`RUST_LOG=athena_acp::wire=debug`): every event but the streamed
         // text, with the turn state the page acts on.
         if !matches!(event, "message.delta" | "reasoning.delta") {
             tracing::debug!(
-                target: "hermes_acp::wire",
+                target: "athena_acp::wire",
                 "→ {event} {session_id} running={} status={}",
                 payload["running"],
                 payload["status"],
@@ -120,7 +117,7 @@ pub fn open_payloads(open: &[OpenQuestion]) -> Vec<Value> {
 }
 
 impl Listener for Hub {
-    /// The core's events as Hermes's frames. Usage and the end of a turn are the gateway's own
+    /// The core's events and the end of a turn are the gateway's own
     /// frames (`session.usage`, `message.complete`), built from more than the event; background
     /// processes and the review's result have no page event (they are logged).
     fn deliver(&self, event: &CoreEvent) -> bool {
@@ -169,7 +166,7 @@ impl Listener for Hub {
                 text,
                 ..
             } => {
-                // Hermes's tools return JSON; the card reads `result` as the value.
+                // The tools return JSON; the card reads `result` as the value.
                 let result = serde_json::from_str::<Value>(text)
                     .unwrap_or_else(|_| Value::String(text.clone()));
                 self.emit(
@@ -235,8 +232,8 @@ impl Listener for Hub {
                 "message.start",
                 json!({"turn_id": admission_id, "admission_id": admission_id}),
             ),
-            // A subagent's activity: the page's live subagent rows (the runtime builds Hermes's
-            // payload).
+            // A subagent's activity: the page's live subagent rows (the runtime builds
+            // the payload).
             CoreEvent::Subagent { kind, payload, .. } => self.emit(id, kind, payload.clone()),
             // The gateway's own frames (`session.usage`, `message.complete`, `session.info`),
             // built from more than the event by its turn hooks (`gateway/turn.rs`).
@@ -265,7 +262,7 @@ mod tests {
         out
     }
 
-    /// The card goes out as Hermes's canonical event, in the payload's field order, and only to
+    /// The card goes out, in the payload's field order, and only to
     /// the socket following its session.
     #[test]
     fn an_approval_is_the_canonical_card_on_the_following_socket() {
@@ -305,7 +302,7 @@ mod tests {
         assert!(hub.deliver(&CoreEvent::Settled {
             session_id: "s1".into(),
             prompt_id: "p1".into(),
-            kind: hermes_core::QuestionKind::Approval,
+            kind: athena_core::QuestionKind::Approval,
         }));
         assert_eq!(frames(&mut page)[0]["params"]["type"], "approval.settled");
         // Nobody follows s2: not shown, so the core denies it.

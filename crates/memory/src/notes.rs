@@ -2,7 +2,7 @@
 //! `project` or `archive` tier stays a one-line summary; its `note` (the body) is a file, and the
 //! entry's `links` carry `file:notes/<slug>.md`.
 //!
-//! Not from Hermes (see `PORTING.md`, `diverged`). The rules this module keeps:
+//! The rules this module keeps:
 //! - A slug is built here and only here: lowercase ASCII letters, digits and `-`, at most 48
 //!   characters, never a Windows reserved device name, never empty. A slug read back from a link
 //!   must pass the same test, so no path (`..`, a drive, a separator) can come out of a link.

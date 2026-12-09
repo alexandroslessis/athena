@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use hermes_runtime::{ProviderConfig, RuntimeConfig};
+use athena_runtime::{ProviderConfig, RuntimeConfig};
 use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedReceiver;
 use wiremock::matchers::{method, path};
@@ -57,9 +57,9 @@ struct Fixture {
     /// Lets the first reply go (dropped before the server, so a held reply never outlives it).
     release: Option<std::sync::mpsc::Sender<()>>,
     _server: MockServer,
-    _work: hermes_testdir::TestDir,
+    _work: athena_testdir::TestDir,
     // Last: the runtime above holds files in it until it drops.
-    _data: hermes_testdir::TestDir,
+    _data: athena_testdir::TestDir,
 }
 
 async fn fixture() -> Fixture {
@@ -73,8 +73,8 @@ async fn fixture() -> Fixture {
         })
         .mount(&server)
         .await;
-    let data = hermes_testdir::tempdir().unwrap();
-    let work = hermes_testdir::tempdir().unwrap();
+    let data = athena_testdir::tempdir().unwrap();
+    let work = athena_testdir::tempdir().unwrap();
     let config = RuntimeConfig {
         data_dir: data.path().to_path_buf(),
         ..RuntimeConfig::for_current_user().unwrap()
@@ -331,7 +331,7 @@ impl Fixture {
             .unwrap()
     }
 
-    fn stored(&self) -> Vec<hermes_llm::conversation::message::Message> {
+    fn stored(&self) -> Vec<athena_llm::conversation::message::Message> {
         self.core
             .runtime()
             .store()
@@ -340,11 +340,11 @@ impl Fixture {
     }
 }
 
-fn has_image(message: &hermes_llm::conversation::message::Message) -> bool {
+fn has_image(message: &athena_llm::conversation::message::Message) -> bool {
     message.content.iter().any(|c| {
         matches!(
             c,
-            hermes_llm::conversation::message::MessageContent::Image(_)
+            athena_llm::conversation::message::MessageContent::Image(_)
         )
     })
 }
@@ -392,7 +392,7 @@ async fn a_retry_drops_everything_after_the_prompt_and_sends_it_again_with_its_i
     let after = f.stored();
     assert_eq!(after.len(), 2, "the prompt and its new reply: {after:?}");
     assert_eq!(
-        hermes_tools::references::typed_text(&after[0]),
+        athena_tools::references::typed_text(&after[0]),
         Some("first"),
         "what was typed, without the first send's attachment note"
     );
@@ -406,7 +406,7 @@ async fn a_retry_drops_everything_after_the_prompt_and_sends_it_again_with_its_i
         after[1]
             .content
             .iter()
-            .any(|c| matches!(c, hermes_llm::conversation::message::MessageContent::Text(t) if t.text == "reply-3"))
+            .any(|c| matches!(c, athena_llm::conversation::message::MessageContent::Text(t) if t.text == "reply-3"))
     );
     // Nothing else was kept: no row of the dropped turns is left.
     let all: String = after.iter().map(|m| format!("{:?}", m.content)).collect();

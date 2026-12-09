@@ -35,22 +35,22 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{Context as _, Result};
-use hermes_agent::events::AgentEvent;
-use hermes_agent::inference::InferenceRunner;
-use hermes_agent::operation::Emitter;
-use hermes_agent::tool::{ToolOperation, ToolProvider};
-use hermes_llm::api_client::{ApiClient, AuthMethod};
-use hermes_llm::base::Provider;
-use hermes_llm::conversation::Conversation;
-use hermes_llm::conversation::message::{Message, MessageContent};
-use hermes_llm::discovery::DiscoveredModel;
-use hermes_llm::observer::Purpose;
-use hermes_llm::model::ModelConfig;
-use hermes_llm::openai_compatible::OpenAiCompatibleProvider;
-use hermes_memory::{MemoryConfig, MemoryStore};
-use hermes_prompts::{Shell, SystemPromptInput, build_system_prompt};
-use hermes_store::{NewSession, SessionRecord, Store};
-use hermes_tools::{
+use athena_agent::events::AgentEvent;
+use athena_agent::inference::InferenceRunner;
+use athena_agent::operation::Emitter;
+use athena_agent::tool::{ToolOperation, ToolProvider};
+use athena_llm::api_client::{ApiClient, AuthMethod};
+use athena_llm::base::Provider;
+use athena_llm::conversation::Conversation;
+use athena_llm::conversation::message::{Message, MessageContent};
+use athena_llm::discovery::DiscoveredModel;
+use athena_llm::observer::Purpose;
+use athena_llm::model::ModelConfig;
+use athena_llm::openai_compatible::OpenAiCompatibleProvider;
+use athena_memory::{MemoryConfig, MemoryStore};
+use athena_prompts::{Shell, SystemPromptInput, build_system_prompt};
+use athena_store::{NewSession, SessionRecord, Store};
+use athena_tools::{
     SessionTools, SessionToolsConfig, ShellKind, SkillStore, SkillsConfig, TodoItem, UserBridge,
 };
 use parking_lot::Mutex;
@@ -58,7 +58,7 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 pub use curator::{CuratorModel, CuratorOutcome};
-pub use hermes_tools::{
+pub use athena_tools::{
     ClarifyAnswer, ClarifyOutcome, ClarifyQuestion, ClarifyRequest, ClarifyResponse, ProcessNotice,
 };
 /// The operation note on a command report (`/rollback`, `/diff`) in the chat.
@@ -112,21 +112,21 @@ impl ProviderConfig {
     /// Every model the endpoint serves, with context length, pricing and capabilities when known.
     pub async fn list_models(&self) -> Result<Vec<DiscoveredModel>> {
         let mut models =
-            hermes_llm::discovery::list_models(&self.client()?, &self.base_url).await?;
+            athena_llm::discovery::list_models(&self.client()?, &self.base_url).await?;
         // Local servers list bare ids; their native APIs, beside `/v1`, know the context windows
         // and whether a model takes images. What a server says of its own model beats the
         // catalog's guess from the name, so one's own servers are always asked.
         let base = self.base_url.trim_end_matches('/');
-        let local = hermes_llm::discovery::is_local_network(base);
+        let local = athena_llm::discovery::is_local_network(base);
         let root = base.strip_suffix("/v1");
         if local || (root.is_some() && models.iter().any(|m| m.context_length.is_none())) {
             let root = root.unwrap_or(base).to_string();
             let root = ApiClient::new_with_tls(root, AuthMethod::NoAuth, None)?;
-            if !hermes_llm::discovery::enrich_from_ollama(&root, &mut models).await
+            if !athena_llm::discovery::enrich_from_ollama(&root, &mut models).await
                 && local
-                && !hermes_llm::discovery::enrich_from_lmstudio(&root, &mut models).await
+                && !athena_llm::discovery::enrich_from_lmstudio(&root, &mut models).await
             {
-                hermes_llm::discovery::enrich_from_llamacpp(&root, &mut models).await;
+                athena_llm::discovery::enrich_from_llamacpp(&root, &mut models).await;
             }
         }
         Ok(models)
@@ -139,12 +139,12 @@ pub struct TurnOptions {
     /// The model's context window, when known (sizes context-file caps and compaction).
     pub context_length: Option<usize>,
     /// Reasoning effort for thinking models: `none`, `minimal`, `low`, `medium`, `high` or
-    /// `xhigh`. `None` sends nothing and leaves the provider's default (Hermes: unset stays unset).
+    /// `xhigh`. `None` sends nothing and leaves the provider's default.
     pub effort: Option<String>,
     /// The model accepts images (its discovered input modalities): attached images and
     /// `vision_analyze` results are sent to it.
     pub supports_vision: bool,
-    /// Models for side jobs (Hermes's `auxiliary.*`); each falls back to the turn's model.
+    /// Models for side jobs; each falls back to the turn's model.
     pub aux: AuxModels,
     /// The providers the turn's requests move to, in order, when the main provider cannot serve
     /// one (backend v2 Phase 12, `fallback.rs`). Empty: no fallback, nothing changes.
@@ -157,12 +157,12 @@ pub struct AuxModel {
     pub provider: ProviderConfig,
     pub model: String,
     pub context_length: Option<usize>,
-    /// The job's own reasoning effort (Hermes's `auxiliary.<task>.reasoning_effort`); `None`
+    /// The job's own reasoning effort; `None`
     /// keeps the job's default (the provider's, or off for the approval judge).
     pub effort: Option<String>,
 }
 
-/// Hermes's `auxiliary.compression` and `auxiliary.background_review` (the curator's model is
+/// The `auxiliary.compression` and `auxiliary.background_review` (the curator's model is
 /// chosen with [`CuratorModel`]).
 #[derive(Debug, Clone, Default)]
 pub struct AuxModels {
@@ -172,7 +172,7 @@ pub struct AuxModels {
     pub approval: Option<AuxModel>,
 }
 
-/// Hermes's smart-approval reviewer (`_smart_approve`): one word from a model, reasoning off.
+/// The smart-approval reviewer (`_smart_approve`): one word from a model, reasoning off.
 struct SmartGuard {
     llm: Arc<dyn Provider>,
     model: String,
@@ -184,9 +184,9 @@ struct SmartGuard {
 }
 
 #[async_trait::async_trait]
-impl hermes_tools::approval::ApprovalGuard for SmartGuard {
-    async fn assess(&self, command: &str, description: &str) -> hermes_tools::approval::Verdict {
-        use hermes_tools::approval::{self, Verdict};
+impl athena_tools::approval::ApprovalGuard for SmartGuard {
+    async fn assess(&self, command: &str, description: &str) -> athena_tools::approval::Verdict {
+        use athena_tools::approval::{self, Verdict};
         // One word, but a reasoning model needs room to think first when effort is on.
         let thinking = self
             .effort
@@ -211,7 +211,7 @@ impl hermes_tools::approval::ApprovalGuard for SmartGuard {
         )];
         let reply = tokio::time::timeout(
             std::time::Duration::from_secs(30),
-            hermes_llm::observer::with_purpose(
+            athena_llm::observer::with_purpose(
                 Purpose::Approval,
                 self.llm
                     .complete(&config, approval::SMART_SYSTEM_PROMPT, &request, &[]),
@@ -278,9 +278,9 @@ fn summarizer_for(
     })
 }
 
-/// The tools' share of the budget knobs (`hermes_tools` doesn't know the profiles).
-fn tool_limits(budget: &budget::BudgetKnobs) -> hermes_tools::ToolLimits {
-    hermes_tools::ToolLimits {
+/// The tools' share of the budget knobs (`athena_tools` doesn't know the profiles).
+fn tool_limits(budget: &budget::BudgetKnobs) -> athena_tools::ToolLimits {
+    athena_tools::ToolLimits {
         read_file_max_lines: budget.read_file_max_lines,
         search_context_factor: budget.search_context_factor,
     }
@@ -293,7 +293,7 @@ fn aux_effort_params(aux: &AuxModel) -> Option<HashMap<String, serde_json::Value
         .map(|effort| effort_request_params(&aux.provider.base_url, effort))
 }
 
-/// Hermes's `generate_title`: a 3–7 word name for a session from its opening message, written by
+/// The `generate_title`: a 3–7 word name for a session from its opening message, written by
 /// `model` (reasoning turned off). `None` when the model gave nothing usable.
 pub async fn generate_title(
     provider: &ProviderConfig,
@@ -304,14 +304,14 @@ pub async fn generate_title(
 }
 
 /// [`generate_title`] with the title model's own reasoning effort (`auxiliary.title_generation`);
-/// `None` turns reasoning off, as Hermes does for titles.
+/// `None` turns reasoning off for titles.
 pub async fn generate_title_with_effort(
     provider: &ProviderConfig,
     model: &str,
     effort: Option<&str>,
     opening: &str,
 ) -> Result<Option<String>> {
-    use hermes_prompts::titles;
+    use athena_prompts::titles;
     let llm = provider.provider()?;
     let snippet: String = opening
         .chars()
@@ -352,7 +352,7 @@ pub async fn generate_title_with_effort(
 /// `reasoning: {effort}`; other OpenAI-compatible servers (vLLM, DeepSeek, LM Studio) take
 /// `reasoning_effort`.
 pub fn effort_request_params(base_url: &str, effort: &str) -> HashMap<String, serde_json::Value> {
-    let openrouter = hermes_llm::discovery::catalog_provider_for(base_url) == "openrouter";
+    let openrouter = athena_llm::discovery::catalog_provider_for(base_url) == "openrouter";
     if openrouter {
         HashMap::from([(
             "reasoning".to_string(),
@@ -364,7 +364,7 @@ pub fn effort_request_params(base_url: &str, effort: &str) -> HashMap<String, se
 }
 
 pub struct RuntimeConfig {
-    /// `%APPDATA%\hermes-rs`: sessions.db, SOUL.md, scratch/.
+    /// `%APPDATA%\athena`: sessions.db, SOUL.md, scratch/.
     pub data_dir: PathBuf,
     pub shell: ShellKind,
     /// The budget knobs a run starts with (iteration budget, retries, compression thresholds,
@@ -380,17 +380,17 @@ pub struct RuntimeConfig {
 
 impl RuntimeConfig {
     pub fn for_current_user() -> Result<Self> {
-        // HERMES_RS_HOME points a run at another data folder (testing without touching the
+        // ATHENA_HOME points a run at another data folder (testing without touching the
         // real sessions and memory).
-        let data_dir = match std::env::var_os("HERMES_RS_HOME") {
+        let data_dir = match std::env::var_os("ATHENA_HOME") {
             Some(home) => PathBuf::from(home),
             None => dirs::data_dir()
                 .context("no application data directory")?
-                .join("hermes-rs"),
+                .join("athena"),
         };
         Ok(Self {
             data_dir,
-            shell: hermes_tools::detect_shell(),
+            shell: athena_tools::detect_shell(),
             budget: budget::BudgetKnobs::default(),
             memory: MemoryConfig::default(),
             skills: SkillsConfig::default(),
@@ -401,7 +401,7 @@ impl RuntimeConfig {
 #[derive(Debug, Clone)]
 pub enum RuntimeEvent {
     Agent(AgentEvent),
-    /// A `/steer` message the turn ended before delivering; Hermes sends it as the next message.
+    /// A `/steer` message the turn ended before delivering; it is sent as the next message.
     SteerUndelivered(String),
     /// Something the user should know before the turn goes on (the daily request quota is nearly
     /// used up); the turn is not affected.
@@ -446,7 +446,7 @@ fn after_save(session_id: &str, status: TurnStatus, saved: Result<()>) -> TurnSt
     })
 }
 
-/// Estimated tokens per part of the request (characters / 4, like Hermes's breakdown).
+/// Estimated tokens per part of the request.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ContextBreakdown {
     pub system_prompt: usize,
@@ -479,13 +479,13 @@ pub struct Runtime {
     memory: Arc<MemoryStore>,
     skills: Arc<SkillStore>,
     /// The FTS5 index of skills and memory (`index.db`); `None` when the file can't be opened.
-    index: Option<Arc<hermes_tools::index::LocalIndex>>,
+    index: Option<Arc<athena_tools::index::LocalIndex>>,
     /// The dangerous-command policy every session shares.
-    approvals: Arc<hermes_tools::approval::ApprovalStore>,
-    /// Filesystem checkpoints every session shares (Hermes: opt-in).
-    checkpoints: Arc<hermes_tools::checkpoints::Checkpoints>,
+    approvals: Arc<athena_tools::approval::ApprovalStore>,
+    /// Filesystem checkpoints every session shares.
+    checkpoints: Arc<athena_tools::checkpoints::Checkpoints>,
     /// The web tools every session shares.
-    web: Arc<hermes_tools::web::Web>,
+    web: Arc<athena_tools::web::Web>,
     /// Counts every model request per provider and purpose (`requests.json`).
     ledger: ledger::Ledger,
     /// The sessions' learning signals (`signals/<id>.json`), written by their own thread.
@@ -500,7 +500,7 @@ pub struct Runtime {
     /// When the evidence review runs (`review_schedule.rs`): per-session idle timers, the
     /// one-review-at-a-time slot, back-off and the hourly cap.
     scheduler: review_schedule::Scheduler,
-    /// Hermes's `background_review.enabled`: review memory and skills after turns.
+    /// The `background_review.enabled`: review memory and skills after turns.
     background_review: Arc<AtomicBool>,
     /// When a turn last started or ended: the curator waits for the app to be idle.
     last_activity: Arc<Mutex<std::time::Instant>>,
@@ -544,7 +544,7 @@ impl Runtime {
         // The files now; their git history off the startup path.
         skills.seed_bundled_in_background();
         // The index follows every skill and memory write; the first refresh runs in the background.
-        let index = match hermes_tools::index::LocalIndex::open(
+        let index = match athena_tools::index::LocalIndex::open(
             &config.data_dir.join("index.db"),
             skills.clone(),
             memory.clone(),
@@ -559,8 +559,8 @@ impl Runtime {
                 None
             }
         };
-        let approvals = Arc::new(hermes_tools::approval::ApprovalStore::new(&config.data_dir));
-        let checkpoints = Arc::new(hermes_tools::checkpoints::Checkpoints::new(
+        let approvals = Arc::new(athena_tools::approval::ApprovalStore::new(&config.data_dir));
+        let checkpoints = Arc::new(athena_tools::checkpoints::Checkpoints::new(
             config.data_dir.join("checkpoints"),
             false,
         ));
@@ -591,7 +591,7 @@ impl Runtime {
             approvals,
             checkpoints,
             mcp: Arc::default(),
-            web: Arc::new(hermes_tools::web::Web::new(hermes_tools::web::cache_dir(
+            web: Arc::new(athena_tools::web::Web::new(athena_tools::web::cache_dir(
                 &config.data_dir,
             ))),
             windows_version: windows_version(),
@@ -647,7 +647,7 @@ impl Runtime {
 
     /// The local FTS5 index over skills and memory (kept fresh on every write); `None` when its
     /// file couldn't be opened. Its calls block: use `spawn_blocking` (or its `*_async` methods).
-    pub fn index(&self) -> Option<Arc<hermes_tools::index::LocalIndex>> {
+    pub fn index(&self) -> Option<Arc<athena_tools::index::LocalIndex>> {
         self.index.clone()
     }
 
@@ -656,7 +656,7 @@ impl Runtime {
         self.skills.clone()
     }
 
-    /// Hermes's skill slash commands: `/skill-name instruction` becomes the message that loads
+    /// The skill slash commands: `/skill-name instruction` becomes the message that loads
     /// the skill, and `/bundle-name instruction` the one that loads a bundle's skills (a bundle
     /// wins over a skill of the same name). `None` when `text` names neither.
     pub fn skill_command(&self, text: &str) -> Option<String> {
@@ -673,7 +673,7 @@ impl Runtime {
     }
 
     /// The dangerous-command policy (Settings shows and edits it).
-    pub fn approvals(&self) -> Arc<hermes_tools::approval::ApprovalStore> {
+    pub fn approvals(&self) -> Arc<athena_tools::approval::ApprovalStore> {
         self.approvals.clone()
     }
 
@@ -685,19 +685,19 @@ impl Runtime {
     /// The writes waiting for the user's review (`staging/` in the data folder): what a tainted
     /// session's `memory` and `skill_manage` calls leave there. Its calls block: use
     /// `spawn_blocking`, or [`Self::apply_staged`].
-    pub fn staging(&self) -> hermes_tools::staging::StagingStore {
-        hermes_tools::staging::StagingStore::new(&self.config.data_dir)
+    pub fn staging(&self) -> athena_tools::staging::StagingStore {
+        athena_tools::staging::StagingStore::new(&self.config.data_dir)
     }
 
     /// Applies a staged item (the user clicked Apply) through the memory and skill stores, so the
     /// limits, the threat scan and the index hooks run as for a direct write. The user's own
     /// action: not a tool call, so taint doesn't stage it again.
-    pub async fn apply_staged(&self, id: &str) -> hermes_tools::staging::Applied {
+    pub async fn apply_staged(&self, id: &str) -> athena_tools::staging::Applied {
         let (staging, memory, skills) = (self.staging(), self.memory.clone(), self.skills.clone());
         let id = id.to_string();
         tokio::task::spawn_blocking(move || staging.apply(&id, &memory, &skills))
             .await
-            .unwrap_or_else(|e| hermes_tools::staging::Applied::Failed {
+            .unwrap_or_else(|e| athena_tools::staging::Applied::Failed {
                 error: format!("The write did not finish: {e}."),
                 stale: false,
             })
@@ -736,7 +736,7 @@ impl Runtime {
         model: &str,
         context_length: Option<usize>,
     ) -> Result<SessionRecord> {
-        let id = hermes_store::Store::new_session_id();
+        let id = athena_store::Store::new_session_id();
         let cwd = self.scratch_dir(&id);
         std::fs::create_dir_all(&cwd)?;
         let prompt = self.system_prompt(&provider.id, model, context_length, &cwd)?;
@@ -761,7 +761,7 @@ impl Runtime {
         key(cwd) == key(&self.scratch_dir(id).display().to_string())
     }
 
-    /// Switches a session to another model. Like Hermes, this rebuilds the frozen system
+    /// Switches a session to another model. This rebuilds the frozen system
     /// prompt (model-family guidance differs), so the next request misses the prompt cache.
     pub fn set_session_model(
         &self,
@@ -818,7 +818,7 @@ impl Runtime {
         self.system_prompt_with(provider, model, context_length, cwd, true)
     }
 
-    /// The frozen prompt; `with_memory` false leaves the memory snapshot out (Hermes's curator
+    /// The frozen prompt; `with_memory` false leaves the memory snapshot out (the curator
     /// runs with `skip_memory`).
     fn system_prompt_with(
         &self,
@@ -878,8 +878,8 @@ impl Runtime {
         }
     }
 
-    /// A subagent's base prompt: the session's, built now without memory (Hermes builds children
-    /// with `skip_memory`).
+    /// A subagent's base prompt: the session's, built now without memory (children are
+    /// built with `skip_memory`).
     fn child_base_prompt(
         &self,
         open: &OpenSession,
@@ -1079,7 +1079,7 @@ impl Runtime {
         Ok(self.open_fresh(session_id)?.conversation.lock().to_vec())
     }
 
-    /// Hermes's edit-and-resend: drops message `keep` and everything after it, so the next
+    /// The edit-and-resend: drops message `keep` and everything after it, so the next
     /// turn continues from the conversation as it was before that message. The todo list goes
     /// back to what it was then. Refused while a turn runs.
     pub fn rewind(&self, session_id: &str, keep: usize) -> Result<Vec<Message>> {
@@ -1132,8 +1132,8 @@ impl Runtime {
     /// The tool definitions every request carries, as sent: the built-in tools and the
     /// connected MCP servers' tools (for a context breakdown).
     pub fn tool_definitions(&self) -> (Vec<serde_json::Value>, Vec<serde_json::Value>) {
-        let builtin = hermes_prompts::tools::tool_names()
-            .filter_map(|name| hermes_prompts::tools::tool_schema(name).ok())
+        let builtin = athena_prompts::tools::tool_names()
+            .filter_map(|name| athena_prompts::tools::tool_schema(name).ok())
             .map(|schema| {
                 serde_json::json!({
                     "name": schema.name,
@@ -1189,7 +1189,7 @@ impl Runtime {
             names.contains(value["name"].as_str().unwrap_or_default())
         };
         let mut builtin: Vec<serde_json::Value> = builtin.into_iter().filter(keep).collect();
-        if let Ok(search) = hermes_prompts::deferred::tool_search_schema() {
+        if let Ok(search) = athena_prompts::deferred::tool_search_schema() {
             builtin.push(serde_json::json!({
                 "name": search.name,
                 "description": search.description,
@@ -1243,7 +1243,7 @@ impl Runtime {
         self.begin_turn(session_id, provider, options, Some(text), Vec::new(), None)
     }
 
-    /// [`Self::start_turn`] whose first step is a tool call made for the user (Hermes's scripted
+    /// [`Self::start_turn`] whose first step is a tool call made for the user (the scripted
     /// prelude: `/review` starts its reviewer with `delegate_task`); the model goes on from its
     /// result.
     pub fn start_turn_with_call(
@@ -1279,7 +1279,7 @@ impl Runtime {
         self.begin_turn(session_id, provider, options, Some(text), images, None)
     }
 
-    /// Hermes's `/retry`: drops the provider error that ended the last turn and runs the agent
+    /// The `/retry`: drops the provider error that ended the last turn and runs the agent
     /// again from where it stopped, without a new user message.
     pub fn retry_turn(
         &self,
@@ -1376,7 +1376,7 @@ impl Runtime {
         open.tools.set_limits(tool_limits(&budget));
         let governor = self.governor();
         // Smart approvals judge with the approval model, else the turn's.
-        let guard: Option<Arc<dyn hermes_tools::approval::ApprovalGuard>> = match &aux.approval {
+        let guard: Option<Arc<dyn athena_tools::approval::ApprovalGuard>> = match &aux.approval {
             Some(aux) => aux.provider.provider().ok().map(|llm| {
                 Arc::new(SmartGuard {
                     llm,
@@ -1384,7 +1384,7 @@ impl Runtime {
                     base_url: aux.provider.base_url.clone(),
                     effort: aux.effort.clone(),
                     governor: Some((governor.clone(), aux.provider.id.clone())),
-                }) as Arc<dyn hermes_tools::approval::ApprovalGuard>
+                }) as Arc<dyn athena_tools::approval::ApprovalGuard>
             }),
             // Under `requests` there is no fallback to the main model: a flagged command asks.
             None if !budget.side_jobs_may_use_main_model() => None,
@@ -1395,7 +1395,7 @@ impl Runtime {
                     base_url: provider.base_url.clone(),
                     effort: None,
                     governor: Some((governor.clone(), provider.id.clone())),
-                }) as Arc<dyn hermes_tools::approval::ApprovalGuard>
+                }) as Arc<dyn athena_tools::approval::ApprovalGuard>
             }),
         };
         open.tools.set_guard(guard);
@@ -1406,8 +1406,7 @@ impl Runtime {
             persist: true,
             record_usage: true,
         };
-        // A review still running from the last turn is left alone (Hermes cancels it, so the two
-        // don't compete for the model; here it would waste the requests it already made, Phase 4):
+        // A review still running from the last turn is left alone (cancelling it would waste the requests it already made, Phase 4):
         // one that hasn't made its first request waits for this turn to end, one that has is on
         // its own copy of the conversation and finishes. See `session::ReviewHandle`.
         let review_memory = text.is_some()
@@ -1457,7 +1456,7 @@ impl Runtime {
             let cwd = PathBuf::from(open.record.lock().cwd.clone());
             open.tools
                 .project_root()
-                .or_else(|| hermes_tools::project_skills::find_root(&cwd))
+                .or_else(|| athena_tools::project_skills::find_root(&cwd))
                 .map(|root| (root, cwd))
         } else {
             None
@@ -1471,7 +1470,7 @@ impl Runtime {
         // its images prepared, in the turn's task (that can take seconds).
         let deferred = text
             .filter(|t| {
-                !images.is_empty() || !hermes_tools::references::url_targets(t).is_empty()
+                !images.is_empty() || !athena_tools::references::url_targets(t).is_empty()
             })
             .map(|t| (t.to_string(), images));
         // The message of a turn that gets a block is built now (a refused `@` reference still
@@ -1550,13 +1549,13 @@ impl Runtime {
         let guard_store = runtime.store.clone();
         // Every model call of the turn is a `main` request in the ledger (the context is a
         // task-local, so it is set around this task; tasks the turn spawns need their own).
-        let request_context = self.ledger.context(hermes_llm::observer::Purpose::Main, Some(&session_id));
+        let request_context = self.ledger.context(athena_llm::observer::Purpose::Main, Some(&session_id));
         // A daily-limit 429 that ends the turn teaches the ledger the provider's limit.
         let (learn_ledger, learn_provider) = (self.ledger.clone(), provider.id.clone());
         let signal_store = self.signals.clone();
         let skill_store = self.skills.clone();
         let turn_actor = handle;
-        let turn = tokio::spawn(hermes_llm::observer::scope(request_context, async move {
+        let turn = tokio::spawn(athena_llm::observer::scope(request_context, async move {
             let mut signal_message_id = signal_message_id;
             // The skills the local index attached to this turn's message (a use, `skill_outcomes`).
             let mut attached_skills: Vec<String> = Vec::new();
@@ -1568,8 +1567,8 @@ impl Runtime {
                             tokio::task::spawn_blocking(move || attach_images(&session, images))
                                 .await
                                 .unwrap_or_else(|e| Err(anyhow::anyhow!("{e}")));
-                        let mut pages = hermes_tools::references::FetchedPages::new();
-                        for url in hermes_tools::references::url_targets(&text) {
+                        let mut pages = athena_tools::references::FetchedPages::new();
+                        for url in athena_tools::references::url_targets(&text) {
                             let page = tokio::select! {
                                 page = web.fetch_for_reference(&url) => page,
                                 _ = turn_cancel.cancelled() => Err("cancelled".into()),
@@ -1577,7 +1576,7 @@ impl Runtime {
                             pages.insert(url, page);
                         }
                         // A fetched page is text a stranger wrote: the session turns careful.
-                        if let Some(source) = hermes_tools::taint::reference_source(&pages) {
+                        if let Some(source) = athena_tools::taint::reference_source(&pages) {
                             runtime.session.tools.mark_tainted(source).await;
                         }
                         match attachments {
@@ -1604,7 +1603,7 @@ impl Runtime {
                             let cwd = PathBuf::from(session.record.lock().cwd.clone());
                             let conversation = session.conversation.lock();
                             (
-                                hermes_tools::index::IndexQuery {
+                                athena_tools::index::IndexQuery {
                                     message: query_text.clone().unwrap_or_default(),
                                     last_assistant: preinject::last_assistant_text(
                                         conversation.messages(),
@@ -1621,7 +1620,7 @@ impl Runtime {
                         };
                         // Looks for the repository's `.git` up the folder tree (a few stats).
                         query.project = tokio::task::spawn_blocking(move || {
-                            hermes_tools::index::project_name(&query_cwd)
+                            athena_tools::index::project_name(&query_cwd)
                         })
                         .await
                         .unwrap_or_default();
@@ -1640,7 +1639,7 @@ impl Runtime {
                             runtime
                                 .session
                                 .tools
-                                .mark_tainted(hermes_tools::taint::project_skill_source(name))
+                                .mark_tainted(athena_tools::taint::project_skill_source(name))
                                 .await;
                         }
                         block
@@ -1714,12 +1713,12 @@ impl Runtime {
                 deferred::is_deferred_session(&runtime.session.record.lock().system_prompt);
             let mut unhandled_names = tool_names.clone();
             if deferred_session {
-                unhandled_names.retain(|name| name != hermes_prompts::deferred::REVIEW_ONLY);
-                unhandled_names.push(hermes_prompts::deferred::TOOL_SEARCH.to_string());
+                unhandled_names.retain(|name| name != athena_prompts::deferred::REVIEW_ONLY);
+                unhandled_names.push(athena_prompts::deferred::TOOL_SEARCH.to_string());
             }
             let mut tool_names = tool_names;
             if deferred_session {
-                tool_names.push(hermes_prompts::deferred::TOOL_SEARCH.to_string());
+                tool_names.push(athena_prompts::deferred::TOOL_SEARCH.to_string());
             }
             let deferral = Arc::new(deferred::DeferredTools::new(
                 Arc::new(delegate::DelegatingTools {
@@ -1810,7 +1809,7 @@ impl Runtime {
                 })
             };
             if let Some(text) = limit_error
-                && hermes_llm::retry::is_usage_limit(&text)
+                && athena_llm::retry::is_usage_limit(&text)
                 && let Some(limit) = ledger::daily_limit_in(&text)
             {
                 learn_ledger.learn_limit(&learn_provider, limit);
@@ -1891,7 +1890,7 @@ impl Runtime {
         })
     }
 
-    /// Hermes's `/refine [focus]`: reviews the conversation now, in the background, saving
+    /// The `/refine [focus]`: reviews the conversation now, in the background, saving
     /// lessons to memory and skills. The result arrives through the bridge's `review_finished`.
     pub fn refine(
         &self,
@@ -1958,7 +1957,7 @@ impl Runtime {
         Ok(())
     }
 
-    /// Hermes's `/compress [focus]`: summarizes the conversation now, between turns. Runs like a
+    /// The `/compress [focus]`: summarizes the conversation now, between turns. Runs like a
     /// turn (it can be cancelled, and no turn starts meanwhile); the events end with
     /// `TurnFinished`, failed with "Nothing to compress yet." when there's nothing to summarize.
     pub fn compress(
@@ -1990,7 +1989,7 @@ impl Runtime {
         let (events_tx, events_rx) = mpsc::unbounded_channel();
         let turn_cancel = cancel.clone();
         let context = self.ledger.context(Purpose::Compress, Some(session_id));
-        tokio::spawn(hermes_llm::observer::scope(context, async move {
+        tokio::spawn(athena_llm::observer::scope(context, async move {
             let _ = events_tx.send(RuntimeEvent::Agent(AgentEvent::Compacting));
             let conversation = open.conversation.lock().clone();
             let fixed = compress::estimate_text(&open.record.lock().system_prompt)
@@ -2032,7 +2031,7 @@ impl Runtime {
         })
     }
 
-    /// What fills the context window, estimated (Hermes's `/context` breakdown): the frozen
+    /// What fills the context window, estimated: the frozen
     /// prompt split into its skills index, memory and the rest, the tool definitions, and the
     /// conversation the model sees.
     pub fn context_breakdown(&self, session_id: &str) -> Result<ContextBreakdown> {
@@ -2082,7 +2081,7 @@ impl Runtime {
     }
 
     /// What the session has read that isn't the user's (Phase 6): the page's "careful" state.
-    pub fn taint(&self, session_id: &str) -> Result<hermes_tools::taint::Taint> {
+    pub fn taint(&self, session_id: &str) -> Result<athena_tools::taint::Taint> {
         Ok(self.open(session_id)?.tools.taint())
     }
 
@@ -2094,10 +2093,10 @@ impl Runtime {
         let open = self.loaded(from);
         let sources = match open {
             Some(open) => Some(open.tools.taint()).filter(|t| t.is_tainted()).map(|t| t.sources),
-            None => hermes_tools::taint::load(&self.config.data_dir, from),
+            None => athena_tools::taint::load(&self.config.data_dir, from),
         };
         if let Some(sources) = sources {
-            hermes_tools::taint::save(&self.config.data_dir, to, &sources);
+            athena_tools::taint::save(&self.config.data_dir, to, &sources);
         }
     }
 
@@ -2106,7 +2105,7 @@ impl Runtime {
         self.mcp.clone()
     }
 
-    /// Hermes's `/yolo`: turns approval prompts off (or on) for one session. Returns the new state.
+    /// The `/yolo`: turns approval prompts off (or on) for one session. Returns the new state.
     pub fn toggle_yolo(&self, session_id: &str) -> Result<bool> {
         let open = self.open(session_id)?;
         let on = !open.tools.yolo();
@@ -2114,24 +2113,24 @@ impl Runtime {
         Ok(on)
     }
 
-    /// The session's approval mode (its own, else Settings'); see [`hermes_tools::ApprovalMode`].
-    pub fn approval_mode(&self, session_id: &str) -> hermes_tools::ApprovalMode {
+    /// The session's approval mode (its own, else Settings'); see [`athena_tools::ApprovalMode`].
+    pub fn approval_mode(&self, session_id: &str) -> athena_tools::ApprovalMode {
         self.loaded(session_id)
-            .map_or(hermes_tools::ApprovalMode::AcceptEdits, |open| {
+            .map_or(athena_tools::ApprovalMode::AcceptEdits, |open| {
                 open.tools.mode()
             })
     }
 
     /// The session's approval mode when it is loaded in this process; `None` when it is not (it
-    /// then starts from Settings' at its next load: [`hermes_tools::SessionTools::mode`]).
-    pub fn loaded_approval_mode(&self, session_id: &str) -> Option<hermes_tools::ApprovalMode> {
+    /// then starts from Settings' at its next load: [`athena_tools::SessionTools::mode`]).
+    pub fn loaded_approval_mode(&self, session_id: &str) -> Option<athena_tools::ApprovalMode> {
         self.loaded(session_id).map(|open| open.tools.mode())
     }
 
     pub fn set_approval_mode(
         &self,
         session_id: &str,
-        mode: hermes_tools::ApprovalMode,
+        mode: athena_tools::ApprovalMode,
     ) -> Result<()> {
         self.open(session_id)?.tools.set_mode(mode);
         Ok(())
@@ -2143,11 +2142,11 @@ impl Runtime {
     }
 
     /// The filesystem checkpoints (Settings turns them on and off).
-    pub fn checkpoints(&self) -> Arc<hermes_tools::checkpoints::Checkpoints> {
+    pub fn checkpoints(&self) -> Arc<athena_tools::checkpoints::Checkpoints> {
         self.checkpoints.clone()
     }
 
-    /// Hermes's `/rollback [diff] [N] [file] [--all]`. A restore also undoes the last chat turn,
+    /// The `/rollback [diff] [N] [file] [--all]`. A restore also undoes the last chat turn,
     /// so the conversation matches the files. Returns the conversation after it, which ends with
     /// the report.
     pub fn rollback(&self, session_id: &str, args: &str) -> Result<Vec<Message>> {
@@ -2185,8 +2184,7 @@ impl Runtime {
         Ok(total - index)
     }
 
-    /// The checkpoint folder of a session: its working folder's project root (Hermes's
-    /// `_get_working_dir_for`).
+    /// The checkpoint folder of a session: its working folder's project root.
     pub fn checkpoint_dir(&self, session_id: &str) -> Result<PathBuf> {
         let open = self.open(session_id)?;
         let cwd = PathBuf::from(&open.record.lock().cwd);
@@ -2203,7 +2201,7 @@ impl Runtime {
         hash: &str,
         file: Option<&str>,
         all: bool,
-    ) -> Result<(hermes_tools::checkpoints::Restored, usize)> {
+    ) -> Result<(athena_tools::checkpoints::Restored, usize)> {
         let open = self.idle_session(session_id)?;
         let workdir = self.checkpoint_dir(session_id)?;
         let restored = self
@@ -2218,7 +2216,7 @@ impl Runtime {
         Ok((restored, removed))
     }
 
-    /// Hermes's `/diff [working|staged|all|session] [--stat] [path…]`. Returns the conversation
+    /// The `/diff [working|staged|all|session] [--stat] [path…]`. Returns the conversation
     /// after it, which ends with the diff.
     pub fn diff(&self, session_id: &str, args: &str) -> Result<Vec<Message>> {
         let open = self.idle_session(session_id)?;
@@ -2259,7 +2257,7 @@ impl Runtime {
             .map_err(anyhow::Error::msg)
     }
 
-    /// Hermes's `/undo [N]`: removes the last N exchanges (default 1). Returns the conversation
+    /// The `/undo [N]`: removes the last N exchanges (default 1). Returns the conversation
     /// after it (ending with the report) and the first removed message as the user typed it, for
     /// the composer.
     pub fn undo(&self, session_id: &str, args: &str) -> Result<(Vec<Message>, Option<String>)> {
@@ -2304,7 +2302,7 @@ impl Runtime {
         let (removed, typed) = {
             let conversation = open.conversation.lock();
             let message = &conversation.messages()[start];
-            let typed = hermes_tools::references::typed_text(message)
+            let typed = athena_tools::references::typed_text(message)
                 .map(str::to_string)
                 .unwrap_or_else(|| preinject::user_text(message));
             // Counted without command reports (/usage, /diff, …), which aren't the conversation.
@@ -2326,7 +2324,7 @@ impl Runtime {
         ))
     }
 
-    /// Hermes's `/usage`: the session's token use, cost, context and its estimated breakdown.
+    /// The `/usage`: the session's token use, cost, context and its estimated breakdown.
     pub fn usage(&self, session_id: &str, context_length: Option<usize>) -> Result<Vec<Message>> {
         let open = self.idle_session(session_id)?;
         let report = self.usage_text(session_id, context_length)?;
@@ -2355,7 +2353,7 @@ impl Runtime {
         ))
     }
 
-    /// Hermes's `/insights [--days N]`: activity across sessions.
+    /// The `/insights [--days N]`: activity across sessions.
     pub fn insights(&self, session_id: &str, args: &str) -> Result<Vec<Message>> {
         let open = self.idle_session(session_id)?;
         let report = self.insights_text(args);
@@ -2436,7 +2434,7 @@ impl Runtime {
         })
     }
 
-    /// Hermes's `/bg <prompt>`: the prompt runs as a background subagent of the session (its own
+    /// The `/bg <prompt>`: the prompt runs as a background subagent of the session (its own
     /// conversation and tools; the session's own conversation is untouched, and it may be busy).
     /// It is listed, followed, steered and stopped like any subagent; its events arrive on the
     /// receiver, and the task ends with its answer (or `error: …`).
@@ -2478,7 +2476,7 @@ impl Runtime {
         let emit = Emitter::new(events_tx, CancellationToken::new());
         let (goal, id) = (text.trim().to_string(), task_id.clone());
         let context = self.ledger.context(Purpose::Delegate, Some(session_id));
-        let done = tokio::spawn(hermes_llm::observer::scope(context, async move {
+        let done = tokio::spawn(athena_llm::observer::scope(context, async move {
             let result = delegator.background(&goal, &id, &emit).await;
             match result["status"].as_str() {
                 Some("completed") => result["summary"].as_str().unwrap_or_default().to_string(),
@@ -2498,8 +2496,8 @@ impl Runtime {
         })
     }
 
-    /// Hermes's `/btw <question>`: a question about the conversation answered from a snapshot of
-    /// it, in one request without tools (`agent/side_question.py`'s one-shot path). The
+    /// The `/btw <question>`: a question about the conversation answered from a snapshot of
+    /// it, in one request without tools (the one-shot path). The
     /// conversation is untouched, and it may be mid-turn.
     pub async fn side_question(
         &self,
@@ -2507,7 +2505,7 @@ impl Runtime {
         provider: &ProviderConfig,
         question: &str,
     ) -> Result<String> {
-        use hermes_prompts::side::{self, Line};
+        use athena_prompts::side::{self, Line};
         anyhow::ensure!(!question.trim().is_empty(), "a side question needs text");
         let messages = self.messages(session_id)?;
         let model = self
@@ -2601,7 +2599,7 @@ impl Runtime {
         &self.subagents
     }
 
-    /// Hermes's `/steer`: a message for the running turn, delivered to the model right after its
+    /// The `/steer`: a message for the running turn, delivered to the model right after its
     /// next tool results. `false` when no turn is running (send it as a normal message instead).
     pub fn steer(&self, session_id: &str, text: &str) -> bool {
         let state = self
@@ -2642,7 +2640,7 @@ impl Runtime {
 
     /// A committed workspace move: drop the session's cached in-memory state so the next turn
     /// rebuilds it from the stored record — the tools' cwd, the shell and its environment follow
-    /// the new folder then (Hermes's `_evict_cached_agent(live.route)` and
+    /// The new folder then (the `_evict_cached_agent(live.route)` and
     /// `drop_session_terminal` on a committed workspace move). The transcript is the store's
     /// (every append is persisted), so nothing is lost. Idle sessions only.
     pub async fn evict(&self, session_id: &str) -> Result<()> {
@@ -2728,7 +2726,7 @@ impl Runtime {
                     let _ = std::fs::remove_dir_all(&folder);
                 }
             }
-            hermes_tools::taint::forget(&data_dir, &id);
+            athena_tools::taint::forget(&data_dir, &id);
             Ok::<(), anyhow::Error>(())
         })
         .await
@@ -2810,12 +2808,11 @@ impl Runtime {
     }
 }
 
-/// The user's message as the model gets it: with its `@` references expanded (Hermes's
-/// `preprocess_context_references`), the typed text kept for the chat to show. Refused when the
+/// The user's message as the model gets it: with its `@` references expanded, the typed text kept for the chat to show. Refused when the
 /// attached context would take over half the window.
 /// An image the user attached: what the model gets, and where the original was saved.
 struct Attachment {
-    image: hermes_tools::vision::PreparedImage,
+    image: athena_tools::vision::PreparedImage,
     path: PathBuf,
 }
 
@@ -2827,14 +2824,14 @@ fn attach_images(open: &OpenSession, images: Vec<Vec<u8>>) -> Result<Vec<Attachm
     images
         .into_iter()
         .map(|bytes| {
-            let image = hermes_tools::vision::prepare(
+            let image = athena_tools::vision::prepare(
                 &bytes,
                 None,
-                hermes_tools::vision::EMBED_MAX_DIMENSION,
-                hermes_tools::vision::ATTACHMENT_TARGET_BYTES,
+                athena_tools::vision::EMBED_MAX_DIMENSION,
+                athena_tools::vision::ATTACHMENT_TARGET_BYTES,
             )
             .map_err(anyhow::Error::msg)?;
-            let path = hermes_tools::vision::save(&folder, &bytes)?;
+            let path = athena_tools::vision::save(&folder, &bytes)?;
             Ok(Attachment { image, path })
         })
         .collect()
@@ -2844,12 +2841,12 @@ fn user_message(
     open: &OpenSession,
     text: &str,
     context_length: Option<usize>,
-    pages: &hermes_tools::references::FetchedPages,
+    pages: &athena_tools::references::FetchedPages,
     images: &[Attachment],
 ) -> Result<Message> {
     let cwd = PathBuf::from(&open.record.lock().cwd);
     let home = dirs::home_dir().context("no home directory")?;
-    let expanded = hermes_tools::references::expand(text, &cwd, &home, context_length, pages);
+    let expanded = athena_tools::references::expand(text, &cwd, &home, context_length, pages);
     if let Some(expanded) = &expanded {
         anyhow::ensure!(!expanded.blocked, "{}", expanded.warnings.join("\n"));
     }
@@ -2864,7 +2861,7 @@ fn user_message(
     for attachment in images {
         body.push_str(&format!(
             "\n\n[Attached image: {}]",
-            hermes_tools::display_path(&attachment.path)
+            athena_tools::display_path(&attachment.path)
         ));
     }
     let mut message = Message::user().with_text(body);
@@ -2873,7 +2870,7 @@ fn user_message(
     }
     let mut message = message.with_generated_id_if_missing();
     message.metadata.set_operation_note(
-        hermes_tools::references::NOTE,
+        athena_tools::references::NOTE,
         "typed",
         serde_json::Value::String(text.to_string()),
     );
@@ -2938,26 +2935,26 @@ impl PromptSource {
         // `skill_manage` (the background review keeps it), so the prompt must not tell them to
         // call it: the guidance that is gated on the tool drops out with it.
         if self.tools != PromptTools::All {
-            tool_names.retain(|name| *name != hermes_prompts::deferred::REVIEW_ONLY);
+            tool_names.retain(|name| *name != athena_prompts::deferred::REVIEW_ONLY);
         }
         // The skills of the repository `cwd` is in (and only that one's) join the user's own;
         // known when the prompt is made, kept by it (the prompt is frozen: a later change of the
         // session's folder doesn't rewrite it, it changes what the tools and the index see).
         let project = self
             .project_skills
-            .then(|| hermes_tools::project_skills::find_root(cwd))
+            .then(|| athena_tools::project_skills::find_root(cwd))
             .flatten();
         let skills_index = self.skills.index_prompt_for(
             match self.budget.skills_index {
-                budget::SkillsIndex::Full => hermes_tools::IndexStyle::Full,
-                budget::SkillsIndex::CategoriesAndRetrieval => hermes_tools::IndexStyle::Categories,
-                budget::SkillsIndex::NamesOnly => hermes_tools::IndexStyle::Names,
+                budget::SkillsIndex::Full => athena_tools::IndexStyle::Full,
+                budget::SkillsIndex::CategoriesAndRetrieval => athena_tools::IndexStyle::Categories,
+                budget::SkillsIndex::NamesOnly => athena_tools::IndexStyle::Names,
             },
             project.as_deref(),
         );
         let skills_index = match skills_index {
             Some(index) if self.tools != PromptTools::All => {
-                Some(hermes_prompts::deferred::without_skill_manage(&index))
+                Some(athena_prompts::deferred::without_skill_manage(&index))
             }
             other => other,
         };
@@ -2968,7 +2965,7 @@ impl PromptSource {
         let snapshot = self.memory.snapshot_for(
             project
                 .as_deref()
-                .map(hermes_tools::project_skills::memory_scope_key)
+                .map(athena_tools::project_skills::memory_scope_key)
                 .as_deref(),
         );
         let memory = [snapshot.memory, snapshot.user, snapshot.project]
@@ -2981,21 +2978,21 @@ impl PromptSource {
         let scratch_root = self.data_dir.join("scratch");
         // The project this folder belongs to, so the agent knows its other folders.
         let projects = self.store.list_projects().unwrap_or_default();
-        let project = hermes_store::project_for_path(&projects, &cwd.display().to_string());
+        let project = athena_store::project_for_path(&projects, &cwd.display().to_string());
         let budget_guidance: Option<String> = match self.budget.profile {
             // Balanced is the prompt from before profiles, byte for byte.
             budget::BudgetProfile::Balanced => None,
             budget::BudgetProfile::Requests => {
-                Some(hermes_prompts::BUDGET_GUIDANCE_REQUESTS.to_string())
+                Some(athena_prompts::BUDGET_GUIDANCE_REQUESTS.to_string())
             }
-            budget::BudgetProfile::Tokens => Some(hermes_prompts::BUDGET_GUIDANCE_TOKENS.to_string()),
+            budget::BudgetProfile::Tokens => Some(athena_prompts::BUDGET_GUIDANCE_TOKENS.to_string()),
         };
         // The deferred block ends the stable tier: frozen with the prompt, built from the MCP
         // tools connected now (one that connects later is found by `tool_search`'s `query`).
         let block = (self.tools == PromptTools::Deferred).then(|| {
             let mcp = self.mcp.tools();
             let keep = self.budget.deferred_mcp_keep;
-            hermes_prompts::deferred::block(
+            athena_prompts::deferred::block(
                 &deferred::prompt_entries(&mcp, keep),
                 &deferred::prompt_core_mcp(&mcp, keep),
             )
@@ -3028,9 +3025,9 @@ impl PromptSource {
             now: chrono::Local::now(),
         });
         // The block ends the stable tier; sealed against the text before it, so only this one
-        // counts (`hermes_prompts::deferred::seal`).
+        // counts (`athena_prompts::deferred::seal`).
         if let Some(block) = &block {
-            prompt.stable = hermes_prompts::deferred::seal(&prompt.stable, block)
+            prompt.stable = athena_prompts::deferred::seal(&prompt.stable, block)
                 .context("the deferred block must end the stable tier")?;
         }
         Ok(prompt.full())
@@ -3119,7 +3116,7 @@ struct ReviewSetup {
 }
 
 impl ReviewSetup {
-    /// Hermes's turn finalizer: counts the turn toward the skill nudge, then reviews memory
+    /// The turn finalizer: counts the turn toward the skill nudge, then reviews memory
     /// and/or skills when one is due, the turn ended with an answer, and reviews are on.
     ///
     /// By `review_mode` (Phase 7): `agentic` is exactly that; `nudges` also hands the setup back
@@ -3240,7 +3237,7 @@ impl ReviewSetup {
         let (memory, skills) = (handle.memory, handle.skills);
         let context = self.ledger.context(Purpose::Review, Some(&session_id));
         let signals = (self.budget.review_mode != budget::ReviewMode::Agentic).then_some(self.signals);
-        tokio::spawn(hermes_llm::observer::scope(context, review::run(review::ReviewJob {
+        tokio::spawn(athena_llm::observer::scope(context, review::run(review::ReviewJob {
             session: session.clone(),
             actor: actor.clone(),
             store: self.store,
@@ -3266,8 +3263,8 @@ pub async fn smart_review(
     model: &str,
     command: &str,
     description: &str,
-) -> Result<hermes_tools::approval::Verdict> {
-    use hermes_tools::approval::ApprovalGuard as _;
+) -> Result<athena_tools::approval::Verdict> {
+    use athena_tools::approval::ApprovalGuard as _;
     let guard = SmartGuard {
         llm: provider.provider()?,
         model: model.to_string(),

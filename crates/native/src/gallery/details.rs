@@ -135,14 +135,14 @@ fn cards(state: &str) -> Vec<Card> {
         "default" => vec![
             Card {
                 info: info(
-                    "C:\\work\\hermes-rs",
+                    "C:\\work\\athena",
                     repo("main", 2, 4, (233, 2), Breakdown::of([("src/a.rs", 233, 2)])),
                 ),
                 context: Some((27_000, 200_000)),
             },
             Card {
                 info: info(
-                    "C:\\work\\hermes-rs",
+                    "C:\\work\\athena",
                     repo("native/p8-trial", 0, 0, (0, 0), Breakdown::default()),
                 ),
                 context: Some((182_000, 200_000)),
@@ -150,7 +150,7 @@ fn cards(state: &str) -> Vec<Card> {
         ],
         // The hover and menu states: one card, so the element a state points at is the only one.
         _ => vec![Card {
-            info: info("C:\\work\\hermes-rs", repo("master", 2, 4, (6_770, 0), kinds())),
+            info: info("C:\\work\\athena", repo("master", 2, 4, (6_770, 0), kinds())),
             context: Some((16_000, 200_000)),
         }],
     }

@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use hermes_runtime::{ProviderConfig, RuntimeConfig};
+use athena_runtime::{ProviderConfig, RuntimeConfig};
 use serde_json::json;
 
 use crate::events::CoreEvent;
@@ -15,13 +15,13 @@ use crate::{Core, NewSession};
 struct Fixture {
     core: Arc<Core>,
     data: std::path::PathBuf,
-    work: hermes_testdir::TestDir,
+    work: athena_testdir::TestDir,
     // Last: the runtime above holds files in it until it drops.
-    _data: hermes_testdir::TestDir,
+    _data: athena_testdir::TestDir,
 }
 
 fn fixture(config_json: &str) -> Fixture {
-    let data = hermes_testdir::tempdir().unwrap();
+    let data = athena_testdir::tempdir().unwrap();
     std::fs::write(data.path().join("config.json"), config_json).unwrap();
     let config = RuntimeConfig {
         data_dir: data.path().to_path_buf(),
@@ -31,7 +31,7 @@ fn fixture(config_json: &str) -> Fixture {
     Fixture {
         core,
         data: data.path().to_path_buf(),
-        work: hermes_testdir::tempdir().unwrap(),
+        work: athena_testdir::tempdir().unwrap(),
         _data: data,
     }
 }
@@ -73,7 +73,7 @@ async fn the_config_record_reaches_the_runtime_with_no_gateway() {
     assert!(f.core.runtime().approvals().smart());
     assert_eq!(
         f.core.runtime().budget().profile,
-        hermes_runtime::budget::BudgetProfile::Tokens
+        athena_runtime::budget::BudgetProfile::Tokens
     );
     // It is the record the file holds: a second core on the folder reads the same.
     assert_eq!(
@@ -186,10 +186,6 @@ async fn a_session_finds_its_provider_and_a_turn_its_options() {
     f.core.pick_effort(&id, Some("ultra".into()));
     assert_eq!(f.core.turn_options(&id).effort.as_deref(), Some("max"));
     assert_eq!(f.core.effort(&id), "ultra");
-    // The import route is the default endpoint and its model.
-    let (route, model) = f.core.import_route(&Settings::load(&f.data)).unwrap();
-    assert_eq!((route.id.as_str(), model.as_str()), ("b", "m9"));
-    assert!(f.core.import_route(&Settings::default()).is_err());
     assert!(setup_status(&Settings::load(&f.data)).ready);
 }
 
@@ -235,7 +231,7 @@ async fn usage_counts_generation_speed_and_the_quota() {
 /// from the turn loop, and the review's calls (stored under the same session) do not move it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_context_is_the_last_prompt_not_the_sum_of_a_turns_requests() {
-    use hermes_llm::conversation::token_usage::{ProviderUsage, Usage};
+    use athena_llm::conversation::token_usage::{ProviderUsage, Usage};
     let f = fixture(TWO_LOCAL);
     let id = session_on(&f, "a", "m1");
     let store = f.core.runtime().store();
@@ -299,7 +295,7 @@ async fn the_curator_reports_its_run_as_events_and_one_runs_at_a_time() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn start_puts_the_stored_settings_on_the_runtime() {
     // A record written by an earlier run: `Core::new` applies none of it, `start` all of it.
-    let data = hermes_testdir::tempdir().unwrap();
+    let data = athena_testdir::tempdir().unwrap();
     std::fs::write(data.path().join("config.json"), TWO_LOCAL).unwrap();
     std::fs::write(
         data.path().join("desktop-config.json"),
@@ -324,7 +320,7 @@ async fn start_puts_the_stored_settings_on_the_runtime() {
 /// Stages a memory write the way a tainted session's `memory` call does.
 fn stage_memory(f: &Fixture, text: &str) -> String {
     let runtime = f.core.runtime();
-    let meta = hermes_tools::staging::Meta {
+    let meta = athena_tools::staging::Meta {
         session_id: "s1".into(),
         sources: vec!["a web page".into()],
         reason: "this turn read a web page".into(),
@@ -354,7 +350,7 @@ async fn a_staged_write_is_applied_or_rejected() {
         (keep.as_str(), "memory")
     );
     assert_eq!(
-        runtime.memory().entries(hermes_memory::Target::Memory),
+        runtime.memory().entries(athena_memory::Target::Memory),
         ["likes tea"]
     );
     let rejected = crate::staging::reject(runtime, &drop_id).await.unwrap();
@@ -362,7 +358,7 @@ async fn a_staged_write_is_applied_or_rejected() {
     assert!(crate::staging::list(runtime).await.is_empty());
     // The rejected write was not saved, and neither id can be decided again.
     assert_eq!(
-        runtime.memory().entries(hermes_memory::Target::Memory),
+        runtime.memory().entries(athena_memory::Target::Memory),
         ["likes tea"]
     );
     for id in [&keep, &drop_id] {

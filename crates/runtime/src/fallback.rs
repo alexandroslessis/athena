@@ -1,6 +1,5 @@
-//! The runtime side of the provider fallback chain (backend v2 Phase 12; not from Hermes, whose
-//! chain is `agent/agent_init_fallback.py`). The agent crate's `InferenceRunner` walks the chain
-//! (`hermes_agent::fallback`); this module gives it what only the runtime knows: whether the
+//! The runtime side of the provider fallback chain (backend v2 Phase 12). The agent crate's `InferenceRunner` walks the chain
+//! (`athena_agent::fallback`); this module gives it what only the runtime knows: whether the
 //! governor lets a request go to a provider, what to remember when a provider says its quota is
 //! gone, and how big a request is.
 //!
@@ -22,12 +21,12 @@
 
 use std::sync::Arc;
 
-use hermes_agent::fallback::{FallbackChain, FallbackGate, FallbackShared, FallbackTarget};
-use hermes_llm::conversation::message::Message;
-use hermes_llm::errors::ProviderError;
-use hermes_llm::fallback::{Trigger, daily_limit_in};
-use hermes_llm::model::ModelConfig;
-use hermes_llm::observer::Purpose;
+use athena_agent::fallback::{FallbackChain, FallbackGate, FallbackShared, FallbackTarget};
+use athena_llm::conversation::message::Message;
+use athena_llm::errors::ProviderError;
+use athena_llm::fallback::{Trigger, daily_limit_in};
+use athena_llm::model::ModelConfig;
+use athena_llm::observer::Purpose;
 
 use crate::ProviderConfig;
 use crate::budget::BudgetKnobs;
@@ -148,8 +147,8 @@ pub(crate) fn build(
 mod tests {
     use super::*;
 
-    fn ledger() -> (hermes_testdir::TestDir, Ledger) {
-        let dir = hermes_testdir::tempdir().unwrap();
+    fn ledger() -> (athena_testdir::TestDir, Ledger) {
+        let dir = athena_testdir::tempdir().unwrap();
         let ledger = Ledger::open(dir.path().join("requests.json"));
         (dir, ledger)
     }

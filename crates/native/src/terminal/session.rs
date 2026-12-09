@@ -37,7 +37,7 @@ pub struct PtyAttach {
     pub output: broadcast::Receiver<Vec<u8>>,
 }
 
-/// A shell as the terminal sees it: the core's (`hermes_core::terminal::Shell`) or the fixture's.
+/// A shell as the terminal sees it: the core's (`athena_core::terminal::Shell`) or the fixture's.
 /// Calls do not block (writes go to a writer thread in the core).
 pub trait Pty: Send + Sync + 'static {
     /// The output so far and from now on.
@@ -59,14 +59,14 @@ pub trait Pty: Send + Sync + 'static {
 
 /// A core shell as a [`Pty`].
 pub struct CorePty {
-    terminals: Arc<hermes_core::terminal::Terminals>,
-    shell: Arc<hermes_core::terminal::Shell>,
+    terminals: Arc<athena_core::terminal::Terminals>,
+    shell: Arc<athena_core::terminal::Shell>,
 }
 
 /// Starts a core shell of `cols` × `rows` in `cwd` (a thread's folder, which must exist: the core
 /// would otherwise start it in the home folder). Blocking (the pseudo-console and the process).
 pub fn spawn_core(
-    terminals: &Arc<hermes_core::terminal::Terminals>,
+    terminals: &Arc<athena_core::terminal::Terminals>,
     cwd: &str,
     cols: u16,
     rows: u16,
@@ -77,10 +77,10 @@ pub fn spawn_core(
     let shell = terminals
         .spawn(cols.max(2), rows.max(1), Some(cwd))
         .map_err(|e| match e {
-            hermes_core::terminal::SpawnError::Capacity => {
+            athena_core::terminal::SpawnError::Capacity => {
                 "Too many terminals are open (16); close one first.".to_string()
             }
-            hermes_core::terminal::SpawnError::Failed(why) => why,
+            athena_core::terminal::SpawnError::Failed(why) => why,
         })?;
     Ok(Arc::new(CorePty {
         terminals: terminals.clone(),

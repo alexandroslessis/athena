@@ -1,12 +1,10 @@
-//! `hermes-acp.exe`: the agent for an editor (Zed, t3code) over the Agent Client Protocol, on
+//! `athena-acp.exe`: the agent for an editor (Zed, t3code) over the Agent Client Protocol, on
 //! stdin and stdout. No window: the runtime and the gateway (`crate::gateway`), driven in this
 //! process by [`server::AcpServer`]. The plan, the protocol and the
 //! decisions are in `docs/acp/`.
 //!
 //! **stdout is the protocol**: logging goes to `logs\acp.log` and stderr, nothing else may print
 //! there, or the editor's parser breaks.
-//!
-//! Hermes: `acp_adapter/entry.py` (stdio only, logging to stderr).
 
 mod controls;
 mod history;
@@ -20,7 +18,7 @@ mod translate;
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
-use hermes_runtime::RuntimeConfig;
+use athena_runtime::RuntimeConfig;
 
 /// The log: stderr (which the editor keeps) and `logs\acp.log` in the data folder; a log past
 /// 5 MB moves to `acp.log.1` at startup. `RUST_LOG` filters it (default `info`).
@@ -66,18 +64,18 @@ fn init_logging(data_dir: &std::path::Path) {
 pub fn run() -> Result<()> {
     let mut config = RuntimeConfig::for_current_user()?;
     init_logging(&config.data_dir);
-    tracing::info!("hermes-rs ACP agent {} starting", env!("CARGO_PKG_VERSION"));
+    tracing::info!("athena ACP agent {} starting", env!("CARGO_PKG_VERSION"));
     // A panic goes to the log file too (the default hook prints to stderr only, which an editor
     // may not keep).
     std::panic::set_hook(Box::new(|info| tracing::error!("panic: {info}")));
     let data_dir = config.data_dir.clone();
     // The terminal tool's shell, as the desktop app chooses it.
     if !crate::wants_git_bash(&data_dir) {
-        config.shell = hermes_tools::ShellKind::PowerShell;
+        config.shell = athena_tools::ShellKind::PowerShell;
     }
     let tokio = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(4)
-        .thread_name("hermes-acp")
+        .thread_name("athena-acp")
         .enable_all()
         .build()?;
     tokio.block_on(async move {
@@ -85,9 +83,9 @@ pub fn run() -> Result<()> {
         let gateway =
             tokio::task::spawn_blocking(move || -> Result<Arc<crate::gateway::Gateway>> {
                 // Approvals and questions reach `AcpServer` as the gateway's events (the hub).
-                // No app lock (`hermes_core::lock`): this runs beside the desktop app.
+                // No app lock (`athena_core::lock`): this runs beside the desktop app.
                 let core =
-                    hermes_core::Core::new(config, handle).context("opening the data folder")?;
+                    athena_core::Core::new(config, handle).context("opening the data folder")?;
                 core.runtime().warm_up();
                 let gateway = Arc::new(crate::gateway::Gateway::new_for_acp(core));
                 // A thread's background review uses its provider as a turn would (Phase 7).

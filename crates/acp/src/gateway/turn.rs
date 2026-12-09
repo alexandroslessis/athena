@@ -1,7 +1,7 @@
 //! The prompt and the turn it starts: `prompt.submit` and the queue behind a running turn,
-//! stopping (`session.interrupt`), and the answers to approval and clarify cards. Hermes: `tui_gateway/methods_prompt.py`.
+//! stopping (`session.interrupt`), and the answers to approval and clarify cards.
 //!
-//! The turn itself (submit, the queue, the turn's loop, the title) is `hermes_core::turns`; the
+//! The turn itself (submit, the queue, the turn's loop, the title) is `athena_core::turns`; the
 //! stream's frames come from the core's events through the hub. What stays here is the page's
 //! side: the params as a `SubmitTurn`, the admission receipt and its gate, and [`PageTurn`], the
 //! turn's hooks that send the frames needing the store (`session.info` with the queue panel's
@@ -9,10 +9,10 @@
 
 use std::sync::{Arc, Mutex};
 
-use hermes_core::turns::{
+use athena_core::turns::{
     Outcome, SubmitError, SubmitTurn, Submitted, Truncate, TurnEnd, TurnHooks, TurnSettings,
 };
-use hermes_store::SessionRecord;
+use athena_store::SessionRecord;
 use serde_json::{Value, json};
 
 use super::rpc::{Reply, Respond, RpcError, SessionRef};
@@ -98,7 +98,7 @@ impl Gateway {
         self.core.is_live(id)
     }
 
-    /// The session's queued prompts as Hermes's pending admissions, in the order they'll run.
+    /// The session's queued prompts, in the order they'll run.
     pub(super) fn pending_rows(&self, id: &str) -> Vec<Value> {
         self.core
             .queue(id)
@@ -275,7 +275,7 @@ impl TurnHooks for PageTurn {
         self.info(session_id);
     }
 
-    /// A `running: true` heartbeat (Hermes's backend sends one, and `gateway.ready` says it does)
+    /// A `running: true` heartbeat
     /// keeps the page holding the turn as live through quiet stretches.
     fn heartbeat(&self, session_id: &str, last_input: Option<usize>) {
         let info = self.gateway.session_info(session_id);
@@ -302,7 +302,7 @@ impl TurnHooks for PageTurn {
             .emit(session_id, "session.usage", json!({"usage": snapshot}));
     }
 
-    /// `message.complete`, like Hermes's turn result. A failed turn carries the error, the
+    /// `message.complete`. A failed turn carries the error, the
     /// structured descriptor the card names the fix from, and (when nothing streamed) the account
     /// as its text: the page's completion path appends the turn's message only when the frame's
     /// text is non-empty, so an empty frame would end the turn in silence.

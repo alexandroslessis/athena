@@ -10,7 +10,7 @@
 //!
 //! t3code: `apps/web/src/components/settings/SettingsPanels.tsx` (its "Default editor" row, a select
 //! of the installed editors) and `packages/shared/src/editors.ts` (the editors' launch arguments:
-//! Zed `file:line`, VS Code `-g file:line`). Hermes: none.
+//! Zed `file:line`, VS Code `-g file:line`). 
 
 use std::path::{Path, PathBuf};
 
@@ -417,7 +417,7 @@ mod tests {
 
     #[test]
     fn a_custom_command_has_its_placeholders_filled_and_no_shell() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let program = dir.path().join("my editor.exe");
         std::fs::write(&program, b"").unwrap();
         let file = Path::new(r"C:\proj\a b.rs");

@@ -1,14 +1,9 @@
-//! `/save`: a conversation as a file, in Markdown or HTML (JSON is Hermes's transcript shape: the
+//! `/save`: a conversation as a file, in Markdown or HTML (JSON is the transcript shape: the
 //! page's side builds it, `crates/desktop/src/export.rs`), optionally with secrets masked, and the
 //! file name it suggests.
-//!
-//! Hermes: `session.export` (`tui_gateway/methods_session.py`) and the page's `/save`
-//! (`apps/desktop/src/app/session/hooks/use-prompt-actions/slash-desktop-commands.ts`), which
-//! hands the content to a Save As dialog (`crates/desktop/src/server.rs`'s,
-//! `patches/0008-save-dialog.patch`).
 
-use hermes_store::SessionRecord;
-use hermes_tools::redact::{Source, redact};
+use athena_store::SessionRecord;
+use athena_tools::redact::{Source, redact};
 
 use crate::transcript::{Entry, Speaker};
 
@@ -48,7 +43,7 @@ pub fn title(record: &SessionRecord) -> String {
         .unwrap_or_else(|| "Untitled session".into())
 }
 
-/// The suggested file name: `hermes-<title words>.<ext>`.
+/// The suggested file name: `athena-<title words>.<ext>`.
 pub fn file_name(record: &SessionRecord, format: Format) -> String {
     format!("{}.{}", file_stem(&title(record)), format.extension())
 }
@@ -90,7 +85,7 @@ fn markdown(
             Entry::Message(message) => {
                 let who = match message.speaker {
                     Speaker::User => "You",
-                    Speaker::Assistant => "Hermes",
+                    Speaker::Assistant => "Athena",
                 };
                 out.push_str(&format!("\n## {who}\n\n{}\n", clean(&message.text)));
             }
@@ -121,7 +116,7 @@ fn html(
             Entry::Message(message) => {
                 let (class, who) = match message.speaker {
                     Speaker::User => ("user", "You"),
-                    Speaker::Assistant => ("assistant", "Hermes"),
+                    Speaker::Assistant => ("assistant", "Athena"),
                 };
                 body.push_str(&format!(
                     "<section class={class}><h2>{who}</h2><pre>{}</pre></section>\n",
@@ -181,9 +176,9 @@ fn file_stem(title: &str) -> String {
         .collect::<Vec<_>>()
         .join("-");
     if slug.is_empty() {
-        "hermes-session".into()
+        "athena-session".into()
     } else {
-        format!("hermes-{slug}")
+        format!("athena-{slug}")
     }
 }
 
@@ -242,7 +237,7 @@ mod tests {
             let content = document(&record(), &entries(), format, false).unwrap();
             assert_eq!(
                 file_name(&record(), format),
-                format!("hermes-fix-the-build.{ext}")
+                format!("athena-fix-the-build.{ext}")
             );
             assert!(content.contains("a.txt"), "{format:?}");
             assert!(
@@ -256,7 +251,7 @@ mod tests {
         // A result holding backticks stays inside a longer fence.
         let md = document(&record(), &entries(), Format::Markdown, false).unwrap();
         assert!(md.contains("````\na.txt\n```b```\n````"), "{md}");
-        assert!(md.contains("## You") && md.contains("## Hermes"));
+        assert!(md.contains("## You") && md.contains("## Athena"));
     }
 
     #[test]

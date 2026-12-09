@@ -1,9 +1,8 @@
 //! Settings ▸ Model ▸ Fallbacks: the providers a request moves to when the main one cannot serve
-//! it (backend v2 Phase 12, `crates/runtime/src/fallback.rs`; not from Hermes, whose
-//! `hermes_cli/fallback_config.py` normalises the same key but switches on many more failures).
+//! it (backend v2 Phase 12, `crates/runtime/src/fallback.rs`).
 //!
-//! The chain is the config record's `fallback_providers` (`desktop-config.json`, the key Hermes's
-//! page edits with its "Fallbacks" sub-page): a list of `{provider, model}`, in the order tried.
+//! The chain is the config record's `fallback_providers` (`desktop-config.json`, the key the
+//! "Fallbacks" page edits): a list of `{provider, model}`, in the order tried.
 //! The page may write extra routing keys (`base_url`, `api_key`, `key_env`...) beside them; they
 //! are ignored: an entry names a provider the user already configured (Settings ▸ Providers), and
 //! that provider's own endpoint and key are what the request uses. A key is never read from, or
@@ -11,19 +10,19 @@
 //!
 //! Read leniently, as a hand-edited file may be wrong: an entry that is unusable is dropped with
 //! a logged warning and the rest of the chain still works, never a failed turn. Dropped:
-//! - not an object (a `"provider/model"` string is accepted, as Hermes's editor does) or a missing
+//! - not an object or a missing
 //!   provider or model;
 //! - a provider that is not configured, or is not ready (no key, not a local server);
 //! - a model the provider's fixed list (`discover_models` off) does not contain;
 //! - the primary itself (same provider and model: it would only repeat the failing request), and
 //!   any repeat of an earlier entry;
-//! - everything past [`hermes_runtime::fallback::MAX_FALLBACKS`] entries.
+//! - everything past [`athena_runtime::fallback::MAX_FALLBACKS`] entries.
 //!
 //! A model another provider lists is not checked here (asking the network at every turn is not
 //! worth it): a wrong id fails at the provider with "model not found", which moves on to the next
 //! entry.
 
-use hermes_runtime::fallback::{FallbackModel, MAX_FALLBACKS};
+use athena_runtime::fallback::{FallbackModel, MAX_FALLBACKS};
 use serde_json::Value;
 
 use crate::providers::{ProviderSettings, Settings};
@@ -176,7 +175,7 @@ mod tests {
                 {"id": "fixed", "name": "Fixed", "base_url": "http://127.0.0.1:4/v1",
                  "discover_models": false, "models": ["small", "big"]},
                 {"id": "keyless", "name": "Keyless", "base_url": "https://api.example.com/v1",
-                 "api_key_env": "HERMES_RS_TEST_NO_SUCH_KEY"}
+                 "api_key_env": "ATHENA_TEST_NO_SUCH_KEY"}
             ],
             "provider": "main",
             "model": "m"
@@ -204,7 +203,7 @@ mod tests {
 
     #[test]
     fn routing_keys_and_keys_in_an_entry_are_ignored() {
-        // Hermes's editor keeps hand-written routing; here the configured provider is used.
+        // The editor keeps hand-written routing; here the configured provider is used.
         let value = json!([{
             "provider": "backup", "model": "b1",
             "base_url": "https://elsewhere.example", "api_key": "sk-secret", "key_env": "X"

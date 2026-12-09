@@ -1,9 +1,6 @@
 //! The editor's prompt (ACP content blocks) as what the agent is sent: one text, and the images.
 //! A file the editor links becomes an `@file:` reference the runtime expands (`references.rs`);
 //! a file it embeds (an unsaved buffer) is put in the text itself.
-//!
-//! Hermes: `acp_adapter/content.py` (`_content_blocks_to_openai_user_content`,
-//! `_resource_link_to_parts`, `_embedded_resource_to_parts`).
 
 use serde_json::Value;
 

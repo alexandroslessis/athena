@@ -1,5 +1,5 @@
 //! Deferred tool schemas (Phase 11, CP11.2): the text and the names behind the `tokens` profile's
-//! `tool_search`. Not in Hermes (it sends every schema every time): `docs/backend/PHASES.md`,
+//! `tool_search`. `docs/backend/PHASES.md`,
 //! Phase 11. The mechanism lives in `crates/runtime/src/deferred.rs`; this module holds what the
 //! model reads.
 //!

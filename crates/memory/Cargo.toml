@@ -1,10 +1,10 @@
 [package]
-name = "hermes_memory"
+name = "athena_memory"
 version = "0.1.0"
 edition.workspace = true
 publish.workspace = true
 license.workspace = true
-description = "Persistent curated memory (MEMORY.md / USER.md) with Hermes's semantics"
+description = "Persistent curated memory: MEMORY.md, USER.md, tiers and notes"
 
 [lints]
 workspace = true

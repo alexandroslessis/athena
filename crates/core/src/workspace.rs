@@ -6,10 +6,6 @@
 //! move while a turn runs. The store's schema (shared with the GPUI app) has no git columns, so
 //! the identity lives in the data folder's `session-workspaces.json`. The folder arrives resolved
 //! (the page's spellings, `~` and `file:` links, are the gateway's to read: `files::resolve`).
-//!
-//! Hermes: `gateway/session_mutation_policy.py` (`prepare_workspace` — the folder probe),
-//! `hermes_state_mutation_prepared.py` (`workspace_in_transaction` — the store move, which
-//! REPLACES the git identity), `tui_gateway/git_probe.py` (`branch`, `common_repo_root`).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -22,7 +18,7 @@ use crate::git::git_line;
 const FILE: &str = "session-workspaces.json";
 
 /// The mutation's failures, mapped to the protocol's errors at the gateway: an unknown folder is
-/// bad input (Hermes's `invalid_params`), a store failure is ours.
+/// bad input, a store failure is ours.
 #[derive(Debug)]
 pub enum MoveError {
     /// The folder doesn't exist.
@@ -86,7 +82,7 @@ impl Workspaces {
     }
 }
 
-/// The checked-out branch (Hermes's `git_probe.branch`): `git branch --show-current`, falling
+/// The checked-out branch: `git branch --show-current`, falling
 /// back to the short HEAD sha for a detached HEAD; `None` outside a repository.
 fn probe_branch(cwd: &Path) -> Option<String> {
     let shown = git_line(cwd, &["branch", "--show-current"]);
@@ -97,8 +93,7 @@ fn probe_branch(cwd: &Path) -> Option<String> {
     (!short.is_empty()).then_some(short)
 }
 
-/// The main (common) repo root for `cwd`, folding linked worktrees (Hermes's
-/// `git_probe.common_repo_root`): the parent of the shared `--git-common-dir` is the one true
+/// The main (common) repo root for `cwd`, folding linked worktrees: the parent of the shared `--git-common-dir` is the one true
 /// root, `--show-toplevel` is a linked worktree's own. Forward slashes, so it compares equal to
 /// what the page's cache holds (native `\` on Windows made the main checkout look like a
 /// worktree).
@@ -124,7 +119,7 @@ fn to_git_slashes(path: &Path) -> String {
 }
 
 /// The folder a move lands in, through its real location so the stored spelling is one the page's
-/// cache compares equal (Hermes's `abspath(expanduser(...))`).
+/// cache compares equal (the `abspath(expanduser(...))`).
 fn resolve_folder(folder: &Path) -> Result<PathBuf, MoveError> {
     if !folder.is_dir() {
         return Err(MoveError::InvalidFolder(folder.display().to_string()));
@@ -144,11 +139,11 @@ fn real_location(path: &Path) -> PathBuf {
 }
 
 /// The `workspace` mutation: the session's cwd and git identity move together (every row of the
-/// conversation in Hermes; one session row here — a branch is its own conversation with its own
+/// conversation in the original; one session row here — a branch is its own conversation with its own
 /// cwd). The live state is dropped by the gateway afterwards (`Runtime::evict`), so the next
 /// turn's tools and shell start in the new folder.
 pub fn move_session(
-    store: &hermes_store::Store,
+    store: &athena_store::Store,
     workspaces: &Workspaces,
     id: &str,
     requested: &Path,
@@ -187,8 +182,8 @@ mod tests {
     }
 
     /// A tempdir that is a git repository on `feature`, with one commit (a branch needs one).
-    fn repo() -> (hermes_testdir::TestDir, String) {
-        let dir = hermes_testdir::tempdir().expect("tempdir");
+    fn repo() -> (athena_testdir::TestDir, String) {
+        let dir = athena_testdir::tempdir().expect("tempdir");
         git(dir.path(), &["init", "-b", "feature"]);
         git(dir.path(), &["config", "user.email", "test@example.com"]);
         git(dir.path(), &["config", "user.name", "test"]);
@@ -205,13 +200,13 @@ mod tests {
         text.strip_prefix(r"\\?\").unwrap_or(&text).to_string()
     }
 
-    fn store_in(dir: &Path) -> hermes_store::Store {
-        hermes_store::Store::open(&dir.join("sessions.db")).expect("store opened")
+    fn store_in(dir: &Path) -> athena_store::Store {
+        athena_store::Store::open(&dir.join("sessions.db")).expect("store opened")
     }
 
-    fn session_in(store: &hermes_store::Store, cwd: &str) -> String {
+    fn session_in(store: &athena_store::Store, cwd: &str) -> String {
         let record = store
-            .create_session(hermes_store::NewSession {
+            .create_session(athena_store::NewSession {
                 cwd: cwd.to_string(),
                 provider: "test".to_string(),
                 model: "test".to_string(),
@@ -223,10 +218,10 @@ mod tests {
 
     #[test]
     fn a_move_replaces_the_cwd_and_carries_the_git_identity() {
-        let data = hermes_testdir::tempdir().expect("tempdir");
+        let data = athena_testdir::tempdir().expect("tempdir");
         let store = store_in(&data.path());
         let workspaces = Workspaces::load(data.path());
-        let elsewhere = hermes_testdir::tempdir().expect("tempdir");
+        let elsewhere = athena_testdir::tempdir().expect("tempdir");
         let from = elsewhere.path().join("old-home");
         std::fs::create_dir(&from).expect("made the old folder");
         let id = session_in(&store, &from.display().to_string());
@@ -251,13 +246,13 @@ mod tests {
 
     #[test]
     fn a_move_into_a_plain_folder_replaces_the_identity_with_none() {
-        let data = hermes_testdir::tempdir().expect("tempdir");
+        let data = athena_testdir::tempdir().expect("tempdir");
         let store = store_in(&data.path());
         let workspaces = Workspaces::load(data.path());
         let (repo_dir, repo_path) = repo();
         let id = session_in(&store, &repo_path);
 
-        let plain = hermes_testdir::tempdir().expect("tempdir");
+        let plain = athena_testdir::tempdir().expect("tempdir");
         let plain_path = dunce(plain.path());
         let (cwd, branch, root) =
             move_session(&store, &workspaces, &id, Path::new(&plain_path)).expect("moved");
@@ -271,7 +266,7 @@ mod tests {
 
     #[test]
     fn an_unknown_folder_is_refused_and_writes_nothing() {
-        let data = hermes_testdir::tempdir().expect("tempdir");
+        let data = athena_testdir::tempdir().expect("tempdir");
         let store = store_in(&data.path());
         let workspaces = Workspaces::load(data.path());
         let id = session_in(&store, "C:\\was\\here");
@@ -290,7 +285,7 @@ mod tests {
     #[test]
     fn a_linked_worktree_reports_the_main_repo_root() {
         let (main_dir, main_path) = repo();
-        let worktree = hermes_testdir::tempdir().expect("tempdir");
+        let worktree = athena_testdir::tempdir().expect("tempdir");
         let name = worktree.path().join("linked");
         git(
             main_dir.path(),

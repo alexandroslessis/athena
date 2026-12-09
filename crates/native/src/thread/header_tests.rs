@@ -13,8 +13,8 @@ use gpui_kit::{
     MouseButton, MouseDownEvent, MouseUpEvent, Window, px, size,
     test::{TestEventExt as _, TestWindowExt as _},
 };
-use hermes_core::{CoreEvent, export::Format};
-use hermes_testdir::tempdir;
+use athena_core::{CoreEvent, export::Format};
+use athena_testdir::tempdir;
 
 use super::data::HistoryItem;
 use super::header::ThreadHeader;
@@ -1033,7 +1033,7 @@ fn an_export_file_is_written_whole_or_not_at_all() {
 // --- git_state on real repositories ----------------------------------------------------------------
 
 mod git {
-    use hermes_core::git::git;
+    use athena_core::git::git;
 
     use super::*;
     use crate::model::backend::git_state;
@@ -1121,9 +1121,9 @@ mod git {
 // --- the real core ---------------------------------------------------------------------------------
 
 mod core_backend {
-    use hermes_core::{Core, NewSession};
-    use hermes_llm::conversation::message::Message;
-    use hermes_runtime::{ProviderConfig, RuntimeConfig};
+    use athena_core::{Core, NewSession};
+    use athena_llm::conversation::message::Message;
+    use athena_runtime::{ProviderConfig, RuntimeConfig};
 
     use super::*;
     use crate::model::{Backend, CoreBackend};
@@ -2055,7 +2055,7 @@ mod details {
     /// kind of file, and the core's own push.
     #[core::prelude::v1::test]
     fn git_state_sorts_the_uncommitted_lines_by_kind_and_the_core_pushes() {
-        use hermes_core::git::git;
+        use athena_core::git::git;
         let dir = tempdir().unwrap();
         let repo = dir.path().join("repo");
         std::fs::create_dir_all(&repo).unwrap();
@@ -2138,7 +2138,7 @@ mod details {
         assert!(git(&repo, &["fetch", "-q", "origin"]).0);
 
         // The core's own push: the feature branch reaches the remote and takes its upstream.
-        let pushed = hermes_core::git_review::push(&repo);
+        let pushed = athena_core::git_review::push(&repo);
         assert!(pushed.is_ok(), "{pushed:?}");
         assert!(
             git(
@@ -2166,7 +2166,7 @@ mod details {
             }
         );
         assert_eq!(
-            hermes_core::git_review::push_upstream(&repo).as_deref(),
+            athena_core::git_review::push_upstream(&repo).as_deref(),
             Ok("Pushed feature to origin/feature.")
         );
         assert_eq!(state(&repo), PushState::UpToDate);

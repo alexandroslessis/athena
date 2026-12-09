@@ -7,8 +7,8 @@
 use std::sync::Arc;
 
 use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, HeadlessAppContext, px, size};
-use hermes_core::CoreEvent;
-use hermes_testdir::tempdir;
+use athena_core::CoreEvent;
+use athena_testdir::tempdir;
 
 use super::data::{Drafts, Mode};
 use super::*;
@@ -601,7 +601,7 @@ mod dropping {
         }
     }
 
-    fn files(dir: &hermes_testdir::TestDir) -> Vec<std::path::PathBuf> {
+    fn files(dir: &athena_testdir::TestDir) -> Vec<std::path::PathBuf> {
         let a = dir.path().join("a.pdf");
         std::fs::write(&a, b"%PDF-1.4").unwrap();
         let b = dir.path().join("b.txt");
@@ -693,7 +693,7 @@ mod asking {
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    use hermes_core::QuestionKind;
+    use athena_core::QuestionKind;
 
     use super::*;
     use crate::model::ModelEvent;

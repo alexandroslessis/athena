@@ -1,0 +1,1 @@
+Athena alpha icon set\nBlack background (#000000), white glyph (#FFFFFF).\nAll SVGs share a 64x64 viewBox; the master is resolution-independent.\n

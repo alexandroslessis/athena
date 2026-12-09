@@ -1,13 +1,13 @@
-//! The model providers and default model from the hermes-rs settings (`config.json` in the data
+//! The model providers and default model from the athena settings (`config.json` in the data
 //! folder, shared with the GPUI app); keys from Windows Credential Manager or an environment
 //! variable, as the GPUI app stores them.
 
 use std::path::Path;
 
-use hermes_runtime::ProviderConfig;
+use athena_runtime::ProviderConfig;
 use serde::Deserialize;
 
-const KEYRING_SERVICE: &str = "hermes-rs";
+const KEYRING_SERVICE: &str = "athena";
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct ProviderSettings {

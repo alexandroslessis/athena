@@ -1,5 +1,5 @@
 //! A one-tool MCP server on stdio (`add`), for trying MCP support:
-//! `cargo run -q -p hermes_runtime --example mcp_calculator`.
+//! `cargo run -q -p athena_runtime --example mcp_calculator`.
 
 use std::sync::Arc;
 

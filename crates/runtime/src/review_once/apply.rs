@@ -8,9 +8,9 @@
 //! - **Held for the user** when the session is tainted (it read something the user didn't write:
 //!   the evidence may carry an injection), when `review.require_approval` is on, or when the
 //!   store's own `write_approval` is on: the operation is checked the same way and goes to the
-//!   staging area (`hermes_tools::staging`) with the reason and the sources, one item per op.
+//!   staging area (`athena_tools::staging`) with the reason and the sources, one item per op.
 //!   A memory **replace or remove** is held in every session (nobody is watching a background
-//!   review; Hermes's `_background_delete_gate`): only adds and skill writes of an untainted
+//!   review; the `_background_delete_gate`): only adds and skill writes of an untainted
 //!   session are written directly.
 //! - **Skills are patched only as seen**: a patch must name a skill the packet showed, the file
 //!   must still have the fingerprint it had when read (else the user or another writer changed
@@ -23,12 +23,12 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use hermes_memory::{MemoryStore, Operation, Target, TurnFailures};
-use hermes_tools::skill_manage::{
+use athena_memory::{MemoryStore, Operation, Target, TurnFailures};
+use athena_tools::skill_manage::{
     FileBase, SkillOp, SkillScope, StagedSkillError, WriteOrigin, fingerprint,
 };
-use hermes_tools::skills::SkillStore;
-use hermes_tools::staging::{Meta, StagingStore};
+use athena_tools::skills::SkillStore;
+use athena_tools::staging::{Meta, StagingStore};
 use serde_json::{Value, json};
 
 use super::contract::{MemoryAction, MemoryChange, Parsed, SkillAction, SkillChange};
@@ -83,7 +83,7 @@ pub struct OpReport {
 }
 
 impl OpReport {
-    /// The line the app shows for a change (Hermes's review summary wording), if it is one.
+    /// The line the app shows for a change, if it is one.
     pub fn action_line(&self) -> Option<String> {
         match (&self.result, self.section) {
             (OpResult::Staged(_), "memory") => {
@@ -158,7 +158,7 @@ fn write_approval_hold() -> Hold {
 
 /// The hold for a memory replace or remove in a session that holds nothing else: the review runs
 /// with nobody watching, and a change or deletion of what the user already has waits for them
-/// (Hermes's `_background_delete_gate`; `MemoryStore::unattended_tool` for the agentic review).
+///.
 /// The evidence quotes tool output, which a session needn't be tainted to carry.
 fn unattended_hold() -> Hold {
     Hold {
@@ -174,7 +174,7 @@ fn store_result(value: &Value, staged: bool, done: &str) -> OpResult {
         return OpResult::Rejected(error.chars().take(500).collect());
     }
     if staged || value["staged"] == json!(true) {
-        return OpResult::Staged(hermes_tools::staging::SAVED_FOR_REVIEW.into());
+        return OpResult::Staged(athena_tools::staging::SAVED_FOR_REVIEW.into());
     }
     OpResult::Applied(done.to_string())
 }
@@ -237,8 +237,8 @@ fn apply_memory(ctx: &ApplyContext, change: &MemoryChange) -> OpResult {
 
 /// The provenance entry of a review write: this session, today, and the review's own reason
 /// (model text: `SourceNote` cleans it and runs the threat scan).
-fn source_note(ctx: &ApplyContext, change: &SkillChange) -> hermes_tools::provenance::SourceNote {
-    hermes_tools::provenance::SourceNote::new(&ctx.session_id, &change.why)
+fn source_note(ctx: &ApplyContext, change: &SkillChange) -> athena_tools::provenance::SourceNote {
+    athena_tools::provenance::SourceNote::new(&ctx.session_id, &change.why)
 }
 
 /// The write a skill change makes, and the file state it must find: `Err` is why it is refused.

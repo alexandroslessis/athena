@@ -1,22 +1,18 @@
 //! A running turn's progress as [`CoreEvent`]s: the reply and reasoning as they stream, each tool
 //! call's start, progress and result, and the status lines (compression, the quota notice, the
 //! runtime's own notices such as a fallback or a taint warning).
-//!
-//! Hermes: `tui_gateway/prompt_turn.py` (the stream events), `tui_gateway/server.py`
-//! (`_status_update`), `agent/conversation_compression.py` (`COMPACTION_STATUS`,
-//! `COMPACTION_DONE_STATUS`).
 
 use std::collections::HashMap;
 
-use hermes_agent::events::AgentEvent;
-use hermes_llm::conversation::message::MessageContent;
+use athena_agent::events::AgentEvent;
+use athena_llm::conversation::message::MessageContent;
 use rmcp::model::Role;
 use serde_json::Value;
 
 use crate::events::CoreEvent;
 use crate::transcript::{tool_result_is_error, tool_result_text, without_think_tags};
 
-/// Hermes's compaction status lines (`COMPACTION_STATUS`, `COMPACTION_DONE_STATUS`).
+/// The compaction status lines (`COMPACTION_STATUS`, `COMPACTION_DONE_STATUS`).
 pub const COMPACTING_TEXT: &str =
     "🗜️ Compacting context — summarizing earlier conversation so I can continue...";
 pub const COMPACTED_TEXT: &str = "✓ Context compaction complete — continuing turn...";
@@ -93,7 +89,7 @@ impl TurnStream {
         }
     }
 
-    fn message(&mut self, message: &hermes_llm::conversation::message::Message) -> Vec<CoreEvent> {
+    fn message(&mut self, message: &athena_llm::conversation::message::Message) -> Vec<CoreEvent> {
         let id = self.session_id.clone();
         let session_id = || id.clone();
         let mut events = Vec::new();
@@ -153,7 +149,7 @@ impl TurnStream {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hermes_llm::conversation::message::Message;
+    use athena_llm::conversation::message::Message;
 
     #[test]
     fn a_reply_streams_its_text_and_tool_calls_name_their_results() {

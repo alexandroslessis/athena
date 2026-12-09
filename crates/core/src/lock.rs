@@ -1,4 +1,4 @@
-//! "Hermes is already open": one app at a time on a data folder. The desktop app and the native
+//! "Athena is already open": one app at a time on a data folder. The desktop app and the native
 //! app read and write the same folder (`sessions.db`, the side files, the memory and skills), and
 //! each keeps per-session state in memory (queues, effort picks, the "always allowed" list): two of
 //! them at once would overwrite each other's side files and run two turns' worth of state for one
@@ -7,11 +7,9 @@
 //! crash never leaves the folder locked (the file itself may remain, unheld; see `turnlock.rs` for
 //! the same pattern per thread, and PITFALLS "Two windows": a pid file would stay locked).
 //!
-//! The ACP agent (`hermes-acp.exe`) does not take it: an editor runs it beside the desktop app
+//! The ACP agent (`athena-acp.exe`) does not take it: an editor runs it beside the desktop app
 //! today, on the same folder, and the per-thread `TurnLock` keeps the two from running one thread
 //! at once.
-//!
-//! Hermes: none (Hermes's desktop app is one Electron process per profile; this is ours).
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -20,8 +18,8 @@ use std::path::{Path, PathBuf};
 pub const FILE: &str = "app.lock";
 
 /// What the second app tells the user before it exits.
-pub const ALREADY_OPEN: &str = "Hermes is already open. Switch to its window, or close it before \
-                                starting Hermes again.";
+pub const ALREADY_OPEN: &str = "Athena is already open. Switch to its window, or close it before \
+                                starting Athena again.";
 
 /// Held for the life of the app; dropping it frees the data folder.
 pub struct AppLock {
@@ -100,12 +98,12 @@ mod tests {
 
     #[test]
     fn a_second_app_is_refused_until_the_first_exits() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let first = AppLock::acquire(dir.path()).unwrap();
         assert!(first.is_held());
         let refused = AppLock::acquire(dir.path()).err().unwrap();
         assert_eq!(refused, LockError::AlreadyOpen);
-        assert!(refused.to_string().contains("Hermes is already open"));
+        assert!(refused.to_string().contains("Athena is already open"));
         drop(first);
         assert!(AppLock::acquire(dir.path()).unwrap().is_held());
     }
@@ -113,8 +111,8 @@ mod tests {
     #[test]
     fn another_data_folder_is_not_held_back() {
         let (a, b) = (
-            hermes_testdir::tempdir().unwrap(),
-            hermes_testdir::tempdir().unwrap(),
+            athena_testdir::tempdir().unwrap(),
+            athena_testdir::tempdir().unwrap(),
         );
         let _first = AppLock::acquire(a.path()).unwrap();
         assert!(AppLock::acquire(b.path()).unwrap().is_held());
@@ -123,7 +121,7 @@ mod tests {
     #[test]
     fn a_lock_left_by_a_crash_does_not_hold_the_folder() {
         // The file stays behind when a process dies; nobody holds it open.
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         std::fs::write(dir.path().join(FILE), b"").unwrap();
         assert!(AppLock::acquire(dir.path()).unwrap().is_held());
     }

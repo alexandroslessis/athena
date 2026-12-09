@@ -977,6 +977,11 @@ there is no installer build until CP9.5 writes a standalone NSIS one; `build-ins
 
 ### CP9.2 — Athena: the rename (M)
 
+**Status (2026-12-09):** **built and reviewed** (Sonnet 5.5, review Opus 5.5; `progress/phase-9.md`, CP9.2). The
+docs, `README.md`, `AGENTS.md`, `GAPS.md`, `PLAN.md`, `FEATURES.md` (CP9.3) and `CHANGELOG.md` (CP9.5) are on the
+names check's allow-list as `TEMPORARY:` entries; `scripts/check-names.ps1 -Strict` ignores those and must pass by
+the end of CP9.5.
+
 1. Names: crates `hermes_*` to `athena_*` (package, directory, paths in every `Cargo.toml`),
    `hermes-native` to `athena` (the app binary `athena.exe`), `hermes-native-gallery` to
    `athena-gallery`, `hermes-acp` to `athena-acp`, `hermes_testdir` to `athena_testdir`, the
@@ -1038,7 +1043,8 @@ there is no installer build until CP9.5 writes a standalone NSIS one; `build-ins
 
 ### CP9.5 — Release readiness and the repo rename (S)
 
-1. The whole-phase pass: `scripts/check-names.ps1` clean, the docs link check, `cargo build
+1. The whole-phase pass: `scripts/check-names.ps1 -Strict` clean (no `TEMPORARY:` entry left in
+   `scripts/check-names.allow`), the docs link check, `cargo build
    --workspace --locked`, every test suite, `scripts/native/check.ps1`, the native live checks and
    the a11y check; the installer built into `target/claude` (not released), installed to a scratch
    folder and started once to confirm shortcuts, icon and data folder name. **The installer is

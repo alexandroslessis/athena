@@ -1,5 +1,5 @@
-//! The tools a background review may use, after Hermes's `background_review.py`
-//! (`_review_tool_whitelist`) and `skill_manager_guards.py` (MIT).
+//! The tools a background review may use (the review's tool whitelist and
+//! the skill-manager guards).
 //!
 //! The review advertises the session's full tool list (so its requests share the session's
 //! prompt cache) but only dispatches the skill tools, the read-only file tools and, when memory
@@ -12,8 +12,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use hermes_agent::operation::Emitter;
-use hermes_agent::tool::ToolProvider;
+use athena_agent::operation::Emitter;
+use athena_agent::tool::ToolProvider;
 use rmcp::model::{CallToolRequestParams, CallToolResult, ErrorData, JsonObject, Tool};
 use serde_json::{Value, json};
 
@@ -22,7 +22,7 @@ use crate::{SessionTools, ToolOutput};
 
 pub struct ReviewTools {
     tools: Arc<SessionTools>,
-    /// Memory is under review (Hermes gives a skills-only review no `memory` tool).
+    /// Memory is under review.
     allow_memory: bool,
     /// The user asked for this review (`/refine`): memory keeps its full set of operations.
     attended: bool,
@@ -44,7 +44,7 @@ impl ReviewTools {
         }
     }
 
-    /// The tools of the curator's consolidation pass (Hermes gives it only the `skills` toolset).
+    /// The tools of the curator's consolidation pass.
     pub fn curator(tools: Arc<SessionTools>) -> Self {
         Self {
             tools,
@@ -73,7 +73,7 @@ impl ReviewTools {
         ) || (self.allow_memory && name == "memory")
     }
 
-    /// Hermes's denial, naming what the review may use instead.
+    /// The denial, naming what the review may use instead.
     fn denial(&self, name: &str) -> ToolOutput {
         if self.curator {
             return ToolOutput::error(format!(
@@ -339,13 +339,13 @@ mod tests {
     use crate::SessionToolsConfig;
     use crate::skills::{SkillStore, SkillsConfig};
 
-    fn review_tools(attended: bool) -> (hermes_testdir::TestDir, ReviewTools, Arc<SkillStore>) {
-        let dir = hermes_testdir::tempdir().unwrap();
+    fn review_tools(attended: bool) -> (athena_testdir::TestDir, ReviewTools, Arc<SkillStore>) {
+        let dir = athena_testdir::tempdir().unwrap();
         let skills = Arc::new(SkillStore::new(
             dir.path().join("skills"),
             SkillsConfig::default(),
         ));
-        let memory = Arc::new(hermes_memory::MemoryStore::new(
+        let memory = Arc::new(athena_memory::MemoryStore::new(
             dir.path().join("memories"),
             Default::default(),
         ));

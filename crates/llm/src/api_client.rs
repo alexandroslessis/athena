@@ -501,12 +501,12 @@ impl<'a> ApiRequestBuilder<'a> {
         ApiResponse::from_response(response).await
     }
 
-    /// Tells a loopback server (the test mocks) why the request is sent: `x-hermes-rs-purpose`.
+    /// Tells a loopback server (the test mocks) why the request is sent: `x-athena-purpose`.
     /// Never sent to a real provider.
     fn with_purpose_header(&self, request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
         match crate::observer::current_purpose() {
             Some(purpose) if is_loopback_host(&self.client.host) => {
-                request.header("x-hermes-rs-purpose", purpose.as_str())
+                request.header("x-athena-purpose", purpose.as_str())
             }
             _ => request,
         }

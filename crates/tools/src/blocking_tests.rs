@@ -63,14 +63,14 @@ fn assert_off_the_worker(what: &str, took: Duration, longest: Duration) {
 }
 
 /// Tools with a memory folder, a session database and a skills folder, all real.
-fn full_tools(session_id: &str) -> (hermes_testdir::TestDir, SessionTools) {
-    let dir = hermes_testdir::tempdir().unwrap();
+fn full_tools(session_id: &str) -> (athena_testdir::TestDir, SessionTools) {
+    let dir = athena_testdir::tempdir().unwrap();
     let skills = Arc::new(SkillStore::new(dir.path().join("skills"), Default::default()));
-    let memory = Arc::new(hermes_memory::MemoryStore::new(
+    let memory = Arc::new(athena_memory::MemoryStore::new(
         dir.path().join("memories"),
         Default::default(),
     ));
-    let history = Arc::new(hermes_store::Store::open_in_memory().unwrap());
+    let history = Arc::new(athena_store::Store::open_in_memory().unwrap());
     let tools = SessionTools::new(SessionToolsConfig {
         session_id: session_id.into(),
         cwd: dir.path().to_path_buf(),

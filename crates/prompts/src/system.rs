@@ -1,6 +1,5 @@
 //! The system prompt, built once per session and then frozen (the prompt-cache invariant: only
-//! compaction may rebuild it). Ported from Hermes's `agent/system_prompt.py` and
-//! `agent/prompt_builder.py`: three tiers ordered stable → context → volatile so providers with
+//! compaction may rebuild it): three tiers ordered stable → context → volatile so providers with
 //! longest-prefix caching reuse as much as possible across sessions.
 
 use std::path::{Path, PathBuf};
@@ -46,7 +45,7 @@ pub struct SystemPromptInput<'a> {
     pub now: DateTime<Local>,
 }
 
-/// Not in Hermes (it has no budget profiles): what the `requests` profile adds to the system
+/// what the `requests` profile adds to the system
 /// prompt. No numbers in it: the knobs can change mid-session, the prompt cannot.
 pub const BUDGET_GUIDANCE_REQUESTS: &str = "Budget: the user's model provider limits how many requests you may make per day, not how large they are. Spend context freely and requests sparingly: batch independent tool calls into one step, read whole files and wide search results instead of slices, and load a skill or a memory entry in your first step when it may apply, so a task takes as few round trips as possible. Don't stop to confirm what you can decide yourself. Update the todo list only at phase boundaries (when a phase of the plan is finished or the plan changes), not after every step.";
 
@@ -120,7 +119,7 @@ fn guidance_parts(input: &SystemPromptInput) -> Vec<Option<String>> {
     parts
 }
 
-/// Hermes's `build_memory_guidance` (both stores enabled).
+/// The `build_memory_guidance` (both stores enabled).
 fn memory_guidance(skill_manage_available: bool) -> String {
     let frame = "You have persistent memory, carried across sessions and loaded into each new session's context; the memory tool's schema defines what belongs there. ";
     let skill_routing = if skill_manage_available {
@@ -133,7 +132,7 @@ fn memory_guidance(skill_manage_available: bool) -> String {
     )
 }
 
-/// Hermes's `_tool_guidance_block`: guidance for the memory and recall tools that are loaded.
+/// The `_tool_guidance_block`: guidance for the memory and recall tools that are loaded.
 fn tool_guidance_block(tool_names: &[&str]) -> Option<String> {
     let parts: Vec<String> = [
         tool_names
@@ -231,7 +230,7 @@ fn environment_block(input: &SystemPromptInput) -> String {
         Shell::PowerShell => text::WINDOWS_POWERSHELL_SHELL_HINT,
     };
     format!(
-        "# Hermes runtime environment\n\n{host}\n\n{shell}\n\n<!-- End Hermes runtime environment -->"
+        "# Athena runtime environment\n\n{host}\n\n{shell}\n\n<!-- End Athena runtime environment -->"
     )
 }
 
@@ -247,7 +246,7 @@ fn context_file_max_chars(context_length: Option<usize>) -> usize {
     }
 }
 
-/// Hermes's `_truncate_content`: head and tail kept, a marker naming the file to read in full.
+/// The `_truncate_content`: head and tail kept, a marker naming the file to read in full.
 pub fn truncate(content: &str, label: &str, path: &Path, max_chars: usize) -> String {
     let total = content.chars().count();
     if total <= max_chars {
@@ -298,12 +297,12 @@ fn chain_to_cwd(cwd: &Path) -> Vec<PathBuf> {
     chain
 }
 
-/// Hermes's `_scan_context_content`: a project context file matching an injection pattern is not
+/// The `_scan_context_content`: a project context file matching an injection pattern is not
 /// loaded; a note says so instead (it would otherwise enter the prompt verbatim).
 pub fn scan_context(content: &str, filename: &str) -> String {
     let content = content.trim_start_matches('\u{feff}');
     let findings =
-        hermes_memory::threats::scan_for_threats(content, hermes_memory::threats::Scope::Context);
+        athena_memory::threats::scan_for_threats(content, athena_memory::threats::Scope::Context);
     if findings.is_empty() {
         return content.to_string();
     }
@@ -319,10 +318,10 @@ fn section(label: &str, content: &str, path: &Path, max_chars: usize) -> String 
     truncate(&format!("## {label}\n\n{content}"), label, path, max_chars)
 }
 
-fn load_hermes_md(cwd: &Path, max_chars: usize) -> Option<String> {
+fn load_athena_md(cwd: &Path, max_chars: usize) -> Option<String> {
     let stop = git_root(cwd).unwrap_or_else(|| cwd.to_path_buf());
     for dir in cwd.ancestors() {
-        for name in [".hermes.md", "HERMES.md"] {
+        for name in [".athena.md", "ATHENA.md"] {
             let path = dir.join(name);
             if let Some(content) = read_trimmed(&path) {
                 return Some(section(
@@ -404,11 +403,11 @@ fn load_cursorrules(cwd: &Path, max_chars: usize) -> Option<String> {
     })
 }
 
-/// Only one project context type loads, first found wins: .hermes.md → AGENTS.md chain →
+/// Only one project context type loads, first found wins: .athena.md → AGENTS.md chain →
 /// CLAUDE.md → .cursorrules.
 fn context_files_section(cwd: &Path, context_length: Option<usize>) -> Option<String> {
     let max_chars = context_file_max_chars(context_length);
-    let content = load_hermes_md(cwd, max_chars)
+    let content = load_athena_md(cwd, max_chars)
         .or_else(|| load_agents_md(cwd, max_chars))
         .or_else(|| load_claude_md(cwd, max_chars))
         .or_else(|| load_cursorrules(cwd, max_chars))?;
@@ -428,7 +427,7 @@ mod tests {
             provider: "openrouter",
             cwd,
             home: Path::new("C:/Users/test"),
-            scratch_dir: Path::new("C:/Users/test/AppData/Roaming/hermes-rs/scratch"),
+            scratch_dir: Path::new("C:/Users/test/AppData/Roaming/athena/scratch"),
             shell: Shell::GitBash,
             windows_version: "11 Pro 10.0.26200",
             tool_names: tools,
@@ -487,7 +486,7 @@ mod tests {
         // Without the script tool the line is not there (it would name a tool that isn't offered).
         let without = build_system_prompt(&input(dir.path(), "anthropic/claude", &["terminal"]));
         assert!(!without.stable.contains(text::BATCHING_GUIDANCE));
-        // It sits right after Hermes's parallel-calls text, in the stable tier.
+        // It sits right after the parallel-calls text, in the stable tier.
         let stable = build_system_prompt(&input(dir.path(), "anthropic/claude", &tools)).stable;
         assert!(
             stable.find(text::PARALLEL_TOOL_CALL_GUIDANCE.trim()).unwrap()
@@ -502,9 +501,9 @@ mod tests {
         let tools = ["terminal"];
         let prompt = build_system_prompt(&input(dir.path(), "anthropic/claude", &tools));
         let full = prompt.full();
-        let identity = full.find("You are Hermes").unwrap();
+        let identity = full.find("You are Athena").unwrap();
         let context = full.find("# Project Context").unwrap();
-        let environment = full.find("# Hermes runtime environment").unwrap();
+        let environment = full.find("# Athena runtime environment").unwrap();
         assert!(identity < context && context < environment);
         assert!(prompt.context.contains("Use tabs."));
     }
@@ -529,16 +528,16 @@ mod tests {
     }
 
     #[test]
-    fn hermes_md_wins_over_agents_md_and_strips_frontmatter() {
+    fn athena_md_wins_over_agents_md_and_strips_frontmatter() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("AGENTS.md"), "agents").unwrap();
         std::fs::write(
-            dir.path().join(".hermes.md"),
-            "---\nkey: v\n---\nhermes rules",
+            dir.path().join(".athena.md"),
+            "---\nkey: v\n---\nathena rules",
         )
         .unwrap();
         let section = context_files_section(dir.path(), None).unwrap();
-        assert!(section.contains("hermes rules"));
+        assert!(section.contains("athena rules"));
         assert!(!section.contains("key: v"));
         assert!(!section.contains("agents"));
     }
@@ -575,7 +574,7 @@ mod tests {
         with_soul.soul = Some("You are Ada.");
         let prompt = build_system_prompt(&with_soul).full();
         assert!(prompt.starts_with("You are Ada."));
-        assert!(!prompt.contains("You are Hermes"));
+        assert!(!prompt.contains("You are Athena"));
     }
 }
 

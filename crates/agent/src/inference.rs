@@ -6,15 +6,15 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use anyhow::Result;
 use async_trait::async_trait;
 use futures::StreamExt;
-use hermes_llm::base::{MessageStream, Provider};
-use hermes_llm::conversation::message::{InferenceMetadata, Message, MessageContent};
-use hermes_llm::conversation::token_usage::ProviderUsage;
-use hermes_llm::conversation::{
+use athena_llm::base::{MessageStream, Provider};
+use athena_llm::conversation::message::{InferenceMetadata, Message, MessageContent};
+use athena_llm::conversation::token_usage::ProviderUsage;
+use athena_llm::conversation::{
     agent_visible_arc, effective_role, fix_conversation, merge_consecutive_messages_for_request,
     Conversation, EffectiveRole,
 };
-use hermes_llm::errors::ProviderError;
-use hermes_llm::model::ModelConfig;
+use athena_llm::errors::ProviderError;
+use athena_llm::model::ModelConfig;
 use tracing_futures::Instrument;
 
 use crate::events::AgentEvent;
@@ -295,7 +295,7 @@ fn brief(error: &ProviderError) -> String {
 /// The agent-visible conversation as the provider sees it: tool requests left
 /// unanswered by an earlier turn are dropped, since nothing will answer them now.
 ///
-/// hermes-rs (Phase 13a): the list holds the conversation's own messages (`Arc` clones) and
+/// athena (Phase 13a): the list holds the conversation's own messages (`Arc` clones) and
 /// copies one only when something has to be taken out of it: a part meant for the user only,
 /// or a tool request nothing answered.
 fn messages_for_provider(
@@ -451,7 +451,7 @@ impl<'a, S: Sync, E: InferenceEffect> InferenceRunner<'a, S, E> {
 
     /// Opens the stream of one request. Without a chain this is `provider.stream`. With one it
     /// also moves the request to the next provider when the failure is the provider's (see
-    /// [`hermes_llm::fallback::classify`]), the governor refuses a provider, or the request
+    /// [`athena_llm::fallback::classify`]), the governor refuses a provider, or the request
     /// does not fit a provider's window; the position is kept for the rest of the turn.
     #[allow(clippy::too_many_arguments)]
     async fn open_stream(
@@ -525,7 +525,7 @@ impl<'a, S: Sync, E: InferenceEffect> InferenceRunner<'a, S, E> {
                             from: current,
                             reason: format!(
                                 "{name} {}",
-                                hermes_llm::fallback::Trigger::GovernorExhausted.describe()
+                                athena_llm::fallback::Trigger::GovernorExhausted.describe()
                             ),
                             quota: true,
                         });
@@ -590,7 +590,7 @@ impl<'a, S: Sync, E: InferenceEffect> InferenceRunner<'a, S, E> {
                 }
                 Err(error) => error,
             };
-            let Some(trigger) = hermes_llm::fallback::classify(&error) else {
+            let Some(trigger) = athena_llm::fallback::classify(&error) else {
                 // Not the provider's failure (auth, a bad request, context length...): the same
                 // request fails anywhere, and a wrong key is for the user to see.
                 trail.push(format!("{name}: {}", brief(&error)));

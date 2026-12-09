@@ -1,5 +1,5 @@
 //! What the settings screens ask of the core, as one trait ([`SettingsApi`]) with two
-//! implementations: [`super::backend::CoreSettings`] over `hermes_core::Core` and
+//! implementations: [`super::backend::CoreSettings`] over `athena_core::Core` and
 //! [`super::fixture::FixtureSettings`] (fake data that records every operation). The views never
 //! call the core: they read one [`Data`] snapshot and send [`Op`]s through the app model's backend
 //! ([`crate::model::Backend::settings`]).
@@ -12,30 +12,29 @@
 //! call them from GPUI's background executor (ground rule 7), never from a handler or `render`.
 //!
 //! Validation is the core's, applied before anything is written (`schema::check` for the config
-//! record's keys, which asks `hermes_runtime::budget` for the budget's, and `hermes_core::
+//! record's keys, which asks `athena_runtime::budget` for the budget's, and `athena_core::
 //! endpoints` / `aux_models` / `fallback` for theirs), so a refused value comes back as the core's
 //! own text and changes nothing. Nothing here knows the page's JSON: the config record is read as
 //! a `serde_json::Value` by dotted key because that is the core's own shape
-//! (`hermes_core::config::ConfigRecord`).
+//! (`athena_core::config::ConfigRecord`).
 //!
-//! Hermes: `hermes_cli/web_routers/config.py` (`/api/config`: what a key means), the page's
-//! `app/settings/*` (which keys it shows). Ours: the typed operations live in `hermes_core`.
+//! Ours: the typed operations live in `athena_core`.
 
 use std::path::PathBuf;
 
-use hermes_core::aux_models::AuxList;
-use hermes_core::endpoints::{Current, EndpointInfo};
-use hermes_core::maintenance::CuratorStatus;
-use hermes_core::toolsets::Toolset;
-use hermes_core::usage::UsageReport;
+use athena_core::aux_models::AuxList;
+use athena_core::endpoints::{Current, EndpointInfo};
+use athena_core::maintenance::CuratorStatus;
+use athena_core::toolsets::Toolset;
+use athena_core::usage::UsageReport;
 use serde_json::Value;
 
-use super::hermes::data::{EntryRef, Learned, Overview, Queue, SkillDetail, SkillsData, Staged};
+use super::athena::data::{EntryRef, Learned, Overview, Queue, SkillDetail, SkillsData, Staged};
 
 /// Everything the settings pages show, read at once.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Data {
-    /// The config record over Hermes's defaults (`ConfigRecord::merged(true)`).
+    /// The config record over the defaults (`ConfigRecord::merged(true)`).
     pub config: Value,
     /// The default provider and model.
     pub current: Current,
@@ -155,23 +154,10 @@ pub struct VisionRow {
     pub listed: Option<bool>,
 }
 
-/// What looking for Hermes sessions found (nothing is imported).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ImportScan {
-    /// Sessions found in the Hermes folders.
-    pub found: usize,
-    /// How many of them are not imported yet.
-    pub new: usize,
-    /// Titles of the first few that would be imported.
-    pub examples: Vec<String>,
-    /// Hermes databases that could not be read.
-    pub unreadable: usize,
-}
-
 /// What a change did, for the line under the row.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Done {
-    /// Something to tell ("Imported 3 sessions."); empty when "Saved" says it all.
+    /// Something to tell ("Saved 3 threads."); empty when "Saved" says it all.
     pub message: String,
 }
 
@@ -222,8 +208,6 @@ pub enum Op {
     DeleteArchived(String),
     /// Takes a command pattern off the permanent allowlist.
     ForgetAllowed(String),
-    /// Every Hermes session not imported yet.
-    ImportAll,
     /// Every thread as Markdown files in this folder.
     ExportAll(PathBuf),
     /// The user's rewrite of a memory entry (scanned and bounded like the agent's write).
@@ -275,8 +259,6 @@ pub trait SettingsApi: Send + Sync + 'static {
         base_url: &str,
         api_key: Option<&str>,
     ) -> Result<Tested, String>;
-    /// Looks for Hermes sessions without importing any (the dry run).
-    fn scan_import(&self) -> Result<ImportScan, String>;
     /// Opens a folder of the app in Explorer.
     fn open_folder(&self, which: Folder) -> Result<(), String>;
     /// Everything the agent remembers, by tier.

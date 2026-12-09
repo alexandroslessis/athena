@@ -16,7 +16,7 @@
 
 use std::sync::Arc;
 
-use hermes_core::transcript::{Entry, Speaker};
+use athena_core::transcript::{Entry, Speaker};
 use serde_json::Value;
 
 use super::tools::{ChangedFile, ToolCard, ToolKind, changed_files};
@@ -279,7 +279,7 @@ pub fn file_target(url: &str) -> Option<FileTarget> {
         return None;
     }
     let path = if let Some(rest) = url.strip_prefix("file://") {
-        let decoded = hermes_core::files::percent_decode(rest);
+        let decoded = athena_core::files::percent_decode(rest);
         // `file:///C:/x` keeps a slash before the drive letter.
         match decoded.strip_prefix('/') {
             Some(after) if is_drive_path(after) => after.to_string(),
@@ -352,7 +352,7 @@ fn split_line(path: &str) -> (&str, Option<u32>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hermes_core::transcript::{MessageEntry, ToolEntry};
+    use athena_core::transcript::{MessageEntry, ToolEntry};
     use serde_json::json;
 
     fn message(speaker: Speaker, text: &str, row_id: usize) -> Entry {

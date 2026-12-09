@@ -12,13 +12,11 @@
 //!   gateway sends itself.
 //!
 //! A question counts as asked only when some listener showed it (`publish` returns `true`); one
-//! nobody shows is answered "no answer" at once (an approval is denied), as Hermes does.
-//!
-//! Hermes: `tui_gateway/server.py` (`_emit`, the event names this stream maps to on the page).
+//! nobody shows is answered "no answer" at once (an approval is denied).
 
 use std::sync::{Arc, Mutex};
 
-use hermes_runtime::{ProcessNotice, TurnStatus};
+use athena_runtime::{ProcessNotice, TurnStatus};
 use serde_json::Value;
 use tokio::sync::mpsc;
 
@@ -111,7 +109,7 @@ pub enum CoreEvent {
     /// The session's turn and every prompt queued behind it are done.
     Idle { session_id: String },
     /// A `delegate_task` child's activity: `kind` is `start`, `tool`, `thinking`, `progress` or
-    /// `complete`; `payload` is Hermes's `SubagentEventPayload` (the runtime builds it).
+    /// `complete`; `payload` is the `SubagentEventPayload` (the runtime builds it).
     Subagent {
         session_id: String,
         kind: &'static str,

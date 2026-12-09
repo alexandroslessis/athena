@@ -1,9 +1,6 @@
 //! Running system `git` without a window, a prompt or stdin, and the coding rail's git reads: the
 //! working tree's branch and changes (`repo_status`), a ref's commit, the porcelain parsing the
 //! review pane shares. A folder that isn't a repository answers empty.
-//!
-//! Hermes: `hermes_cli/web_git.py` (`_run_git`, `repo_status`, `_walk_entries`,
-//! `resolve_rename_path`), which serves `/api/git/status` and `/api/git/review/rev-parse`.
 
 use std::os::windows::process::CommandExt as _;
 use std::path::{Path, PathBuf};
@@ -197,7 +194,7 @@ pub fn checkout(cwd: &Path) -> Option<Checkout> {
     })
 }
 
-/// The changed-file list's cap (Hermes's `files[:200]`).
+/// The changed-file list's cap.
 const FILE_CAP: usize = 200;
 /// Untracked files whose lines are counted (`_UNTRACKED_SCAN_CAP`), and the size past which one
 /// counts as 0 (`_UNTRACKED_LINE_MAX_BYTES`).
@@ -330,7 +327,7 @@ pub struct FileStatus {
     pub conflicted: bool,
 }
 
-/// The coding rail's status of a repository (`HermesRepoStatus`).
+/// The coding rail's status of a repository (`RepoStatus`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepoStatus {
     /// `None` when detached.
@@ -350,7 +347,7 @@ pub struct RepoStatus {
 }
 
 impl RepoStatus {
-    /// The changed-file list's cap (Hermes's `files[:200]`).
+    /// The changed-file list's cap.
     pub const FILE_CAP: usize = FILE_CAP;
 
     /// How many changed paths `flag` holds for.
@@ -445,7 +442,7 @@ mod tests {
     #[test]
     fn a_hung_git_answers_with_an_error_even_when_a_helper_holds_its_pipes() {
         // A fake `git`: a script that starts a long-lived grandchild which inherits the pipes.
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let script = dir.path().join("slow-git.cmd");
         std::fs::write(&script, "@echo off\r\nping -n 60 127.0.0.1 > nul\r\n").unwrap();
         let started = Instant::now();
@@ -468,7 +465,7 @@ mod tests {
     fn a_timeout_kills_the_whole_process_tree() {
         // A fake `git` whose grandchild would write a file three seconds later: killed with
         // its parent, it never does.
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let script = dir.path().join("tree-git.cmd");
         std::fs::write(
             &script,
@@ -492,7 +489,7 @@ mod tests {
 
     #[test]
     fn a_quick_git_is_not_disturbed_by_the_limit() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let limit = Duration::from_secs(30);
         assert!(git_timed(dir.path(), &["init", "-q"], limit).unwrap().0);
         // A failure is still just `false`, and `git()` keeps its shape.
@@ -524,12 +521,12 @@ mod tests {
         let status = repo_status(repo).expect("the crate lives in a git repository");
         assert!(status.branch.is_some() || status.detached);
         assert!(rev_parse(repo, None).is_some_and(|sha| sha.len() >= 40));
-        assert!(repo_status(&std::env::temp_dir().join("hermes-no-such-dir")).is_none());
+        assert!(repo_status(&std::env::temp_dir().join("athena-no-such-dir")).is_none());
     }
 
     #[test]
     fn a_checkout_is_a_branch_a_detached_commit_or_nothing() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let repo = dir.path();
         // A folder inside no repository (the test folder is in %TEMP%).
         assert_eq!(checkout(repo), None);
@@ -562,7 +559,7 @@ mod tests {
 
     #[test]
     fn a_new_repository_counts_its_untracked_lines() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let repo = dir.path();
         assert!(git(repo, &["init", "-q", "-b", "main"]).0);
         std::fs::write(repo.join("a.txt"), "one\ntwo").unwrap();

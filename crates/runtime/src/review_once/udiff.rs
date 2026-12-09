@@ -13,7 +13,7 @@
 //! one only for an empty file. Anything else rejects the whole diff with a reason; a half-applied
 //! diff never reaches the disk.
 //!
-//! Not from Hermes (its review edits skills with `skill_manage` find-and-replace calls).
+//! 
 
 /// One `@@` hunk.
 #[derive(Debug)]

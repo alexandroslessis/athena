@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::{NewSession, Store};
-use hermes_llm::conversation::token_usage::Usage;
+use athena_llm::conversation::token_usage::Usage;
 
 fn new_session(store: &Store) -> String {
     store
@@ -482,11 +482,11 @@ fn writes_from_many_threads_keep_each_threads_order() {
 
 /// The policy for a crash: every write before a flush (a turn boundary) is in the database after
 /// the process dies; what was queued after it may or may not be, and the database is intact.
-/// The process is this test binary run again (`HERMES_STORE_CRASH_DB` set): it writes, flushes,
+/// The process is this test binary run again (`ATHENA_STORE_CRASH_DB` set): it writes, flushes,
 /// queues more and exits at once, without running any destructor (as a kill would).
 #[test]
 fn a_killed_process_keeps_every_flushed_write() {
-    const CHILD: &str = "HERMES_STORE_CRASH_DB";
+    const CHILD: &str = "ATHENA_STORE_CRASH_DB";
     if let Some(path) = std::env::var_os(CHILD) {
         let store = Store::open(std::path::Path::new(&path)).unwrap();
         let s = new_session(&store);

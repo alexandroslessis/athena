@@ -6,24 +6,24 @@
 
 use std::sync::Mutex;
 
-use hermes_core::aux_models::{AuxList, TaskRow};
-use hermes_core::endpoints::{Current, EndpointInfo};
-use hermes_core::usage::UsageReport;
-use hermes_core::maintenance::CuratorStatus;
-use hermes_core::toolsets;
+use athena_core::aux_models::{AuxList, TaskRow};
+use athena_core::endpoints::{Current, EndpointInfo};
+use athena_core::usage::UsageReport;
+use athena_core::maintenance::CuratorStatus;
+use athena_core::toolsets;
 use serde_json::{Value, json};
 
 use super::api::{
-    ArchivedRow, Data, Done, EndpointForm, FallbackRow, Folder, ImportScan, Op, SettingsApi,
+    ArchivedRow, Data, Done, EndpointForm, FallbackRow, Folder, Op, SettingsApi,
     Tested, VisionRow,
 };
-use super::hermes::data::{EntryRef, Learned, Overview, SkillDetail, SkillsData, Staged};
-use super::hermes::fixture::FixtureHermes;
+use super::athena::data::{EntryRef, Learned, Overview, SkillDetail, SkillsData, Staged};
+use super::athena::fixture::FixtureAthena;
 use super::schema;
 
-/// The mask the real core makes of a key (`hermes_tools::redact::mask`), for a fake one.
+/// The mask the real core makes of a key (`athena_tools::redact::mask`), for a fake one.
 fn mask(key: &str) -> String {
-    hermes_tools::redact::mask(key)
+    athena_tools::redact::mask(key)
 }
 
 /// Fake settings.
@@ -31,13 +31,12 @@ pub struct FixtureSettings {
     data: Mutex<Data>,
     ops: Mutex<Vec<Op>>,
     tests: Mutex<Vec<(String, String, bool)>>,
-    scan: Mutex<ImportScan>,
     failure: Mutex<Option<String>>,
     opened: Mutex<usize>,
     folders: Mutex<Vec<Folder>>,
     reads: Mutex<usize>,
     /// The memory, skills, staged writes and review results (CP7.2).
-    hermes: Mutex<FixtureHermes>,
+    athena: Mutex<FixtureAthena>,
     /// Test results by base URL; a URL without one is reached with three models.
     unreachable: Mutex<Vec<String>>,
 }
@@ -69,8 +68,8 @@ impl FixtureSettings {
             local_endpoint: false,
             label,
         };
-        let mut config = hermes_core::config::defaults();
-        hermes_core::config::deep_merge(
+        let mut config = athena_core::config::defaults();
+        athena_core::config::deep_merge(
             &mut config,
             &json!({"fallback_providers": [{"provider": "fixture", "model": "fixture-large"}]}),
         );
@@ -132,7 +131,7 @@ impl FixtureSettings {
                 ArchivedRow {
                     id: "a1".into(),
                     title: "Old spike: websocket reconnect".into(),
-                    project: "hermes-rs".into(),
+                    project: "athena".into(),
                     updated_ms: 1_762_000_000_000,
                     messages: 18,
                 },
@@ -144,28 +143,18 @@ impl FixtureSettings {
                     messages: 4,
                 },
             ],
-            data_dir: r"C:\Users\fixture\AppData\Roaming\hermes-rs".into(),
+            data_dir: r"C:\Users\fixture\AppData\Roaming\athena".into(),
         };
         Self {
             data: Mutex::new(data),
             ops: Mutex::default(),
             tests: Mutex::default(),
-            scan: Mutex::new(ImportScan {
-                found: 7,
-                new: 5,
-                examples: vec![
-                    "Port the config loader".into(),
-                    "Why does the build fail?".into(),
-                    "Untitled session".into(),
-                ],
-                unreadable: 0,
-            }),
             failure: Mutex::default(),
             opened: Mutex::default(),
             folders: Mutex::default(),
             reads: Mutex::default(),
             unreachable: Mutex::default(),
-            hermes: Mutex::new(FixtureHermes::sample()),
+            athena: Mutex::new(FixtureAthena::sample()),
         }
     }
 
@@ -217,18 +206,13 @@ impl FixtureSettings {
     }
 
     /// The CP7.2 pages' data as it stands.
-    pub fn hermes(&self) -> FixtureHermes {
-        self.hermes.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    pub fn athena(&self) -> FixtureAthena {
+        self.athena.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// Changes the CP7.2 data directly (a test sets the scene).
-    pub fn update_hermes(&self, f: impl FnOnce(&mut FixtureHermes)) {
-        f(&mut self.hermes.lock().unwrap_or_else(|e| e.into_inner()));
-    }
-
-    /// What looking for Hermes sessions finds.
-    pub fn set_scan(&self, scan: ImportScan) {
-        *self.scan.lock().unwrap_or_else(|e| e.into_inner()) = scan;
+    pub fn update_reference(&self, f: impl FnOnce(&mut FixtureAthena)) {
+        f(&mut self.athena.lock().unwrap_or_else(|e| e.into_inner()));
     }
 
     /// Makes testing this base URL fail.
@@ -241,7 +225,7 @@ impl FixtureSettings {
 
     fn set_dotted(config: &mut Value, key: &str, value: Value) {
         let changes = key.rsplit('.').fold(value, |inner, part| json!({ part: inner }));
-        hermes_core::config::deep_merge(config, &changes);
+        athena_core::config::deep_merge(config, &changes);
     }
 }
 
@@ -408,14 +392,6 @@ impl SettingsApi for FixtureSettings {
                 }
             }
             Op::ForgetAllowed(key) => data.allowlist.retain(|k| k != key),
-            Op::ImportAll => {
-                let scan = self.scan.lock().unwrap_or_else(|e| e.into_inner()).clone();
-                return Ok(Done::say(format!(
-                    "Imported {} session(s); {} were already here.",
-                    scan.new,
-                    scan.found - scan.new
-                )));
-            }
             Op::ExportAll(folder) => {
                 return Ok(Done::say(format!("Saved 3 thread(s) to {}.", folder.display())));
             }
@@ -429,7 +405,7 @@ impl SettingsApi for FixtureSettings {
             | Op::SkillEdit { .. }
             | Op::StagedApply { .. }
             | Op::StagedDiscard { .. } => {
-                return self.hermes.lock().unwrap_or_else(|e| e.into_inner()).apply(op);
+                return self.athena.lock().unwrap_or_else(|e| e.into_inner()).apply(op);
             }
         }
         Ok(Done::default())
@@ -471,10 +447,6 @@ impl SettingsApi for FixtureSettings {
         })
     }
 
-    fn scan_import(&self) -> Result<ImportScan, String> {
-        Ok(self.scan.lock().unwrap_or_else(|e| e.into_inner()).clone())
-    }
-
     fn open_folder(&self, which: Folder) -> Result<(), String> {
         self.folders.lock().unwrap_or_else(|e| e.into_inner()).push(which);
         *self.opened.lock().unwrap_or_else(|e| e.into_inner()) += 1;
@@ -482,7 +454,7 @@ impl SettingsApi for FixtureSettings {
     }
 
     fn memory(&self) -> Result<Overview, String> {
-        Ok(self.hermes().memory)
+        Ok(self.athena().memory)
     }
 
     fn memory_note(&self, at: &EntryRef) -> Result<String, String> {
@@ -493,15 +465,15 @@ impl SettingsApi for FixtureSettings {
     }
 
     fn skills(&self) -> Result<SkillsData, String> {
-        Ok(self.hermes().skills)
+        Ok(self.athena().skills)
     }
 
     fn skill(&self, name: &str) -> Result<SkillDetail, String> {
-        self.hermes().detail(name)
+        self.athena().detail(name)
     }
 
     fn skill_file(&self, name: &str, relative: &str) -> Result<String, String> {
-        self.hermes()
+        self.athena()
             .files
             .get(&format!("{name}/{relative}"))
             .cloned()
@@ -509,11 +481,11 @@ impl SettingsApi for FixtureSettings {
     }
 
     fn staged(&self) -> Result<Vec<Staged>, String> {
-        Ok(self.hermes().staged)
+        Ok(self.athena().staged)
     }
 
     fn learned(&self) -> Result<Learned, String> {
-        Ok(self.hermes().learned)
+        Ok(self.athena().learned)
     }
 
     fn usage(&self) -> Result<UsageReport, String> {

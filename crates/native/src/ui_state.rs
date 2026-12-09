@@ -348,7 +348,7 @@ impl UiState {
 
 #[cfg(test)]
 mod tests {
-    use hermes_testdir::tempdir;
+    use athena_testdir::tempdir;
 
     use super::*;
 

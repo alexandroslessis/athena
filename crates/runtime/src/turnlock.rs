@@ -1,5 +1,5 @@
 //! "A turn is running in this thread", across processes. The desktop app and an editor's
-//! `hermes-acp.exe` are separate processes on one data folder: two turns on one thread would
+//! `athena-acp.exe` are separate processes on one data folder: two turns on one thread would
 //! interleave their messages (rows are keyed by position, so one would overwrite the other's).
 //! While a turn runs, its process holds `<data>/running/<session id>.lock` open with no sharing;
 //! a second process fails to open it and refuses to start its turn. The operating system closes
@@ -51,7 +51,7 @@ impl TurnLock {
             }),
             // ERROR_SHARING_VIOLATION: held by another process.
             Err(error) if error.raw_os_error() == Some(32) => anyhow::bail!(
-                "This thread is running a turn in another Hermes window (the desktop app or an \
+                "This thread is running a turn in another Athena window (the desktop app or an \
                  editor). Wait for it to finish, then send your message again."
             ),
             Err(error) => {
@@ -79,11 +79,11 @@ mod tests {
 
     #[test]
     fn a_second_holder_is_refused_until_the_first_lets_go() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let first = TurnLock::acquire(dir.path(), "ses_1").unwrap();
         let refused = TurnLock::acquire(dir.path(), "ses_1").err().unwrap();
         assert!(
-            refused.to_string().contains("another Hermes window"),
+            refused.to_string().contains("another Athena window"),
             "{refused}"
         );
         // Another thread is not held back.

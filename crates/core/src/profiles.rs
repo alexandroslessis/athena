@@ -1,13 +1,11 @@
 //! The profiles window's SOUL.md editor (the profile rail's "Edit SOUL.md…" too): reads and
-//! writes the default profile's persona file. Hermes profiles are separate data folders
-//! (HERMES_HOME per profile, switched by relaunching the backend); this backend runs one profile
+//! writes the default profile's persona file. Profiles would be separate data folders;
+//! this backend runs one profile
 //! ("default") whose home IS the app's data folder, so the calls answer for it and refuse any
 //! other name. The runtime reads this file as the agent's identity (slot #1 of the system
-//! prompt), so an edit takes effect from the next turn — no restart, as Hermes's scaffold says.
+//! prompt), so an edit takes effect from the next turn, with no restart.
 //!
-//! Hermes: `hermes_cli/web_routers/profiles.py` (`get_profile_soul`, `update_profile_soul`),
-//! `hermes_cli/web_server_profiles.py` (`_resolve_profile_dir`); the multi-profile routes
-//! (create, rename, delete, export, import, setup-command) aren't ported: there is no second
+//! The multi-profile routes (create, rename, delete, export, import, setup-command) are not served: there is no second
 //! profile to serve and no relaunch to switch to one.
 //!
 //! The page's JSON and its 404 / 500 answers are in `crates/desktop/src/profiles.rs`.
@@ -20,7 +18,7 @@ pub const DEFAULT_PROFILE: &str = "default";
 /// Why a profile call failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProfileError {
-    /// No profile of that name (Hermes's `_resolve_profile_dir` 404).
+    /// No profile of that name.
     NoSuchProfile(String),
     /// The file could not be read or written; the text names why.
     Io(String),
@@ -55,8 +53,8 @@ fn soul_path(data_dir: &Path, name: &str) -> Result<PathBuf, ProfileError> {
 }
 
 /// The persona file, `exists: false` when it was never written (the runtime's built-in identity
-/// serves sessions with no SOUL.md, as Hermes's `DEFAULT_AGENT_IDENTITY` does). A UTF-8 BOM is
-/// stripped, as Hermes's `utf-8-sig` read is.
+/// serves sessions with no SOUL.md). A UTF-8 BOM is
+/// stripped, as the `utf-8-sig` read is.
 pub fn soul(data_dir: &Path, name: &str) -> Result<Soul, ProfileError> {
     let path = soul_path(data_dir, name)?;
     match std::fs::read_to_string(&path) {
@@ -76,11 +74,11 @@ pub fn soul(data_dir: &Path, name: &str) -> Result<Soul, ProfileError> {
 }
 
 /// The editor's save, written to a sibling and renamed over so an interrupted save can't truncate
-/// the file (Hermes's `atomic_write_text`): the paired read reports an unreadable file as "never
+/// The file: the paired read reports an unreadable file as "never
 /// set", which would make the editor's next save persist an empty document.
 pub fn save_soul(data_dir: &Path, name: &str, content: &str) -> Result<(), ProfileError> {
     let path = soul_path(data_dir, name)?;
-    let temp = path.with_file_name(format!(".SOUL.md.hermes-tmp-{}", std::process::id()));
+    let temp = path.with_file_name(format!(".SOUL.md.athena-tmp-{}", std::process::id()));
     let written = std::fs::write(&temp, content).and_then(|()| std::fs::rename(&temp, &path));
     if let Err(e) = written {
         let _ = std::fs::remove_file(&temp);
@@ -95,7 +93,7 @@ mod tests {
 
     #[test]
     fn the_default_profile_reads_and_writes_the_soul() {
-        let data = hermes_testdir::tempdir().unwrap();
+        let data = athena_testdir::tempdir().unwrap();
         std::fs::write(data.path().join("SOUL.md"), "You are terse.").unwrap();
 
         let read = soul(data.path(), "default").unwrap();
@@ -117,14 +115,14 @@ mod tests {
 
     #[test]
     fn a_never_written_soul_reads_as_missing() {
-        let data = hermes_testdir::tempdir().unwrap();
+        let data = athena_testdir::tempdir().unwrap();
         let read = soul(data.path(), "default").unwrap();
         assert_eq!((read.content.as_str(), read.exists), ("", false));
     }
 
     #[test]
     fn saving_creates_a_missing_soul() {
-        let data = hermes_testdir::tempdir().unwrap();
+        let data = athena_testdir::tempdir().unwrap();
         save_soul(data.path(), "default", "First write.").unwrap();
         assert_eq!(
             soul(data.path(), "default").unwrap().content,
@@ -134,7 +132,7 @@ mod tests {
 
     #[test]
     fn a_utf8_bom_is_stripped_from_the_read() {
-        let data = hermes_testdir::tempdir().unwrap();
+        let data = athena_testdir::tempdir().unwrap();
         std::fs::write(data.path().join("SOUL.md"), "\u{feff}Bom persona.").unwrap();
         assert_eq!(
             soul(data.path(), "default").unwrap().content,
@@ -144,7 +142,7 @@ mod tests {
 
     #[test]
     fn another_profile_name_is_refused() {
-        let data = hermes_testdir::tempdir().unwrap();
+        let data = athena_testdir::tempdir().unwrap();
         for name in ["second", "Default", "../data", "default/x"] {
             let expected = ProfileError::NoSuchProfile(name.to_string());
             assert_eq!(soul(data.path(), name).unwrap_err(), expected, "GET {name}");

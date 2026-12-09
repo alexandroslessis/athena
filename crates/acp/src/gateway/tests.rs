@@ -6,11 +6,11 @@ use super::*;
 
 /// A gateway on a temporary data folder, nothing configured.
 fn gateway(dir: &std::path::Path) -> Arc<Gateway> {
-    let config = hermes_runtime::RuntimeConfig {
+    let config = athena_runtime::RuntimeConfig {
         data_dir: dir.to_path_buf(),
-        ..hermes_runtime::RuntimeConfig::for_current_user().unwrap()
+        ..athena_runtime::RuntimeConfig::for_current_user().unwrap()
     };
-    let core = hermes_core::Core::new(config, tokio::runtime::Handle::current()).unwrap();
+    let core = athena_core::Core::new(config, tokio::runtime::Handle::current()).unwrap();
     Arc::new(Gateway::new_for_acp(core))
 }
 
@@ -21,8 +21,8 @@ async fn call(gateway: &Arc<Gateway>, method: &str, params: Value) -> RpcResult 
 
 #[tokio::test]
 async fn a_data_folder_without_the_key_runs_requests() {
-    use hermes_runtime::budget::{BudgetProfile, for_profile};
-    let dir = hermes_testdir::tempdir().unwrap();
+    use athena_runtime::budget::{BudgetProfile, for_profile};
+    let dir = athena_testdir::tempdir().unwrap();
     // An existing config that has never heard of budget profiles.
     std::fs::write(
         dir.path().join("desktop-config.json"),
@@ -39,8 +39,8 @@ async fn a_data_folder_without_the_key_runs_requests() {
 
 #[tokio::test]
 async fn config_set_switches_the_profile_and_refuses_bad_values() {
-    use hermes_runtime::budget::{BudgetKnobs, BudgetProfile, for_profile};
-    let dir = hermes_testdir::tempdir().unwrap();
+    use athena_runtime::budget::{BudgetKnobs, BudgetProfile, for_profile};
+    let dir = athena_testdir::tempdir().unwrap();
     let gateway = gateway(dir.path());
     let set = |key: &str, value: Value| {
         let gateway = gateway.clone();
@@ -79,12 +79,12 @@ async fn config_set_switches_the_profile_and_refuses_bad_values() {
 }
 
 /// `/sandbox` (Phase 15): the level and the labelled folders; `/sandbox remove-labels` with
-/// nothing recorded removes nothing. (The labelling itself is tested in `hermes_tools`. The
+/// nothing recorded removes nothing. (The labelling itself is tested in `athena_tools`. The
 /// level and the grants are process-wide and every gateway made by a test beside this one sets
 /// them from its own config, so the grants are checked on their parser.)
 #[tokio::test]
 async fn the_sandbox_command_reports_and_removes_labels() {
-    let dir = hermes_testdir::tempdir().unwrap();
+    let dir = athena_testdir::tempdir().unwrap();
     let gateway = gateway(dir.path());
     let status = call(&gateway, "slash.exec", json!({"command": "sandbox"}))
         .await

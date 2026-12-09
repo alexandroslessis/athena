@@ -7,7 +7,7 @@
 //!     why: "the user corrected the deploy order twice"
 //! ```
 //!
-//! Not in Hermes (Phase 8 of `docs/backend/PHASES.md`; `PORTING.md` marks `skill_manage` as
+//! (Phase 8 of `docs/backend/PHASES.md``skill_manage` as
 //! `diverged`). Every write a review makes, and every write the agent makes in a session, appends
 //! one entry; later edits keep the list.
 //!
@@ -109,8 +109,8 @@ pub fn clean_why(raw: &str) -> String {
         text = text.chars().take(MAX_WHY - 3).collect::<String>();
         text.push_str("...");
     }
-    let scope = hermes_memory::threats::Scope::All;
-    if hermes_memory::threats::first_threat_message(&text, scope).is_some() {
+    let scope = athena_memory::threats::Scope::All;
+    if athena_memory::threats::first_threat_message(&text, scope).is_some() {
         return WITHHELD.into();
     }
     text

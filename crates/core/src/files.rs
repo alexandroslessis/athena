@@ -2,10 +2,8 @@
 //! folder, the git root of a path, and resolving the paths the page names (relative to the
 //! session's folder, `~`, `file:` URLs).
 //!
-//! Hermes: `hermes_cli/web_routers/files.py` (`/api/fs/read-text`, `/api/fs/write-text`,
-//! `/api/files/mkdir`, `/api/fs/git-root`, the sensitive-path guard and preview constants).
-//! The byte routes (`/api/fs/download`, `/api/files/stream`) are in
-//! `crates/desktop/src/server.rs`; the routes' JSON is `crates/desktop/src/files.rs`.
+//! The byte routes (`/api/fs/download`, `/api/files/stream`) are in `crates/desktop/src/server.rs`;
+//! the routes' JSON is `crates/desktop/src/files.rs`.
 
 use std::path::{Path, PathBuf};
 
@@ -131,19 +129,18 @@ pub fn is_sensitive(path: &Path) -> bool {
         })
 }
 
-/// Credential folders a project browser never enters, wherever they are (Hermes's
-/// `HOME_CREDENTIAL_DIRS`, as the runtime's `@file:` references refuse them under home).
+/// Credential folders a project browser never enters, wherever they are.
 const CREDENTIAL_DIRS: [&str; 6] = [".ssh", ".aws", ".gnupg", ".kube", ".docker", ".azure"];
 
 /// What a front end that browses a project (the native app's Files tab and finder) never reads or
-/// opens: stricter than [`is_sensitive`] (Hermes's preview guard, which the page's routes keep
-/// as Hermes has it). Also the runtime's secret files (`hermes_tools::redact::is_secret_file`:
+/// opens: stricter than [`is_sensitive`] (the preview guard, which the page's routes keep
+///). Also the runtime's secret files (`athena_tools::redact::is_secret_file`:
 /// private keys, `*.pem`, `*.key`, `.netrc`, `.npmrc`, shell profiles...), anything inside a
 /// credential folder (`.ssh`, `.aws`, `.gnupg`, `.kube`, `.docker`, `.azure`, `.config/gh`,
 /// `.config/gcloud`), and git's own folder (`.git/config` can hold a token in a remote URL).
 /// Names compare without case, as Windows does.
 pub fn is_private(path: &Path) -> bool {
-    if is_sensitive(path) || hermes_tools::redact::is_secret_file(path) {
+    if is_sensitive(path) || athena_tools::redact::is_secret_file(path) {
         return true;
     }
     let parts: Vec<String> = path
@@ -336,7 +333,7 @@ pub fn write_text(target: &Path, content: &str) -> Result<usize, FileError> {
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_default();
-    let temp = target.with_file_name(format!(".{name}.hermes-tmp-{}", std::process::id()));
+    let temp = target.with_file_name(format!(".{name}.athena-tmp-{}", std::process::id()));
     let written = std::fs::write(&temp, content).and_then(|()| std::fs::rename(&temp, target));
     if let Err(e) = written {
         let _ = std::fs::remove_file(&temp);
@@ -406,7 +403,7 @@ mod tests {
         assert!(is_sensitive(Path::new("C:/repo/.env.local")));
         assert!(is_sensitive(Path::new("C:/home/mcp-tokens/server.json")));
         assert!(!is_sensitive(Path::new("C:/repo/src/env.rs")));
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let env = dir.path().join(".env");
         std::fs::write(&env, "KEY=1").unwrap();
         assert!(matches!(read_text(&env), Err(FileError::Forbidden(_))));
@@ -446,7 +443,7 @@ mod tests {
 
     #[test]
     fn a_file_is_read_edited_and_saved() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let file = dir.path().join("main.rs");
         std::fs::write(&file, "fn main() {}\n").unwrap();
         let read = read_text(&file).unwrap();
@@ -482,7 +479,7 @@ mod tests {
 
     #[test]
     fn folders_and_git_roots() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let made = dir.path().join("a/b");
         assert_eq!(mkdir(&made), Ok(()));
         assert!(made.is_dir());

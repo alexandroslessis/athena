@@ -2,14 +2,13 @@
 //! of it), listed under it in the sidebar. The store's schema (shared with the GPUI app) has no
 //! parent column, so the links live in the data folder's `branches.json`.
 //!
-//! Hermes: `tui_gateway/methods_session_branch.py` (`session.branch`, `session.branch_whole`,
-//! `session.branch_stored`); Hermes copies the visible user/assistant text only, this copies the
+//! A branch copies the
 //! messages as stored (tool calls and results too), so the branch keeps the working context.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use hermes_llm::conversation::message::{Message, MessageContent};
+use athena_llm::conversation::message::{Message, MessageContent};
 use rmcp::model::Role;
 use std::sync::Mutex;
 
@@ -123,7 +122,7 @@ mod tests {
 
     #[test]
     fn links_survive_a_restart() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         Links::load(dir.path()).link("child", "parent");
         assert_eq!(
             Links::load(dir.path()).parent("child").as_deref(),

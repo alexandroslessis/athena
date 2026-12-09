@@ -1,6 +1,6 @@
 # Third-party notices
 
-hermes-rs as a whole is licensed under the GNU General Public License v3.0 or later (`LICENSE`).
+Athena as a whole is licensed under the GNU General Public License v3.0 or later (`LICENSE`).
 It contains code and text copied and adapted from the projects below, which remain under their
 original licenses. Exact commits and the list of copied crates are in `vendor/SOURCES.md`. (The
 vendored Zed crates and Zed's `async-task` fork were removed in Phase 9 CP9.1; GPUI now comes
@@ -10,12 +10,12 @@ from crates.io, below.)
 |---|---|---|---|
 | [goose](https://github.com/aaif-goose/goose), © Block, Inc. and AAIF contributors | Agent steps, provider types, OpenAI-compatible provider (`crates/agent`, `crates/llm`) | Apache-2.0 | `licenses/Apache-2.0.txt` |
 | [models.dev](https://github.com/sst/models.dev), © 2025 models.dev; data as bundled in goose's model catalog | A trimmed copy of the model metadata (context limits, prices, capabilities) for the providers we look up: `crates/llm/src/canonical/data/canonical_models.json` (made by `scripts/trim-model-registry.py`) | MIT | `licenses/MIT-models.dev.txt` |
-| [Hermes Agent](https://github.com/NousResearch/hermes-agent), © 2025 Nous Research | Prompt text (`prompts/`), bundled skills (`skills/`), tool descriptions, approval patterns | MIT | `licenses/MIT-hermes-agent.txt` |
+| [Hermes Agent](https://github.com/NousResearch/hermes-agent), © 2025 Nous Research | Prompt text (`prompts/`), bundled skills (`assets/skills/`), tool descriptions, approval patterns | MIT | `licenses/MIT-hermes-agent.txt` |
 
 Files copied from these projects keep any copyright headers they had. Modified files are noted in
 the commit history.
 
-## The native app (`hermes-native.exe`)
+## The native app (`athena.exe`)
 
 Ordinary dependencies from crates.io (not copied; versions are in `Cargo.lock`) and files bundled
 in `crates/native/assets/`. The installer puts this file and the license texts in its `notices`

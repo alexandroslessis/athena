@@ -1,7 +1,7 @@
 //! The first-turn context pack: what a session in a git repository would otherwise spend its
 //! first requests finding out (the file tree, which project documents exist, the git state).
 //!
-//! Not in Hermes: `docs/backend/PHASES.md`, Phase 10, step 3. Under the `requests` profile
+//! `docs/backend/PHASES.md`, Phase 10, step 3. Under the `requests` profile
 //! (`budget.context_pack`) the **first user message of a session** whose working folder is inside
 //! a git repository gets a `<repo-context>` element at the front of its `<context>` block
 //! ([`crate::preinject::Block::with_pack`]), in the user message and never in the system prompt
@@ -35,7 +35,7 @@
 //! A repository can be somebody else's clone: its file names, README and commit subjects can say
 //! anything. The element's wording says so; control and bidirectional characters are replaced;
 //! the block's own tags cannot be opened or closed by repository text
-//! (`preinject::escape_tags`); the README goes past `hermes_prompts::system::scan_context`; it
+//! (`preinject::escape_tags`); the README goes past `athena_prompts::system::scan_context`; it
 //! is read only as a plain file inside the repository (no symlink or junction followed); the tree
 //! never descends into a link. **It does not taint the session** (the precedent: the system
 //! prompt's project context files are loaded the same way, scanned and not tainting); the
@@ -514,8 +514,8 @@ fn tree_text(root: &Path, deadline: Instant) -> String {
 
 /// Instruction files at the root the system prompt's project context may carry.
 const DOC_NAMES: [&str; 8] = [
-    ".hermes.md",
-    "HERMES.md",
+    ".athena.md",
+    "ATHENA.md",
     "AGENTS.override.md",
     "AGENTS.md",
     "agents.md",
@@ -527,7 +527,7 @@ const README_NAMES: [&str; 5] = ["README.md", "README.rst", "README.txt", "READM
 
 /// A plain file directly in `root` (not a link, and really inside it), with its size.
 fn plain_file(root: &Path, name: &str) -> Option<(PathBuf, u64)> {
-    use hermes_tools::project_skills as ps;
+    use athena_tools::project_skills as ps;
     let path = root.join(name);
     let meta = std::fs::symlink_metadata(&path).ok()?;
     if !meta.is_file() || ps::is_reparse(&meta) {
@@ -582,7 +582,7 @@ fn readme_head(root: &Path) -> Option<(String, String)> {
         if text.is_empty() {
             return None;
         }
-        let scanned = hermes_prompts::system::scan_context(text, name);
+        let scanned = athena_prompts::system::scan_context(text, name);
         let total = scanned.chars().count();
         let mut head: String = scanned.chars().take(README_CHARS).collect();
         // Whole lines when the cut lands inside a long text.
@@ -825,7 +825,7 @@ pub fn collect_pack(
     cache_dir: Option<&Path>,
     git: &Git,
 ) -> Option<String> {
-    use hermes_tools::project_skills as ps;
+    use athena_tools::project_skills as ps;
     let deadline = Instant::now() + COLLECT_BUDGET;
     let status = git_status(git, root, deadline);
     let head = status.as_ref().and_then(|_| git_head(git, root, deadline));

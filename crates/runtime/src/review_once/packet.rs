@@ -24,16 +24,16 @@
 //!   no room left is named without its body;
 //! - memory entries are kept whole, in file order, until the room runs out.
 //!
-//! **Secrets.** Everything is passed through `hermes_tools::redact` (excerpts already are, by
+//! **Secrets.** Everything is passed through `athena_tools::redact` (excerpts already are, by
 //! `signals.rs`). A skill whose shown text differs from the file in any way (cut, masked, or a
 //! closing tag neutralised) is not "shown whole", and may then only be patched with a diff.
 //!
-//! Not from Hermes (its review replays the whole conversation to a forked agent).
+//! 
 
 use std::collections::BTreeMap;
 
-use hermes_memory::Target;
-use hermes_tools::redact::{Source, redact};
+use athena_memory::Target;
+use athena_tools::redact::{Source, redact};
 
 use crate::signals::{Signal, SignalKind};
 

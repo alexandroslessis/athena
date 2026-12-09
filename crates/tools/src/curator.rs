@@ -1,5 +1,4 @@
-//! Skill lifecycle and the curator's bookkeeping, after Hermes's `tools/skill_usage.py` and
-//! `agent/curator.py` (MIT).
+//! Skill lifecycle and the curator's bookkeeping.
 //!
 //! Every skill has a record in `.usage.json`: how often it was viewed, loaded and patched, when it
 //! was last active, who created it, whether it's pinned, and its state (active, stale, archived).
@@ -23,7 +22,7 @@ const ARCHIVE: &str = ".archive";
 const STATE: &str = ".curator_state";
 const MANIFEST: &str = ".bundled_manifest.json";
 
-/// Hermes's defaults: `curator.stale_after_days`, `archive_after_days`, `interval_hours`,
+/// The defaults: `curator.stale_after_days`, `archive_after_days`, `interval_hours`,
 /// `min_idle_hours`.
 pub const STALE_AFTER_DAYS: i64 = 14;
 pub const ARCHIVE_AFTER_DAYS: i64 = 30;
@@ -128,7 +127,7 @@ pub struct UseEntry {
 }
 
 impl SkillRecord {
-    /// Whether the curator may manage the skill (Hermes's `_is_curator_managed_record`).
+    /// Whether the curator may manage the skill.
     pub fn curator_managed(&self) -> bool {
         self.created_by.as_deref() == Some("agent")
     }
@@ -185,7 +184,7 @@ pub struct TransitionCounts {
 }
 
 impl TransitionCounts {
-    /// Hermes's `auto_summary`: "2 marked stale, 1 archived", or "no changes".
+    /// The `auto_summary`: "2 marked stale, 1 archived", or "no changes".
     pub fn summary(&self) -> String {
         let parts: Vec<String> = [
             (self.marked_stale, "marked stale"),
@@ -348,7 +347,7 @@ fn record_from(value: &Value) -> Option<SkillRecord> {
     serde_json::from_value::<SkillRecord>(Value::Object(map)).ok()
 }
 
-/// A count as Hermes's `_int_or_zero` reads one: a whole number, a float, or a numeric string.
+/// A count as the `_int_or_zero` reads one: a whole number, a float, or a numeric string.
 fn as_count(value: &Value) -> Option<u64> {
     match value {
         Value::Number(n) => n
@@ -544,8 +543,7 @@ impl SkillStore {
         changed
     }
 
-    /// What a successful `skill_manage` op means for the skill's record (Hermes's
-    /// `record_created` / `bump_patch`).
+    /// What a successful `skill_manage` op means for the skill's record.
     pub(crate) fn record_write(&self, op: &SkillOp, origin: WriteOrigin) {
         let now = now_string();
         match op.action.as_str() {
@@ -581,7 +579,7 @@ impl SkillStore {
         self.update_record(name, |record| record.pinned = pinned);
     }
 
-    /// Hermes's `curator adopt`: hands a skill the user or agent wrote over to the curator.
+    /// The `curator adopt`: hands a skill the user or agent wrote over to the curator.
     pub fn adopt(&self, name: &str) -> Result<(), String> {
         let skill = self
             .find(name)
@@ -642,14 +640,14 @@ impl SkillStore {
         skills
     }
 
-    /// Moves a skill's folder into `.archive/` (Hermes's `archive_skill`). Only curator-managed,
+    /// Moves a skill's folder into `.archive/`. Only curator-managed,
     /// unpinned skills of this folder.
     pub fn archive(&self, name: &str) -> Result<(), String> {
         self.archive_skill(name, true)
     }
 
     /// [`Self::archive`] for the user's own delete (the Star map): any skill of this folder that
-    /// isn't pinned, curator-managed or not (Hermes's `skill_usage.archive_skill`). Restorable.
+    /// isn't pinned, curator-managed or not. Restorable.
     pub fn archive_by_user(&self, name: &str) -> Result<(), String> {
         self.archive_skill(name, false)
     }
@@ -743,7 +741,7 @@ impl SkillStore {
         skills
     }
 
-    /// Moves an archived skill back (Hermes's `restore_skill`): to where it was when that's
+    /// Moves an archived skill back: to where it was when that's
     /// free, else to the top of the skills folder.
     pub fn restore_archived(&self, name: &str) -> Result<(), String> {
         let archived = self
@@ -782,7 +780,7 @@ impl SkillStore {
     }
 
     /// A curator `delete`: consolidation may only archive a skill it absorbed into an existing
-    /// umbrella (Hermes's `_curator_consolidation_delete_guard`).
+    /// umbrella.
     pub(crate) fn archive_for_curator(&self, op: &SkillOp) -> Value {
         let absorbed = op
             .absorbed_into
@@ -811,7 +809,7 @@ impl SkillStore {
         }
     }
 
-    /// Hermes's `apply_automatic_transitions`: moves each curator-managed, unpinned skill
+    /// The `apply_automatic_transitions`: moves each curator-managed, unpinned skill
     /// between active, stale and archived by its last activity. A skill never used anchors on
     /// when it was created or first seen, and is never archived younger than the stale window.
     pub fn apply_automatic_transitions(&self, now: DateTime<Utc>) -> TransitionCounts {
@@ -872,7 +870,7 @@ impl SkillStore {
         );
     }
 
-    /// Hermes's `should_run_now`: not paused, and the last run is older than the interval. The
+    /// The `should_run_now`: not paused, and the last run is older than the interval. The
     /// first check only records "now", so a fresh install waits one interval before the curator
     /// changes anything.
     pub fn curator_due(&self, now: DateTime<Utc>) -> bool {
@@ -893,7 +891,7 @@ impl SkillStore {
         }
     }
 
-    /// Hermes's `_render_candidate_list`: the agent-created skills the consolidation pass works on.
+    /// The `_render_candidate_list`: the agent-created skills the consolidation pass works on.
     pub fn curator_candidates(&self) -> String {
         let rows: Vec<CuratedSkill> = self
             .curated()
@@ -933,8 +931,8 @@ mod tests {
     use super::*;
     use crate::skills::SkillsConfig;
 
-    fn store_with(names: &[&str], origin: WriteOrigin) -> (hermes_testdir::TestDir, SkillStore) {
-        let dir = hermes_testdir::tempdir().unwrap();
+    fn store_with(names: &[&str], origin: WriteOrigin) -> (athena_testdir::TestDir, SkillStore) {
+        let dir = athena_testdir::tempdir().unwrap();
         let store = SkillStore::new(dir.path().join("skills"), SkillsConfig::default());
         for name in names {
             let content = format!(

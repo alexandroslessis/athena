@@ -27,14 +27,6 @@
 //!
 //! The setting is read from the config record only (no Settings field), as
 //! `terminal.env_passthrough` is.
-//!
-//! Hermes: none. Hermes has no OS sandbox for its local terminal backend
-//! (`tools/environments/local.py` runs commands with the user's full rights); this is ours.
-//! The low-integrity launch follows Microsoft's "Designing Applications to Run at a Low
-//! Integrity Level" (duplicate the token, lower its label, `CreateProcessAsUser`); the command
-//! line quoting and the environment block follow Rust's `std::process` on Windows
-//! (`library/std/src/sys/process/windows.rs`, `make_command_line`, `append_arg`,
-//! `make_envp`).
 
 use std::ffi::OsStr;
 use std::io;

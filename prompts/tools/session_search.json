@@ -1,6 +1,6 @@
 {
   "name": "session_search",
-  "description": "Search or read past conversations (FTS5, no LLM). Shape by args: `query` = discovery (top matching sessions, top one fully hydrated); `session_id` + `around_message_id` = scroll (window around an anchor); `session_id` alone = read that session; no args = browse recent sessions. Searches conversation history ONLY: when the user gave a direct source (URL, file, contact, live system) inspect that first; never conclude 'not found' from history alone. Use for 'what did we do about X', 'where did we leave Y'. Details: skill_view hermes-tools-guide",
+  "description": "Search or read past conversations (FTS5, no LLM). Shape by args: `query` = discovery (top matching sessions, top one fully hydrated); `session_id` + `around_message_id` = scroll (window around an anchor); `session_id` alone = read that session; no args = browse recent sessions. Searches conversation history ONLY: when the user gave a direct source (URL, file, contact, live system) inspect that first; never conclude 'not found' from history alone. Use for 'what did we do about X', 'where did we leave Y'. Details: skill_view athena-tools-guide",
   "parameters": {
     "type": "object",
     "properties": {

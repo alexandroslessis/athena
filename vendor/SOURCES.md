@@ -9,22 +9,22 @@ Where every piece of copied code came from. Edit it by hand. (The vendored Zed c
 Commit `b23d21cabd9b4de0c045dcdd731821a3a15c2bfc` from https://github.com/aaif-goose/goose
 (Apache-2.0). Copied once on 2026-10-31 and adapted; not re-synced automatically.
 
-| Goose source | hermes-rs location | Changes |
+| Goose source | athena location | Changes |
 |---|---|---|
 | `crates/goose-provider-types/src/` | `crates/llm/src/` | Kept only the OpenAI chat-completions format (removed anthropic, databricks, google, ollama, openai_responses, snowflake). Restored the thinking-signature retry check inline in `retry.rs`. 7 image-path tests ignored on Windows (`/`-rooted paths only). |
 | `crates/goose-provider-types/build.rs` | `crates/llm/build.rs` | none |
 | `crates/goose-provider-types/src/canonical/data/canonical_models.json` | `crates/llm/src/canonical/data/canonical_models.json` | Trimmed (Phase 14 CP14.2): 1,371 of 8,744 rows, 10 fields; `scripts/trim-model-registry.py`. The mapping report and `provider_metadata.json` are deleted. |
 | `crates/goose-providers/src/{api_client,http_status,openai_compatible}.rs` | `crates/llm/src/` | Removed the Responses API streaming path. |
-| `crates/goose-agent/src/` | `crates/agent/src/` | `goose_provider_types` → `hermes_llm`; `ToolOperation::run` executes a response's tool calls concurrently (`join_all`) instead of one by one. Phase 14 CP14.1 deleted the unused `skills` (with its `goose-sdk-types` copy) and `subagent` modules, the typed-tool registration and every `wasm32` branch. |
+| `crates/goose-agent/src/` | `crates/agent/src/` | `goose_provider_types` → `athena_llm`; `ToolOperation::run` executes a response's tool calls concurrently (`join_all`) instead of one by one. Phase 14 CP14.1 deleted the unused `skills` (with its `goose-sdk-types` copy) and `subagent` modules, the typed-tool registration and every `wasm32` branch. |
 | `crates/goose/src/agents/state_machine/ops_{empty_response,exit_on_error,maxturns,remaining_tool_calls}.rs` | `crates/runtime/src/ops.rs` | Adapted to our session/effect types; max turns doesn't fire on a finished answer; unanswered calls name the available tools. |
-| — | `crates/llm/src/discovery.rs` | New (hermes-rs): model discovery from `/models` with catalog fallback. |
+| — | `crates/llm/src/discovery.rs` | New (athena): model discovery from `/models` with catalog fallback. |
 | `crates/goose-context-management/src/` | (deleted) | Was `crates/agent/src/compaction/`; never called (the runtime has its own compression, `crates/runtime/src/compress.rs`), deleted in Phase 14 CP14.1. |
 
 ## GPUI Kit
 
 `gpui-kit` **0.10.0** from crates.io (https://github.com/longbridge/gpui-kit, Apache-2.0), a
 dependency of `crates/native`, pinned `=0.10.0` (the exception to "copy, never depend" in
-AGENTS.md ground rule 3; upgrade on purpose, like a Hermes update). Not copied: it is an ordinary
+AGENTS.md ground rule 3; upgrade on purpose). Not copied: it is an ordinary
 locked dependency. It brings `gpui-base` 0.10.0, `gpui-component` 0.10.0, `gpui-kit-assets` 0.10.0
 and GPUI as the `gpui-pre*` crates **0.3.12**, "a gpui-pre snapshot of zed@d2a4fb6" (Zed commit
 `d2a4fb6`, per `gpui-pre`'s description). Features: `syntect` (code highlighting; the `tree-sitter`
@@ -47,7 +47,7 @@ crates.io crate (no Zed or Alacritty code is copied); our renderer, input encodi
 pump are written here (`crates/native/src/terminal/`). It added seven packages to `Cargo.lock`
 (`alacritty_terminal`, `vte`, `cursor-icon`, `home`, `miow`, `rustix-openpty`, `signal-hook`; the
 last two are Unix-only and not built on Windows). The lock was edited so that only those entries
-and `hermes-native`'s dependency line were added: a plain re-resolution also re-pointed existing
+and `athena`'s dependency line were added: a plain re-resolution also re-pointed existing
 crates at other `windows-sys` versions (CP6.3 progress note); `cargo build --workspace --locked`
 accepts it. Upgrade on purpose.
 
@@ -62,10 +62,3 @@ accepts it. Upgrade on purpose.
 - `assets/fonts/inter/`: Inter 4.001, static Regular, Bold, Italic and Bold Italic (SIL OFL 1.1,
   `OFL.txt`; copyright The Inter Project Authors), unmodified, taken from t3code's client bundle.
   Decision record: `crates/native/src/theme/fonts.rs`.
-
-## Hermes Agent
-
-Commit `c419cf7c864ac0ee511dbd9f7091a8bba0b567ee` from https://github.com/NousResearch/hermes-agent
-(MIT). Prompts and tool schemas in `prompts/hermes/` (extracted by `scripts/extract_hermes_prompts.py`,
-deleted in Phase 9 CP9.1: they are not regenerated any more); bundled skills in `skills/` (see
-`skills/SOURCE.md`).

@@ -336,7 +336,7 @@ fn render_row(
                         .child(if user {
                             format!("You · {ix}")
                         } else {
-                            format!("Hermes · {ix}")
+                            format!("Athena · {ix}")
                         }),
                 )
                 .child(body),

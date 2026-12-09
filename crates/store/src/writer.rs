@@ -34,7 +34,7 @@
 //!   because the runtime flushes it (commit, then the turn's end is reported). After shutdown,
 //!   writes run on the caller's thread as before CP13b.
 //!
-//! Not from Hermes (its `hermes_state.py` writes synchronously, one connection per process).
+//! 
 
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
@@ -42,8 +42,8 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow};
-use hermes_llm::conversation::message::Message;
-use hermes_llm::conversation::token_usage::ProviderUsage;
+use athena_llm::conversation::message::Message;
+use athena_llm::conversation::token_usage::ProviderUsage;
 use parking_lot::{Condvar, Mutex};
 use rusqlite::Connection;
 
@@ -242,7 +242,7 @@ impl Writer {
         let thread = {
             let (write, shared) = (write.clone(), shared.clone());
             std::thread::Builder::new()
-                .name("hermes-store-writer".into())
+                .name("athena-store-writer".into())
                 .spawn(move || run(receiver, &write, &shared))
         };
         let (sender, thread) = match thread {

@@ -1,16 +1,15 @@
 //! Which keys of the config record the settings screens write, and what each accepts: the one
 //! place a typed value is checked before the core stores it. The meaning of a key is the core's
-//! (`hermes_core::config::defaults`, `Core::apply_settings`, `hermes_runtime::budget`); this only
+//! (`athena_core::config::defaults`, `Core::apply_settings`, `athena_runtime::budget`); this only
 //! refuses what the core would silently drop or misread, with the core's own text where it has
-//! one (the budget knobs ask `hermes_runtime::budget::check_config_value`).
+//! one (the budget knobs ask `athena_runtime::budget::check_config_value`).
 //!
 //! A key that is not listed is refused: the screens never write a key the runtime does not read.
 //! `terminal.env_passthrough` names variables the shell keeps even though they look like secrets
-//! (`hermes_tools::set_env_passthrough` drops the names it will not pass whatever is written); the
+//! (`athena_tools::set_env_passthrough` drops the names it will not pass whatever is written); the
 //! list is checked for well-formed names only.
 //!
-//! Hermes: `hermes_cli/config.py` (`DEFAULT_CONFIG`, the `approvals.mode` choices), the page's
-//! `app/settings/*` selects. The bounds of the memory sizes are ours.
+//! The bounds of the memory sizes are ours.
 
 use std::path::Path;
 
@@ -46,8 +45,8 @@ pub fn kind_of(key: &str) -> Option<Kind> {
         }
         "memory.memory_char_limit" | "memory.user_char_limit" => Kind::Count(100, 200_000),
         "memory.project_char_limit" => Kind::Count(
-            hermes_memory::PROJECT_LIMIT_MIN as u64,
-            hermes_memory::PROJECT_LIMIT_MAX as u64,
+            athena_memory::PROJECT_LIMIT_MIN as u64,
+            athena_memory::PROJECT_LIMIT_MAX as u64,
         ),
         "terminal.sandbox" => Kind::Choice(&["off", "low"]),
         "terminal.sandbox_grants" => Kind::Folders,
@@ -145,7 +144,7 @@ pub fn check(key: &str, value: &Value) -> Result<Value, String> {
                 }
                 other => other.clone(),
             };
-            hermes_runtime::budget::check_config_value(knob, &value)?;
+            athena_runtime::budget::check_config_value(knob, &value)?;
             Ok(value)
         }
     }
@@ -224,7 +223,7 @@ mod tests {
 
     #[test]
     fn folders_must_be_absolute_and_exist() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let ok = dir.path().display().to_string();
         assert_eq!(check("terminal.sandbox_grants", &json!([ok, " ", ok])), Ok(json!([ok])));
         assert!(check("terminal.sandbox_grants", &json!(["relative"])).unwrap_err().contains("absolute"));

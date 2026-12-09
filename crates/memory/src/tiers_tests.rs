@@ -1,5 +1,5 @@
 //! CP9.2 tests: tiers and scopes, limits, notes, the tool's new fields, and that an old-shape
-//! call is untouched. (Git roots and worktrees are `hermes_tools::project_skills`'s business: the
+//! call is untouched. (Git roots and worktrees are `athena_tools::project_skills`'s business: the
 //! tests of that module and `project_memory` in the tools crate cover which folder is which scope.)
 
 use serde_json::{Value, json};

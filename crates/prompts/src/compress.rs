@@ -1,4 +1,4 @@
-//! Hermes's context-compaction prompts (`agent/context_compressor.py`, MIT): the handoff prefix
+//! The context-compaction prompts: the handoff prefix
 //! the model sees in place of the compacted turns, and the summarizer's request.
 
 pub const HISTORICAL_TASK_HEADING: &str = "## Historical Task Snapshot";

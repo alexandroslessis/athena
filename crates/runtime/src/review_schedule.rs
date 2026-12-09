@@ -1,6 +1,6 @@
 //! When the evidence review (`review_once.rs`) runs: Phase 7 of `docs/backend/PHASES.md`, CP7.3.
 //!
-//! Not from Hermes (it reviews every 10 user turns or 10 model calls, `review.rs`); `PORTING.md`
+//!
 //! marks the review `diverged`. Under `review_mode = idle_once` (the `requests` profile) a session
 //! is reviewed **once, when it goes quiet**, and only when its learning signals (`signals.rs`)
 //! reached the `review_threshold` knob (or the user said "remember this" / `/learn`):
@@ -51,7 +51,7 @@
 //!
 //! What it learned is reported through `UserBridge::review_finished` (the desktop logs it, as for
 //! the agentic review; staged items show in Settings ▸ Memory / Capabilities ▸ Skills ▸ Pending).
-//! No page event: Hermes's page has none for a background review's result.
+//! No page event: the page has none for a background review's result.
 
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
@@ -60,14 +60,14 @@ use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result};
-use hermes_llm::conversation::message::Message;
-use hermes_llm::observer::Purpose;
-use hermes_memory::MemoryStore;
-use hermes_store::Store;
-use hermes_tools::UserBridge;
-use hermes_tools::index::LocalIndex;
-use hermes_tools::skills::SkillStore;
-use hermes_tools::taint::Taint;
+use athena_llm::conversation::message::Message;
+use athena_llm::observer::Purpose;
+use athena_memory::MemoryStore;
+use athena_store::Store;
+use athena_tools::UserBridge;
+use athena_tools::index::LocalIndex;
+use athena_tools::skills::SkillStore;
+use athena_tools::taint::Taint;
 use parking_lot::Mutex;
 use tokio::task::AbortHandle;
 
@@ -139,7 +139,7 @@ pub(crate) struct Env {
     pub bridge: Arc<dyn UserBridge>,
     /// The runtime's knobs now.
     pub budget: Arc<Mutex<BudgetKnobs>>,
-    /// Hermes's `background_review.enabled`.
+    /// The `background_review.enabled`.
     pub enabled: Arc<AtomicBool>,
     /// The runtime's sessions (their actors, and the data of the loaded ones).
     pub open: Arc<crate::session_actor::SessionRegistry>,
@@ -194,7 +194,7 @@ impl Env {
                 .into_iter()
                 .map(Arc::new)
                 .collect();
-            let taint = hermes_tools::taint::load(&data_dir, &id)
+            let taint = athena_tools::taint::load(&data_dir, &id)
                 .map(|sources| Taint {
                     turn: false,
                     session: true,
@@ -205,7 +205,7 @@ impl Env {
             Ok(View {
                 messages,
                 model: record.model,
-                project: hermes_tools::project_skills::find_root(&cwd),
+                project: athena_tools::project_skills::find_root(&cwd),
                 cwd,
                 taint,
             })
@@ -264,7 +264,7 @@ impl Env {
             tracing::info!("review skipped: {why}");
             return Ok(ReviewOutcome::skipped(why));
         }
-        let query = hermes_tools::index::IndexQuery {
+        let query = athena_tools::index::IndexQuery {
             message: review_once::topic(&view.messages, &evidence),
             last_assistant: None,
             // Filled in below, on the blocking thread (it looks for `.git` up the folder tree).
@@ -282,7 +282,7 @@ impl Env {
         // Both resolve paths and read files: off the async workers.
         let (input, default_scope) = tokio::task::spawn_blocking(move || {
             let mut query = query;
-            query.project = hermes_tools::index::project_name(&cwd);
+            query.project = athena_tools::index::project_name(&cwd);
             let scope =
                 review_once::evidence_scope(&messages, &cwd, project.as_deref(), &scratch);
             let input = review_once::gather(&messages, &memory, &skills, index.as_deref(), query);
@@ -296,7 +296,7 @@ impl Env {
             .iter()
             .chain(&input.related)
             .find(|skill| skill.project)
-            .map(|skill| hermes_tools::taint::project_skill_source(&skill.name));
+            .map(|skill| athena_tools::taint::project_skill_source(&skill.name));
         // A session that read something the user didn't write may carry an injection into the
         // evidence: everything it would write waits for the user (Phase 6).
         let hold = if view.taint.is_tainted() {
@@ -333,7 +333,7 @@ impl Env {
             apply: review_once::ApplyContext {
                 memory: self.memory.clone(),
                 skills: self.skills.clone(),
-                staging: hermes_tools::staging::StagingStore::new(&self.data_dir),
+                staging: athena_tools::staging::StagingStore::new(&self.data_dir),
                 session_id: session_id.to_string(),
                 hold,
                 shown: Default::default(),
@@ -347,13 +347,13 @@ impl Env {
         self.signals.review_started(session_id);
         let context = self.ledger.context(Purpose::Review, Some(session_id));
         let outcome =
-            hermes_llm::observer::scope(context, review_once::run_review_once(job, evidence)).await;
+            athena_llm::observer::scope(context, review_once::run_review_once(job, evidence)).await;
         if let Some(seq) = outcome.reviewed_seq {
             self.signals.mark_reviewed(session_id, seq);
         }
         // A daily-limit 429 teaches the ledger the provider's limit, as a turn's does.
         if let ReviewStatus::Failed(text) = &outcome.status
-            && hermes_llm::retry::is_usage_limit(text)
+            && athena_llm::retry::is_usage_limit(text)
             && let Some(limit) = ledger::daily_limit_in(text)
         {
             self.ledger.learn_limit(&provider_id, limit);

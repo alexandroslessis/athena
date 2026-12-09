@@ -13,11 +13,7 @@
 //!
 //! **The threshold** ([`THRESHOLD`], 0.35) was tuned on the 39 skills the app bundles (the "37" of
 //! the plan, plus two nested ones): the most similar *pair* among them scores 0.13
-//! (`bundled_skills_do_not_cluster` pins a margin of 2x). Over Hermes's whole set (`../hermes-agent`
-//! `skills` and `optional-skills`, 193 skills; informational, run only when that clone is present)
-//! exactly one pair is at or above it, the same one anywhere from 0.3 to 0.55: two manuals made from
-//! one template (`mlops/pytorch-fsdp` and `mlops/training/unsloth`, 0.56; both have `references/`,
-//! so the curator would leave them to the user). Distinct skills sit under 0.2. On the other side,
+//! (`bundled_skills_do_not_cluster` pins a margin of 2x). Distinct skills sit under 0.2. On the other side,
 //! Jaccard is strict: two skills that share a fraction `s` of their text score about `s / (2 - s)`,
 //! so the realistic duplicate (a copy with a new title and a few steps of its own each, 60% shared)
 //! scores 0.43 (`two_skills_sharing_about_sixty_percent_of_their_steps_cluster`), and 0.5 would
@@ -92,7 +88,7 @@ fn words(text: &str) -> Vec<String> {
 impl Doc {
     /// `skill_md` is the whole SKILL.md; its front matter is not part of the comparison.
     pub fn new(name: &str, skill_md: &str) -> Self {
-        let (_, body) = hermes_tools::skills::parse_frontmatter(skill_md);
+        let (_, body) = athena_tools::skills::parse_frontmatter(skill_md);
         let words = words(&body);
         let refs: Vec<&str> = words.iter().map(String::as_str).collect();
         let mut shingles: Vec<u64> = refs.windows(SHINGLE_WORDS).map(fnv).collect();

@@ -1,10 +1,10 @@
-//! Hermes's skill curator (`agent/curator.py`, MIT): background maintenance of the skills the
+//! The skill curator: background maintenance of the skills the
 //! agent wrote itself. Each run first applies the deterministic transitions (idle skills go stale,
 //! then to the archive), then, when consolidation is on, has the model merge overlapping
 //! agent-created skills into class-level umbrellas, and writes a report. It runs at most once an
 //! interval, only after the app has been idle a while, or when the user asks.
 //!
-//! Backend v2 Phase 8 (CP8.3, `PORTING.md` row `diverged`): under `budget.curator_mode = per_cluster`
+//! Backend v2 Phase 8 (CP8.3 row `diverged`): under `budget.curator_mode = per_cluster`
 //! (the `requests` profile) the model step is not that agent loop but one request per cluster of
 //! near-duplicate skills or low-performing skill, whose answers become proposals in the staging area
 //! (`curator/`: `propose.rs` has the procedure). `balanced` and `tokens` keep the loop below.
@@ -26,16 +26,16 @@ use std::sync::atomic::Ordering;
 
 use anyhow::{Context as _, Result};
 use chrono::Utc;
-use hermes_agent::inference::InferenceRunner;
-use hermes_agent::operation::Emitter;
-use hermes_agent::tool::{ToolOperation, ToolProvider};
-use hermes_llm::conversation::Conversation;
-use hermes_llm::observer::Purpose;
-use hermes_llm::conversation::message::{Message, MessageContent};
-use hermes_llm::model::ModelConfig;
-use hermes_store::SessionRecord;
-use hermes_tools::curator::{MIN_IDLE_HOURS, TransitionCounts};
-use hermes_tools::{ReviewTools, SessionTools, SessionToolsConfig};
+use athena_agent::inference::InferenceRunner;
+use athena_agent::operation::Emitter;
+use athena_agent::tool::{ToolOperation, ToolProvider};
+use athena_llm::conversation::Conversation;
+use athena_llm::observer::Purpose;
+use athena_llm::conversation::message::{Message, MessageContent};
+use athena_llm::model::ModelConfig;
+use athena_store::SessionRecord;
+use athena_tools::curator::{MIN_IDLE_HOURS, TransitionCounts};
+use athena_tools::{ReviewTools, SessionTools, SessionToolsConfig};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
@@ -58,7 +58,7 @@ pub struct CuratorOutcome {
 }
 
 impl Runtime {
-    /// Whether the scheduled curator should run now (Hermes's `maybe_run_curator` gates): its
+    /// Whether the scheduled curator should run now: its
     /// interval has passed, nothing is running, and the app has been idle for two hours.
     pub fn curator_due(&self) -> bool {
         if self.curator_running.load(Ordering::Relaxed) || self.anything_running() {
@@ -77,7 +77,7 @@ impl Runtime {
     }
 
     /// Runs the curator now. `consolidate` names the model for the consolidation pass; without
-    /// it only the deterministic transitions run (Hermes's default).
+    /// it only the deterministic transitions run.
     pub async fn run_curator(&self, consolidate: Option<CuratorModel>) -> Result<CuratorOutcome> {
         anyhow::ensure!(
             !self.curator_running.swap(true, Ordering::SeqCst),
@@ -197,7 +197,7 @@ impl Runtime {
             &skills_root,
         )?;
         let message = Message::user()
-            .with_text(hermes_prompts::review::curator_message(candidates))
+            .with_text(athena_prompts::review::curator_message(candidates))
             .with_generated_id_if_missing();
         let session = Arc::new(OpenSession::new(
             SessionRecord {
@@ -299,7 +299,7 @@ impl Runtime {
             .unwrap_or_default())
     }
 
-    /// `logs/curator/<YYYYMMDD-HHMMSS>/REPORT.md`, like Hermes's per-run report.
+    /// `logs/curator/<YYYYMMDD-HHMMSS>/REPORT.md`
     fn write_curator_report(
         &self,
         start: chrono::DateTime<Utc>,

@@ -14,17 +14,14 @@
 //! The queue is the session actor's (`PageState::queue`, a list of JSON values in the runtime):
 //! each item is a [`SubmitTurn`] written with serde under the page's field names
 //! (`submission_id`, `text`, `shown`), which is what the actor looks prompts up by.
-//!
-//! Hermes: `tui_gateway/methods_prompt.py` (`prompt.submit`, the queued admissions, steer,
-//! redirect), `tui_gateway/server.py` (the heartbeat, the auto-title after the first turn).
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use hermes_agent::events::AgentEvent;
-use hermes_llm::conversation::message::{Message, MessageErrorKind};
-use hermes_runtime::{ProviderConfig, RuntimeEvent, TurnOptions, TurnStatus};
-use hermes_store::SessionRecord;
+use athena_agent::events::AgentEvent;
+use athena_llm::conversation::message::{Message, MessageErrorKind};
+use athena_runtime::{ProviderConfig, RuntimeEvent, TurnOptions, TurnStatus};
+use athena_store::SessionRecord;
 use serde::{Deserialize, Serialize};
 use tokio::sync::oneshot;
 
@@ -33,13 +30,13 @@ use crate::events::CoreEvent;
 use crate::stream::TurnStream;
 use crate::transcript::{self, PersistedTurn};
 
-/// How often a running turn tells the front end it is still running (Hermes's heartbeat).
+/// How often a running turn tells the front end it is still running.
 const HEARTBEAT: Duration = Duration::from_secs(5);
 
 /// A prompt to run in a session. Queued, it is kept as JSON under these (the page's) names.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct SubmitTurn {
-    /// The front end's id for this send (Hermes's admission id); one is made when `None`.
+    /// The front end's id for this send; one is made when `None`.
     #[serde(
         rename = "submission_id",
         default,
@@ -104,7 +101,7 @@ pub enum SubmitError {
 }
 
 impl SubmitError {
-    /// The error's text (Hermes's `session busy` for [`SubmitError::Busy`]).
+    /// The error's text.
     pub fn message(&self) -> &str {
         match self {
             SubmitError::Busy => "session busy",
@@ -245,7 +242,7 @@ impl Core {
             if turn.truncate.is_some() {
                 return Err(SubmitError::Busy);
             }
-            // Anything else waits its turn (Hermes's queued admission, listed in the panel).
+            // Anything else waits its turn.
             hooks.follow(&id);
             if let Some(admission_id) = self.enqueue_as(&id, turn.clone(), false, true, &*hooks) {
                 return Ok(Submitted::Queued { admission_id });
@@ -307,7 +304,7 @@ impl Core {
         hooks.starting(&record);
         let started = if let Some(instructions) = crate::commands::review_instructions(&turn.text) {
             // `/review`: the turn starts an independent reviewer subagent on the recent
-            // conversation (Hermes's `start_review`), then the model presents its findings.
+            // conversation, then the model presents its findings.
             let (goal, context) = self.review_task(&id, instructions);
             let arguments = serde_json::json!({"goal": goal, "context": context});
             self.runtime.start_turn_with_call(
@@ -412,9 +409,9 @@ impl Core {
         }
         // What was typed: its `@file:` references (attached files) are read again, and the
         // runtime's "[Attached image: ...]" lines are not doubled (the images go as images).
-        let text = hermes_tools::references::typed_text(prompt)
+        let text = athena_tools::references::typed_text(prompt)
             .map(str::to_string)
-            .unwrap_or_else(|| hermes_runtime::preinject::user_text(prompt));
+            .unwrap_or_else(|| athena_runtime::preinject::user_text(prompt));
         let image_data = prompt_images(prompt);
         self.submit(
             session_id,
@@ -493,7 +490,7 @@ impl Core {
     ) -> Option<Titling> {
         let shown = crate::commands::typed_command(text).unwrap_or_else(|| text.to_string());
         let heuristic_titles = self.runtime.budget().titles
-            == hermes_runtime::budget::TitleMode::Heuristic
+            == athena_runtime::budget::TitleMode::Heuristic
             && !settings.titles_configured;
         let titling = (record.title.is_none() && !heuristic_titles).then(|| Titling {
             model: settings.title_model.clone(),
@@ -506,7 +503,7 @@ impl Core {
                 .unwrap_or("")
                 .trim();
             let heuristic = if heuristic_titles {
-                hermes_runtime::titles::heuristic_title(&shown)
+                athena_runtime::titles::heuristic_title(&shown)
             } else {
                 String::new()
             };
@@ -760,20 +757,20 @@ fn shown_as(message: &Message) -> Vec<String> {
             transcript::Entry::Tool(_) => None,
         })
         .collect();
-    if let Some(typed) = hermes_tools::references::typed_text(message) {
+    if let Some(typed) = athena_tools::references::typed_text(message) {
         texts.push(typed.to_string());
         // As the native thread shows it: the attached files as chips, not as their lines.
         texts.push(crate::attachments::split_attachment_refs(typed).0);
     }
-    texts.push(hermes_runtime::preinject::user_text(message));
+    texts.push(athena_runtime::preinject::user_text(message));
     texts
 }
 
 /// The images a stored prompt carried, as the bytes the runtime takes (an image whose data does
 /// not decode is left out).
-fn prompt_images(message: &hermes_llm::conversation::message::Message) -> Vec<Vec<u8>> {
+fn prompt_images(message: &athena_llm::conversation::message::Message) -> Vec<Vec<u8>> {
     use base64::Engine as _;
-    use hermes_llm::conversation::message::MessageContent;
+    use athena_llm::conversation::message::MessageContent;
     message
         .content
         .iter()
@@ -822,7 +819,7 @@ impl TurnRun {
         }
     }
 
-    async fn run(mut self, mut turn: hermes_runtime::Turn, gate: Option<oneshot::Receiver<()>>) {
+    async fn run(mut self, mut turn: athena_runtime::Turn, gate: Option<oneshot::Receiver<()>>) {
         if let Some(gate) = gate {
             let _ = gate.await;
         }
@@ -890,7 +887,7 @@ impl TurnRun {
                         output_tokens: usage.usage.output_tokens.map(i64::from),
                     });
                 }
-                // A subagent's activity (Hermes's `subagent.*` rows).
+                // A subagent's activity.
                 RuntimeEvent::Agent(AgentEvent::Subagent { kind, payload }) => {
                     self.core.publish(CoreEvent::Subagent {
                         session_id: id.clone(),
@@ -912,7 +909,7 @@ impl TurnRun {
                 RuntimeEvent::Notice(text) => {
                     self.core.publish(stream.notice(text));
                 }
-                // A steer the turn ended before reading: it runs next, as Hermes does.
+                // A steer the turn ended before reading: it runs next.
                 RuntimeEvent::SteerUndelivered(text) => {
                     let session = id.clone();
                     self.blocking(move |core, hooks| {
@@ -964,7 +961,7 @@ impl TurnRun {
     }
 
     /// The finished turn as the user sees it: a provider error from the last message counts as
-    /// a failure (Hermes's failed turn), with the provider and model that failed.
+    /// a failure, with the provider and model that failed.
     async fn ending(&self, status: TurnStatus, stream: &TurnStream) -> TurnEnd {
         let (mut outcome, mut error) = match &status {
             TurnStatus::Completed => (Outcome::Complete, None),
@@ -986,7 +983,7 @@ impl TurnRun {
             .await
             .unwrap_or_default();
         // A turn that ended on a provider error carries it as the conversation's last message
-        // (ops::ExitOnError yields it): the turn is reported like Hermes's failed turn.
+        // (ops::ExitOnError yields it): the turn is reported
         let failure = completed
             .then(|| transcript::message_error(&stored))
             .flatten();
@@ -996,7 +993,7 @@ impl TurnRun {
         }
         let (failed_provider, failed_model) = failed_route.unwrap_or_default();
         // A turn that also streamed output keeps it: the text is the user's, not the error string
-        // (Hermes's partial failure settle). One that streamed nothing carries the account.
+        //. One that streamed nothing carries the account.
         let text = match (&failure, stream.text().trim().is_empty()) {
             (Some((kind, detail)), true) => {
                 transcript::turn_error_text(*kind, detail, &failed_provider)
@@ -1019,7 +1016,7 @@ impl TurnRun {
         }
     }
 
-    /// Hermes's auto-title: the title model names the session from its opening message.
+    /// The auto-title: the title model names the session from its opening message.
     async fn title(
         &self,
         provider: &ProviderConfig,
@@ -1030,17 +1027,17 @@ impl TurnRun {
         let id = &self.session_id;
         let runtime = self.core.runtime();
         // A title is optional: skipped when the daily request quota is running low.
-        if let hermes_runtime::governor::Verdict::Deny(why) = runtime
+        if let athena_runtime::governor::Verdict::Deny(why) = runtime
             .governor()
-            .check(&provider.id, hermes_llm::observer::Purpose::Title)
+            .check(&provider.id, athena_llm::observer::Purpose::Title)
         {
             tracing::info!("titling {id} skipped: {why}");
             return;
         }
         let titled = runtime.ledger().scoped(
-            hermes_llm::observer::Purpose::Title,
+            athena_llm::observer::Purpose::Title,
             Some(id),
-            hermes_runtime::generate_title_with_effort(provider, model, effort, opening),
+            athena_runtime::generate_title_with_effort(provider, model, effort, opening),
         );
         match titled.await {
             Ok(Some(title)) => {

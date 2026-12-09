@@ -1,5 +1,4 @@
-//! Hermes's self-improvement prompts (MIT): the background memory/skill review
-//! (`agent/background_review.py`) and `/learn` (`agent/learn_prompt.py`).
+//! The self-improvement prompts: the background memory/skill review and `/learn`.
 
 const MEMORY_ROUTING_BLOCK: &str = "TWO distinct stores — pick the right one for each fact:\n  \
 • USER.md (memory tool, target='user'): who the user is — persona, preferences, communication and \
@@ -191,7 +190,7 @@ say 'Nothing to save.' and stop — but don't reach for that conclusion as a def
 }
 
 /// The review fork's message: the prompt for what's under review, the user's `/refine` focus,
-/// and the note that only memory/skill tools work (Hermes's `_run_review_fork`).
+/// and the note that only memory/skill tools work.
 pub fn review_message(memory: bool, skills: bool, focus: Option<&str>) -> String {
     let mut prompt = match (memory, skills) {
         (true, true) => combined_review_prompt(),
@@ -217,13 +216,13 @@ pub fn review_message(memory: bool, skills: bool, focus: Option<&str>) -> String
 
 // --- The evidence review (ours: docs/backend/PHASES.md Phase 7) -----------------------------
 //
-// Not Hermes's: the review gets an evidence packet (signals with excerpts, skills, memory) in
+// The review gets an evidence packet (signals with excerpts, skills, memory) in
 // place of the conversation, has no tools, and answers with one JSON object the runtime
-// validates and applies (`crates/runtime/src/review_once.rs`). Unlike Hermes's prompt above it
+// validates and applies (`crates/runtime/src/review_once.rs`). Unlike the prompt above it
 // doesn't push for output ("Be ACTIVE", "'Nothing to save' should NOT be the default"): the review
 // only runs when signals say something happened, and an empty answer is the normal one otherwise.
 // The blocks above that still fit (what a skill is, what to leave out) are reused. The agentic
-// review (`nudges`, `agentic`, `/refine`) keeps Hermes's prompt.
+// review (`nudges`, `agentic`, `/refine`) keeps the prompt.
 
 /// What the evidence review returns, as the JSON-in-text contract states it.
 const EVIDENCE_REVIEW_SHAPE: &str = "{\"memory\": [{\"op\": \"add|replace|remove\", \"target\": \
@@ -315,9 +314,9 @@ pub fn evidence_review_repair(error: &str) -> String {
     )
 }
 
-// --- The curator's consolidation pass (agent/curator.py) ------------------------------------
+// --- The curator's consolidation pass -------------------------------------------------------
 
-const CURATOR_REVIEW_PROMPT: &str = "You are running as Hermes' background skill CURATOR. This is an \
+const CURATOR_REVIEW_PROMPT: &str = "You are running as Athena's background skill CURATOR. This is an \
 UMBRELLA-BUILDING consolidation pass, not a passive audit and not a duplicate-finder.\n\n\
 The goal of the skill collection is a LIBRARY OF CLASS-LEVEL INSTRUCTIONS AND EXPERIENTIAL \
 KNOWLEDGE. A collection of hundreds of narrow skills where each one captures one session's specific \
@@ -356,7 +355,7 @@ distinctness is the wrong bar. The right bar is: 'would a human maintainer write
 skills, or as one skill with N labeled subsections?' When the answer is the latter, merge.\n\n\
 How to work — not optional:\n\
 1. Scan the full candidate list. Identify PREFIX CLUSTERS (skills sharing a first word or domain \
-keyword). Examples you are likely to find: hermes-config-*, hermes-dashboard-*, gateway-*, codex-*, \
+keyword). Examples you are likely to find: app-config-*, dashboard-*, gateway-*, codex-*, \
 ollama-*, anthropic-*, gemini-*, mcp-*, salvage-*, pr-*, competitor-*, python-*, security-*, etc. \
 Expect 10-25 clusters.\n\
 2. For each cluster with 2+ members, do NOT ask 'are these pairs overlapping?' — ask 'what is the \
@@ -446,16 +445,16 @@ irrelevant, or obsolete — X goes under `prunings`. Leave a list empty (`consol
 none. Do not omit the block. The block comes AFTER your human-readable summary of clusters \
 processed, patches made, and decisions left alone.";
 
-/// The consolidation pass's message: Hermes's curator prompt and the candidate list.
+/// The consolidation pass's message: the curator prompt and the candidate list.
 pub fn curator_message(candidates: &str) -> String {
     format!("{CURATOR_REVIEW_PROMPT}\n\n{candidates}")
 }
 
-// --- /learn (agent/learn_prompt.py) ------------------------------------------------------------
+// --- /learn ------------------------------------------------------------------------------------
 
-/// House-style rules from Hermes's AGENTS.md "Skill authoring standards (HARDLINE)".
+/// The house-style rules for skills the agent writes.
 const AUTHORING_STANDARDS: &str =
-    "Follow the Hermes skill-authoring standards exactly. These are the same
+    "Follow the Athena skill-authoring standards exactly. These are the same
 HARDLINE rules a maintainer enforces in review:
 
 Frontmatter:
@@ -473,36 +472,35 @@ Frontmatter:
     Bad (123):   `A comprehensive skill that lets the agent search arXiv for
                   academic papers using keywords, authors, and categories.`
 - version: 0.1.0
-- author: always the literal value `Hermes`. NEVER fill it from the host
+- author: always the literal value `Athena`. NEVER fill it from the host
   environment — the OS/login username (e.g. the `user=` line in your
   environment hints), git config, or any identity you can probe must not be
   written. Skills get shared and published, so an environment-derived name is
-  a privacy leak the user never opted into; the skill names itself as Hermes.
+  a privacy leak the user never opted into; the skill names itself as Athena.
 - platforms: declare `[macos]`, `[linux]`, and/or `[windows]` IF the skill
   uses OS-bound primitives (osascript/apt/systemctl => the matching OS; /proc,
   os.setsid, signal.SIGKILL => linux; fcntl/termios => POSIX). Prefer fixing it
   cross-platform first (tempfile.gettempdir(), pathlib.Path, psutil); gate only
   when the dependency is genuinely platform-bound. Omit the field for portable
   skills.
-- metadata.hermes.tags: a few Capitalized, Relevant, Tags.
+- metadata.athena.tags: a few Capitalized, Relevant, Tags.
 
 Body section order (omit a section only if it genuinely has no content):
 1. \"# <Human Title>\" then a 2-3 sentence intro: what it does, what it does NOT
    do, and the key dependency stance (e.g. \"stdlib only\").
 2. \"## When to Use\" — bullet list of concrete trigger phrases.
 3. \"## Prerequisites\" — exact env vars, install steps, credentials.
-4. \"## How to Run\" — the canonical invocation, framed through Hermes tools.
+4. \"## How to Run\" — the canonical invocation, framed through Athena tools.
 5. \"## Quick Reference\" — a flat command/endpoint list, no narration.
 6. \"## Procedure\" — numbered steps with copy-paste-exact commands.
 7. \"## Pitfalls\" — known limits, rate limits, things that look broken but aren't.
 8. \"## Verification\" — a single command/check that proves the skill worked.
 
-Hermes-tool framing (this is what makes it a skill, not shell docs):
+Athena-tool framing (this is what makes it a skill, not shell docs):
 - Frame running scripts as \"invoke through the `terminal` tool\".
-- Reference Hermes tools by name in backticks: `terminal`, `read_file`,
+- Reference Athena tools by name in backticks: `terminal`, `read_file`,
   `write_file`, `search_files`, `patch`, `web_extract`, `web_search`,
-  `vision_analyze`, `browser_exec`, `delegate_task`, `image_generate`,
-  `text_to_speech`, `cronjob`, `memory`, `skill_view`, `execute_code`.
+  `vision_analyze`, `delegate_task`, `memory`, `skill_view`, `run_script`.
 - Do NOT name shell utilities the agent already has wrapped: say `read_file`
   not cat/head/tail, `search_files` not grep/rg/find/ls, `patch` not sed/awk,
   `web_extract` not curl-to-scrape, `write_file` not echo>file or heredocs.
@@ -581,7 +579,7 @@ below, and save it.\n\nTHE REQUEST:\n";
 const LEARN_DEFAULT_REQUEST: &str = "the workflow we just went through in this conversation — \
 review the steps taken and distill them into a reusable skill";
 
-/// Hermes's `build_learn_prompt`: the message `/learn <request>` sends as a normal turn.
+/// The message `/learn <request>` sends as a normal turn.
 pub fn learn_message(request: &str) -> String {
     let request = request.trim();
     let request = if request.is_empty() {
@@ -650,7 +648,7 @@ mod tests {
     fn learn_messages_carry_the_request() {
         let message = learn_message("C:/docs/api focus on auth");
         assert!(message.starts_with("[/learn] The user wants you to learn a reusable skill"));
-        assert!(message.contains("Follow the Hermes skill-authoring standards exactly."));
+        assert!(message.contains("Follow the Athena skill-authoring standards exactly."));
         assert_eq!(
             learn_request(&message).as_deref(),
             Some("C:/docs/api focus on auth")

@@ -255,7 +255,7 @@ pub static THREAD_STATUS: Story = Story {
         let status = status_of(state.name);
         on_sidebar(
             254.,
-            ThreadRow::new("row", "hermes-rs", "Fix the sidebar")
+            ThreadRow::new("row", "athena", "Fix the sidebar")
                 .branch("native/p2-design")
                 .status(status),
             cx,
@@ -406,7 +406,7 @@ pub(super) fn toast_spec(state: &State) -> ToastSpec {
             .description("The last request took 41 s."),
         "error" => ToastSpec::new(Kind::Error, "The turn failed")
             .description("Connection refused (127.0.0.1:11434)."),
-        "loading" => ToastSpec::new(Kind::Loading, "Importing from Hermes"),
+        "loading" => ToastSpec::new(Kind::Loading, "Exporting threads"),
         _ => ToastSpec::new(Kind::Info, "A queued prompt could not start")
             .description("Another turn is running.")
             .action("Open thread"),

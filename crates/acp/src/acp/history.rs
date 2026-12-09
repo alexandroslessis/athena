@@ -1,8 +1,6 @@
 //! A stored conversation as `session/update`s, for `session/load`: the editor shows the thread as
 //! it was. The rows are the page's transcript rows (`transcript::messages`): user and assistant
 //! text, reasoning, and each tool call with its result.
-//!
-//! Hermes: `acp_adapter/server.py` (`_history_replay_updates`, `_history_message_chunk`).
 
 use serde_json::{Value, json};
 

@@ -1,11 +1,11 @@
 //! Deferred tool schemas (Phase 11, CP11.2): in a `tokens` session the request's tool list is the
 //! core tools plus `tool_search`; the rarely used ones are named in the frozen system prompt
-//! (`hermes_prompts::deferred`) and join the list when the model loads them.
+//! (`athena_prompts::deferred`) and join the list when the model loads them.
 //!
-//! Not in Hermes (it sends every schema every request). `docs/backend/PHASES.md`, Phase 11;
-//! `PORTING.md` row `diverged`.
+//! `docs/backend/PHASES.md`, Phase 11;
+//! row `diverged`.
 //!
-//! **What is deferred.** The built-in tools in `hermes_prompts::deferred::BUILTIN` (the sizes and
+//! **What is deferred.** The built-in tools in `athena_prompts::deferred::BUILTIN` (the sizes and
 //! the choice are in `docs/backend/progress/phase-11.md`) and every MCP tool but the ones the
 //! session's block recorded as core (the first `deferred_mcp_keep` when it was made, server-name
 //! order; a server that connects later is deferred whole, see [`split`]). `skill_manage` is not
@@ -45,11 +45,11 @@ use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
-use hermes_agent::operation::Emitter;
-use hermes_agent::tool::ToolProvider;
-use hermes_llm::conversation::Conversation;
-use hermes_llm::conversation::message::MessageContent;
-use hermes_prompts::deferred::{
+use athena_agent::operation::Emitter;
+use athena_agent::tool::ToolProvider;
+use athena_llm::conversation::Conversation;
+use athena_llm::conversation::message::MessageContent;
+use athena_prompts::deferred::{
     self, BUILTIN, MAX_MATCHES, MAX_NAMES, REVIEW_ONLY, TOOL_SEARCH, is_deferred_prompt,
 };
 use rmcp::model::{
@@ -180,7 +180,7 @@ impl DeferredTools {
 }
 
 /// Splits a deferred session's tools into the core and the deferred ones. Which MCP tools are core
-/// is what the session's frozen block recorded (`hermes_prompts::deferred::core_mcp`), not the
+/// is what the session's frozen block recorded (`athena_prompts::deferred::core_mcp`), not the
 /// knob or the servers connected now: a server that connects later (its tools are deferred, found
 /// by `tool_search`'s `query`), a reconnect in another order or a changed `deferred_mcp_keep`
 /// never moves a tool out of the list mid-session.
@@ -451,7 +451,7 @@ impl ToolProvider<TurnSession> for DeferredTools {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hermes_llm::conversation::message::Message;
+    use athena_llm::conversation::message::Message;
 
     fn call(name: &str, args: Value) -> CallToolRequestParams {
         let Value::Object(args) = args else { panic!() };

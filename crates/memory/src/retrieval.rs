@@ -1,8 +1,8 @@
 //! What the local index, the Star map and the curator read from `memory.db` beyond the prompt
-//! (Backend v2 Phase 9, CP9.3). Not from Hermes: see `PORTING.md`, `diverged`.
+//! (Backend v2 Phase 9, CP9.3)..
 //!
 //! - **The retrievable rows** ([`MemoryStore::tier_index_rows`]): every live `project` and
-//!   `archive` row of every repository, with the scope it belongs to. `hermes_tools::index` puts
+//!   `archive` row of every repository, with the scope it belongs to. `athena_tools::index` puts
 //!   them in `index.db` with that scope and filters on it in SQL, so a repository's project memory
 //!   is only ever read for a session in that repository. Rows the agent removed or rewrote
 //!   (`removed` set, or `superseded_by`) are not returned, and rows the user deleted are gone.
@@ -49,7 +49,7 @@ pub struct IndexRow {
     pub id: i64,
     /// `project` or `archive`.
     pub tier: String,
-    /// `project:<key>` for a project entry (the same key as `hermes_tools::project_skills::
+    /// `project:<key>` for a project entry (the same key as `athena_tools::project_skills::
     /// memory_scope_key`), `""` for the archive.
     pub scope: String,
     /// `user` or `fact`.

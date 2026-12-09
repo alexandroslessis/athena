@@ -3,11 +3,11 @@
 
 use std::sync::Arc;
 
-use hermes_agent::operation::{
+use athena_agent::operation::{
     ConversationEffect, Emitter, OperationResult, RunStatus, StepResult,
 };
-use hermes_llm::conversation::Conversation;
-use hermes_llm::conversation::message::{Message, MessageContent};
+use athena_llm::conversation::Conversation;
+use athena_llm::conversation::message::{Message, MessageContent};
 use rmcp::model::{CallToolRequestParams, CallToolResult, ContentBlock, ErrorData};
 use tokio_util::sync::CancellationToken;
 
@@ -75,7 +75,7 @@ fn appended_messages(checked: &Checked) -> Vec<Message> {
         .iter()
         .flat_map(|outcome| &outcome.effects)
         .filter_map(|effect| match effect {
-            HermesEffect::Conversation(ConversationEffect::AppendMessage(message)) => {
+            AthenaEffect::Conversation(ConversationEffect::AppendMessage(message)) => {
                 Some(message.clone())
             }
             _ => None,
@@ -403,7 +403,7 @@ fn the_iteration_budget_asks_for_one_summary_and_retries_an_empty_one_once() {
 
 #[test]
 fn a_provider_error_ends_the_turn() {
-    let error = hermes_llm::errors::ProviderError::RequestFailed("boom".into());
+    let error = athena_llm::errors::ProviderError::RequestFailed("boom".into());
     let conv = conversation([user("go"), with_id(Message::from_provider_error(&error))]);
     assert_eq!(next(&exit_on_error(&conv)), Some(Next::Done));
     let conv = conversation([user("go"), with_id(Message::assistant().with_text("hi"))]);
@@ -414,7 +414,7 @@ fn a_provider_error_ends_the_turn() {
 fn agent_crate_steps_map_onto_next() {
     let step = |status| {
         OperationResult::Applied(StepResult {
-            effects: Vec::<HermesEffect>::new(),
+            effects: Vec::<AthenaEffect>::new(),
             applied_step: None,
             status,
         })
@@ -470,10 +470,10 @@ mod whole_loop {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use async_trait::async_trait;
-    use hermes_agent::tool::ToolProvider;
-    use hermes_llm::base::{MessageStream, Provider};
-    use hermes_llm::errors::ProviderError;
-    use hermes_llm::model::ModelConfig;
+    use athena_agent::tool::ToolProvider;
+    use athena_llm::base::{MessageStream, Provider};
+    use athena_llm::errors::ProviderError;
+    use athena_llm::model::ModelConfig;
     use rmcp::model::Tool;
 
     use super::*;
@@ -675,11 +675,11 @@ mod whole_loop {
 
     #[tokio::test]
     async fn stop_during_the_deferred_lookup_answers_the_call_as_interrupted() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let (runtime, session) = open_session(dir.path());
         // A deferred session: its frozen prompt holds the sealed block.
-        let block = hermes_prompts::deferred::block(&[], &[]);
-        let prompt = hermes_prompts::deferred::seal(&format!("identity\n{block}"), &block).unwrap();
+        let block = athena_prompts::deferred::block(&[], &[]);
+        let prompt = athena_prompts::deferred::seal(&format!("identity\n{block}"), &block).unwrap();
         assert!(crate::deferred::is_deferred_session(&prompt));
         session.record.lock().system_prompt = prompt;
         let entered = Arc::new(tokio::sync::Notify::new());
@@ -713,7 +713,7 @@ mod whole_loop {
 
     #[tokio::test]
     async fn an_error_after_stop_is_a_stop() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let (runtime, _session) = open_session(dir.path());
         let cancel = CancellationToken::new();
         let mut setup = Setup::new(
@@ -734,7 +734,7 @@ mod whole_loop {
 
     #[tokio::test]
     async fn an_error_without_stop_ends_the_run_as_it_stands() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let (runtime, _session) = open_session(dir.path());
         let setup = Setup::new(Arc::new(Fails { stop: None }), &["echo"]);
         seed(&runtime, [user("go"), call("c1", "echo")]);
@@ -747,7 +747,7 @@ mod whole_loop {
 
     #[tokio::test]
     async fn unanswered_calls_are_answered_before_a_steer_is_delivered() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let (runtime, _session) = open_session(dir.path());
         let setup = Setup::new(Arc::new(Echo), &["echo"]);
         // A batch with a real call (answered) and an invented one (not), and a steer waiting.
@@ -790,7 +790,7 @@ mod whole_loop {
 
     #[tokio::test]
     async fn a_spent_budget_lets_pending_calls_run_then_asks_for_the_summary() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let (runtime, _session) = open_session(dir.path());
         let mut setup = Setup::new(Arc::new(Echo), &["echo"]);
         setup.max_iterations = 1;
@@ -808,7 +808,7 @@ mod whole_loop {
 
     #[test]
     fn each_load_takes_the_one_shot_output_cap() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let (runtime, _session) = open_session(dir.path());
         runtime.state.lock().max_tokens = Some(8192);
         assert_eq!(runtime.load().max_tokens, Some(8192));

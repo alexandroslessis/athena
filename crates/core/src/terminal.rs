@@ -19,12 +19,11 @@
 //! that a crash of the app leaves a program started in a console of its own running (CP6.3 review).
 //!
 //! The environment: the app's own, minus `NO_COLOR` / `FORCE_COLOR` / `COLORFGBG`, plus `TERM`,
-//! `COLORTERM`, `TERM_PROGRAM(_VERSION)` and `HERMES_DESKTOP_TERMINAL`. Nothing is added that the
+//! `COLORTERM`, `TERM_PROGRAM(_VERSION)` and `ATHENA_DESKTOP_TERMINAL`. Nothing is added that the
 //! user's own environment did not hold (the app never puts a provider key in its environment: keys
 //! live in Settings and the keyring), so a terminal sees what a terminal opened beside the app sees.
 //!
-//! Hermes: `hermes_cli/web_host_terminal*.py` (`shell_spec`, `_MAX_SHELLS`, `RETENTION_SECONDS`),
-//! `pty_session.py`. The page's socket protocol is `crates/desktop/src/terminal.rs`.
+//! The page's socket protocol is `crates/desktop/src/terminal.rs`.
 
 use std::collections::HashMap;
 use std::io::{Read as _, Write as _};
@@ -306,8 +305,7 @@ pub struct Terminals {
     version: &'static str,
 }
 
-/// The shell to run: PowerShell 7, Windows PowerShell, `COMSPEC`, else cmd (Hermes's
-/// `shell_spec`): `(argv, name)`.
+/// The shell to run: PowerShell 7, Windows PowerShell, `COMSPEC`, else cmd: `(argv, name)`.
 fn shell_spec() -> (Vec<String>, String) {
     let system_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
     let windows_powershell =
@@ -419,9 +417,9 @@ impl Terminals {
         }
         command.env("TERM", "xterm-256color");
         command.env("COLORTERM", "truecolor");
-        command.env("TERM_PROGRAM", "Hermes");
+        command.env("TERM_PROGRAM", "Athena");
         command.env("TERM_PROGRAM_VERSION", self.version);
-        command.env("HERMES_DESKTOP_TERMINAL", "1");
+        command.env("ATHENA_DESKTOP_TERMINAL", "1");
         let mut child = pty
             .slave
             .spawn_command(command)
@@ -575,9 +573,9 @@ mod tests {
         wait_until(|| output(&shell).contains("\x1b[6n"));
         let first = shell.attach();
         shell.write(b"\x1b[1;1R");
-        shell.write(b"echo hermes-terminal-check\r");
-        wait_until(|| output(&shell).contains("hermes-terminal-check\r\n"));
-        assert!(output(&shell).contains("hermes-terminal-check"));
+        shell.write(b"echo athena-terminal-check\r");
+        wait_until(|| output(&shell).contains("athena-terminal-check\r\n"));
+        assert!(output(&shell).contains("athena-terminal-check"));
         // The attachment's stream carried the new output; a second view supersedes the first.
         let mut streamed = first.output;
         assert!(streamed.try_recv().is_ok());

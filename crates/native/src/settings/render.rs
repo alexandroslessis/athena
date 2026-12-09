@@ -186,7 +186,7 @@ impl SettingsView {
                 // yet that the list scrolls): ask again on the next one.
                 if self.nav_scroll.bounds().size.height > px(0.) {
                     self.nav_reveal = false;
-                    // The list's children are the sections in order, with the "Hermes" heading
+                    // The list's children are the sections in order, with the "Athena" heading
                     // before the second group.
                     let at = Section::ALL
                         .iter()
@@ -202,7 +202,7 @@ impl SettingsView {
                 if group == 1 {
                     list.push(
                         div()
-                            .id("nav-hermes-heading")
+                            .id("nav-athena-heading")
                             .flex_shrink_0()
                             .px(px(8.))
                             .pt(px(12.))
@@ -211,7 +211,7 @@ impl SettingsView {
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(palette.sidebar_muted_foreground.hsla())
                             .when(rail, |d| d.h(px(1.)).overflow_hidden())
-                            .child("Hermes")
+                            .child("Athena")
                             .into_any_element(),
                     );
                 }
@@ -894,7 +894,7 @@ impl SettingsView {
             .map(|(at, child)| self.row(child, true, at == 0, stacked, palette, window, cx))
             .collect();
         let rid = spec.id.clone();
-        // A Hermes or Usage page's row of buttons or blocks only (an editor, a table): no empty
+        // An Athena or Usage page's row of buttons or blocks only (an editor, a table): no empty
         // title line above it.
         let bare = self.section.reads_own_data()
             && spec.title.is_empty()
@@ -1184,8 +1184,8 @@ impl SettingsView {
         }
         let section = self.section;
         // The pages that read their own data, until it is there (or when it failed).
-        let hermes_waiting = section.reads_own_data().then(|| {
-            let h = &self.hermes;
+        let athena_waiting = section.reads_own_data().then(|| {
+            let h = &self.athena;
             let state = match section {
                 Section::Memory => h.memory.as_ref().map(|r| r.as_ref().err().cloned()),
                 Section::Skills if h.open_skill.is_some() => Some(None),
@@ -1198,9 +1198,9 @@ impl SettingsView {
         });
         let mut body: Vec<AnyElement> = Vec::new();
         let mut scroll_to = None;
-        let ready = !matches!(hermes_waiting, Some(None));
+        let ready = !matches!(athena_waiting, Some(None));
         {
-            let load = match &hermes_waiting {
+            let load = match &athena_waiting {
                 Some(None) => Load::Loading,
                 Some(Some(Some(why))) => Load::Failed(why.clone()),
                 Some(Some(None)) => Load::Ready,

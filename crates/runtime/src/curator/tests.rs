@@ -5,10 +5,10 @@
 
 use std::path::{Path, PathBuf};
 
-use hermes_tools::curator::{Outcome, SkillRecord, UseEntry};
-use hermes_tools::skill_manage::{ARCHIVE_ACTION, SkillOp, WriteOrigin};
-use hermes_tools::skills::{SkillStore, SkillsConfig};
-use hermes_tools::staging::StagingStore;
+use athena_tools::curator::{Outcome, SkillRecord, UseEntry};
+use athena_tools::skill_manage::{ARCHIVE_ACTION, SkillOp, WriteOrigin};
+use athena_tools::skills::{SkillStore, SkillsConfig};
+use athena_tools::staging::StagingStore;
 use serde_json::json;
 
 use super::cluster::{self, Doc};
@@ -194,7 +194,7 @@ fn a_library_of_thousands_is_cut_to_the_cap() {
     );
 }
 
-/// The 40 skills the app bundles (the plan's "37", two nested ones and our own `hermes-tools-guide`): none clusters, and the
+/// The 40 skills the app bundles (the plan's "37", two nested ones and our own `athena-tools-guide`): none clusters, and the
 /// most similar pair stays far under the threshold.
 #[test]
 fn bundled_skills_do_not_cluster() {
@@ -211,41 +211,6 @@ fn bundled_skills_do_not_cluster() {
         best < cluster::THRESHOLD / 2.0,
         "margin: {best:.3} {a} {b}"
     );
-}
-
-/// Hermes's whole set, when its clone is next to this one: informational, never fails.
-#[test]
-fn hermes_full_skill_set_is_reported() {
-    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../hermes-agent");
-    let mut docs = Vec::new();
-    for folder in ["skills", "optional-skills"] {
-        for (name, text) in skill_files(&base.join(folder)) {
-            docs.push(Doc::new(&format!("{folder}/{name}"), &text));
-        }
-    }
-    if docs.is_empty() {
-        println!("hermes skills: ../hermes-agent not present; skipped");
-        return;
-    }
-    let found = cluster::clusters(&docs, cluster::THRESHOLD);
-    let best = cluster::most_similar(&docs);
-    println!(
-        "hermes skills: {} skills, {} cluster(s) at {}, most similar pair {:?}",
-        docs.len(),
-        found.len(),
-        cluster::THRESHOLD,
-        best
-    );
-    for cluster in &found {
-        println!("  cluster {:.3}: {:?}", cluster.score, cluster.names);
-    }
-    for threshold in [0.2, 0.3, 0.4] {
-        let found = cluster::clusters(&docs, threshold);
-        println!("  at {threshold}: {} cluster(s)", found.len());
-        for cluster in &found {
-            println!("    {:.3}: {:?}", cluster.score, cluster.names);
-        }
-    }
 }
 
 // ---- the low-performer rule --------------------------------------------------------------------
@@ -384,7 +349,7 @@ fn a_merge_becomes_an_edit_and_archives_and_only_of_the_jobs_skills() {
     assert_eq!(proposal.rejected.len(), 3, "{:?}", proposal.rejected);
     // Provenance: the model's own `sources` is gone; the union of both skills' is there.
     let content = proposal.ops[0].content.as_deref().unwrap();
-    let sources = hermes_tools::provenance::sources_of(content);
+    let sources = athena_tools::provenance::sources_of(content);
     let whys: Vec<&str> = sources.iter().map(|s| s.why.as_str()).collect();
     assert_eq!(whys, ["first", "second"], "{content}");
     // The run's own entry is appended when the op is written.
@@ -457,11 +422,11 @@ struct World {
     data: PathBuf,
     skills: SkillStore,
     // Last: fields drop in order, so the stores let go of their files first.
-    _dir: hermes_testdir::TestDir,
+    _dir: athena_testdir::TestDir,
 }
 
 fn world() -> World {
-    let dir = hermes_testdir::tempdir().unwrap();
+    let dir = athena_testdir::tempdir().unwrap();
     let data = dir.path().to_path_buf();
     let skills = SkillStore::new(data.join("skills"), SkillsConfig::default());
     World {
@@ -501,8 +466,8 @@ fn set_outcomes(w: &World, name: &str, outcomes: &[Outcome]) {
     std::fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
 }
 
-fn memory(w: &World) -> hermes_memory::MemoryStore {
-    hermes_memory::MemoryStore::new(w.data.join("memories"), Default::default())
+fn memory(w: &World) -> athena_memory::MemoryStore {
+    athena_memory::MemoryStore::new(w.data.join("memories"), Default::default())
 }
 
 fn merge_proposal(w: &World, merged: &str) -> (Job, contract::Proposal) {
@@ -562,7 +527,7 @@ fn a_merge_is_staged_with_a_diff_and_nothing_is_written() {
     // The user approves: both operations apply, atomically, through the store.
     let applied = StagingStore::new(&w.data).apply(&item.id, &memory(&w), &w.skills);
     assert!(
-        matches!(applied, hermes_tools::staging::Applied::Done(_)),
+        matches!(applied, athena_tools::staging::Applied::Done(_)),
         "{applied:?}"
     );
     assert!(w.skills.find("ship-service").is_none());
@@ -571,7 +536,7 @@ fn a_merge_is_staged_with_a_diff_and_nothing_is_written() {
         std::fs::read_to_string(w.skills.find("deploy-service").unwrap().skill_md()).unwrap();
     assert!(text.contains("Deploy or ship the web service."), "{text}");
     // This run is in the merged skill's provenance.
-    let sources = hermes_tools::provenance::sources_of(&text);
+    let sources = athena_tools::provenance::sources_of(&text);
     assert_eq!(sources.last().unwrap().session, "curator", "{text}");
 }
 
@@ -595,7 +560,7 @@ fn an_approval_finds_a_skill_edited_since_the_proposal_stale() {
     let id = StagingStore::new(&w.data).list()[0].id.clone();
     let applied = StagingStore::new(&w.data).apply(&id, &memory(&w), &w.skills);
     assert!(
-        matches!(&applied, hermes_tools::staging::Applied::Failed { stale: true, .. }),
+        matches!(&applied, athena_tools::staging::Applied::Failed { stale: true, .. }),
         "{applied:?}"
     );
     assert!(w.skills.find("ship-service").is_some(), "nothing was archived");

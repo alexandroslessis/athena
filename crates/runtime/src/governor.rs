@@ -1,6 +1,6 @@
 //! The governor: decides from today's request count whether a kind of request may go out.
 //!
-//! Not from Hermes (backend behaviour is ours, AGENTS.md rule 1; `docs/backend/PHASES.md`
+//! (backend behaviour is ours, AGENTS.md rule 1; `docs/backend/PHASES.md`
 //! Phase 2): the user's provider allows a fixed number of requests per day, so when the quota runs
 //! low the agent stops spending it on things the user didn't ask for, and keeps the rest for the
 //! conversation. With no limit known (not set in Settings and none learned from a 429) it allows
@@ -16,7 +16,7 @@
 //! A denied background job is not an error: the caller skips it and tries again next time. The
 //! main turn is only ever refused at zero, with a message saying when the quota resets.
 
-use hermes_llm::observer::Purpose;
+use athena_llm::observer::Purpose;
 
 use crate::ledger::{Ledger, Usage};
 
@@ -226,7 +226,7 @@ mod tests {
 
     #[test]
     fn the_governor_reads_the_ledger() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let ledger = Ledger::open(dir.path().join("requests.json"));
         let governor = Governor::new(ledger.clone());
         let now = 1_794_484_800;

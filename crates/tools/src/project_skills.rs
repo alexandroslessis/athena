@@ -1,9 +1,9 @@
 //! Project skills (Backend v2, Phase 8, CP8.2): skills that live in a repository and are loaded
 //! only for sessions whose working folder is inside it.
 //!
-//! **Ours, not ported from Hermes** (decision D5 in `docs/backend/PHASES.md`). A repository's
+//! (decision D5 in `docs/backend/PHASES.md`). A repository's
 //! skills are `<git root>/.agents/skills/<name>/SKILL.md` (the only place we write), plus, read-only,
-//! `<git root>/.hermes/skills/` and `<git root>/.claude/skills/` when they exist.
+//! `<git root>/.athena/skills/` and `<git root>/.claude/skills/` when they exist.
 //!
 //! ## Which repository
 //! [`find_root`]: the real (canonical) working folder, then the nearest folder above it that holds
@@ -16,7 +16,7 @@
 //!
 //! ## Name clashes (D5)
 //! Order of precedence for one name, highest first: the user's own library (global skills),
-//! `.agents/skills`, `.hermes/skills`, `.claude/skills`. The first is the one served; the others
+//! `.agents/skills`, `.athena/skills`, `.claude/skills`. The first is the one served; the others
 //! are shadowed (not listed, not indexed, not injected). A repository can therefore never replace
 //! a global skill the user relies on (it is untrusted text, see below), and a skill in
 //! `.agents/skills` customizes a read-only copy from another tool's folder. Creating a project
@@ -57,7 +57,7 @@ use crate::skills::{SUPPORT_DIRS, SkillEntry, skill_entry};
 /// The folder we write project skills to, relative to the repository's root.
 pub const WRITE_DIR: &str = ".agents/skills";
 /// Folders read (never written), after [`WRITE_DIR`], relative to the repository's root.
-pub const READ_ONLY_DIRS: [&str; 2] = [".hermes/skills", ".claude/skills"];
+pub const READ_ONLY_DIRS: [&str; 2] = [".athena/skills", ".claude/skills"];
 /// The category project skills are listed under.
 pub const CATEGORY: &str = "project";
 
@@ -75,7 +75,7 @@ const MAX_SKILL_BYTES: u64 = 4 * crate::skill_manage::MAX_SKILL_CONTENT_CHARS as
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SkillDir {
     pub path: PathBuf,
-    /// Not written by us (`.hermes/skills`, `.claude/skills`).
+    /// Not written by us (`.athena/skills`, `.claude/skills`).
     pub read_only: bool,
 }
 
@@ -206,7 +206,7 @@ pub fn is_root(root: &Path) -> bool {
 }
 
 /// The project skill folders that exist in `root`, in precedence order. A folder (or its
-/// `.agents` / `.hermes` / `.claude` parent) that is a symlink or junction, or not a folder, is
+/// `.agents` / `.athena` / `.claude` parent) that is a symlink or junction, or not a folder, is
 /// not one.
 pub fn skill_dirs(root: &Path) -> Vec<SkillDir> {
     let mut out = Vec::new();
@@ -312,8 +312,8 @@ pub fn accept(text: &str) -> Result<(), String> {
     if text.chars().count() > crate::skill_manage::MAX_SKILL_CONTENT_CHARS {
         return Err("SKILL.md is longer than the skill limit".into());
     }
-    let scope = hermes_memory::threats::Scope::All;
-    match hermes_memory::threats::first_threat_message(text, scope) {
+    let scope = athena_memory::threats::Scope::All;
+    match athena_memory::threats::first_threat_message(text, scope) {
         Some(threat) => Err(threat),
         None => Ok(()),
     }

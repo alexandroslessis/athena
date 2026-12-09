@@ -2,9 +2,9 @@
 # app (CP8.1; docs/TESTING.md section 6). The headless tests cannot see it: GPUI builds the tree
 # only when something asks the window for it.
 #
-#   powershell -NoProfile -File scripts/native/a11y-check.ps1 [-Exe <hermes-native.exe>] [-Seconds 40]
+#   powershell -NoProfile -File scripts/native/a11y-check.ps1 [-Exe <athena.exe>] [-Seconds 40]
 #
-# Starts `hermes-native --fixture` (fake projects and threads, no core) with its data in
+# Starts `athena --fixture` (fake projects and threads, no core) with its data in
 # target\native-test\a11y, reads that process's window only, prints the elements by control type,
 # and fails when a control a person acts on has no name, or when expected controls are missing.
 # It ends the process it started, and nothing else.
@@ -15,8 +15,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-if (-not $Exe) { $Exe = Join-Path $root 'target\claude\debug\hermes-native.exe' }
-if (-not (Test-Path $Exe)) { Write-Error "No $Exe. Build it: cargo build -p hermes-native" }
+if (-not $Exe) { $Exe = Join-Path $root 'target\claude\debug\athena.exe' }
+if (-not (Test-Path $Exe)) { Write-Error "No $Exe. Build it: cargo build -p athena" }
 $Exe = (Resolve-Path $Exe).Path
 if ($Exe -notlike '*\target\claude\*') { Write-Error "Only a build under target\claude is started: $Exe" }
 
@@ -27,7 +27,7 @@ New-Item -ItemType Directory -Force $data | Out-Null
 # A fresh layout: the right panel open, so its tabs are in the tree.
 $ui = '{"right_panel": {"open": true, "size": 420}, "window": {"width": 1280, "height": 820}}'
 [System.IO.File]::WriteAllText((Join-Path $data 'native-ui.json'), $ui)
-$env:HERMES_RS_HOME = $data
+$env:ATHENA_HOME = $data
 
 $process = Start-Process -FilePath $Exe -ArgumentList '--fixture', '--quit-after', "$Seconds" -PassThru
 try {

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Google Workspace OAuth2 setup for Hermes Agent.
+"""Google Workspace OAuth2 setup for Athena.
 
 Fully non-interactive — designed to be driven by the agent via terminal commands.
 The agent mediates between this script and the user (works on CLI, Telegram, Discord, etc.)
@@ -29,23 +29,19 @@ import os
 import sys
 from pathlib import Path
 
-try:
-    import pm
-except ImportError:
-    # A copied skill must not install into an unrelated Python environment.
-    pm = None
+GOOGLE_PACKAGES = ["google-api-python-client", "google-auth-oauthlib", "google-auth-httplib2"]
 
-# Ensure sibling modules (_hermes_home) are importable when run standalone.
+# Ensure sibling modules (_athena_home) are importable when run standalone.
 _SCRIPTS_DIR = str(Path(__file__).resolve().parent)
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
-from _hermes_home import display_hermes_home, get_hermes_home
+from _athena_home import display_athena_home, get_athena_home
 
-HERMES_HOME = get_hermes_home()
-TOKEN_PATH = HERMES_HOME / "google_token.json"
-CLIENT_SECRET_PATH = HERMES_HOME / "google_client_secret.json"
-PENDING_AUTH_PATH = HERMES_HOME / "google_oauth_pending.json"
+ATHENA_HOME = get_athena_home()
+TOKEN_PATH = ATHENA_HOME / "google_token.json"
+CLIENT_SECRET_PATH = ATHENA_HOME / "google_client_secret.json"
+PENDING_AUTH_PATH = ATHENA_HOME / "google_oauth_pending.json"
 
 SCOPES = [
     "https://www.googleapis.com/auth/gmail.readonly",
@@ -91,33 +87,34 @@ def _format_missing_scopes(missing_scopes: list[str]) -> str:
     return (
         "Token is valid but missing required Google Workspace scopes:\n"
         f"{bullets}\n"
-        "Run the Google Workspace setup again from this same Hermes profile to refresh consent."
+        "Run the Google Workspace setup again from this same data folder to refresh consent."
     )
 
 
 def install_deps():
-    """Sync Hermes' declared Google extra, ready for the next process."""
-    if pm is None:
-        print("ERROR: Run this script in the Hermes environment; use hermes setup first.")
-        return False
+    """Install the Google client libraries into the interpreter running this script (with uv)."""
+    import subprocess
+
     try:
-        pm.sync_venv(["google"], explicit=True)
+        subprocess.run(
+            ["uv", "pip", "install", "--python", sys.executable, *GOOGLE_PACKAGES], check=True
+        )
     except Exception as exc:
         print(f"ERROR: Failed to install Google dependencies: {exc}")
+        print("Run the script with uv instead: uv run --no-project --with " + " --with ".join(GOOGLE_PACKAGES) + " python setup.py ...")
         return False
-    print("Google dependencies synced. Restart Hermes, then rerun setup to continue OAuth.")
+    print("Google dependencies installed. Rerun setup to continue OAuth.")
     return True
 
 
 def _ensure_deps():
-    """Let PM check imports and stop if activation needs a new process."""
-    if pm is None:
-        print("ERROR: Run this script in the Hermes environment; use hermes setup first.")
-        sys.exit(1)
+    """Stop with a hint when the Google client libraries are missing."""
     try:
-        pm.ensure_import("google")
-    except Exception as exc:
+        import google_auth_oauthlib  # noqa: F401
+        import googleapiclient  # noqa: F401
+    except ImportError as exc:
         print(f"ERROR: Google dependencies unavailable: {exc}")
+        print("Run with uv: uv run --no-project --with " + " --with ".join(GOOGLE_PACKAGES) + " python setup.py ...")
         sys.exit(1)
 
 
@@ -218,7 +215,7 @@ def check_auth(quiet: bool = False):
 
 
 def store_client_secret(path: str):
-    """Copy and validate client_secret.json to Hermes home."""
+    """Copy and validate client_secret.json to Athena home."""
     src = Path(path).expanduser().resolve()
     if not src.exists():
         print(f"ERROR: File not found: {src}")
@@ -378,7 +375,7 @@ def exchange_auth_code(code: str):
     TOKEN_PATH.write_text(json.dumps(token_payload, indent=2), encoding="utf-8")
     PENDING_AUTH_PATH.unlink(missing_ok=True)
     print(f"OK: Authenticated. Token saved to {TOKEN_PATH}")
-    print(f"Profile-scoped token location: {display_hermes_home()}/google_token.json")
+    print(f"Profile-scoped token location: {display_athena_home()}/google_token.json")
 
 
 def revoke():
@@ -415,7 +412,7 @@ def revoke():
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Google Workspace OAuth setup for Hermes")
+    parser = argparse.ArgumentParser(description="Google Workspace OAuth setup for Athena")
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--check", action="store_true", help="Check if auth is valid (exit 0=yes, 1=no)")
     group.add_argument("--check-live", action="store_true", help="Check auth with a real API call (detects disabled_client)")

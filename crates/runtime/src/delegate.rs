@@ -1,7 +1,7 @@
-//! Hermes's `delegate_task` (`tools/delegate_tool*.py`, MIT) in its joined mode: each task gets
+//! The `delegate_task` (`tools/delegate_tool*.py`, MIT) in its joined mode: each task gets
 //! a subagent with its own conversation, terminal session and step budget; they run in parallel
 //! and only their final summaries return, in this tool call. Children run the same turn pipeline
-//! as the parent, with the parent's prompt (no memory) plus Hermes's subagent block, and can't
+//! as the parent, with the parent's prompt (no memory) plus the subagent block, and can't
 //! delegate, ask the user or write memory. Dangerous commands are denied (nobody can approve them).
 
 use std::collections::HashMap;
@@ -11,16 +11,16 @@ use std::time::Instant;
 
 use anyhow::Result;
 use async_trait::async_trait;
-use hermes_agent::events::AgentEvent;
-use hermes_agent::inference::InferenceRunner;
-use hermes_agent::operation::Emitter;
-use hermes_agent::tool::{ToolOperation, ToolProvider};
-use hermes_llm::base::Provider;
-use hermes_llm::conversation::Conversation;
-use hermes_llm::conversation::message::{Message, MessageContent};
-use hermes_llm::model::ModelConfig;
-use hermes_store::Store;
-use hermes_tools::{
+use athena_agent::events::AgentEvent;
+use athena_agent::inference::InferenceRunner;
+use athena_agent::operation::Emitter;
+use athena_agent::tool::{ToolOperation, ToolProvider};
+use athena_llm::base::Provider;
+use athena_llm::conversation::Conversation;
+use athena_llm::conversation::message::{Message, MessageContent};
+use athena_llm::model::ModelConfig;
+use athena_store::Store;
+use athena_tools::{
     ClarifyOutcome, ClarifyRequest, ProcessNotice, SessionTools, UserBridge,
     approval::{ApprovalChoice, CommandApproval},
 };
@@ -50,7 +50,7 @@ pub fn child_prompt_block(context: Option<&str>, workspace: &Path) -> String {
     }
     parts.push(format!(
         "\nWORKSPACE PATH:\n{}\nUse this exact path for local repository/workdir operations unless the task explicitly says otherwise.",
-        hermes_tools::display_path(workspace)
+        athena_tools::display_path(workspace)
     ));
     parts.push(COMPLETION_INSTRUCTIONS.to_string());
     parts.join("\n")
@@ -74,7 +74,7 @@ pub struct Delegator {
     pub child_tools: ChildTools,
     /// Who writes children's compaction summaries (the parent's summarizer).
     pub summarizer: compress::Summarizer,
-    /// MCP servers' tools, offered to the parent and (as in Hermes) inherited by children.
+    /// MCP servers' tools, offered to the parent and inherited by children.
     pub mcp: Arc<crate::mcp::McpManager>,
     /// The running children, for the page to list, steer and stop (`subagents.rs`).
     pub subagents: Arc<crate::subagents::Subagents>,
@@ -144,7 +144,7 @@ async fn call_mcp(
     let result = mcp.call(&call.name, arguments).await;
     if let Some((server, false)) = server {
         tools
-            .mark_tainted(hermes_tools::taint::mcp_source(&server))
+            .mark_tainted(athena_tools::taint::mcp_source(&server))
             .await;
     }
     result
@@ -160,7 +160,7 @@ struct ChildToolProvider {
 impl ChildToolProvider {
     fn blocked(&self, name: &str) -> bool {
         BLOCKED_TOOLS.contains(&name)
-            || (self.no_skill_manage && name == hermes_prompts::deferred::REVIEW_ONLY)
+            || (self.no_skill_manage && name == athena_prompts::deferred::REVIEW_ONLY)
     }
 }
 
@@ -196,7 +196,7 @@ impl ToolProvider<TurnSession> for ChildToolProvider {
 }
 
 /// What a child can ask of the user: nothing. Questions go unanswered and dangerous commands are
-/// denied (Hermes's default for subagents).
+/// denied.
 pub struct ChildBridge;
 
 #[async_trait]
@@ -425,7 +425,7 @@ impl Delegator {
         }
         if let Some((governor, provider)) = &self.quota
             && let crate::governor::Verdict::Deny(why) =
-                governor.check(provider, hermes_llm::observer::Purpose::Delegate)
+                governor.check(provider, athena_llm::observer::Purpose::Delegate)
         {
             return json!({"success": false, "error": format!(
                 "{why} Do the work yourself instead of delegating it."
@@ -477,8 +477,8 @@ impl Delegator {
             }
         });
         // The children run inside this tool call: their requests are `delegate`, not `main`.
-        let results = hermes_llm::observer::with_purpose(
-            hermes_llm::observer::Purpose::Delegate,
+        let results = athena_llm::observer::with_purpose(
+            athena_llm::observer::Purpose::Delegate,
             futures::future::join_all(runs),
         )
         .await;
@@ -488,7 +488,7 @@ impl Delegator {
         })
     }
 
-    /// Hermes's `/bg`: one subagent on `goal`, outside any turn (`task_id` names it). Returns
+    /// The `/bg`: one subagent on `goal`, outside any turn (`task_id` names it). Returns
     /// its result (`status`, `summary`, `error`…), as one entry of `delegate_task`'s results.
     pub async fn background(&self, goal: &str, task_id: &str, emit: &Emitter) -> Value {
         let base_prompt = match (self.base_prompt)() {
@@ -563,7 +563,7 @@ impl Delegator {
             tools.clone(),
         ));
         let state: ops::SharedTurnState = Arc::default();
-        // Usage counts toward the parent session (Hermes rolls children's cost up).
+        // Usage counts toward the parent session.
         let runtime = TurnRuntime {
             session: child.clone(),
             store: self.store.clone(),
@@ -614,7 +614,7 @@ impl Delegator {
         let tool_names: Vec<String> = SessionTools::tool_names()
             .into_iter()
             .filter(|name| !BLOCKED_TOOLS.contains(name))
-            .filter(|name| !(self.no_skill_manage && *name == hermes_prompts::deferred::REVIEW_ONLY))
+            .filter(|name| !(self.no_skill_manage && *name == athena_prompts::deferred::REVIEW_ONLY))
             .map(str::to_string)
             .chain(self.mcp.tool_names())
             .collect();
@@ -679,7 +679,7 @@ impl Delegator {
             if !inherited.sources.contains(&source) {
                 self.parent
                     .tools
-                    .mark_tainted(hermes_tools::taint::child_source(&source))
+                    .mark_tainted(athena_tools::taint::child_source(&source))
                     .await;
             }
         }

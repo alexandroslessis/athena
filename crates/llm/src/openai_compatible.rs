@@ -53,7 +53,7 @@ impl OpenAiCompatibleProvider {
     }
 
     /// Never retries a client error (4xx): for a one-shot side job whose 400 means "this server
-    /// doesn't take that request" (hermes-rs's review asking for `response_format`), where the
+    /// doesn't take that request" (athena's review asking for `response_format`), where the
     /// caller falls back itself and a retry would only spend the same request again.
     pub fn with_transient_only(mut self) -> Self {
         self.transient_only = true;

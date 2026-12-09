@@ -1,6 +1,6 @@
 //! SQLite persistence for sessions, their messages and token usage.
 //!
-//! Messages are stored as the JSON of `hermes_llm`'s `Message`, keyed by message id and ordered
+//! Messages are stored as the JSON of `athena_llm`'s `Message`, keyed by message id and ordered
 //! by their position in the conversation. The caller owns merging streamed chunks (through
 //! `Conversation::push`) and upserts the merged message here.
 //!
@@ -14,8 +14,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
-use hermes_llm::conversation::message::Message;
-use hermes_llm::conversation::token_usage::ProviderUsage;
+use athena_llm::conversation::message::Message;
+use athena_llm::conversation::token_usage::ProviderUsage;
 use parking_lot::{Mutex, MutexGuard};
 use rmcp::model::Role;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -413,8 +413,7 @@ impl Store {
         })
     }
 
-    /// Move to project: the stored workspace is replaced, never merged (Hermes's
-    /// `update_session_cwd` with `replace_git_meta`). The sidebar groups by it; the git identity
+    /// Move to project: the stored workspace is replaced, never merged. The sidebar groups by it; the git identity
     /// (branch / repo root) lives beside it in a side file (`crates/desktop/src/workspace.rs`),
     /// not in this shared schema.
     pub fn set_session_cwd(&self, id: &str, cwd: &str) -> Result<()> {
@@ -526,7 +525,7 @@ impl Store {
     }
 
     /// Every model call recorded at or after `since_ms` (milliseconds), oldest first, across
-    /// sessions. Read-only (the usage page's ledger, `hermes_core::usage`).
+    /// sessions. Read-only (the usage page's ledger, `athena_core::usage`).
     pub fn usage_rows_since(&self, since_ms: i64) -> Result<Vec<UsageRow>> {
         let conn = self.read();
         let mut statement = conn.prepare(
@@ -689,7 +688,7 @@ fn role_name(message: &Message) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hermes_llm::conversation::token_usage::Usage;
+    use athena_llm::conversation::token_usage::Usage;
 
     fn store_with_session() -> (Store, SessionRecord) {
         let store = Store::open_in_memory().unwrap();
@@ -706,7 +705,7 @@ mod tests {
 
     #[test]
     fn usage_rows_since_reads_every_session_from_the_given_instant() {
-        use hermes_llm::conversation::token_usage::Usage;
+        use athena_llm::conversation::token_usage::Usage;
         let store = Store::open_in_memory().unwrap();
         let session = || {
             store
@@ -753,7 +752,7 @@ mod tests {
 
     #[test]
     fn a_database_file_opens_in_wal_with_normal_sync() {
-        let dir = std::env::temp_dir().join(format!("hermes-store-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("athena-store-{}", uuid::Uuid::new_v4()));
         let store = Store::open(&dir.join("sessions.db")).unwrap();
         {
             let conn = store.writer.connection().lock();

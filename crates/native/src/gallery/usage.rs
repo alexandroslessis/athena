@@ -3,7 +3,7 @@
 //! and 640 px wide, so the long model name and the partial and unknown costs are in the picture),
 //! and the states it can be in: loading, nothing recorded yet, and a failed read. The data is
 //! given to the screen directly
-//! ([`SettingsView::show_usage`]), as the Hermes stories do.
+//! ([`SettingsView::show_usage`]), as the Athena stories do.
 
 use std::sync::Arc;
 
@@ -11,7 +11,7 @@ use gpui_kit::{
     AnyElement, App, AppContext as _, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, Styled as _, Window, div, px,
 };
-use hermes_core::usage::UsageReport;
+use athena_core::usage::UsageReport;
 
 use super::{Interaction, State, Story, Themes};
 use crate::{
@@ -57,7 +57,7 @@ fn scene(name: &str, view: &mut SettingsView, cx: &mut gpui_kit::Context<Setting
     let report = match name {
         "loading" => None,
         "empty" => Some(Ok(UsageReport {
-            days: hermes_core::usage::REPORT_DAYS,
+            days: athena_core::usage::REPORT_DAYS,
             ..Default::default()
         })),
         "failed" => Some(Err("The session database is locked by another process.".to_string())),

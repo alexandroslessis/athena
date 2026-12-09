@@ -1,12 +1,10 @@
-//! Slash commands: `commands.catalog` and `slash.exec`. What the commands do is `hermes_core::commands`
+//! Slash commands: `commands.catalog` and `slash.exec`. What the commands do is `athena_core::commands`
 //! (`Core::run_command`, over `CoreCommands`: the core's own Settings); the JSON is
 //! `crate::commands`.
-//! Hermes: `tui_gateway/server.py` (`slash.exec`, `command.dispatch`, `complete.*`),
-//! `hermes_cli/commands.py`.
 
 use std::sync::Arc;
 
-use hermes_core::commands::{CommandError, CoreCommands, split_command};
+use athena_core::commands::{CommandError, CoreCommands, split_command};
 use serde_json::json;
 
 use super::Gateway;
@@ -22,7 +20,7 @@ impl Gateway {
             .await
     }
 
-    /// One command, run by the core; a refusal keeps Hermes's wording (`command_error`).
+    /// One command, run by the core; a refusal keeps the wording (`command_error`).
     pub(super) async fn slash_exec(self: &Arc<Self>, p: SlashExec, settings: &Settings) -> Reply {
         // The page polls each session's goal; there are no goals here.
         if p.command
@@ -42,7 +40,7 @@ impl Gateway {
     }
 }
 
-/// A command's refusal as the page's error: Hermes's wording for "not a command here".
+/// A command's refusal as the page's error: the wording for "not a command here".
 fn command_error(error: CommandError) -> RpcError {
     match error {
         CommandError::Invalid(text) => RpcError::invalid(text),

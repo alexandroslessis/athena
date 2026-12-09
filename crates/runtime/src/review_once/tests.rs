@@ -6,9 +6,9 @@ use super::contract::{self, Parsed};
 use super::packet::{self, ShownSkill};
 use super::*;
 use crate::signals::{Excerpt, Signal, SignalKind};
-use hermes_memory::MemoryConfig;
-use hermes_tools::skills::SkillsConfig;
-use hermes_tools::staging::StagingStore;
+use athena_memory::MemoryConfig;
+use athena_tools::skills::SkillsConfig;
+use athena_tools::staging::StagingStore;
 use serde_json::json;
 
 fn excerpt(role: &str, text: &str) -> Excerpt {
@@ -52,7 +52,7 @@ fn skill_text(name: &str, text: &str) -> SkillText {
     SkillText {
         name: name.into(),
         text: text.into(),
-        fingerprint: hermes_tools::skill_manage::fingerprint(text.as_bytes()),
+        fingerprint: athena_tools::skill_manage::fingerprint(text.as_bytes()),
         project: false,
     }
 }
@@ -118,7 +118,7 @@ fn the_packet_is_stable_and_matches_its_golden() {
     let built = packet::build(&golden_input(), 24_000);
     // Deterministic: the same input twice gives the same bytes (no clock, no map order).
     assert_eq!(built, packet::build(&golden_input(), 24_000));
-    if std::env::var_os("HERMES_UPDATE_GOLDEN").is_some() {
+    if std::env::var_os("ATHENA_UPDATE_GOLDEN").is_some() {
         std::fs::write(
             concat!(
                 env!("CARGO_MANIFEST_DIR"),
@@ -144,7 +144,7 @@ fn the_packet_is_stable_and_matches_its_golden() {
         built.skills.get("deploy"),
         Some(&ShownSkill {
             whole: true,
-            fingerprint: hermes_tools::skill_manage::fingerprint(DEPLOY.as_bytes())
+            fingerprint: athena_tools::skill_manage::fingerprint(DEPLOY.as_bytes())
         })
     );
     assert!(built.skills.contains_key("node-setup"));
@@ -402,7 +402,7 @@ fn used_skills_come_from_views_injection_and_invocations_in_order() {
         view("c", json!({"name": "github"})),
     ];
     assert_eq!(
-        used_skills(&hermes_llm::conversation::arcs(messages)),
+        used_skills(&athena_llm::conversation::arcs(messages)),
         vec!["deploy", "arxiv", "github"]
     );
 }
@@ -410,7 +410,7 @@ fn used_skills_come_from_views_injection_and_invocations_in_order() {
 // ---- project scope -------------------------------------------------------------------------
 
 fn tool_call(name: &str, args: serde_json::Value) -> Message {
-    use hermes_llm::conversation::message::Message as M;
+    use athena_llm::conversation::message::Message as M;
     M::assistant().with_tool_request(
         format!("call_{name}"),
         Ok(rmcp::model::CallToolRequestParams::new(name.to_string())
@@ -420,9 +420,9 @@ fn tool_call(name: &str, args: serde_json::Value) -> Message {
 
 #[test]
 fn the_default_scope_is_project_only_when_every_file_is_in_the_one_repository() {
-    use hermes_tools::skill_manage::SkillScope::{Global, Project};
-    let dir = hermes_testdir::tempdir().unwrap();
-    let root = hermes_tools::project_skills::canonical(dir.path()).unwrap();
+    use athena_tools::skill_manage::SkillScope::{Global, Project};
+    let dir = athena_testdir::tempdir().unwrap();
+    let root = athena_tools::project_skills::canonical(dir.path()).unwrap();
     std::fs::create_dir_all(root.join("repo/.git")).unwrap();
     std::fs::create_dir_all(root.join("repo/src")).unwrap();
     std::fs::create_dir_all(root.join("elsewhere")).unwrap();
@@ -430,7 +430,7 @@ fn the_default_scope_is_project_only_when_every_file_is_in_the_one_repository() 
     let scratch = root.join("data/scratch");
     let scope = |calls: Vec<Message>, project: Option<&std::path::Path>| {
         evidence_scope(
-            &hermes_llm::conversation::arcs(calls),
+            &athena_llm::conversation::arcs(calls),
             &repo,
             project,
             &scratch,
@@ -462,9 +462,9 @@ fn the_default_scope_is_project_only_when_every_file_is_in_the_one_repository() 
 
 #[test]
 fn a_project_create_is_applied_staged_or_refused_by_the_session() {
-    use hermes_tools::skill_manage::SkillScope;
+    use athena_tools::skill_manage::SkillScope;
     let mut s = stores();
-    let root = hermes_tools::project_skills::canonical(s._dir.path()).unwrap().join("proj");
+    let root = athena_tools::project_skills::canonical(s._dir.path()).unwrap().join("proj");
     std::fs::create_dir_all(root.join(".git")).unwrap();
     s.ctx.project = Some(root.clone());
     let create = |name: &str, scope: serde_json::Value| {
@@ -513,11 +513,11 @@ fn a_project_create_is_applied_staged_or_refused_by_the_session() {
 struct Stores {
     ctx: ApplyContext,
     // Last: fields drop in order, so the stores let go of their files first.
-    _dir: hermes_testdir::TestDir,
+    _dir: athena_testdir::TestDir,
 }
 
 fn stores() -> Stores {
-    let dir = hermes_testdir::tempdir().unwrap();
+    let dir = athena_testdir::tempdir().unwrap();
     let memory = Arc::new(MemoryStore::new(
         dir.path().join("memories"),
         MemoryConfig::default(),
@@ -540,12 +540,12 @@ fn stores() -> Stores {
             "deploy".to_string(),
             ShownSkill {
                 whole: true,
-                fingerprint: hermes_tools::skill_manage::fingerprint(DEPLOY.as_bytes()),
+                fingerprint: athena_tools::skill_manage::fingerprint(DEPLOY.as_bytes()),
             },
         )]
 .into(),
         project: None,
-        default_scope: hermes_tools::skill_manage::SkillScope::Global,
+        default_scope: athena_tools::skill_manage::SkillScope::Global,
     };
     Stores { _dir: dir, ctx }
 }
@@ -579,12 +579,12 @@ fn memory_and_skill_operations_apply_one_by_one() {
     let s = stores();
     s.ctx.memory.apply(
         Target::Memory,
-        &[hermes_memory::Operation {
+        &[athena_memory::Operation {
             action: "add".into(),
             content: Some("Builds use make.".into()),
             ..Default::default()
         }],
-        &mut hermes_memory::TurnFailures::default(),
+        &mut athena_memory::TurnFailures::default(),
     );
     let reply = parse(json!({
         "memory": [
@@ -636,7 +636,7 @@ fn memory_and_skill_operations_apply_one_by_one() {
         .staging
         .apply(&staged[0].id, &s.ctx.memory, &s.ctx.skills);
     assert!(
-        matches!(applied, hermes_tools::staging::Applied::Done(_)),
+        matches!(applied, athena_tools::staging::Applied::Done(_)),
         "{applied:?}"
     );
     assert_eq!(
@@ -823,7 +823,7 @@ fn a_hold_stages_everything_and_writes_nothing() {
     );
     let skill_item = items
         .iter()
-        .find(|i| i.kind == hermes_tools::staging::Kind::Skill)
+        .find(|i| i.kind == athena_tools::staging::Kind::Skill)
         .unwrap();
     assert!(
         skill_item
@@ -838,7 +838,7 @@ fn a_hold_stages_everything_and_writes_nothing() {
         .staging
         .apply(&skill_item.id, &s.ctx.memory, &s.ctx.skills);
     assert!(
-        matches!(applied, hermes_tools::staging::Applied::Done(_)),
+        matches!(applied, athena_tools::staging::Applied::Done(_)),
         "{applied:?}"
     );
     assert!(deploy_text(&s).contains("pnpm deploy"));
@@ -878,8 +878,8 @@ fn core_id(s: &Stores, target: Target, containing: &str) -> i64 {
 fn add_entry(s: &Stores, target: Target, text: &str) {
     let done = s.ctx.memory.apply(
         target,
-        &[hermes_memory::Operation { action: "add".into(), content: Some(text.into()), ..Default::default() }],
-        &mut hermes_memory::TurnFailures::default(),
+        &[athena_memory::Operation { action: "add".into(), content: Some(text.into()), ..Default::default() }],
+        &mut athena_memory::TurnFailures::default(),
     );
     assert_eq!(done["success"], true, "{done}");
 }
@@ -930,7 +930,7 @@ fn a_valid_supersedes_replaces_the_old_entry_marks_it_and_waits_for_the_user() {
     assert!(staged[0].diff.contains("- Builds use make.") && staged[0].diff.contains("+ Builds use cargo."), "{}", staged[0].diff);
     // Approving it: the new entry is in, the old one is out of the prompt and marked.
     let applied = s.ctx.staging.apply(&staged[0].id, &s.ctx.memory, &s.ctx.skills);
-    assert!(matches!(applied, hermes_tools::staging::Applied::Done(_)), "{applied:?}");
+    assert!(matches!(applied, athena_tools::staging::Applied::Done(_)), "{applied:?}");
     assert_eq!(s.ctx.memory.entries(Target::Memory), ["Builds use cargo.", "Tests run with cargo test."]);
     let new = core_id(&s, Target::Memory, "use cargo");
     assert_eq!(s.ctx.memory.successor_of(old), Some(new));
@@ -946,7 +946,7 @@ fn a_supersedes_that_names_no_live_entry_of_the_same_store_is_rejected() {
     // The archive is another scope: its row id is not an entry of MEMORY.md.
     let archived = s.ctx.memory.tool(
         &json!({"target": "memory", "operations": [{"action": "add", "tier": "archive", "content": "An archived fact about zebras"}]}),
-        &mut hermes_memory::TurnFailures::default(),
+        &mut athena_memory::TurnFailures::default(),
     );
     assert_eq!(archived["success"], true, "{archived}");
     let archive_id = s.ctx.memory.tier_index_rows().unwrap().1[0].id;
@@ -964,8 +964,8 @@ fn a_supersedes_that_names_no_live_entry_of_the_same_store_is_rejected() {
     // A superseded entry is no longer live: a second review can't supersede it again.
     s.ctx.memory.apply(
         Target::Memory,
-        &[hermes_memory::Operation { action: "replace".into(), old_text: Some("use make".into()), content: Some("Builds use cargo.".into()), ..Default::default() }],
-        &mut hermes_memory::TurnFailures::default(),
+        &[athena_memory::Operation { action: "replace".into(), old_text: Some("use make".into()), content: Some("Builds use cargo.".into()), ..Default::default() }],
+        &mut athena_memory::TurnFailures::default(),
     );
     let reports = apply::apply_all(&s.ctx, &supersede("memory", "Builds use bazel.", json!(make_id)));
     assert!(results(&reports)[0].contains("rejected"), "{reports:?}");

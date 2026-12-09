@@ -2,7 +2,7 @@
 #
 # Why: tests make their data folders with `tempfile` (names like `.tmpAbC123`). On Windows a
 # folder with a file still open cannot be removed, and a full test cycle used to leave ~1.6 GB
-# there (a few hundred cycles filled a 300 GB drive, 2026-11-17). `hermes_testdir` now removes
+# there (a few hundred cycles filled a 300 GB drive, 2026-11-17). `athena_testdir` now removes
 # almost all of them; what is left is a few small database files per run, held open by a thread
 # until the test process exits. This script sweeps those.
 #

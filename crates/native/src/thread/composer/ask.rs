@@ -7,12 +7,12 @@
 //! of every thread, so a request for a thread that is not open is waiting when it is opened, and
 //! the sidebar knows which thread waits.
 //!
-//! What a request is, by the core's wording (`hermes_core::questions`): an approval has the
+//! What a request is, by the core's wording (`athena_core::questions`): an approval has the
 //! `command` text, a `description` (why it was flagged: the runtime's reason, also the key a
 //! "session" or "always" answer is remembered by) and the `choices` offered (Manual and Plan
 //! offer only `once` and `deny`); an edit is asked as the command `write_file <path>` or
 //! `patch <path>` with a description `file edit` or `edit a file ...`
-//! (`hermes_tools::SessionTools::check_edit`), which [`Approval::subject`] tells from a terminal
+//! (`athena_tools::SessionTools::check_edit`), which [`Approval::subject`] tells from a terminal
 //! command that happens to start with `patch`. A clarify has the question, up to four choices
 //! (the core adds "Other": free text is always possible) and `multi_select`; its answer is the
 //! text, or the picked choices joined with commas; an empty answer skips it.
@@ -24,11 +24,11 @@
 //!
 //! t3code: `components/chat/ComposerPendingApprovalActions.tsx`,
 //! `components/chat/TimelinePendingApprovalRow.tsx`, `ComposerPendingUserInputPanel.tsx`,
-//! `session-logic.ts` (`PendingApproval`, `PendingUserInput`). Hermes: none (the core's `Ask`).
+//! `session-logic.ts` (`PendingApproval`, `PendingUserInput`). 
 
-use hermes_core::CoreEvent;
+use athena_core::CoreEvent;
 
-/// One of Hermes's four answers to a flagged command.
+/// One of the four answers to a flagged command.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Choice {
     Once,
@@ -595,7 +595,7 @@ mod tests {
         CoreEvent::Settled {
             session_id: session.into(),
             prompt_id: id.into(),
-            kind: hermes_core::QuestionKind::Approval,
+            kind: athena_core::QuestionKind::Approval,
         }
     }
 

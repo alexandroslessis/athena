@@ -1,10 +1,10 @@
-//! Full-text search over past conversations (what Hermes's `session_search` reads). Every message
+//! Full-text search over past conversations. Every message
 //! the user saw gets a row in `search_rows` with a stable integer id, its role (`user`,
 //! `assistant` or `tool`) and its text; an FTS5 index over that text is kept in sync by triggers.
 //! Runtime scaffolding hidden from the user (nudges, steer markers) is not indexed.
 
 use anyhow::Result;
-use hermes_llm::conversation::message::{Message, MessageContent};
+use athena_llm::conversation::message::{Message, MessageContent};
 use rmcp::model::Role;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
@@ -75,7 +75,7 @@ pub struct SearchQuery<'a> {
 }
 
 /// The operation note on a user message the local index attached a `<context>` block to (skills
-/// and memory for the model, Phase 5: `hermes_runtime::preinject`, which owns the block).
+/// and memory for the model, Phase 5: `athena_runtime::preinject`, which owns the block).
 pub const PREINJECT_NOTE: &str = "preinject";
 
 /// `text` (a user message's) without the `<context>` block the local index put in front of it,
@@ -224,7 +224,7 @@ fn quoted_terms(query: &str) -> String {
 }
 
 impl crate::Store {
-    /// FTS5 search (BM25 ranking, optionally biased by session age). Hermes's query syntax
+    /// FTS5 search (BM25 ranking, optionally biased by session age). the query syntax
     /// works: `alpha OR beta`, quoted phrases, `NOT`, `deploy*`.
     pub fn search(&self, query: &SearchQuery<'_>) -> Result<Vec<SearchHit>> {
         let conn = self.read();
@@ -509,7 +509,7 @@ impl crate::Store {
 #[cfg(test)]
 mod sidebar_tests {
     use crate::{NewSession, Store};
-    use hermes_llm::conversation::message::Message;
+    use athena_llm::conversation::message::Message;
 
     #[test]
     fn sessions_match_by_title_and_text_and_pins_persist() {
@@ -549,7 +549,7 @@ mod sidebar_tests {
     }
 }
 
-/// Hermes's `/insights` over the sessions active since a time.
+/// The `/insights` over the sessions active since a time.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Insights {
     pub sessions: i64,

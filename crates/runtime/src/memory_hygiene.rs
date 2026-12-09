@@ -1,8 +1,8 @@
 //! The memory part of the curator: a deterministic pass, zero model requests (Backend v2 Phase 9,
-//! CP9.3). Not from Hermes: see `PORTING.md`, `diverged`.
+//! CP9.3)..
 //!
 //! A `core` entry (MEMORY.md / USER.md: in every system prompt, so every one costs tokens on every
-//! turn) that nobody has confirmed or hit for [`hermes_memory::STALE_DAYS`] days is proposed for
+//! turn) that nobody has confirmed or hit for [`athena_memory::STALE_DAYS`] days is proposed for
 //! **demotion to the archive**, where it is retrieved only when a message is about it. The pass
 //! runs only under a profile that retrieves memory (`budget.memory_preload` > 0: `requests`); see
 //! [`Runtime::memory_hygiene`]. The
@@ -14,8 +14,8 @@
 //! first; a proposal that is already pending is not made twice (the staging area keeps one item per
 //! change).
 
-use hermes_memory::{MemoryStore, StaleEntry};
-use hermes_tools::staging::{Meta, StagingStore};
+use athena_memory::{MemoryStore, StaleEntry};
+use athena_tools::staging::{Meta, StagingStore};
 
 use crate::Runtime;
 
@@ -77,13 +77,13 @@ impl Runtime {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hermes_memory::{MemoryConfig, Target, TurnFailures};
+    use athena_memory::{MemoryConfig, Target, TurnFailures};
     use serde_json::json;
 
     const DAY: i64 = 86_400;
 
-    fn world() -> (hermes_testdir::TestDir, MemoryStore, StagingStore) {
-        let dir = hermes_testdir::tempdir().unwrap();
+    fn world() -> (athena_testdir::TestDir, MemoryStore, StagingStore) {
+        let dir = athena_testdir::tempdir().unwrap();
         let memory = MemoryStore::new(dir.path().join("memories"), MemoryConfig::default());
         let staging = StagingStore::new(dir.path());
         (dir, memory, staging)
@@ -148,7 +148,7 @@ mod tests {
     #[test]
     fn a_hand_edit_of_memory_md_between_proposal_and_apply_is_kept_never_clobbered() {
         let (dir, memory, staging) = world();
-        let skills = hermes_tools::skills::SkillStore::new(dir.path().join("skills"), Default::default());
+        let skills = athena_tools::skills::SkillStore::new(dir.path().join("skills"), Default::default());
         let file = dir.path().join("memories").join("MEMORY.md");
         add(&memory, "Old fact to archive", &[]);
         add(&memory, "Other fact the user edits", &[]);
@@ -163,14 +163,14 @@ mod tests {
         let text = std::fs::read_to_string(&file).unwrap();
         std::fs::write(&file, text.replace("Other fact the user edits", "Other fact, edited by hand")).unwrap();
         let applied = staging.apply(&old_item, &memory, &skills);
-        assert!(matches!(applied, hermes_tools::staging::Applied::Done(_)), "{applied:?}");
+        assert!(matches!(applied, athena_tools::staging::Applied::Done(_)), "{applied:?}");
         assert_eq!(memory.entries(Target::Memory), ["Other fact, edited by hand"]);
         let on_disk = std::fs::read_to_string(&file).unwrap();
         assert!(on_disk.contains("Other fact, edited by hand") && !on_disk.contains("Old fact to archive"), "{on_disk}");
         assert_eq!(memory.tier_index_rows().unwrap().1[0].text, "Old fact to archive");
         // The proposed entry itself was changed by hand: stale, nothing copied, the file as edited.
         let applied = staging.apply(&other_item, &memory, &skills);
-        assert!(matches!(applied, hermes_tools::staging::Applied::Failed { stale: true, .. }), "{applied:?}");
+        assert!(matches!(applied, athena_tools::staging::Applied::Failed { stale: true, .. }), "{applied:?}");
         assert_eq!(std::fs::read_to_string(&file).unwrap(), on_disk);
         assert_eq!(memory.tier_index_rows().unwrap().1.len(), 1);
     }
@@ -178,7 +178,7 @@ mod tests {
     #[test]
     fn approving_a_proposal_moves_the_entry_and_rechecks_it() {
         let (_dir, memory, staging) = world();
-        let skills = hermes_tools::skills::SkillStore::new(_dir.path().join("skills"), Default::default());
+        let skills = athena_tools::skills::SkillStore::new(_dir.path().join("skills"), Default::default());
         add(&memory, "Entry that moves to the archive", &[]);
         add(&memory, "Entry that is rewritten first", &[]);
         let later = chrono::Utc::now().timestamp() + 90 * DAY;
@@ -193,8 +193,8 @@ mod tests {
         let mut stale = 0;
         for item in &items {
             match staging.apply(&item.id, &memory, &skills) {
-                hermes_tools::staging::Applied::Done(_) => moved += 1,
-                hermes_tools::staging::Applied::Failed { stale: true, .. } => stale += 1,
+                athena_tools::staging::Applied::Done(_) => moved += 1,
+                athena_tools::staging::Applied::Failed { stale: true, .. } => stale += 1,
                 other => panic!("{other:?}"),
             }
         }

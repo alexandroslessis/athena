@@ -1,7 +1,7 @@
 //! What the app model asks of the backend, as one small trait, and its two implementations:
-//! [`CoreBackend`] over `hermes_core::Core` (the real one: the user's projects and sessions) and
+//! [`CoreBackend`] over `athena_core::Core` (the real one: the user's projects and sessions) and
 //! [`FixtureBackend`] (fake data in memory that records every operation, for the gallery, the
-//! snapshots and the tests, and for `hermes-native --fixture`).
+//! snapshots and the tests, and for `athena --fixture`).
 //!
 //! The trait is the seam the tests use to check that a rename, an archive, a delete, a move or a
 //! project edit reaches the right core operation: the model only ever calls [`Backend::run`] with
@@ -19,30 +19,27 @@
 //! before it, `Truncate::BeforeRow`, as one step) and Branch ([`Backend::branch`]: `Core::branch` through the turn's last reply).
 //!
 //! The thread view (CP4.1) reads a thread's history a page at a time ([`Backend::history`]: the
-//! stored messages through `hermes_core::transcript::entries`, read from the store, so opening a
+//! stored messages through `athena_core::transcript::entries`, read from the store, so opening a
 //! thread does not wake its session in the runtime) and, in a `--dev` build of the app only, sends
 //! a prompt ([`Backend::submit`]: `Core::submit`; the composer is Phase 5).
 //!
 //! The thread header (CP4.3) asks for what it shows ([`Backend::header_info`]: the thread's folder,
 //! model and the git state of the folder) and for the file a save dialog writes
-//! ([`Backend::export`]: `hermes_core::export::document` over the stored messages).
-//!
-//! Hermes: none (the sidebar's data is the page's `projects.tree` and `session.list` in
-//! `crates/desktop`, built from the same core calls; the history is what `session.resume` reads).
+//! ([`Backend::export`]: `athena_core::export::document` over the stored messages).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use hermes_core::{
+use athena_core::{
     BranchError, BranchPoint, BranchRequest, Core, CoreEvent, SubmitError, SubmitTurn,
     archive::Filter,
     projects::{self, NodeKind, ProjectEdit, TreeRow},
     workspace::MoveError,
 };
-use hermes_llm::conversation::message::{Message, MessageContent};
-use hermes_runtime::ProviderConfig;
-use hermes_store::Project;
+use athena_llm::conversation::message::{Message, MessageContent};
+use athena_runtime::ProviderConfig;
+use athena_store::Project;
 use tokio::sync::mpsc;
 
 use crate::settings::{
@@ -123,7 +120,7 @@ pub trait Backend: Send + Sync + 'static {
         Vec::new()
     }
     /// Pushes the thread's branch to the upstream it already has (that branch only, never forced,
-    /// no tags; see `hermes_core::git_review::push_upstream`); what happened, or why it failed. The thread details' "Push" row (CP8.2). Talks to the network:
+    /// no tags; see `athena_core::git_review::push_upstream`); what happened, or why it failed. The thread details' "Push" row (CP8.2). Talks to the network:
     /// blocking, and slow.
     fn git_push(&self, _session: &str) -> Result<String, String> {
         Err("Pushing is not available here.".to_string())
@@ -132,7 +129,7 @@ pub trait Backend: Send + Sync + 'static {
     fn export(
         &self,
         _session: &str,
-        _format: hermes_core::export::Format,
+        _format: athena_core::export::Format,
     ) -> Result<Exported, String> {
         Err("Exporting is not available here.".to_string())
     }
@@ -186,7 +183,7 @@ pub trait Backend: Send + Sync + 'static {
     }
     /// What is checked out where the composer works: the thread's folder (a scratch folder has
     /// nothing to say), or the project's. `None` outside a repository. Runs `git`: it blocks.
-    fn checkout(&self, _scope: &CompletionScope) -> Option<hermes_core::git::Checkout> {
+    fn checkout(&self, _scope: &CompletionScope) -> Option<athena_core::git::Checkout> {
         None
     }
     /// The `/` menu's entries the core lists (the coding commands, the skills and bundles). Reads
@@ -337,7 +334,7 @@ pub trait Backend: Send + Sync + 'static {
     }
     /// Starts a shell of `cols` × `rows` in thread `session`'s folder (the terminal, CP6.3). The
     /// core picks the program (PowerShell 7, Windows PowerShell, else `COMSPEC`) and its
-    /// environment (`hermes_core::terminal`).
+    /// environment (`athena_core::terminal`).
     fn terminal_spawn(
         &self,
         _session: &str,
@@ -376,7 +373,7 @@ pub enum AttachmentSource {
     Bytes { data: Arc<Vec<u8>>, name: String },
 }
 
-/// What running a command answered (`hermes_core::commands::CommandOutcome`).
+/// What running a command answered (`athena_core::commands::CommandOutcome`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CommandAnswer {
     /// Text for the timeline; nothing is sent to the model.
@@ -391,7 +388,7 @@ pub enum CommandAnswer {
 
 /// What [`CoreBackend::send`] wrote for a prompt's attachments: the images' paths (under the data
 /// folder's `images`), the `@file:` references of the files copied into the thread's
-/// `.hermes/attachments`, and every file written, removed again when the prompt is not sent.
+/// `.athena/attachments`, and every file written, removed again when the prompt is not sent.
 #[derive(Debug, Default)]
 struct SavedAttachments {
     images: Vec<String>,
@@ -433,25 +430,25 @@ type TurnBases = Arc<Mutex<HashMap<String, Option<String>>>>;
 /// still shows the picked model, without a timed second read.
 type PickedRoutes = Arc<Mutex<HashMap<String, (String, String)>>>;
 
-impl hermes_core::TurnHooks for NativeHooks {
-    fn settings(&self, record: &hermes_store::SessionRecord) -> hermes_core::TurnSettings {
+impl athena_core::TurnHooks for NativeHooks {
+    fn settings(&self, record: &athena_store::SessionRecord) -> athena_core::TurnSettings {
         let provider = self.dev_provider.clone().or_else(|| {
-            hermes_core::providers::Settings::load(self.core.data_dir())
+            athena_core::providers::Settings::load(self.core.data_dir())
                 .provider(&record.provider)
                 .map(|p| p.runtime())
         });
-        hermes_core::TurnSettings {
+        athena_core::TurnSettings {
             provider,
             titles_configured: false,
             title_model: None,
         }
     }
 
-    fn options(&self, session_id: &str) -> hermes_runtime::TurnOptions {
+    fn options(&self, session_id: &str) -> athena_runtime::TurnOptions {
         self.core.turn_options(session_id)
     }
 
-    fn starting(&self, record: &hermes_store::SessionRecord) {
+    fn starting(&self, record: &athena_store::SessionRecord) {
         let base = panel_backend::base_of(std::path::Path::new(&record.cwd));
         self.bases
             .lock()
@@ -476,11 +473,11 @@ pub fn git_state(cwd: &str) -> GitState {
     if cwd.trim().is_empty() || !folder.is_dir() {
         return GitState::NoFolder;
     }
-    match hermes_core::git::repo_status(folder) {
+    match athena_core::git::repo_status(folder) {
         Some(status) => {
             let mut summary = GitSummary::from_status(&status);
             if !status.files.is_empty() {
-                let list = hermes_core::git_review::review_list(folder, "uncommitted", None);
+                let list = athena_core::git_review::review_list(folder, "uncommitted", None);
                 summary.kinds = Breakdown::of(
                     list.files
                         .iter()
@@ -494,8 +491,8 @@ pub fn git_state(cwd: &str) -> GitState {
 }
 
 /// The composer's name for one of the runtime's modes.
-pub fn mode_of_runtime(mode: hermes_tools::ApprovalMode) -> Mode {
-    use hermes_tools::ApprovalMode as A;
+pub fn mode_of_runtime(mode: athena_tools::ApprovalMode) -> Mode {
+    use athena_tools::ApprovalMode as A;
     match mode {
         A::Manual => Mode::Manual,
         A::AcceptEdits => Mode::AcceptEdits,
@@ -506,8 +503,8 @@ pub fn mode_of_runtime(mode: hermes_tools::ApprovalMode) -> Mode {
 }
 
 /// The runtime's name for a mode.
-pub fn approval_mode(mode: Mode) -> hermes_tools::ApprovalMode {
-    use hermes_tools::ApprovalMode as A;
+pub fn approval_mode(mode: Mode) -> athena_tools::ApprovalMode {
+    use athena_tools::ApprovalMode as A;
     match mode {
         Mode::Manual => A::Manual,
         Mode::AcceptEdits => A::AcceptEdits,
@@ -553,7 +550,7 @@ pub fn history_page(
     before: Option<usize>,
     limit: usize,
 ) -> HistoryPage {
-    let entries = hermes_core::transcript::entries(messages);
+    let entries = athena_core::transcript::entries(messages);
     let total = items_from_entries(&entries, |_, _| Vec::new()).len();
     let end = before.unwrap_or(total).min(total);
     let wanted = end.saturating_sub(limit)..end;
@@ -589,12 +586,12 @@ fn show_typed(
     text: &mut String,
     files: &mut Vec<FileChip>,
 ) {
-    let Some(typed) = hermes_tools::references::typed_text(message) else {
+    let Some(typed) = athena_tools::references::typed_text(message) else {
         return;
     };
-    let (shown, sent) = hermes_core::attachments::sent_prompt(cwd, typed);
+    let (shown, sent) = athena_core::attachments::sent_prompt(cwd, typed);
     // A loaded skill shows as the command that loaded it (as the transcript does).
-    *text = hermes_core::commands::typed_command(&shown).unwrap_or(shown);
+    *text = athena_core::commands::typed_command(&shown).unwrap_or(shown);
     *files = sent
         .into_iter()
         .map(|file| FileChip {
@@ -605,7 +602,7 @@ fn show_typed(
 }
 
 /// One stored session as the project tree groups it.
-struct Row<'a>(&'a hermes_core::SessionSummary);
+struct Row<'a>(&'a athena_core::SessionSummary);
 
 impl TreeRow for Row<'_> {
     fn cwd(&self) -> &str {
@@ -629,7 +626,7 @@ pub struct Extras {
     /// The data folder's `scratch` folder (folderless threads' own folders are in it).
     pub scratch: Option<String>,
     /// Each project's icon.
-    pub icons: HashMap<String, hermes_core::project_data::ProjectIcon>,
+    pub icons: HashMap<String, athena_core::project_data::ProjectIcon>,
     /// Why `projects.json` is not read, when it is broken.
     pub problem: Option<String>,
 }
@@ -640,7 +637,7 @@ pub struct Extras {
 /// called "No project".
 pub fn build_snapshot(
     user_projects: &[Project],
-    sessions: &[hermes_core::SessionSummary],
+    sessions: &[athena_core::SessionSummary],
     extras: &Extras,
 ) -> Snapshot {
     let rows: Vec<Row<'_>> = sessions.iter().map(Row).collect();
@@ -712,7 +709,7 @@ pub struct CoreBackend {
     bases: TurnBases,
     /// The terminals' shells (a standalone type: `Core` does not hold them). The app shares it so
     /// it can end every shell after its event loop returns.
-    terminals: Arc<hermes_core::terminal::Terminals>,
+    terminals: Arc<athena_core::terminal::Terminals>,
     /// The editor "open in editor" starts (Settings ▸ General).
     editor: Mutex<Editor>,
     /// The largest attachments taken.
@@ -731,7 +728,7 @@ impl CoreBackend {
             editor: Mutex::default(),
             limits: Mutex::default(),
             copies: Default::default(),
-            terminals: Arc::new(hermes_core::terminal::Terminals::new(env!(
+            terminals: Arc::new(athena_core::terminal::Terminals::new(env!(
                 "CARGO_PKG_VERSION"
             ))),
         }
@@ -743,7 +740,7 @@ impl CoreBackend {
     }
 
     /// Uses `terminals` for the shells (the app keeps a handle to end them at quit).
-    pub fn with_terminals(mut self, terminals: Arc<hermes_core::terminal::Terminals>) -> Self {
+    pub fn with_terminals(mut self, terminals: Arc<athena_core::terminal::Terminals>) -> Self {
         self.terminals = terminals;
         self
     }
@@ -756,7 +753,7 @@ impl CoreBackend {
                 .core
                 .session_provider(
                     session,
-                    &hermes_core::providers::Settings::load(self.core.data_dir()),
+                    &athena_core::providers::Settings::load(self.core.data_dir()),
                 )
                 .map_err(|e| e.to_string()),
         }
@@ -815,7 +812,7 @@ impl CoreBackend {
         &self,
         session: &str,
         attachments: &[attach::Attachment],
-        copy: &hermes_core::attachments::CopyProgress,
+        copy: &athena_core::attachments::CopyProgress,
     ) -> Result<SavedAttachments, String> {
         let mut saved = SavedAttachments::default();
         match self.save_into(session, attachments, copy, &mut saved) {
@@ -832,11 +829,11 @@ impl CoreBackend {
         &self,
         session: &str,
         attachments: &[attach::Attachment],
-        copy: &hermes_core::attachments::CopyProgress,
+        copy: &athena_core::attachments::CopyProgress,
         saved: &mut SavedAttachments,
     ) -> Result<(), String> {
         use base64::Engine as _;
-        use hermes_core::attachments::{AttachSource, image_from_base64};
+        use athena_core::attachments::{AttachSource, image_from_base64};
         let limits = self.attach_limits();
         if attachments.is_empty() {
             return Ok(());
@@ -852,7 +849,7 @@ impl CoreBackend {
         for attachment in attachments {
             let name = &attachment.name;
             if copy.is_cancelled() {
-                return Err(format!("{name}: {}", hermes_core::attachments::CANCELLED));
+                return Err(format!("{name}: {}", athena_core::attachments::CANCELLED));
             }
             match (attachment.kind, &attachment.source) {
                 (attach::Kind::Image, source) => {
@@ -1016,7 +1013,7 @@ impl Backend for CoreBackend {
             } => {
                 // The dialog's rule, again here (the core's `set_project` has it too).
                 if let Some(remote) = folders.iter().find(|f| {
-                    !hermes_core::project_data::is_local_path(std::path::Path::new(f.trim()))
+                    !athena_core::project_data::is_local_path(std::path::Path::new(f.trim()))
                 }) {
                     return Err(format!(
                         "{remote} is not a folder on this computer; network folders can't be added."
@@ -1084,7 +1081,7 @@ impl Backend for CoreBackend {
         if self.dev_provider.is_none() {
             core.session_provider(
                 session,
-                &hermes_core::providers::Settings::load(core.data_dir()),
+                &athena_core::providers::Settings::load(core.data_dir()),
             )
             .map_err(|e| format!("Nothing was changed: {e}"))?;
         }
@@ -1115,7 +1112,7 @@ impl Backend for CoreBackend {
             Some(provider) => Ok(provider.clone()),
             None => core.session_provider(
                 session,
-                &hermes_core::providers::Settings::load(core.data_dir()),
+                &athena_core::providers::Settings::load(core.data_dir()),
             ),
         };
         let _runtime = core.handle().enter();
@@ -1150,7 +1147,7 @@ impl Backend for CoreBackend {
     fn export(
         &self,
         session: &str,
-        format: hermes_core::export::Format,
+        format: athena_core::export::Format,
     ) -> Result<Exported, String> {
         let store = self.core.runtime().store();
         let record = store
@@ -1158,12 +1155,12 @@ impl Backend for CoreBackend {
             .map_err(|e| format!("{e:#}"))?
             .ok_or_else(|| "That thread no longer exists.".to_string())?;
         let messages = store.load_messages(session).map_err(|e| format!("{e:#}"))?;
-        let entries = hermes_core::transcript::entries(&messages);
-        let content = hermes_core::export::document(&record, &entries, format, true)
+        let entries = athena_core::transcript::entries(&messages);
+        let content = athena_core::export::document(&record, &entries, format, true)
             .ok_or_else(|| "That format cannot be saved here.".to_string())?;
         Ok(Exported {
             content,
-            file_name: hermes_core::export::file_name(&record, format),
+            file_name: athena_core::export::file_name(&record, format),
         })
     }
 
@@ -1195,7 +1192,7 @@ impl Backend for CoreBackend {
             .session(session)
             .map_err(|e| format!("{e:#}"))?
             .ok_or_else(|| "That thread no longer exists.".to_string())?;
-        let settings = hermes_core::providers::Settings::load(core.data_dir());
+        let settings = athena_core::providers::Settings::load(core.data_dir());
         // A model picked while a turn runs already shows (it applies from the next turn); ours
         // until the hooks applied it, so the moment between the core taking it and storing it
         // shows it too.
@@ -1234,7 +1231,7 @@ impl Backend for CoreBackend {
 
     fn draft_controls(&self) -> Result<Controls, String> {
         let core = &self.core;
-        let settings = hermes_core::providers::Settings::load(core.data_dir());
+        let settings = athena_core::providers::Settings::load(core.data_dir());
         let provider = settings.active();
         let model = settings
             .model
@@ -1258,7 +1255,7 @@ impl Backend for CoreBackend {
 
     fn model_choices(&self, session: Option<&str>) -> Result<ModelChoices, String> {
         let core = &self.core;
-        let settings = hermes_core::providers::Settings::load(core.data_dir());
+        let settings = athena_core::providers::Settings::load(core.data_dir());
         // Asks each endpoint's `/models` (async in the core): this is a background thread, not a
         // tokio worker, so `block_on` is allowed (as for `delete_session`).
         let options = core
@@ -1283,7 +1280,7 @@ impl Backend for CoreBackend {
         model: Option<(String, String)>,
     ) -> Result<String, String> {
         let core = &self.core;
-        let settings = hermes_core::providers::Settings::load(core.data_dir());
+        let settings = athena_core::providers::Settings::load(core.data_dir());
         let chosen = model.as_ref().and_then(|(id, _)| settings.provider(id));
         let provider = match (&self.dev_provider, chosen.or(settings.active())) {
             (Some(provider), _) => provider.clone(),
@@ -1300,7 +1297,7 @@ impl Backend for CoreBackend {
             })
             .filter(|m| !m.is_empty())
             .ok_or_else(|| "No model is chosen.".to_string())?;
-        let new = |cwd: PathBuf| hermes_core::NewSession {
+        let new = |cwd: PathBuf| athena_core::NewSession {
             provider,
             model,
             cwd,
@@ -1359,8 +1356,8 @@ impl Backend for CoreBackend {
         };
         let _ = provider;
         match core.submit(session, turn, self.hooks()) {
-            Ok(hermes_core::Submitted::Started { .. }) => Ok(Sent::Started),
-            Ok(hermes_core::Submitted::Queued { .. }) => Ok(Sent::Queued),
+            Ok(athena_core::Submitted::Started { .. }) => Ok(Sent::Started),
+            Ok(athena_core::Submitted::Queued { .. }) => Ok(Sent::Queued),
             Err(e) => {
                 saved.discard();
                 Err(e.message().to_string())
@@ -1389,13 +1386,13 @@ impl Backend for CoreBackend {
         let Some(root) = root else {
             return Ok(Vec::new());
         };
-        Ok(hermes_core::paths::complete(word, &root)
+        Ok(athena_core::paths::complete(word, &root)
             .into_iter()
             .map(|item| Suggestion::from_item(&item.text, &item.display, &item.meta))
             .collect())
     }
 
-    fn checkout(&self, scope: &CompletionScope) -> Option<hermes_core::git::Checkout> {
+    fn checkout(&self, scope: &CompletionScope) -> Option<athena_core::git::Checkout> {
         let folder = match scope {
             CompletionScope::Thread(session) => {
                 let record = self
@@ -1414,11 +1411,11 @@ impl Backend for CoreBackend {
             }
             CompletionScope::Project(project) => self.folder_of(project)?,
         };
-        hermes_core::git::checkout(&folder)
+        athena_core::git::checkout(&folder)
     }
 
     fn commands(&self) -> Result<Vec<CommandSpec>, String> {
-        use hermes_core::commands::Origin;
+        use athena_core::commands::Origin;
         Ok(self
             .core
             .commands()
@@ -1439,8 +1436,8 @@ impl Backend for CoreBackend {
         name: &str,
         argument: &str,
     ) -> Result<CommandAnswer, String> {
-        use hermes_core::commands::{CommandError, CommandOutcome, CoreCommands};
-        let settings = hermes_core::providers::Settings::load(self.core.data_dir());
+        use athena_core::commands::{CommandError, CommandOutcome, CoreCommands};
+        let settings = athena_core::providers::Settings::load(self.core.data_dir());
         let env = CoreCommands::with_settings(&self.core, settings);
         // Called from a GPUI background thread: the core's runtime does the async part.
         let answered = self
@@ -1476,10 +1473,10 @@ impl Backend for CoreBackend {
             QueueOp::Steer(id) => core
                 .steer_queued(session, id, &*hooks)
                 .map_err(|e| match e {
-                    hermes_core::turns::SteerQueued::Idle => {
+                    athena_core::turns::SteerQueued::Idle => {
                         "No turn is running: the prompt starts by itself.".to_string()
                     }
-                    hermes_core::turns::SteerQueued::Started => {
+                    athena_core::turns::SteerQueued::Started => {
                         "That prompt has already started.".to_string()
                     }
                 }),
@@ -1500,12 +1497,12 @@ impl Backend for CoreBackend {
         let core = &self.core;
         match pick {
             Pick::Model { provider, model } => {
-                let settings = hermes_core::providers::Settings::load(core.data_dir());
+                let settings = athena_core::providers::Settings::load(core.data_dir());
                 // Held across the switch: the hooks applying a pick between turns wait for it, so
                 // the two are one after the other (never a pick remembered after it was applied).
                 let mut picked = self.picked.lock().unwrap_or_else(|e| e.into_inner());
                 core.switch_model(
-                    &hermes_core::settings::ModelSwitch {
+                    &athena_core::settings::ModelSwitch {
                         model: model.clone(),
                         provider: Some(provider.clone()),
                         // A thread's pick is the thread's; the new-thread screen sets the default.
@@ -1532,7 +1529,7 @@ impl Backend for CoreBackend {
     }
 
     fn set_default_model(&self, provider: &str, model: &str) -> Result<(), String> {
-        hermes_core::providers::save_default(self.core.data_dir(), provider, model)
+        athena_core::providers::save_default(self.core.data_dir(), provider, model)
             .map_err(|e| format!("{e:#}"))
     }
 
@@ -1664,7 +1661,7 @@ impl Backend for CoreBackend {
     }
 
     fn answer(&self, prompt_id: &str, answer: &Answer) -> Result<bool, String> {
-        use hermes_tools::approval::ApprovalChoice;
+        use athena_tools::approval::ApprovalChoice;
         Ok(match answer {
             Answer::Approval(choice) => self.core.answer_approval(
                 prompt_id,
@@ -1701,7 +1698,7 @@ pub struct FixtureBackend {
     header_reads: Mutex<usize>,
     /// How many times each thread's controls were read.
     control_reads: Mutex<std::collections::HashMap<String, usize>>,
-    exports: Mutex<Vec<(String, hermes_core::export::Format)>>,
+    exports: Mutex<Vec<(String, athena_core::export::Format)>>,
     /// The composer's footer: each thread's controls (a thread without set ones gets the default).
     controls: Mutex<HashMap<String, Controls>>,
     choices: Mutex<ModelChoices>,
@@ -1715,7 +1712,7 @@ pub struct FixtureBackend {
     /// The `/` menu's entries from the core.
     catalog: Mutex<Vec<CommandSpec>>,
     /// What is checked out, by thread id or project id; and how often it was asked.
-    checkouts: Mutex<HashMap<String, hermes_core::git::Checkout>>,
+    checkouts: Mutex<HashMap<String, athena_core::git::Checkout>>,
     checkout_reads: Mutex<usize>,
     limits: Mutex<attach::Limits>,
     copies: crate::thread::composer::data::RunningCopies,
@@ -1723,7 +1720,7 @@ pub struct FixtureBackend {
     answers: Mutex<HashMap<String, CommandAnswer>>,
     /// The questions [`FixtureBackend::ask`] opened and no answer closed yet, with the session
     /// and kind their `Settled` carries.
-    open_asks: Mutex<HashMap<String, (String, hermes_core::QuestionKind)>>,
+    open_asks: Mutex<HashMap<String, (String, athena_core::QuestionKind)>>,
     /// The questions an answer reached (a second answer is "no longer open").
     answered_asks: Mutex<std::collections::HashSet<String>>,
     /// The right panel's diff: what each scope answers, and what was asked of it.
@@ -1961,7 +1958,7 @@ impl FixtureBackend {
     }
 
     /// What is checked out for a thread or a project (`None`: no repository).
-    pub fn set_checkout(&self, key: &str, checkout: Option<hermes_core::git::Checkout>) {
+    pub fn set_checkout(&self, key: &str, checkout: Option<athena_core::git::Checkout>) {
         let mut checkouts = self.checkouts.lock().unwrap_or_else(|e| e.into_inner());
         match checkout {
             Some(checkout) => checkouts.insert(key.to_string(), checkout),
@@ -2083,7 +2080,7 @@ impl FixtureBackend {
     }
 
     /// The exports asked for so far, as `(session, format)`.
-    pub fn exports(&self) -> Vec<(String, hermes_core::export::Format)> {
+    pub fn exports(&self) -> Vec<(String, athena_core::export::Format)> {
         self.exports
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -2156,8 +2153,8 @@ impl FixtureBackend {
     /// answer finds it closed.
     pub fn ask(&self, event: CoreEvent) {
         let kind = match &event {
-            CoreEvent::ApprovalRequested { .. } => hermes_core::QuestionKind::Approval,
-            CoreEvent::ClarifyRequested { .. } => hermes_core::QuestionKind::Clarify,
+            CoreEvent::ApprovalRequested { .. } => athena_core::QuestionKind::Approval,
+            CoreEvent::ClarifyRequested { .. } => athena_core::QuestionKind::Clarify,
             _ => return,
         };
         let prompt_id = match &event {
@@ -2312,7 +2309,7 @@ impl Backend for FixtureBackend {
     fn export(
         &self,
         session: &str,
-        format: hermes_core::export::Format,
+        format: athena_core::export::Format,
     ) -> Result<Exported, String> {
         self.exports
             .lock()
@@ -2330,7 +2327,7 @@ impl Backend for FixtureBackend {
             .ok_or_else(|| "That thread no longer exists.".to_string())?;
         Ok(Exported {
             content: format!("# {title}\n"),
-            file_name: format!("hermes-{session}.{}", format.extension()),
+            file_name: format!("athena-{session}.{}", format.extension()),
         })
     }
 
@@ -2488,7 +2485,7 @@ impl Backend for FixtureBackend {
         Ok(Sent::Started)
     }
 
-    fn checkout(&self, scope: &CompletionScope) -> Option<hermes_core::git::Checkout> {
+    fn checkout(&self, scope: &CompletionScope) -> Option<athena_core::git::Checkout> {
         *self
             .checkout_reads
             .lock()

@@ -3,7 +3,7 @@
 //! things sit at three window sizes with long model names and huge figures. The same page over a
 //! real core and a temporary data folder is in `real_tests.rs`.
 
-use hermes_core::usage::{Bucket, DayRow, ModelRow, PurposeRow, UsageReport};
+use athena_core::usage::{Bucket, DayRow, ModelRow, PurposeRow, UsageReport};
 
 use super::super::Section;
 use super::super::spec::{Block, GroupSpec, Stat, Table};
@@ -140,7 +140,7 @@ fn every_purpose_has_a_label_and_an_unknown_one_keeps_its_name() {
     assert_eq!(purpose_label("main"), "Main turn");
     assert_eq!(purpose_label("btw"), "Side question (/btw)");
     assert_eq!(purpose_label("future"), "future");
-    for purpose in hermes_llm::observer::Purpose::ALL {
+    for purpose in athena_llm::observer::Purpose::ALL {
         let name = purpose.as_str();
         assert_ne!(purpose_label(name), name, "{purpose:?}");
     }

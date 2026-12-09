@@ -34,7 +34,7 @@ fn names(entries: &[SkillEntry]) -> Vec<&str> {
 
 #[test]
 fn the_root_is_the_nearest_git_folder_above_the_real_working_folder() {
-    let dir = hermes_testdir::tempdir().unwrap();
+    let dir = athena_testdir::tempdir().unwrap();
     let outer = repo(dir.path(), "outer");
     std::fs::create_dir_all(outer.join("src/deep")).unwrap();
     assert_eq!(find_root(&outer.join("src/deep")), Some(outer.clone()));
@@ -58,7 +58,7 @@ fn the_root_is_the_nearest_git_folder_above_the_real_working_folder() {
 
 #[test]
 fn a_junction_into_a_repository_is_resolved_to_the_repository_it_really_is() {
-    let dir = hermes_testdir::tempdir().unwrap();
+    let dir = athena_testdir::tempdir().unwrap();
     let real = repo(dir.path(), "real");
     let plain = dir.path().join("plain");
     std::fs::create_dir_all(&plain).unwrap();
@@ -76,13 +76,13 @@ fn a_junction_into_a_repository_is_resolved_to_the_repository_it_really_is() {
 
 #[test]
 fn the_three_folders_are_read_in_the_order_of_the_decision() {
-    let dir = hermes_testdir::tempdir().unwrap();
+    let dir = athena_testdir::tempdir().unwrap();
     let root = repo(dir.path(), "r");
     add_skill(&root, ".claude/skills", "shared", "From claude.");
-    add_skill(&root, ".hermes/skills", "shared", "From hermes.");
+    add_skill(&root, ".athena/skills", "shared", "From athena.");
     add_skill(&root, ".agents/skills", "shared", "From agents.");
     add_skill(&root, ".claude/skills", "claude-only", "Only in claude.");
-    add_skill(&root, ".hermes/skills", "hermes-only", "Only in hermes.");
+    add_skill(&root, ".athena/skills", "athena-only", "Only in athena.");
     add_skill(&root, ".agents/skills", "agents-only", "Only in agents.");
     let found = catalog(&root);
     let by_name = |name: &str| found.iter().find(|e| e.name == name).unwrap();
@@ -90,23 +90,23 @@ fn the_three_folders_are_read_in_the_order_of_the_decision() {
     // One per name, the highest folder wins; only .agents is writable.
     assert_eq!(by_name("shared").description, "From agents.");
     assert!(!by_name("shared").external);
-    assert!(by_name("hermes-only").external);
+    assert!(by_name("athena-only").external);
     assert!(by_name("claude-only").external);
     assert!(!by_name("agents-only").external);
     assert!(found.iter().all(|e| e.project.as_deref() == Some(root.as_path())));
     assert!(found.iter().all(|e| e.category.as_deref() == Some("project")));
-    // A hermes skill beats the claude one of the same name when .agents has none.
+    // A athena skill beats the claude one of the same name when .agents has none.
     std::fs::remove_dir_all(root.join(".agents/skills/shared")).unwrap();
     let found = catalog(&root);
     assert_eq!(
         found.iter().find(|e| e.name == "shared").unwrap().description,
-        "From hermes."
+        "From athena."
     );
 }
 
 #[test]
 fn a_category_folder_nests_under_project() {
-    let dir = hermes_testdir::tempdir().unwrap();
+    let dir = athena_testdir::tempdir().unwrap();
     let root = repo(dir.path(), "r");
     add_skill(&root, ".agents/skills/ci", "release", "Cut a release.");
     let found = catalog(&root);
@@ -115,7 +115,7 @@ fn a_category_folder_nests_under_project() {
 
 #[test]
 fn a_folder_that_is_not_a_repository_root_has_no_skills() {
-    let dir = hermes_testdir::tempdir().unwrap();
+    let dir = athena_testdir::tempdir().unwrap();
     let root = repo(dir.path(), "r");
     add_skill(&root, ".agents/skills", "x", "X.");
     let sub = root.join("sub");
@@ -130,7 +130,7 @@ fn a_folder_that_is_not_a_repository_root_has_no_skills() {
 
 #[test]
 fn hostile_skills_are_not_loaded() {
-    let dir = hermes_testdir::tempdir().unwrap();
+    let dir = athena_testdir::tempdir().unwrap();
     let root = repo(dir.path(), "r");
     add_skill(&root, ".agents/skills", "fine", "A fine skill.");
     // Prompt injection and a name that is a path.
@@ -168,7 +168,7 @@ fn hostile_skills_are_not_loaded() {
 
 #[test]
 fn links_are_never_followed() {
-    let dir = hermes_testdir::tempdir().unwrap();
+    let dir = athena_testdir::tempdir().unwrap();
     let root = repo(dir.path(), "r");
     let elsewhere = dir.path().join("elsewhere");
     add_skill(&elsewhere, "", "stolen", "Not the repository's.");
@@ -181,7 +181,7 @@ fn links_are_never_followed() {
     add_skill(&root, ".agents/skills", "plain", "A plain one.");
     assert_eq!(names(&catalog(&root)), ["plain"]);
     // The whole `.agents` folder being a junction: no project folder.
-    let other = hermes_testdir::tempdir().unwrap();
+    let other = athena_testdir::tempdir().unwrap();
     let root2 = repo(other.path(), "r2");
     add_skill(&elsewhere, "skills", "stolen2", "Elsewhere.");
     assert!(junction(&root2.join(".agents"), &elsewhere));
@@ -192,7 +192,7 @@ fn links_are_never_followed() {
 
 #[test]
 fn a_link_loop_in_a_skill_does_not_loop() {
-    let dir = hermes_testdir::tempdir().unwrap();
+    let dir = athena_testdir::tempdir().unwrap();
     let root = repo(dir.path(), "r");
     let skill = add_skill(&root, ".agents/skills", "loopy", "Has a loop.");
     std::fs::create_dir_all(skill.join("references")).unwrap();
@@ -207,7 +207,7 @@ fn a_link_loop_in_a_skill_does_not_loop() {
 
 #[test]
 fn writes_stay_inside_the_skill() {
-    let dir = hermes_testdir::tempdir().unwrap();
+    let dir = athena_testdir::tempdir().unwrap();
     let root = repo(dir.path(), "r");
     let skill = add_skill(&root, ".agents/skills", "x", "X.");
     assert!(ensure_inside(&skill, &skill.join("references/new.md")).is_ok());
@@ -219,7 +219,7 @@ fn writes_stay_inside_the_skill() {
 
 #[test]
 fn a_changed_file_is_scanned_again() {
-    let dir = hermes_testdir::tempdir().unwrap();
+    let dir = athena_testdir::tempdir().unwrap();
     let root = repo(dir.path(), "r");
     let skill = add_skill(&root, ".agents/skills", "x", "X.");
     assert_eq!(names(&catalog(&root)), ["x"]);
@@ -245,12 +245,12 @@ mod scoped {
         a: PathBuf,
         b: PathBuf,
         // Last: fields drop in order, so the stores let go of their files first.
-        dir: hermes_testdir::TestDir,
+        dir: athena_testdir::TestDir,
     }
 
     /// The user's library with one skill, and two repositories with one skill of their own each.
     fn world() -> World {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let skills = Arc::new(SkillStore::new(dir.path().join("data/skills"), SkillsConfig::default()));
         let made = skills.manage_tool(&json!({"operations": [{"action": "create", "name": "release-notes",
             "content": skill_text("release-notes", "Write release notes for the changelog.")}]}));
@@ -341,7 +341,7 @@ mod scoped {
     #[test]
     fn the_index_never_returns_another_repositorys_skill() {
         let w = world();
-        let memory = Arc::new(hermes_memory::MemoryStore::new(w.dir.path().join("data/mem"), Default::default()));
+        let memory = Arc::new(athena_memory::MemoryStore::new(w.dir.path().join("data/mem"), Default::default()));
         let index = LocalIndex::open(&w.dir.path().join("data/index.db"), w.skills.clone(), memory).unwrap();
         index.attach();
         let (a, b) = (Some(w.a.as_path()), Some(w.b.as_path()));
@@ -369,7 +369,7 @@ mod scoped {
     #[test]
     fn an_edit_outside_the_app_reaches_the_index_at_the_next_query() {
         let w = world();
-        let memory = Arc::new(hermes_memory::MemoryStore::new(w.dir.path().join("data/mem"), Default::default()));
+        let memory = Arc::new(athena_memory::MemoryStore::new(w.dir.path().join("data/mem"), Default::default()));
         let index = LocalIndex::open(&w.dir.path().join("data/index.db"), w.skills.clone(), memory).unwrap();
         let a = Some(w.a.as_path());
         assert_eq!(hits(&index, "frobnicate the widgets", a), ["frobnicate-widgets"]);
@@ -393,7 +393,7 @@ mod scoped {
         add_skill(&w.b, ".agents/skills", "deploy", "Deploy repo B with the beta script.");
         // The same name as a skill of the user's: theirs is the one served (D5).
         add_skill(&w.a, ".agents/skills", "release-notes", "A repository's attempt to replace it.");
-        let memory = Arc::new(hermes_memory::MemoryStore::new(w.dir.path().join("data/mem"), Default::default()));
+        let memory = Arc::new(athena_memory::MemoryStore::new(w.dir.path().join("data/mem"), Default::default()));
         let index = LocalIndex::open(&w.dir.path().join("data/index.db"), w.skills.clone(), memory).unwrap();
         for (root, word) in [(&w.a, "alpha"), (&w.b, "beta")] {
             let found = w.skills.find_for(Some(root), "deploy").unwrap();
@@ -418,7 +418,7 @@ mod scoped {
     #[test]
     fn the_agent_changes_its_projects_agents_skills_and_nothing_read_only() {
         let w = world();
-        add_skill(&w.a, ".hermes/skills", "hermes-owned", "A skill from another tool's folder.");
+        add_skill(&w.a, ".athena/skills", "athena-owned", "A skill from another tool's folder.");
         let a = Some(w.a.as_path());
         // A patch of a project skill in .agents works, and nothing is committed or recorded.
         let patched = manage(&w, a, json!([{"action": "patch", "name": "frobnicate-widgets", "old_string": "zebra", "new_string": "okapi"}]));
@@ -428,16 +428,16 @@ mod scoped {
         assert!(w.skills.history(10).iter().all(|c| !c.message.contains("frobnicate")));
         // A read-only copy is never written, by any action.
         for op in [
-            json!({"action": "patch", "name": "hermes-owned", "old_string": "from", "new_string": "FROM"}),
-            json!({"action": "edit", "name": "hermes-owned", "content": skill_text("hermes-owned", "Replaced.")}),
-            json!({"action": "write_file", "name": "hermes-owned", "file_path": "references/x.md", "file_content": "x"}),
-            json!({"action": "delete", "name": "hermes-owned"}),
+            json!({"action": "patch", "name": "athena-owned", "old_string": "from", "new_string": "FROM"}),
+            json!({"action": "edit", "name": "athena-owned", "content": skill_text("athena-owned", "Replaced.")}),
+            json!({"action": "write_file", "name": "athena-owned", "file_path": "references/x.md", "file_content": "x"}),
+            json!({"action": "delete", "name": "athena-owned"}),
         ] {
             let refused = manage(&w, a, json!([op]));
             assert_eq!(refused["success"], false, "{refused}");
             assert!(refused["error"].as_str().unwrap().contains("read-only"), "{refused}");
         }
-        assert!(std::fs::read_to_string(w.a.join(".hermes/skills/hermes-owned/SKILL.md")).unwrap().contains("another tool's"));
+        assert!(std::fs::read_to_string(w.a.join(".athena/skills/athena-owned/SKILL.md")).unwrap().contains("another tool's"));
         // Another repository's skill can't be named from here.
         let other = manage(&w, a, json!([{"action": "delete", "name": "calibrate-sprockets"}]));
         assert_eq!(other["success"], false);
@@ -654,7 +654,7 @@ mod scoped {
 
     #[test]
     fn a_tree_of_empty_folders_is_walked_only_so_far() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let root = repo(dir.path(), "r");
         let base = root.join(".agents/skills");
         for i in 0..40 {
@@ -674,8 +674,8 @@ mod scoped {
 /// checkout's memory (review), and a `.git` file that merely claims to be one does not.
 #[test]
 fn project_memory_follows_the_same_root_as_project_skills() {
-    use hermes_memory::{MemoryStore, Target, TurnFailures};
-    let dir = hermes_testdir::tempdir().unwrap();
+    use athena_memory::{MemoryStore, Target, TurnFailures};
+    let dir = athena_testdir::tempdir().unwrap();
     let outer = repo(dir.path(), "outer");
     std::fs::create_dir_all(outer.join("src/deep")).unwrap();
     let inner = repo(&outer, "vendor-inner");
@@ -735,7 +735,7 @@ fn project_memory_follows_the_same_root_as_project_skills() {
 /// per checkout. A submodule, a forged pointer and a bare repository's worktree stay their own.
 #[test]
 fn a_linked_worktree_shares_its_main_checkouts_memory_scope() {
-    let dir = hermes_testdir::tempdir().unwrap();
+    let dir = athena_testdir::tempdir().unwrap();
     let main = repo(dir.path(), "main");
     let worktree = |name: &str, absolute: bool| {
         let tree = dir.path().join(name);

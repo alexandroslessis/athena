@@ -1,4 +1,4 @@
-"""Trim the full canonical model catalog to what hermes-rs reads (CP14.2).
+"""Trim the full canonical model catalog to what athena reads (CP14.2).
 
 Input: the full catalog (Goose's `canonical_models.json`, built from models.dev; the last
 full copy is in git at a7c24dc: `git show a7c24dc:crates/llm/src/canonical/data/canonical_models.json`).

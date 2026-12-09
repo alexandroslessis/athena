@@ -3,12 +3,10 @@
 //! `"thought_level"` are the ones Zed shows as pickers) and the last a "mode". Pure: builds the
 //! JSON the editor shows from what the gateway answers, and reads what it picks.
 //!
-//! Hermes: `acp_adapter/model_catalog.py` (`build_model_state`, `encode_model_choice`),
-//! `acp_adapter/modes.py` and `gateway_server.py` (`set_config_option`, `set_session_mode`). Our
-//! modes are the session's [`ApprovalMode`]: Auto, Manual, Accept edits, Plan and YOLO (the
-//! first four as Claude Code names them, the last Hermes's `/yolo`).
+//! Our modes are the session's [`ApprovalMode`]: Auto, Manual, Accept edits, Plan and YOLO (the
+//! first four as Claude Code names them, the last `/yolo`).
 
-use hermes_tools::ApprovalMode;
+use athena_tools::ApprovalMode;
 use serde_json::{Value, json};
 
 /// The modes, in the order the editor lists them: id, name, description.
@@ -17,7 +15,7 @@ const MODES: [(ApprovalMode, &str, &str, &str); 5] = [
         ApprovalMode::Auto,
         "auto",
         "Auto",
-        "Hermes handles permission decisions: a reviewer model judges risky commands",
+        "Athena handles permission decisions: a reviewer model judges risky commands",
     ),
     (
         ApprovalMode::Manual,
@@ -60,7 +58,7 @@ pub fn parse_mode(id: &str) -> Option<ApprovalMode> {
         .map(|(mode, ..)| *mode)
 }
 
-/// The efforts the editor offers: Hermes's own list (`REASONING_EFFORTS` in its frontend, with
+/// The efforts the editor offers: the own list (`REASONING_EFFORTS` in its frontend, with
 /// "Thinking" off as `off`), the same for every model as there. A level a model doesn't know is
 /// the provider's to clamp or refuse.
 const EFFORTS: [(&str, &str); 8] = [
@@ -74,7 +72,7 @@ const EFFORTS: [(&str, &str); 8] = [
     ("ultra", "Ultra"),
 ];
 
-/// What the effort picker shows when nothing was picked and Settings has none: Hermes's default.
+/// What the effort picker shows when nothing was picked and Settings has none: the default.
 pub const DEFAULT_EFFORT: &str = "medium";
 
 /// The commands the gateway runs for `slash.exec` that its `commands.catalog` doesn't list (the
@@ -175,7 +173,7 @@ pub fn mode_option(current: ApprovalMode) -> Value {
 }
 
 /// The effort picker; `current` is the gateway's effort for the session (`""`: nothing picked
-/// and none in Settings, shown as Hermes's default; `none`: thinking off).
+/// and none in Settings, shown; `none`: thinking off).
 pub fn effort_option(current: &str) -> Value {
     let current = match current {
         "" => DEFAULT_EFFORT,

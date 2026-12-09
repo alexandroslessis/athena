@@ -1,9 +1,8 @@
-//! Hermes's turn-loop guards as pure logic: tool-name repair (`agent_runtime_helpers.repair_tool_call`),
-//! the tool-call loop guardrails (`agent/tool_guardrails.py`) and the repetition detector
-//! (`agent/repetition_guard.py`). Ported from Hermes (MIT); the runtime decides what each verdict does.
+//! The turn-loop guards as pure logic: tool-name repair, the tool-call loop
+//! guardrails and the repetition detector. The runtime decides what each verdict does.
 //!
-//! The desktop app is an attended surface, so like Hermes's CLI/desktop the guardrails only warn:
-//! hard stops are Hermes's opt-in for interactive platforms and stay off here.
+//! The desktop app is an attended surface, so like the CLI/desktop the guardrails only warn:
+//! hard stops are the opt-in for interactive platforms and stay off here.
 
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -276,7 +275,7 @@ fn result_hash(result: &str) -> u64 {
     }
 }
 
-/// Hermes's fallback failure classifier: a terminal call fails on a nonzero exit code; a JSON
+/// The fallback failure classifier: a terminal call fails on a nonzero exit code; a JSON
 /// object fails on `success: false` or an `error` field; anything else on an error flag.
 pub fn classify_failure(tool: &str, result: &str, is_error: bool) -> bool {
     let parsed: Option<Value> = serde_json::from_str(result).ok();
@@ -310,7 +309,7 @@ pub struct Observation {
     pub notes: Vec<String>,
 }
 
-/// Per-turn tool-call loop detector (Hermes's `ToolCallGuardrailController`, warn-only).
+/// Per-turn tool-call loop detector.
 #[derive(Default)]
 pub struct ToolGuardrails {
     exact_failures: HashMap<Signature, usize>,
@@ -357,7 +356,7 @@ impl ToolGuardrails {
         let mut notice = None;
         if !repeatable && count >= IDENTICAL_CALL_THRESHOLD {
             notice = Some(format!(
-                "[hermes note: this is the {} consecutive identical call to {tool} with identical \
+                "[athena note: this is the {} consecutive identical call to {tool} with identical \
                  arguments returning the same result. Do not repeat it — change arguments, use a \
                  different tool, or proceed with what you have.]",
                 ordinal(count)
@@ -371,7 +370,7 @@ impl ToolGuardrails {
         if notice.is_none() {
             if let Some((period, laps)) = self.identical_cycle() {
                 notice = Some(format!(
-                    "[hermes note: the last {laps} rounds repeated the same cycle of {period} tool \
+                    "[athena note: the last {laps} rounds repeated the same cycle of {period} tool \
                      calls (ending with {tool}) with identical arguments and identical results. Do \
                      not repeat the batch — change arguments, use a different tool, or proceed \
                      with what you have.]"
@@ -391,7 +390,7 @@ impl ToolGuardrails {
                 format!(" (tool_call_id {})", self.streak_first_call)
             };
             observation.stub = Some(format!(
-                "[hermes note: this result is byte-identical to the {tool} result earlier this \
+                "[athena note: this result is byte-identical to the {tool} result earlier this \
                  turn{reference}. Refer to that result; it has not changed. Args: {preview}]"
             ));
         }

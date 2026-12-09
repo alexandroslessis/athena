@@ -30,8 +30,6 @@
 //! screenshots: `composer-model-picker-permission.png` and `app-thread-dark.png` for the card the
 //! drawer sits on (t3code has no capture of a pending approval or question; see
 //! `docs/native-ui/reference/t3code/README.md`).
-//! Hermes (Tauri page): `apps/desktop/src/components/assistant-ui/tool/approval.tsx` (Run / Deny,
-//! the queue's "1 / 2"), `lib/keybinds/approval-keys.ts`.
 
 use crate::menu::FieldMenu as _;
 use crate::design::a11y::AccessibleExt as _;
@@ -967,7 +965,7 @@ impl ComposerView {
 pub fn always_words(reason: &str) -> String {
     format!(
         "Always allow commands flagged \u{201c}{}\u{201d}? This adds the pattern to your permanent \
-         allowlist: Hermes won\u{2019}t ask again for commands like this, in this thread or any \
+         allowlist: Athena won\u{2019}t ask again for commands like this, in this thread or any \
          other, until you remove it.",
         super::ask::one_line(&visible(reason).0, 120)
     )

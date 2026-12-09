@@ -10,7 +10,7 @@
 //!   sizes.
 //!
 //! The pictures themselves are artefacts for a person (or a subagent) to look at, not baselines:
-//! `cargo test -p hermes-native --features snapshots -- --ignored other_scales` writes them to
+//! `cargo test -p athena --features snapshots -- --ignored other_scales` writes them to
 //! `<target>/snapshots/scale-100/` and `scale-150/`.
 
 use std::collections::BTreeSet;

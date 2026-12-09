@@ -19,13 +19,10 @@
 //! t3code: `apps/web/src/composer-logic.ts` (`detectComposerTrigger`: a trigger is the word before
 //! the caret that starts with `@` or `/`), `composer-editor-mentions.ts` (a reference becomes a
 //! chip), `components/chat/ComposerCommandMenu.tsx` (the entries: icon, label, description).
-//!
-//! Hermes: `tui_gateway/methods_complete.py` (`complete.path`, `complete.slash`: the entries and
-//! their `text`), `hermes_cli/commands.py` (the commands).
 
 use std::ops::Range;
 
-use hermes_tools::references::{format_value, spans};
+use athena_tools::references::{format_value, spans};
 
 // --- where the user is typing ----------------------------------------------------------------
 

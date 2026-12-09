@@ -4,8 +4,7 @@
 //! model's context window and vision support as its provider lists them, the provider a session
 //! talks to, the options a turn runs with, the model picker and switching a model.
 //!
-//! Hermes: `tui_gateway/server.py` (`config.*`, `setup.*`), `tui_gateway/methods_session.py`.
-//! Backend, ours (it may deviate from Hermes): which keys exist and what they put on the runtime is
+//! Backend, ours: which keys exist and what they put on the runtime is
 //! `desktop-config.json` (`config.rs`) and `config.json` (`providers.rs`).
 //!
 //! Typed calls; the page's `config.get`, `config.set`, `setup.*` and `model.options` JSON, the
@@ -18,15 +17,14 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
-use hermes_llm::discovery::DiscoveredModel;
-use hermes_runtime::{ProviderConfig, TurnOptions};
+use athena_llm::discovery::DiscoveredModel;
+use athena_runtime::{ProviderConfig, TurnOptions};
 use serde_json::Value;
 
 use crate::Core;
 use crate::providers::{ProviderSettings, Settings};
 
-/// The window assumed for a model whose provider doesn't list one (Hermes's
-/// `DEFAULT_FALLBACK_CONTEXT`).
+/// The window assumed for a model whose provider doesn't list one.
 pub use crate::commands::FALLBACK_CONTEXT;
 
 /// What a provider's listing (or the bundled catalog) says about a model.
@@ -174,26 +172,6 @@ impl std::fmt::Display for RouteError {
 
 impl std::error::Error for RouteError {}
 
-/// Why imported sessions have nothing to talk to.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ImportRouteError {
-    NoEndpoint,
-    NoModel,
-}
-
-impl std::fmt::Display for ImportRouteError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            ImportRouteError::NoEndpoint => {
-                "Set up an endpoint first (Settings ▸ Providers): imported sessions use it."
-            }
-            ImportRouteError::NoModel => "Choose a model first: imported sessions use it.",
-        })
-    }
-}
-
-impl std::error::Error for ImportRouteError {}
-
 /// A model pick: the model picker's `config.set model "<model> --provider <id> [--session]"`.
 #[derive(Debug, Clone)]
 pub struct ModelSwitch {
@@ -222,8 +200,8 @@ pub struct ModelSwitched {
 pub fn provider_limits(
     settings: &Settings,
     record: &Value,
-) -> Vec<hermes_runtime::ledger::ProviderLimit> {
-    use hermes_runtime::ledger::ProviderLimit;
+) -> Vec<athena_runtime::ledger::ProviderLimit> {
+    use athena_runtime::ledger::ProviderLimit;
     let mut merged: std::collections::BTreeMap<String, ProviderLimit> = settings
         .providers
         .iter()
@@ -283,7 +261,7 @@ impl Core {
         self.apply_approvals_mode(&config.value("approvals.mode"));
         // Variables the terminal keeps although their names look like secrets (`terminal.
         // env_passthrough`; everything with KEY/TOKEN/SECRET/PASSWORD/AUTH... is dropped).
-        hermes_tools::set_env_passthrough(
+        athena_tools::set_env_passthrough(
             config
                 .value("terminal.env_passthrough")
                 .as_array()
@@ -303,13 +281,13 @@ impl Core {
         // low integrity; each result says "sandbox=low: ran in PowerShell, not bash"), and the
         // workspace, scratch and cache folders are labelled Low (`sandbox-labels.json`; undone
         // with `/sandbox remove-labels`).
-        hermes_tools::set_sandbox(hermes_tools::Sandbox::from_config(
+        athena_tools::set_sandbox(athena_tools::Sandbox::from_config(
             &config.value("terminal.sandbox"),
         ));
         // Folders the user lets sandboxed commands write to (`terminal.sandbox_grants`: a list of
         // absolute paths; config record only): labelled Low by the next `low` command, with the
         // same record and refusals as the workspace.
-        hermes_tools::set_sandbox_grants(sandbox_grants(&config.value("terminal.sandbox_grants")));
+        athena_tools::set_sandbox_grants(sandbox_grants(&config.value("terminal.sandbox_grants")));
         // Each provider's daily request limit and where its day starts, for the request ledger
         // and its governor (`provider_limits`).
         self.runtime.ledger().configure(provider_limits(
@@ -319,7 +297,7 @@ impl Core {
         // The budget profile and its overrides (`budget.*`): knobs for the next turn; the prompt
         // wording and the skills block they pick apply to sessions made after this.
         self.runtime
-            .set_budget(hermes_runtime::budget::from_config(&config.value("budget")));
+            .set_budget(athena_runtime::budget::from_config(&config.value("budget")));
         // Backend v2 Phase 8: the curator's merge and repair proposals apply at once instead of
         // waiting in Pending (off by default).
         self.runtime
@@ -330,7 +308,7 @@ impl Core {
             .set_enabled(config.value("checkpoints.enabled") != false);
         // Settings ▸ Memory: which files new sessions keep and get, their sizes, approvals.
         let memory = config.value("memory");
-        let defaults = hermes_memory::MemoryConfig::default();
+        let defaults = athena_memory::MemoryConfig::default();
         let flag = |key: &str, default: bool| memory[key].as_bool().unwrap_or(default);
         let size = |key: &str, default: usize| {
             memory[key]
@@ -340,7 +318,7 @@ impl Core {
         };
         self.runtime
             .memory()
-            .set_config(hermes_memory::MemoryConfig {
+            .set_config(athena_memory::MemoryConfig {
                 memory_enabled: flag("memory_enabled", defaults.memory_enabled),
                 user_profile_enabled: flag("user_profile_enabled", defaults.user_profile_enabled),
                 memory_char_limit: size("memory_char_limit", defaults.memory_char_limit),
@@ -351,7 +329,7 @@ impl Core {
                     .as_u64()
                     .map(|n| n as usize)
                     .filter(|n| {
-                        (hermes_memory::PROJECT_LIMIT_MIN..=hermes_memory::PROJECT_LIMIT_MAX)
+                        (athena_memory::PROJECT_LIMIT_MIN..=athena_memory::PROJECT_LIMIT_MAX)
                             .contains(n)
                     })
                     .unwrap_or(defaults.project_char_limit),
@@ -377,7 +355,7 @@ impl Core {
         self.auto_archive(days);
     }
 
-    /// Hermes's `approvals.mode` on the runtime's policy: manual asks, smart has a reviewer model
+    /// The `approvals.mode` on the runtime's policy: manual asks, smart has a reviewer model
     /// judge first, off runs flagged commands (hardline ones never run).
     fn apply_approvals_mode(&self, mode: &Value) {
         let approvals = self.runtime.approvals();
@@ -438,15 +416,15 @@ impl Core {
         let settings = Settings::load(&self.data_dir);
         let record = self.runtime.store().session(session).ok().flatten();
         let context = |provider: &str, model: &str| self.known_context(provider, model);
-        // Only a picked effort is sent; unset leaves the provider's default (as Hermes).
+        // Only a picked effort is sent; unset leaves the provider's default.
         let effort = self
             .picked_effort(session)
-            // "ultra" is Hermes's own step above max: the wire has no more than max.
+            // "ultra" is the own step above max: the wire has no more than max.
             .map(|e| if e == "ultra" { "max".to_string() } else { e });
         let mut aux = crate::aux_models::runtime_models(&settings, &context);
         // "Inherit main model effort" (the Auxiliary page's default): compression and the
         // background review think as hard as the chat. The approval judge and titles keep
-        // reasoning off unless picked, as Hermes runs them.
+        // reasoning off unless picked.
         for job in [&mut aux.compression, &mut aux.review]
             .into_iter()
             .flatten()
@@ -557,7 +535,7 @@ impl Core {
             .and_then(|id| self.runtime.store().session(id).ok().flatten());
         if let Some(record) = &record {
             let moves = record.model != model || record.provider != provider;
-            // Mid-reply: the pick applies from the next turn on (Hermes's deferred pick); it
+            // Mid-reply: the pick applies from the next turn on; it
             // shows as the session's model right away. Picking the running model again
             // withdraws an earlier pick. "Is a turn running" and keeping the pick are one step
             // of the session's actor: a turn ending in between gets the switch now instead,
@@ -626,7 +604,7 @@ impl Core {
     }
 
     /// A model's context window, as its provider lists it (remembered once the provider has
-    /// answered), else Hermes's fallback for an unknown window.
+    /// answered), else the fallback for an unknown window.
     pub async fn context_length(&self, provider: &str, model: &str) -> usize {
         let settings = Settings::load(&self.data_dir);
         if let Some(length) = settings.provider(provider).and_then(|p| p.context_length) {
@@ -650,7 +628,7 @@ impl Core {
             return known;
         }
         // A server of one's own on the LAN may need no key.
-        let listed = if entry.ready() || hermes_llm::discovery::is_local_network(endpoint) {
+        let listed = if entry.ready() || athena_llm::discovery::is_local_network(endpoint) {
             entry.runtime().list_models().await.ok()
         } else {
             None
@@ -711,7 +689,7 @@ impl Core {
         self.models.clear();
     }
 
-    /// Whether attached images go to the model as images (Hermes's `agent.image_input_mode`:
+    /// Whether attached images go to the model as images (the `agent.image_input_mode`:
     /// `native` always, `text` never, `auto` when the model takes them: what the user said of
     /// this model ([`crate::model_overrides`]), else what its endpoint or the catalog says).
     /// Otherwise the prompt names the image's path, for `vision_analyze`.
@@ -763,20 +741,6 @@ impl Core {
             .ok_or_else(|| RouteError::NoSession(id.to_string()))?;
         Ok(provider_of(settings, &record.provider)?.runtime())
     }
-
-    /// What imported sessions talk to: the default endpoint and model.
-    pub fn import_route(
-        &self,
-        settings: &Settings,
-    ) -> Result<(ProviderConfig, String), ImportRouteError> {
-        let provider = settings.active().ok_or(ImportRouteError::NoEndpoint)?;
-        let model = settings
-            .model
-            .clone()
-            .or_else(|| provider.default_model.clone())
-            .ok_or(ImportRouteError::NoModel)?;
-        Ok((provider.runtime(), model))
-    }
 }
 
 /// A session's own provider, else the default one.
@@ -797,7 +761,7 @@ mod tests {
     }
 
     fn limit_of(
-        limits: &[hermes_runtime::ledger::ProviderLimit],
+        limits: &[athena_runtime::ledger::ProviderLimit],
         id: &str,
     ) -> Option<(Option<u32>, i32)> {
         limits

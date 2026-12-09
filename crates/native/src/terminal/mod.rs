@@ -1,4 +1,4 @@
-//! The terminal (Phase 6, CP6.3): the core's shells (`hermes_core::terminal`, through the
+//! The terminal (Phase 6, CP6.3): the core's shells (`athena_core::terminal`, through the
 //! backend seam [`session::Pty`]) emulated by `alacritty_terminal` ([`emulator`]) and drawn by our
 //! own GPUI view ([`view`]), as t3code's bottom drawer (`Ctrl+J`) and as a right-panel tab, several
 //! per thread ([`group`]).

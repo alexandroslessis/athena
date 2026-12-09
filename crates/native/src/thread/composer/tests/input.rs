@@ -132,13 +132,13 @@ impl Rig {
     }
 }
 
-fn png_file(dir: &hermes_testdir::TestDir, name: &str, w: u32, h: u32) -> std::path::PathBuf {
+fn png_file(dir: &athena_testdir::TestDir, name: &str, w: u32, h: u32) -> std::path::PathBuf {
     let path = dir.path().join(name);
     std::fs::write(&path, attach::test_png(w, h)).unwrap();
     path
 }
 
-fn text_file(dir: &hermes_testdir::TestDir, name: &str, text: &str) -> std::path::PathBuf {
+fn text_file(dir: &athena_testdir::TestDir, name: &str, text: &str) -> std::path::PathBuf {
     let path = dir.path().join(name);
     std::fs::write(&path, text).unwrap();
     path
@@ -601,7 +601,7 @@ fn the_command_list_follows_the_core_catalog() {
 
 #[core::prelude::v1::test]
 fn a_picked_image_shows_a_tile_with_a_thumbnail_and_can_be_removed() {
-    let dir = hermes_testdir::tempdir().unwrap();
+    let dir = athena_testdir::tempdir().unwrap();
     let mut rig = rig();
     let path = png_file(&dir, "shot.png", 400, 300);
     rig.add(vec![path_source(&path)]);
@@ -631,7 +631,7 @@ fn a_picked_image_shows_a_tile_with_a_thumbnail_and_can_be_removed() {
 
 #[core::prelude::v1::test]
 fn another_file_is_a_row_with_its_name_and_size() {
-    let dir = hermes_testdir::tempdir().unwrap();
+    let dir = athena_testdir::tempdir().unwrap();
     let mut rig = rig();
     let path = text_file(&dir, "notes.txt", &"x".repeat(1536));
     rig.add(vec![path_source(&path)]);
@@ -651,7 +651,7 @@ fn another_file_is_a_row_with_its_name_and_size() {
 
 #[core::prelude::v1::test]
 fn the_same_file_twice_is_attached_once_with_a_notice() {
-    let dir = hermes_testdir::tempdir().unwrap();
+    let dir = athena_testdir::tempdir().unwrap();
     let mut rig = rig();
     let path = png_file(&dir, "a.png", 20, 20);
     rig.add(vec![path_source(&path), path_source(&path)]);
@@ -673,12 +673,12 @@ fn the_same_file_twice_is_attached_once_with_a_notice() {
 
 #[core::prelude::v1::test]
 fn what_the_core_refuses_is_a_toast_with_its_sentence_and_nothing_is_attached() {
-    let dir = hermes_testdir::tempdir().unwrap();
+    let dir = athena_testdir::tempdir().unwrap();
     let mut rig = rig();
     // Over the core's 16 MiB (a sparse file: nothing like that is written).
     let huge = dir.path().join("huge.bin");
     let file = std::fs::File::create(&huge).unwrap();
-    file.set_len(hermes_core::attachments::MAX_FILE_BYTES + 1)
+    file.set_len(athena_core::attachments::MAX_FILE_BYTES + 1)
         .unwrap();
     drop(file);
     let folder = dir.path().join("sub");
@@ -709,7 +709,7 @@ fn what_the_core_refuses_is_a_toast_with_its_sentence_and_nothing_is_attached() 
 
 #[core::prelude::v1::test]
 fn a_message_takes_at_most_the_limit_and_says_so() {
-    let dir = hermes_testdir::tempdir().unwrap();
+    let dir = athena_testdir::tempdir().unwrap();
     let mut rig = rig();
     let sources: Vec<_> = (0..MAX_ATTACHMENTS + 3)
         .map(|n| path_source(&text_file(&dir, &format!("f{n}.txt"), &format!("{n}"))))
@@ -759,7 +759,7 @@ fn pasted_bytes_that_are_no_image_are_refused() {
 /// The row of a prompt just sent has its files at once.
 #[core::prelude::v1::test]
 fn the_row_of_a_sent_prompt_shows_its_files_when_the_turn_starts() {
-    let dir = hermes_testdir::tempdir().unwrap();
+    let dir = athena_testdir::tempdir().unwrap();
     let mut rig = rig();
     rig.add(vec![path_source(&text_file(&dir, "notes.pdf", "12345"))]);
     rig.model(|m, cx| m.send("read it", false, cx));
@@ -865,7 +865,7 @@ fn a_composer_made_while_its_threads_copy_runs_follows_it() {
 
 #[core::prelude::v1::test]
 fn the_paperclip_asks_the_picker_and_attaches_what_it_returns() {
-    let dir = hermes_testdir::tempdir().unwrap();
+    let dir = athena_testdir::tempdir().unwrap();
     let mut rig = rig();
     let chosen = vec![png_file(&dir, "one.png", 8, 8), text_file(&dir, "two.md", "# two")];
     let answer = chosen.clone();
@@ -897,7 +897,7 @@ fn the_paperclip_asks_the_picker_and_attaches_what_it_returns() {
 
 #[core::prelude::v1::test]
 fn a_send_carries_the_attachments_and_the_thread_shows_the_image() {
-    let dir = hermes_testdir::tempdir().unwrap();
+    let dir = athena_testdir::tempdir().unwrap();
     let mut rig = rig();
     let image = png_file(&dir, "shot.png", 64, 48);
     let file = text_file(&dir, "log.txt", "line");
@@ -929,7 +929,7 @@ fn a_send_carries_the_attachments_and_the_thread_shows_the_image() {
 
 #[core::prelude::v1::test]
 fn attachments_alone_can_be_sent() {
-    let dir = hermes_testdir::tempdir().unwrap();
+    let dir = athena_testdir::tempdir().unwrap();
     let mut rig = rig();
     rig.add(vec![path_source(&png_file(&dir, "only.png", 8, 8))]);
     assert_eq!(rig.text(), "");
@@ -944,7 +944,7 @@ fn attachments_alone_can_be_sent() {
 
 #[core::prelude::v1::test]
 fn a_refused_send_keeps_the_text_and_the_attachments() {
-    let dir = hermes_testdir::tempdir().unwrap();
+    let dir = athena_testdir::tempdir().unwrap();
     let mut rig = rig();
     rig.add(vec![path_source(&png_file(&dir, "keep.png", 8, 8))]);
     rig.type_text("hello");
@@ -957,7 +957,7 @@ fn a_refused_send_keeps_the_text_and_the_attachments() {
 
 #[core::prelude::v1::test]
 fn a_command_with_attachments_is_an_ordinary_prompt() {
-    let dir = hermes_testdir::tempdir().unwrap();
+    let dir = athena_testdir::tempdir().unwrap();
     let mut rig = rig();
     rig.add(vec![path_source(&png_file(&dir, "p.png", 8, 8))]);
     rig.type_text("/plan the thing");
@@ -968,7 +968,7 @@ fn a_command_with_attachments_is_an_ordinary_prompt() {
 
 #[core::prelude::v1::test]
 fn the_first_send_of_a_new_thread_carries_the_attachments_and_a_failure_gives_them_back() {
-    let dir = hermes_testdir::tempdir().unwrap();
+    let dir = athena_testdir::tempdir().unwrap();
     let mut rig = draft_rig();
     rig.add(vec![path_source(&png_file(&dir, "first.png", 8, 8))]);
     rig.set_text("go");
@@ -1149,7 +1149,7 @@ fn a_long_reference_is_cut_inside_a_narrow_card() {
 #[core::prelude::v1::test]
 fn the_strip_wraps_and_scrolls_with_many_files_at_three_widths() {
     for w in [640., 1100., 1920.] {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let mut rig = rig_with(Target::Thread("t1".into()), (w, 700.), |_: &FixtureBackend| {});
         let mut sources = Vec::new();
         for n in 0..14 {

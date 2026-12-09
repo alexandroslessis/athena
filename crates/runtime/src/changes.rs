@@ -6,8 +6,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use hermes_llm::conversation::message::{Message, MessageContent};
-use hermes_tools::checkpoints::Checkpoints;
+use athena_llm::conversation::message::{Message, MessageContent};
+use athena_tools::checkpoints::Checkpoints;
 
 use crate::commands::git;
 
@@ -332,7 +332,7 @@ mod tests {
             ),
         ];
         let cwd = Path::new(r"C:\proj");
-        let files = session_files(&hermes_llm::conversation::arcs(messages.clone()), cwd);
+        let files = session_files(&athena_llm::conversation::arcs(messages.clone()), cwd);
         assert_eq!(
             files,
             vec![

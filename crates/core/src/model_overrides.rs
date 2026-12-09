@@ -3,7 +3,7 @@
 //! the data folder, beside the shared store (its schema is frozen); the Tauri app reads the same
 //! file through [`crate::Core::sends_images`] and never writes it.
 //!
-//! Backend, ours: Hermes has `model.supports_vision` in its config for the one active model.
+//! Backend, ours: a vision flag per model, not one for the active model only.
 //!
 //! `{"vision": {"<provider id>": {"<model id>": true}}}`; keys this version doesn't know are
 //! kept as they are. A file that can't be read counts as empty and is not overwritten.
@@ -155,7 +155,7 @@ mod tests {
 
     #[test]
     fn decisions_are_kept_taken_back_and_other_keys_stay() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let data = dir.path();
         assert_eq!(vision(data, "ollama", "llava:7b"), None);
         std::fs::write(data.join(FILE), r#"{"later": 1}"#).unwrap();
@@ -176,7 +176,7 @@ mod tests {
 
     #[test]
     fn a_broken_file_is_not_overwritten() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         std::fs::write(dir.path().join(FILE), "{ nope").unwrap();
         assert_eq!(vision(dir.path(), "p", "m"), None);
         assert!(set_vision(dir.path(), "p", "m", Some(true)).is_err());

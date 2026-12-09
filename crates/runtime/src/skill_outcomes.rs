@@ -1,9 +1,9 @@
 //! How the turns a skill was used in went: Phase 8 of `docs/backend/PHASES.md` (CP8.1). Each use
 //! of a skill gets an outcome (`clean`, `corrected`, `undone`, `errored`) in the skill's record
-//! in `.usage.json` (`hermes_tools::curator`), so that a skill that keeps being corrected shows
+//! in `.usage.json` (`athena_tools::curator`), so that a skill that keeps being corrected shows
 //! up (CP8.3's curator repairs low performers) and the Skills screen can show a rate.
 //!
-//! Not in Hermes (`PORTING.md`: diverged). **Zero requests**: everything comes from what the
+//! **Zero requests**: everything comes from what the
 //! turn already has and from Phase 7's learning signals ([`crate::signals`]).
 //!
 //! ## What is a use
@@ -37,8 +37,8 @@
 //! The signals' `turn` numbers are renumbered by rewinds, as are these: after a rewind the old
 //! entries of the dropped turns are `undone`, and new turns reuse their numbers.
 
-use hermes_tools::SkillStore;
-use hermes_tools::curator::Outcome;
+use athena_tools::SkillStore;
+use athena_tools::curator::Outcome;
 
 use crate::signals::{Analysis, CallRecord, Signal, SignalKind, TurnBase};
 

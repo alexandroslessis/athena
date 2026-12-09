@@ -1,4 +1,4 @@
-//! Projects, after Hermes's `hermes_cli/projects_db.py`: a name and the folders it spans. The
+//! Projects: a name and the folders it spans. The
 //! first folder is the primary one, where new sessions start. A session belongs to the project
 //! with the longest folder that contains its working directory.
 
@@ -53,8 +53,7 @@ pub fn is_under(folder: &str, path: &str) -> bool {
                 .is_some_and(|rest| rest.starts_with('/')))
 }
 
-/// The project owning `cwd`: the one with the longest folder containing it (Hermes's
-/// `project_for_path`).
+/// The project owning `cwd`: the one with the longest folder containing it.
 pub fn project_for_path<'a>(projects: &'a [Project], cwd: &str) -> Option<&'a Project> {
     projects
         .iter()

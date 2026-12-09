@@ -1,5 +1,5 @@
 //! The Usage page of the settings screen (CP7.3): what the model calls and the request ledger
-//! recorded over the last 30 days ([`hermes_core::usage::UsageReport`], read through
+//! recorded over the last 30 days ([`athena_core::usage::UsageReport`], read through
 //! [`super::api::SettingsApi::usage`]). A headline figure and the totals, each provider's daily
 //! request quota where it has a limit, then tables per day, per model and per purpose (main turn,
 //! review, curator, and the side jobs: titles, the approval judge, compression, delegated agents,
@@ -22,7 +22,7 @@
 //! failure, the refresh button) and `packages/shared/src/usageFormat.ts` (compact token counts).
 //! Not taken: its daily chart (`UsageProviderChart.tsx`; the day table and its bars stand for it),
 //! the shares by token type (`UsageShareBar.tsx`), the period and metric toggles (the window is
-//! fixed at 30 days, `hermes_core::usage::REPORT_DAYS`), the model dialog and price overrides.
+//! fixed at 30 days, `athena_core::usage::REPORT_DAYS`), the model dialog and price overrides.
 //! Gallery story: `usage`.
 
 #[cfg(test)]
@@ -31,9 +31,9 @@ mod real_tests;
 mod tests;
 
 use gpui_kit::{AppContext as _, Context};
-use hermes_core::usage::{Bucket, QuotaRow, UsageReport, summarize};
-use hermes_runtime::ledger::{DayCounts, ProviderDays, Snapshot};
-use hermes_store::UsageRow;
+use athena_core::usage::{Bucket, QuotaRow, UsageReport, summarize};
+use athena_runtime::ledger::{DayCounts, ProviderDays, Snapshot};
+use athena_store::UsageRow;
 
 use super::SettingsView;
 use super::spec::{Block, Cell, GroupSpec, RowSpec, Stat, Table, TableRow};
@@ -452,8 +452,8 @@ pub fn sample() -> UsageReport {
             rate_limited: limited,
         }
     };
-    let today = hermes_runtime::ledger::day_key(now_secs, 0);
-    let yesterday = hermes_runtime::ledger::day_key(now_secs - 86_400, 0);
+    let today = athena_runtime::ledger::day_key(now_secs, 0);
+    let yesterday = athena_runtime::ledger::day_key(now_secs - 86_400, 0);
     let history = Snapshot {
         version: 1,
         providers: [

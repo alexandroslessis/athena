@@ -1,11 +1,10 @@
-//! `session_search`: recall over past conversations, ported from Hermes's
-//! `tools/session_search_tool.py` (MIT). The shape follows the arguments: `query` = discovery
+//! `session_search`: recall over past conversations. The shape follows the arguments: `query` = discovery
 //! (FTS5, one session per hit, the top result hydrated), `session_id` + `around_message_id` =
 //! scroll, `session_id` alone = read, nothing = browse recent sessions. No LLM calls: every
-//! shape returns stored messages. (Hermes's profiles, lineage and links don't exist here.)
+//! shape returns stored messages.
 
 use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, TimeZone, Utc};
-use hermes_store::{SearchQuery, SearchRow, SearchSort, Store};
+use athena_store::{SearchQuery, SearchRow, SearchSort, Store};
 use serde_json::{Value, json};
 
 use crate::{SessionTools, ToolOutput};

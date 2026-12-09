@@ -166,7 +166,7 @@ fn render(state: &State, _: &mut Window, cx: &mut App) -> AnyElement {
                 .font_family(fonts.ui.clone())
                 .font_weight(FontWeight::BOLD)
                 .text_size(text::SM.size())
-                .child("ayo  main  hermes-rs  18k / 200k"),
+                .child("ayo  main  athena  18k / 200k"),
         )
         .child(
             div()

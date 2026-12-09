@@ -8,9 +8,7 @@
 //! names), `QueuedRunsControl.tsx` (a queue shows its first messages and "Show all N queued"),
 //! `lib/contextWindow.ts` (`formatContextWindowTokens`: `18k`, `1.2M`). Our modes are the runtime's
 //! `ApprovalMode` (the editor menu of `crates/desktop/src/acp/controls.rs`: Auto, Manual, Accept
-//! edits, Plan, YOLO); the efforts are Hermes's own list as that file has it.
-//!
-//! Hermes: `acp_adapter/modes.py` (the modes), the frontend's `REASONING_EFFORTS` (the efforts).
+//! edits, Plan, YOLO); the efforts are the own list as that file has it.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -41,7 +39,7 @@ pub struct SendRequest {
 /// A send's copy of its files, shared between the composer and the thread that makes it. It is
 /// no part of what is sent: any two compare equal.
 #[derive(Clone, Debug, Default)]
-pub struct Copy(pub std::sync::Arc<hermes_core::attachments::CopyProgress>);
+pub struct Copy(pub std::sync::Arc<athena_core::attachments::CopyProgress>);
 
 impl PartialEq for Copy {
     fn eq(&self, _: &Self) -> bool {
@@ -188,7 +186,7 @@ pub fn sendable(text: &str) -> bool {
 
 // --- the permission modes ---------------------------------------------------------------------
 
-/// How the session handles permission decisions (`hermes_tools::ApprovalMode`).
+/// How the session handles permission decisions (`athena_tools::ApprovalMode`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Mode {
     /// Every file edit and every command asks first.
@@ -250,7 +248,7 @@ impl Mode {
 
 // --- the reasoning effort ------------------------------------------------------------------------
 
-/// Hermes's efforts, with "Thinking off" as `off`: the same list for every model, as in its own
+/// The efforts, with "Thinking off" as `off`: the same list for every model, as in its own
 /// frontend. A level a model does not know is the provider's to clamp or refuse.
 pub const EFFORTS: [(&str, &str); 8] = [
     ("off", "Off"),
@@ -263,7 +261,7 @@ pub const EFFORTS: [(&str, &str); 8] = [
     ("ultra", "Ultra"),
 ];
 
-/// What the picker shows when nothing was picked and Settings has none (Hermes's default).
+/// What the picker shows when nothing was picked and Settings has none.
 pub const DEFAULT_EFFORT: &str = "medium";
 
 /// The name of an effort id (the id itself for one the list does not have).
@@ -320,7 +318,7 @@ impl Controls {
         }
     }
 
-    /// The effort chip's text (what is picked, else Hermes's default).
+    /// The effort chip's text.
     pub fn effort_text(&self) -> String {
         effort_label(if self.effort.is_empty() {
             DEFAULT_EFFORT

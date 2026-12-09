@@ -1,13 +1,11 @@
 //! Opening a file the page links to (`file:` links: the Artifacts gallery's files, a reply's
-//! file links). Hermes's browser build drops them ("this browser cannot open it",
+//! file links). the browser build drops them ("this browser cannot open it",
 //! `lib/browser-desktop-bridge.ts`); here the backend runs on the user's own machine, so
-//! `patches/0013` sends them to `POST /api/hermes-rs/open-file`, which opens the file with its
-//! default app, as Hermes's Electron app does (`shell.openExternal`).
+//! `patches/0013` sends them to `POST /api/athena/open-file`, which opens the file with its
+//! default app, as the Electron app does (`shell.openExternal`).
 //!
 //! A link never runs a program: an executable or script (anything Windows would run rather than
 //! open) is shown selected in Explorer instead, and a folder opens in Explorer.
-//!
-//! Hermes: `apps/desktop/electron/` opener rule (`openExternal`), `apps/shared/src/external-url.ts`.
 
 use std::path::{Path, PathBuf};
 
@@ -144,7 +142,7 @@ mod tests {
 
     #[test]
     fn documents_open_and_programs_are_only_shown() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let doc = dir.path().join("my report.md");
         let script = dir.path().join("setup.PS1");
         std::fs::write(&doc, "# hi").unwrap();
@@ -194,7 +192,7 @@ mod tests {
 
     #[test]
     fn reveal_shows_what_is_there_and_refuses_the_rest() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let doc = dir.path().join("my report.md");
         std::fs::write(&doc, "# hi").unwrap();
         assert_eq!(reveal_plan(&link_to(&doc)), Ok(Open::Reveal(doc)));

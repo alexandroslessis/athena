@@ -2,19 +2,14 @@
 //! archived, its git identity, its parent), creating one, renaming, deleting, archiving and the
 //! idle sweep, branching, moving to another folder, stopping a turn, and rewinding to a typed
 //! message.
-//!
-//! Hermes: `tui_gateway/methods_session.py` (create, resume, title, delete), `tui_gateway/
-//! methods_session_branch.py` (branch; see `branch.rs` for how ours differs),
-//! `hermes_cli/web_routers/sessions.py` (the list, `archived=`), `gateway/
-//! session_mutation_policy.py` (the workspace move).
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
-use hermes_llm::conversation::message::Message;
-use hermes_runtime::ProviderConfig;
-use hermes_store::SessionRecord;
+use athena_llm::conversation::message::Message;
+use athena_runtime::ProviderConfig;
+use athena_store::SessionRecord;
 
 use crate::events::CoreEvent;
 use crate::workspace::MoveError;
@@ -198,7 +193,7 @@ impl Core {
     }
 
     /// Archives or restores a session (the sidebar, a shortcut, Settings ▸ Sessions). An
-    /// archived session leaves the pins, as Hermes's does. `Ok(false)`: no such session.
+    /// archived session leaves the pins. `Ok(false)`: no such session.
     /// Blocking.
     pub fn set_archived(&self, id: &str, archived: bool) -> Result<bool> {
         let store = self.runtime.store();
@@ -447,7 +442,7 @@ impl Core {
             return Ok(None);
         };
         // What the user typed: without the skills and memory the index attached to it.
-        let typed = hermes_runtime::preinject::user_text(target);
+        let typed = athena_runtime::preinject::user_text(target);
         let kept = self.runtime.rewind(id, keep).map_err(RewindError::Failed)?;
         Ok(Some(Rewound {
             removed: before.len() - kept.len(),

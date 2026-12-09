@@ -1,9 +1,9 @@
-//! Hermes's context compression (`agent/context_compressor.py`, MIT), lean mode: when the context
+//! The context compression, lean mode: when the context
 //! nears the window, old tool results become one-line stubs, the first messages and a token-budget
 //! tail are kept, and everything between is replaced by a structured summary an LLM writes. A
 //! later compaction updates that summary instead of starting over.
 //!
-//! Hermes rewrites the transcript; here nothing the user sees is lost. Compacted messages are
+//! Nothing the user sees is lost. Compacted messages are
 //! hidden from the model but stay in the chat, a stub replacing a tool result is an agent-only
 //! copy next to the user-only original, and the handoff the model reads is an agent-only message.
 //! A user-only notice marks where it happened and holds the summary.
@@ -11,25 +11,25 @@
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
-use hermes_agent::events::AgentEvent;
-use hermes_agent::operation::Emitter;
-use hermes_llm::base::Provider;
-use hermes_llm::conversation::Conversation;
-use hermes_llm::conversation::message::{Message, MessageContent};
-use hermes_llm::model::ModelConfig;
-use hermes_prompts::compress as prompts;
-use hermes_tools::redact::{Source, redact};
+use athena_agent::events::AgentEvent;
+use athena_agent::operation::Emitter;
+use athena_llm::base::Provider;
+use athena_llm::conversation::Conversation;
+use athena_llm::conversation::message::{Message, MessageContent};
+use athena_llm::model::ModelConfig;
+use athena_prompts::compress as prompts;
+use athena_tools::redact::{Source, redact};
 use rmcp::model::{CallToolResult, ContentBlock, Role};
 use serde_json::Value;
 
 use crate::agent_loop::{Checked, proceed};
 use crate::budget::{BudgetKnobs, CompressAt};
 use crate::ops::SharedTurnState;
-use crate::session::{HermesEffect, TurnSession};
+use crate::session::{AthenaEffect, TurnSession};
 
 // ---- budgets ------------------------------------------------------------------------------------
 
-/// `CHARS_PER_TOKEN` of Hermes's rough estimator.
+/// `CHARS_PER_TOKEN` of the rough estimator.
 const CHARS_PER_TOKEN: usize = 4;
 /// Windows below `_SMALL_CTX_WINDOW_LIMIT` compress at 75% (`_SMALL_CTX_THRESHOLD_PERCENT`),
 /// larger ones at the 50% default (the `balanced` fractions; the budget profile sets them).
@@ -56,7 +56,7 @@ const CONTENT_TAIL: usize = 1_500;
 const TOOL_ARGS_MAX: usize = 1_500;
 const TOOL_ARGS_HEAD: usize = 1_200;
 const SUMMARY_INPUT_MAX_CHARS: usize = 160_000;
-/// Window assumed when the model's is unknown (Hermes's `DEFAULT_FALLBACK_CONTEXT`).
+/// Window assumed when the model's is unknown.
 pub const DEFAULT_CONTEXT_LENGTH: usize = 128_000;
 
 /// The operation name the compaction's messages are noted under.
@@ -73,7 +73,7 @@ pub struct Budget {
 }
 
 impl Budget {
-    /// The `balanced` thresholds (Hermes's); a turn uses [`Budget::with_compress_at`].
+    /// The `balanced` thresholds; a turn uses [`Budget::with_compress_at`].
     pub fn new(context_length: Option<usize>) -> Self {
         Self::with_compress_at(context_length, BudgetKnobs::BALANCED.compress_at)
     }
@@ -179,8 +179,8 @@ pub fn estimate_messages<'a, M: std::borrow::Borrow<Message> + 'a>(
 
 /// Tokens of the tool definitions sent with every request.
 pub fn tool_definition_tokens() -> usize {
-    hermes_prompts::tools::tool_names()
-        .filter_map(|name| hermes_prompts::tools::tool_schema(name).ok())
+    athena_prompts::tools::tool_names()
+        .filter_map(|name| athena_prompts::tools::tool_schema(name).ok())
         .map(|schema| {
             schema.name.len()
                 + schema.description.len()
@@ -429,7 +429,7 @@ pub fn summarize_tool_result(
     }
 }
 
-/// `_lean_recovery_stub`, without Hermes's session_search hint.
+/// `_lean_recovery_stub`, without the session_search hint.
 fn demoted_stub(name: &str, chars: usize) -> String {
     format!(
         "[{name} output demoted at compaction — {} chars preserved in session history.]",
@@ -497,7 +497,7 @@ fn stubbed(
 
 // ---- the summarizer's input ---------------------------------------------------------------------
 
-/// `elide_middle` with Hermes's marker.
+/// `elide_middle` with the marker.
 fn elide_middle(text: &str, head: usize, tail: usize) -> String {
     let chars: Vec<char> = text.chars().collect();
     if chars.len() <= head + tail {
@@ -505,7 +505,7 @@ fn elide_middle(text: &str, head: usize, tail: usize) -> String {
     }
     let omitted = chars.len() - head - tail;
     format!(
-        "{}⟪{} of {} chars omitted here by Hermes's context compressor.⟫{}",
+        "{}⟪{} of {} chars omitted here by Athena's context compressor.⟫{}",
         chars[..head].iter().collect::<String>(),
         thousands(omitted),
         thousands(chars.len()),
@@ -564,7 +564,7 @@ fn serialize(messages: &[Arc<Message>]) -> Vec<String> {
             .collect::<Vec<_>>()
             .join("\n");
         // The skills the local index attached are not the user's request (and up to 24k chars
-        // of them would push the request itself out of the bounded record). Ours, not Hermes's.
+        // of them would push the request itself out of the bounded record).
         let text = crate::preinject::strip(message, text);
         let mut body = bounded(&strip_think_blocks(&text));
         let calls: Vec<String> = message
@@ -698,7 +698,7 @@ fn plan(messages: &[Arc<Message>], budget: &Budget) -> Option<Plan> {
         cut -= 1;
     }
     // Keep the latest user message (the active task) in the tail, unless the turn after it is
-    // itself over the ceiling and has tool rounds to summarize (Hermes's oversized-turn split).
+    // itself over the ceiling and has tool rounds to summarize.
     if let Some(last_user) = (head..visible.len())
         .rev()
         .find(|&i| is_real_user_turn(&messages[visible[i]]))
@@ -733,7 +733,7 @@ fn plan(messages: &[Arc<Message>], budget: &Budget) -> Option<Plan> {
     if middle.is_empty() {
         return None;
     }
-    // Old results feed the summarizer as stubs (Hermes prunes before it summarizes); the
+    // Old results feed the summarizer as stubs; the
     // head's become stubs for the model.
     let stub_old = visible[..cut]
         .iter()
@@ -775,20 +775,19 @@ pub struct Summarizer {
     /// Where compression starts (the turn's budget profile).
     pub compress_at: CompressAt,
     /// Who writes the summary when this one can't (an auxiliary model whose server is down):
-    /// the session's own model. Hermes-rs: `None` for the session model itself, which has no
+    /// the session's own model. Athena: `None` for the session model itself, which has no
     /// one to fall back to (its failure is the compaction's, and the turn goes on uncompressed).
     pub fallback: Option<Box<Summarizer>>,
     /// How long this summarizer gets (retries included) before the fallback writes the summary;
     /// `None` = the HTTP client's own timeouts. Without it a hung local server (it takes the
     /// connection, never answers) would hold the turn for the client's 600 s read timeout per
-    /// attempt. Hermes bounds a summary with a 120 s idle / 600 s total deadline
-    /// (`agent/conversation_compression_deadline.py`); ours is a single total for the aux try.
+    /// attempt. The deadline is a single total for the aux try.
     pub deadline: Option<std::time::Duration>,
 }
 
 /// The time an auxiliary compression model gets before the session's model takes over. Long
-/// enough for a small local model to read a large conversation on a CPU, short of Hermes's
-/// 600 s ceiling.
+/// enough for a small local model to read a large conversation on a CPU, short of the
+/// client's 600 s ceiling.
 pub const AUX_SUMMARY_DEADLINE: std::time::Duration = std::time::Duration::from_secs(300);
 
 pub struct Compacted {
@@ -914,7 +913,7 @@ pub async fn compact(
         }
     }
     let tokens_after = fixed_tokens + estimate_messages(&out);
-    // Hermes refuses a compaction that would grow the request.
+    // A compaction that would grow the request is refused.
     if tokens_after >= tokens_before {
         return Ok(None);
     }
@@ -1011,8 +1010,8 @@ async fn summarize_with(summarizer: &Summarizer, prompt: &str) -> Result<String>
     }
     let request = [Arc::new(Message::user().with_text(prompt))];
     // A compression summary is a `compress` request even when it is made inside a turn.
-    let (reply, _) = hermes_llm::observer::with_purpose(
-        hermes_llm::observer::Purpose::Compress,
+    let (reply, _) = athena_llm::observer::with_purpose(
+        athena_llm::observer::Purpose::Compress,
         summarizer.llm.complete(&config, "", &request, &[]),
     )
     .await
@@ -1032,11 +1031,11 @@ async fn summarize_with(summarizer: &Summarizer, prompt: &str) -> Result<String>
 
 // ---- the turn step ------------------------------------------------------------------------------
 
-/// Rebuilds the session's frozen system prompt (Hermes refreshes it at the compaction boundary).
+/// Rebuilds the session's frozen system prompt.
 pub type PromptRebuild = Arc<dyn Fn() -> Result<String> + Send + Sync>;
 
 /// Compresses before a model call once the request would pass the threshold. A failed summary
-/// leaves the context as it is for the rest of the turn (Hermes's cooldown), and a compaction
+/// leaves the context as it is for the rest of the turn, and a compaction
 /// that didn't get under the threshold isn't repeated until the conversation grows.
 pub struct AutoCompress {
     pub state: SharedTurnState,
@@ -1045,13 +1044,13 @@ pub struct AutoCompress {
     /// The provider fallback chain's current target (Phase 12): once the turn runs on a fallback
     /// (or is about to), its window decides when to compress, and the summary the session model
     /// would write is written there (the session's provider is the one that could not serve).
-    pub fallback: Option<Arc<hermes_agent::fallback::FallbackShared>>,
+    pub fallback: Option<Arc<athena_agent::fallback::FallbackShared>>,
 }
 
 impl Summarizer {
     /// The same summarizer for a fallback target's window, with the session model's part on the
     /// target's provider.
-    fn bound_to(&self, bound: &hermes_agent::fallback::Bound) -> Summarizer {
+    fn bound_to(&self, bound: &athena_agent::fallback::Bound) -> Summarizer {
         let mut summarizer = self.clone();
         if let Some(window) = bound.window.filter(|&n| n > 0) {
             summarizer.window = Some(window);
@@ -1136,7 +1135,7 @@ impl AutoCompress {
         };
         self.state.lock().compacted_at = Some(compacted.conversation.len());
         let system_prompt = (self.rebuild_prompt)().ok();
-        proceed([HermesEffect::Compacted {
+        proceed([AthenaEffect::Compacted {
             conversation: compacted.conversation,
             system_prompt,
             notice: compacted.notice,
@@ -1211,7 +1210,7 @@ mod tests {
     }
 
     #[test]
-    fn budgets_follow_hermes() {
+    fn budgets_follow_reference() {
         let small = Budget::new(Some(200_000));
         assert_eq!(small.threshold, 150_000);
         assert_eq!(small.tail, 10_000);
@@ -1268,7 +1267,7 @@ mod tests {
             messages.extend(tool_round(&format!("c{n}"), "dir", &big));
         }
         messages.push(Message::user().with_text("latest"));
-        let messages = hermes_llm::conversation::arcs(messages);
+        let messages = athena_llm::conversation::arcs(messages);
         let plan = plan(&messages, &Budget::new(Some(100_000))).unwrap();
         // Head: the first two messages plus the first round's call needs its result.
         assert!(!plan.middle.contains(&0) && !plan.middle.contains(&1));
@@ -1286,7 +1285,7 @@ mod tests {
         ];
         assert!(
             plan(
-                &hermes_llm::conversation::arcs(messages),
+                &athena_llm::conversation::arcs(messages),
                 &Budget::new(Some(100_000))
             )
             .is_none()
@@ -1296,7 +1295,7 @@ mod tests {
     #[test]
     fn serialized_turns_are_labeled_and_bounded() {
         let [call, result] = tool_round("c1", "dir", &"y".repeat(10_000));
-        let records = serialize(&hermes_llm::conversation::arcs([
+        let records = serialize(&athena_llm::conversation::arcs([
             Message::user().with_text("do it"),
             call,
             result,
@@ -1320,7 +1319,7 @@ mod tests {
         };
         let user = block.attach(Message::user().with_text("ship the release"));
         assert_eq!(
-            serialize(&hermes_llm::conversation::arcs([user])),
+            serialize(&athena_llm::conversation::arcs([user])),
             ["[USER]: ship the release"]
         );
     }

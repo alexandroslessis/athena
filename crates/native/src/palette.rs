@@ -610,13 +610,13 @@ mod tests {
     #[core::prelude::v1::test]
     fn the_subtitle_is_searched_but_ranks_below_a_title_match() {
         let mut thread = item(Kind::Thread, "Fix the sidebar");
-        thread.subtitle = Some("hermes-rs".into());
-        let other = item(Kind::Thread, "Hermes notes");
+        thread.subtitle = Some("athena".into());
+        let other = item(Kind::Thread, "Athena notes");
         let items = vec![thread, other];
-        let hits = search(&items, "hermes");
+        let hits = search(&items, "athena");
         assert_eq!(hits.len(), 2);
         assert_eq!(
-            items[hits[0].index].title, "Hermes notes",
+            items[hits[0].index].title, "Athena notes",
             "the title match first"
         );
     }

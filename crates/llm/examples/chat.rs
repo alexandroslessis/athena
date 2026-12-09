@@ -1,25 +1,25 @@
 //! Dev-only: stream one reply from a real OpenAI-compatible endpoint.
 //!
 //! PowerShell:
-//!   $env:HERMES_BASE_URL = "http://localhost:1234/v1"   # LM Studio; Ollama: http://localhost:11434/v1
-//!   $env:HERMES_MODEL = "qwen3-8b"
-//!   $env:HERMES_API_KEY = "..."                         # optional for local servers
-//!   cargo run -p hermes_llm --example chat -- "Say hello in five words"
+//!   $env:ATHENA_BASE_URL = "http://localhost:1234/v1"   # LM Studio; Ollama: http://localhost:11434/v1
+//!   $env:ATHENA_MODEL = "qwen3-8b"
+//!   $env:ATHENA_API_KEY = "..."                         # optional for local servers
+//!   cargo run -p athena_llm --example chat -- "Say hello in five words"
 
 use futures::StreamExt;
-use hermes_llm::api_client::{ApiClient, AuthMethod};
-use hermes_llm::base::Provider;
-use hermes_llm::conversation::message::Message;
-use hermes_llm::model::ModelConfig;
-use hermes_llm::openai_compatible::OpenAiCompatibleProvider;
+use athena_llm::api_client::{ApiClient, AuthMethod};
+use athena_llm::base::Provider;
+use athena_llm::conversation::message::Message;
+use athena_llm::model::ModelConfig;
+use athena_llm::openai_compatible::OpenAiCompatibleProvider;
 use std::io::Write;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let base_url =
-        std::env::var("HERMES_BASE_URL").unwrap_or_else(|_| "http://localhost:1234/v1".into());
-    let model = std::env::var("HERMES_MODEL")?;
-    let auth = match std::env::var("HERMES_API_KEY") {
+        std::env::var("ATHENA_BASE_URL").unwrap_or_else(|_| "http://localhost:1234/v1".into());
+    let model = std::env::var("ATHENA_MODEL")?;
+    let auth = match std::env::var("ATHENA_API_KEY") {
         Ok(key) => AuthMethod::BearerToken(key),
         Err(_) => AuthMethod::NoAuth,
     };

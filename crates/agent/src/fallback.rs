@@ -1,9 +1,9 @@
-//! The provider fallback chain a turn's [`crate::inference::InferenceRunner`] walks (hermes-rs,
-//! backend v2 Phase 12; not from Hermes, whose chain is `agent/agent_init_fallback.py`).
+//! The provider fallback chain a turn's [`crate::inference::InferenceRunner`] walks (athena,
+//! backend v2 Phase 12).
 //!
 //! The chain is the primary provider (index 0, the runner's own) followed by [`FallbackTarget`]s
 //! in the order the user listed them. The runner moves a request to the next target when
-//! [`hermes_llm::fallback::classify`] says the failure is about the provider (quota, outage,
+//! [`athena_llm::fallback::classify`] says the failure is about the provider (quota, outage,
 //! unknown model), when the [`FallbackGate`] says the provider's own daily limit is used up, and
 //! only when the target is allowed by its gate and the request fits its window. Everything the
 //! host knows (the governor, the ledger, token estimates) comes through [`FallbackGate`], so this
@@ -22,11 +22,11 @@
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
-use hermes_llm::base::Provider;
-use hermes_llm::conversation::message::Message;
-use hermes_llm::errors::ProviderError;
-use hermes_llm::fallback::Trigger;
-use hermes_llm::model::ModelConfig;
+use athena_llm::base::Provider;
+use athena_llm::conversation::message::Message;
+use athena_llm::errors::ProviderError;
+use athena_llm::fallback::Trigger;
+use athena_llm::model::ModelConfig;
 
 /// One entry of the chain after the primary.
 pub struct FallbackTarget {

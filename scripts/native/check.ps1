@@ -12,8 +12,8 @@ param([switch]$Update)
 
 $root = (Resolve-Path "$PSScriptRoot\..\..").Path
 $env:CARGO_TARGET_DIR = Join-Path $root 'target\claude'
-$env:HERMES_RS_HOME = Join-Path $root 'target\native-test'
-New-Item -ItemType Directory -Force $env:HERMES_RS_HOME | Out-Null
+$env:ATHENA_HOME = Join-Path $root 'target\native-test'
+New-Item -ItemType Directory -Force $env:ATHENA_HOME | Out-Null
 if ($Update) { $env:UPDATE_SNAPSHOTS = '1' } else { Remove-Item Env:UPDATE_SNAPSHOTS -ErrorAction SilentlyContinue }
 
 $logs = Join-Path $env:CARGO_TARGET_DIR 'native-check'
@@ -47,14 +47,14 @@ function Step([string]$name, [string]$cargoArgs) {
     }
 }
 
-Step 'build' 'build -p hermes-native --features dev --bins'
+Step 'build' 'build -p athena --features dev --bins'
 if ($failed.Count -eq 0) {
-    Step 'tests' 'test -p hermes-native'
+    Step 'tests' 'test -p athena'
     # Only the snapshot tests: the feature adds nothing else, and the rest has just run. They
     # take minutes (every story is rendered and compared in a debug build); the harness writes
     # one line per image to the log as it goes, so a slow run does not look like a hung one.
     Write-Output "snapshots: rendering, a few minutes (progress: $logs\snapshots.log)"
-    Step 'snapshots' 'test -p hermes-native --features snapshots --lib gallery::snapshots'
+    Step 'snapshots' 'test -p athena --features snapshots --lib gallery::snapshots'
     # A filter that matches nothing passes: make sure the comparison ran.
     $ran = Select-String -Path (Join-Path $logs 'snapshots.log') -Pattern 'every_story_matches_its_snapshot \.\.\. ' -Quiet
     if ($failed.Count -eq 0 -and -not $ran) {
@@ -70,6 +70,10 @@ if (Test-Path $snapshots) {
         if (-not (Test-Path $diff)) { Write-Output "new (no baseline): $($image.FullName)" }
     }
 }
+
+# The old project name must not be in the repository (CP9.2; scripts/check-names.allow).
+& powershell -NoProfile -File (Join-Path $root 'scripts\check-names.ps1')
+if ($LASTEXITCODE -ne 0) { $failed += 'check-names' }
 
 if ($failed.Count -eq 0) {
     if ($Update) { Write-Output 'native check: all ok (snapshots accepted: review git diff crates/native/snapshots)' }

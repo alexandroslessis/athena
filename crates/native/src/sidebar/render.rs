@@ -1051,6 +1051,7 @@ impl Sidebar {
     // --- regions ------------------------------------------------------------------------------
 
     fn header(&self, cx: &mut Context<Self>) -> AnyElement {
+        let palette = cx.design_theme().palette;
         div()
             .id("sidebar-header")
             .flex()
@@ -1073,8 +1074,12 @@ impl Sidebar {
             .child(
                 div()
                     .id("brand")
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child("Hermes"),
+                    .child(crate::design::icons::brand_mark(16., palette.foreground.hsla()))
+                    .child("Athena"),
             )
             .child(
                 div()

@@ -9,7 +9,7 @@
 //!   coloured icon, a title, an optional description, an optional action and a dismiss button.
 //!   The workspace stacks them bottom right and drives `Toasts` with a timer.
 //!
-//! The app does not use `hermes_core` until Phase 3, so the source of toasts is [`ToastSpec`]: a
+//! The app does not use `athena_core` until Phase 3, so the source of toasts is [`ToastSpec`]: a
 //! plain value a test or [`crate::fake`] makes; Phase 3 maps `CoreEvent`s that have no other
 //! place (`CuratorFinished`, `QueuedFailed`, a failed background turn) onto it.
 //!

@@ -1,7 +1,7 @@
 //! What the approval guard says about a whole `run_script` script (CP10.1).
 //!
-//! Not from Hermes: Hermes's `execute_code` runs Python that calls Hermes's own tools over RPC and
-//! has no approval step for the script text. This is ours (AGENTS.md rule 1; `PORTING.md` row
+//! the `execute_code` runs Python that calls the own tools over RPC and
+//! has no approval step for the script text. This is ours (AGENTS.md rule 1 row
 //! `diverged`).
 //!
 //! The terminal guard (`approval.rs`) reads one command. A script is many commands in a language

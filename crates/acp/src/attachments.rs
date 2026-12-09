@@ -1,12 +1,10 @@
-//! Images an editor attaches, in Hermes's shapes: `image.attach_bytes` saves one, and
+//! Images an editor attaches, in the shapes: `image.attach_bytes` saves one, and
 //! `prompt.submit`'s `attachments` name the saved ones. Saving and reading the files is
-//! `hermes_core::attachments`.
-//!
-//! Hermes: `hermes_cli/web_routers/files.py`, `tui_gateway/prompt_attachments.py`.
+//! `athena_core::attachments`.
 
 use std::path::Path;
 
-use hermes_core::attachments::{self as core, AttachError, SavedImage};
+use athena_core::attachments::{self as core, AttachError, SavedImage};
 use serde_json::{Value, json};
 
 type Answer = (u16, Value);
@@ -60,7 +58,7 @@ mod tests {
 
     #[test]
     fn an_image_from_the_editor_is_saved_and_a_prompt_names_it() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let (status, body) = image_from_base64(
             dir.path(),
             &json!({"content_base64": PNG, "filename": "shot.png"}),

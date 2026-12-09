@@ -3,21 +3,19 @@
 //! `config.json` (shared with the GPUI app); keys are in Windows Credential Manager under the
 //! provider's id, where the GPUI app keeps them too.
 //!
-//! Hermes: `hermes_cli/web_routers/models.py` (`/api/providers/custom-endpoints*`) and
-//! `hermes_cli/custom_providers.py`; the page is `app/settings/custom-endpoints-settings.tsx`.
-//! hermes-rs speaks the Chat Completions API only, so another `api_mode` is refused.
+//! athena speaks the Chat Completions API only, so another `api_mode` is refused.
 //!
 //! Typed inputs and outputs and [`EndpointError`]; the page's JSON (field names, the `{detail}`
 //! answers and their statuses) is `crates/desktop/src/endpoints.rs`.
 
 use std::path::Path;
 
-use hermes_runtime::ProviderConfig;
+use athena_runtime::ProviderConfig;
 use serde_json::{Map, Value, json};
 
 use crate::providers::{ProviderSettings, Settings, save_default};
 
-const KEYRING_SERVICE: &str = "hermes-rs";
+const KEYRING_SERVICE: &str = "athena";
 
 /// Why an endpoint call failed. The gateway answers 400, 404 and 500 for these.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -142,7 +140,7 @@ fn endpoint(provider: &ProviderSettings, settings: &Settings) -> EndpointInfo {
         context_length: provider.context_length,
         daily_request_limit: provider.daily_request_limit,
         has_api_key: key.is_some(),
-        api_key_preview: key.as_deref().map(hermes_tools::redact::mask),
+        api_key_preview: key.as_deref().map(athena_tools::redact::mask),
         is_current: current,
         from_environment: provider.api_key_env.is_some() && stored_key(&provider.id).is_none(),
     }
@@ -195,7 +193,7 @@ fn refuse_other_apis(api_mode: Option<&str>) -> Result<(), EndpointError> {
     match api_mode.unwrap_or_default() {
         "" | "chat_completions" => Ok(()),
         other => Err(EndpointError::Invalid(format!(
-            "hermes-rs speaks the Chat Completions API (OpenAI-compatible) only; \
+            "athena speaks the Chat Completions API (OpenAI-compatible) only; \
              \"{other}\" isn't available. Choose Auto-detect or Chat Completions."
         ))),
     }
@@ -460,7 +458,7 @@ mod tests {
 
     #[test]
     fn the_daily_request_limit_is_saved_listed_cleared_and_not_wiped_by_an_older_page() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let edit = |model: &str, limit: Option<Option<u32>>| {
             save(
                 dir.path(),
@@ -493,7 +491,7 @@ mod tests {
 
     #[tokio::test]
     async fn add_edit_default_and_delete_keep_the_rest_of_the_config() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         std::fs::write(
             dir.path().join("config.json"),
             r#"{"theme": "One Dark", "providers": [{"id": "ollama", "name": "Ollama", "base_url": "http://localhost:11434/v1"}], "provider": "ollama", "model": "qwen"}"#,
@@ -567,7 +565,7 @@ mod tests {
 
     #[test]
     fn a_bad_endpoint_is_refused_with_its_reason() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         for (name, url) in [("", "http://x"), ("x", ""), ("x", "ftp://x")] {
             assert!(matches!(
                 save(dir.path(), &input(name, url, "")),

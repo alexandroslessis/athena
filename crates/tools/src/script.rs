@@ -1,10 +1,8 @@
 //! The `run_script` tool: several commands, reads or searches in one model call (CP10.1).
 //!
-//! Hermes: `tools/code_execution_tool.py` (`execute_code`: one script instead of a chain of tool
-//! calls, only its output returns to the model; output caps and a timeout). Only that idea is
-//! ported. Hermes's script calls Hermes's tools over an RPC channel and keeps a persistent
-//! kernel; ours is a plain script in PowerShell, Python or bash that uses the machine's own
-//! commands and libraries, runs once, and leaves nothing behind. The PORTING.md row is
+//! Only that idea is ported. the script calls the tools over an RPC channel and keeps a
+//! persistent kernel; ours is a plain script in PowerShell, Python or bash that uses the machine's
+//! own commands and libraries, runs once, and leaves nothing behind. The PORTING.md row is
 //! `diverged`.
 //!
 //! **How it runs.** The code is checked ([`crate::script_guard`] and
@@ -35,7 +33,7 @@ use std::process::Stdio;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use hermes_agent::operation::Emitter;
+use athena_agent::operation::Emitter;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -464,8 +462,8 @@ fn powershell_driver(script: &Path) -> String {
         "$ProgressPreference = 'SilentlyContinue'\n\
          [Console]::OutputEncoding = [Text.Encoding]::UTF8\n\
          & {}\n\
-         $hermesExit = if ($null -ne $LASTEXITCODE) {{ $LASTEXITCODE }} elseif ($?) {{ 0 }} else {{ 1 }}\n\
-         exit $hermesExit\n",
+         $athenaExit = if ($null -ne $LASTEXITCODE) {{ $LASTEXITCODE }} elseif ($?) {{ 0 }} else {{ 1 }}\n\
+         exit $athenaExit\n",
         shell::powershell_quote(&script.display().to_string())
     )
 }
@@ -945,8 +943,8 @@ mod tests {
         }
     }
 
-    fn guarded(bridge: Arc<dyn UserBridge>) -> (hermes_testdir::TestDir, SessionTools) {
-        let dir = hermes_testdir::tempdir().unwrap();
+    fn guarded(bridge: Arc<dyn UserBridge>) -> (athena_testdir::TestDir, SessionTools) {
+        let dir = athena_testdir::tempdir().unwrap();
         let work = dir.path().join("work");
         std::fs::create_dir_all(&work).unwrap();
         let tools = SessionTools::new(SessionToolsConfig {
@@ -1471,7 +1469,7 @@ mod tests {
 
     #[test]
     fn a_missing_uv_or_bash_is_a_clear_error_not_a_fallback() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         assert!(find_uv(&[dir.path().to_path_buf()], &[dir.path().join("none.exe")]).is_none());
         std::fs::write(dir.path().join("uv.exe"), "").unwrap();
         assert_eq!(find_uv(&[dir.path().to_path_buf()], &[]), Some(dir.path().join("uv.exe")));
@@ -1531,7 +1529,7 @@ mod tests {
 
     #[test]
     fn the_script_file_cannot_be_changed_while_it_is_held() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let run = RunDir::create(dir.path(), "ps1", b"Write-Output checked").unwrap();
         // Another process (a parallel script) tries to replace, append to, delete or move it.
         assert!(std::fs::write(&run.file, "iex $x").is_err());
@@ -1553,7 +1551,7 @@ mod tests {
 
     #[test]
     fn a_junction_as_the_scripts_folder_is_refused_and_stale_runs_are_swept() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         let elsewhere = dir.path().join("elsewhere");
         std::fs::create_dir_all(&elsewhere).unwrap();
         let scratch = dir.path().join("scratch");

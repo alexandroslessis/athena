@@ -16,7 +16,7 @@ use gpui_kit::{
     Styled as _, Subscription, Window, div, point, px, size,
     test::{TestEventExt as _, TestWindowExt as _},
 };
-use hermes_core::CoreEvent;
+use athena_core::CoreEvent;
 
 use super::data::{Controls, Mode, QueueOp, QueuedItem};
 use super::view::{LANE, bind};
@@ -846,14 +846,14 @@ fn the_permissions_description_follows_the_keyboard() {
 }
 
 impl Rig {
-    fn head(&mut self) -> Option<hermes_core::git::Head> {
+    fn head(&mut self) -> Option<athena_core::git::Head> {
         let model = self.model.clone();
         self.read(|cx| model.read(cx).head().cloned())
     }
 }
 
-fn on_head(head: hermes_core::git::Head) -> Option<hermes_core::git::Checkout> {
-    Some(hermes_core::git::Checkout {
+fn on_head(head: athena_core::git::Head) -> Option<athena_core::git::Checkout> {
+    Some(athena_core::git::Checkout {
         head,
         git_dir: "C:/no/such/repository/.git".into(),
     })
@@ -861,7 +861,7 @@ fn on_head(head: hermes_core::git::Head) -> Option<hermes_core::git::Checkout> {
 
 #[core::prelude::v1::test]
 fn the_branch_is_shown_under_the_card_and_follows_the_repository() {
-    use hermes_core::git::Head;
+    use athena_core::git::Head;
     // Not a repository: no line.
     let mut plain = rig();
     assert!(!plain.present("composer-branch"));
@@ -910,7 +910,7 @@ fn the_branch_is_shown_under_the_card_and_follows_the_repository() {
 fn a_long_branch_name_is_cut_inside_a_narrow_card() {
     let long = "feature/".to_string() + &"very-long-".repeat(20);
     let mut rig = rig_with(Target::Thread("t1".into()), (360., 600.), |backend| {
-        backend.set_checkout("t1", on_head(hermes_core::git::Head::Branch(long.clone())));
+        backend.set_checkout("t1", on_head(athena_core::git::Head::Branch(long.clone())));
     });
     let l = rig.layout();
     l.check()

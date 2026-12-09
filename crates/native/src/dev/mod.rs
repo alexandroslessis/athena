@@ -22,12 +22,12 @@ mod live {
 
     use super::Dump;
 
-    actions!(hermes_dev, [DumpLayout]);
+    actions!(athena_dev, [DumpLayout]);
 
-    /// Where F12 writes the dump: `layout-dump.txt` in `HERMES_RS_HOME` (our test instances set
+    /// Where F12 writes the dump: `layout-dump.txt` in `ATHENA_HOME` (our test instances set
     /// it to `target/native-test`), else in the working folder. Never the user's data folder.
     pub fn default_dump_path() -> PathBuf {
-        std::env::var_os("HERMES_RS_HOME")
+        std::env::var_os("ATHENA_HOME")
             .map(PathBuf::from)
             .unwrap_or_default()
             .join("layout-dump.txt")

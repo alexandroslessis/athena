@@ -1,4 +1,4 @@
-//! The fixture's shell: a scripted [`Pty`] for `hermes-native --fixture`, the gallery, the
+//! The fixture's shell: a scripted [`Pty`] for `athena --fixture`, the gallery, the
 //! snapshots and the tests. It prints a prompt, echoes what is typed (Backspace and Ctrl+C work),
 //! and answers a few commands with recorded byte streams: `colors` (SGR 16 / 256 / true colour,
 //! every attribute, wide and emoji characters, box drawing), `tui` (a full-screen program: the
@@ -47,7 +47,7 @@ impl FixturePty {
     pub fn interactive(cols: u16, rows: u16) -> Arc<Self> {
         let pty = Self::make(true, cols, rows);
         pty.emit(
-            b"Hermes fixture shell. Try: colors, tui, lines 200, title <text>, bell, exit\r\n",
+            b"Athena fixture shell. Try: colors, tui, lines 200, title <text>, bell, exit\r\n",
         );
         pty.emit(PROMPT.as_bytes());
         pty
@@ -348,7 +348,7 @@ pub fn tui_demo(cols: usize, rows: usize) -> Vec<u8> {
         "─".repeat(cols - 2)
     ));
     s.push_str("\x1b[1;3H\x1b[1m htop-ish \x1b[0m");
-    for (i, (name, cpu)) in [("hermes-native", 12), ("pwsh", 3), ("git", 0)]
+    for (i, (name, cpu)) in [("athena", 12), ("pwsh", 3), ("git", 0)]
         .iter()
         .enumerate()
     {

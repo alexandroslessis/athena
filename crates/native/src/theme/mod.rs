@@ -586,7 +586,7 @@ mod tests {
     fn the_user_folder_is_watched_and_the_active_theme_follows_its_file(
         cx: &mut gpui_kit::TestAppContext,
     ) {
-        let dir = hermes_testdir::tempdir().expect("temp folder");
+        let dir = athena_testdir::tempdir().expect("temp folder");
         let themes_dir = folder::themes_dir(dir.path());
         std::fs::create_dir_all(&themes_dir).unwrap();
         let file = themes_dir.join("mine.json");

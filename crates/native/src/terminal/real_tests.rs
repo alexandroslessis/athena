@@ -3,15 +3,15 @@
 //! emulator. A command and its output, the folder it starts in, a resize the shell sees
 //! (`$Host.UI.RawUI.WindowSize`), a full-screen program (`less` from Git for Windows when it is
 //! installed), and the end of the shell and of a program it started, on close and on quit. Only
-//! harmless commands run, in `hermes_testdir` folders; every process started is checked gone.
+//! harmless commands run, in `athena_testdir` folders; every process started is checked gone.
 
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use alacritty_terminal::term::TermMode;
-use hermes_core::Core;
-use hermes_runtime::RuntimeConfig;
+use athena_core::Core;
+use athena_runtime::RuntimeConfig;
 use serde_json::json;
 
 use super::colors::TermColors;
@@ -25,7 +25,7 @@ struct World {
     session: String,
     _core: Arc<Core>,
     _runtime: tokio::runtime::Runtime,
-    _data: hermes_testdir::TestDir,
+    _data: athena_testdir::TestDir,
 }
 
 fn world(cwd: &Path) -> World {
@@ -34,7 +34,7 @@ fn world(cwd: &Path) -> World {
         .enable_all()
         .build()
         .unwrap();
-    let data = hermes_testdir::tempdir().unwrap();
+    let data = athena_testdir::tempdir().unwrap();
     std::fs::write(
         data.path().join("config.json"),
         json!({
@@ -53,8 +53,8 @@ fn world(cwd: &Path) -> World {
         .block_on(async { Core::new(config, tokio::runtime::Handle::current()) })
         .unwrap();
     let (record, _) = core
-        .create_session(hermes_core::NewSession {
-            provider: hermes_runtime::ProviderConfig {
+        .create_session(athena_core::NewSession {
+            provider: athena_runtime::ProviderConfig {
                 id: "mock".into(),
                 base_url: "http://127.0.0.1:9/v1".into(),
                 api_key: Some("key".into()),
@@ -231,7 +231,7 @@ fn start_child(term: &Term, tag: &str) -> u32 {
 
 #[test]
 fn a_real_shell_runs_a_command_resizes_runs_less_and_ends_with_its_children() {
-    let folder = hermes_testdir::tempdir().unwrap();
+    let folder = athena_testdir::tempdir().unwrap();
     std::fs::write(
         folder.path().join("long.txt"),
         (1..=300).map(|i| format!("row {i}\n")).collect::<String>(),
@@ -246,8 +246,8 @@ fn a_real_shell_runs_a_command_resizes_runs_less_and_ends_with_its_children() {
         return; // The commands below are PowerShell's (the core prefers it; cmd is the fallback).
     }
     // A command and its output, in the thread's folder.
-    term.run("Write-Output ('hermes-' + (6*7)); (Get-Location).Path");
-    term.wait("the output", |t| t.text().contains("hermes-42"));
+    term.run("Write-Output ('athena-' + (6*7)); (Get-Location).Path");
+    term.wait("the output", |t| t.text().contains("athena-42"));
     let name = folder
         .path()
         .file_name()
@@ -269,7 +269,7 @@ fn a_real_shell_runs_a_command_resizes_runs_less_and_ends_with_its_children() {
         // The first page, on the alternate screen: the shell's lines are not on it.
         let page = term.text();
         assert!(page.lines().any(|l| l.trim() == "row 1"), "{page}");
-        assert!(!page.contains("row 25") && !page.contains("hermes-42"), "{page}");
+        assert!(!page.contains("row 25") && !page.contains("athena-42"), "{page}");
         // A page down, then quit: the shell's screen comes back.
         term.pty.write(b" ");
         // (The second page replaces the first: `row 1` scrolls away.)
@@ -305,7 +305,7 @@ fn a_real_shell_runs_a_command_resizes_runs_less_and_ends_with_its_children() {
 
 #[test]
 fn quitting_ends_every_shell_and_its_children() {
-    let folder = hermes_testdir::tempdir().unwrap();
+    let folder = athena_testdir::tempdir().unwrap();
     let world = world(folder.path());
     let terms = [Term::start(&world, 80, 24), Term::start(&world, 80, 24)];
     for term in &terms {

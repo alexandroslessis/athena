@@ -29,9 +29,9 @@ function Set-First([string]$Path, [string]$Pattern, [string]$Replacement) {
 }
 
 Set-First (Join-Path $root 'crates\acp\Cargo.toml') '(?m)^version = "[^"]*"' "version = `"$Version`""
-Set-First (Join-Path $root 'Cargo.lock') '(name = "hermes-acp"\r?\nversion = ")[^"]*(")' "`${1}$Version`${2}"
+Set-First (Join-Path $root 'Cargo.lock') '(name = "athena-acp"\r?\nversion = ")[^"]*(")' "`${1}$Version`${2}"
 Set-First (Join-Path $root 'crates\native\Cargo.toml') '(?m)^version = "[^"]*"' "version = `"$Version`""
-Set-First (Join-Path $root 'Cargo.lock') '(name = "hermes-native"\r?\nversion = ")[^"]*(")' "`${1}$Version`${2}"
+Set-First (Join-Path $root 'Cargo.lock') '(name = "athena"\r?\nversion = ")[^"]*(")' "`${1}$Version`${2}"
 
 Write-Output "Version is now $Version for the app and the ACP agent (the two Cargo.toml files and Cargo.lock)."
 if ($Commit) {

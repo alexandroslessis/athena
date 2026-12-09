@@ -1,4 +1,4 @@
-//! Hermes's `@` references (`agent/context_references.py`, MIT): `@file:path[:start-end]`,
+//! The `@` references: `@file:path[:start-end]`,
 //! `@folder:path`, `@diff`, `@staged`, `@git:N` and `@url:` in a message attach that context
 //! under it. The tokens stay where the user typed them; the attached blocks follow
 //! "--- Attached Context ---", any problems "--- Context Warnings ---".
@@ -16,7 +16,7 @@ use crate::hints::{canonical, is_under};
 pub const NOTE: &str = "references";
 
 /// What the user typed, for a message whose references were expanded.
-pub fn typed_text(message: &hermes_llm::conversation::message::Message) -> Option<&str> {
+pub fn typed_text(message: &athena_llm::conversation::message::Message) -> Option<&str> {
     message
         .metadata
         .operation_note(NOTE, "typed")
@@ -80,7 +80,7 @@ const FENCE_LANGUAGES: &[(&str, &str)] = &[
     ("css", "css"),
     ("sql", "sql"),
 ];
-/// Extensions that are binary whatever their first bytes say (Hermes asks `mimetypes`).
+/// Extensions that are binary whatever their first bytes say.
 const BINARY_EXTENSIONS: &[&str] = &[
     "png", "jpg", "jpeg", "gif", "bmp", "ico", "webp", "tif", "tiff", "pdf", "zip", "gz", "tgz",
     "7z", "rar", "tar", "exe", "dll", "so", "dylib", "bin", "o", "obj", "lib", "a", "pdb", "class",
@@ -244,7 +244,7 @@ pub fn format_value(value: &str) -> String {
 }
 
 /// `preprocess_context_references`: expands the references in `message`. Paths must stay under
-/// `cwd` (Hermes's default allowed root). `None` when the message has no references.
+/// `cwd`. `None` when the message has no references.
 /// Pages for `@url:` references, fetched beforehand (`url_targets`), by URL as typed.
 pub type FetchedPages = std::collections::HashMap<String, Result<String, String>>;
 
@@ -462,7 +462,7 @@ fn expand_path(
         .iter()
         .find(|(ext, _)| *ext == extension)
         .map_or("", |(_, lang)| lang);
-    // Hermes fences the text as is; a trailing newline would leave a blank line before the fence.
+    // A trailing newline would leave a blank line before the fence.
     let text = text.strip_suffix('\n').unwrap_or(&text);
     Ok(format!(
         "📄 {} ({tokens} tokens)\n```{language}\n{text}\n```",
@@ -664,7 +664,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_hermes_reference_forms() {
+    fn parses_athena_reference_forms() {
         let refs =
             parse("see @file:src/main.rs:10-20, @folder:`my dir` and @diff (also @file:a.rs).");
         assert_eq!(refs.len(), 4);
@@ -687,8 +687,8 @@ mod tests {
 
     #[test]
     fn files_folders_and_refusals() {
-        let dir = hermes_testdir::tempdir().unwrap();
-        let home = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
+        let home = athena_testdir::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("src")).unwrap();
         std::fs::write(dir.path().join("src/lib.rs"), "one\ntwo\nthree\n").unwrap();
         std::fs::write(dir.path().join(".env"), "KEY=x").unwrap();
@@ -715,7 +715,7 @@ mod tests {
 
     #[test]
     fn too_much_context_is_refused() {
-        let dir = hermes_testdir::tempdir().unwrap();
+        let dir = athena_testdir::tempdir().unwrap();
         std::fs::write(dir.path().join("big.txt"), "x".repeat(4_000)).unwrap();
         // Over half of a 1k window: the file goes on disk as a pointer.
         let expanded = expand(

@@ -1,5 +1,5 @@
 //! Bounded, file-backed curated memory (`MEMORY.md` = the agent's notes, `USER.md` = the user
-//! profile), ported from Hermes's `tools/memory_tool_store.py` (MIT). Entries are joined by
+//! profile). Entries are joined by
 //! `ENTRY_DELIMITER`; budgets are in characters, independent of the model.
 //!
 //! Both files enter the system prompt as a snapshot taken when a session starts; writes during a
@@ -7,7 +7,7 @@
 //! valid).
 //!
 //! Since Backend v2 Phase 9 (CP9.1) the entries live in `memory.db` and the two files are its
-//! exported view (`db.rs`, `sync.rs`; diverged from Hermes). The public API and its answers are
+//! exported view. The public API and its answers are
 //! unchanged: the entries are always exactly what the file parses to, so the prompt blocks are
 //! byte for byte what they were. (One exception: a file that can't be read after its migration is
 //! answered from the database instead of as empty; writes are still refused then.)
@@ -120,7 +120,7 @@ impl Default for MemoryConfig {
 }
 
 /// One operation of a memory write: `add`, `patch` or `remove` (`replace` only replays writes
-/// staged by older Hermes versions).
+/// staged by older versions).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Operation {
     #[serde(default)]
@@ -152,7 +152,7 @@ pub struct MemoryStore {
     /// Serializes this process's reads and writes and holds the database connection. Other
     /// processes are serialized by the database's write lock (`sync.rs`).
     inner: Mutex<Inner>,
-    /// Run after every successful write: keeps the local index fresh (`hermes_tools::index`).
+    /// Run after every successful write: keeps the local index fresh (`athena_tools::index`).
     on_change: Mutex<Option<std::sync::Arc<dyn Fn() + Send + Sync>>>,
     /// Hits counted and not yet written (`retrieval.rs`).
     pub(crate) hits: Mutex<crate::retrieval::HitBuffer>,
@@ -563,7 +563,7 @@ impl MemoryStore {
     }
 
     /// [`Self::snapshot`] for a session in the repository whose scope key is `project`
-    /// (`hermes_tools::project_skills::scope_key`): its project entries too, and no other
+    /// (`athena_tools::project_skills::scope_key`): its project entries too, and no other
     /// repository's. The core blocks are exactly the same as without a project.
     pub fn snapshot_for(&self, project: Option<&str>) -> MemorySnapshot {
         let block = |target| {
@@ -856,7 +856,7 @@ impl MemoryStore {
         )})
     }
 
-    /// The user's own edit of one entry (the Star map; Hermes's `learning_mutations`): `entry`,
+    /// The user's own edit of one entry: `entry`,
     /// matched by its text under the lock, is replaced by `replacement`, or removed (`None`).
     /// A replacement may not put the file over its limit; a removal always may (it's how a file
     /// over its limit gets back under). The old text is erased from `memory.db` too, with its
@@ -1211,7 +1211,7 @@ impl MemoryStore {
         outcome
     }
 
-    /// A single legacy-shaped op (`action` at the top level), validated like Hermes's
+    /// A single legacy-shaped op (`action` at the top level), validated like the
     /// `_validate_single_op` before it runs as a one-item batch.
     pub fn validate_single(&self, target: Target, op: &Operation) -> Option<Value> {
         let content = op.content.as_deref().unwrap_or_default();

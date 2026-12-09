@@ -1,24 +1,24 @@
 //! Dev-only: prints everything our code reads from the model registry, for a list of
-//! (provider, model) pairs, so two builds of `hermes_llm` can be compared line by line.
+//! (provider, model) pairs, so two builds of `athena_llm` can be compared line by line.
 //!
 //! CP14.2 used it to prove the trimmed registry resolves like the full one: build this file
 //! at the commit before the trim (`git archive a7c24dc | tar -x -C <dir>`, copy this file into
 //! `crates/llm/examples/`), build it again here, run both with the same two input files and
 //! `diff` the outputs. See `docs/backend/progress/phase-14.md`.
 //!
-//!   cargo run --release -p hermes_llm --example registry_probe -- providers.txt models.txt out.txt
+//!   cargo run --release -p athena_llm --example registry_probe -- providers.txt models.txt out.txt
 //!
 //! Each input file has one name per line. A line of the output is written only when the pair's
 //! answer differs from the answer for a model that is in no catalog.
 
-use hermes_llm::canonical::{
+use athena_llm::canonical::{
     map_to_canonical_model, maybe_get_canonical_model_with_variant_fallback, CanonicalModelRegistry,
 };
-use hermes_llm::context_limit::ContextLimitResolver;
-use hermes_llm::discovery::parse_models_response;
-use hermes_llm::formats::openai::openai_reasoning_effort_for_thinking;
-use hermes_llm::model::ModelConfig;
-use hermes_llm::thinking::ThinkingEffort;
+use athena_llm::context_limit::ContextLimitResolver;
+use athena_llm::discovery::parse_models_response;
+use athena_llm::formats::openai::openai_reasoning_effort_for_thinking;
+use athena_llm::model::ModelConfig;
+use athena_llm::thinking::ThinkingEffort;
 use std::io::Write;
 
 fn answer(provider: &str, model: &str) -> String {
@@ -54,7 +54,7 @@ fn answer(provider: &str, model: &str) -> String {
         config.supports_vision,
         config.is_reasoning_model()
     ));
-    let info = hermes_llm::base::model_info_for_provider_model(provider, model);
+    let info = athena_llm::base::model_info_for_provider_model(provider, model);
     out.push_str(&format!(
         " info=[{:?} {}]",
         info.context_limit, info.reasoning

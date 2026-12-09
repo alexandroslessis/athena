@@ -2,7 +2,7 @@
 //! a single README with 100 added lines (alone, and with 30 small untracked attachment copies
 //! beside it and one of 64 MiB), and 200 changed files. Ignored by default (it makes repositories
 //! and runs git hundreds of times); run it with
-//! `cargo test -p hermes-native --lib panel::perf_tests -- --ignored --nocapture --test-threads 1`
+//! `cargo test -p athena --lib panel::perf_tests -- --ignored --nocapture --test-threads 1`
 //! and read the `diff-open:` lines. Each case is opened five times; the median is printed.
 //!
 //! What is timed: from the tab asking for the changes to the first frame that shows the file
@@ -15,8 +15,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::{AppContext as _, Entity, HeadlessAppContext, px, size};
-use hermes_core::Core;
-use hermes_runtime::RuntimeConfig;
+use athena_core::Core;
+use athena_runtime::RuntimeConfig;
 use serde_json::json;
 
 use super::data::{DiffRequest, Scope, TurnContext};
@@ -28,7 +28,7 @@ use crate::ui_state::UiState;
 use crate::workspace::Workspace;
 
 fn git(cwd: &Path, args: &[&str]) {
-    let (ok, _) = hermes_core::git::git(cwd, args);
+    let (ok, _) = athena_core::git::git(cwd, args);
     assert!(ok, "git {args:?} failed in {}", cwd.display());
 }
 
@@ -56,10 +56,10 @@ fn readme(path: &Path) {
     std::fs::write(path.join("README.md"), now).unwrap();
 }
 
-/// [`readme`] and 30 small untracked copies under `.hermes/attachments`, and one of 64 MiB.
+/// [`readme`] and 30 small untracked copies under `.athena/attachments`, and one of 64 MiB.
 fn readme_with_attachments(path: &Path) {
     readme(path);
-    let dir = path.join(".hermes").join("attachments");
+    let dir = path.join(".athena").join("attachments");
     std::fs::create_dir_all(&dir).unwrap();
     for n in 0..30 {
         std::fs::write(dir.join(format!("note-{n}.txt")), text(20, "attached")).unwrap();
@@ -93,7 +93,7 @@ struct World {
     session: String,
     _core: Arc<Core>,
     _runtime: tokio::runtime::Runtime,
-    _data: hermes_testdir::TestDir,
+    _data: athena_testdir::TestDir,
 }
 
 fn world(cwd: &Path) -> World {
@@ -102,7 +102,7 @@ fn world(cwd: &Path) -> World {
         .enable_all()
         .build()
         .unwrap();
-    let data = hermes_testdir::tempdir().unwrap();
+    let data = athena_testdir::tempdir().unwrap();
     std::fs::write(
         data.path().join("config.json"),
         json!({
@@ -121,8 +121,8 @@ fn world(cwd: &Path) -> World {
         .block_on(async { Core::new(config, tokio::runtime::Handle::current()) })
         .unwrap();
     let (record, _) = core
-        .create_session(hermes_core::NewSession {
-            provider: hermes_runtime::ProviderConfig {
+        .create_session(athena_core::NewSession {
+            provider: athena_runtime::ProviderConfig {
                 id: "mock".into(),
                 base_url: "http://127.0.0.1:9/v1".into(),
                 api_key: Some("key".into()),
@@ -313,13 +313,13 @@ fn wait_ready(
 #[core::prelude::v1::test]
 #[ignore = "timings: run with --ignored --nocapture"]
 fn diff_open_timings() {
-    let a = hermes_testdir::tempdir().unwrap();
+    let a = athena_testdir::tempdir().unwrap();
     readme(a.path());
     measure("one README, +100 lines", a.path());
-    let b = hermes_testdir::tempdir().unwrap();
+    let b = athena_testdir::tempdir().unwrap();
     readme_with_attachments(b.path());
     measure("one README, +100, 31 untracked attachments", b.path());
-    let c = hermes_testdir::tempdir().unwrap();
+    let c = athena_testdir::tempdir().unwrap();
     two_hundred(c.path());
     measure("200 files, +20 -5 each", c.path());
     // This repository as it is (read only: a large real tree).

@@ -1,23 +1,21 @@
-//! Our conversation in Hermes's terms: the stored conversation as `TranscriptMessage`s (what
+//! Our conversation in the terms: the stored conversation as `TranscriptMessage`s (what
 //! `session.resume` returns), a failed turn's error card (`error_surface`), and a finished turn's
 //! `persisted_turn` receipt. The reading itself (which entries, which rows, which error) is
-//! `hermes_core::transcript`; this is the page's JSON for it. A running turn's events are
-//! `hermes_core::stream`, as frames in `hub.rs`.
-//!
-//! Hermes: `tui_gateway/methods_session.py` (`session.resume`), `error_surface.py`.
+//! `athena_core::transcript`; this is the page's JSON for it. A running turn's events are
+//! `athena_core::stream`, as frames in `hub.rs`.
 
-use hermes_core::transcript::{Entry, MessageEntry, Speaker, ToolEntry};
-use hermes_llm::conversation::message::{Message, MessageErrorKind};
+use athena_core::transcript::{Entry, MessageEntry, Speaker, ToolEntry};
+use athena_llm::conversation::message::{Message, MessageErrorKind};
 use serde_json::{Value, json};
 
-pub use hermes_core::transcript::{
+pub use athena_core::transcript::{
     kept_before_row, message_error, row_id, turn_error_text, typed_prompts, user_turn_index,
 };
 
-/// The error card's structured descriptor (Hermes's `error_surface.py`). Advisory — the page
+/// The error card's structured descriptor. Advisory — the page
 /// falls back to a generic headline when it is absent.
 pub fn error_surface(kind: MessageErrorKind, text: &str, provider: &str, model: &str) -> Value {
-    let surface = hermes_core::transcript::error_surface(kind, text);
+    let surface = athena_core::transcript::error_surface(kind, text);
     let mut surface = json!({
         "layer": surface.layer,
         "code": surface.code,
@@ -32,11 +30,11 @@ pub fn error_surface(kind: MessageErrorKind, text: &str, provider: &str, model: 
     surface
 }
 
-/// Stored messages as the transcript Hermes's frontend renders: user and assistant text, and
+/// Stored messages as the transcript the frontend renders: user and assistant text, and
 /// each tool call with its result. `provider`/`model` name the failed turn's boundary card
-/// (Hermes's failed-turn fingerprint); pass empty when unknown.
+///; pass empty when unknown.
 pub fn messages(messages: &[Message], provider: &str, model: &str) -> Vec<Value> {
-    hermes_core::transcript::entries(messages)
+    athena_core::transcript::entries(messages)
         .into_iter()
         .map(|entry| match entry {
             Entry::Tool(tool) => tool_row(tool),
@@ -68,8 +66,8 @@ fn message_row(message: MessageEntry, provider: &str, model: &str) -> Value {
         "timestamp": message.timestamp,
         "row_id": message.row_id,
     });
-    // A failed turn is a Hermes boundary, not the model's reply: the page paints the styled card
-    // it already knows from the error and the descriptor, not a text row (the row keeps Hermes's
+    // A failed turn is a boundary, not the model's reply: the page paints the styled card
+    // it already knows from the error and the descriptor, not a text row (the row keeps the
     // short failed-turn notice as its text: the page won't drop a content-less failed_turn row
     // before it paints the card from `display_metadata`).
     if let Some(failed) = message.failed_turn {
@@ -82,19 +80,19 @@ fn message_row(message: MessageEntry, provider: &str, model: &str) -> Value {
     row
 }
 
-/// Hermes's `persisted_turn` receipt for a finished turn: the stored rows it wrote (from index
+/// The `persisted_turn` receipt for a finished turn: the stored rows it wrote (from index
 /// `start` on), its typed rows (the prompt and steers) and its final reply, so the page can
 /// address them (restore, edit) without reloading the transcript.
 pub fn persisted_turn(messages: &[Message], start: usize, submission_id: &str) -> Value {
     persisted_turn_json(
-        &hermes_core::transcript::persisted_turn(messages, start),
+        &athena_core::transcript::persisted_turn(messages, start),
         submission_id,
     )
 }
 
 /// [`persisted_turn`] from the core's reading of it (a finished turn's `TurnEnd`).
 pub fn persisted_turn_json(
-    turn: &hermes_core::transcript::PersistedTurn,
+    turn: &athena_core::transcript::PersistedTurn,
     submission_id: &str,
 ) -> Value {
     json!({
@@ -110,14 +108,14 @@ pub fn persisted_turn_json(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hermes_llm::errors::ProviderError;
+    use athena_llm::errors::ProviderError;
     use std::time::Duration;
 
     /// The skills and memory the index attached to a user message are the model's: the page's
     /// transcript never shows them.
     #[test]
     fn the_block_the_index_attached_never_reaches_the_page() {
-        let block = hermes_runtime::preinject::Block {
+        let block = athena_runtime::preinject::Block {
             text: "<context>\n<relevant-skills>\nsecret steps\n</relevant-skills>\n</context>"
                 .into(),
             skills: vec!["deploy".into()],
@@ -211,7 +209,7 @@ mod tests {
         let rows = messages(&stored, "error-mock", "mock-error");
         let last = rows.last().expect("the error row is kept");
         assert_eq!(last["role"], "assistant");
-        // Hermes's failed-turn boundary: the page redraws the styled card from the descriptor,
+        // The failed-turn boundary: the page redraws the styled card from the descriptor,
         // so the row is a boundary (display_kind/display_metadata), not a plain-text account.
         assert_eq!(last["display_kind"], "failed_turn");
         let metadata = &last["display_metadata"];

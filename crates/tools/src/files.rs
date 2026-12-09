@@ -1,4 +1,4 @@
-//! read_file, write_file and patch, with Hermes's read-before-write guard.
+//! read_file, write_file and patch, with the read-before-write guard.
 
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -516,7 +516,7 @@ pub async fn write_file(tools: &SessionTools, args: Value) -> ToolOutput {
     if dirs_created {
         result["dirs_created"] = json!(true);
     }
-    // Hermes's post-write syntax check.
+    // The post-write syntax check.
     if let Some(lint) = lint_off_worker(path.clone(), previous, args.content.clone()).await {
         result["lint"] = lint;
     }
@@ -1047,7 +1047,7 @@ mod tests {
 
     #[tokio::test]
     async fn paths_mask_secrets_per_file_and_taint_only_outside_files_that_were_read() {
-        let elsewhere = hermes_testdir::tempdir().unwrap();
+        let elsewhere = athena_testdir::tempdir().unwrap();
         let outside = elsewhere.path().join("o.txt");
         std::fs::write(&outside, "outside text").unwrap();
         let (dir, tools) = tools_in();

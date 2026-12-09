@@ -1,8 +1,8 @@
 //! The writes waiting for the user. While a session is tainted (it has read untrusted content),
 //! the agent's memory and skill writes are kept in `staging/` instead of being saved
-//! (`hermes_tools::staging`); these calls are how the user reviews them: list, apply, reject.
+//! (`athena_tools::staging`); these calls are how the user reviews them: list, apply, reject.
 //!
-//! **Ours, not Hermes's contract** (Hermes has no taint tracking): the page ignores a method it
+//! **Ours, not the contract**: the page ignores a method it
 //! doesn't know, and an older page never calls these. The page's shapes (`staging.list`,
 //! `staging.apply`, `staging.reject` and the REST mirror) are `crates/desktop/src/staging.rs`.
 //!
@@ -20,11 +20,10 @@
 //! when that diff is no longer the one the user saw. A skill batch is then written pinned to the
 //! files that diff was made from, checked under the skill store's write lock, so nothing written
 //! after the user's diff is overwritten. The page's `staging.*` calls ([`list`],
-//! [`apply`], [`reject`]) are unchanged and know the staging area only. Hermes:
-//! `tools/write_approval.py` (the old queue).
+//! [`apply`], [`reject`]) are unchanged and know the staging area only.
 
-use hermes_runtime::Runtime;
-use hermes_tools::staging::{Applied, StagedItem, display_line, display_text, memory_diff};
+use athena_runtime::Runtime;
+use athena_tools::staging::{Applied, StagedItem, display_line, display_text, memory_diff};
 
 /// Why a staging request failed.
 #[derive(Debug, PartialEq, Eq)]
@@ -96,7 +95,7 @@ pub struct Waiting {
     pub item: Item,
 }
 
-fn queued_memory(write: &hermes_memory::PendingWrite) -> Item {
+fn queued_memory(write: &athena_memory::PendingWrite) -> Item {
     Item {
         id: write.id.clone(),
         kind: "memory",
@@ -124,7 +123,7 @@ fn queued_memory(write: &hermes_memory::PendingWrite) -> Item {
     }
 }
 
-fn queued_skill(runtime: &Runtime, write: &hermes_tools::PendingSkillWrite) -> Item {
+fn queued_skill(runtime: &Runtime, write: &athena_tools::PendingSkillWrite) -> Item {
     let summary = display_line(&format!(
         "skill: {}",
         write
@@ -253,7 +252,7 @@ fn approve_skill_write(
     }
     let result = skills
         .apply_staged(&record.operations, record.origin, &plan.bases)
-        .map_err(|hermes_tools::StagedSkillError::Stale(why)| {
+        .map_err(|athena_tools::StagedSkillError::Stale(why)| {
             Failure::Conflict(format!("{CHANGED} ({})", display_text(&why)))
         })?;
     if result["success"] == true {
@@ -264,7 +263,7 @@ fn approve_skill_write(
 
 /// Drops a waiting write of any queue without applying it. Blocking.
 pub fn discard_waiting(runtime: &Runtime, queue: Queue, id: &str) -> Result<(), Failure> {
-    if !hermes_tools::staging::valid_id(id) && !(id.len() == 8 && id.bytes().all(|b| b.is_ascii_hexdigit())) {
+    if !athena_tools::staging::valid_id(id) && !(id.len() == 8 && id.bytes().all(|b| b.is_ascii_hexdigit())) {
         return Err(missing(id));
     }
     let gone = match queue {

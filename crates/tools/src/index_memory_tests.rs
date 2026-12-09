@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use hermes_memory::{MemoryConfig, MemoryStore, TurnFailures};
+use athena_memory::{MemoryConfig, MemoryStore, TurnFailures};
 use serde_json::{Value, json};
 
 use super::*;
@@ -18,7 +18,7 @@ struct World {
     a: PathBuf,
     b: PathBuf,
     // Last: fields drop in order, so the stores let go of their files first.
-    dir: hermes_testdir::TestDir,
+    dir: athena_testdir::TestDir,
 }
 
 fn repo(parent: &Path, name: &str) -> PathBuf {
@@ -32,7 +32,7 @@ fn world() -> World {
 }
 
 fn world_with(config: MemoryConfig) -> World {
-    let dir = hermes_testdir::tempdir().unwrap();
+    let dir = athena_testdir::tempdir().unwrap();
     let skills = Arc::new(SkillStore::new(dir.path().join("skills"), Default::default()));
     let memory = Arc::new(MemoryStore::new(dir.path().join("memories"), config));
     let index = LocalIndex::open(&dir.path().join("index.db"), skills.clone(), memory.clone()).unwrap();
@@ -267,7 +267,7 @@ fn removed_and_rewritten_rows_are_not_retrieved_and_deleted_rows_leave_the_index
     // Deleted by the user (hard): not in the index at all.
     let before = w.index.memory_count();
     assert_eq!(
-        w.memory.delete_tier_entry(hermes_memory::Target::Memory, hermes_memory::Tier::Archive, None, "Archived giraffe feeding rota for the weekend"),
+        w.memory.delete_tier_entry(athena_memory::Target::Memory, athena_memory::Tier::Archive, None, "Archived giraffe feeding rota for the weekend"),
         Ok(true)
     );
     assert!(found(&w, "giraffe feeding rota weekend", None).is_empty());
@@ -433,7 +433,7 @@ fn retrieved_entries_are_counted_as_hits_in_a_batch() {
     w.memory.flush_hits();
     let stats = w.memory.row_stats(&[hits.iter().find(|h| h.tier == "archive").unwrap().id[8..].parse().unwrap()]);
     assert_eq!(stats[0].hits, 1);
-    assert!(w.memory.core_rows(hermes_memory::Target::Memory).iter().any(|r| r.hits == 1)
+    assert!(w.memory.core_rows(athena_memory::Target::Memory).iter().any(|r| r.hits == 1)
         == hits.iter().any(|h| h.tier == "memory"));
 }
 
@@ -448,7 +448,7 @@ fn recent_and_popular_entries_rank_up_among_matches_but_do_not_replace_relevance
     // Hits push the other one up when the BM25 gap is small.
     let other = ids.iter().map(|id| format!("archive:{id}")).find(|id| *id != first).unwrap();
     let id: i64 = other[8..].parse().unwrap();
-    w.memory.record_hits(std::iter::repeat(hermes_memory::HitRef::Row(id)).take(40));
+    w.memory.record_hits(std::iter::repeat(athena_memory::HitRef::Row(id)).take(40));
     w.memory.flush_hits();
     let after = found(&w, message, None);
     assert!(after.iter().any(|h| h.id == other));

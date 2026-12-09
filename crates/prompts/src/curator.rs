@@ -1,5 +1,5 @@
 //! The curator's one-request jobs (Phase 8 of `docs/backend/PHASES.md`, CP8.3): merging a cluster
-//! of near-duplicate skills, and repairing a skill whose uses often went wrong. Not from Hermes
+//! of near-duplicate skills, and repairing a skill whose uses often went wrong. 
 //! (its curator is one long agent loop, `review::curator_message`); the text is ours.
 
 /// What the model answers, as the JSON-in-text contract states it.

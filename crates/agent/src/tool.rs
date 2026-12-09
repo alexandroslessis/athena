@@ -5,7 +5,7 @@ use std::{
 
 use anyhow::Result;
 use async_trait::async_trait;
-use hermes_llm::conversation::{
+use athena_llm::conversation::{
     message::{Message, MessageContent, ToolRequest},
     Conversation,
 };
@@ -137,7 +137,7 @@ where
             .iter()
             .flat_map(|message| message.get_tool_response_ids())
             .collect();
-        // hermes-rs: a message hidden from the model was withdrawn (a retried malformed or
+        // athena: a message hidden from the model was withdrawn (a retried malformed or
         // truncated tool call); its calls must never run.
         let pending = turn
             .iter()
@@ -163,7 +163,7 @@ where
             return not_applicable();
         }
 
-        // hermes-rs: independent tool calls from one response run concurrently (the prompt tells
+        // athena: independent tool calls from one response run concurrently (the prompt tells
         // the model they do); tools that share state, like the terminal's shell, serialize
         // internally. Responses keep the order of the calls.
         let calls = pending.iter().map(|request| {
@@ -251,7 +251,7 @@ mod tests {
             .collect())
     }
 
-    /// hermes-rs: the request's tool list never names a tool twice. (Goose's state machine also
+    /// athena: the request's tool list never names a tool twice. (Goose's state machine also
     /// checked this across its steps; since Phase 13e there is one tool step, and this is the
     /// check: a duplicate fails the request instead of reaching the provider, which would reject it.)
     #[tokio::test]

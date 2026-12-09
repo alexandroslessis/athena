@@ -241,7 +241,7 @@ impl TerminalView {
     ) -> Self {
         let mut view = Self::bare(session.clone(), number, (cols, rows), window, cx);
         let Some(backend) = app.read(cx).backend() else {
-            view.life = Life::Failed("Hermes is still starting.".into());
+            view.life = Life::Failed("Athena is still starting.".into());
             return view;
         };
         let spawning =

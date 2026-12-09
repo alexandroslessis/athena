@@ -9,7 +9,7 @@
 //!   that editor this once; the default is the one in Settings.
 //! - **The branch** (name, commits ahead and behind), **Push** and **Changes** ("Uncommitted",
 //!   +N -M, the working tree's lines against `HEAD`), which opens the diff tab; hovering it shows
-//!   the lines by kind of file ([`super::details_tip`]). Push (`hermes_core::git_review::push_upstream`) runs only
+//!   the lines by kind of file ([`super::details_tip`]). Push (`athena_core::git_review::push_upstream`) runs only
 //!   for a branch that has an upstream and commits ahead of it (else the row is disabled and says
 //!   why: up to date, no upstream, no branch), pushes that branch alone to that upstream (never
 //!   forced, no tags, never publishing a new branch), and asks for a second click within

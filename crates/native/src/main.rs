@@ -1,5 +1,5 @@
-//! `hermes-native`: the native Windows UI for Hermes on GPUI Kit (`docs/native-ui/`). From CP2.2 it
-//! opens the app frame ([`hermes_native::app`]): title bar, sidebar, main area, a right panel and a
+//! `athena`: the native Windows UI on GPUI Kit (`docs/native-ui/`). From CP2.2 it
+//! opens the app frame ([`athena_native::app`]): title bar, sidebar, main area, a right panel and a
 //! drawer that open on demand, the command palette (`Ctrl+K`), toasts and the themes. The
 //! throwaway window of CP0.1 is still there with `--spike`.
 //!
@@ -25,7 +25,7 @@
 //! - `--theme <dark|light|one-dark|one-light|t3-dark|t3-light>`: the theme to start with (default `dark`).
 //! - `--dump <file>` (with `--features dev`): write the element dump once the window has drawn
 //!   (`docs/TESTING.md`, *Native UI*). With `--features dev`, F12 writes it to `layout-dump.txt`
-//!   in `HERMES_RS_HOME`.
+//!   in `ATHENA_HOME`.
 //!
 //! It prints `first-frame-ms=<n>` on stderr once the first frame has been drawn, counted from
 //! the start of `main` (the process's own start-up before `main` is not included).
@@ -37,14 +37,14 @@
 use std::time::{Duration, Instant};
 
 use gpui_kit::*;
-use hermes_native::{
+use athena_native::{
     spike,
     theme::{ThemeChoice, apply_theme},
 };
 
 fn main() {
     let started = Instant::now();
-    hermes_native::log_to_stderr();
+    athena_native::log_to_stderr();
     let args: Vec<String> = std::env::args().collect();
     let stream = !args.iter().any(|a| a == "--no-stream");
     let quit_after = args
@@ -67,7 +67,7 @@ fn main() {
         Some("one-light") => ThemeChoice::OneLight,
         _ => ThemeChoice::DefaultDark,
     };
-    let dump = hermes_native::dev::dump_flag(&args);
+    let dump = athena_native::dev::dump_flag(&args);
 
     if !args.iter().any(|a| a == "--spike") {
         let theme = args
@@ -75,7 +75,7 @@ fn main() {
             .position(|a| a == "--theme")
             .and_then(|ix| args.get(ix + 1))
             .cloned();
-        hermes_native::app::run(hermes_native::app::Options {
+        athena_native::app::run(athena_native::app::Options {
             quit_after,
             theme,
             dump,
@@ -103,7 +103,7 @@ fn main() {
     gpui_kit::application().run(move |cx| {
         gpui_kit::init(cx);
         #[cfg(feature = "dev")]
-        hermes_native::dev::install(cx);
+        athena_native::dev::install(cx);
         apply_theme(theme, cx);
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
@@ -117,7 +117,7 @@ fn main() {
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(TitlebarOptions {
-                    title: Some("Hermes native (spike)".into()),
+                    title: Some("Athena native (spike)".into()),
                     ..Default::default()
                 }),
                 ..Default::default()
@@ -131,7 +131,7 @@ fn main() {
             },
         );
         match opened {
-            Ok((window, _)) => hermes_native::dev::start_dump(dump, window, cx),
+            Ok((window, _)) => athena_native::dev::start_dump(dump, window, cx),
             Err(error) => {
                 eprintln!("could not open the window: {error:#}");
                 cx.quit();

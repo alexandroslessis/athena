@@ -1,5 +1,5 @@
 //! [`SettingsApi`] over the real core: the one place the settings screens' operations become
-//! `hermes_core` calls. Every call blocks (the config record, `config.json`, the store, a network
+//! `athena_core` calls. Every call blocks (the config record, `config.json`, the store, a network
 //! probe) and runs on the app's background executor; the async ones (`endpoints::validate`,
 //! `activate`, `delete`, the session delete) run on the core's own tokio handle with `block_on`,
 //! which is allowed from a thread that is not a tokio worker (as `model/backend.rs` does).
@@ -17,17 +17,17 @@
 
 use std::sync::Arc;
 
-use hermes_core::usage::UsageReport;
-use hermes_core::{
-    Core, aux_models, endpoints, fallback, hermes_import, maintenance, providers, toolsets,
+use athena_core::usage::UsageReport;
+use athena_core::{
+    Core, aux_models, endpoints, fallback, maintenance, providers, toolsets,
 };
 use serde_json::{Value, json};
 
 use super::api::{
-    ArchivedRow, Data, Done, EndpointForm, FallbackRow, Folder, ImportScan, Op, SettingsApi,
+    ArchivedRow, Data, Done, EndpointForm, FallbackRow, Folder, Op, SettingsApi,
     Tested, VisionRow,
 };
-use super::hermes::data::{EntryRef, Learned, Overview, SkillDetail, SkillsData, Staged};
+use super::athena::data::{EntryRef, Learned, Overview, SkillDetail, SkillsData, Staged};
 use super::schema;
 
 /// The settings operations over a [`Core`].
@@ -98,7 +98,7 @@ impl CoreSettings {
 
     fn archived(&self) -> Vec<ArchivedRow> {
         self.core
-            .sessions(hermes_core::archive::Filter::Only)
+            .sessions(athena_core::archive::Filter::Only)
             .into_iter()
             .map(|s| ArchivedRow {
                 title: s
@@ -210,20 +210,16 @@ impl SettingsApi for CoreSettings {
         self.test(id, base_url, api_key)
     }
 
-    fn scan_import(&self) -> Result<ImportScan, String> {
-        self.scan()
-    }
-
     fn open_folder(&self, which: Folder) -> Result<(), String> {
         self.open(which)
     }
 
     fn memory(&self) -> Result<Overview, String> {
-        Ok(hermes_core::memory::overview(&self.core.runtime().memory()))
+        Ok(athena_core::memory::overview(&self.core.runtime().memory()))
     }
 
     fn memory_note(&self, at: &EntryRef) -> Result<String, String> {
-        hermes_core::memory::note(&self.core.runtime().memory(), at)
+        athena_core::memory::note(&self.core.runtime().memory(), at)
     }
 
     fn skills(&self) -> Result<SkillsData, String> {
@@ -231,11 +227,11 @@ impl SettingsApi for CoreSettings {
     }
 
     fn skill(&self, name: &str) -> Result<SkillDetail, String> {
-        hermes_core::skills::detail(&self.core.runtime().skills(), name).map_err(text)
+        athena_core::skills::detail(&self.core.runtime().skills(), name).map_err(text)
     }
 
     fn skill_file(&self, name: &str, relative: &str) -> Result<String, String> {
-        hermes_core::skills::file(&self.core.runtime().skills(), name, relative).map_err(text)
+        athena_core::skills::file(&self.core.runtime().skills(), name, relative).map_err(text)
     }
 
     fn staged(&self) -> Result<Vec<Staged>, String> {
@@ -431,45 +427,27 @@ impl CoreSettings {
                 core.runtime().approvals().forget(key);
                 Ok(Done::default())
             }
-            Op::ImportAll => {
-                let settings = providers::Settings::load(dir);
-                let (provider, model) = core
-                    .import_route(&settings)
-                    .map_err(|e| e.to_string())?;
-                let target = hermes_import::Target {
-                    runtime: core.runtime(),
-                    provider,
-                    model,
-                    data_dir: dir,
-                };
-                let (imported, already, failed) = hermes_import::import_all(&target);
-                let mut said = format!("Imported {imported} session(s); {already} were already here.");
-                if !failed.is_empty() {
-                    said.push_str(&format!(" {} could not be read: {}", failed.len(), failed.join("; ")));
-                }
-                Ok(Done::say(said))
-            }
             Op::ExportAll(folder) => {
                 let store = core.runtime().store();
                 std::fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
                 let mut written = 0;
-                for summary in core.sessions(hermes_core::archive::Filter::Include) {
+                for summary in core.sessions(athena_core::archive::Filter::Include) {
                     let record = &summary.record;
                     let Ok(messages) = store.load_messages(&record.id) else {
                         continue;
                     };
-                    let entries = hermes_core::transcript::entries(&messages);
+                    let entries = athena_core::transcript::entries(&messages);
                     if entries.is_empty() {
                         continue;
                     }
-                    let format = hermes_core::export::Format::Markdown;
-                    let Some(content) = hermes_core::export::document(record, &entries, format, true)
+                    let format = athena_core::export::Format::Markdown;
+                    let Some(content) = athena_core::export::document(record, &entries, format, true)
                     else {
                         continue;
                     };
                     // Named by title: two threads with one title, or a file already in the
                     // folder, get "name (2).md" instead of being overwritten.
-                    let path = free_path(folder, &hermes_core::export::file_name(record, format));
+                    let path = free_path(folder, &athena_core::export::file_name(record, format));
                     std::fs::write(&path, content)
                         .map_err(|e| format!("{}: {e}", path.display()))?;
                     written += 1;
@@ -485,7 +463,7 @@ impl CoreSettings {
             | Op::SkillCreate { .. }
             | Op::SkillEdit { .. }
             | Op::StagedApply { .. }
-            | Op::StagedDiscard { .. } => self.apply_hermes(op),
+            | Op::StagedDiscard { .. } => self.apply_reference(op),
         }
     }
 
@@ -513,35 +491,6 @@ impl CoreSettings {
         })
     }
 
-    fn scan(&self) -> Result<ImportScan, String> {
-        let dir = self.data_dir();
-        let mut scan = ImportScan::default();
-        let mut offset = 0;
-        // Pages of the list, newest first; stop after a few pages (a dry run, not a census).
-        for _ in 0..20 {
-            let page = hermes_import::list(dir, None, offset);
-            scan.unreadable = page.unreadable;
-            for session in &page.sessions {
-                scan.found += 1;
-                if !session.already_imported {
-                    scan.new += 1;
-                    if scan.examples.len() < 5 {
-                        scan.examples.push(if session.title.trim().is_empty() {
-                            "Untitled session".to_string()
-                        } else {
-                            session.title.clone()
-                        });
-                    }
-                }
-            }
-            match page.next_offset {
-                Some(next) => offset = next,
-                None => break,
-            }
-        }
-        Ok(scan)
-    }
-
     fn open(&self, which: Folder) -> Result<(), String> {
         let dir = match which {
             Folder::Data => self.data_dir().to_path_buf(),
@@ -551,7 +500,7 @@ impl CoreSettings {
                 dir
             }
         };
-        let open = hermes_core::open_file::plan(&dir.display().to_string())?;
-        hermes_core::open_file::run(&open)
+        let open = athena_core::open_file::plan(&dir.display().to_string())?;
+        athena_core::open_file::run(&open)
     }
 }

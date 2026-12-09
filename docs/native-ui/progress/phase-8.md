@@ -1997,3 +1997,233 @@ real frontend built in the worktree (`build-hermes-webapp.ps1`). `check.ps1` wit
 `native-thread-check.ps1`, `native-approval-check.ps1`, `a11y-check.ps1` ok; `attach-check.mjs` against our own
 `hermes-desktop` serving that real page, all checks passed (instance stopped after, nothing left running);
 `clean-test-temp.ps1 -Delete`: 6 folders removed, none left.
+
+### CP8.8 — The diff pane
+
+Worktree: C:\Users\alexandros\repos\hermes-rs-n8   Branch: native/p8-trial   Model: subagent (implementer)
+Built 2026-12-08, reviewed 2026-12-09 (below). Findings 25, 34, 24 (and CP8.2's "vs trunk" scope). Zed (read only) at dae18d9 of
+2026-12-08 (PHASES.md now names it); t3code (read only): `diffs/diffHeaderClick.ts`, the toggle group's pressed style,
+its "branch" scope.
+
+#### Causes
+- **34, slow to open.** Opening read the whole scope's patch and parsed every file; GPUI Kit's diff then prepared syntax
+  colours and word emphasis for every file it held, collapsed or not, notifying once per file, so the cost grew with the
+  whole diff, not with what was on screen (200 files: 9.4 s of preparation before the list was settled).
+- Each untracked file cost one `git diff --no-index` process (up to 100); in the Turn scope that work was done and then
+  thrown away. A big untracked file (an attachment copy) was read to be diffed.
+- A race: opening a file from a card while the working tree was being read left the Turn scope unread.
+- **25.** Kit's own file header: a small arrow was the only toggle, the row was not lit on hover.
+- **24.** The scope switcher showed the chosen scope only by a faint colour.
+
+#### What Zed does (dae18d9; ideas only, no code copied)
+- The file list comes from git status it already holds; the counts from `git diff --numstat` (`StatusEntry.diff_stat`),
+  never from the hunks (`crates/project/src/git_store.rs`, `diff_buffer_list.rs`).
+- `crates/git_ui/src/diff_multibuffer.rs` loads buffers lazily, 16 at a time (`buffered(16)`), yielding between them;
+  `BufferDiff::update_diff` runs on the background executor.
+- Stale work is cancelled by dropping the stored task, plus generation counters.
+- Excerpts are keyed by path (`PathKey`), so a refresh keeps the scroll anchor.
+- Word diffs only for hunks of at most 5 lines; binary files skipped silently; no size cap; `--no-renames`; deleted files
+  folded but still loaded.
+
+#### What changed
+- [34] **Two steps.** `hermes_core::git_review::review_stats` lists a scope's files and line counts in three `git` calls
+  whatever their number (`rev-parse`, `diff -M --raw --numstat -z`, `ls-files --others`), untracked files counted
+  in-process up to 1 MiB (git's binary test, git's line count). The panel shows that list first, every file collapsed;
+  opening files reads only their hunks (`review_files_patch`: tracked files in batched `git diff` calls with literal
+  pathspecs, untracked ones written in-process, 16 MiB cap). Kit holds a header-only stub for a collapsed file, so it
+  prepares nothing for it. Everything runs off the UI thread; a list or a load answered after a newer read is dropped
+  (generation counters). The Thread scope keeps its one read (the runtime's patch), cut into per-file sections.
+- Refreshes keep what is open: the opened files' hunks are read again in one call; when nothing changed Kit is left
+  alone (no reset, no scroll jump); when the list changed the scroll goes back to the topmost header that was on screen.
+- Edge files: a file with more than 20,000 changed lines or an untracked file over 1 MiB says why it is not shown
+  ("open it in the editor"); past 2,000 lines no syntax colours; binary files say so; renames show `old → new`;
+  deletions, non-UTF-8 bytes (shown replaced) and CRLF lines read. A `.hermes/attachments` copy of 1 GiB is listed with
+  its size and never read.
+- [25] Our own file header in Kit's list (`Diff::header_visible(false)` plus a file annotation): one 32 px row, the whole
+  row lit on hover (the sidebar's hover fill: the dark theme's `accent`, white at 4%, was invisible on black), a click
+  anywhere toggles, no arrow; a rename shows the new path with a muted "from <old path>"; its open and revert buttons keep their clicks
+  (`stop_propagation`, as t3code's `diffHeaderClick.ts`) and stay clear of Kit's 16 px scrollbar strip. It is a button
+  with `aria-expanded`, a Tab stop, Enter and Space toggle.
+- [24] The switcher is a segmented control: the chosen segment is lifted (background colour, border, foreground text,
+  medium weight), the others muted; tab roles with `aria-selected`.
+- CP8.2: a fourth scope, **Branch**: everything the branch changed since it left the default branch, committed or not
+  (`sinceBranch`, the merge-base). No revert from it.
+- Revert: the confirmation opens the file and scrolls it to the top of the list (it was hidden under the confirmation
+  bar), and it is for the hunks shown (their blob); a file changed since is refused.
+- Our header row is `diff-file-row:N` (Kit names its own row `diff-file:N`; docs/PITFALLS.md).
+- The turn footer's counts come from the same list (`diff_list`), and equal the details card's Changes counts.
+
+#### Timings
+`crates/native/src/panel/perf_tests.rs` (ignored; how to run it: scripts/perf/README.md): a real `Core`, headless (no
+GPU frame), medians of 5, on this machine. "List shown": from the tab asking until the frame that shows the list;
+"preparation": the work after the first frame (Kit's syntax and word diffs, on the test's thread).
+
+Debug build, before (60d76e3) and after:
+
+| Case | List shown, before | List shown, after | Preparation before | after |
+|---|---|---|---|---|
+| A README, +100 lines | 265 ms | 147 ms | 124 ms | 37 ms |
+| The same and 31 untracked attachment copies (one 64 MiB) | 2,092 ms | 234 ms | 773 ms | 101 ms |
+| 200 files, +20 -5 each | 9,780 ms | 444 ms | 9,354 ms | 90 ms |
+| This repository (19 files) | 676 ms | 286 ms | 424 ms | 97 ms |
+
+The backend's read: the whole patch took 149 / 1,325 / 386 / 302 ms; the list takes 108 / 121 / 340 / 182 ms (three
+`git` processes; the 200 files' numstat is most of it). Opening one file: 115 to 165 ms (its hunks read and drawn).
+
+Release build (no LTO), after; "as before" gives Kit every file's hunks, which is what it held before CP8.8 (the old code
+was not built in release):
+
+| Case | List shown | Preparation | As before: preparation |
+|---|---|---|---|
+| A README, +100 lines | 116 ms | 5 ms | 6 ms |
+| The same and 31 attachment copies | 133 ms | 10 ms | 90 ms |
+| 200 files | 361 ms | 11 ms | 1,649 ms |
+| This repository | 199 ms | 11 ms | 463 ms |
+
+Opening one file in release: 13 to 62 ms. The README with untracked attachment copies was slow because of one `git` process per
+untracked file (gone: they are counted in-process); the README alone is bound by the three `git` processes of the list.
+
+#### Limits left
+- After a refresh that changed the list, the scroll returns to the top of the topmost visible file's header, not to the
+  line inside it.
+- Opening all files of a very large diff still reads them all (in one background call) and Kit prepares them all.
+- The Thread scope is still one read of the runtime's whole patch (it is built from the session's edits, not from git).
+- More than 1,000 untracked files: the rest are not listed (a note says how many).
+
+#### Tests
+`panel/diff_tests.rs` (new): collapsed files' hunks never read (the fixture counts `diff_files` calls), a header click
+toggles while its buttons keep their clicks, the header as one lit row (width, no arrow, role, `aria-expanded`, hover
+fill, buttons clear of Kit's scrollbar strip), Tab / Enter / Space under Kit's `Root`, the switcher's lit scope (four
+scopes, also at the narrowest window), open files kept and Kit untouched across refreshes (the same load, the same
+header position) and new hunks shown when a file changes, a load answered after a newer read dropped, a failed load and
+its retry, opening from a card during a working-tree read. `panel/tests.rs`: huge and large new files never read, a
+6,000-line diff installs only stubs, collapse-all / open-all in one read, revert from the header. `real_tests.rs`:
+every kind of file through the real core (renamed, deleted, binary, untracked, non-UTF-8, CRLF, a 1 GiB attachment copy
+never read), the counts equal to the details card's, the Branch scope. `hermes_core`: `stats_*` (every kind of change
+without a hunk; no commit yet; since the branch left its trunk) and the 16 MiB cap.
+
+#### Results (2026-12-08, `CARGO_TARGET_DIR=target/claude`)
+- `cargo test`: `hermes-native` 883 passed, 3 ignored; `hermes_core` 203; `hermes-desktop` 131 + 68; `hermes_tools` 377
+  (2 ignored). No failures.
+- `cargo build --workspace --locked` ok.
+- `native-thread-check.ps1`, `native-approval-check.ps1`, `a11y-check.ps1` ok.
+- `clean-test-temp.ps1`: dry run 6 folders (4 MB), `-Delete` removed 6, none left. No process left running.
+- `check.ps1` without `-Update` fails on snapshots only, on these 2, not accepted:
+  - `panel-diff-t3-{light,dark}`: every file collapsed with our header rows (no arrow), the four-scope switcher with the
+    chosen one lifted, and two new states (`hover`: a lit row; `open`: two files open); `tree` and `split` now show
+    `src/main.rs` opened; `confirm` shows the file at the top above the bar. The image grows from 5 to 7 cells.
+
+#### Not verified
+- A real window: only headless tests and snapshots (no screenshot of the user's app).
+- Timings are from a headless harness (no GPU frame), on this machine.
+
+#### User checklist
+1. Open a thread in a repository with changes and open the right panel: the Diff tab shows the file list at once, every
+   file collapsed.
+2. Hover a file's row: the whole row is lit. Click anywhere on it: it opens; click again: it closes. There is no arrow.
+3. Press Tab until a file row has the focus ring; Enter opens it, Space closes it.
+4. Click the open-in-editor and revert icons on a row: they act, and the file does not toggle.
+5. The scope switcher: the chosen scope is lifted. Try Turn, Thread, Working tree and Branch (on a feature branch: the
+   branch's commits and uncommitted changes).
+6. Open two files, let the agent finish a turn: they stay open and the view does not jump.
+7. Attach a large file (a few hundred MB) in a repository: the diff lists `.hermes/attachments/...` with its size and
+   says it is too large to show; the tab stays quick.
+8. A file with Windows line endings and one with accented Latin-1 text: both open and read sensibly.
+9. Revert a file from its row: the file opens, the confirmation appears, Discard reverts it.
+10. The thread details card's Changes numbers equal the diff's totals.
+
+### Visual check (Haiku 5.5)
+
+Checked the seven cells of `panel-diff-t3-{light,dark}.actual.png` against the old baselines and the `.diff.png` masks.
+The masks are mostly text shift; the `This turn` cell is red end to end because its layout moved, so they say little.
+
+- **Leftover arrow (intended removal, not done):** expanded file headers still show a `⌄` before the name
+  (`⌄ Cargo.toml +1 -1`, `⌄ assets/logo.png`, `⌄ src/main.rs`) in both themes. Folder chevrons in the tree cell are
+  correct. The `⌄ 7 files` toolbar chevron is a collapse-all control, not a file row. Needs a check against the spec.
+- **Hover (row lit):** visible in light (the `Cargo.toml` row in cell 2 has a clear grey fill). In dark it is a faint
+  band on black, hard to see; the spec's "visible on hover" is weak there.
+- **Scope switcher:** the lifted segment (border, darker fill, medium text) reads clearly in both themes; four scopes
+  fit with the Branch scope; no clipping at this width.
+- **Header buttons vs scrollbar:** open and revert icons sit clear of the scrollbar in every expanded cell.
+- **Muted text:** the light theme's `from docs/intro.md` and the deleted file's greyed open icon are low contrast;
+  the dark theme's are readable.
+- **Code wrap (pre-existing, same in old baseline):** the `src/main.rs` line `std::env::args().nth(1).unwrap_or_defa`
+  breaks mid-identifier onto `ult();` in the tree, split and confirm cells, both themes.
+- **Confirm bar:** readable in both themes (orange/brown band, red `Discard changes`, `Cancel` visible).
+- **Empty `This turn` cell:** "No edits of the latest turn are known." readable; scope lifted.
+- No overlapping or clipped text found in the header rows. No fault found that is new beyond the leftover arrow and the faint dark hover.
+
+### Review (Opus 5.5)
+
+Reviewed 2026-12-09: the whole diff, including `diff_tests.rs` and `perf_tests.rs`.
+
+#### Findings and fixes
+- **Stale hunks could land in another scope.** Suppose the user switched scope and then opened a file of the list
+  still on screen, before the new list arrived. The read of that file's hunks carried the same generation as the list
+  read, so it was kept after the new list replaced the old one. The file then showed the old scope's hunks, marked
+  fresh, and was never read again. Also, `ensure_loaded` built its request with the scope being read, not the scope
+  shown. Fix: a `load_epoch`, raised each time a list is shown; a load answers only for the `(generation, epoch)` it
+  started in, and its request uses the shown scope. Test
+  `a_file_opened_while_another_scope_is_read_does_not_land_in_it`. In the fixture this test passes with or without the
+  fix, because the race does not happen in a deterministic order there. It documents the behaviour; it does not
+  reproduce the bug.
+- **A revert could skip its "changed since" guard.** Before CP8.8 the confirmation always knew the file's blob (the
+  whole patch was read). Now the blob comes from the file's hunks, which are read when the confirmation opens it. A
+  quick "Discard" before they arrived sent `seen = None`, so the revert was not checked against what the user saw. Fix:
+  "Discard" / "Revert file" is disabled while that file's hunks are being read, and `confirm_revert` refuses in that
+  state. Two tests now wait for the hunks (`a_failed_revert_says_why_and_leaves_the_list` asserts that the question is
+  kept while they are read).
+- **The Haiku arrow finding was wrong.** Enlarged crops of `panel-diff-t3-{light,dark}.actual.png` (the Cargo.toml,
+  assets/logo.png and src/main.rs headers, open and closed) show no arrow: a letter box, the path, counts and two icons.
+  The only "⌄" left is the toolbar's collapse-all, which is right.
+- **Dark hover and the light "from docs/intro.md":** not changed. The hover uses the sidebar's hover fill, the same as
+  every other row in the app. It is faint but visible in the crop. The "from" label is `muted_foreground`, which reads
+  in the crop, and it is the token every secondary label uses. The mid-identifier wrap was there before and is left.
+- **`git_review` checked and found correct:**
+  - Renames: the numstat's empty path is followed by the old and new paths, and both go into one batch.
+  - Copies, binary files (`-\t-`), deleted files, type changes (counted as M) and paths with spaces: correct.
+  - Non-ASCII paths: correct, through `quotepath=false` and `-z`.
+  - Pathspec magic: `:(top,literal)` is used.
+  - The command line: batches are cut at 16,000 bytes, which is conservative against 32,767 UTF-16 units.
+  - Untracked files over 1 MiB: stat only, never read.
+  - An unborn repository: `rev-parse` prints `HEAD` and fails, and the empty tree is used.
+  - Detached HEAD: correct.
+  - No default branch: the note says so.
+  - The Tauri page's protocol and `review_patch` are unchanged (no `crates/desktop` change).
+  - Minor and left: Branch costs up to 5 more `merge-base` calls, so it is not three `git` calls. Reading up to 1,000
+    untracked files of up to 1 MiB each for their line counts is bounded, and it runs off the UI thread.
+- Snapshots: `panel-diff-t3-{light,dark}` accepted after looking at them. `-Update` also rewrote
+  `thread-t3-dark` and `thread-navigator-t3-dark`, with 1,620 pixels at most 8 levels apart: rendering noise inside
+  the tolerance, so they were restored to their baselines.
+
+#### Results (2026-12-09, `CARGO_TARGET_DIR=target/claude`, TEMP the long path)
+- `cargo test`: `hermes-native` 884 passed, 3 ignored; `hermes_core` 203; `hermes-desktop` 131 + 68. No failures.
+- `cargo build --workspace --locked` ok.
+- `check.ps1`: the first run failed only on `panel-diff-t3-{light,dark}`, which were looked at and accepted; the final
+  run without `-Update` was all ok.
+- `native-thread-check.ps1`, `native-approval-check.ps1`, `a11y-check.ps1` ok.
+- `perf_tests` (debug) agree with the implementer's numbers. List shown: 192 / 269 / 499 / 346 ms. Giving Kit every
+  file, as before CP8.8, costs 60 ms / 826 ms / 16.3 s / 5.3 s.
+- `clean-test-temp.ps1`: the dry run found 10 folders (6.7 MB); `-Delete` removed all 10. No process was left
+  running.
+
+#### Not verified
+- A real window (headless tests and snapshots only); the timings were not re-measured (the fixes do not touch the
+  read paths they time).
+- The stale-load race is fixed by reading the code; no test reproduces it deterministically.
+
+#### User checklist
+1. Open a thread in a repository with changes, then the right panel's Diff tab: the file list shows at once, and every
+   file is collapsed.
+2. Hover over a file's row: the whole row is lit. Click anywhere on it to open it; click again to close it. There is no
+   arrow.
+3. Tab to a file row: it gets a focus ring. Enter opens the file, Space closes it.
+4. Click the row's open-in-editor icon: the editor opens and the file does not toggle.
+5. Click the row's revert icon: the file opens at the top and the confirmation appears. "Discard changes" is greyed for
+   the moment while the file's changes are read, then becomes active. Discard reverts the file.
+6. Switch between This turn, This thread, Working tree and Branch: the chosen scope is lifted. Open a file right after
+   switching: it shows that scope's changes, not the previous scope's.
+7. Open two files and let the agent finish a turn: they stay open and the view does not jump.
+8. Attach a large file (a few hundred MB): the diff lists `.hermes/attachments/...` with its size, says it is too large
+   to show, and stays quick.
+9. The thread details card's Changes numbers equal the diff's totals.

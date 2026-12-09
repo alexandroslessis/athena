@@ -1,15 +1,16 @@
 //! The right panel's diff story (CP6.1): the panel as the app draws it (a 380 x 620 pane: the tab
 //! strip, the toolbar, the changed files, the diff) over a fake repository
-//! ([`crate::panel::fixture`]) in five states. `working`: the working tree as a flat list with the
-//! first files open; `tree`: the same as a folder tree; `split`: side by side; `confirm`: a file's
-//! revert waiting for its confirmation; `empty`: a turn that changed nothing, with the note;
-//! (CP6.2 moved the Files tab to its own story, `panel-files`.)
+//! ([`crate::panel::fixture`]). `working`: the working tree as it opens, every file collapsed
+//! (CP8.8); `hover`: the pointer on a file's header, the whole row lit; `open`: two files opened;
+//! `tree`: the folder tree, `src/main.rs` open; `split`: side by side; `confirm`: a file's revert
+//! waiting for its confirmation (the file opens to show what is reverted); `empty`: a turn that
+//! changed nothing, with the note. (CP6.2 moved the Files tab to its own story, `panel-files`.)
 //! References: `sidebar-diff.png`, `sidebar-diff-content.png`, `sidebar-right.png`.
 //!
-//! The panel is given its data directly ([`crate::panel::diff::DiffPanel::show_data`]): a story is
-//! drawn twice by the harness and must not wait for a background read. The panels live in the story
-//! window's element state, so what Kit prepares in the background (syntax colours, word-level
-//! emphasis) is there for the second frame.
+//! The panel is given its data directly ([`crate::panel::diff::DiffPanel::show_data`], and
+//! `show_open` for the files opened): a story is drawn twice by the harness and must not wait
+//! for a background read. The panels live in the story window's element state, so what Kit
+//! prepares in the background (syntax colours, word-level emphasis) is there for the second frame.
 
 use std::sync::Arc;
 
@@ -40,8 +41,13 @@ const fn at_rest(name: &'static str) -> State {
     }
 }
 
-const STATES: [State; 5] = [
+const STATES: [State; 7] = [
     at_rest("working"),
+    State {
+        name: "hover",
+        interaction: Interaction::Hover("diff-file-row:1"),
+    },
+    at_rest("open"),
     at_rest("tree"),
     at_rest("split"),
     at_rest("confirm"),
@@ -94,9 +100,19 @@ fn make(name: &str, window: &mut Window, cx: &mut App) -> Entity<RightPanel> {
                     cx,
                 );
                 match name.as_str() {
-                    "tree" => d.set_tree(true, cx),
-                    "split" => d.set_split(true, cx),
-                    "confirm" => d.ask_revert("src/main.rs", cx),
+                    "open" => d.show_open(&["Cargo.toml", "src/main.rs"], cx),
+                    "tree" => {
+                        d.set_tree(true, cx);
+                        d.show_open(&["src/main.rs"], cx);
+                    }
+                    "split" => {
+                        d.set_split(true, cx);
+                        d.show_open(&["src/main.rs"], cx);
+                    }
+                    "confirm" => {
+                        d.show_open(&["src/main.rs"], cx);
+                        d.ask_revert("src/main.rs", cx);
+                    }
                     _ => {}
                 }
             }
@@ -125,7 +141,7 @@ fn cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
         .into_any_element()
 }
 
-/// The right panel's diff in six states.
+/// The right panel's diff in seven states.
 pub static PANEL_DIFF: Story = Story {
     name: "panel-diff",
     title: "Right panel: diff",

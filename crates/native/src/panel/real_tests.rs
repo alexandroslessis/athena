@@ -836,6 +836,13 @@ fn an_agents_edits_show_in_the_turn_footer_and_in_the_diff_tab_from_git() {
         "two\n",
         "asking reverts nothing"
     );
+    // The confirmation waits for the file's hunks (it is for the blob they name).
+    {
+        let panel = panel.clone();
+        wait(&mut cx, "a.txt's hunks", |cx| {
+            cx.update(|cx| panel.read(cx).is_loaded("a.txt"))
+        });
+    }
     cx.update(|cx| panel.update(cx, |p, cx| p.confirm_revert(cx)));
     wait(&mut cx, "the revert", |_| {
         read(&repo.path().join("a.txt")) == "one\n"
@@ -936,4 +943,155 @@ fn open_in_editor_uses_the_editor_the_settings_chose() {
     // A bad command line is refused too.
     w.backend.set_editor(Editor::Custom("\"unclosed".into()));
     assert!(w.backend.open_in_editor(&w.session, "a.txt", None).unwrap_err().contains("quote"));
+}
+
+/// CP8.8: the two-step read over a real repository. The list counts every kind of file without
+/// reading a hunk (renames, deletions, binary, untracked, a 1 GiB attachment copy that is never
+/// read, bytes that are not UTF-8, CRLF lines), its counts are the details card's, and the hunks
+/// of the files asked for come back in one patch, the big copy left out.
+#[core::prelude::v1::test]
+fn the_list_and_the_opened_files_read_every_kind_of_file() {
+    let repo = hermes_testdir::tempdir().unwrap();
+    make_repo(repo.path());
+    let top = repo.path();
+    std::fs::write(top.join("crlf.txt"), "a\r\nb\r\nc\r\n").unwrap();
+    std::fs::write(top.join("latin.txt"), [b'c', b'a', b'f', 0xE9, b'\n']).unwrap();
+    git(top, &["add", "-A"]);
+    git(top, &["commit", "-q", "-m", "more"]);
+    git(top, &["mv", "old.txt", "new name.txt"]);
+    std::fs::remove_file(top.join("gone.txt")).unwrap();
+    std::fs::write(top.join("logo.bin"), [0u8, 9, 9, 9]).unwrap();
+    std::fs::write(top.join("a.txt"), "one\ntwo\n").unwrap();
+    std::fs::write(top.join("crlf.txt"), "a\r\nB\r\nc\r\nd\r\n").unwrap();
+    std::fs::write(top.join("latin.txt"), [b'c', b'a', b'f', 0xE8, b'\n']).unwrap();
+    std::fs::write(top.join("brand new.txt"), "x\ny\n").unwrap();
+    let attachments = top.join(".hermes").join("attachments");
+    std::fs::create_dir_all(&attachments).unwrap();
+    std::fs::write(attachments.join("note.txt"), "n1\nn2\nn3\n").unwrap();
+    let big = std::fs::File::create(attachments.join("video.bin")).unwrap();
+    big.set_len(1 << 30).unwrap();
+    drop(big);
+    let w = core_world(top, "http://127.0.0.1:9/v1");
+    let tree = request(&w, Scope::WorkingTree, None, &[]);
+
+    let list = w.backend.diff_list(&tree).unwrap();
+    assert_eq!(list.revert, Revert::ToHead);
+    let found = |name: &str| {
+        list.entries
+            .iter()
+            .find(|e| e.path == name)
+            .unwrap_or_else(|| panic!("{name} in {:?}", list.entries))
+            .clone()
+    };
+    let kinds: Vec<(String, char)> = list
+        .entries
+        .iter()
+        .map(|e| (e.path.clone(), e.status.letter()))
+        .collect();
+    for (name, letter) in [
+        (".hermes/attachments/note.txt", 'A'),
+        (".hermes/attachments/video.bin", 'A'),
+        ("a.txt", 'M'),
+        ("brand new.txt", 'A'),
+        ("crlf.txt", 'M'),
+        ("gone.txt", 'D'),
+        ("latin.txt", 'M'),
+        ("logo.bin", 'M'),
+        ("new name.txt", 'R'),
+    ] {
+        assert!(
+            kinds.contains(&(name.to_string(), letter)),
+            "{name} {letter} in {kinds:?}"
+        );
+    }
+    assert_eq!(found("new name.txt").original.as_deref(), Some("old.txt"));
+    assert!(found("logo.bin").binary);
+    assert_eq!((found("gone.txt").added, found("gone.txt").removed), (0, 1));
+    assert_eq!((found("crlf.txt").added, found("crlf.txt").removed), (2, 1));
+    assert_eq!(
+        (found("latin.txt").added, found("latin.txt").removed),
+        (1, 1)
+    );
+    let video = found(".hermes/attachments/video.bin");
+    assert!(video.untracked && video.size == Some(1 << 30), "{video:?}");
+    assert_eq!(found(".hermes/attachments/note.txt").added, 3);
+    assert!(found("brand new.txt").untracked && !found("a.txt").untracked);
+    assert!(list.sections.is_empty(), "the list reads no hunk");
+
+    // The details card's "Changes" counts the same lines.
+    let card = hermes_core::git_review::review_list(top, "uncommitted", None);
+    for file in &card.files {
+        if let Some(entry) = list.entries.iter().find(|e| e.path == file.path) {
+            assert_eq!(
+                (entry.added, entry.removed),
+                (file.added as usize, file.removed as usize),
+                "{}",
+                file.path
+            );
+        }
+    }
+
+    // The files opened: one patch, in the order asked; the big copy is left out.
+    let asked: Vec<_> = list.entries.iter().cloned().collect();
+    let patch = w.backend.diff_files(&tree, &list, &asked).unwrap();
+    assert!(patch.len() < 64 * 1024, "{} bytes", patch.len());
+    let parsed = parse_patch(&patch);
+    assert!(parsed.unreadable.is_empty(), "{:?}", parsed.unreadable);
+    let paths: Vec<&str> = parsed.entries.iter().map(|e| e.path.as_str()).collect();
+    assert!(
+        !paths.contains(&".hermes/attachments/video.bin"),
+        "{paths:?}"
+    );
+    for name in [
+        "a.txt",
+        "brand new.txt",
+        "crlf.txt",
+        "gone.txt",
+        "latin.txt",
+        "logo.bin",
+        "new name.txt",
+        ".hermes/attachments/note.txt",
+    ] {
+        assert!(paths.contains(&name), "{name} in {paths:?}");
+    }
+    // Their counts agree with the list's.
+    for e in &parsed.entries {
+        let listed = found(&e.path);
+        assert_eq!(
+            (e.added, e.removed),
+            (listed.added, listed.removed),
+            "{}",
+            e.path
+        );
+    }
+    assert!(
+        patch.contains("+caf\u{FFFD}"),
+        "bytes that are not UTF-8 are shown replaced"
+    );
+    assert!(
+        patch.contains("+B\r\n") || patch.contains("+B\n"),
+        "CRLF lines"
+    );
+
+    // The branch scope: everything this branch changed since it left `main`, committed or not.
+    git(top, &["checkout", "-q", "-b", "feature"]);
+    git(top, &["add", "a.txt"]);
+    git(top, &["commit", "-q", "-m", "on the branch"]);
+    let branch = w
+        .backend
+        .diff_list(&request(&w, Scope::Branch, None, &[]))
+        .unwrap();
+    let names: Vec<&str> = branch.entries.iter().map(|e| e.path.as_str()).collect();
+    assert!(
+        names.contains(&"a.txt") && names.contains(&"crlf.txt"),
+        "{names:?}"
+    );
+    assert_eq!(
+        branch.revert,
+        Revert::None,
+        "no revert from the branch's diff"
+    );
+    // The tree now has a.txt committed: it is no longer in the working tree's list.
+    let tree = w.backend.diff_list(&tree).unwrap();
+    assert!(tree.entries.iter().all(|e| e.path != "a.txt"));
 }

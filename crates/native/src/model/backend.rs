@@ -54,7 +54,7 @@ use crate::sidebar::data::{
 };
 use crate::panel::{
     backend as panel_backend,
-    data::{DiffData, DiffRequest},
+    data::{DiffData, DiffList, DiffRequest, Entry},
     fs::{Copied, FileRead, IndexSummary, Listing, Refused},
 };
 use crate::thread::composer::ask::{Answer, Choice};
@@ -245,6 +245,22 @@ pub trait Backend: Send + Sync + 'static {
     /// The right panel's diff: a Git-style patch of every changed file of `request.scope` in the
     /// thread's folder (CP6.1). Runs `git`, so it blocks.
     fn diff(&self, _request: &DiffRequest) -> Result<DiffData, String> {
+        Err("The diff is not available here.".to_string())
+    }
+    /// The changed files of `request.scope` with their counts, without their hunks: what the diff
+    /// tab shows first (CP8.8). The default reads the whole patch ([`Self::diff`]) and keeps its
+    /// sections, so opening a file reads nothing more. Blocks.
+    fn diff_list(&self, request: &DiffRequest) -> Result<DiffList, String> {
+        self.diff(request).map(DiffList::from_data)
+    }
+    /// The hunks of `files` (entries of the list `list` answered), as one patch: what the diff tab
+    /// reads when files are opened. Blocks.
+    fn diff_files(
+        &self,
+        _request: &DiffRequest,
+        _list: &DiffList,
+        _files: &[Entry],
+    ) -> Result<String, String> {
         Err("The diff is not available here.".to_string())
     }
     /// Puts one changed file back (what [`DiffData::revert`] said the scope allows). `seen` is
@@ -1524,6 +1540,19 @@ impl Backend for CoreBackend {
         panel_backend::read_diff(&self.core, request)
     }
 
+    fn diff_list(&self, request: &DiffRequest) -> Result<DiffList, String> {
+        panel_backend::read_list(&self.core, request)
+    }
+
+    fn diff_files(
+        &self,
+        request: &DiffRequest,
+        list: &DiffList,
+        files: &[Entry],
+    ) -> Result<String, String> {
+        panel_backend::read_files(&self.core, request, list, files)
+    }
+
     fn revert_file(
         &self,
         request: &DiffRequest,
@@ -2620,6 +2649,25 @@ impl Backend for FixtureBackend {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .read(request)
+    }
+
+    fn diff_list(&self, request: &DiffRequest) -> Result<DiffList, String> {
+        self.diffs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .read_list(request)
+    }
+
+    fn diff_files(
+        &self,
+        request: &DiffRequest,
+        list: &DiffList,
+        files: &[Entry],
+    ) -> Result<String, String> {
+        self.diffs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .read_files(request, list, files)
     }
 
     fn revert_file(

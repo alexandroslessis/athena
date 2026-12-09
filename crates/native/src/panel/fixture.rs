@@ -4,7 +4,7 @@
 //! file, a deleted file, a rename, a binary file, a file with very long lines and one with no
 //! newline at its end.
 
-use super::data::{DiffData, DiffRequest, Revert, Scope, names_file};
+use super::data::{DiffData, DiffList, DiffRequest, Entry, Revert, Scope, names_file};
 
 /// A hunk of `old` lines turned into `new` lines at line `at` (1-based), with the lines around
 /// them as context.
@@ -162,6 +162,11 @@ pub struct FixtureDiffs {
     /// The next read (or revert) fails with this text.
     pub failure: Option<String>,
     pub revert_failure: Option<String>,
+    /// Every read of hunks (CP8.8): the paths asked for, one list per read. A collapsed file
+    /// is never in it.
+    pub file_reads: Vec<Vec<String>>,
+    /// The next read of hunks fails with this text.
+    pub files_failure: Option<String>,
 }
 
 impl FixtureDiffs {
@@ -181,8 +186,40 @@ impl FixtureDiffs {
         if let Some(message) = self.failure.take() {
             return Err(message);
         }
+        Ok(self.answer(request))
+    }
+
+    /// The list of a scope as the real core answers it: the entries and counts, no hunks (they
+    /// are read file by file with [`Self::read_files`]).
+    pub fn read_list(&mut self, request: &DiffRequest) -> Result<DiffList, String> {
+        let mut list = DiffList::from_data(self.read(request)?);
+        list.sections.clear();
+        Ok(list)
+    }
+
+    /// The hunks of `files`, cut out of the scope's patch; recorded in [`Self::file_reads`].
+    pub fn read_files(
+        &mut self,
+        request: &DiffRequest,
+        _list: &DiffList,
+        files: &[Entry],
+    ) -> Result<String, String> {
+        self.file_reads
+            .push(files.iter().map(|f| f.path.clone()).collect());
+        if let Some(message) = self.files_failure.take() {
+            return Err(message);
+        }
+        let whole = DiffList::from_data(self.answer(request));
+        Ok(files
+            .iter()
+            .filter_map(|f| whole.sections.get(&f.path).cloned())
+            .collect())
+    }
+
+    fn answer(&self, request: &DiffRequest) -> DiffData {
         let (patch, revert, narrowed, note) = match request.scope {
             Scope::WorkingTree => (self.working.clone(), Revert::ToHead, false, None),
+            Scope::Branch => (self.working.clone(), Revert::None, false, None),
             Scope::Thread => (self.thread.clone(), Revert::ToThreadStart, false, None),
             Scope::Turn if request.turn.base.is_some() => {
                 (self.turn.clone(), Revert::None, false, None)
@@ -203,13 +240,13 @@ impl FixtureDiffs {
                 ),
             ),
         };
-        Ok(DiffData {
+        DiffData {
             patch,
             note,
             skipped: 0,
             revert,
             narrowed,
-        })
+        }
     }
 
     /// Takes the file's section out of the scope's patch, as a real revert would make it vanish.
@@ -225,7 +262,9 @@ impl FixtureDiffs {
         let patch = match request.scope {
             Scope::WorkingTree => &mut self.working,
             Scope::Thread => &mut self.thread,
-            Scope::Turn => return Err("A file cannot be reverted from the turn's diff.".into()),
+            Scope::Turn | Scope::Branch => {
+                return Err("A file cannot be reverted from this scope.".into());
+            }
         };
         let mut kept = String::new();
         let mut skipping = false;

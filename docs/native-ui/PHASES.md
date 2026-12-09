@@ -584,7 +584,7 @@ Rules for all of them:
   rule 6): new per-project or per-session data goes in a side file in the data folder, and the Tauri
   app must still open the data afterwards.
 - "Study Zed" means read the Zed checkout at `C:\Users\alexandros\repos\zed` (pulled to the latest
-  `main`, e09d1f0 of 2026-12-01, on the user's request; an implementer who needs newer code runs
+  `main`, dae18d9 of 2026-12-08, on the user's request; an implementer who needs newer code runs
   `git pull --ff-only` there first; otherwise read-only; `vendor/zed`
   holds only the few crates the frozen GPUI app builds) for how it solves the problem, and write our
   own code; no Zed code is copied into `crates/native` or `hermes_core` (README, *Rules*).
@@ -762,6 +762,8 @@ drag and drop is a hand check.
   highlighted on hover.
 - [24] The active scope ("This turn", "This thread", "Working tree") is highlighted in the switcher.
 Check: a test that a collapsed file's hunks are not computed, the timing in the note, layout tests.
+
+**Built and reviewed 2026-12-08** (branch `native/p8-trial`, not merged): see `progress/phase-8.md`, *CP8.8* and its review (a load of hunks started against a list that is then replaced is dropped; the revert confirmation waits for the file's hunks, so it is always for the blob the user saw).
 
 ### CP8.9 — Settings: modal, usage button, font size, cleanups (S–M)
 

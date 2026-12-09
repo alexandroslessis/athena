@@ -524,6 +524,365 @@ pub fn review_patch(cwd: &Path, scope: &str, base_ref: Option<&str>) -> Outcome<
     })
 }
 
+// --- the diff pane's two steps: the list with its counts, then the hunks of the files opened ----
+//
+// CP8.8. A scope's whole patch ([`review_patch`]) wrote out every changed file and ran one `git`
+// per untracked file (30 attachment copies cost 1.3 s before anything showed). The native diff
+// pane now asks for the list first ([`review_stats`]: three `git` calls whatever the number of
+// files, untracked files counted in-process) and the hunks of the files it opens later
+// ([`review_files_patch`]: one `git diff` per batch of tracked files, untracked ones written
+// in-process). The idea is Zed's (`crates/project/src/git_store`: the status list and
+// `git diff --numstat` give the counts, a file's diff is computed only when its buffer loads);
+// the code is ours.
+
+/// How many untracked files [`review_stats`] lists; the rest are counted in `untracked_skipped`.
+pub const STATS_UNTRACKED_MAX: usize = 1_000;
+/// An untracked file larger than this is listed but never read (its lines count 0, as the
+/// details card's [`crate::git::untracked_lines`] counts it) and never written into a patch.
+pub const UNTRACKED_READ_MAX: u64 = PATCH_UNTRACKED_BYTES;
+/// [`review_files_patch`] stops writing at this many bytes (the patch is cut at a line; the parser
+/// marks the file truncated).
+pub const FILES_PATCH_MAX: usize = 16 * 1024 * 1024;
+
+/// One changed file of a scope, counted without its hunks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangeStat {
+    /// From the repository's top, `/`-separated, as git names it (unquoted).
+    pub path: String,
+    /// The old path of a rename or copy.
+    pub original: Option<String>,
+    /// `A`, `M`, `D`, `R`, `C` or `U` (a type change counts as `M`).
+    pub status: char,
+    pub added: u64,
+    pub removed: u64,
+    pub binary: bool,
+    /// Not tracked by git (`ls-files --others`): its counts are its lines.
+    pub untracked: bool,
+    /// An untracked file's size in bytes.
+    pub size: Option<u64>,
+}
+
+/// A scope's changed files ([`review_stats`]).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ChangeStats {
+    pub files: Vec<ChangeStat>,
+    /// The repository's top: what the paths are relative to.
+    pub top: PathBuf,
+    /// What the files were compared with (a commit or tree id, or the empty tree): pass it to
+    /// [`review_files_patch`] so the hunks are of the same comparison.
+    pub target: String,
+    /// Untracked files past [`STATS_UNTRACKED_MAX`].
+    pub untracked_skipped: usize,
+}
+
+/// A file whose hunks [`review_files_patch`] writes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PatchFile {
+    pub path: String,
+    pub original: Option<String>,
+    pub untracked: bool,
+}
+
+/// The changed files of a scope and their counts, without reading a hunk: `uncommitted` (the
+/// working tree against `HEAD`, or the empty tree with no commit yet), `lastTurn` (against
+/// `base_ref`), `sinceBranch` (against the merge-base with the default branch: everything this
+/// branch changed, committed or not). Untracked files are listed when `untracked` keeps them
+/// (the turn's scope keeps only the files its edits named), counted by reading them in-process
+/// up to [`UNTRACKED_READ_MAX`]. `Ok(None)`: not a repository (or the folder is gone), or the
+/// scope has nothing to compare with. Three `git` calls whatever the number of files.
+pub fn review_stats(
+    cwd: &Path,
+    scope: &str,
+    base_ref: Option<&str>,
+    untracked: &dyn Fn(&str) -> bool,
+) -> Outcome<Option<ChangeStats>> {
+    if !cwd.is_dir() {
+        return Ok(None);
+    }
+    let (inside, head) =
+        crate::git::git_timed(cwd, &["rev-parse", "--show-toplevel", "HEAD"], GIT_TIMEOUT)?;
+    let mut lines = head.lines().map(str::trim);
+    let top = lines.next().unwrap_or("").to_string();
+    let head = lines
+        .next()
+        .filter(|h| inside && !h.is_empty())
+        .map(str::to_string);
+    let top = if top.is_empty() || top.starts_with("fatal") {
+        // No commit yet: `rev-parse` failed on `HEAD`; ask for the top alone.
+        let line = git_line(cwd, &["rev-parse", "--show-toplevel"]);
+        if line.is_empty() {
+            return Ok(None);
+        }
+        line
+    } else {
+        top
+    };
+    let top = PathBuf::from(top.replace('/', "\\"));
+    let target = match scope {
+        "lastTurn" => match base_ref.filter(|b| !b.is_empty()) {
+            Some(base) => base.to_string(),
+            None => return Ok(None),
+        },
+        "sinceBranch" => match branch_base(&top) {
+            Some(base) => base,
+            None => return Ok(None),
+        },
+        _ => head.unwrap_or_else(|| EMPTY_TREE.to_string()),
+    };
+    let (ok, raw) = crate::git::git_timed(
+        &top,
+        &[
+            "-c",
+            "core.quotepath=false",
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "-M",
+            "--raw",
+            "--numstat",
+            "-z",
+            &target,
+            "--",
+        ],
+        GIT_TIMEOUT,
+    )?;
+    if !ok {
+        return Err(format!("git could not compare with {target}"));
+    }
+    let mut files = parse_raw_numstat(&raw);
+    let mut skipped = 0;
+    let (_, listed) = crate::git::git_timed(
+        &top,
+        &["ls-files", "--others", "--exclude-standard", "-z"],
+        GIT_TIMEOUT,
+    )?;
+    let mut kept = 0;
+    for relative in listed.split('\0').filter(|n| !n.is_empty()) {
+        if !untracked(relative) || files.iter().any(|f| f.path == relative) {
+            continue;
+        }
+        if kept >= STATS_UNTRACKED_MAX {
+            skipped += 1;
+            continue;
+        }
+        kept += 1;
+        let file = top.join(relative.replace('/', "\\"));
+        let size = std::fs::metadata(&file).map(|m| m.len()).unwrap_or(0);
+        let (added, binary) = if size > UNTRACKED_READ_MAX {
+            (0, false)
+        } else {
+            match std::fs::read(&file) {
+                Ok(data) if looks_binary(&data) => (0, true),
+                Ok(data) => (line_count(&data), false),
+                Err(_) => (0, false),
+            }
+        };
+        files.push(ChangeStat {
+            path: relative.to_string(),
+            original: None,
+            status: 'A',
+            added,
+            removed: 0,
+            binary,
+            untracked: true,
+            size: Some(size),
+        });
+    }
+    files.sort_by(|a, b| a.path.to_lowercase().cmp(&b.path.to_lowercase()));
+    Ok(Some(ChangeStats {
+        files,
+        top,
+        target,
+        untracked_skipped: skipped,
+    }))
+}
+
+/// Git's test for a binary file: a NUL in the first 8000 bytes.
+fn looks_binary(data: &[u8]) -> bool {
+    data[..data.len().min(8000)].contains(&0)
+}
+
+/// Lines as `git diff` counts them (a last line without its newline counts).
+fn line_count(data: &[u8]) -> u64 {
+    let lines = data.iter().filter(|&&b| b == b'\n').count() as u64;
+    if !data.is_empty() && !data.ends_with(b"\n") {
+        lines + 1
+    } else {
+        lines
+    }
+}
+
+/// `git diff --raw --numstat -z` read into files: the raw records give the status and the paths,
+/// the numstat records the counts (`-` for a binary file).
+fn parse_raw_numstat(raw: &str) -> Vec<ChangeStat> {
+    let mut files: Vec<ChangeStat> = Vec::new();
+    let mut tokens = raw.split('\0').peekable();
+    while let Some(token) = tokens.next() {
+        if token.is_empty() {
+            continue;
+        }
+        if let Some(record) = token.strip_prefix(':') {
+            // `:old_mode new_mode old_sha new_sha STATUS`, then one path or two.
+            let status = record.split(' ').nth(4).unwrap_or("M");
+            let letter = status.chars().next().unwrap_or('M');
+            let (original, path) = if matches!(letter, 'R' | 'C') {
+                let old = tokens.next().unwrap_or_default().to_string();
+                (Some(old), tokens.next().unwrap_or_default().to_string())
+            } else {
+                (None, tokens.next().unwrap_or_default().to_string())
+            };
+            files.push(ChangeStat {
+                path,
+                original,
+                status: match letter {
+                    'A' | 'D' | 'R' | 'C' | 'U' => letter,
+                    _ => 'M',
+                },
+                added: 0,
+                removed: 0,
+                binary: false,
+                untracked: false,
+                size: None,
+            });
+        } else {
+            // `added\tremoved\tpath`, or `added\tremoved\t` then the old and new paths.
+            let mut parts = token.splitn(3, '\t');
+            let (added, removed) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+            let mut path = parts.next().unwrap_or("").to_string();
+            if path.is_empty() {
+                let _old = tokens.next();
+                path = tokens.next().unwrap_or_default().to_string();
+            }
+            if let Some(file) = files.iter_mut().find(|f| f.path == path) {
+                file.binary = added == "-" && removed == "-";
+                file.added = added.parse().unwrap_or(0);
+                file.removed = removed.parse().unwrap_or(0);
+            }
+        }
+    }
+    files
+}
+
+/// The hunks of `files` compared with `target` (what [`review_stats`] answered), as one patch in
+/// the order given: tracked files through `git diff` (renames as such when both paths are
+/// asked), in batches that keep the command line short; untracked files written in-process as
+/// all-added files (binary ones as git's one-line note; a file over [`UNTRACKED_READ_MAX`] is
+/// left out, the caller says why). Bytes that are not UTF-8 are shown replaced. The patch stops
+/// at [`FILES_PATCH_MAX`] bytes.
+pub fn review_files_patch(top: &Path, target: &str, files: &[PatchFile]) -> Outcome<String> {
+    let mut patch = String::new();
+    let tracked: Vec<&PatchFile> = files.iter().filter(|f| !f.untracked).collect();
+    let mut batch: Vec<String> = Vec::new();
+    let mut length = 0;
+    let flush = |batch: &mut Vec<String>, patch: &mut String| -> Outcome {
+        if batch.is_empty() {
+            return Ok(());
+        }
+        let mut args: Vec<&str> = vec![
+            "-c",
+            "core.quotepath=false",
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-color",
+            "-M",
+            target,
+            "--",
+        ];
+        args.extend(batch.iter().map(String::as_str));
+        let (ok, out) = crate::git::git_timed(top, &args, GIT_TIMEOUT)?;
+        if !ok {
+            return Err(format!("git could not compare with {target}"));
+        }
+        push_capped(patch, &out);
+        batch.clear();
+        Ok(())
+    };
+    for file in tracked {
+        for path in std::iter::once(&file.path).chain(file.original.as_ref()) {
+            let spec = format!(":(top,literal){path}");
+            length += spec.len() + 3;
+            batch.push(spec);
+        }
+        // Windows' command line holds 32,767 characters.
+        if length > 16_000 {
+            flush(&mut batch, &mut patch)?;
+            length = 0;
+        }
+    }
+    flush(&mut batch, &mut patch)?;
+    for file in files.iter().filter(|f| f.untracked) {
+        if patch.len() >= FILES_PATCH_MAX {
+            break;
+        }
+        push_capped(&mut patch, &all_added_in_process(top, &file.path));
+    }
+    Ok(patch)
+}
+
+/// Appends `text` to `patch` up to [`FILES_PATCH_MAX`], cut after a whole line.
+fn push_capped(patch: &mut String, text: &str) {
+    if text.is_empty() {
+        return;
+    }
+    if !patch.is_empty() && !patch.ends_with('\n') {
+        patch.push('\n');
+    }
+    let room = FILES_PATCH_MAX.saturating_sub(patch.len());
+    if text.len() <= room {
+        patch.push_str(text);
+        return;
+    }
+    let mut cut = room;
+    while !text.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    let cut = text[..cut].rfind('\n').map_or(0, |at| at + 1);
+    patch.push_str(&text[..cut]);
+}
+
+/// An untracked file as an all-added diff, without starting `git` (what `git diff --no-index
+/// /dev/null <file>` writes): empty when it is not a readable file or is over
+/// [`UNTRACKED_READ_MAX`].
+fn all_added_in_process(top: &Path, relative: &str) -> String {
+    let file = top.join(relative.replace('/', "\\"));
+    let Ok(meta) = std::fs::metadata(&file) else {
+        return String::new();
+    };
+    if !meta.is_file() || meta.len() > UNTRACKED_READ_MAX {
+        return String::new();
+    }
+    let Ok(data) = std::fs::read(&file) else {
+        return String::new();
+    };
+    let mut out = format!("diff --git a/{relative} b/{relative}\nnew file mode 100644\n");
+    if data.is_empty() {
+        return out;
+    }
+    if looks_binary(&data) {
+        out.push_str(&format!("Binary files /dev/null and b/{relative} differ\n"));
+        return out;
+    }
+    let text = String::from_utf8_lossy(&data);
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    out.push_str(&format!(
+        "--- /dev/null\n+++ b/{relative}\n@@ -0,0 +1{} @@\n",
+        if lines.len() == 1 {
+            String::new()
+        } else {
+            format!(",{}", lines.len())
+        }
+    ));
+    for line in &lines {
+        out.push('+');
+        out.push_str(line);
+    }
+    if !text.ends_with('\n') {
+        out.push_str("\n\\ No newline at end of file\n");
+    }
+    out
+}
+
 /// The working tree against HEAD for the preview's diff view; an
 /// all-added diff only for a genuinely untracked file (`file_diff_vs_head`).
 pub fn file_diff(cwd: &Path, file: &Path) -> Outcome<String> {
@@ -1455,6 +1814,194 @@ mod tests {
             "three past the count, one too big"
         );
         assert_eq!(out.patch.matches("diff --git").count(), PATCH_UNTRACKED_MAX);
+    }
+
+    #[test]
+    fn stats_count_every_kind_of_change_without_writing_hunks() {
+        let dir = repo();
+        let cwd = dir.path();
+        let lines: String = (1..=20).map(|n| format!("line {n}\n")).collect();
+        std::fs::write(cwd.join("old.txt"), &lines).unwrap();
+        std::fs::write(cwd.join("gone.txt"), "bye\nnow\n").unwrap();
+        std::fs::write(cwd.join("logo.bin"), [0u8, 1, 2, 3]).unwrap();
+        std::fs::write(cwd.join("crlf.txt"), "a\r\nb\r\n").unwrap();
+        git_ok(cwd, &["add", "-A"]).unwrap();
+        git_ok(cwd, &["commit", "-q", "-m", "more"]).unwrap();
+        let base = git_line(cwd, &["rev-parse", "HEAD"]);
+
+        git_ok(cwd, &["mv", "old.txt", "new name.txt"]).unwrap();
+        std::fs::write(
+            cwd.join("new name.txt"),
+            lines.replace("line 3\n", "line three\n"),
+        )
+        .unwrap();
+        std::fs::remove_file(cwd.join("gone.txt")).unwrap();
+        std::fs::write(cwd.join("logo.bin"), [0u8, 9, 9, 9]).unwrap();
+        std::fs::write(cwd.join("a.txt"), "one\ntwo\n").unwrap();
+        std::fs::write(cwd.join("crlf.txt"), "a\r\nB\r\nc\r\n").unwrap();
+        std::fs::write(cwd.join("brand new.txt"), "x\ny\nno newline").unwrap();
+        std::fs::write(cwd.join("latin1.txt"), [b'c', b'a', b'f', 0xE9, b'\n']).unwrap();
+        std::fs::write(cwd.join("blob.dat"), [1u8, 0, 2]).unwrap();
+        std::fs::create_dir_all(cwd.join(".hermes/attachments")).unwrap();
+        let big = std::fs::File::create(cwd.join(".hermes/attachments/video.bin")).unwrap();
+        big.set_len(UNTRACKED_READ_MAX + 1).unwrap();
+
+        let stats = review_stats(cwd, "uncommitted", None, &|_| true)
+            .unwrap()
+            .expect("a repository");
+        assert_eq!(stats.target, base);
+        let row = |path: &str| {
+            stats
+                .files
+                .iter()
+                .find(|f| f.path == path)
+                .unwrap_or_else(|| panic!("{path} in {:?}", stats.files))
+                .clone()
+        };
+        let counts = |path: &str| {
+            let f = row(path);
+            (f.status, f.added, f.removed, f.binary, f.untracked)
+        };
+        assert_eq!(counts("a.txt"), ('M', 1, 0, false, false));
+        assert_eq!(counts("new name.txt"), ('R', 1, 1, false, false));
+        assert_eq!(row("new name.txt").original.as_deref(), Some("old.txt"));
+        assert_eq!(counts("gone.txt"), ('D', 0, 2, false, false));
+        assert_eq!(counts("logo.bin"), ('M', 0, 0, true, false));
+        assert_eq!(counts("crlf.txt"), ('M', 2, 1, false, false));
+        assert_eq!(counts("brand new.txt"), ('A', 3, 0, false, true));
+        assert_eq!(counts("latin1.txt"), ('A', 1, 0, false, true));
+        assert_eq!(counts("blob.dat"), ('A', 0, 0, true, true));
+        // The big copy is listed and never read: 0 lines, as the details card counts it.
+        assert_eq!(
+            counts(".hermes/attachments/video.bin"),
+            ('A', 0, 0, false, true)
+        );
+        assert_eq!(
+            row(".hermes/attachments/video.bin").size,
+            Some(UNTRACKED_READ_MAX + 1)
+        );
+        // The counts are git's own (the whole patch agrees).
+        let whole = review_patch(cwd, "uncommitted", None).unwrap().patch;
+        assert!(whole.contains("+line three") && whole.contains("-line 3"));
+
+        // Only the untracked files a filter keeps (the turn's scope).
+        let turn = review_stats(cwd, "lastTurn", Some(&base), &|p| p == "brand new.txt")
+            .unwrap()
+            .unwrap();
+        assert!(turn.files.iter().any(|f| f.path == "brand new.txt"));
+        assert!(!turn.files.iter().any(|f| f.path == "latin1.txt"));
+        // No base, no repository, no folder: nothing to compare.
+        assert_eq!(
+            review_stats(cwd, "lastTurn", None, &|_| true).unwrap(),
+            None
+        );
+        let plain = hermes_testdir::tempdir().unwrap();
+        assert_eq!(
+            review_stats(plain.path(), "uncommitted", None, &|_| true).unwrap(),
+            None
+        );
+        assert_eq!(
+            review_stats(&cwd.join("nope"), "uncommitted", None, &|_| true).unwrap(),
+            None
+        );
+        assert!(review_stats(cwd, "lastTurn", Some("deadbeef"), &|_| true).is_err());
+
+        // The hunks of the files asked for, and only those.
+        let asked = |path: &str| {
+            let f = row(path);
+            PatchFile {
+                path: f.path,
+                original: f.original,
+                untracked: f.untracked,
+            }
+        };
+        let some = review_files_patch(
+            &stats.top,
+            &stats.target,
+            &[
+                asked("new name.txt"),
+                asked("brand new.txt"),
+                asked("latin1.txt"),
+            ],
+        )
+        .unwrap();
+        assert!(
+            some.contains("rename from old.txt") && some.contains("+line three"),
+            "{some}"
+        );
+        assert!(
+            some.contains("+++ b/brand new.txt") && some.contains("+no newline\n\\ No newline")
+        );
+        assert!(
+            some.contains("+caf\u{FFFD}"),
+            "non-UTF-8 shown replaced: {some}"
+        );
+        assert!(
+            !some.contains("a.txt") && !some.contains("gone.txt"),
+            "{some}"
+        );
+        let binary = review_files_patch(
+            &stats.top,
+            &stats.target,
+            &[
+                asked("blob.dat"),
+                asked("logo.bin"),
+                asked(".hermes/attachments/video.bin"),
+            ],
+        )
+        .unwrap();
+        assert!(
+            binary.contains("Binary files /dev/null and b/blob.dat differ"),
+            "{binary}"
+        );
+        assert!(binary.contains("logo.bin"), "{binary}");
+        assert!(
+            !binary.contains("video.bin"),
+            "a big copy is never written: {binary}"
+        );
+    }
+
+    #[test]
+    fn stats_with_no_commit_and_since_the_branch_left_its_trunk() {
+        let dir = hermes_testdir::tempdir().unwrap();
+        let cwd = dir.path();
+        git_ok(cwd, &["init", "-q", "-b", "main"]).unwrap();
+        git_ok(cwd, &["config", "user.email", "test@example.com"]).unwrap();
+        git_ok(cwd, &["config", "user.name", "Test"]).unwrap();
+        std::fs::write(cwd.join("staged.txt"), "s\n").unwrap();
+        git_ok(cwd, &["add", "staged.txt"]).unwrap();
+        let stats = review_stats(cwd, "uncommitted", None, &|_| true)
+            .unwrap()
+            .unwrap();
+        assert_eq!(stats.target, EMPTY_TREE);
+        assert_eq!(stats.files.len(), 1);
+        assert_eq!((stats.files[0].status, stats.files[0].added), ('A', 1));
+
+        git_ok(cwd, &["commit", "-q", "-m", "first"]).unwrap();
+        git_ok(cwd, &["checkout", "-q", "-b", "work"]).unwrap();
+        std::fs::write(cwd.join("committed.txt"), "c\n").unwrap();
+        git_ok(cwd, &["add", "-A"]).unwrap();
+        git_ok(cwd, &["commit", "-q", "-m", "on the branch"]).unwrap();
+        std::fs::write(cwd.join("staged.txt"), "s\nmore\n").unwrap();
+        let since = review_stats(cwd, "sinceBranch", None, &|_| true)
+            .unwrap()
+            .unwrap();
+        let names: Vec<&str> = since.files.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(
+            names,
+            ["committed.txt", "staged.txt"],
+            "committed and uncommitted"
+        );
+    }
+
+    #[test]
+    fn a_files_patch_is_capped_at_a_whole_line() {
+        let mut patch = String::new();
+        let line = "+".to_string() + &"x".repeat(1023) + "\n";
+        let text = line.repeat(FILES_PATCH_MAX / 1024 + 10);
+        push_capped(&mut patch, &text);
+        assert!(patch.len() <= FILES_PATCH_MAX && patch.ends_with('\n'));
+        assert!(patch.len() > FILES_PATCH_MAX - 2048);
     }
 
     #[test]

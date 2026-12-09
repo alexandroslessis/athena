@@ -46,7 +46,7 @@ use super::header_data::{Exported, HeaderInfo};
 use super::tools::{ChangedFile, Detail, Status, SubTool, ToolCard, ToolKind, changed_files};
 use super::work::{Footer, ToolEntry, Usage, WorkGroup};
 use crate::model::Backend;
-use crate::panel::data::{DiffRequest, Scope, TurnContext, merge_turn_files, parse_patch};
+use crate::panel::data::{DiffRequest, Scope, TurnContext, merge_turn_files};
 
 /// A row's markdown: text from history, or the `TextViewState` a turn streamed into.
 #[derive(Clone)]
@@ -2201,9 +2201,9 @@ impl ThreadModel {
         cx.spawn(async move |this, cx| {
             let merged = cx
                 .background_spawn(async move {
-                    let data = backend.diff(&request).ok()?;
-                    let parsed = parse_patch(&data.patch);
-                    Some(merge_turn_files(&edited, &parsed.entries))
+                    // The counts only (CP8.8): no hunk is written for a footer.
+                    let list = backend.diff_list(&request).ok()?;
+                    Some(merge_turn_files(&edited, &list.entries))
                 })
                 .await;
             let Some(files) = merged else {

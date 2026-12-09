@@ -266,7 +266,7 @@ ACP mode (`--acp`, [docs/acp/](acp/README.md)):
 - **Probe ids with a slash.** `Layout::get(name)` matches the last segment of a dump path, and a path that contains `/`
   (the diff's per-file buttons are named after the file: `diff-open:src/main.rs`) can not be told from two segments:
   match `entry.path.last()` yourself. And two probes with one name make a check fail as ambiguous: GPUI Kit's diff names
-  its own elements `diff-body`, `diff-file:0`, `file-header`..., so ours are `diff-view`, `diff-code`, `diff-row:N`.
+  its own elements `diff-body`, `diff-file:0`, `file-header`..., so ours are `diff-view`, `diff-code`, `diff-row:N`, and the file headers we draw in its list (CP8.8) `diff-file-row:N`.
 - **`hermes_core::git` kills a hung `git` (CP6.1).** `git()` and `git_review`'s `run()` go through
   `run_limited`: the pipes are read on their own threads; at `GIT_TIMEOUT` (30 s; `gh` 120 s) the child's whole
   process tree is killed (`taskkill /T /F` from System32, while the child is alive: the tree is found through it;

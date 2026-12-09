@@ -33,16 +33,26 @@ pub enum Scope {
     /// The working tree against `HEAD`, whoever changed it.
     #[default]
     WorkingTree,
+    /// Everything this branch changed since it left the default branch (the merge-base with
+    /// `origin/HEAD`, `origin/main`... `main`), committed or not, untracked files included: what
+    /// the details card's branch and push rows are about (CP8.8, left for it by the CP8.2 review).
+    Branch,
 }
 
 impl Scope {
-    pub const ALL: [Scope; 3] = [Scope::Turn, Scope::Thread, Scope::WorkingTree];
+    pub const ALL: [Scope; 4] = [
+        Scope::Turn,
+        Scope::Thread,
+        Scope::WorkingTree,
+        Scope::Branch,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
             Scope::Turn => "This turn",
             Scope::Thread => "This thread",
             Scope::WorkingTree => "Working tree",
+            Scope::Branch => "Branch",
         }
     }
 
@@ -52,6 +62,7 @@ impl Scope {
             Scope::Turn => "Changes since the latest turn began",
             Scope::Thread => "Changes made by this thread's edits",
             Scope::WorkingTree => "All uncommitted changes against HEAD",
+            Scope::Branch => "Everything this branch changed since it left the default branch",
         }
     }
 
@@ -61,6 +72,7 @@ impl Scope {
             Scope::Turn => "turn",
             Scope::Thread => "thread",
             Scope::WorkingTree => "tree",
+            Scope::Branch => "branch",
         }
     }
 }
@@ -96,6 +108,70 @@ pub struct DiffData {
     pub revert: Revert,
     /// Whether the files are narrowed to what the turn's edit cards named (the base is unknown).
     pub narrowed: bool,
+}
+
+/// What changed in a scope, without the hunks (CP8.8): the list the diff tab shows first. The
+/// hunks of a file are asked for when it is opened ([`crate::model::Backend::diff_files`]), unless
+/// the backend already had them ([`Self::sections`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DiffList {
+    pub entries: Vec<Entry>,
+    pub note: Option<String>,
+    /// Untracked files left out (past the count cap).
+    pub skipped: usize,
+    pub revert: Revert,
+    pub narrowed: bool,
+    /// What the files were compared with (a commit or tree id), for the hunks read later.
+    pub target: Option<String>,
+    /// The repository's top folder, for the hunks read later.
+    pub top: Option<PathBuf>,
+    /// Hunks the backend already had, as patch sections by path (this thread's changes come from
+    /// the runtime whole; a backend without the two steps answers the whole patch).
+    pub sections: std::collections::HashMap<String, String>,
+    /// Files whose part of the whole patch could not be read: `(path, why)`.
+    pub unreadable: Vec<(String, String)>,
+}
+
+impl DiffList {
+    /// The list of a whole patch (the fixture, this thread's changes, the gallery): the entries
+    /// as the patch counts them, every file's section kept so opening it reads nothing.
+    pub fn from_data(data: DiffData) -> Self {
+        let parsed = parse_patch(&data.patch);
+        let mut sections = std::collections::HashMap::new();
+        for section in sections_of(&data.patch) {
+            let path = section_path(&section);
+            if let Some(entry) = parsed
+                .entries
+                .iter()
+                .find(|e| e.path == path || e.original.as_deref() == Some(path.as_str()))
+            {
+                sections.insert(entry.path.clone(), section);
+            }
+        }
+        Self {
+            entries: parsed.entries,
+            note: data.note,
+            skipped: data.skipped,
+            revert: data.revert,
+            narrowed: data.narrowed,
+            target: None,
+            top: None,
+            sections,
+            unreadable: parsed.unreadable,
+        }
+    }
+
+    /// Only the entries `keep` holds for (sections follow).
+    pub fn retain(&mut self, keep: impl Fn(&Entry) -> bool) {
+        self.entries.retain(&keep);
+        let paths: HashSet<String> = self.entries.iter().map(|e| e.path.clone()).collect();
+        self.sections.retain(|path, _| paths.contains(path));
+    }
+}
+
+/// The patch cut at each `diff --git` line (for [`DiffList::from_data`]).
+pub fn sections_of(patch: &str) -> Vec<String> {
+    sections(patch)
 }
 
 /// How a file of the shown scope can be put back.
@@ -161,6 +237,10 @@ pub struct Entry {
     pub binary: bool,
     /// The diff stops before the file's end (the patch was cut at a size limit).
     pub truncated: bool,
+    /// Not tracked by git: its hunks are written from the file itself.
+    pub untracked: bool,
+    /// An untracked file's size in bytes (a large one is listed, never read).
+    pub size: Option<u64>,
 }
 
 /// A patch read: the files Kit draws, the list rows, and what could not be read.
@@ -200,6 +280,8 @@ impl Entry {
             removed: file.deletions(),
             binary: file.is_binary(),
             truncated: file.is_truncated(),
+            untracked: false,
+            size: None,
         }
     }
 
@@ -330,7 +412,7 @@ fn sections(patch: &str) -> Vec<String> {
 }
 
 /// The new path a section's `diff --git a/x b/x` line names.
-fn section_path(section: &str) -> String {
+pub fn section_path(section: &str) -> String {
     let head = section.lines().next().unwrap_or_default();
     let rest = head.strip_prefix("diff --git ").unwrap_or(head);
     match rest.rsplit_once(" b/") {
@@ -724,6 +806,8 @@ mod tests {
             removed,
             binary: false,
             truncated: false,
+            untracked: false,
+            size: None,
         };
         let card = |path: &str, a, d| ChangedFile {
             path: path.to_string(),
@@ -772,6 +856,8 @@ mod tests {
                 removed: 0,
                 binary: false,
                 truncated: false,
+                untracked: false,
+                size: None,
             })
             .collect();
         let nodes = tree(&entries);

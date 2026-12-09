@@ -44,6 +44,10 @@ mod files_tests;
 #[cfg(test)]
 mod real_tests;
 #[cfg(test)]
+mod perf_tests;
+#[cfg(test)]
+mod diff_tests;
+#[cfg(test)]
 mod tests;
 pub mod tree;
 pub mod viewer;

@@ -216,6 +216,14 @@ prints the result; `hover.mjs '<selector|label|text>' [click]` moves the mouse o
 lists the popovers, tooltips and menus that appear, with their boxes. Together they check UI
 without screenshots (see `docs/TESTING.md`).
 
+The native diff tab's open time (native CP8.8) is a test, not a script: `crates/native/src/panel/perf_tests.rs`, ignored by
+default, `cargo test -p hermes-native --lib panel::perf_tests -- --ignored --nocapture --test-threads 1` (add `--release`
+with `CARGO_PROFILE_RELEASE_LTO=false` for optimized numbers). Over a real `Core`, headless, it opens the tab five times
+on temporary repositories (a README with +100 lines; the same with 31 untracked attachment copies, one of 64 MiB; 200
+changed files) and on this repository, and prints `diff-open:` lines: the backend's reads (the whole patch, the list),
+the list shown, settled, the first file opened, and what the UI thread pays to install the list against giving Kit every
+file (the cost before CP8.8). The numbers are in `docs/native-ui/progress/phase-8.md`, CP8.8.
+
 ## Bundle analysis
 
 ```powershell

@@ -15,7 +15,16 @@
 //!   thread's `write_file` / `patch` calls wrote, compared with the checkpoint taken at its first
 //!   edit when checkpoints are on, else with `HEAD`). Revert is `Runtime::revert_file`, which takes
 //!   a checkpoint first so `/rollback` can undo it. Asking wakes the session in the runtime.
+//! - **Branch** (CP8.8): `review_stats("sinceBranch")`: since the merge-base with the default
+//!   branch, committed or not, untracked files included. No revert.
 //! - **Hunk revert:** the core has none (`git_review::revert` is per file); not offered.
+//!
+//! **Two steps (CP8.8).** The tab asks for the list first ([`read_list`]:
+//! `git_review::review_stats`, three `git` calls whatever the number of files, untracked files
+//! counted in-process) and for the hunks of the files it opens later ([`read_files`]:
+//! `git_review::review_files_patch`, compared with the same target). This thread's changes come
+//! whole from the runtime, so its list carries every file's section. [`read_diff`] (the whole
+//! patch) stays for the tests that compare the two.
 //!
 //! Paths in a patch are relative to the repository's root, not to the thread's folder (a thread
 //! may work in a subfolder); [`repo_root`] is what they are resolved against.
@@ -30,8 +39,8 @@ use hermes_core::git_review;
 use super::fs::{self, Refused};
 use crate::settings::editor::{Editor, Plan, plan};
 use super::data::{
-    DiffData, DiffRequest, Revert, Scope, absolute, find_program,
-    patch_from_changes,
+    DiffData, DiffList, DiffRequest, Entry, Revert, Scope, Status, absolute, find_program,
+    names_file, patch_from_changes,
 };
 
 /// The thread's folder.
@@ -150,6 +159,18 @@ pub fn read_diff(core: &Core, request: &DiffRequest) -> Result<DiffData, String>
     }
     match request.scope {
         Scope::WorkingTree => tree(&cwd, Revert::ToHead),
+        // The two steps at once: every file's hunks since the branch left its trunk.
+        Scope::Branch => {
+            let list = read_list(core, request)?;
+            let patch = read_files(core, request, &list, &list.entries)?;
+            Ok(DiffData {
+                patch,
+                note: list.note,
+                skipped: list.skipped,
+                revert: Revert::None,
+                narrowed: false,
+            })
+        }
         Scope::Turn => match &request.turn.base {
             Some(base) => match git_review::review_patch(&cwd, "lastTurn", Some(base)) {
                 Ok(patch) => Ok(from_patch(&cwd, patch, Revert::None, false)),
@@ -214,6 +235,140 @@ fn from_patch(
         revert,
         narrowed,
     }
+}
+
+/// The changed files of `request.scope` with their counts and no hunks (see the module's "Two
+/// steps").
+pub fn read_list(core: &Core, request: &DiffRequest) -> Result<DiffList, String> {
+    let cwd = session_cwd(core, &request.session)?;
+    if !cwd.is_dir() {
+        return Ok(DiffList {
+            note: Some("The thread's folder no longer exists.".to_string()),
+            ..DiffList::default()
+        });
+    }
+    match request.scope {
+        // The runtime's own review has every file's hunks already.
+        Scope::Thread => read_diff(core, request).map(DiffList::from_data),
+        Scope::WorkingTree => stats(&cwd, "uncommitted", None, &|_| true, Revert::ToHead),
+        Scope::Branch => {
+            let mut list = stats(&cwd, "sinceBranch", None, &|_| true, Revert::None)?;
+            if list.target.is_none() && list.note.is_none() {
+                list.note = Some(
+                    "No default branch to compare with (origin/HEAD, main or master).".to_string(),
+                );
+            }
+            Ok(list)
+        }
+        Scope::Turn => match &request.turn.base {
+            Some(base) => {
+                // An untracked file counts when the turn's edits named it (one that was already
+                // there is not the turn's), and is never read otherwise.
+                let named = &request.turn.files;
+                let keep = |path: &str| named.iter().any(|n| names_file(n, path));
+                match stats(&cwd, "lastTurn", Some(base), &keep, Revert::None) {
+                    Ok(list) if list.target.is_some() => Ok(list),
+                    // The base is gone (history rewritten, the repository replaced).
+                    _ => narrowed_list(&cwd, request),
+                }
+            }
+            None => narrowed_list(&cwd, request),
+        },
+    }
+}
+
+/// `review_stats` as the tab's list.
+fn stats(
+    cwd: &Path,
+    scope: &str,
+    base: Option<&str>,
+    keep: &dyn Fn(&str) -> bool,
+    revert: Revert,
+) -> Result<DiffList, String> {
+    match git_review::review_stats(cwd, scope, base, keep)? {
+        Some(stats) => Ok(DiffList {
+            entries: stats.files.into_iter().map(entry_of).collect(),
+            skipped: stats.untracked_skipped,
+            revert,
+            target: Some(stats.target),
+            top: Some(stats.top),
+            ..DiffList::default()
+        }),
+        None => Ok(DiffList {
+            note: git::repo_status(cwd)
+                .is_none()
+                .then(|| "This folder is not a git repository.".to_string()),
+            revert,
+            ..DiffList::default()
+        }),
+    }
+}
+
+/// The working tree's list for a turn whose base is not known, narrowed to the files the turn's
+/// edits named.
+fn narrowed_list(cwd: &Path, request: &DiffRequest) -> Result<DiffList, String> {
+    let named = &request.turn.files;
+    if named.is_empty() {
+        return Ok(DiffList {
+            narrowed: true,
+            note: Some("No edits of the latest turn are known.".to_string()),
+            ..DiffList::default()
+        });
+    }
+    let keep = |path: &str| named.iter().any(|n| names_file(n, path));
+    let mut list = stats(cwd, "uncommitted", None, &keep, Revert::None)?;
+    list.retain(|e| keep(&e.path) || e.original.as_deref().is_some_and(keep));
+    list.narrowed = true;
+    list.note =
+        Some("Showing the working tree's changes to the files the latest turn edited.".to_string());
+    Ok(list)
+}
+
+fn entry_of(stat: git_review::ChangeStat) -> Entry {
+    Entry {
+        status: match stat.status {
+            'A' => Status::Added,
+            'D' => Status::Deleted,
+            'R' => Status::Renamed,
+            'C' => Status::Copied,
+            'U' => Status::Conflicted,
+            _ => Status::Modified,
+        },
+        path: stat.path,
+        original: stat.original,
+        added: stat.added as usize,
+        removed: stat.removed as usize,
+        binary: stat.binary,
+        truncated: false,
+        untracked: stat.untracked,
+        size: stat.size,
+    }
+}
+
+/// The hunks of `files`, compared with what `list` was read against.
+pub fn read_files(
+    core: &Core,
+    request: &DiffRequest,
+    list: &DiffList,
+    files: &[Entry],
+) -> Result<String, String> {
+    if let (Some(top), Some(target)) = (&list.top, &list.target) {
+        let asked: Vec<git_review::PatchFile> = files
+            .iter()
+            .map(|f| git_review::PatchFile {
+                path: f.path.clone(),
+                original: f.original.clone(),
+                untracked: f.untracked,
+            })
+            .collect();
+        return git_review::review_files_patch(top, target, &asked);
+    }
+    // A list that came whole (this thread's): its sections again.
+    let whole = DiffList::from_data(read_diff(core, request)?);
+    Ok(files
+        .iter()
+        .filter_map(|f| whole.sections.get(&f.path).cloned())
+        .collect())
 }
 
 /// `path` as a git pathspec that means that file from the repository's top.
@@ -291,6 +446,7 @@ pub fn revert(
             .revert_file(&request.session, path)
             .map_err(|e| format!("{e:#}")),
         Scope::Turn => Err("A file cannot be reverted from the turn's diff.".to_string()),
+        Scope::Branch => Err("A file cannot be reverted from the branch's diff.".to_string()),
     }
 }
 

@@ -606,6 +606,20 @@ not the untracked file that was already there), the diff tab shows them, and a r
 disk only after its confirmation. `hermes_core::git` has the timeout tests (a hung child is killed; a fake
 `git` script whose helper keeps the pipes open still returns).
 
+**The diff tab's two-step read (CP8.8).** `panel/diff_tests.rs` (the panel's rig; `rig_in_root` puts the workspace
+under Kit's `Root`, which owns Tab, for the keyboard): every file opens collapsed and a collapsed file's hunks are
+never read (the fixture records each `diff_files` call: `FixtureDiffs::file_reads`), a click anywhere on a header
+toggles its file while its buttons keep their clicks, the header is one lit row with no arrow, clear of Kit's scrollbar,
+with `aria-expanded`, reached by Tab and toggled by Enter and Space, the chosen scope lit in the switcher, an open file
+staying open (and Kit left alone, the scroll kept) across refreshes, a load answered after a newer read dropped, a
+failed load and its retry, opening from a card during a working-tree read. `real_tests.rs`
+`the_list_and_the_opened_files_read_every_kind_of_file`: renamed, deleted, binary, untracked, non-UTF-8, CRLF and a
+1 GiB attachment copy (`set_len`, never read) through the real core, the counts equal to the details card's, and the
+Branch scope. `hermes_core` `git_review::tests::stats_*` and `a_files_patch_is_capped_at_a_whole_line`. The open
+timings: `panel/perf_tests.rs`, ignored, `cargo test -p hermes-native --lib panel::perf_tests -- --ignored --nocapture
+--test-threads 1` (a README with +100 lines, the same with 31 untracked attachment copies, 200 changed files, this
+repository; medians of 5).
+
 **The Usage page (CP7.3).** `settings/usage/tests.rs` (what the figures and tables say with partial, unknown and no
 prices; columns lining up and one-line figures at 640 / 1100 / 1920 with huge numbers and a 200-character model name;
 loading, empty, failed and refresh; the section list scrolling to the chosen row) and `real_tests.rs` (a real `Core` on

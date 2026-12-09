@@ -15,7 +15,7 @@ use gpui_kit::{
 use hermes_core::CoreEvent;
 
 use super::data::{Revert, Scope, Status, parse_patch};
-use super::diff::{self, DiffPanel, ListRow, Phase, collapse_plan};
+use super::diff::{self, DiffPanel, ListRow, Phase};
 use super::fixture;
 use super::{RightPanel, Tab};
 use crate::design::toast;
@@ -47,6 +47,15 @@ pub(super) struct Rig {
 /// A workspace over the fixture with thread `t1` open and the right panel open; the sidebar is
 /// collapsed so the panel gets room. The thread's newest footer names `footer_files`.
 pub(super) fn rig(window: (f32, f32), footer_files: &[&str]) -> Rig {
+    rig_with(window, footer_files, false)
+}
+
+/// [`rig`] with the workspace under Kit's `Root`, as in the app (`Root` owns Tab).
+pub(super) fn rig_in_root(window: (f32, f32), footer_files: &[&str]) -> Rig {
+    rig_with(window, footer_files, true)
+}
+
+fn rig_with(window: (f32, f32), footer_files: &[&str], in_root: bool) -> Rig {
     let mut cx = headless_app();
     cx.update(|cx| {
         crate::theme::apply_theme(ThemeChoice::T3Dark, cx);
@@ -78,20 +87,28 @@ pub(super) fn rig(window: (f32, f32), footer_files: &[&str]) -> Rig {
     let mut state = UiState::default();
     state.sidebar.open = false;
     state.right_panel.open = true;
-    let handle = open_window(
-        &mut cx,
-        size(px(window.0), px(window.1)),
-        move |window, cx| cx.new(|cx| Workspace::with_model(state, None, root, window, cx)),
-    );
-    let workspace = cx
-        .update_window(handle.into(), |root, _, _| {
-            root.downcast::<Workspace>()
-                .expect("the root is the workspace")
+    let mut made = None;
+    let slot = &mut made;
+    let bounds = size(px(window.0), px(window.1));
+    let handle: AnyWindowHandle = if in_root {
+        open_window(&mut cx, bounds, |window, cx| {
+            let workspace = cx.new(|cx| Workspace::with_model(state, None, root, window, cx));
+            *slot = Some(workspace.clone());
+            cx.new(|cx| gpui_kit::component::Root::new(workspace, window, cx))
         })
-        .unwrap();
+        .into()
+    } else {
+        open_window(&mut cx, bounds, |window, cx| {
+            let workspace = cx.new(|cx| Workspace::with_model(state, None, root, window, cx));
+            *slot = Some(workspace.clone());
+            workspace
+        })
+        .into()
+    };
+    let workspace = made.expect("the workspace");
     let mut rig = Rig {
         cx,
-        window: handle.into(),
+        window: handle,
         backend,
         app,
         workspace,
@@ -679,8 +696,11 @@ fn a_failed_revert_says_why_and_leaves_the_list() {
     rig.backend.diffs().revert_failure = Some("could not lock the index".into());
     rig.panel_do(|p, cx| {
         p.ask_revert("Cargo.toml", cx);
+        // Not before its hunks are in: the revert is for what the user sees (CP8.8 review).
         p.confirm_revert(cx);
+        assert!(p.confirm().is_some(), "kept while the hunks are read");
     });
+    rig.panel_do(|p, cx| p.confirm_revert(cx));
     assert!(rig.backend.diffs().reverted.is_empty());
     assert!(
         rig.toasts()
@@ -852,8 +872,8 @@ fn the_tab_model_keeps_diff_first_and_only_the_open_tabs() {
 // --- big diffs ----------------------------------------------------------------------------------------------
 
 #[core::prelude::v1::test]
-fn huge_files_and_everything_past_the_budget_open_collapsed() {
-    let entry = |path: &str, added: usize| super::data::Entry {
+fn huge_files_and_large_new_files_are_never_read() {
+    let entry = |path: &str, added: usize, untracked: bool, size: Option<u64>| super::data::Entry {
         path: path.to_string(),
         original: None,
         status: Status::Added,
@@ -861,24 +881,27 @@ fn huge_files_and_everything_past_the_budget_open_collapsed() {
         removed: 0,
         binary: false,
         truncated: false,
+        untracked,
+        size,
     };
-    // One huge file collapses alone.
-    let plan = collapse_plan(&[entry("small", 10), entry("huge", 1001), entry("last", 10)]);
-    assert_eq!(plan, ["huge"]);
-    // Six files of 1,000 lines: five fill the budget, the sixth opens collapsed.
-    let six: Vec<_> = (0..6).map(|n| entry(&format!("f{n}"), 1000)).collect();
-    assert_eq!(collapse_plan(&six), ["f5"]);
-    assert!(collapse_plan(&[entry("a", 5), entry("b", 7)]).is_empty());
-    // Syntax colours: a huge file is plain, and so is what comes after 2,000 lines (a small
-    // file after that still fits when it is within the budget).
-    let plain = super::diff::plain_plan(&[
-        entry("small", 10),
-        entry("huge", 1001),
-        entry("big", 1000),
-        entry("big2", 995),
-        entry("tiny", 5),
-    ]);
-    assert_eq!(plain, ["huge", "big2"]);
+    assert_eq!(diff::not_shown_why(&entry("small", 10, false, None)), None);
+    assert_eq!(
+        diff::not_shown_why(&entry("edge", diff::HUGE_FILE, false, None)),
+        None
+    );
+    let huge = diff::not_shown_why(&entry("huge", diff::HUGE_FILE + 1, false, None)).unwrap();
+    assert!(huge.contains("too many to show"), "{huge}");
+    // An attachment copy of 1 GiB: listed, never read.
+    let gib = 1024 * 1024 * 1024;
+    let big = diff::not_shown_why(&entry("video.bin", 0, true, Some(gib))).unwrap();
+    assert!(big.contains("1.0 GiB"), "{big}");
+    let limit = hermes_core::git_review::UNTRACKED_READ_MAX;
+    assert_eq!(
+        diff::not_shown_why(&entry("ok", 3, true, Some(limit))),
+        None
+    );
+    assert_eq!(diff::human_size(640 * 1024), "640 KiB");
+    assert_eq!(diff::human_size(12 * 1024 * 1024), "12 MiB");
 }
 
 #[core::prelude::v1::test]
@@ -914,29 +937,32 @@ fn a_six_thousand_line_diff_reads_parses_and_draws_per_visible_row() {
     rig.settle();
     let prepare_ms = started.elapsed().as_secs_f64() * 1000.;
     assert_eq!(rig.entries().len(), 6);
-    // Nothing is "huge" (1,000 lines each); the budget of 5,000 open lines collapses the last file.
+    // Every file opens collapsed (CP8.8), and Kit holds header-only stubs: nothing to prepare.
     let panel = rig.panel();
-    let collapsed: Vec<bool> = rig.cx.update(|cx| {
+    let kit_lines = |rig: &mut Rig| -> Vec<usize> {
+        let panel = panel.clone();
+        rig.cx.update(|cx| {
+            let state = panel.read(cx).state().read(cx);
+            state
+                .files()
+                .iter()
+                .map(|f| f.additions() + f.deletions())
+                .collect()
+        })
+    };
+    assert_eq!(kit_lines(&mut rig), [0; 6]);
+    let collapsed = rig.cx.update(|cx| {
         let state = panel.read(cx).state().read(cx);
         panel
             .read(cx)
             .entries()
             .iter()
-            .map(|e| state.is_file_collapsed(&e.path))
-            .collect()
+            .all(|e| state.is_file_collapsed(&e.path))
     });
-    assert_eq!(collapsed, [false, false, false, false, false, true]);
-    // Syntax colours for the first 2,000 changed lines only: the rest is plain text, so Kit's
-    // background preparation does not run for seconds.
-    let languages: Vec<String> = rig.cx.update(|cx| {
-        let state = panel.read(cx).state().read(cx);
-        state.files().iter().map(|f| f.language().to_string()).collect()
-    });
-    assert_eq!(
-        languages.iter().filter(|l| l.as_str() != "text").count(),
-        2,
-        "{languages:?}"
-    );
+    assert!(collapsed);
+    // "Open all": every file's hunks are parsed (here from the known patch) and shown.
+    rig.panel_do(|p, cx| p.toggle_all_files(cx));
+    assert_eq!(kit_lines(&mut rig), [1000; 6]);
 
     // Frames while the diff is scrolled through: a frame draws what is visible only.
     let mut frames = Vec::new();
@@ -985,11 +1011,16 @@ fn collapse_all_and_open_all_toggle_every_file() {
                 .count()
         })
     };
+    // Everything opens collapsed (CP8.8), and no hunk has been read.
+    assert_eq!(collapsed(&mut rig), 7);
+    assert!(rig.backend.diffs().file_reads.is_empty());
+    rig.click("diff-collapse");
     assert_eq!(collapsed(&mut rig), 0);
+    // One read for all seven files.
+    assert_eq!(rig.backend.diffs().file_reads.len(), 1);
+    assert_eq!(rig.backend.diffs().file_reads[0].len(), 7);
     rig.click("diff-collapse");
     assert_eq!(collapsed(&mut rig), 7);
-    rig.click("diff-collapse");
-    assert_eq!(collapsed(&mut rig), 0);
 }
 
 #[core::prelude::v1::test]

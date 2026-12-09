@@ -44,7 +44,7 @@ Sizes: S ≈ a day, M ≈ 2–4 days, L ≈ a week or more (agent-days, rough).
 | 6 | Right panel: diff, files, terminal — ✅ 2026-11-25 | L | 1, 4 |
 | 7 | Hermes screens: settings, memory, skills, staging, usage, import — ✅ 2026-12-01 | L | 1, 2 |
 | 8 | First run, polish, accessibility, installer — CP8.1 built, reviewed and released (v0.4.5) 2026-12-01; the user's trial found 39 things, built and reviewed as CP8.2 to CP8.9 (2026-12-09, `native/p8-trial`, not merged); open for the trial | M | 3–7 |
-| 9 | Switch over and retire `crates/app` and `vendor/zed` | S–M | 8 + user's decision |
+| 9 | Athena: retire the Tauri app and the old code, rename, docs, user docs and skill (CP9.1 to CP9.5, user's decision 2026-12-09) | S–M | 8 + user's decision |
 
 Phases 0 and 1 are independent and can run at the same time (different crates). Phases 6 and 7
 can run in parallel once 4 is done.
@@ -131,9 +131,11 @@ Opus, and the reviewer is a fresh Opus by default.
 | CP8.8 The diff pane | **Opus** | Opus | Lazy loading and performance, ideas read from Zed's checkout |
 | CP8.9 Settings modal, font size, cleanups | Sonnet | Opus | Last of the batch: Sonnet visual check, docs |
 | CP8.10 Trial follow-ups: icons, sidebar lines, smooth motion, the card's room, cached models | **Opus** | Opus | Six findings after the batch; the motion layer is the risky part. Done (reviewed 2026-12-09) |
-| CP9.1 Switch over | Sonnet | Opus | |
-| CP9.2 Delete the old code | Haiku | Sonnet | Deletions; `cargo build --workspace` pins the result |
-| CP9.3 Docs for the new app | Sonnet | Opus | |
+| CP9.1 Retire the Tauri app and the old code | **Opus** | Opus | The ACP agent and anything `hermes_core` still takes from `crates/desktop` must be moved first; deletions pinned by `cargo build --workspace --locked` |
+| CP9.2 Athena: the rename | Sonnet | Opus | Mechanical but wide (crates, binaries, data folders, prompts); a "no Hermes left" gate pins it; the icon pack |
+| CP9.3 Docs of the repository | Sonnet | Opus | README, AGENTS.md, ARCHITECTURE, the stale plans removed |
+| CP9.4 User docs and the Athena skill | Sonnet | Opus | `docs/user/` and a bundled skill so agents can configure and modify Athena |
+| CP9.5 Release readiness and the repo rename | Sonnet | Opus | Last of the phase: Sonnet visual check of every screen, whole-phase checklist, v0.5.0 proposed; the user renames the folder and the GitHub repo |
 
 The user may override any of these per run ("implement CP4.2 with Opus").
 
@@ -891,24 +893,136 @@ screen), then 8.4 and 8.3 (the two largest and riskiest), then 8.5 to 8.9. They 
 
 Only on the user's decision, after Phase 8. The end of this phase is the **v0.5** release.
 
-### CP9.1 — Switch over (S)
+### The phase as the user decided it (2026-12-09)
 
-`hermes-native` becomes the shipping app (binary name, shortcuts, installer default, version
-0.5.0). The Tauri app: retired or kept as a fallback (decided by the user later). If retired:
-`crates/desktop` keeps the ACP agent and loses the page server, gateway, patches, plugin and
-webapp build.
+The user's trial of Phase 8 ended ("these are fine, leave as is") and Phase 9 starts, changed from
+the plan before it:
 
-### CP9.2 — Delete the old code (S)
+- The product is renamed **Athena**. Every reference to "Hermes" goes: code, crates, binaries, data
+  folders, environment variables, prompts, skills, docs, icons, installer. The exceptions: the
+  **license attribution** (`THIRD_PARTY_NOTICES.md`, the license texts: the notices of the MIT code
+  we copied must stay) and a note in the main README that Athena is heavily inspired by NousResearch's
+  Hermes Agent. A "no Hermes left" check (a script with an explicit allow-list) pins this.
+- **Clean break** for data: no migration. Athena starts empty under its own names
+  (`%APPDATA%\athena`, `ATHENA_*`, `.athena` in projects); the user moves anything by hand.
+- The **Tauri app is dropped completely** (page server, gateway, patches, plugin, webapp build, the
+  pinned Hermes commit and the scripts that follow Hermes). Athena is the GPUI app only.
+- **No dependency on Hermes or Zed**, no script that checks their commits or copies from them
+  (`PORTING.md`, `HERMES_COMMIT`, `hermes-update-report.mjs`, `extract_hermes_prompts.py`,
+  `vendor_zed.py`, `vendor/zed`, ...). The `gpui-kit` / `gpui-pre*` crates stay (the one dependency
+  exception in AGENTS.md), as ordinary pinned crates.io dependencies.
+- **Code for other tools goes** as far as possible: the GPUI-era app, the Hermes importer, the
+  Hermes-frontend contract tests and checks, the planned opencode plugin. **Kept, the user's
+  decision: the ACP agent** (using Athena from Zed or t3code), moved into its own small crate and
+  renamed `athena-acp`.
+- The repository is renamed **`athena`** (folder and GitHub; the user does the GitHub rename, the
+  last checkpoint prepares everything else).
+- A proper human-readable `README.md`, user docs (`docs/user/`: set up a provider, change provider
+  settings, skills, memory, projects and so on) and a bundled **Athena skill** so an agent can
+  configure and modify Athena (the equivalent of Hermes's `hermes-agent` skill).
+- Icons: `C:\Users\alexandros\Downloads\athena-alpha-svg-pack` (SVGs 16 to 512 px and a master,
+  white glyph on black, 64x64 viewBox).
 
-Delete `crates/app`, `vendor/zed/`, `vendor/async-task/`, `crates/markdown`, `crates/highlight`,
-`crates/themes`, `scripts/vendor_zed.py`, the Zed block in `vendor/SOURCES.md`, and the
-`[patch.crates-io]` entry if nothing else needs it. `cargo build --workspace` and every test suite
-pass.
+### CP9.1 — Retire the Tauri app and the old code (M)
 
-### CP9.3 — Docs for the new app (S)
+1. Find what `crates/core`, `crates/native`, `crates/runtime` and the other crates still take from
+   `crates/desktop` (shared types, the ACP agent in `src/acp` and `src/bin/hermes-acp.rs`).
+   Move the ACP agent into a new crate `crates/acp` (binary `hermes-acp` for now: the rename is
+   CP9.2) and whatever else is still needed into the crate that owns it. Their tests move with them
+   and pass.
+2. Delete `crates/desktop` (page server, gateway, REST, patches, plugin, webapp build, NSIS, icons,
+   `tauri*.conf.json`, its tests and the Hermes importer), `crates/app`, `vendor/zed`,
+   `vendor/async-task`, `crates/markdown`, `crates/highlight`, `crates/themes` (each only if
+   nothing in `crates/native` still needs it: say so in the note), `HERMES_COMMIT`, `PORTING.md`,
+   `scripts/build-hermes-webapp.ps1`, `scripts/contract.mjs`, `scripts/hermes-update-report.mjs`,
+   `scripts/extract_hermes_prompts.py`, `scripts/vendor_zed.py`, the `scripts/perf` live checks that
+   drive the Tauri page, `tools/node` if nothing native needs it, `count.ps1`, and `installer/` if
+   the native installer does not use it; the Zed block of `vendor/SOURCES.md`, the
+   `[patch.crates-io]` entry and the workspace members for what is gone; the dependencies in
+   `Cargo.toml` and `Cargo.lock` that only those crates used.
+3. `scripts/build-installer.ps1`, `scripts/release.ps1` and `scripts/bump-version.ps1` keep working
+   for the one app (no Tauri bundle: the installer holds `hermes-native.exe` and `hermes-acp.exe`;
+   use the installer tool the native installer already uses).
+4. `cargo build --workspace --locked` and every test suite pass; `scripts/native/check.ps1`, the
+   native live checks and the a11y check pass; the ACP tests pass. Docs that name deleted things
+   are fully rewritten in CP9.3; here only fix what would mislead a reader of this checkpoint.
 
-`AGENTS.md`, `docs/ARCHITECTURE.md`, `FEATURES.md`, `GAPS.md`, `docs/RELEASING.md` rewritten for
-the new app; the ground-rule exceptions for the Tauri page removed if it is retired.
+### CP9.2 — Athena: the rename (M)
+
+1. Names: crates `hermes_*` to `athena_*` (package, directory, paths in every `Cargo.toml`),
+   `hermes-native` to `athena` (the app binary `athena.exe`), `hermes-native-gallery` to
+   `athena-gallery`, `hermes-acp` to `athena-acp`, `hermes_testdir` to `athena_testdir`, the
+   application id (`app_id.rs`), window titles, the About page, the installer's names and
+   shortcuts, script names.
+2. Data and configuration, clean break: `%APPDATA%\hermes-rs` to `%APPDATA%\athena`,
+   `HERMES_RS_HOME` and every `HERMES_*` variable to `ATHENA_*`, `.hermes` folders (attachments,
+   skills, memory) to `.athena`, config and side file names. No migration code.
+3. Text the model sees: the prompts and tool descriptions in `prompts/` name the agent Athena;
+   re-check every prompt for sentences that only made sense for the Hermes product (a word-for-word
+   rename must not leave a wrong claim). Bundled skills (`skills/`, `assets/skills`): rename the
+   references; drop any skill about operating the Hermes app itself (replaced by the Athena skill
+   in CP9.4).
+4. Icons: from the pack in the Downloads folder, make the app icon (`.ico` with 16 to 256 px for the
+   exe, installer and taskbar), the in-app logo and the first-run page mark. The SVGs go under
+   `assets/`. Generate the `.ico` with a script kept in `scripts/` (no Hermes tooling).
+5. **The "no Hermes left" check**: `scripts/check-names.ps1` searches the tracked files (contents and
+   file names), case-insensitively, for `hermes` and `nous` against an explicit allow-list
+   (`scripts/check-names.allow`: `THIRD_PARTY_NOTICES.md`, the license texts under `licenses/`, and
+   the one README paragraph, each with a pattern); it exits non-zero on any other hit. It runs at
+   the end of `scripts/native/check.ps1`.
+6. Tests and snapshots that contain the old name are updated; the name appears in snapshots only
+   where the UI shows it (title bar, About, welcome page): the reviewer accepts those.
+
+### CP9.3 — Docs of the repository (S–M)
+
+1. `README.md`: a proper, human-readable front page: what Athena is (a local agent app, Rust
+   backend, native GPUI interface, for the user's own machine and any OpenAI-compatible endpoint),
+   what it can do, how to install or build it, where the data lives, a short tour, the status (v0.5,
+   Windows, GPUI only) and an acknowledgement paragraph: heavily inspired by NousResearch's Hermes
+   Agent (agent design, skills, memory), with code adapted from Goose (providers and the loop) and
+   Zed's GPUI (through GPUI Kit), all under their licenses.
+2. `AGENTS.md` (and `CLAUDE.md`'s pointer) rewritten for one app: rules about the Tauri page and the
+   Hermes frontend, "port Hermes" and "cite the source" go; "copy, never depend" stays as a general
+   rule for new code; commands, crate list and "where things are" true. `docs/ARCHITECTURE.md`,
+   `CONVENTIONS.md`, `WORKFLOW.md`, `TESTING.md`, `PITFALLS.md`, `RELEASING.md` and
+   `INSTALLER-TUTORIAL.md` brought up to date; `GAPS.md` and `FEATURES.md` rewritten for what Athena
+   is now and what is missing (what the trial left as is stays listed).
+3. Stale planning material is removed or moved under `docs/history/` with one line saying it is
+   history (`PLAN.md`, `docs/backend/`, `docs/opencode/` (the opencode plugin is dropped), progress
+   notes); `docs/native-ui/` and `docs/acp/` stay as far as they describe what exists. Nothing
+   points at a deleted file (a link check script).
+
+### CP9.4 — User docs and the Athena skill (S–M)
+
+1. `docs/user/`, brief but explanatory, with pictures only where text cannot say it (taken from our
+   own test instance): getting started and first run; setting up a provider (OpenAI-compatible
+   endpoints: Ollama, LM Studio, llama.cpp, OpenRouter) and a model; changing a provider's
+   settings; modes and permissions; projects and threads; skills (use, create, edit); memory; the
+   diff and files panes; the terminal; settings, text size and themes; keyboard shortcuts; using
+   Athena from an editor over ACP; data folders, backup and troubleshooting. Every setting or
+   action the docs name must exist (the reviewer checks the quoted labels against the code).
+2. The **Athena skill** (bundled like the other skills and installed into the user's skills folder
+   on first run): the equivalent of Hermes's `hermes-agent` skill. Read that skill in
+   `C:\Users\alexandros\repos\hermes-agent` once for its shape, then write Athena's own from the
+   code: where config and data live, how to add a provider, a skill, a memory entry, a tool, a
+   theme; how the crates fit together; how to build, test and check; the conventions. It points at
+   `docs/user/` and `docs/ARCHITECTURE.md` rather than repeating them, and contains no "Hermes".
+
+### CP9.5 — Release readiness and the repo rename (S)
+
+1. The whole-phase pass: `scripts/check-names.ps1` clean, the docs link check, `cargo build
+   --workspace --locked`, every test suite, `scripts/native/check.ps1`, the native live checks and
+   the a11y check; the installer built into `target/claude` (not released), installed to a scratch
+   folder and started once to confirm shortcuts, icon and data folder name; the release version
+   proposed (0.5.0) and `CHANGELOG.md` written (not tagged, not published).
+2. The repository rename, prepared and not done by an agent: `docs/RENAMING.md` (deleted after) with
+   the exact steps for the user: close the app and the worktrees, rename the GitHub repository to
+   `athena` (`gh repo rename athena`), update the remote, rename the folder `hermes-rs` to `athena`
+   and the worktrees, and what else on the machine names the old folder (shortcuts, `target`
+   folders, the coding assistant's memory folder). Nothing in the repo refers to the old folder name.
+3. The phase's last checkpoint: the Sonnet visual check looks at every screen that shows the name or
+   the icon (both themes), the docs are brought up to date, the whole-phase user checklist is
+   written, and the user decides about the release.
 
 ---
 

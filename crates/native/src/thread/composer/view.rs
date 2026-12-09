@@ -195,6 +195,9 @@ pub struct ComposerView {
     /// What the input says while it is empty (it changes while the agent waits).
     pub(super) input_hint: &'static str,
     file_picker: FilePicker,
+    /// How far the card sits left of the centre, under the text column moved for the details
+    /// card (CP8.10, `ThreadView::set_lane_shift`).
+    lane_shift: f32,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -281,6 +284,7 @@ impl ComposerView {
             answer_input,
             input_hint: PLACEHOLDER,
             file_picker: real_file_picker(),
+            lane_shift: 0.,
             _subscriptions: subscriptions,
         };
         view.focus_input(window, cx);
@@ -290,6 +294,14 @@ impl ComposerView {
     /// The model.
     pub fn model(&self) -> &Entity<ComposerModel> {
         &self.model
+    }
+
+    /// Moves the card `shift` px left of the centre, under the text column (CP8.10).
+    pub fn set_lane_shift(&mut self, shift: f32, cx: &mut Context<Self>) {
+        if (self.lane_shift - shift).abs() >= 0.01 {
+            self.lane_shift = shift;
+            cx.notify();
+        }
     }
 
     /// The input's state.
@@ -1012,6 +1024,8 @@ impl Render for ComposerView {
             .items_center()
             .w_full()
             .px(px(16.))
+            // Under the text column, wherever it sits (CP8.10).
+            .pr(px(16. + 2. * self.lane_shift))
             .pb(px(if branch.is_some() { 8. } else { 16. }))
             .child(
                 div()

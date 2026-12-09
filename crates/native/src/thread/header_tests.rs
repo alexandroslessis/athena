@@ -1264,7 +1264,12 @@ mod details {
         l.dump()
             .entries
             .iter()
-            .filter(|e| e.name().starts_with("lane"))
+            .filter(|e| {
+                e.name()
+                    .rsplit('/')
+                    .next()
+                    .is_some_and(|n| n.starts_with("lane:"))
+            })
             .map(|e| e.bounds.right().as_f32())
             .fold(0., f32::max)
     }
@@ -1316,6 +1321,85 @@ mod details {
         assert!(forced.layout().get("thread-details").is_err());
         let mut off = rig_card(LARGE, Some(false));
         assert!(off.layout().get("thread-details").is_err());
+    }
+
+    /// CP8.10 (the user: "move chat to the left when left panel is hidden and thread details
+    /// block is shown"): with the sidebar hidden, the text column leaves its centre for the card,
+    /// down to the navigator's gutter, so the card shows from a 1088 px area instead of 1344; the
+    /// card never covers the text or the composer.
+    #[core::prelude::v1::test]
+    fn with_the_sidebar_hidden_the_text_moves_left_to_make_room_for_the_card() {
+        use crate::thread::details::{RESERVED, fits, fits_left_of_card, lane_shift};
+        use crate::thread::navigator::GUTTER;
+        // The rule: the gutter, the column and the card's room.
+        assert_eq!(RESERVED, WIDTH + 2. * GAP);
+        assert!(fits_left_of_card(1088.) && !fits_left_of_card(1087.));
+        assert!(fits(1088., true) && !fits(1087., true));
+        assert!(!fits(1343., false) && fits(1344., false));
+        assert_eq!(
+            lane_shift(1344.),
+            0.,
+            "room beside a centred column: it stays"
+        );
+        // At the smallest area the column's left edge meets the gutter.
+        let shift = lane_shift(1088.);
+        assert_eq!((1088. - 736.) / 2. - shift, GUTTER);
+
+        let mut rig = rig_full(MEDIUM, false, None, |_, backend| {
+            backend.set_header("t1", branch_info());
+            backend.update_controls("t1", |c| c.context = Some((27_000, 200_000)));
+        });
+        assert!(
+            details_shown(&mut rig),
+            "1100 px with no sidebar: room for the card"
+        );
+        let ws = rig.workspace.clone();
+        let shift = rig.cx.update(|cx| ws.read(cx).lane_shift());
+        assert!(shift > 0., "the column moved left");
+        let l = rig.layout();
+        let card = l.bounds("thread-details");
+        let main = l.bounds("main");
+        assert!(
+            lane_right(&l) > main.left().as_f32(),
+            "the timeline's lanes are drawn"
+        );
+        // Not over the text, nor over the composer.
+        assert!(
+            card.left().as_f32() >= lane_right(&l) + GAP - 0.5,
+            "card at {} over a column ending at {}",
+            card.left().as_f32(),
+            lane_right(&l)
+        );
+        let composer = l.bounds("composer");
+        assert!(
+            composer.right() <= card.left(),
+            "the composer is left of the card"
+        );
+        // The column keeps its full width and its left edge stays clear of the gutter.
+        let lane_left = l
+            .dump()
+            .entries
+            .iter()
+            .filter(|e| {
+                e.name()
+                    .rsplit('/')
+                    .next()
+                    .is_some_and(|n| n.starts_with("lane:"))
+            })
+            .map(|e| e.bounds.left().as_f32())
+            .fold(f32::MAX, f32::min);
+        assert!(
+            lane_left - main.left().as_f32() >= GUTTER - 0.5,
+            "the column starts {} px into the area",
+            lane_left - main.left().as_f32()
+        );
+        // The sidebar comes back: the column is centred again and the card leaves.
+        ws_call(&mut rig, |ws, cx| ws.toggle_sidebar(cx));
+        assert!(!details_shown(&mut rig));
+        assert_eq!(rig.cx.update(|cx| ws.read(cx).lane_shift()), 0.);
+        // ... and closes again: the card is back.
+        ws_call(&mut rig, |ws, cx| ws.toggle_sidebar(cx));
+        assert!(details_shown(&mut rig));
     }
 
     /// The panes are resized across the threshold, both ways: the card goes by itself and comes

@@ -316,6 +316,79 @@ fn pinned_threads_are_listed_first_with_their_project_tile() {
     );
 }
 
+/// CP8.10: a line under the search (the list's fade no longer covers the first project at rest)
+/// and a line between the pinned threads and the projects, only when both are there; in both
+/// themes.
+#[core::prelude::v1::test]
+fn lines_part_the_search_the_pinned_threads_and_the_projects() {
+    for theme in [ThemeChoice::T3Dark, ThemeChoice::T3Light] {
+        // No pinned thread: the search line, no pinned line, no fade at rest.
+        let mut rig = rig_with(fixture::snapshot(), (256., 720.), theme);
+        let l = rig.layout();
+        let search = l.bounds("sidebar-search");
+        let line = l.bounds("search-divider");
+        let first = l.bounds("folder-prj_structure");
+        assert_eq!(line.size.height.as_f32(), 1., "{theme:?}: a 1 px line");
+        assert!(line.top() >= search.bottom(), "{theme:?}: under the search");
+        assert!(
+            (first.top() - line.bottom()).as_f32() >= 7.5,
+            "{theme:?}: room between the line and the first project"
+        );
+        assert!(
+            l.get("fade-top").is_err(),
+            "{theme:?}: no fade over the list at rest"
+        );
+        assert!(
+            l.get("pinned-divider").is_err(),
+            "{theme:?}: nothing pinned, no line"
+        );
+        assert!(
+            l.color_of("search-divider").is_some(),
+            "{theme:?}: the line is painted"
+        );
+
+        // A pinned thread: its line sits between it and the first project.
+        let mut snapshot = fixture::snapshot();
+        snapshot.threads[2].pinned = true; // t3
+        let mut rig = rig_with(snapshot, (256., 720.), theme);
+        let l = rig.layout();
+        let pinned = l.bounds("thread-t3");
+        let line = l.bounds("pinned-divider");
+        let first = l.bounds("folder-prj_structure");
+        assert!(
+            pinned.bottom() <= line.top(),
+            "{theme:?}: under the pinned threads"
+        );
+        assert!(
+            line.bottom() <= first.top(),
+            "{theme:?}: above the projects"
+        );
+        assert_eq!(line.size.height.as_f32(), 1.);
+        assert!(l.color_of("pinned-divider").is_some());
+
+        // Pinned threads and no project left: no line under them.
+        let mut snapshot = fixture::snapshot();
+        for t in &mut snapshot.threads {
+            t.pinned = true;
+        }
+        snapshot.projects.clear();
+        let mut rig = rig_with(snapshot, (256., 720.), theme);
+        let l = rig.layout();
+        let folders = l.dump().entries.iter().any(|e| {
+            e.name()
+                .rsplit('/')
+                .next()
+                .is_some_and(|n| n.starts_with("folder-"))
+        });
+        assert!(l.get("thread-t3").is_ok());
+        assert_eq!(
+            l.get("pinned-divider").is_ok(),
+            folders,
+            "{theme:?}: a line only when folders follow"
+        );
+    }
+}
+
 #[core::prelude::v1::test]
 fn the_empty_project_says_so_and_no_project_is_last() {
     let mut rig = rig();

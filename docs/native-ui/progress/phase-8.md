@@ -2513,3 +2513,213 @@ Items that change data (Push, Retry, delete, revert) go on a throwaway thread or
 v0.5 stays reserved for the switch-over, when the native app replaces the Tauri one (README, *Release*). The last
 release is 0.4.6 (`crates/native/Cargo.toml`, `crates/desktop`), so 0.4.7 is next, after merging `native/p8-trial`
 with the user's yes.
+
+## CP8.10 — Trial follow-ups: icons, sidebar lines, smooth motion, the card's room, cached models
+
+Implemented 2026-12-09 (Opus, worktree `hermes-rs-n8`, branch `native/p8-trial`, not committed: the review follows).
+Six findings from the user after the CP8.2 to CP8.9 batch.
+
+### Implementer notes
+
+**1. Two icons too alike.** The project row's *edit* button changes, from a pencil to a gear (`IconName::Settings`,
+`sidebar/render.rs`); *new thread* keeps the square pen. Why this one: the square pen is t3code's new-thread icon
+(`SquarePenIcon`) and is what people look for; t3code's per-project button is a gear (`SettingsIcon`, "Project
+settings for …"), and our own row menu already shows a gear for "Edit project…". The button's name ("Edit project
+X") is unchanged.
+
+**2. The fade over the first project.** A 1 px line in the sidebar's border colour (`search-divider`, 8 px inset
+each side) under the search and filter box; the list starts 8 px below it; the list's top fade is drawn only once
+the list is scrolled (at rest it covered the first folder's header). The bottom fade is unchanged.
+
+**3. Pinned and the rest.** The same line (`pinned-divider`, in a 13 px row) after the pinned threads, only when
+folders follow; the first folder then has no top margin. Projects cannot be pinned in this app (only threads, the
+store's flag), so the line parts the pinned threads from the projects.
+
+**4. Smooth rings and dots.** CP8.5 redrew the whole window at each tick (a release frame of the thread costs about
+6.5 ms), which is why the ring ran at 12 frames a second and the dots at 6. At 60 that would be about 40 % of a core.
+What changed (`design/motion.rs`, module doc):
+- *A layer.* A ring or the dots inside a view that has a layer (the thread's timeline, now its own view
+  `TimelinePane` in `thread/view.rs`) draws an empty box of the same size that records its slot (bounds, clip,
+  colour) as it is laid out. The thread view paints every slot at the current phase (`motion::painter`), after the
+  timeline and before the navigator, the scroll button, the composer and its menus, the details card and the dialogs,
+  so all of those still cover the rings. The ring is the same `LoaderCircle` SVG, turned with a transformation
+  matrix; the dots are three quads.
+- *Reused views.* While something moves, the timeline, the sidebar and the right panel are GPUI cached views
+  (`motion::embed`): a tick redraws the thread view's own few elements and the frame, not the rows. A cached view is
+  drawn afresh when it notifies (the timeline observes the thread's model and the list; the sidebar and panel their
+  models), on any hover or focus change (GPUI refreshes the window), and at least every 500 ms (`STALE`). Not with a
+  screen reader on (GPUI rebuilds the accessibility tree from each frame's elements), not in a held (snapshot) frame,
+  and not in this crate's tests unless a test asks (`allow_reuse`), so element dumps and layout tests see every
+  element. `--dump` asks for a fresh frame first.
+- *Paces.* The ring 60 frames a second (6° a step), the dots 30 on a cosine swell (CP8.5's straight ramp looked
+  stepped), the shine stays 12 in its row (it changes text colour; the user found it fine). The clock now keeps a
+  due time per view: the thread view is redrawn at the ring's pace, the timeline only at the shine's (when it
+  shines). Measured in the real window: Windows' timers fire on a 15.6 ms grid, so a 16.7 ms timer gave 30 frames a
+  second; the fast paces now also follow the display's frames (`Clock::frame`, `Window::on_next_frame`, which wakes
+  without dirtying the window), and the timer stays for a minimized window and for the tests. Counted with a
+  temporary probe in a release build: 60 painter frames a second with the ring and dots on screen.
+- *Guarantees kept.* Hidden, minimized, Windows' "Show animations" off, snapshots: no slot is recorded, nothing ticks
+  (`things_move_only_in_a_shown_window_with_animations_on`, `the_layer_moves_the_rings_without_drawing_their_rows_again`,
+  `the_rings_and_dots_of_a_running_turn_are_left_to_the_layer`). One clock. Nothing at idle.
+
+**5. The text moves left for the card.** The rule, re-derived (`thread/details.rs`): the card needs
+`RESERVED = WIDTH + 2·GAP = 304` px right of the text column. With the sidebar shown the column stays centred and the
+card shows from a 1344 px thread area (unchanged). With the sidebar hidden the column may move left by
+`lane_shift = max(0, 304 − room beside the centred column)`, down to the navigator's 48 px gutter, so the card shows
+from `48 + 736 + 304 = 1088` px. The shift is applied to the rows (right padding of twice the shift, so the lanes
+centre that much to the left), the composer, the scroll-to-end button and the navigator's gutter test
+(`navigator::shows_shifted`); `Workspace::lane_shift` decides it and hands it to the thread view. The column keeps its
+736 px; the card is always at least 12 px right of the text and right of the composer.
+
+**6. The model list.** `model/models.rs`: one `ModelList` per backend (a GPUI entity behind a global keyed by the
+backend). `AppModel::connect` reads it in the background at start-up; every composer's picker and the settings screen
+follow it (`cx.observe`) and ask the network only when there is no list at all (the first read failed or was never
+made). A timer reads it again every ten minutes; Settings' endpoint save, delete and "make active" read it again at
+once (a change during a read reads again after it). A failed read keeps the old list (logged); with no list the
+error shows and the next opening asks again. The list is not per session: `CoreBackend::model_choices` ignored the
+session for the entries already.
+
+### Tests
+- `design/motion.rs`: `the_layer_moves_the_rings_without_drawing_their_rows_again` (slots recorded, the pane drawn
+  ≤ 4 times in a second while the layer paints ~60, slots cleared with animations off), the dots' pulse without
+  jumps, `all_moving_things_share_one_clock` (now at the ring's 60).
+- `thread/tests/activity.rs`: `the_rings_and_dots_of_a_running_turn_are_left_to_the_layer`.
+- `thread/header_tests.rs`: `with_the_sidebar_hidden_the_text_moves_left_to_make_room_for_the_card` (the 1088 rule,
+  at 1100 × 700 with the sidebar hidden: card shown, clear of the lanes and the composer, lanes past the gutter; the
+  sidebar back: no card, no shift). The helper `lane_right` found no lane before (it compared a whole path with
+  `starts_with("lane")`) and so checked nothing: fixed, and the existing checks still pass.
+- `thread/composer/wiring_tests.rs`: the composer centred `shift` px left of the area's centre exactly when the
+  sidebar and right panel are closed at 1100.
+- `sidebar/tests.rs`: `lines_part_the_search_the_pinned_threads_and_the_projects` (both t3 themes).
+- `model/models.rs`: four tests with the fixture's read counter (`FixtureBackend::choice_reads`, `fail_choices`).
+
+### CPU (release build, `lto=false`, 16 codegen units; own instance, synthetic data, a mock whose terminal command sleeps, 15 s windows)
+
+| | before (HEAD, ring 12 fps, dots 6, whole-window redraw) | after (ring 60, dots 30, layer + reused views) |
+|---|---|---|
+| A running call: ring and dots on screen | 7.91 %, 7.81 % of one core | 11.76 %, 11.56 % |
+| Idle | 0.62 %, 0.42 % | 0.31 % |
+| Minimized during the turn | 2.6 % | 1.35 % |
+
+Five times the frames for about 3.8 points more (a naive 60 fps would have been about 40 %). The total is a little
+over the brief's ~10 % of a core; the marginal cost of the smoothness is under 4 %. If the reviewer or the user wants it
+lower, `SPIN.1` is the knob (40 frames a second would be about 2 points less, by the same per-frame cost); the next
+saving would be to make the composer and the title bar cached views too (they are drawn each frame now: their height
+depends on their content, which a cached view cannot have). Not measured: how smooth it looks to a person (no window
+was watched; the frame count was checked with a temporary probe, removed).
+
+### Verification
+`cargo test -p hermes-native --features dev`: 910 passed. `hermes_core` and other crates are not touched.
+`cargo build --workspace --locked`: ok. `native-thread-check.ps1`, `native-approval-check.ps1`, `a11y-check.ps1`: ok.
+`check.ps1`: unit and layout tests pass; 30 snapshots differ, all on purpose, **not accepted**: `sidebar`,
+`sidebar-more`, `sidebar-waiting`, `sidebar-containers`, `empty-states`, `app-frame`, `settings-modal` (the search line,
+the list 8 px lower, no fade at rest, the pinned line, the gear) and `thread-live`, `thread-tools-{command,edit,lookup,
+agent,group,long}`, `thread-activity` (the dots' eased strength at the frozen phase), each in t3-light and t3-dark.
+
+### Visual check (Haiku 5.5)
+
+Checked against the old baselines in `crates/native/snapshots/`, t3-light and t3-dark. Coverage was partial: sidebar, sidebar-containers, sidebar-waiting, app-frame, settings-modal and thread-live (actual images; settings-modal and thread-live not compared pixel by pixel with their baselines). sidebar-more, empty-states, thread-activity and thread-tools-* were not viewed.
+
+- **sidebar (light, dark):** the 1 px search divider is present, clear, and not colliding with the search text. The list starts about 17 px lower (intended). No gradient covers the first project header. The bottom cut-off row ("No project", faded) visible in the baseline is absent in the actual; the list may simply end earlier, so check it. Pinned divider after "Port the command…" is present in the waiting column, both themes, clear of text.
+- **sidebar-containers (light):** the gear replaces the pencil on the hovered "engine" row and reads as a gear, not the square pen. The square pen stays as the second icon, so the row shows two edit-like icons. The gear is small and low-contrast on the hover fill; alignment is fine.
+- **sidebar-waiting (light, dark):** Working, Approval, Failed and Done badges are unchanged from the baseline and readable in both themes.
+- **app-frame (light):** same list shift and divider; same bottom-row difference as the sidebar. No chat/details overlap (no card shown at that width).
+- **settings-modal (light):** modal layout intact, no clipping in the visible rows; the bottom of the list is cut by the modal edge as before.
+- **thread-live (light):** the floating "Scroll to end" button sits over code at the right edge, as designed; no text is clipped.
+
+Not found in any viewed image: a divider colliding with text, unreadable contrast, or chat/details-card overlap. Open: confirm the missing bottom row, and view the dark theme for app-frame, settings-modal and thread-live.
+
+### Review (Opus 5.5)
+
+Reviewed 2026-12-09 on the whole diff (with `model/models.rs`), against GPUI's sources (`gpui-pre` 0.3.12: cached
+views, `mark_view_dirty`, notifies made during a draw, `on_next_frame`).
+
+**The motion layer (4): sound.** What was checked:
+- *One clock, no storms.* Each view has one due time; the timer is re-armed once per due time and a stale timer
+  does nothing (`timer` counter); the frame callback is asked once per pending frame (re-asked after 40 ms if a window
+  stops giving frames). A tick notifies only the thread view (the painter) and, while the shine runs, the timeline.
+  With nothing moving nothing is armed: idle stays at zero work.
+- *Still when it should be.* Hidden, minimized, "Show animations" off and held snapshots take the `Off`/`Held` paths:
+  no slot, no tick. If motion stops while the timeline is still reused (at most the 250 ms slack), the painter draws its
+  slots still, which looks exactly like the rows' own still ring and dots.
+- *Stale content while things move.* A reused (cached) view is drawn afresh when it or any view under it notifies
+  (GPUI marks a notified view's ancestors dirty), on `window.refresh()` (hover, focus, tooltips, selection drags in
+  tool output all refresh; theme changes re-measure the scroller, which the pane observes), when its bounds change
+  (window resize, sidebar toggle, panel drag) and every `STALE`. Streaming text, card toggles, "Show more", retry
+  and the "Working Xs" clock all go through the thread's model or the scroller, which the pane observes; list scrolling
+  notifies the pane itself. A notify made *during* a draw (the `STALE` renewal, the lane shift set from the
+  workspace's render) is kept by GPUI for the next frame, which the clock brings within a frame. A thread switch
+  makes a new pane (never cached on its first frame); the old one drops its layer. The worst case found is one frame
+  (16 ms) of an old column position when the card is toggled by hand during a turn: acceptable.
+- *Screen reader.* No reuse while accessibility is active.
+
+**Decision on `SPIN.1`: kept at 60.** The user's complaint was smoothness, and only the ring and dots were named. On a
+60 Hz display 60 is one step per display frame; 40 does not divide 60, so its steps would alternate one and two display
+frames (judder, which reads worse than an even 30); 30 is even but 12° a step, close to what was called choppy. The
+cost is about 3.8 points of one core *only while a turn shows a ring*; idle (0.3 %) and minimized (1.35 %) are lower
+than before. If the trial says the app feels heavy during turns, 30 is the next even step (about 2 points less).
+
+**Fixes made in the review**
+1. `--dump` / F12 (`dev/mod.rs`): GPUI runs a frame's `on_next_frame` callbacks *before* it draws that frame, so the
+   dump asked for "after a refresh" was taken from the frame before the refresh: with something moving the timeline's
+   rows could be missing. The dump now waits one more frame (after the refreshed one was drawn).
+2. A composer view reused under a new thread view kept the previous thread's lane shift until the workspace changed
+   it; `ThreadView::new` now centres it, and the new-thread screen (no thread view) centres its composer.
+3. `ThreadView`: two doc comments had been swapped (`timeline_pane_id`, `lane_shift`).
+4. `model/models.rs` module doc: "a failed read keeps the list" is true for a read that errs (no core, no settings),
+   but the core reports an endpoint that does not answer as a success with only its configured models
+   (`picker_ids` does `list_models().unwrap_or_default()`). So with LM Studio off at a ten-minute read, its picker
+   entries shrink to the configured ones until the next read or an endpoint save. Documented; not changed (it is how
+   every opening behaved before CP8.10, and telling "down" from "no models" needs a `hermes_core` change).
+
+**Other findings, no change**
+- (6) The list: read at start-up on a background thread; one entity per backend (by address; dead backends are
+  pruned); every composer and the settings screen observe it; `ensure` reaches the network only with no list; one
+  timer, owned by the entity (cancelled with it); endpoint save, delete and "make active" invalidate, and a change
+  during a read reads once more after it. Not per endpoint: one read lists every endpoint, as before. API keys are part
+  of the endpoint form, so a key change also re-reads.
+- (5) The rule (1088 px with the sidebar hidden, 1344 with it shown) matches the geometry: rows, composer and the
+  scroll button use the same `pr(2·shift)`; the navigator's gutter test uses the shifted gutter, which is exactly 48 px
+  at 1088. The card is shown only where the shifted column clears it, so no overlap at any width
+  (`header_tests`, `wiring_tests` at 1100, both sidebar states).
+- (1) The gear: the hovered project row now shows a gear (edit project) and the square pen (new thread in it), which
+  is the point of the finding: two different glyphs. Both are the same `icon_button` in the same muted colour and
+  size; the gear only looks lighter because Lucide's gear is drawn with more, thinner detail. Not changed.
+- (2)(3) Dividers, all 30 snapshots viewed against their baselines, light and dark: the search line is there in
+  every sidebar, also with an empty list and in search results (it parts the search box from the list, not groups);
+  the pinned line only when pinned threads and folders are both there. The "No project" row at the bottom of
+  `sidebar` and `app-frame` is not lost: the list starts 9 px lower (8 px room and the 1 px line), so that last row
+  moved below the visible part of the fixed-height story; it is reached by scrolling, as `sidebar-more` shows it.
+  `thread-*` and `thread-activity` differ only in the dots (the eased pulse at the frozen phase); `settings-modal`
+  and `empty-states` only in the sidebar behind them.
+
+**Verification (review):** `scripts/native/check.ps1` after accepting the 30 intended snapshots: all ok (unit,
+layout, snapshots). `cargo test -p hermes-native --features dev`, `cargo build --workspace --locked`,
+`native-thread-check.ps1`, `native-approval-check.ps1`, `a11y-check.ps1`: all ok (910 unit tests). The 30 snapshots accepted
+are exactly the implementer's list; two unrelated baselines that `-Update` rewrote with noise (`thread-t3-dark`,
+`thread-navigator-t3-dark`) were restored. `clean-test-temp.ps1 -Delete`: 6 folders, 4 MB removed. No process left.
+
+**Not verified:** how smooth the ring and dots look to a person on the real display (no window of ours is watched;
+the frame rate is the implementer's probe); 120/144 Hz displays (the clock redraws the thread view at the display
+frame nearest each 16.7 ms step: about 60 a second, less even than on 60 Hz); CPU on the user's machine.
+
+#### CP8.10 checklist (for the user)
+1. Hover a project's header in the sidebar: a gear (Edit project) and the square pen (New thread here). Click the gear:
+   the project's dialog opens.
+2. Look under the search box: a thin line, and the first project starts a little below it, with no fade over it.
+   Scroll the list down a little: a soft fade appears at the top of the list; scroll back up: it goes.
+3. Pin a thread (row menu, Pin): a line between the pinned threads and the projects. Unpin it: the line goes.
+4. Run a turn that calls a tool for a few seconds (`sleep 10` in a terminal command). The ring turns smoothly and the
+   dots under the message swell one after another without stepping. Hover rows, select output text and scroll during
+   the turn: everything follows at once, and the reply's text streams as before.
+5. Turn off Windows' Settings > Accessibility > Visual effects > Animation effects: the ring and dots stand still. Turn it
+   back on. Minimize the app during a turn: Task Manager shows it near 1 %.
+6. With a window about 1100 to 1340 px wide, hide the sidebar (the toggle at the top left) on a thread in a repository:
+   the text column and the composer slide left and the details card shows at the top right, clear of the text. Show the
+   sidebar again: the column is centred and the card goes (at that width).
+7. Open the model picker in the composer several times, in several threads: the list is there at once each time (no
+   "Loading"). With LM Studio or Ollama, pull or load a new model: it appears within ten minutes, or at once after
+   Settings > Providers > save the endpoint.
+
+The batch's whole checklist above (*The batch's checklist, CP8.2 to CP8.9*) gets these seven steps as **CP8.10**. The
+proposed version stays **0.4.7** (fixes to the native preview).

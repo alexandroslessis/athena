@@ -71,11 +71,58 @@ pub const LOAD_MARGIN: usize = 8;
 /// The space between two rows.
 const ROW_GAP: f32 = 12.;
 
+/// The timeline's list in a view of its own (CP8.10): while something moves it is reused from the
+/// last frame (`motion::embed`) and the rings and dots of its rows are painted by the thread
+/// view's layer over it (`motion::painter`), so a tick of the animation clock does not lay out
+/// and paint the rows again. It is drawn afresh when the thread's model or the list changes (it
+/// observes both), when the window is refreshed (hover, focus) and at least every `motion::STALE`.
+pub struct TimelinePane {
+    model: Entity<ThreadModel>,
+    /// The text column's place (`ThreadView::set_lane_shift`).
+    shift: f32,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl TimelinePane {
+    fn new(model: Entity<ThreadModel>, cx: &mut Context<Self>) -> Self {
+        let scroller = model.read(cx).scroller().clone();
+        let id = cx.entity_id();
+        let subscriptions = vec![
+            cx.observe(&model, |_, _, cx| cx.notify()),
+            cx.observe(&scroller, |_, _, cx| cx.notify()),
+            cx.on_release(move |_, cx| motion::drop_layer(id, cx)),
+        ];
+        Self {
+            model,
+            shift: 0.,
+            _subscriptions: subscriptions,
+        }
+    }
+}
+
+impl Render for TimelinePane {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The rows record where their rings and dots go as they are laid out.
+        motion::layer(window, cx);
+        let model = self.model.read(cx);
+        let scroller = model.scroller().clone();
+        let rows = self.model.clone();
+        let shift = self.shift;
+        Timeline::new("timeline-list", scroller, move |ix, window, cx| {
+            render_row(&rows, ix, shift, window, cx)
+        })
+        .rows(ROW_PAD, crate::design::tokens::scale::space(ROW_GAP))
+        .insets(20., 24.)
+    }
+}
+
 /// The open thread's view.
 pub struct ThreadView {
     model: Entity<ThreadModel>,
     focus: FocusHandle,
     composer: Option<Entity<ComposerView>>,
+    /// The timeline's list (CP8.10: a view of its own, reused while things move).
+    pane: Entity<TimelinePane>,
     /// The timeline's area in the window (read as it is laid out): the navigator's room and the
     /// pointer's place on its strip.
     area: Bounds<Pixels>,
@@ -86,6 +133,9 @@ pub struct ThreadView {
     _subscriptions: Vec<Subscription>,
     /// Redraws once a second while a work group counts its seconds; there is none otherwise.
     ticker: Option<Task<()>>,
+    /// How far the text column (and the composer) sits left of the centre, to make room for the
+    /// details card while the sidebar is hidden (CP8.10, the workspace's `details::lane_shift`).
+    lane_shift: f32,
 }
 
 impl Focusable for ThreadView {
@@ -123,15 +173,26 @@ impl ThreadView {
         ];
         let focus = cx.focus_handle();
         model.update(cx, |model, _| model.set_selection_home(focus.clone()));
+        let pane = {
+            let model = model.clone();
+            gpui_kit::AppContext::new(cx, |cx| TimelinePane::new(model, cx))
+        };
+        // A composer that sat under another thread's moved column starts centred, as this view
+        // does (the workspace moves both again if the card needs it).
+        if let Some(composer) = &composer {
+            composer.update(cx, |c, cx| c.set_lane_shift(0., cx));
+        }
         Self {
             model,
             focus,
             composer,
+            pane,
             area: Bounds::default(),
             nav_active: None,
             nav_focus: cx.focus_handle().tab_stop(true),
             _subscriptions: subscriptions,
             ticker: None,
+            lane_shift: 0.,
         }
         .ticking_from_the_start(cx)
     }
@@ -154,6 +215,8 @@ impl ThreadView {
                     .await;
                 let more = this.update(cx, |this, cx| {
                     cx.notify();
+                    // The clock ("Working 12s") is in a row: the timeline draws again.
+                    this.pane.update(cx, |_, cx| cx.notify());
                     let counting = this.model.read(cx).counting();
                     if !counting {
                         this.ticker = None;
@@ -180,6 +243,34 @@ impl ThreadView {
     /// The navigator strip's focus (tests).
     pub fn nav_focus_handle(&self) -> FocusHandle {
         self.nav_focus.clone()
+    }
+
+    /// Moves the text column and the composer `shift` px left of the centre (0: centred), for
+    /// the details card (CP8.10). The workspace sets it as it lays the frame out.
+    pub fn set_lane_shift(&mut self, shift: f32, cx: &mut Context<Self>) {
+        let shift = shift.max(0.);
+        if (self.lane_shift - shift).abs() < 0.01 {
+            return;
+        }
+        self.lane_shift = shift;
+        if let Some(composer) = &self.composer {
+            composer.update(cx, |c, cx| c.set_lane_shift(shift, cx));
+        }
+        self.pane.update(cx, |pane, cx| {
+            pane.shift = shift;
+            cx.notify();
+        });
+        cx.notify();
+    }
+
+    /// The timeline's view (its layer is keyed by it).
+    pub fn timeline_pane_id(&self) -> gpui_kit::EntityId {
+        self.pane.entity_id()
+    }
+
+    /// How far the text column sits left of the centre.
+    pub fn lane_shift(&self) -> f32 {
+        self.lane_shift
     }
 
     /// The thread's model.
@@ -219,6 +310,8 @@ impl ThreadView {
             .bottom(px(16.))
             .flex()
             .justify_center()
+            // Centred over the text column, wherever it sits (CP8.10).
+            .pr(px(2. * self.lane_shift))
             .child(
                 div()
                     .id("jump-to-latest")
@@ -260,7 +353,8 @@ impl ThreadView {
         let model = self.model.read(cx);
         let users = model.user_rows();
         let count = users.len();
-        if !nav::shows(count, area.size.width.as_f32()) {
+        let shift = self.lane_shift;
+        if !nav::shows_shifted(count, area.size.width.as_f32(), shift) {
             self.nav_active = None;
             return None;
         }
@@ -279,7 +373,8 @@ impl ThreadView {
         let palette = cx.design_theme().palette;
         let height = nav::strip_height(count, area.size.height.as_f32());
         let top = ((area.size.height.as_f32() - height) / 2.).max(0.);
-        let hit = nav::HIT_WIDTH.min(nav::gutter(area.size.width.as_f32()) - nav::LEFT);
+        let hit =
+            nav::HIT_WIDTH.min(nav::gutter_shifted(area.size.width.as_f32(), shift) - nav::LEFT);
         // The strip reaches 4 px past its end marks so they are easy to point at.
         const REACH: f32 = 4.;
         let strip_top = area.origin.y.as_f32() + top;
@@ -476,12 +571,14 @@ impl Render for ThreadView {
             }
             // Local data: no spinner while the first page is read (it takes a frame or two).
             ThreadPhase::Loading | ThreadPhase::Ready => {
-                let rows = self.model.clone();
-                let list = Timeline::new("timeline-list", scroller, move |ix, window, cx| {
-                    render_row(&rows, ix, window, cx)
-                })
-                .rows(ROW_PAD, crate::design::tokens::scale::space(ROW_GAP))
-                .insets(20., 24.);
+                let pane = self.pane.clone();
+                let pane_id = pane.entity_id();
+                let list = motion::embed(
+                    pane,
+                    gpui_kit::StyleRefinement::default().size_full(),
+                    window,
+                    cx,
+                );
                 let this = cx.weak_entity();
                 let navigator = self.navigator(window, cx);
                 div()
@@ -507,6 +604,9 @@ impl Render for ThreadView {
                         .size_full(),
                     )
                     .child(list)
+                    // The rows' rings and dots, over the rows and under the navigator, the
+                    // scroll button and the composer (CP8.10).
+                    .child(motion::painter(pane_id))
                     .children(navigator)
                     .when(scrolled_up, |d| d.child(self.scroll_to_end_button(cx)))
                     .probe()
@@ -545,10 +645,11 @@ pub fn time_label(at_ms: i64) -> String {
 }
 
 /// One row, in the content lane. The row is read in place (a card's output and diff are not
-/// copied per frame).
+/// copied per frame). The lane is centred in the row, or `shift` px left of the centre (CP8.10).
 fn render_row(
     model: &Entity<ThreadModel>,
     ix: usize,
+    shift: f32,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
@@ -610,6 +711,9 @@ fn render_row(
         .w_full()
         .flex()
         .justify_center()
+        // Centred in a row narrowed on the right by twice the shift: `shift` px left of the
+        // centre, still at its full width (the workspace moves it only where it fits).
+        .pr(px(2. * shift))
         .child(
             div()
                 .id(("lane", key))

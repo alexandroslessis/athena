@@ -369,6 +369,8 @@ pub struct SettingsView {
     pub(crate) models_loaded: bool,
     /// The models were asked for (once per opening of the screen).
     models_asked: bool,
+    /// The app's model list the screen follows (CP8.10), and when the read it took ended.
+    models_list: Option<(gpui_kit::Subscription, Option<std::time::Instant>)>,
     /// Why the endpoints' models could not be listed.
     pub(crate) models_error: Option<String>,
     pub(crate) scan: ScanState,
@@ -452,6 +454,7 @@ impl SettingsView {
             models: Vec::new(),
             models_loaded: false,
             models_asked: false,
+            models_list: None,
             models_error: None,
             scan: ScanState::Idle,
             hermes: hermes::Hermes::default(),
@@ -635,8 +638,9 @@ impl SettingsView {
         .detach();
     }
 
-    /// Asks the endpoints for their models (once per opening of the screen; the network may be
-    /// slow, so the pages show a note until it answers).
+    /// The endpoints' models: the app's list ([`ModelList`](crate::model::models::ModelList),
+    /// read at start-up and kept, CP8.10), followed while the screen is open. The endpoints are
+    /// asked only when there is no list yet; until then the pages show a note.
     pub(crate) fn load_models(&mut self, cx: &mut Context<Self>) {
         if self.models_asked || self.models_loaded {
             return;
@@ -646,40 +650,57 @@ impl SettingsView {
             self.models_loaded = true;
             return;
         };
-        cx.spawn(async move |this, cx| {
-            let found = cx
-                .background_spawn(async move { backend.model_choices(None) })
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                this.models_loaded = true;
-                match found {
-                    Ok(choices) => {
-                        this.models = choices
-                            .entries
-                            .into_iter()
-                            .map(|e| ModelOpt {
-                                provider: e.provider,
-                                provider_name: e.provider_name,
-                                model: e.model,
-                            })
-                            .collect();
-                    }
-                    // Shown under the default model's row (masked: a provider's error may quote
-                    // its URL or a key).
-                    Err(why) => this.models_error = Some(redact::shown(&why)),
-                }
-                // The listing also said what the models take: read the image input rows again.
-                let unsaid = this
-                    .data
-                    .as_ref()
-                    .is_some_and(|d| d.vision.iter().any(|v| v.listed.is_none()));
-                if unsaid {
-                    this.reload(cx);
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        let list = crate::model::models::ModelList::shared(&backend, cx);
+        let followed = cx.observe(&list, |this, list, cx| this.take_models(&list, cx));
+        self.models_list = Some((followed, None));
+        list.update(cx, |list, cx| list.ensure(cx));
+        self.take_models(&list, cx);
+    }
+
+    /// Takes the list's models, or why there are none; nothing while the first read is on its way.
+    fn take_models(
+        &mut self,
+        list: &Entity<crate::model::models::ModelList>,
+        cx: &mut Context<Self>,
+    ) {
+        let (choices, read_at) = {
+            let list = list.read(cx);
+            (list.choices(), list.read_at())
+        };
+        match choices {
+            crate::thread::composer::Choices::Ready(choices) => {
+                self.models_error = None;
+                self.models = choices
+                    .entries
+                    .into_iter()
+                    .map(|e| ModelOpt {
+                        provider: e.provider,
+                        provider_name: e.provider_name,
+                        model: e.model,
+                    })
+                    .collect();
+            }
+            // Shown under the default model's row (masked: a provider's error may quote its URL
+            // or a key).
+            crate::thread::composer::Choices::Failed(why) => {
+                self.models_error = Some(redact::shown(&why))
+            }
+            _ => return,
+        }
+        self.models_loaded = true;
+        // A new read also said what the models take: read the image input rows again.
+        let fresh = self
+            .models_list
+            .as_mut()
+            .is_some_and(|(_, seen)| std::mem::replace(seen, read_at) != read_at);
+        let unsaid = self
+            .data
+            .as_ref()
+            .is_some_and(|d| d.vision.iter().any(|v| v.listed.is_none()));
+        if fresh && unsaid {
+            self.reload(cx);
+        }
+        cx.notify();
     }
 
     /// Whether the models were asked for and answered.
@@ -1069,11 +1090,20 @@ impl SettingsView {
         self.rows.insert(row.to_string(), RowState::Saving);
         cx.notify();
         let row = row.to_string();
+        // A change of the endpoints changes the models they offer: the app's list is read again
+        // (CP8.10).
+        let endpoints = matches!(
+            op,
+            Op::SaveEndpoint(_) | Op::DeleteEndpoint(_) | Op::ActivateEndpoint(_)
+        );
         cx.spawn(async move |this, cx| {
             let done = cx.background_spawn(async move { api.apply(&op) }).await;
             // What the core says is shown masked (an error may quote a URL with credentials).
             let _ = this.update(cx, |this, cx| match done {
                 Ok(done) => {
+                    if endpoints && let Some(backend) = this.app.read(cx).backend() {
+                        crate::model::models::invalidate(&backend, cx);
+                    }
                     this.saved(&row, &redact::shown(&done.message), cx);
                     match then {
                         Then::Nothing => {}

@@ -348,6 +348,30 @@ fn a_running_turn_redraws_at_the_pace_of_what_moves() {
     assert_eq!(over_a_second(&mut rig), 0, "over: no tick");
 }
 
+/// CP8.10: the rings and the dots of the timeline are painted by the thread view's layer: the
+/// rows record a slot each, and the clock redraws the thread view at the ring's pace.
+#[core::prelude::v1::test]
+fn the_rings_and_dots_of_a_running_turn_are_left_to_the_layer() {
+    let mut rig = empty();
+    rig.emit(started());
+    rig.emit(tool("a", "terminal", json!({"command": "sleep 9"})));
+    assert_eq!(moving(&mut rig), 2, "the ring and the dots move");
+    let view = rig.view.clone();
+    let pane = rig.cx.update(|cx| view.read(cx).timeline_pane_id());
+    let slots = rig.cx.update(|cx| crate::design::motion::slots(pane, cx));
+    assert_eq!(
+        slots, 2,
+        "the ring of the call and the dots are left to the layer"
+    );
+    rig.emit(ended());
+    assert_eq!(moving(&mut rig), 0);
+    assert_eq!(
+        rig.cx.update(|cx| crate::design::motion::slots(pane, cx)),
+        0,
+        "over: nothing for the layer to paint"
+    );
+}
+
 #[core::prelude::v1::test]
 fn with_animations_off_the_signs_are_still_there_and_nothing_moves() {
     let mut rig = empty();

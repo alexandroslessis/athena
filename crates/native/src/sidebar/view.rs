@@ -792,7 +792,7 @@ impl Sidebar {
         self.open_dialog(DialogTarget::New, window, cx);
     }
 
-    /// "Edit project…" (the header's pencil, its menu): only the user's own projects.
+    /// "Edit project…" (the header's gear, its menu): only the user's own projects.
     pub fn open_edit_project(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let user = self
             .model

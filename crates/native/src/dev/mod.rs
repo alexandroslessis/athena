@@ -54,13 +54,24 @@ mod live {
     }
 
     fn write_dump(window: AnyWindowHandle, path: PathBuf, cx: &mut App) {
-        let text = window.update(cx, |_, window: &mut Window, _| {
-            Dump::capture(window).to_text()
+        // A view reused from the last frame while something moves (`motion::embed`) does not
+        // lay its elements out again, so they would be missing: the dump is taken from a frame
+        // drawn afresh. GPUI runs a frame's callbacks *before* it draws that frame, so the dump
+        // is taken one frame later: after the refreshed frame was drawn.
+        let asked = window.update(cx, |_, window: &mut Window, _| {
+            window.refresh();
+            window.on_next_frame(move |window, _| {
+                window.on_next_frame(move |window, _| {
+                    let text = Dump::capture(window).to_text();
+                    match std::fs::write(&path, text) {
+                        Ok(()) => eprintln!("layout dump: {}", path.display()),
+                        Err(error) => eprintln!("layout dump: {}: {error}", path.display()),
+                    }
+                });
+            });
         });
-        match text.map(|text| std::fs::write(&path, text)) {
-            Ok(Ok(())) => eprintln!("layout dump: {}", path.display()),
-            Ok(Err(error)) => eprintln!("layout dump: {}: {error}", path.display()),
-            Err(error) => eprintln!("layout dump: {error:#}"),
+        if let Err(error) = asked {
+            eprintln!("layout dump: {error:#}");
         }
     }
 }

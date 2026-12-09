@@ -130,6 +130,7 @@ Opus, and the reviewer is a fresh Opus by default.
 | CP8.7 Composer and attachments | Sonnet | Opus | |
 | CP8.8 The diff pane | **Opus** | Opus | Lazy loading and performance, ideas read from Zed's checkout |
 | CP8.9 Settings modal, font size, cleanups | Sonnet | Opus | Last of the batch: Sonnet visual check, docs |
+| CP8.10 Trial follow-ups: icons, sidebar lines, smooth motion, the card's room, cached models | **Opus** | Opus | Six findings after the batch; the motion layer is the risky part. Done (reviewed 2026-12-09) |
 | CP9.1 Switch over | Sonnet | Opus | |
 | CP9.2 Delete the old code | Haiku | Sonnet | Deletions; `cargo build --workspace` pins the result |
 | CP9.3 Docs for the new app | Sonnet | Opus | |
@@ -793,7 +794,48 @@ This is the last checkpoint of this batch: the **Sonnet visual check** looks at 
 (both themes), `docs/native-ui/README.md`, `AGENTS.md` and the Phase 8 note are brought up to date,
 the user's checklist is rewritten for the whole batch, and the version for the next release is
 proposed (not changed). The phase stays open: the trial goes on, and further findings become CP8.10 and
-on.
+on. *(Superseded 2026-12-09: CP8.9 is the last checkpoint of the original batch of 39 findings
+only; the user's next findings are CP8.10, below.)*
+
+### CP8.10 — Trial follow-ups: icons, sidebar lines, smooth motion, the card's room, cached models (M)
+
+Six findings from the user after the batch (2026-12-09), in their words where quoted:
+
+1. "The new thread and editor project icons are too similar, change one": the project row's edit
+   button becomes a gear (`Settings`), as t3code's project settings button and our own row menu's
+   "Edit project…"; new thread keeps t3code's square pen.
+2. "The search bar at the sessions panel has this gradient covering the first project, add a bit
+   more space or even better a small divider": a 1 px line in the sidebar's border colour under
+   the search, 8 px of room above the first row, and the list's top fade only once it is scrolled.
+3. "Add a divider between pinned and unpinned projects/sessions": the same line between the pinned
+   threads and the folders, only when both are there (projects themselves cannot be pinned here).
+4. "Animations are not very fluid. Thinking shine seems ok, but rotating rings and dots are not":
+   the ring at 60 frames a second and the dots at 30 on an eased pulse, without the cost CP8.5's
+   whole-window redraw would have at that rate: the timeline's rings and dots are painted by a
+   layer of the thread view (`design/motion.rs`, `layer`/`painter`), and the timeline, the
+   sidebar and the right panel are reused from the last frame while things move (`embed`, GPUI's
+   cached views); the fast paces follow the display's frames (Windows' timers fire on a 15.6 ms
+   grid). The CP8.5 guarantees stay: nothing drawn moving when hidden, minimized or with
+   animations off, one clock, nothing at idle. CPU measured before and after.
+5. "Move chat to the left when left panel is hidden and thread details block is shown": with the
+   sidebar hidden the text column, the composer and the scroll button move left (down to the
+   navigator's gutter) to make room for the card, so the card shows from a 1088 px area instead of
+   1344; never over the text.
+6. "Model picker in the composer seems to reload all models every time it's opened. Just load the
+   models once in the beginning and re-use it": one list for the app (`model/models.rs`), read at
+   start-up off the UI thread, reused by every picker and the settings screen, read again in the
+   background every ten minutes and when an endpoint is saved, removed or made active; a failed
+   read keeps the list; opening a menu never reaches the network.
+
+Tests: the layer and the reuse (`motion.rs`), the timeline leaving its rings to the layer
+(`activity.rs`), the dividers in both themes (`sidebar/tests.rs`), the card at 1100 px with the
+sidebar hidden (`header_tests.rs`), the composer's place (`wiring_tests.rs`), the model list with a
+counting fixture (`model/models.rs`); snapshots of the changed sidebar and thread stories.
+
+**Built and reviewed 2026-12-09** (branch `native/p8-trial`, not merged): see `progress/phase-8.md`, *CP8.10* and its
+review (the `--dump`/F12 layout dump now waits for the refreshed frame; a reused composer starts centred; the ring
+stays at 60 frames a second, reasoning in the review; a down endpoint is not a failed read for the core, so the
+picker shows only its configured models until the next read). The user's checklist is at the end of the review.
 
 ### Where each finding went
 

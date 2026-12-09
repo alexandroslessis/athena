@@ -1705,6 +1705,9 @@ pub struct FixtureBackend {
     /// The composer's footer: each thread's controls (a thread without set ones gets the default).
     controls: Mutex<HashMap<String, Controls>>,
     choices: Mutex<ModelChoices>,
+    /// How many times the model list was read, and whether the next reads fail (CP8.10).
+    choice_reads: Mutex<usize>,
+    choices_fail: Mutex<Option<String>>,
     /// What the composer asked for, in order.
     composer_log: Mutex<Vec<ComposerOp>>,
     /// The `@` menu's entries (those whose text holds the word asked for are returned).
@@ -1813,6 +1816,8 @@ impl FixtureBackend {
             exports: Mutex::default(),
             controls: Mutex::default(),
             choices: Mutex::new(Self::default_choices()),
+            choice_reads: Mutex::new(0),
+            choices_fail: Mutex::new(None),
             composer_log: Mutex::default(),
             paths: Mutex::new(Self::default_paths()),
             catalog: Mutex::new(Self::default_catalog()),
@@ -2021,6 +2026,16 @@ impl FixtureBackend {
     /// The model list the picker gets.
     pub fn set_choices(&self, choices: ModelChoices) {
         *self.choices.lock().unwrap_or_else(|e| e.into_inner()) = choices;
+    }
+
+    /// How many times the endpoints' models were read.
+    pub fn choice_reads(&self) -> usize {
+        *self.choice_reads.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Makes the next reads of the models fail with `why` (`None`: answer again).
+    pub fn fail_choices(&self, why: Option<&str>) {
+        *self.choices_fail.lock().unwrap_or_else(|e| e.into_inner()) = why.map(str::to_string);
     }
 
     /// What the composer asked for so far, in order.
@@ -2388,6 +2403,15 @@ impl Backend for FixtureBackend {
     }
 
     fn model_choices(&self, _session: Option<&str>) -> Result<ModelChoices, String> {
+        *self.choice_reads.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+        if let Some(why) = self
+            .choices_fail
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+        {
+            return Err(why);
+        }
         Ok(self
             .choices
             .lock()

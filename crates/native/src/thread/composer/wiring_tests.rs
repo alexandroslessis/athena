@@ -406,8 +406,15 @@ fn the_composer_sits_at_the_bottom_of_the_thread_whatever_the_window_and_the_pan
                 .no_overflow("mode-chip/label");
             let failures = check.failures().to_vec();
             assert!(failures.is_empty(), "{ctx}: {failures:?}");
-            // 16 px of margin each side at the least, centred in the main area, the lane's width
-            // at the most, 16 px above the main area's bottom.
+            // 16 px of margin each side at the least, centred in the main area (or `shift` px to
+            // the left of its centre, when the sidebar is hidden and the details card sits on the
+            // right, CP8.10), the lane's width at the most, 16 px above the main area's bottom.
+            let shift = ws.cx.update(|cx| ws.ws.read(cx).lane_shift());
+            assert_eq!(
+                shift > 0.,
+                !sidebar && !right && window.0 == 1100.,
+                "{ctx}: shift {shift}"
+            );
             let (left, right_gap) = (
                 (card.left() - main.left()).as_f32(),
                 (main.right() - card.right()).as_f32(),
@@ -416,7 +423,10 @@ fn the_composer_sits_at_the_bottom_of_the_thread_whatever_the_window_and_the_pan
                 left >= 15.9 && right_gap >= 15.9,
                 "{ctx}: margins {left} {right_gap}"
             );
-            assert!((left - right_gap).abs() < 1., "{ctx}: centred");
+            assert!(
+                (left + 2. * shift - right_gap).abs() < 1.,
+                "{ctx}: centred, {shift} px to the left"
+            );
             assert!(card.size.width.as_f32() <= super::view::LANE + 0.5, "{ctx}");
             assert!(
                 (main.bottom() - card.bottom()).as_f32() > 15.5

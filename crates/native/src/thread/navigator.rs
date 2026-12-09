@@ -85,7 +85,18 @@ pub fn card_centre(at: f32, height: f32) -> f32 {
 
 /// Whether the navigator shows: enough messages, and room left of the text column.
 pub fn shows(items: usize, width: f32) -> bool {
-    items >= MIN_ITEMS && gutter(width) >= GUTTER
+    shows_shifted(items, width, 0.)
+}
+
+/// The free space left of the text column when the column is moved `shift` px left of the centre
+/// (the details card's room with the sidebar hidden, CP8.10: `details::lane_shift`).
+pub fn gutter_shifted(width: f32, shift: f32) -> f32 {
+    (gutter(width) - shift).max(0.)
+}
+
+/// [`shows`] with the column moved `shift` px left of the centre.
+pub fn shows_shifted(items: usize, width: f32, shift: f32) -> bool {
+    items >= MIN_ITEMS && gutter_shifted(width, shift) >= GUTTER
 }
 
 /// The strip's height for `items` marks in a thread area `height` high.

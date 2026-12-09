@@ -733,9 +733,12 @@ impl Sidebar {
             .when(user, |d| {
                 let id = id.clone();
                 d.child(
+                    // A gear, as t3code's project settings button (`Sidebar.tsx`, "Project
+                    // settings for …") and this row's menu entry: the pencil it had looked too
+                    // much like the new-thread button beside it (CP8.10).
                     icon_button(
                         "edit-project",
-                        IconName::Pencil,
+                        IconName::Settings,
                         format!("Edit project {}", project.name),
                     )
                     .pointer_only()
@@ -1031,6 +1034,18 @@ impl Sidebar {
             )
             .probe()
             .into_any_element()
+    }
+
+    /// A thin line across the sidebar (CP8.10): under the search row, so the list's fade never
+    /// lies over the first project, and between the pinned threads and the projects. The
+    /// sidebar's border colour, as its right edge; t3code's `SidebarSeparator` (`mx-2`).
+    fn divider(id: &'static str, palette: &Palette) -> Stateful<Div> {
+        div()
+            .id(id)
+            .flex_shrink_0()
+            .h(px(1.))
+            .mx(px(8.))
+            .bg(palette.sidebar_border.hsla())
     }
 
     // --- regions ------------------------------------------------------------------------------
@@ -1372,19 +1387,29 @@ impl Render for Sidebar {
                         );
                     }
                 }
+                // The pinned threads end with a line (CP8.10), shown only when folders follow.
+                if !tree.groups.is_empty() {
+                    children.push(
+                        div()
+                            .id("pinned-divider-row")
+                            .flex_shrink_0()
+                            .py(px(6.))
+                            .child(Self::divider("pinned-divider", &palette).probe())
+                            .probe()
+                            .into_any_element(),
+                    );
+                }
             }
-            for (ix, group) in tree.groups.iter().enumerate() {
+            let mut first = true;
+            for group in tree.groups.iter() {
                 let Some(project) = snapshot.project(&group.project) else {
                     continue;
                 };
                 row_ix.insert(RowKey::Folder(group.project.clone()), children.len());
-                children.push(self.folder_header(
-                    project,
-                    group,
-                    ix == 0 && tree.pinned.is_empty(),
-                    &paint,
-                    cx,
-                ));
+                // The first header has no space above it: the list's padding or the pinned
+                // threads' line is there.
+                children.push(self.folder_header(project, group, first, &paint, cx));
+                first = false;
                 if group.collapsed {
                     continue;
                 }
@@ -1510,6 +1535,9 @@ impl Render for Sidebar {
             .child(header)
             .child(search)
             .children(filter_box)
+            // The search area ends with a line and the list starts below it (CP8.10: the fade lay
+            // over the first project).
+            .child(Self::divider("search-divider", &palette).probe())
             .child(
                 // t3code's `SidebarContent`: a scroll area whose edges fade (`scrollFade`,
                 // 0.75rem) so a row cut by the end of the list fades out instead of being sliced
@@ -1530,13 +1558,18 @@ impl Render for Sidebar {
                             .min_h_0()
                             .gap(px(2.))
                             .px(px(8.))
+                            .pt(px(8.))
                             .pb(px(8.))
                             .overflow_y_scroll()
                             .track_scroll(&self.scroll)
                             .children(children)
                             .probe(),
                     )
-                    .child(Self::fade(palette.sidebar, false))
+                    // The top fade only once the list is scrolled: at the top nothing is cut
+                    // there, and it lay over the first project (CP8.10).
+                    .when(self.scroll.offset().y < px(0.), |d| {
+                        d.child(Self::fade(palette.sidebar, false).id("fade-top").probe())
+                    })
                     .child(Self::fade(palette.sidebar, true)),
             )
             .child(footer)

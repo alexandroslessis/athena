@@ -49,6 +49,7 @@ use crate::thread::{ThreadEvent, ThreadModel};
 
 pub mod backend;
 pub mod fixture;
+pub mod models;
 
 pub use backend::{Backend, CoreBackend, FixtureBackend};
 
@@ -298,6 +299,10 @@ impl AppModel {
     /// Gives a starting model its backend: reads the list and follows the core's events.
     pub fn connect(&mut self, backend: Arc<dyn Backend>, cx: &mut Context<Self>) {
         self.phase = Phase::Ready;
+        // The endpoints' models, read once now in the background and kept for every picker
+        // (CP8.10, [`models`]).
+        let list = models::ModelList::shared(&backend, cx);
+        list.update(cx, |list, cx| list.ensure(cx));
         self.attach(backend, cx);
         self.refresh(cx);
         cx.notify();

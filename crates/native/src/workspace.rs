@@ -286,6 +286,9 @@ pub struct Workspace {
     details_subscription: Option<Subscription>,
     /// How wide the thread area was at the last frame (whether the card fits beside the lane).
     main_width: f32,
+    /// Whether the sidebar was hidden at the last frame: the text column may then move left for
+    /// the card (CP8.10).
+    sidebar_hidden: bool,
     /// The composer under the open thread, or in the new-thread screen.
     composer_view: Option<Entity<ComposerView>>,
     composer_subscription: Option<Subscription>,
@@ -395,6 +398,7 @@ impl Workspace {
             thread_details: None,
             details_subscription: None,
             main_width: 0.,
+            sidebar_hidden: false,
             composer_view: None,
             composer_subscription: None,
             notifier: None,
@@ -1159,7 +1163,17 @@ impl Workspace {
     /// computed from the area's width every frame, so the card goes and comes back by itself as
     /// the sidebar, the right panel and the window are resized.
     pub fn details_fit(&self) -> bool {
-        crate::thread::details::fits_beside_lane(self.main_width)
+        crate::thread::details::fits(self.main_width, self.sidebar_hidden)
+    }
+
+    /// How far left of the centre the open thread's text column sits: with the sidebar hidden
+    /// and the card shown, as far as the card needs (CP8.10); else 0.
+    pub fn lane_shift(&self) -> f32 {
+        if self.sidebar_hidden && self.details_shown() {
+            crate::thread::details::lane_shift(self.main_width)
+        } else {
+            0.
+        }
     }
 
     /// Whether the user hid the card with the title bar's toggle (kept in `native-ui.json`, and
@@ -1722,13 +1736,19 @@ impl Workspace {
         .into_any_element()
     }
 
-    fn sidebar(&self, width: f32) -> AnyElement {
+    fn sidebar(&self, width: f32, window: &Window, cx: &mut App) -> AnyElement {
         div()
             .id("sidebar-slot")
             .flex_shrink_0()
             .w(px(width))
             .h_full()
-            .child(self.sidebar.clone())
+            // Reused from the last frame while the thread's rings turn (CP8.10).
+            .child(crate::design::motion::embed(
+                self.sidebar.clone(),
+                gpui_kit::StyleRefinement::default().size_full(),
+                window,
+                cx,
+            ))
             .into_any_element()
     }
 
@@ -1926,6 +1946,14 @@ impl Render for Workspace {
         let thread_open =
             !welcome && matches!(self.model.read(cx).selected(), Selection::Thread(_));
         self.main_width = (w - frame.sidebar - frame.right).max(0.);
+        self.sidebar_hidden = frame.sidebar == 0.;
+        if let Some(view) = &self.thread_view {
+            let shift = self.lane_shift();
+            view.update(cx, |view, cx| view.set_lane_shift(shift, cx));
+        } else if let Some(composer) = &self.composer_view {
+            // The new-thread screen: no card, the composer centred.
+            composer.update(cx, |c, cx| c.set_lane_shift(0., cx));
+        }
         let room = (w - frame.sidebar)
             - if frame.sidebar == 0. { BRAND_BLOCK } else { 0. }
             - TOGGLES_WIDTH
@@ -1970,7 +1998,13 @@ impl Render for Workspace {
                 .child(
                     Panel::pane("right-panel", Edge::Left)
                         .size_full()
-                        .child(self.right_panel.clone()),
+                        // Reused from the last frame while the thread's rings turn (CP8.10).
+                        .child(crate::design::motion::embed(
+                            self.right_panel.clone(),
+                            gpui_kit::StyleRefinement::default().size_full(),
+                            window,
+                            cx,
+                        )),
                 )
         });
         let drawer = if frame.drawer > 0. {
@@ -2194,7 +2228,9 @@ impl Render for Workspace {
                     this.drag_border(pane, event.event.position, window.viewport_size(), cx);
                 }),
             )
-            .when(frame.sidebar > 0., |d| d.child(self.sidebar(frame.sidebar)))
+            .when(frame.sidebar > 0., |d| {
+                d.child(self.sidebar(frame.sidebar, window, cx))
+            })
             .child(
                 div()
                     .id("content")

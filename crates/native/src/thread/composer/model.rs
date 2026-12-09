@@ -6,8 +6,9 @@
 //! effort and mode, whether a turn runs, the queue of prompts waiting behind it, how full the
 //! context is), read in the background and read again when the core says something changed
 //! (`TurnStarted`, `TurnEnded`, `Idle`, `QueueChanged`, `QueuedFailed`, and a request's `Usage`, events, forwarded by the
-//! app model); the model list the endpoints offer (asked when the picker opens); and, for a new
-//! thread, the picks that have no session to apply to yet.
+//! app model); the model list the endpoints offer (the app's one [`ModelList`], read at start-up
+//! and kept: opening the picker asks no endpoint, CP8.10); and, for a new thread, the picks that
+//! have no session to apply to yet.
 //!
 //! A send is `Backend::send`: the core starts the turn, queues the prompt behind the running one,
 //! or (Ctrl+Enter) steers it into the running turn. The user's row in the timeline is the thread
@@ -43,6 +44,7 @@ use super::data::{
 use super::mention::{self, AppCommand, CommandSpec, Suggestion};
 use crate::model::Backend;
 use crate::model::backend::{AttachmentSource, CommandAnswer, CompletionScope};
+use crate::model::models::ModelList;
 use crate::thread::ThreadModel;
 
 /// What the composer is for.
@@ -137,6 +139,8 @@ pub struct ComposerModel {
     /// The model picked on the new-thread screen.
     draft_model: Option<(String, String)>,
     choices: Choices,
+    /// The app's model list this composer shows, once the picker asked for it (CP8.10).
+    models: Option<(Entity<ModelList>, gpui_kit::Subscription)>,
     counter: u64,
     /// The queued prompt being edited in the input.
     editing: Option<String>,
@@ -215,6 +219,7 @@ impl ComposerModel {
             picks: Picks::default(),
             draft_model: None,
             choices: Choices::Idle,
+            models: None,
             counter: 0,
             editing: None,
             queued_texts: HashMap::new(),
@@ -1408,27 +1413,24 @@ impl ComposerModel {
 
     // --- the footer's picks -------------------------------------------------------------------
 
-    /// Asks the endpoints for their models (once; again after a failure).
+    /// The models the endpoints offer, for the picker: the app's list ([`ModelList`], read at
+    /// start-up and every ten minutes), shown at once and followed as it is read again. Asks the
+    /// endpoints only when there is no list yet (the first read failed or is not made).
     pub fn load_choices(&mut self, cx: &mut Context<Self>) {
-        if matches!(self.choices, Choices::Loading | Choices::Ready(_)) {
-            return;
-        }
-        self.choices = Choices::Loading;
-        cx.notify();
-        let (backend, session) = (self.backend.clone(), self.session().map(str::to_string));
-        cx.spawn(async move |this, cx| {
-            let listed = cx
-                .background_spawn(async move { backend.model_choices(session.as_deref()) })
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                this.choices = match listed {
-                    Ok(choices) => Choices::Ready(choices),
-                    Err(why) => Choices::Failed(why),
-                };
+        if self.models.is_none() {
+            let list = ModelList::shared(&self.backend, cx);
+            let followed = cx.observe(&list, |this, list, cx| {
+                this.choices = list.read(cx).choices();
                 cx.notify();
             });
-        })
-        .detach();
+            self.models = Some((list, followed));
+        }
+        let Some((list, _)) = &self.models else {
+            return;
+        };
+        list.update(cx, |list, cx| list.ensure(cx));
+        self.choices = list.read(cx).choices();
+        cx.notify();
     }
 
     /// Picks the model of the next turn (applied from the next turn, as the core defers a pick

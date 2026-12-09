@@ -620,6 +620,18 @@ timings: `panel/perf_tests.rs`, ignored, `cargo test -p hermes-native --lib pane
 --test-threads 1` (a README with +100 lines, the same with 31 untracked attachment copies, 200 changed files, this
 repository; medians of 5).
 
+**Motion, the card's room and the model list (CP8.10).** `design/motion.rs` tests: one clock, each view at its own
+pace, the layer painting the rings and dots of a pane that is reused from the last frame (`allow_reuse(true)`; the
+crate's tests draw every view afresh otherwise, so the element dump has every element) and drawn afresh only every
+`STALE`, the dots' eased pulse. `thread/tests/activity.rs` `the_rings_and_dots_of_a_running_turn_are_left_to_the_layer`.
+`thread/header_tests.rs` `with_the_sidebar_hidden_the_text_moves_left_to_make_room_for_the_card` (the 1088 px rule,
+the card clear of the text and the composer at 1100 px; `lane_right` now finds the lanes by the last part of their
+path: before, it found none and its check passed whatever the layout). `sidebar/tests.rs`
+`lines_part_the_search_the_pinned_threads_and_the_projects` (both themes). `model/models.rs` with the fixture's
+read counter (`FixtureBackend::choice_reads`, `fail_choices`): N pickers = one read, a read after ten minutes, a failed
+read keeping the list, an endpoint change reading again. The CPU of a turn with a ring and the dots on screen was
+measured on a release build against a mock whose command sleeps (`progress/phase-8.md`, *CP8.10*).
+
 **The Usage page (CP7.3).** `settings/usage/tests.rs` (what the figures and tables say with partial, unknown and no
 prices; columns lining up and one-line figures at 640 / 1100 / 1920 with huge numbers and a 200-character model name;
 loading, empty, failed and refresh; the section list scrolling to the chosen row) and `real_tests.rs` (a real `Core` on

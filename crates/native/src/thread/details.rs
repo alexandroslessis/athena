@@ -37,6 +37,9 @@
 //! there is room for it beside the text column ([`fits_beside_lane`]: it never covers the text; it
 //! goes by itself when the area is too narrow and comes back by itself when it is wide enough
 //! again) unless the user hid it with the toggle in the title bar (`native-ui.json`'s `details`).
+//! With the sidebar hidden the text column (and the composer under it) moves left to make room
+//! for the card ([`fits`], [`lane_shift`], CP8.10), so the card shows from a 1088 px thread area
+//! instead of 1344.
 //!
 //! t3code: `apps/web/src/components/chat/ThreadDetailsCard.tsx` (the glass card, 280 px wide, 12 px
 //! from the corner), `ThreadDetailsPanel.tsx` (the sections and their order),
@@ -106,7 +109,34 @@ pub fn room_beside_lane(area_width: f32) -> f32 {
 /// card is shown only then, so it never overlaps the text; the answer is read from the area's
 /// width every frame, so it goes and comes back as the panes are resized.
 pub fn fits_beside_lane(area_width: f32) -> bool {
-    room_beside_lane(area_width) >= WIDTH + 2. * GAP
+    room_beside_lane(area_width) >= RESERVED
+}
+
+/// What the card takes from the right of the thread area: the card, its margin from the area's
+/// edge and the same margin from the text column.
+pub const RESERVED: f32 = WIDTH + 2. * GAP;
+
+/// With the sidebar hidden the text column moves left to make room for the card (the user,
+/// CP8.10: "move chat to the left when the left panel is hidden"): it keeps its full width and,
+/// on its left, the message navigator's gutter (`navigator::GUTTER`, 48 px), so neither the text
+/// nor the navigator is given up for the card. Whether a thread area `area_width` wide has room
+/// for that: 48 + 736 + 304 = 1088 px (1344 with the column centred).
+pub fn fits_left_of_card(area_width: f32) -> bool {
+    area_width >= super::navigator::GUTTER + super::view::LANE + RESERVED
+}
+
+/// Whether the card is shown in a thread area `area_width` wide: beside the centred column, or,
+/// with the sidebar hidden, beside the column moved left ([`fits_left_of_card`]).
+pub fn fits(area_width: f32, sidebar_hidden: bool) -> bool {
+    fits_beside_lane(area_width) || sidebar_hidden && fits_left_of_card(area_width)
+}
+
+/// How far left of the centre the text column moves so the card fits beside it (0 when the
+/// centred column leaves room): the least that clears the card, so the column glides as the
+/// window narrows instead of jumping to the left edge. The column's right edge is then
+/// [`GAP`] left of the card.
+pub fn lane_shift(area_width: f32) -> f32 {
+    (RESERVED - room_beside_lane(area_width)).max(0.)
 }
 
 /// The fill a hovered part of a row takes (t3code: `dark:hover:bg-white/[0.08]`,

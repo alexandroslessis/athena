@@ -140,6 +140,8 @@ register_stories![
     frame::TITLE_BAR,
     frame::PALETTE,
     frame::APP_FRAME,
+    frame::SETTINGS_MODAL,
+    frame::SETTINGS_MODAL_NARROW,
     sidebar::SIDEBAR,
     sidebar::SIDEBAR_MORE,
     sidebar::EMPTY_STATES,
@@ -239,6 +241,8 @@ pub(crate) fn open_story(
     use crate::testing::{draw, open_window};
     use gpui_kit::{AppContext as _, px, size};
 
+    // A story that sets the text size must not leave it to the next one.
+    crate::ui_state::TextPrefs::default().apply();
     cx.update(|cx| crate::theme::apply_theme(theme, cx));
     let (w, h) = story.size;
     let window = open_window(cx, size(px(w), px(h)), |_, cx| {

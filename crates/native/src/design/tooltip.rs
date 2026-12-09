@@ -56,8 +56,8 @@ impl RenderOnce for Tooltip {
             .border_color(palette.border.hsla())
             .bg(palette.popover.over(palette.background).hsla())
             .text_color(palette.popover_foreground.hsla())
-            .text_size(text::XS.size)
-            .line_height(text::XS.line_height)
+            .text_size(text::XS.size())
+            .line_height(text::XS.line_height())
             .child(
                 div()
                     .id("text")

@@ -137,6 +137,46 @@ pub struct UiState {
     /// (shown when there is room beside the message lane, CP8.2.5; a card forced on over the
     /// text, which CP8.2 allowed, is gone, so an old `Some(true)` means the same as `None`).
     pub details: Option<bool>,
+    /// The text sizes and density (Settings > Appearance, CP8.9).
+    pub text: TextPrefs,
+    /// The settings section the user left open (its slug): the settings open there again.
+    pub settings_section: Option<String>,
+}
+
+/// The text sizes (percent of the default, one of [`crate::design::tokens::scale::STEPS`]) and
+/// the density the user chose.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TextPrefs {
+    /// The interface's text.
+    pub ui: u32,
+    /// Code, paths and the terminal.
+    pub code: u32,
+    pub density: crate::design::tokens::scale::Density,
+}
+
+impl Default for TextPrefs {
+    fn default() -> Self {
+        Self {
+            ui: crate::design::tokens::scale::DEFAULT_STEP,
+            code: crate::design::tokens::scale::DEFAULT_STEP,
+            density: Default::default(),
+        }
+    }
+}
+
+impl TextPrefs {
+    /// Puts the sizes on a step (a hand-edited file can hold anything).
+    pub fn sanitized(mut self) -> Self {
+        self.ui = crate::design::tokens::scale::nearest(self.ui);
+        self.code = crate::design::tokens::scale::nearest(self.code);
+        self
+    }
+
+    /// Makes these the sizes the design layer draws with.
+    pub fn apply(&self) {
+        crate::design::tokens::scale::set(self.ui, self.code, self.density);
+    }
 }
 
 impl Default for UiState {
@@ -162,6 +202,8 @@ impl Default for UiState {
             editor: Default::default(),
             welcome_done: false,
             details: None,
+            text: TextPrefs::default(),
+            settings_section: None,
         }
     }
 }
@@ -284,6 +326,11 @@ impl UiState {
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false),
             details: part("details").and_then(|v| v.as_bool()),
+            text: part("text")
+                .and_then(|v| serde_json::from_value::<TextPrefs>(v).ok())
+                .unwrap_or_default()
+                .sanitized(),
+            settings_section: part("settings_section").and_then(|v| v.as_str().map(str::to_string)),
         }
         .sanitized()
     }

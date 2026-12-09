@@ -148,3 +148,66 @@ pub static APP_FRAME: Story = Story {
             .into_any_element()
     },
 };
+
+const MODAL_STATES: [State; 3] = [at_rest("appearance"), at_rest("small-text"), at_rest("large-text")];
+
+/// The settings as t3code's large modal (CP8.9) over the frame: the Appearance page, and with
+/// the smallest and the largest text size and compact density. `Workspace` reads the window's
+/// size, so the story's window is the frame's size exactly.
+fn modal_cell(state: &State, window: &mut Window, cx: &mut App, width: f32, height: f32) -> AnyElement {
+    use crate::design::tokens::scale::{Density, STEPS};
+    let name = state.name;
+    let frame = window.use_keyed_state(
+        gpui_kit::ElementId::Name(format!("settings-modal-{name}-{width}").into()),
+        cx,
+        |window, cx| {
+            let mut ui = UiState::default();
+            ui.text = match name {
+                "small-text" => crate::ui_state::TextPrefs {
+                    ui: STEPS[0],
+                    code: STEPS[0],
+                    density: Density::Compact,
+                },
+                "large-text" => crate::ui_state::TextPrefs {
+                    ui: STEPS[STEPS.len() - 1],
+                    code: STEPS[STEPS.len() - 1],
+                    density: Density::Comfortable,
+                },
+                _ => Default::default(),
+            };
+            let frame = cx.new(|cx| Workspace::new(ui, None, window, cx));
+            frame.update(cx, |ws, cx| {
+                ws.set_frame_size(Some(gpui_kit::size(px(width), px(height))));
+                ws.open_settings(Some(crate::settings::Section::Appearance), window, cx)
+            });
+            frame
+        },
+    );
+    div()
+        .id("modal-frame")
+        .w(px(width))
+        .h(px(height))
+        .child(frame.read(cx).clone())
+        .probe()
+        .into_any_element()
+}
+
+/// The settings modal in a window of 1040 x 680.
+pub static SETTINGS_MODAL: Story = Story {
+    name: "settings-modal",
+    title: "Settings modal",
+    size: (1064., 704.),
+    themes: Themes::T3,
+    states: &MODAL_STATES,
+    render: |state, window, cx| modal_cell(state, window, cx, 1040., 680.),
+};
+
+/// The same in a narrow window (under 720 px it fills the window below the title bar).
+pub static SETTINGS_MODAL_NARROW: Story = Story {
+    name: "settings-modal-narrow",
+    title: "Settings modal, narrow window",
+    size: (704., 544.),
+    themes: Themes::T3,
+    states: &[at_rest("narrow")],
+    render: |state, window, cx| modal_cell(state, window, cx, 680., 520.),
+};

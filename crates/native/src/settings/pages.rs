@@ -33,6 +33,8 @@ pub struct Native {
     pub theme: Option<String>,
     /// The theme in use is dark.
     pub dark: bool,
+    /// The text sizes (percent) and density (CP8.9).
+    pub text: crate::ui_state::TextPrefs,
 }
 
 impl Default for Native {
@@ -42,6 +44,7 @@ impl Default for Native {
             editor: Editor::Auto,
             theme: None,
             dark: true,
+            text: Default::default(),
         }
     }
 }
@@ -242,6 +245,10 @@ pub const DARK_THEME: &str = "Default Dark";
 
 // --- Appearance ---------------------------------------------------------------------------------
 
+/// The text size steps, as the choice shows them.
+pub(crate) const STEP_OPTIONS: [(&str, &str); 5] =
+    [("90", "90%"), ("100", "100%"), ("110", "110%"), ("125", "125%"), ("140", "140%")];
+
 fn appearance(ctx: &Ctx) -> Vec<GroupSpec> {
     let native = ctx.native;
     let mode = match (&native.theme, native.dark) {
@@ -277,6 +284,30 @@ fn appearance(ctx: &Ctx) -> Vec<GroupSpec> {
                 RowSpec::new("theme.folder", "Your themes folder")
                     .describe("Put Zed theme files (.json) here; they show in the list above and are re-read when they change.")
                     .buttons(vec![ButtonSpec::new("open", "Open folder", Look::Outline)]),
+            ],
+        ),
+        GroupSpec::new(
+            "text",
+            "Text size and spacing",
+            vec![
+                RowSpec::new("text.ui", "Interface text size")
+                    .describe("The size of the interface's text, as a percentage of the default. Applied at once.")
+                    .keywords("font size scale zoom bigger smaller")
+                    .choice(&STEP_OPTIONS, &native.text.ui.to_string()),
+                RowSpec::new("text.code", "Code text size")
+                    .describe("The size of code, paths, commands and the terminal.")
+                    .keywords("font size scale zoom bigger smaller monospace")
+                    .choice(&STEP_OPTIONS, &native.text.code.to_string()),
+                RowSpec::new("text.density", "Density")
+                    .describe("How close together rows and messages sit: Comfortable is the default.")
+                    .keywords("compact spacing padding rows")
+                    .choice(
+                        &[("comfortable", "Comfortable"), ("compact", "Compact")],
+                        match native.text.density {
+                            crate::design::tokens::scale::Density::Comfortable => "comfortable",
+                            crate::design::tokens::scale::Density::Compact => "compact",
+                        },
+                    ),
             ],
         ),
         GroupSpec::new(
@@ -607,7 +638,7 @@ fn vision_rows(ctx: &Ctx) -> Vec<RowSpec> {
 fn aux_label(slot: &str) -> (String, String) {
     let (title, description) = match slot {
         "compression" => ("Compression", "Summarises a long conversation to make room"),
-        "approval" => ("Approvals", "Judges flagged commands when approvals are on \"smart\""),
+        "approval" => ("Approvals", "Judges risky commands in the Auto mode"),
         "title_generation" => ("Thread titles", "Names a thread from its first message"),
         _ => ("Side job", ""),
     };
@@ -736,19 +767,6 @@ fn sandbox(ctx: &Ctx) -> Vec<GroupSpec> {
         })
         .collect();
     vec![
-        GroupSpec::new(
-            "approvals",
-            "Approvals",
-            vec![
-                RowSpec::new(cfg("approvals.mode"), "Dangerous commands")
-                    .describe("Manual asks you before a flagged command. Smart lets a reviewer model judge first. Off runs them without asking (commands that can never be safe still do not run).")
-                    .note("Applies at once, to every thread.")
-                    .choice(
-                        &[("manual", "Manual"), ("smart", "Smart"), ("off", "Off")],
-                        &data.text("approvals.mode"),
-                    ),
-            ],
-        ),
         GroupSpec::new("allowlist", "Always allowed commands", allowed)
             .empty("Nothing is allowed for good. A command you answer \"always\" to appears here."),
         GroupSpec::new(
@@ -855,21 +873,38 @@ fn archived(ctx: &Ctx) -> Vec<GroupSpec> {
 
 fn maintenance(ctx: &Ctx) -> Vec<GroupSpec> {
     let curator = &ctx.data.curator;
-    let last = match (&ctx.curator.last, &curator.last_run_at) {
-        (Some((true, lines)), _) => lines.first().cloned().unwrap_or_else(|| "Finished.".into()),
+    let at_ms = curator
+        .last_run_at
+        .as_deref()
+        .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+        .map(|t| t.timestamp_millis());
+    let when = at_ms.map(|ms| crate::design::when::ago_local(ctx.now_ms, ms));
+    let last = match (&ctx.curator.last, &when) {
+        (Some((true, lines)), when) => {
+            let result = lines.first().cloned().unwrap_or_else(|| "Finished.".into());
+            match when {
+                Some(when) => format!("Last run {when}. {result}"),
+                None => result,
+            }
+        }
         (Some((false, lines)), _) => format!(
             "Failed: {}",
             lines.first().cloned().unwrap_or_else(|| "see the log".into())
         ),
-        (None, Some(at)) => format!("Last run {at}."),
+        (None, Some(when)) => format!("Last run {when}."),
         (None, None) => "It has not run yet.".to_string(),
     };
+    let last_tip = at_ms.map(crate::design::when::exact_local);
     let run = if ctx.curator.running {
         RowSpec::new("maint.run", "Run now").describe("The curator is running…")
     } else {
-        RowSpec::new("maint.run", "Run now")
+        let row = RowSpec::new("maint.run", "Run now")
             .describe("Looks through the skills now instead of waiting for the schedule.")
-            .note(last)
+            .note(last);
+        match last_tip {
+            Some(tip) => row.note_tip(tip),
+            None => row,
+        }
     }
     .buttons(vec![
         ButtonSpec::new("run", "Run now", Look::Outline).disabled(ctx.curator.running),

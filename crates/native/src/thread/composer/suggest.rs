@@ -432,7 +432,7 @@ impl ComposerView {
                         .max_w(relative(0.45))
                         .flex_shrink_0()
                         .truncate()
-                        .text_size(text::XS.size)
+                        .text_size(text::XS.size())
                         .font_weight(FontWeight::MEDIUM)
                         .child(label.clone())
                         .probe_text(label),
@@ -443,7 +443,7 @@ impl ComposerView {
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_size(text::XS.size)
+                        .text_size(text::XS.size())
                         .text_color(palette.secondary_label.hsla())
                         .child(description)
                         .probe(),
@@ -491,7 +491,7 @@ impl ComposerView {
             .id("suggest-empty")
             .px(px(20.))
             .py(px(14.))
-            .text_size(text::XS.size)
+            .text_size(text::XS.size())
             .text_color(palette.secondary_label.hsla())
             .child(words)
             .probe()
@@ -509,7 +509,7 @@ impl ComposerView {
             .gap(px(8.))
             .h(px(ROW_HEIGHT + 8.))
             .px(px(14.))
-            .text_size(text::XS.size)
+            .text_size(text::XS.size())
             .child(
                 div()
                     .id("suggest-usage")

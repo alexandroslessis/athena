@@ -136,8 +136,8 @@ impl RenderOnce for EmptyState {
                     .child(
                         div()
                             .id("title")
-                            .text_size(px(title))
-                            .line_height(px(title + 8.))
+                            .text_size(px((title * crate::design::tokens::scale::factor(crate::design::tokens::scale::Kind::Ui)).round()))
+                            .line_height(px((title * crate::design::tokens::scale::factor(crate::design::tokens::scale::Kind::Ui)).round() + 8.))
                             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                             .child(self.title)
                             .probe(),
@@ -147,8 +147,8 @@ impl RenderOnce for EmptyState {
                             div()
                                 .id("description")
                                 .mt(px(4.))
-                                .text_size(text::SM.size)
-                                .line_height(text::SM.line_height)
+                                .text_size(text::SM.size())
+                                .line_height(text::SM.line_height())
                                 .text_color(palette.muted_foreground.hsla())
                                 .child(description)
                                 .probe(),

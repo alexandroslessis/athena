@@ -300,7 +300,8 @@ checkpoint)
 items")
 - Narrator does not read the conversation's text (messages, tool output) or the terminal's contents; it reads the
   controls.
-- No font size or density setting; Windows' "Text size" setting is not followed (display scaling is).
+- No font size or density setting (CP8.9 added both, in Settings ▸ Appearance); Windows' "Text size" setting is not
+  followed (display scaling is).
 - Borders between panes resize with the mouse only.
 - Notifications are headed "Windows PowerShell" when the app runs from `target\`; "Hermes" only once installed.
 - A selected thread row with its hover buttons shown cuts the title without an ellipsis; text fields show only the
@@ -2227,3 +2228,288 @@ Reviewed 2026-12-09: the whole diff, including `diff_tests.rs` and `perf_tests.r
 8. Attach a large file (a few hundred MB): the diff lists `.hermes/attachments/...` with its size, says it is too large
    to show, and stays quick.
 9. The thread details card's Changes numbers equal the diff's totals.
+
+## CP8.9 — Settings modal, usage button, text size, cleanups
+Worktree: C:\Users\alexandros\repos\hermes-rs-n8   Branch: native/p8-trial   Model: Sonnet 5.5 (implementer, 2026-12-09). Uncommitted.
+
+### Changes
+- [3] **Modal.** `Workspace::settings_modal` (`workspace.rs`) draws the settings view in a centred panel (`settings-layer` > `settings-box`) over
+  the palette's dim; at most 1280 x 960 (80 x 60 rem), 16 px radius, border, shadow (0 25 50 -12, 40%), 40 px from the edges from 1024 px wide,
+  24 px (40 at the top, clear of our title bar) from 720 px, and under 720 px it fills the window below the title bar (t3code does that under
+  640 px, which our minimum window never is; deviation). Close button `settings-close` (Close icon, "Close (Esc)") at the panel's top right, in
+  the view, with the page's background so scrolled rows hide under it. Esc is the view's own key (unchanged order: revert field, question, list,
+  search, close). Backdrop: mouse-down on it sets `backdrop_press`, mouse-up closes only if set; the panel stops both, so a selection that begins
+  inside and ends on the backdrop does nothing. Focus: `focus_trap` on the box; `settings_return` restores it. The thread stays visible behind (the
+  title bar keeps its title). Only the welcome page still takes the main area. On close, dirty text fields are saved (`commit_dirty`: a dropped
+  field never sees its blur), the view is kept 3 s so a started write is not cut off, and the section is remembered in `native-ui.json`
+  (`settings_section`). No open/close animation (not done; the dev loop and snapshots stay still).
+- [2] Sidebar usage button opens Settings at Usage (`SidebarEvent::OpenUsage`).
+- [8] **Text size and density.** `design/tokens.rs::scale` (a `thread_local`, so each test is its own): `TextSize` is now read with `.size()` /
+  `.line_height()` (about 270 call sites changed mechanically), scaled by the UI or Code step (90, 100, 110, 125, 140 %), line height never under
+  size + 2. Kit's own sizes (inputs, markdown, code) follow because `theme::apply` reads the tokens, so `Workspace::set_text` applies the theme again.
+  The terminal re-measures when its size changes. Density (Comfortable, Compact) multiplies, through `scale::space`, the sidebar row and folder
+  heights, `ListRow`, the thread's row gap and the settings rows' padding. Settings > Appearance > "Text size and spacing" (three choices); kept in
+  `native-ui.json` (`text`). Not scaled: fixed control heights (buttons, 20 to 36 px), the other row heights, a few literal sizes (icon letters).
+- [26] The "Approvals" group (Manual / Smart / Off) is gone from Sandbox. **The config key `approvals.mode` stays and still decides the mode a
+  session starts in** (smart = Auto, off = YOLO, manual = Accept edits), so nobody loses a choice and no mapping is needed; the composer picks per
+  thread as before. What is not done: a new default for threads cannot be changed from the UI any more (only per thread), and the composer's
+  pick is not written back as the default. Say if you want that.
+- [27] `design/when.rs`: "just now", "5 minutes ago", "2 hours ago", "yesterday 14:05", "Nov 20, 09:30", "Nov 20, 2025"; the exact time
+  (`2026-11-20 09:30:15`) is the note's tooltip (`RowSpec::note_tip`). The note reads "Last run <when>. <result>".
+
+### Tests
+`design::when` (3), settings tests: modal geometry at three sizes and 1280 x 960, Esc / button / backdrop / drag-ending-on-backdrop, focus trap and
+restore, last section, usage button, toast link, no approvals row, last run, text and density apply and are kept, every page fits at the smallest
+and largest step in both densities (four windows); workspace tests: frame at the extremes, `native-ui.json` round trip. Changed older tests: back
+button -> close, "the thread is hidden", the welcome test's "Settings" title, `settings-slot` paths in `scale_tests`, the maintenance note,
+the choice-writes-key test (now `terminal.sandbox`).
+
+### Snapshots
+New stories `settings-modal` (appearance, small-text, large-text) and `settings-modal-narrow`, both themes: no baselines accepted. Existing ones that
+may change are listed in the final report.
+
+### Not verified
+A real window; the corners of the rounded panel (GPUI clips to a rectangle, so a child with its own background could poke past the 16 px
+radius: none was seen in the snapshots); the pointer feel of the backdrop; the user's checklist below.
+
+### User checklist
+1. Press Ctrl+, : a large panel opens over a dimmed window; Esc, the X at the top right (tooltip "Close (Esc)") and a click outside close it.
+2. Select text in a field and drag the pointer out onto the dim: it stays open.
+3. Tab around: the focus never leaves the panel; after closing it is where it was. It reopens on the page you left.
+4. Click the chart icon at the bottom left of the sidebar: the Usage page opens.
+5. Settings > Appearance > Text size and spacing: pick 125% / 140% and Compact; the whole app changes at once; restart: kept.
+6. Settings > Sandbox: no Manual / Smart / Off row. Maintenance > Run now: "Last run 2 hours ago", hover for the exact time.
+
+### Visual check (Sonnet 5.5)
+`check.ps1` (no -Update) failed only on the expected snapshots: settings, hermes-memory, hermes-skills, hermes-learned, hermes-staging and usage (both themes, diffs only in the header: back arrow and title replaced by title plus a close X at the top right; Sandbox without Approvals) and the new settings-modal and settings-modal-narrow (both themes, no baselines). Images read: modal (all three frames, both themes), narrow (both themes), settings Sandbox (light) and Maintenance (dark), memory (light), usage (dark); learned, skills and staging only via the diff list (same header change). Nothing was committed or accepted.
+- **Modal, wide (appearance, small text, large text):** centred, rounded, bordered, close X at the top right, and in light a visible dim and soft shadow. Text, rows and the new "Text size and spacing" group (Interface, Code, Density) are aligned and readable; no clipping apart from rows cut by scrolling at the panel bottom (expected). No defects.
+- **Modal, narrow:** fills the window below the title bar, icon-only nav, no border, shadow or dim (as designed, under 720 px). Fine in both themes.
+- **Not defects / minor:** (a) dark theme: the dim is barely visible on a black window; the border carries the edge. (b) The bottom-right corner is squarer than the others (known). (c) At 140 % text the close X sits slightly above the title's centre line (about 16 px in the frame) next to the larger "Appearance" title; cosmetic.
+- **Sandbox:** the removed Approvals group leaves no gap; "Always allowed commands" is the first group. **Maintenance:** "Last run Nov 20, 2026." reads fine.
+- **Pre-existing, unchanged:** Budget page still has an "Approvals" row (side jobs, a different setting); layouts of Memory, Usage and the dialogs are unchanged apart from the header.
+- Real defects found: none.
+
+### Review (Opus 5.5)
+
+Reviewed 2026-12-09: the whole diff (53 files), against t3code's `AppRouteModal.tsx`.
+
+#### Findings and fixes
+- **A custom editor command typed just before closing was lost.** Closing saves the dirty fields (`commit_dirty`), but the
+  custom editor command is checked off the UI thread and reported later by `SettingsEvent::Editor`. `close_settings`
+  dropped the subscription at once, so that report never reached the workspace or `native-ui.json`. The same was true
+  for a failure toast from a write that finishes after the close. Fix: the subscription is kept with the closing view for
+  the same 3 s. From a view that is no longer the open one, only `Editor` and `Notice` are acted on, so a late `Close`
+  cannot close a newly opened modal. Test `a_custom_editor_typed_before_closing_is_kept` fails without the fix.
+- **Keys reached the window behind the modal.** With the focus in the modal, the workspace's own actions still ran:
+  Ctrl+B, Ctrl+Alt+B, Ctrl+J and the other terminal keys, Ctrl+P/E (the file finder opened over the settings),
+  Alt+1/Alt+0, Ctrl+O. Fix: the modal box handles these actions itself and does nothing with them. Still allowed: the
+  palette, Ctrl+N, Ctrl+, and the theme cycle (an explicit command). F6 also stays, because it is how the focus leaves
+  a memory or skill editor that keeps Tab; inside the modal it moves within the focus trap. Test
+  `keys_for_the_window_behind_do_nothing_while_the_modal_is_open`.
+- **Tool output was clipped at large text sizes.** The text-size change scaled the text but not the rows that hold it.
+  A command's output lines are 18 px uniform rows (`thread/cards.rs` `LINE_H`). At 140 % they hold 17 px text with a
+  22 px line, and at 125 % they still cut descenders. Fix: `line_h()` = the XS line height + 2, which is 18 px at
+  100 %. No other fixed row was too short at 140 %: the files tree (26 px for 22), `ListRow` (28 for 28), the terminal
+  tabs (24 for 22).
+- **The text size was not per frame.** The size was put in force only when a workspace was created or changed. In
+  the gallery, the three modal states drawn side by side in one window would all use the size of the last state
+  created. The snapshots render each state in its own window, so they were not affected. Fix: `Workspace::render` puts
+  its own size in force first. This is one thread-local write per frame.
+- **The close X sat above the title**: 12 px at 100 % and 17 px at 140 %. t3code puts the button in the page's header
+  row. Ours stays an absolute button at the top right, so it does not scroll away, and is now placed so that its centre
+  is level with the title's line at every size. Test `the_close_button_is_level_with_the_title_at_every_text_size`.
+- **`design/when.rs`:** a time well ahead of the clock (another machine's clock, or a wrong one) read "just now". It now
+  reads as a date ("Dec 10, 2026 09:30"). Within a minute it is still "just now". Each moment is read in its own UTC
+  offset, so a summer-time change between the run and now does not move "today" or "yesterday" by an hour (test
+  `each_moment_reads_in_its_own_offset`). Checked and correct: midnight ("yesterday" is a calendar day, not 24 h),
+  long ago (the year instead of the clock), and the tooltip's exact local time. Locale: English month names and a
+  24-hour clock, like the rest of the app.
+- Minor: `topbar_title`'s leftover `let _ = view` is gone; the indentation of one test is fixed; `PITFALLS.md` has a
+  new entry, *Text sizes are read at render*, and its `.line_height(..)` example is updated.
+
+#### Checked and left as built
+- **Backdrop.** A press that starts in the box clears the backdrop flag and stops there. A release closes the modal
+  only if the press started on the backdrop. So a selection that is dragged out onto the dim does not close it, and a
+  press on the dim that is released inside the box does not either. The layer occludes, so nothing behind it gets
+  hover, clicks or the wheel. The backdrop also covers the title bar (as the palette's does): a click on the dimmed
+  title bar or its window buttons closes the modal first. t3code leaves the native caption buttons usable; ours are
+  drawn by us. Left as built; say if the window buttons should work while the modal is open.
+- **The 3 s keep-alive cannot lose or misplace a write.** `write` and the editor check are detached tasks: the core's
+  `apply` runs to the end even if the view is dropped. The 3 s only keep the view alive so the row state and the
+  reload can land. Closing with Esc or the backdrop goes through `request_close`, which still asks before it drops an
+  unsaved endpoint form or skill/memory editor. Selecting another thread (Ctrl+N) closes the modal without that
+  question; this was the same before CP8.9. If the modal is opened again within 3 s, it reads the page again; a write
+  that is still running then shows on the next read.
+- **Openers.** The sidebar's settings button, the palette, Ctrl+, and Ctrl+Alt+S, `/settings`, the usage button
+  (Usage), a toast's "open review results" (Review results; toasts are drawn above the modal), and the welcome page,
+  which gives way to the modal. The welcome page still takes the main area, is not remembered, and is not closed by Esc.
+- **Remembered section.** An unknown slug opens General. `TextPrefs` that do not parse fall back to the defaults, and
+  values that parse are put on the nearest step (0 becomes 90 %, 1000 becomes 140 %). Tested.
+- **The mechanical `TextSize` change.** At the default step, `size()` and `line_height()` return exactly the old
+  constants (whole-pixel sizes; every line is already at least size + 2). The snapshots outside settings did not move
+  (results below). Kit's theme sizes are read from the tokens when the theme is applied again, and the terminal
+  measures its cell again when the code size changes. The scale is a `thread_local` set on the UI thread; each test
+  runs on its own thread; `open_story` resets it.
+- **Approvals.** `approvals.mode` is read as before (`hermes_core::settings`, `SessionTools::mode`) and is not written
+  by the native app any more. The Tauri page still writes it. Nobody loses a choice, so no mapping is needed. The
+  Budget page's "Approvals" side-job row is a different setting (the reviewer model).
+- **The squarer bottom-right corner:** see *Snapshots*.
+- **Accessibility:** the box is a `Dialog` named "Settings", the close button is named "Close (Esc)", and the trap
+  holds Tab and Shift+Tab (tested). `a11y-check.ps1`: results below.
+
+#### Snapshots
+- Accepted after looking at them: `settings-modal-t3-{light,dark}` (all three states) and
+  `settings-modal-narrow-t3-{light,dark}`, which are new. In the changed `settings`, `hermes-{memory,skills,staging,learned}`
+  and `usage` (both themes), the back arrow has given way to the close X at the panel's top right, level with the title.
+  Sandbox has no Approvals group and no gap, Maintenance reads "Last run Nov 20, 2026." (the story's clock is
+  2027-01-15), and Budget's approval side job is described in the composer's terms.
+- `-Update` also rewrote `thread-t3-dark` and `thread-navigator-t3-dark` (the same rendering noise CP8.8 saw), so both
+  were restored to their baselines. No other story moved, so the `TextSize` change draws the same pixels at 100 %.
+- The "squarer" bottom-right corner: in enlarged crops of both bottom corners in both themes, the corners are equally
+  rounded. What draws the eye is the page's scrollbar edge, which ends near that corner. No change.
+
+#### Results (2026-12-09, `CARGO_TARGET_DIR=target/claude`)
+- `check.ps1`: the final run without `-Update` was all ok. `hermes-native` had 902 passed and 3 ignored.
+  `cargo test -p hermes_core`: 203 passed. `cargo test -p hermes-desktop`: 131 + 68 passed.
+- `cargo build --workspace --locked`: ok.
+- `native-thread-check.ps1`, `native-approval-check.ps1` and `a11y-check.ps1`: ok.
+- `clean-test-temp.ps1`: the dry run found 6 folders (4 MB), and `-Delete` removed all 6. No process was left
+  running.
+
+#### Not verified
+- A real window: the pointer feel of the backdrop, the X's tooltip, and Kit's dropdowns that open near the panel's edge
+  (they should not count as backdrop presses, because they occlude).
+- The live text-size change on the terminal: the cell is measured again in code, but not in a headless test.
+- With the modal open, the window buttons and the title bar's drag are covered by the backdrop (decision 7 below).
+
+#### CP8.9 checklist
+1. Press Ctrl+, : a large panel opens over a dimmed window, with the thread still visible behind it. Esc closes it.
+   Open it again: the X at the top right (tooltip "Close (Esc)") is level with the page title and closes it. Open it
+   again and click the dim: it closes.
+2. In a settings field, select text and drag the pointer out onto the dim, then let go: the panel stays open. Press on
+   the dim, move into the panel and let go: it stays open too.
+3. Tab and Shift+Tab many times: the focus never leaves the panel. Close it: the focus is back where it was. Open it:
+   it is on the page you left.
+4. With the panel open press Ctrl+B, Ctrl+J, Ctrl+P, Alt+1 and Ctrl+O: nothing happens behind it. Ctrl+K still opens
+   the palette.
+5. Settings ▸ General ▸ editor: Custom. Type a valid command (for example the full path of `notepad.exe` and `{file}`)
+   and click the X at once, without pressing Enter. Restart the app: the custom editor is kept.
+6. Click the chart icon at the bottom left of the sidebar: the panel opens on Usage.
+7. Settings ▸ Appearance ▸ Text size and spacing: pick 140 % for both sizes. The whole app grows at once: sidebar,
+   thread, composer, terminal, the settings themselves. Run a command in a thread: its output lines are not cut. Pick
+   Compact: the rows draw closer. Restart: kept. Go back to 100 % and Comfortable.
+8. Settings ▸ Sandbox: there is no Manual / Smart / Off row. A new thread still starts in the mode it did before (your
+   old choice decides it).
+9. Settings ▸ Maintenance ▸ Run now, then look at the note: "Last run just now" (later "5 minutes ago", tomorrow
+   "yesterday 14:05"). Hover it: the exact date and time.
+10. Make the window narrower than about 720 px: the settings fill the window below the title bar.
+
+#### The batch's checklist, CP8.2 to CP8.9 (for the trial)
+Build from this branch as in *User checklist (the Phase 8 trial)*, steps 1 to 4, after backing up the data folder.
+Items that change data (Push, Retry, delete, revert) go on a throwaway thread or repository only.
+
+**CP8.2: top-right card, numbers, keys, frame** (some of it was redone in CP8.2.5)
+1. Run a turn with several tool calls. The card's Context number is the last prompt's size and grows request by request.
+   The footer under the turn says "N in, M out over K requests", and its tooltip explains it.
+2. The sidebar's bottom left has only Settings and Usage. The theme is in Settings ▸ Appearance.
+3. Hover each border (sidebar, thread, right panel, drawer): there is no highlight, but the cursor changes, dragging
+   works, and a double click resets the size.
+4. Keys: Ctrl+` and Alt+F12 toggle the terminal (also while you type in it). Alt+1 shows the files tab, and again hides
+   the panel. Alt+0 shows the diff. Ctrl+Shift+A shows the actions. Ctrl+Shift+N and Ctrl+E open the file finder.
+   Ctrl+Alt+S opens settings. Settings ▸ Keybindings lists them.
+5. At 150 % and 200 % display scaling, light and dark: nothing in the card is cut or overlapping.
+
+**CP8.2.5: the details card**
+6. Maximise the window on a thread in a repository: the card's first row reads "Open in Zed" (or your editor) with its
+   logo. Hover the label, then the chevron: each part is lit inside one rounded rectangle. The branch, Push and Changes
+   rows light as one rectangle each.
+7. The chevron's tooltip is "Choose editor". Its menu lists the editors, with Ctrl+O beside the default one, and File
+   Explorer. Ctrl+O anywhere opens the folder in the named editor.
+8. Hover Changes: a tooltip "Uncommitted" over a table of Code, Tests, Generated and Total.
+9. Widen the right panel until the text column would touch the card: the card goes by itself and comes back when there
+   is room. The title bar toggle hides it by hand, and it stays hidden.
+10. Push, on a throwaway repository with a local remote only (`git init --bare C:\tmp\remote.git`, clone, commit,
+    `git push -u origin HEAD`). The first click says "Click again to push". The second click pushes. The row is greyed,
+    with a reason, when there is nothing to push, no upstream or no branch.
+
+**CP8.4: timeline**
+11. On a long thread, scroll with the wheel, slowly and fast: no jumps to the top or the bottom, no skipped turns.
+    Resize the window or toggle the sidebar: the message at the top stays at the top. Open a card in the last turn
+    while you are at the bottom: the view does not jump.
+12. A prompt of more than 10 lines folds: Show more, Show less. Copy still gives the whole prompt.
+13. With two prompts or more, the marks column is at the left of the thread. Hover it: a card with the prompt's first
+    words. Click a mark: that prompt comes to the top. Tab to the column and use Up, Down and Enter.
+14. Retry, on a throwaway thread only: hover the newest prompt and click Retry. The reply goes and the prompt is sent
+    again. On an earlier prompt, Retry asks first. There is no Retry while a turn runs or waits.
+15. Scroll up: "Scroll to end" has a solid ground and a hand cursor. A turn that edits nothing shows no changed-files
+    card. A turn that edits one file names only that file.
+
+**CP8.3: projects as containers**
+16. Sidebar ▸ New project: name it "Ideas", choose an icon, add no folder, then Create. Start a thread there and say
+    "say hi". It works in its own scratch folder under `%APPDATA%\hermes-rs\scratch\`.
+17. Use the pencil on the "Ideas" header: add two folders, make the second primary, pick a picture (try a file over
+    2 MB: it is refused). A new thread starts in the primary folder.
+18. Drag a thread onto "Ideas": it moves there and keeps its folder. Rename with F2 or a double click: the field is
+    bordered and its text is selected. Enter saves, Escape cancels.
+19. Remove "Ideas": nothing on disk is deleted. Delete a folderless thread: the question says that its own folder goes
+    too.
+20. Close the app and open the Tauri app on the same data: it opens and lists the threads.
+
+**CP8.5: tool cards and activity**
+21. Ask the agent to run `for i in $(seq 1 30); do echo line $i; sleep 1; done`. The closed card shows the last 5
+    lines as they arrive, the ring turns, and "Working Xs" counts.
+22. A very long one-line command ends in "…". Opened, the card shows it whole and wrapped.
+23. Dots pulse under the last message until the reply ends, and a light sweeps over "Thinking". In Manual mode, while
+    an approval waits: no dots, and the clock stands still.
+24. Turn off Windows' animation effects: everything stands still. Minimised or idle, the app's CPU is near 0 %.
+
+**CP8.6: selection, copy, menus**
+25. In a command card, drag across output lines and press Ctrl+C. Right-click the selection: a menu with Copy.
+    Right-click a message: Copy message.
+26. Files tab, right-click a file: Copy, Select all, Copy path and Open in editor, in the app's colours. "Copy contents"
+    copies the whole file.
+27. Right-click in the composer, a search field, a rename, and the terminal: our menu each time. Hold a copy button down:
+    its fill changes.
+
+**CP8.7: composer and attachments**
+28. Open the model picker and the permissions menu: no line of the composer runs across them. Sweep the pointer fast
+    to "Yolo": the description is Yolo's.
+29. In a repository thread, the branch shows under the composer and follows `git switch`. A detached HEAD reads
+    "detached at …".
+30. With a vision model, attach a screenshot and ask what it shows. If the model refuses, set Settings ▸ Models ▸ Image
+    input to Yes.
+31. Drag files from Explorer onto the middle of a conversation: "Drop to attach" shows. Attach a file of a few hundred MB:
+    a progress line with "Stop copying". Send a PDF and a picture: a chip and a thumbnail, still there after a restart.
+
+**CP8.8: the diff pane**
+32. In a repository with changes, the Diff tab shows the file list at once, every file closed. A click anywhere on a
+    row opens or closes it, and so do Enter and Space on a focused row. The chosen scope is lit. Try Turn, Thread,
+    Working tree and Branch.
+33. Revert a file from its row, in a throwaway repository: the file opens, the question appears, and Discard reverts
+    it. The card's Changes numbers equal the diff's totals.
+
+**CP8.9: settings modal, text size, cleanups.** Steps 1 to 10 of the *CP8.9 checklist* above.
+
+#### Open decisions for the user
+1. **Folderless projects use a scratch folder** (CP8.3, deviation 1). A thread in a project without a folder works
+   in its own folder under the data folder, instead of as a plain chat. Keep this, or ask for "plain chat"?
+2. **Chevron menus on the branch and Push rows** (CP8.2.5). These rows have one hover level because there is no menu
+   behind them yet. Build a branch list and a commit action (core calls), or accept this?
+3. **The editor menu's pick** (CP8.2.5). Choosing an editor in the card's menu opens the folder once. In t3code the
+   choice becomes the new default instead. Keep ours?
+4. **The focus of the delete question** (CP8.1). It opens with the card focused, so Enter accepts. Should it open on
+   Cancel instead?
+5. **Checking the backup's `sessions.db`** (Phase 3 and the trial steps). Should the backup step also run
+   `PRAGMA integrity_check` on the copy, or is a plain copy enough?
+6. **The composer's mode as the default** (CP8.9). With Manual / Smart / Off gone from Sandbox, a new thread's mode
+   still comes from `approvals.mode`, which only the Tauri page or `config.json` can change now. Should the mode picked
+   in the composer become the default for new threads (writing `approvals.mode`)? Or should a "Default mode" row
+   come back in Settings in the composer's terms (Accept edits, Auto, YOLO)?
+7. **The window buttons under the modal** (CP8.9 review). A click on the dimmed title bar, including minimise,
+   maximise and close, closes the modal first. t3code leaves its caption buttons usable. Keep this?
+
+#### Proposed version (not changed)
+**0.4.7**. The batch is a set of fixes and additions to the native preview, which still ships beside the Tauri app.
+v0.5 stays reserved for the switch-over, when the native app replaces the Tauri one (README, *Release*). The last
+release is 0.4.6 (`crates/native/Cargo.toml`, `crates/desktop`), so 0.4.7 is next, after merging `native/p8-trial`
+with the user's yes.

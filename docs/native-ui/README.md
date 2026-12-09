@@ -1,8 +1,11 @@
 # Hermes native: a Rust UI in the shape of t3code
 
 Status: planned 2026-11-17; **Phases 0 to 7 built** (2026-12-01), Phase 8's CP8.1 (first run,
-accessibility, scaling, installer) built, reviewed, merged and released in v0.4.5 as a preview; the phase stays open until the
-user's trial. This folder is the plan and the reference:
+accessibility, scaling, installer) built, reviewed, merged and released in v0.4.5 as a preview; the user's trial
+found 39 things, built and reviewed as CP8.2 to CP8.9 (2026-12-01 to 2026-12-09, branch `native/p8-trial`, not merged:
+the details card, projects as containers, the timeline, tool cards, selection and menus, the composer and attachments,
+the diff pane, Settings as t3code's large modal with text size and density). The phase stays open: the trial goes on,
+and further findings become CP8.10 and on. This folder is the plan and the reference:
 read it before changing the code, and keep it true.
 
 | File | What it is |
@@ -21,7 +24,7 @@ under *Rule changes* below (confirmed by the user 2026-11-17 and written into AG
 
 - **t3code's structure:** projects and their threads in a left sidebar, the conversation in the
   middle, a composer at the bottom, a right panel with tabs (diff, files, terminal), a command
-  palette, settings as a page with its own navigation. Same density, same restraint, same
+  palette, settings in a large modal with its own navigation (t3code's `AppRouteModal`, CP8.9). Same density, same restraint, same
   shadcn-style controls (zinc neutrals, 8px radius, Lucide icons).
 - **Zed's qualities:** instant (no spinner for anything local, no layout shift, smooth scrolling of
   long conversations), keyboard-first (every action has a name, a keybinding and a palette entry),
@@ -150,7 +153,7 @@ copies a layout cites its source in its header, like the Hermes port map
 | Right panel | `components/RightPanelTabs.tsx`, `rightPanelStore.ts`, `DiffPanel.tsx`, `components/diffs/*`, `components/files/*` | `panel/` (CP6.1: `mod.rs` the strip and `RightPanel`, `diff.rs` the diff tab (CP8.8: the list first, then only the opened files' hunks; our own file headers in Kit's list; tests `diff_tests.rs`, timings `perf_tests.rs`), `data.rs`, `backend.rs`, `fixture.rs`; CP6.2: `files.rs`, `tree.rs`, `viewer.rs`, `finder.rs`, `fs.rs`, `fixture_files.rs` the Files tab; CP6.3: the Terminal tab and the "+" surface chooser in `mod.rs`) |
 | Terminal drawer | `components/ThreadTerminalDrawer.tsx` | `terminal/` (CP6.3: `emulator.rs` over `alacritty_terminal` =0.26.0, `session.rs` pump, `view.rs` renderer, `group.rs` drawer / panel groups, `fixture.rs`) |
 | Command palette | `components/CommandPalette*.tsx` | `palette.rs` |
-| Settings | `routes/_chat.settings.*.tsx`, `components/settings/*` | `settings/` (CP7.1: `mod.rs` the screen and its state, `pages.rs`, `spec.rs`, `render.rs`, `api.rs` + `backend.rs` + `fixture.rs`, `schema.rs`, `editor.rs`; CP7.2: `hermes/` = Memory, Skills, Staging, Review results) |
+| Settings | `components/AppRouteModal.tsx` (the modal, CP8.9), `routes/_chat.settings.*.tsx`, `components/settings/*` | `settings/` (CP8.9: drawn as a modal by `workspace.rs` `settings_modal`, the welcome page alone still takes the main area; text size and density in `design/tokens.rs` `scale`, "2 hours ago" in `design/when.rs`; CP7.1: `mod.rs` the screen and its state, `pages.rs`, `spec.rs`, `render.rs`, `api.rs` + `backend.rs` + `fixture.rs`, `schema.rs`, `editor.rs`; CP7.2: `hermes/` = Memory, Skills, Staging, Review results) |
 | Usage | `components/usage/*` | `settings/usage/` (CP7.3: `mod.rs` the page and its sample, `tests.rs`, `real_tests.rs`; the report is `hermes_core::usage`) |
 | Empty and first-run states | `NoProjectsHero.tsx`, `NoActiveThreadState.tsx`, `onboarding/*` | `onboarding.rs` (CP8.1: the welcome page), `sidebar/empty.rs` (the two heroes) |
 | Tokens (colours, radius, sizes) | `index.css` (`:root`, `.dark`), `components/ui/button.tsx` (size scale) | `design/tokens.rs` |

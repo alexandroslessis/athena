@@ -22,6 +22,7 @@ pub mod section_header;
 pub mod toast;
 pub mod tokens;
 pub mod tooltip;
+pub mod when;
 
 pub use badge::Badge;
 pub use button::{Button, IconButton};

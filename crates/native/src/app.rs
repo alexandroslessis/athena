@@ -153,6 +153,7 @@ pub fn run(options: Options) {
             let displays: Vec<Bounds<Pixels>> = cx.displays().iter().map(|d| d.bounds()).collect();
             let bounds = restore_window(&state.window, &displays);
             let wanted_theme = options.theme.clone().or_else(|| state.theme.clone());
+            let text_prefs = state.text;
             let (dev_send, send_dump) = (options.dev_send.clone(), options.dump.clone());
             let driven = options.dev && options.dev_send.is_some();
             let answer_with = options.dev_answer.clone();
@@ -175,6 +176,8 @@ pub fn run(options: Options) {
                     window.on_next_frame(move |_, _| {
                         eprintln!("first-frame-ms={}", started.elapsed().as_millis());
                     });
+                    // The remembered text sizes first: the theme's sizes for Kit's controls read them.
+                    text_prefs.apply();
                     // The remembered theme, else the system's light or dark.
                     let themes = Themes::global(cx);
                     let def = wanted_theme

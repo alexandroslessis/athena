@@ -43,7 +43,7 @@ Sizes: S ≈ a day, M ≈ 2–4 days, L ≈ a week or more (agent-days, rough).
 | 5 | Composer: input, mentions, commands, attachments, model, approvals, questions — ✅ 2026-11-25 | L | 4 |
 | 6 | Right panel: diff, files, terminal — ✅ 2026-11-25 | L | 1, 4 |
 | 7 | Hermes screens: settings, memory, skills, staging, usage, import — ✅ 2026-12-01 | L | 1, 2 |
-| 8 | First run, polish, accessibility, installer — CP8.1 built, reviewed and released (v0.4.5) 2026-12-01; the user's trial found 39 things, planned as CP8.2 to CP8.9 | M | 3–7 |
+| 8 | First run, polish, accessibility, installer — CP8.1 built, reviewed and released (v0.4.5) 2026-12-01; the user's trial found 39 things, built and reviewed as CP8.2 to CP8.9 (2026-12-09, `native/p8-trial`, not merged); open for the trial | M | 3–7 |
 | 9 | Switch over and retire `crates/app` and `vendor/zed` | S–M | 8 + user's decision |
 
 Phases 0 and 1 are independent and can run at the same time (different crates). Phases 6 and 7
@@ -787,6 +787,8 @@ Check: a test that a collapsed file's hunks are not computed, the timing in the 
   value is mapped once, so nobody loses their choice).
 - [27] Maintenance ▸ Skill curator ▸ "Last run": a readable format ("2 hours ago", "yesterday 14:05"),
   with the exact time on hover.
+**Built and reviewed 2026-12-09** (branch `native/p8-trial`, not merged): see `progress/phase-8.md`, *CP8.9* and its review (a custom editor command typed just before closing is still kept; the keys for the window behind do nothing while the modal is open; tool output rows grow with the text size; the close button is level with the title; "Last run" never says "just now" for a time far ahead). `approvals.mode` is not mapped: it stays the default mode a session starts in and the Tauri page still sets it; whether the composer's pick should become that default is the user's decision. The batch's whole checklist, the open decisions and the proposed version are at the end of *CP8.9* in the note.
+
 This is the last checkpoint of this batch: the **Sonnet visual check** looks at every changed screen
 (both themes), `docs/native-ui/README.md`, `AGENTS.md` and the Phase 8 note are brought up to date,
 the user's checklist is rewritten for the whole batch, and the version for the next release is

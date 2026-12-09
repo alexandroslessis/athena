@@ -115,11 +115,11 @@ impl RenderOnce for ListRow {
             .flex()
             .items_center()
             .gap(px(8.))
-            .h(px(ROW_HEIGHT))
+            .h(px(crate::design::tokens::scale::space(ROW_HEIGHT)))
             .px(px(8.))
             .rounded(radius::LG)
-            .text_size(text::SM.size)
-            .line_height(text::SM.line_height)
+            .text_size(text::SM.size())
+            .line_height(text::SM.line_height())
             .text_color(palette.sidebar_foreground.hsla())
             .when_some(
                 row_fill(&palette, self.selected, self.hovered),
@@ -154,8 +154,8 @@ impl RenderOnce for ListRow {
                     div()
                         .id("meta")
                         .flex_shrink_0()
-                        .text_size(text::XS.size)
-                        .line_height(text::XS.line_height)
+                        .text_size(text::XS.size())
+                        .line_height(text::XS.line_height())
                         .text_color(palette.sidebar_secondary_label.hsla())
                         .child(meta.clone())
                         .probe_text(meta),
@@ -356,8 +356,8 @@ impl RenderOnce for ThreadRow {
                     .items_center()
                     .gap(px(8.))
                     .h(px(16.))
-                    .text_size(text::XS.size)
-                    .line_height(text::XS.line_height)
+                    .text_size(text::XS.size())
+                    .line_height(text::XS.line_height())
                     .child(
                         div()
                             .id("monogram")
@@ -434,8 +434,8 @@ impl RenderOnce for ThreadRow {
                 div()
                     .id("title")
                     .h(px(20.))
-                    .text_size(text::SM.size)
-                    .line_height(text::SM.line_height)
+                    .text_size(text::SM.size())
+                    .line_height(text::SM.line_height())
                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                     .overflow_hidden()
                     .whitespace_nowrap()
@@ -450,8 +450,8 @@ impl RenderOnce for ThreadRow {
                     .items_center()
                     .gap(px(8.))
                     .h(px(16.))
-                    .text_size(text::XS.size)
-                    .line_height(text::XS.line_height)
+                    .text_size(text::XS.size())
+                    .line_height(text::XS.line_height())
                     .text_color(palette.sidebar_secondary_label.hsla())
                     .child(div().flex_1().min_w_0().child(MiddleTruncate::new(
                         "branch",

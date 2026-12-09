@@ -1,6 +1,8 @@
 //! The settings screen (CP7.1): a left list of sections (with a search box) and a scrolling page
-//! of rows, each a label, a description and one control, in the main area of the window (not a
-//! modal; Escape or the back button closes it). Opened from the sidebar footer, the palette
+//! of rows, each a label, a description and one control. Since CP8.9 it is t3code's large modal
+//! (`AppRouteModal.tsx`, drawn by `workspace.rs`: `settings_modal`); Escape, the close button
+//! (top right) or a press on the backdrop closes it. The welcome page is the one mode that still
+//! takes the main area. Opened from the sidebar footer, the palette
 //! ("Open settings"), `/settings` in the composer and `Ctrl+,`.
 //!
 //! How it is built:
@@ -154,6 +156,11 @@ impl Section {
         }
     }
 
+    /// The section whose [`slug`](Self::slug) is `slug`.
+    pub fn from_slug(slug: &str) -> Option<Section> {
+        Section::ALL.into_iter().find(|s| s.slug() == slug)
+    }
+
     pub fn slug(self) -> &'static str {
         match self {
             Section::General => "general",
@@ -244,6 +251,8 @@ pub enum SettingsEvent {
     Editor(Editor),
     /// The theme picked; `None` follows the system.
     Theme(Option<String>),
+    /// The text sizes or the density changed (`native-ui.json`; applied at once).
+    Text(crate::ui_state::TextPrefs),
     /// Leave the settings for this thread (a review's "Open thread").
     OpenThread(String),
     /// The welcome page's "Start" (or "Start without a model"): not shown again.
@@ -922,6 +931,20 @@ impl SettingsView {
             .is_some_and(|f| f.auto && f.state.value(cx) != f.committed)
     }
 
+    /// Saves every auto field that holds new text (the screen is closing: a field that is dropped
+    /// with the focus in it never sees its blur).
+    pub fn commit_dirty(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let dirty: Vec<String> = self
+            .fields
+            .iter()
+            .filter(|(_, f)| f.auto && f.state.value(cx) != f.committed)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in dirty {
+            self.field_done(&id, window, cx);
+        }
+    }
+
     /// Enter in a field, or leaving it: an auto field with new text is saved.
     pub fn field_done(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(field) = self.fields.get(id) else {
@@ -1123,6 +1146,24 @@ impl SettingsView {
             ("native.notifications", Press::Toggle(on)) => {
                 self.native.notifications = on;
                 cx.emit(SettingsEvent::Notifications(on));
+                self.saved(row, "", cx);
+            }
+            ("text.ui" | "text.code", Press::Pick(step)) => {
+                if let Ok(step) = step.parse::<u32>() {
+                    if row == "text.ui" {
+                        self.native.text.ui = step;
+                    } else {
+                        self.native.text.code = step;
+                    }
+                    self.native.text = self.native.text.sanitized();
+                    cx.emit(SettingsEvent::Text(self.native.text));
+                    self.saved(row, "", cx);
+                }
+            }
+            ("text.density", Press::Pick(key)) => {
+                use crate::design::tokens::scale::Density;
+                self.native.text.density = if key == "compact" { Density::Compact } else { Density::Comfortable };
+                cx.emit(SettingsEvent::Text(self.native.text));
                 self.saved(row, "", cx);
             }
             ("native.editor", Press::Pick(key)) => {

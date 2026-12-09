@@ -8,7 +8,7 @@ use serde_json::json;
 
 use super::*;
 use crate::design::motion::probe;
-use crate::thread::cards::{LINE_H, PREVIEW_LINES};
+use crate::thread::cards::{line_h, PREVIEW_LINES};
 use crate::thread::model::ThreadModel;
 use crate::thread::tools::{Detail, Status};
 
@@ -192,7 +192,7 @@ fn a_long_diff_line_wraps_inside_the_card() {
         .assert();
     // A hunk line and two changed lines, each of several rows.
     let height = layout.bounds(&lines).size.height.as_f32();
-    assert!(height > 6. * LINE_H, "{height}");
+    assert!(height > 6. * line_h(), "{height}");
 }
 
 #[core::prelude::v1::test]
@@ -241,7 +241,7 @@ fn a_running_commands_output_shows_under_its_closed_card_capped_and_goes_when_do
         .inside(&format!("entry-live:{entry}"), &format!("entry:{entry}"))
         .assert();
     let many = layout.bounds(&live).size.height.as_f32();
-    let more = (PREVIEW_LINES - 2) as f32 * LINE_H;
+    let more = (PREVIEW_LINES - 2) as f32 * line_h();
     assert!((many - two - more).abs() < 1., "capped: {two} then {many}");
     rig.read(|m, _| {
         let RowKind::Work(g) = &m.rows()[0].kind else {

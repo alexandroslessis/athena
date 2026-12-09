@@ -512,7 +512,7 @@ impl RightPanel {
                 .px(px(10.))
                 .rounded(radius::LG)
                 .cursor_pointer()
-                .text_size(text::SM.size)
+                .text_size(text::SM.size())
                 .hover(move |s| s.bg(palette.accent.fade(153).hsla()))
                 .on_click(cx.listener(move |this, _, window, cx| this.choose(tab, window, cx)))
                 .child(icon(tab.icon()).with_size(KitSize::Size(px(16.))))
@@ -541,7 +541,7 @@ impl RightPanel {
                             .id("surface-chooser-title")
                             .mb(px(12.))
                             .text_center()
-                            .text_size(text::SM.size)
+                            .text_size(text::SM.size())
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(palette.foreground.hsla())
                             .child("Open a surface")
@@ -572,7 +572,7 @@ impl RightPanel {
                     .size_full()
                     .items_center()
                     .justify_center()
-                    .text_size(text::SM.size)
+                    .text_size(text::SM.size())
                     .text_color(palette.muted_foreground.hsla())
                     .child("Open a thread to use its terminal.")
                     .probe()
@@ -661,7 +661,7 @@ fn tab_strip(
                 .pr(px(if closable { 4. } else { 8. }))
                 .rounded(radius::MD)
                 .cursor_pointer()
-                .text_size(text::XS.size)
+                .text_size(text::XS.size())
                 .font_weight(if active {
                     FontWeight::MEDIUM
                 } else {

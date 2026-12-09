@@ -142,8 +142,8 @@ pub fn config(def: &ThemeDef, fonts: Option<&Fonts>) -> Result<ThemeConfig> {
         // (Kit reads whole pixels here.)
         "radius": radius::LG.as_f32() as usize,
         "radius.lg": radius::XL.as_f32() as usize,
-        "font.size": text::BODY.size.as_f32(),
-        "mono_font.size": text::CODE.size.as_f32(),
+        "font.size": text::BODY.size().as_f32(),
+        "mono_font.size": text::CODE.size().as_f32(),
     });
     if let Some(fonts) = fonts {
         config["font.family"] = json!(fonts.ui);

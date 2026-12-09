@@ -89,8 +89,8 @@ impl Size {
     fn text(self) -> Pixels {
         match self {
             Size::Sm => px(10.),
-            Size::Default => text::XS.size,
-            Size::Lg => text::SM.size,
+            Size::Default => text::XS.size(),
+            Size::Lg => text::SM.size(),
         }
     }
 

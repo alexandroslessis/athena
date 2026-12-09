@@ -234,8 +234,8 @@ impl RenderOnce for TitleBar {
             .flex_shrink_0()
             .h(px(HEIGHT))
             .w_full()
-            .text_size(text::SM.size)
-            .line_height(text::SM.line_height)
+            .text_size(text::SM.size())
+            .line_height(text::SM.line_height())
             .when_some(self.left, |d, left| d.child(left))
             .when_some(self.header, |d, header| d.child(header))
             .child(

@@ -415,7 +415,7 @@ impl TerminalGroup {
                 .pr(px(8.))
                 .rounded(radius::MD)
                 .cursor_pointer()
-                .text_size(text::XS.size)
+                .text_size(text::XS.size())
                 .text_color(if active {
                     palette.foreground.hsla()
                 } else {
@@ -504,7 +504,7 @@ impl Render for TerminalGroup {
                 .gap(px(12.))
                 .px(px(16.))
                 .bg(palette.background.hsla())
-                .text_size(text::SM.size)
+                .text_size(text::SM.size())
                 .text_color(palette.muted_foreground.hsla())
                 .child(
                     div()

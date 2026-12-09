@@ -230,6 +230,8 @@ pub struct RowSpec {
     /// A line under the description in muted text (a note the core makes: "applies from the next
     /// turn", a warning about an entry).
     pub note: Option<String>,
+    /// What a hover over the note says (the exact time behind "2 hours ago").
+    pub note_tip: Option<String>,
     pub badges: Vec<(String, Tone)>,
     pub control: Control,
     /// Rows nested under this one (an endpoint's form), drawn under it inside the same group.
@@ -247,6 +249,7 @@ impl RowSpec {
             title: title.into(),
             description: String::new(),
             note: None,
+            note_tip: None,
             badges: Vec::new(),
             control: Control::None,
             children: Vec::new(),
@@ -262,6 +265,12 @@ impl RowSpec {
 
     pub fn note(mut self, text: impl Into<String>) -> Self {
         self.note = Some(text.into());
+        self
+    }
+
+    /// Says more when the pointer rests on the note.
+    pub fn note_tip(mut self, text: impl Into<String>) -> Self {
+        self.note_tip = Some(text.into());
         self
     }
 

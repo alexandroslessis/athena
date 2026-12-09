@@ -163,7 +163,7 @@ impl ComposerView {
             .gap(px(8.))
             .min_w_0()
             .h(px(28.))
-            .text_size(text::SM.size)
+            .text_size(text::SM.size())
             .text_color(palette.foreground.hsla())
             .child(
                 icon(IconName::FileText)
@@ -183,7 +183,7 @@ impl ComposerView {
                 div()
                     .id(("attach-size", id as usize))
                     .flex_shrink_0()
-                    .text_size(text::XS.size)
+                    .text_size(text::XS.size())
                     .text_color(palette.secondary_label.hsla())
                     .child(format_size(attachment.size))
                     .probe(),
@@ -237,7 +237,7 @@ fn preparing_tile(ix: usize, palette: &Palette) -> AnyElement {
         .border_1()
         .border_color(palette.border.fade(204).hsla())
         .bg(palette.muted.fade(128).hsla())
-        .text_size(text::XXS2.size)
+        .text_size(text::XXS2.size())
         .text_color(palette.secondary_label.hsla())
         .child("Preparing")
         .probe()

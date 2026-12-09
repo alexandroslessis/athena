@@ -341,7 +341,7 @@ fn a_long_prompt_folds_at_ten_lines_and_opens_with_show_more() {
     let (long, short) = (rig.key_of(0), rig.key_of(2));
     let layout = rig.layout();
     let folded = layout.bounds(&format!("user-text-box:{long}")).size.height;
-    let line = text::SM.line_height;
+    let line = text::SM.line_height();
     assert!(
         folded <= line * FOLD_LINES as f32 + px(1.) && folded >= line * (FOLD_LINES - 1) as f32,
         "ten lines show: {folded:?}"

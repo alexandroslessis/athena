@@ -56,8 +56,8 @@ impl RenderOnce for Kbd {
             .min_w(px(20.))
             .rounded(px(4.))
             .px(px(if self.outline { 6. } else { 4. }))
-            .text_size(text::XS.size)
-            .line_height(text::XS.line_height)
+            .text_size(text::XS.size())
+            .line_height(text::XS.line_height())
             .text_color(palette.muted_foreground.hsla())
             .when(!self.outline, |d| {
                 d.bg(palette.foreground.with_alpha(18).hsla())

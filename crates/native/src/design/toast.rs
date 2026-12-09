@@ -337,13 +337,13 @@ impl RenderOnce for Toast {
             .border_color(palette.panel_edge.hsla())
             .bg(surface)
             .text_color(palette.popover_foreground.hsla())
-            .text_size(text::SM.size)
-            .line_height(text::SM.line_height)
+            .text_size(text::SM.size())
+            .line_height(text::SM.line_height())
             .child(
                 div()
                     .id("icon")
                     .flex_shrink_0()
-                    .h(text::SM.line_height)
+                    .h(text::SM.line_height())
                     .flex()
                     .items_center()
                     .child(

@@ -262,6 +262,14 @@ pub struct Workspace {
     settings_return: Option<FocusHandle>,
     /// What was selected when the settings opened: picking another thread closes them.
     settings_selection: Selection,
+    /// The focus trap of the settings modal, and whether the press that may close it began on the
+    /// backdrop (a text selection that ends there is no click).
+    settings_trap: FocusHandle,
+    backdrop_press: bool,
+    /// A closed settings screen kept alive a moment so a write it started finishes.
+    settings_closing: Option<Task<()>>,
+    /// The gallery draws the frame in a cell smaller than its window: the size to lay out for.
+    frame_size: Option<Size<Pixels>>,
     focus: FocusHandle,
     save_task: Option<Task<()>>,
     model: Entity<AppModel>,
@@ -322,6 +330,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        state.text.apply();
         let notifications = state.notifications;
         let editor = state.editor.clone();
         model.update(cx, |m, _| m.set_editor(editor));
@@ -371,6 +380,10 @@ impl Workspace {
             settings_subscription: None,
             settings_return: None,
             settings_selection: Selection::None,
+            settings_trap: cx.focus_handle(),
+            backdrop_press: false,
+            settings_closing: None,
+            frame_size: None,
             focus,
             save_task: None,
             model,
@@ -687,6 +700,7 @@ impl Workspace {
             editor: self.state.editor.clone(),
             theme: self.state.theme.clone(),
             dark: cx.design_theme().appearance.is_dark(),
+            text: self.state.text,
         }
     }
 
@@ -748,7 +762,15 @@ impl Workspace {
         self.settings_subscription = Some(cx.subscribe_in(
             &view,
             window,
-            |this, _, event: &SettingsEvent, window, cx| this.on_settings_event(event, window, cx),
+            |this, emitter, event: &SettingsEvent, window, cx| {
+                // A closed screen kept alive for its writes (`close_settings`) may still report
+                // one: a custom editor command checked off the UI thread, a failure's toast.
+                // Nothing else from it may act on the open screen (CP8.9 review).
+                let current = this.settings.as_ref().is_some_and(|v| v == emitter);
+                if current || matches!(event, SettingsEvent::Editor(_) | SettingsEvent::Notice(_)) {
+                    this.on_settings_event(event, window, cx)
+                }
+            },
         ));
         let focus = view.read(cx).focus_handle_root();
         self.settings = Some(view);
@@ -777,14 +799,38 @@ impl Workspace {
         self.settings_return = window.focused(cx);
         self.settings_selection = self.model.read(cx).selected().clone();
         let (app, native) = (self.model.clone(), self.native_prefs(cx));
-        let view = cx.new(|cx| SettingsView::new(app, section.unwrap_or(Section::General), native, window, cx));
+        // Where the user left them, unless the opener names a page.
+        let section = section
+            .or_else(|| self.state.settings_section.as_deref().and_then(Section::from_slug))
+            .unwrap_or(Section::General);
+        let view = cx.new(|cx| SettingsView::new(app, section, native, window, cx));
         self.show_screen(view, window, cx);
     }
 
     /// Closes the settings and gives the focus back.
     pub fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.settings.take().is_none() {
+        let Some(view) = self.settings.take() else {
             return;
+        };
+        if !view.read(cx).is_welcome() {
+            // What was typed is saved (a field dropped with the focus in it never sees its
+            // blur), the section is remembered, and the screen lives a moment more so a write
+            // it started is not cut off.
+            view.update(cx, |v, cx| v.commit_dirty(window, cx));
+            let slug = view.read(cx).section().slug().to_string();
+            if self.state.settings_section.as_deref() != Some(slug.as_str()) {
+                self.state.settings_section = Some(slug);
+                self.changed(cx);
+            }
+            // Its subscription lives as long (a write's result, such as a custom editor command
+            // checked off the UI thread, still reaches `native-ui.json`; CP8.9 review).
+            let subscription = self.settings_subscription.take();
+            self.settings_closing = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(std::time::Duration::from_secs(3)).await;
+                drop(subscription);
+                drop(view);
+                let _ = this.update(cx, |this, _| this.settings_closing = None);
+            }));
         }
         self.settings_subscription = None;
         match self.settings_return.take() {
@@ -824,6 +870,7 @@ impl Workspace {
                 self.model.update(cx, |m, _| m.set_editor(editor));
                 self.changed(cx);
             }
+            SettingsEvent::Text(prefs) => self.set_text(*prefs, window, cx),
             SettingsEvent::Theme(name) => {
                 let themes = Themes::global(cx);
                 let def = match name {
@@ -848,6 +895,23 @@ impl Workspace {
         }
     }
 
+    /// Puts the text sizes and density in use, at once, and keeps them.
+    pub fn set_text(&mut self, prefs: crate::ui_state::TextPrefs, window: &mut Window, cx: &mut Context<Self>) {
+        let prefs = prefs.sanitized();
+        self.state.text = prefs;
+        prefs.apply();
+        // Kit's own sizes (inputs, markdown, code) come from the theme: apply it again.
+        let def = cx.design_theme().clone();
+        theme::apply(&def, cx);
+        self.changed(cx);
+        window.refresh();
+    }
+
+    /// Lays the frame out for `size` instead of the window's (stories only).
+    pub fn set_frame_size(&mut self, size: Option<Size<Pixels>>) {
+        self.frame_size = size;
+    }
+
     /// The app model (projects, threads, the open one).
     pub fn model(&self) -> &Entity<AppModel> {
         &self.model
@@ -869,13 +933,7 @@ impl Workspace {
             SidebarEvent::ToggleSidebar => self.toggle_sidebar(cx),
             SidebarEvent::OpenPalette => self.open_palette(Mode::All, window, cx),
             SidebarEvent::OpenSettings => self.run_command("settings.open", window, cx),
-            SidebarEvent::OpenUsage => {
-                self.push_toast(
-                    ToastSpec::new(toast::Kind::Info, "Usage")
-                        .description("The usage screen arrives in Phase 7."),
-                    cx,
-                );
-            }
+            SidebarEvent::OpenUsage => self.open_settings(Some(Section::Usage), window, cx),
             SidebarEvent::DialogChanged => cx.notify(),
             SidebarEvent::PrefsChanged(prefs) => {
                 self.state.sidebar_list = prefs.clone();
@@ -1187,7 +1245,7 @@ impl Workspace {
                 .size_full()
                 .items_center()
                 .justify_center()
-                .text_size(text::SM.size)
+                .text_size(text::SM.size())
                 .text_color(palette.muted_foreground.hsla())
                 .child("Open a thread to use its terminal.")
                 .probe()
@@ -1302,12 +1360,113 @@ impl Workspace {
         self.dismiss_toast(id, cx);
     }
 
+    /// The settings as t3code's large modal (`AppRouteModal.tsx`): a centred panel over a dimmed
+    /// backdrop, at most 80 x 60 rem, a border and a deep shadow. Esc (the view's own key), the
+    /// close button (the view's) and a press that begins and ends on the backdrop close it; a
+    /// press that begins in the panel (a text selection) never does. The focus stays inside.
+    fn settings_modal(
+        &mut self,
+        view: Entity<SettingsView>,
+        w: f32,
+        h: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let palette = cx.design_theme().palette;
+        let inset = modal_inset(w);
+        let panel_w = (w - 2. * inset.side).min(MODAL_MAX.0);
+        let panel_h = (h - inset.top - inset.bottom).min(MODAL_MAX.1);
+        view.update(cx, |v, _| v.set_width(panel_w));
+        let dark = cx.design_theme().appearance.is_dark();
+        div()
+            .id("settings-layer")
+            .probe()
+            .absolute()
+            .inset_0()
+            .pt(px(inset.top))
+            .pb(px(inset.bottom))
+            .px(px(inset.side))
+            .flex()
+            .items_center()
+            .justify_center()
+            // The same dim as the palette's.
+            .bg(palette.background.with_alpha(if dark { 163 } else { 153 }).hsla())
+            .occlude()
+            // a11y: the backdrop (Escape and the close button do the same).
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, _| this.backdrop_press = true),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    if std::mem::take(&mut this.backdrop_press) {
+                        this.request_close_settings(window, cx);
+                    }
+                }),
+            )
+            .child(
+                div()
+                    .id("settings-box")
+                    .probe()
+                    .relative()
+                    .flex_shrink_0()
+                    .w(px(panel_w))
+                    .h(px(panel_h))
+                    .overflow_hidden()
+                    .bg(palette.background.hsla())
+                    .when(!inset.full, |d| {
+                        d.rounded(px(16.))
+                            .border_1()
+                            .border_color(palette.border.hsla())
+                            .shadow(vec![gpui_kit::BoxShadow {
+                                color: gpui_kit::hsla(0., 0., 0., 0.4),
+                                offset: point(px(0.), px(25.)),
+                                blur_radius: px(50.),
+                                spread_radius: px(-12.),
+                                inset: false,
+                            }])
+                    })
+                    // a11y: no action, these keep a press in the panel from reaching the backdrop.
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.backdrop_press = false;
+                            cx.stop_propagation();
+                        }),
+                    )
+                    .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    // The keys that act on the window behind (panels, the finder, the editor) do
+                    // nothing while the modal is open; the palette, new thread and the theme
+                    // still work, and F6 moves inside the trap (it leaves a text editor; CP8.9
+                    // review: nothing behind gets keys).
+                    .on_action(|_: &ToggleSidebar, _, _| {})
+                    .on_action(|_: &ToggleRightPanel, _, _| {})
+                    .on_action(|_: &ToggleDrawer, _, _| {})
+                    .on_action(|_: &OpenFileFinder, _, _| {})
+                    .on_action(|_: &ShowFilesTab, _, _| {})
+                    .on_action(|_: &ShowChangesTab, _, _| {})
+                    .on_action(|_: &ToggleDetails, _, _| {})
+                    .on_action(|_: &OpenInEditor, _, _| {})
+                    .named(gpui_kit::Role::Dialog, "Settings")
+                    .child(view)
+                    .focus_trap("settings-box", &self.settings_trap),
+            )
+            .into_any_element()
+    }
+
+    /// A press on the backdrop: the screen's own way of closing (it asks about unsaved work).
+    fn request_close_settings(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(view) = self.settings.clone() {
+            view.update(cx, |v, cx| v.request_close(cx));
+        }
+    }
+
     /// The title bar's text: the open thread's project and name (t3code's breadcrumb), the new
     /// thread's project, or "No active thread".
     pub(crate) fn topbar_title(&self, cx: &App) -> String {
-        if let Some(view) = &self.settings {
-            // The welcome page lives in a settings view, but is not the settings.
-            return if view.read(cx).is_welcome() { "Welcome" } else { "Settings" }.to_string();
+        // The welcome page takes the thread's place; the settings modal leaves the title as it is.
+        if self.settings.as_ref().is_some_and(|v| v.read(cx).is_welcome()) {
+            return "Welcome".to_string();
         }
         let model = self.model.read(cx);
         let snapshot = model.snapshot();
@@ -1733,12 +1892,18 @@ impl Focusable for Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The text sizes this frame draws with (a cheap thread-local write). Applied on each render
+        // too, so several frames drawn on one thread (the gallery's states side by side) each
+        // use their own (CP8.9 review).
+        self.state.text.apply();
         let palette = cx.design_theme().palette;
-        let viewport = window.viewport_size();
+        let viewport = self.frame_size.unwrap_or_else(|| window.viewport_size());
         let frame = frame_layout(viewport, &self.state);
         let maximized = window.is_maximized();
         self.maximized = maximized;
         let (w, h) = (viewport.width.as_f32(), viewport.height.as_f32());
+        // The welcome page takes the place of the thread; the settings are a modal over it.
+        let welcome = self.settings.as_ref().is_some_and(|v| v.read(cx).is_welcome());
         let title = self.topbar_title(cx);
 
         let sidebar_toggle = (frame.sidebar == 0.).then(|| {
@@ -1759,7 +1924,7 @@ impl Render for Workspace {
         // With a thread open the bar's middle is its header (interactive: the title edits, a
         // menu opens), told how much room it has; otherwise the text title in the drag zone.
         let thread_open =
-            self.settings.is_none() && matches!(self.model.read(cx).selected(), Selection::Thread(_));
+            !welcome && matches!(self.model.read(cx).selected(), Selection::Thread(_));
         self.main_width = (w - frame.sidebar - frame.right).max(0.);
         let room = (w - frame.sidebar)
             - if frame.sidebar == 0. { BRAND_BLOCK } else { 0. }
@@ -1770,7 +1935,7 @@ impl Render for Workspace {
         let header = self
             .thread_header
             .clone()
-            .filter(|_| self.settings.is_none() && matches!(self.model.read(cx).selected(), Selection::Thread(_)));
+            .filter(|_| !welcome && matches!(self.model.read(cx).selected(), Selection::Thread(_)));
         if let Some(header) = &header {
             let colors = &self.state.sidebar_list.colors;
             // The branch is in the details card while it is shown: no chip beside the title then.
@@ -1781,11 +1946,12 @@ impl Render for Workspace {
                 header.set_git_chip(!card);
             });
         }
-        let settings_body = self.settings.clone();
+        let settings_body = self.settings.clone().filter(|_| welcome);
         if let Some(view) = &settings_body {
             let width = w - frame.sidebar;
             view.update(cx, |v, _| v.set_width(width));
         }
+        let settings_layer = self.settings.clone().filter(|_| !welcome).map(|view| self.settings_modal(view, w, h, cx));
         let topbar = TitleBar::new()
             .maximized(maximized)
             .right(self.panel_toggles(thread_open, cx))
@@ -1982,8 +2148,8 @@ impl Render for Workspace {
             .overflow_hidden()
             .bg(palette.background.hsla())
             .text_color(palette.foreground.hsla())
-            .text_size(text::SM.size)
-            .line_height(text::SM.line_height)
+            .text_size(text::SM.size())
+            .line_height(text::SM.line_height())
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
             .on_action(cx.listener(|this, _: &ToggleRightPanel, _, cx| this.toggle_right_panel(cx)))
             .on_action(cx.listener(|this, _: &ToggleDrawer, _, cx| this.toggle_drawer(cx)))
@@ -2104,11 +2270,42 @@ impl Render for Workspace {
                         .probe(),
                 )
             })
+            .when_some(settings_layer, |d, layer| d.child(layer))
             .when_some(toasts, |d, t| d.child(t))
             .when_some(finder_layer, |d, p| d.child(p))
             .when_some(palette_layer, |d, p| d.child(p))
             .when_some(dialog_layer, |d, p| d.child(p))
             .probe()
+    }
+}
+
+/// The settings modal's largest size: 80 rem by 60 rem (t3code's `sm:max-w-[80rem] sm:max-h-[60rem]`).
+pub const MODAL_MAX: (f32, f32) = (1280., 960.);
+
+/// Narrower than this the modal fills the window. t3code does it under `sm` (640 px), which our
+/// smallest window (640 px) never is, so it is the settings' own compact width instead.
+pub const MODAL_FULL_BELOW: f32 = 720.;
+
+/// How far the modal stands from the window's edges.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ModalInset {
+    pub top: f32,
+    pub side: f32,
+    pub bottom: f32,
+    /// Fills the window (no border, no rounding, no gap).
+    pub full: bool,
+}
+
+/// t3code's `sm:p-6 sm:pt-max(1.5rem, titlebar) lg:p-10`, with our title bar for the native one:
+/// 40 px from the edges from 1024 px, 24 px (40 at the top, clear of the title bar) from 720 px,
+/// and under 720 px the whole window below the title bar.
+pub fn modal_inset(width: f32) -> ModalInset {
+    if width >= 1024. {
+        ModalInset { top: 40., side: 40., bottom: 40., full: false }
+    } else if width >= MODAL_FULL_BELOW {
+        ModalInset { top: titlebar::HEIGHT.max(24.), side: 24., bottom: 24., full: false }
+    } else {
+        ModalInset { top: titlebar::HEIGHT, side: 0., bottom: 0., full: true }
     }
 }
 

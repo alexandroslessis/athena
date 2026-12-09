@@ -82,6 +82,10 @@ pub const GAP: f32 = 12.;
 const ROW: f32 = 32.;
 /// A row's text: `text-[13px]` (between the scale's 12 and 14).
 const ROW_TEXT: f32 = 13.;
+
+fn row_text() -> gpui_kit::Pixels {
+    px((ROW_TEXT * crate::design::tokens::scale::factor(crate::design::tokens::scale::Kind::Ui)).round())
+}
 /// The chevron's glyph (`THREAD_DETAILS_PANEL_CHEVRON_CLASS`: `size-4`).
 const CHEVRON: f32 = 16.;
 /// The hover group of the "Open in" row (t3code: `group/details-split`).
@@ -379,8 +383,8 @@ fn row_frame(id: &'static str, palette: &Palette) -> gpui_kit::Stateful<gpui_kit
         .min_w_0()
         .px(px(10.))
         .rounded(radius::LG)
-        .text_size(px(ROW_TEXT))
-        .line_height(text::SM.line_height)
+        .text_size(row_text())
+        .line_height(text::SM.line_height())
         .font_weight(FontWeight::MEDIUM)
         .text_color(palette.foreground.hsla().opacity(0.8))
 }
@@ -599,7 +603,7 @@ impl ThreadDetails {
                         .id("details-push-note")
                         .flex_shrink_0()
                         .font_weight(FontWeight::NORMAL)
-                        .text_size(text::XS.size)
+                        .text_size(text::XS.size())
                         .text_color(palette.muted_foreground.hsla())
                         .child(note.clone())
                         .probe_text(note),
@@ -660,7 +664,7 @@ impl ThreadDetails {
                     .gap(px(8.))
                     .pl(px(8.))
                     .font_family(mono)
-                    .text_size(text::XS.size)
+                    .text_size(text::XS.size())
                     .child(
                         div()
                             .id("details-added")
@@ -717,8 +721,8 @@ impl ThreadDetails {
             .gap(px(12.))
             .h(px(ROW))
             .px(px(16.))
-            .text_size(text::XS.size)
-            .line_height(text::XS.line_height)
+            .text_size(text::XS.size())
+            .line_height(text::XS.line_height())
             .text_color(palette.muted_foreground.hsla())
             .tooltip(tip(tooltip))
             .child(div().id("context-title").flex_shrink_0().child("Context").probe())

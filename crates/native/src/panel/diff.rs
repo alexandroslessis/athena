@@ -1277,9 +1277,9 @@ fn counts(
         .flex_shrink_0()
         .font_family(mono.clone())
         .text_size(if aligned {
-            text::XXS2.size
+            text::XXS2.size()
         } else {
-            text::XS.size
+            text::XS.size()
         })
         .child(column(
             format!("+{}", compact_count(added.min(u32::MAX as usize) as u32)),
@@ -1309,7 +1309,7 @@ fn letter_box(id: ElementId, status: Status, palette: &Palette, mono: &SharedStr
         .bg(color.opacity(0.12))
         .text_color(color)
         .font_family(mono.clone())
-        .text_size(text::XXS3.size)
+        .text_size(text::XXS3.size())
         .font_weight(FontWeight::SEMIBOLD)
         .child(status.letter().to_string())
         .probe()
@@ -1351,7 +1351,7 @@ impl DiffPanel {
                     .px(px(8.))
                     .rounded(radius::SM)
                     .border_1()
-                    .text_size(text::XS.size)
+                    .text_size(text::XS.size())
                     .cursor_pointer()
                     .map(|d| {
                         if chosen {
@@ -1411,7 +1411,7 @@ impl DiffPanel {
             )
             .child(
                 div()
-                    .text_size(text::XS.size)
+                    .text_size(text::XS.size())
                     .text_color(palette.foreground.hsla())
                     .child(match files {
                         1 => "1 file".to_string(),
@@ -1603,7 +1603,7 @@ impl DiffPanel {
                 .flex_shrink_0()
                 .px(px(12.))
                 .py(px(6.))
-                .text_size(text::XXS2.size)
+                .text_size(text::XXS2.size())
                 .children(lines.into_iter().map(|(line, bad)| {
                     div()
                         .text_color(if bad {
@@ -1647,7 +1647,7 @@ impl DiffPanel {
                 .border_t_1()
                 .border_color(palette.border.hsla())
                 .bg(palette.warning_surface.hsla())
-                .text_size(text::XS.size)
+                .text_size(text::XS.size())
                 .child(
                     div()
                         .font_weight(FontWeight::MEDIUM)
@@ -1693,7 +1693,7 @@ impl DiffPanel {
                 .items_center()
                 .justify_center()
                 .p(px(24.))
-                .text_size(text::XS.size)
+                .text_size(text::XS.size())
                 .text_center()
                 .text_color(palette.muted_foreground.hsla())
                 .child(text)
@@ -1717,7 +1717,7 @@ impl DiffPanel {
                     .justify_center()
                     .gap(px(8.))
                     .p(px(24.))
-                    .text_size(text::XS.size)
+                    .text_size(text::XS.size())
                     .text_center()
                     .text_color(palette.destructive_foreground.hsla())
                     .child(why.clone())
@@ -1922,7 +1922,7 @@ fn file_header(panel: &Entity<DiffPanel>, path: &SharedString, cx: &mut App) -> 
             div()
                 .min_w_0()
                 .flex_1()
-                .text_size(text::XS.size)
+                .text_size(text::XS.size())
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(palette.foreground.hsla())
                 .child(MiddleTruncate::new(id2("diff-file-path", ix), entry.path.clone()).tail(18)),
@@ -1933,7 +1933,7 @@ fn file_header(panel: &Entity<DiffPanel>, path: &SharedString, cx: &mut App) -> 
                     .min_w_0()
                     .flex_shrink(1.)
                     .max_w(gpui_kit::relative(0.4))
-                    .text_size(text::XXS3.size)
+                    .text_size(text::XXS3.size())
                     .text_color(muted)
                     .child(
                         MiddleTruncate::new(id2("diff-file-from", ix), format!("from {from}"))
@@ -1944,7 +1944,7 @@ fn file_header(panel: &Entity<DiffPanel>, path: &SharedString, cx: &mut App) -> 
         .when(entry.binary, |d| {
             d.child(
                 div()
-                    .text_size(text::XXS3.size)
+                    .text_size(text::XXS3.size())
                     .text_color(muted)
                     .child("binary"),
             )
@@ -1952,7 +1952,7 @@ fn file_header(panel: &Entity<DiffPanel>, path: &SharedString, cx: &mut App) -> 
         .when(entry.untracked, |d| {
             d.child(
                 div()
-                    .text_size(text::XXS3.size)
+                    .text_size(text::XXS3.size())
                     .text_color(muted)
                     .child("new"),
             )
@@ -1987,7 +1987,7 @@ fn file_header(panel: &Entity<DiffPanel>, path: &SharedString, cx: &mut App) -> 
                 .id(id2("diff-file-note", ix))
                 .px(px(12.))
                 .py(px(8.))
-                .text_size(text::XXS2.size)
+                .text_size(text::XXS2.size())
                 .text_color(if bad {
                     palette.destructive_foreground.hsla()
                 } else {
@@ -2057,7 +2057,7 @@ fn list_row(
                         .min_w_0()
                         .flex_1()
                         .truncate()
-                        .text_size(text::XS.size)
+                        .text_size(text::XS.size())
                         .text_color(muted)
                         .child(name.clone()),
                 )
@@ -2090,7 +2090,7 @@ fn list_row(
                     div()
                         .min_w_0()
                         .flex_1()
-                        .text_size(text::XS.size)
+                        .text_size(text::XS.size())
                         .text_color(palette.foreground.hsla())
                         .child(MiddleTruncate::new(id2("diff-path", ix), e.path.clone()).tail(18))
                         .into_any_element()
@@ -2099,7 +2099,7 @@ fn list_row(
                         .min_w_0()
                         .flex_1()
                         .truncate()
-                        .text_size(text::XS.size)
+                        .text_size(text::XS.size())
                         .text_color(palette.foreground.hsla())
                         .child(name)
                         .into_any_element()
@@ -2107,7 +2107,7 @@ fn list_row(
                 .when(e.binary, |d| {
                     d.child(
                         div()
-                            .text_size(text::XXS3.size)
+                            .text_size(text::XXS3.size())
                             .text_color(muted)
                             .child("binary"),
                     )

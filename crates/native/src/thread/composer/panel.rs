@@ -207,8 +207,8 @@ impl ComposerView {
                 div()
                     .id("ask-title")
                     .min_w_0()
-                    .text_size(text::SM.size)
-                    .line_height(text::SM.line_height)
+                    .text_size(text::SM.size())
+                    .line_height(text::SM.line_height())
                     .font_weight(FontWeight::MEDIUM)
                     .child(SharedString::from(title.to_string()))
                     .probe(),
@@ -219,7 +219,7 @@ impl ComposerView {
                     div()
                         .id("ask-count")
                         .flex_shrink_0()
-                        .text_size(text::XS.size)
+                        .text_size(text::XS.size())
                         .font_weight(FontWeight::MEDIUM)
                         // The foreground at 80%: muted text on the warning tint read too faint.
                         .text_color(palette.foreground.hsla().opacity(0.8))
@@ -278,7 +278,7 @@ impl ComposerView {
                 .bg(palette.code_background.hsla())
                 .text_color(palette.code_foreground.hsla())
                 .font_family(mono.clone())
-                .text_size(text::XS.size)
+                .text_size(text::XS.size())
                 .line_height(px(20.))
                 .child(block.text("command", visible(command).0))
                 .probe()
@@ -303,7 +303,7 @@ impl ComposerView {
                             .items_center()
                             .gap(px(6.))
                             .min_w_0()
-                            .text_size(text::XS.size)
+                            .text_size(text::XS.size())
                             .text_color(palette.muted_foreground.hsla())
                             .child(
                                 div().flex_shrink_0().child(
@@ -329,7 +329,7 @@ impl ComposerView {
                         col.child(
                             div()
                                 .id("approval-no-diff")
-                                .text_size(text::XS.size)
+                                .text_size(text::XS.size())
                                 .text_color(palette.muted_foreground.hsla())
                                 .child(NO_DIFF)
                                 .probe(),
@@ -343,7 +343,7 @@ impl ComposerView {
                                 .border_1()
                                 .border_color(palette.border.hsla())
                                 .overflow_hidden()
-                                .text_size(text::XS.size)
+                                .text_size(text::XS.size())
                                 .child(diff_lines_selectable(
                                     "approval-diff-lines".into(),
                                     &block,
@@ -367,8 +367,8 @@ impl ComposerView {
             .flex()
             .items_start()
             .gap(px(4.))
-            .text_size(text::XS.size)
-            .line_height(text::XS.line_height)
+            .text_size(text::XS.size())
+            .line_height(text::XS.line_height())
             .text_color(palette.muted_foreground.hsla())
             .child(div().flex_shrink_0().child("Flagged:"))
             .child(
@@ -385,8 +385,8 @@ impl ComposerView {
                 .flex()
                 .items_start()
                 .gap(px(4.))
-                .text_size(text::XS.size)
-                .line_height(text::XS.line_height)
+                .text_size(text::XS.size())
+                .line_height(text::XS.line_height())
                 .text_color(palette.warning_foreground.hsla())
                 .child(
                     div().flex_shrink_0().pt(px(2.)).child(
@@ -513,8 +513,8 @@ impl ComposerView {
             .child(
                 div()
                     .id("approval-confirm-text")
-                    .text_size(text::XS.size)
-                    .line_height(text::XS.line_height)
+                    .text_size(text::XS.size())
+                    .line_height(text::XS.line_height())
                     .text_color(palette.foreground.hsla())
                     .child(SharedString::from(always_words(&approval.reason)))
                     .probe(),
@@ -648,8 +648,8 @@ impl ComposerView {
                         div()
                             .min_w_0()
                             .flex_1()
-                            .text_size(text::SM.size)
-                            .line_height(text::SM.line_height)
+                            .text_size(text::SM.size())
+                            .line_height(text::SM.line_height())
                             .font_weight(FontWeight::MEDIUM)
                             .child(SharedString::from(label.clone())),
                     )
@@ -689,7 +689,7 @@ impl ComposerView {
             } else {
                 palette.input.hsla()
             })
-            .text_size(text::SM.size)
+            .text_size(text::SM.size())
             .text_color(palette.foreground.hsla())
             // Escape in the field hands the keyboard back to the panel (a second one skips).
             .capture_action(cx.listener(|this, _: &Escape, window, cx| {
@@ -769,8 +769,8 @@ impl ComposerView {
                             .mx(px(16.))
                             .mt(px(6.))
                             .mb(px(4.))
-                            .text_size(text::SM.size)
-                            .line_height(text::SM.line_height)
+                            .text_size(text::SM.size())
+                            .line_height(text::SM.line_height())
                             .text_color(palette.foreground.hsla().opacity(0.85))
                             .child(SharedString::from(question.text.clone()))
                             .probe(),

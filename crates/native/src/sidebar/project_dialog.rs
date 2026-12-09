@@ -415,8 +415,8 @@ impl ProjectDialog {
     fn label(id: &'static str, text_: &'static str) -> impl IntoElement {
         div()
             .id(id)
-            .text_size(text::XS.size)
-            .line_height(text::XS.line_height)
+            .text_size(text::XS.size())
+            .line_height(text::XS.line_height())
             .font_weight(FontWeight::MEDIUM)
             .child(text_)
             .probe()
@@ -519,7 +519,7 @@ impl ProjectDialog {
                                 .overflow_hidden()
                                 .whitespace_nowrap()
                                 .text_ellipsis()
-                                .text_size(text::XS.size)
+                                .text_size(text::XS.size())
                                 .text_color(palette.muted_foreground.hsla())
                                 .child(file)
                                 .probe(),
@@ -567,7 +567,7 @@ impl ProjectDialog {
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_ellipsis()
-                        .text_size(text::XS.size)
+                        .text_size(text::XS.size())
                         .child(folder.clone())
                         .probe_text(folder.clone()),
                 )
@@ -579,7 +579,7 @@ impl ProjectDialog {
                             .px(px(6.))
                             .rounded(radius::SM)
                             .bg(palette.accent.hsla())
-                            .text_size(text::XXS2.size)
+                            .text_size(text::XXS2.size())
                             // Ink, not muted: muted on the light accent is 4.4:1 (review).
                             .text_color(palette.foreground.hsla())
                             .child("Primary")
@@ -639,8 +639,8 @@ impl ProjectDialog {
             .child(
                 div()
                     .id("folders-note")
-                    .text_size(text::XS.size)
-                    .line_height(text::XS.line_height)
+                    .text_size(text::XS.size())
+                    .line_height(text::XS.line_height())
                     .text_color(palette.muted_foreground.hsla())
                     .child(note)
                     .probe(),
@@ -686,13 +686,13 @@ impl Render for ProjectDialog {
             .border_color(palette.panel_edge.hsla())
             .bg(palette.panel_surface.over(palette.background).hsla())
             .text_color(palette.popover_foreground.hsla())
-            .text_size(text::SM.size)
-            .line_height(text::SM.line_height)
+            .text_size(text::SM.size())
+            .line_height(text::SM.line_height())
             .child(
                 div()
                     .id("dialog-title")
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_size(text::BASE.size)
+                    .text_size(text::BASE.size())
                     .child(title)
                     .probe(),
             )
@@ -717,7 +717,7 @@ impl Render for ProjectDialog {
                     div()
                         .id("dialog-error")
                         .named(gpui_kit::Role::Alert, error.clone())
-                        .text_size(text::XS.size)
+                        .text_size(text::XS.size())
                         .text_color(palette.error.hsla())
                         .child(error)
                         .probe(),

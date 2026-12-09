@@ -341,9 +341,10 @@ fn opening_the_settings_replaces_the_welcome_page() {
         .unwrap();
     rig.settle();
     assert!(rig.view().is_some() && !rig.welcome());
-    assert_eq!(
+    // The settings are a modal: the title bar keeps the thread's (or "No active thread").
+    assert_ne!(
         rig.cx.update(|cx| workspace.read(cx).topbar_title(cx)),
-        "Settings"
+        "Welcome"
     );
 }
 

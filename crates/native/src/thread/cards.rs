@@ -57,8 +57,11 @@ use crate::dev::ProbeExt as _;
 use crate::select::Block;
 use crate::theme::DesignTheme as _;
 
-/// One line of output.
-pub const LINE_H: f32 = 18.;
+/// One line of output: 18 px at the default text size; it grows with the interface's text size
+/// (CP8.9 review: a fixed 18 px row cut the 17 px text of the 140 % step).
+pub fn line_h() -> f32 {
+    text::XS.line_height().as_f32() + 2.
+}
 /// An output list shows at most this many lines before it scrolls.
 pub const MAX_LINES: usize = 16;
 /// A diff shows its first lines; the rest is "N more lines".
@@ -190,8 +193,8 @@ pub fn work_row(model: &Entity<ThreadModel>, row: &Row, group: &WorkGroup, cx: &
         .id(("work", key as usize))
         .flex()
         .flex_col()
-        .text_size(text::SM.size)
-        .line_height(text::SM.line_height)
+        .text_size(text::SM.size())
+        .line_height(text::SM.line_height())
         .child(header)
         // t3code keeps the running call on screen under a folded run: its line (with the ring)
         // and the end of its output.
@@ -223,7 +226,7 @@ pub fn work_row(model: &Entity<ThreadModel>, row: &Row, group: &WorkGroup, cx: &
                             div()
                                 .px(px(2.))
                                 .py(px(2.))
-                                .text_size(text::XS.size)
+                                .text_size(text::XS.size())
                                 .text_color(palette.muted_foreground.hsla())
                                 .child(format!("{skipped} earlier steps not shown")),
                         )
@@ -252,7 +255,7 @@ fn stat(additions: u32, deletions: u32, palette: &Palette, mono: &SharedString) 
         .gap(px(4.))
         .flex_shrink_0()
         .font_family(mono.clone())
-        .text_size(text::XS.size)
+        .text_size(text::XS.size())
         .child(
             div()
                 .text_color(add)
@@ -288,8 +291,8 @@ fn stat_aligned(
         .gap(px(8.))
         .flex_shrink_0()
         .font_family(mono.clone())
-        .text_size(text::XXS3.size)
-        .line_height(text::XXS3.line_height)
+        .text_size(text::XXS3.size())
+        .line_height(text::XXS3.line_height())
         .child(col(format!("+{}", compact_count(additions)), add))
         .child(col(format!("-{}", compact_count(deletions)), del))
         .into_any_element()
@@ -325,7 +328,7 @@ pub fn entry_view(
             .flex()
             .min_w_0()
             .font_family(mono.clone())
-            .text_size(text::XS.size)
+            .text_size(text::XS.size())
             .text_color(secondary)
             .child(div().flex_shrink_0().mr(px(6.)).text_color(muted).child("$"))
             // The text itself truncates (a truncated box around the row cut it mid-letter,
@@ -391,7 +394,7 @@ pub fn entry_view(
                     .when(short, |d| d.flex_shrink_0())
                     .when(!short, |d| d.flex_shrink_1())
                     .truncate()
-                    .text_size(text::XS.size)
+                    .text_size(text::XS.size())
                     .text_color(if failed {
                         palette.destructive.hsla()
                     } else {
@@ -408,7 +411,7 @@ pub fn entry_view(
                     .id(("exit-code", key))
                     .flex_shrink_0()
                     .font_family(mono.clone())
-                    .text_size(text::XS.size)
+                    .text_size(text::XS.size())
                     .text_color(palette.destructive.hsla())
                     .child(format!("exit {code}"))
                     .probe(),
@@ -418,7 +421,7 @@ pub fn entry_view(
             d.child(
                 div()
                     .flex_shrink_0()
-                    .text_size(text::XS.size)
+                    .text_size(text::XS.size())
                     .text_color(muted)
                     .child(duration_label(ms)),
             )
@@ -455,8 +458,8 @@ pub fn entry_view(
         .id(("entry", key))
         .flex()
         .flex_col()
-        .text_size(text::SM.size)
-        .line_height(text::SM.line_height)
+        .text_size(text::SM.size())
+        .line_height(text::SM.line_height())
         .child(head)
         .when(e.open && expandable, |d| {
             d.child(body(model, row_key, e, &palette, dark, cx))
@@ -619,8 +622,8 @@ fn surface(id: (&'static str, usize), palette: &Palette) -> gpui_kit::Stateful<g
         .border_1()
         .border_color(palette.border.hsla())
         .bg(palette.muted.hsla().opacity(0.5))
-        .text_size(text::XS.size)
-        .line_height(text::XS.line_height)
+        .text_size(text::XS.size())
+        .line_height(text::XS.line_height())
         .text_color(palette.foreground.hsla().opacity(0.85))
 }
 
@@ -827,7 +830,7 @@ fn body_inner(
                         .child(
                             div()
                                 .min_w_0()
-                                .text_size(text::XS.size)
+                                .text_size(text::XS.size())
                                 .text_color(muted)
                                 .child(block.text("message", message.clone())),
                         )
@@ -956,7 +959,7 @@ fn subtask_view(
                 .child(
                     div()
                         .flex_shrink_0()
-                        .text_size(text::XS.size)
+                        .text_size(text::XS.size())
                         .text_color(muted)
                         .child(sub),
                 )
@@ -981,7 +984,7 @@ fn subtask_view(
                     .flex()
                     .flex_col()
                     .gap(px(2.))
-                    .text_size(text::XS.size)
+                    .text_size(text::XS.size())
                     .text_color(muted)
                     .children(task.tools.iter().enumerate().map(|(j, t)| {
                         // One piece of text (the tool's name coloured), so that a selection
@@ -1005,7 +1008,7 @@ fn subtask_view(
                         d.child(
                             div()
                                 .pt(px(4.))
-                                .text_size(text::SM.size)
+                                .text_size(text::SM.size())
                                 .text_color(palette.foreground.hsla().opacity(0.85))
                                 .child(block.text(format!("task:{i}"), task.summary.clone())),
                         )
@@ -1060,7 +1063,7 @@ fn line_view(
     // One line each (the list is uniform): a line wider than the card ends in an ellipsis instead
     // of being cut mid-letter at the edge (CP8.5 review).
     div()
-        .h(px(LINE_H))
+        .h(px(line_h()))
         .min_w_0()
         .truncate()
         .text_color(base)
@@ -1086,7 +1089,7 @@ fn output_block(
     let Some(lines) = output.lines().cloned() else {
         // Not parsed yet (it parses as the card opens): the text alone, clipped.
         return div()
-            .h(px(LINE_H))
+            .h(px(line_h()))
             .text_color(palette.muted_foreground.hsla())
             .child("...")
             .into_any_element();
@@ -1119,7 +1122,7 @@ fn output_block(
                     .collect::<Vec<_>>()
             })
             .track_scroll(scroll)
-            .h(px(n.min(MAX_LINES) as f32 * LINE_H))
+            .h(px(n.min(MAX_LINES) as f32 * line_h()))
             .font_family(mono.clone())
             .probe(),
         )
@@ -1221,8 +1224,8 @@ fn draw_diff(
             };
             div()
                 .flex()
-                .when(!wrap, |d| d.h(px(LINE_H)))
-                .when(wrap, |d| d.min_h(px(LINE_H)).w_full())
+                .when(!wrap, |d| d.h(px(line_h())))
+                .when(wrap, |d| d.min_h(px(line_h())).w_full())
                 .when_some(tint, |d, tint| d.bg(tint))
                 .text_color(color.unwrap_or(palette.foreground.hsla().opacity(0.8)))
                 .child(
@@ -1328,7 +1331,7 @@ pub fn footer_row(model: &Entity<ThreadModel>, row: &Row, footer: &Footer, cx: &
                             .flex()
                             .items_center()
                             .gap(px(12.))
-                            .text_size(text::XS.size)
+                            .text_size(text::XS.size())
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(palette.foreground.hsla())
                             .child(format!(
@@ -1397,7 +1400,7 @@ pub fn footer_row(model: &Entity<ThreadModel>, row: &Row, footer: &Footer, cx: &
                         d.child(
                             div()
                                 .px(px(8.))
-                                .text_size(text::XS.size)
+                                .text_size(text::XS.size())
                                 .text_color(muted)
                                 .child(format!("{hidden} more rows")),
                         )
@@ -1412,8 +1415,8 @@ pub fn footer_row(model: &Entity<ThreadModel>, row: &Row, footer: &Footer, cx: &
         .flex()
         .flex_col()
         .gap(px(6.))
-        .text_size(text::SM.size)
-        .line_height(text::SM.line_height)
+        .text_size(text::SM.size())
+        .line_height(text::SM.line_height())
         .when_some(card, |d, card| d.child(card))
         .child(
             div()
@@ -1421,7 +1424,7 @@ pub fn footer_row(model: &Entity<ThreadModel>, row: &Row, footer: &Footer, cx: &
                 .flex()
                 .items_center()
                 .gap(px(4.))
-                .text_size(text::XS.size)
+                .text_size(text::XS.size())
                 .text_color(muted)
                 .child(
                     Button::new(("retry", key as usize), "Retry")
@@ -1516,7 +1519,7 @@ fn tree_row(
                     div()
                         .min_w_0()
                         .truncate()
-                        .text_size(text::XXS2.size)
+                        .text_size(text::XXS2.size())
                         .text_color(muted)
                         .child(name.clone()),
                 )
@@ -1545,7 +1548,7 @@ fn tree_row(
                     div()
                         .min_w_0()
                         .truncate()
-                        .text_size(text::XS.size)
+                        .text_size(text::XS.size())
                         .text_color(palette.foreground.hsla().opacity(0.85))
                         .child(name.clone()),
                 )

@@ -125,7 +125,7 @@ impl SettingsView {
                         .named_heading(title)
                         .flex_shrink_0()
                         .when(beside, |d| d.w(px(LABEL)))
-                        .text_size(text::SM.size)
+                        .text_size(text::SM.size())
                         .line_height(px(40.))
                         .text_color(palette.muted_foreground.hsla())
                         .child(title)
@@ -163,7 +163,7 @@ impl SettingsView {
                         d.child(
                             div()
                                 .id("welcome-hint")
-                                .text_size(text::XS.size)
+                                .text_size(text::XS.size())
                                 .text_color(palette.muted_foreground.hsla())
                                 .child("Set up one endpoint to start.")
                                 .probe(),
@@ -206,8 +206,8 @@ impl SettingsView {
                         div()
                             .id("welcome-title")
                             .named_heading("Welcome to Hermes")
-                            .text_size(text::XL2.size)
-                            .line_height(text::XL2.line_height)
+                            .text_size(text::XL2.size())
+                            .line_height(text::XL2.line_height())
                             .font_weight(FontWeight::SEMIBOLD)
                             .child("Welcome to Hermes")
                             .probe(),
@@ -216,7 +216,7 @@ impl SettingsView {
                         div()
                             .id("welcome-subtitle")
                             .mt(px(6.))
-                            .text_size(text::SM.size)
+                            .text_size(text::SM.size())
                             .text_color(palette.muted_foreground.hsla())
                             .child("Connect the model your agent runs on, then add a folder to work in.")
                             .probe(),
@@ -282,7 +282,7 @@ impl SettingsView {
                 d.child(
                     div()
                         .id("welcome-no-project")
-                        .text_size(text::XS.size)
+                        .text_size(text::XS.size())
                         .text_color(palette.muted_foreground.hsla())
                         .child(
                             "No folder yet. The agent reads and edits files in the folder you add.",
@@ -300,7 +300,7 @@ impl SettingsView {
                     .child(
                         div()
                             .flex_shrink_0()
-                            .text_size(text::SM.size)
+                            .text_size(text::SM.size())
                             .font_weight(FontWeight::MEDIUM)
                             .child(name),
                     )
@@ -310,7 +310,7 @@ impl SettingsView {
                             .min_w_0()
                             .overflow_hidden()
                             .font_family(mono.clone())
-                            .text_size(text::XS.size)
+                            .text_size(text::XS.size())
                             .text_color(palette.muted_foreground.hsla())
                             .child(MiddleTruncate::new(("welcome-path", ix), path).tail(20)),
                     )
@@ -347,7 +347,7 @@ fn note(id: &'static str, what: &str, palette: &Palette) -> AnyElement {
         .id(id)
         .px(px(16.))
         .py(px(10.))
-        .text_size(text::XS.size)
+        .text_size(text::XS.size())
         .text_color(palette.muted_foreground.hsla())
         .child(what.to_string())
         .probe()

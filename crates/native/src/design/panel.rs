@@ -133,7 +133,7 @@ impl RenderOnce for Panel {
                         .px(px(12.))
                         .border_b_1()
                         .border_color(palette.border.hsla())
-                        .text_size(text::SM.size)
+                        .text_size(text::SM.size())
                         .font_weight(gpui_kit::FontWeight::MEDIUM)
                         .when_some(self.title, |h, title| {
                             h.child(

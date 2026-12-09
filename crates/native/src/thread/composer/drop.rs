@@ -72,16 +72,16 @@ pub fn layer(
         .child(
             div()
                 .id("drop-title")
-                .text_size(text::SM.size)
-                .line_height(text::SM.line_height)
+                .text_size(text::SM.size())
+                .line_height(text::SM.line_height())
                 .child(TITLE)
                 .probe_text(TITLE),
         )
         .child(
             div()
                 .id("drop-detail")
-                .text_size(text::XS.size)
-                .line_height(text::XS.line_height)
+                .text_size(text::XS.size())
+                .line_height(text::XS.line_height())
                 .text_color(palette.muted_foreground.hsla())
                 .child(says.clone())
                 .probe(),

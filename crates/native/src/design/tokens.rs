@@ -590,13 +590,119 @@ pub mod control {
     pub const LG: Pixels = px(36.);
 }
 
-/// A font size and the line height t3code pairs with it.
+/// The user's text size and density (CP8.9, Settings ▸ Appearance), read at render by
+/// [`TextSize::size`], [`TextSize::line_height`] and [`scale::space`]. The values live in
+/// `native-ui.json` (`UiState::text`) and the workspace puts them here when they change and at
+/// start. They are per thread of execution (a `thread_local`): the app draws on one thread, and
+/// each test, which draws on its own, sets what it needs without touching the others.
+pub mod scale {
+    use std::cell::Cell;
+
+    /// Which setting scales a size.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Kind {
+        /// The interface's text.
+        Ui,
+        /// Code, paths and the terminal.
+        Code,
+    }
+
+    /// The text sizes the user can pick, in percent of the default (14 px body text).
+    pub const STEPS: [u32; 5] = [90, 100, 110, 125, 140];
+    /// The default step.
+    pub const DEFAULT_STEP: u32 = 100;
+
+    /// How tightly rows and gaps are spaced.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+    #[serde(rename_all = "lowercase")]
+    pub enum Density {
+        /// t3code's spacing (the default).
+        #[default]
+        Comfortable,
+        /// Rows and gaps about 15% smaller.
+        Compact,
+    }
+
+    thread_local! {
+        static UI: Cell<u32> = const { Cell::new(DEFAULT_STEP) };
+        static CODE: Cell<u32> = const { Cell::new(DEFAULT_STEP) };
+        static DENSITY: Cell<Density> = const { Cell::new(Density::Comfortable) };
+    }
+
+    /// The nearest step to `percent`.
+    pub fn nearest(percent: u32) -> u32 {
+        *STEPS
+            .iter()
+            .min_by_key(|s| s.abs_diff(percent))
+            .unwrap_or(&DEFAULT_STEP)
+    }
+
+    /// Sets the text sizes (percent, the nearest step) and density in use.
+    pub fn set(ui: u32, code: u32, density: Density) {
+        UI.with(|c| c.set(nearest(ui)));
+        CODE.with(|c| c.set(nearest(code)));
+        DENSITY.with(|c| c.set(density));
+    }
+
+    /// The step in use for `kind`, in percent.
+    pub fn percent(kind: Kind) -> u32 {
+        match kind {
+            Kind::Ui => UI.with(Cell::get),
+            Kind::Code => CODE.with(Cell::get),
+        }
+    }
+
+    /// The factor sizes are multiplied by.
+    pub fn factor(kind: Kind) -> f32 {
+        percent(kind) as f32 / 100.
+    }
+
+    /// The density in use.
+    pub fn density() -> Density {
+        DENSITY.with(Cell::get)
+    }
+
+    /// A row height or gap (logical pixels) at the density in use.
+    pub fn space(v: f32) -> f32 {
+        match density() {
+            Density::Comfortable => v,
+            Density::Compact => (v * 0.85 / 2.).round() * 2.,
+        }
+    }
+}
+
+/// A font size and the line height t3code pairs with it, at the user's text size (CP8.9: the
+/// numbers below are the default step; [`scale`] holds the step in use). Read them with
+/// [`TextSize::size`] and [`TextSize::line_height`], at render time.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TextSize {
-    /// Font size in logical pixels.
-    pub size: Pixels,
-    /// Line height in logical pixels.
-    pub line_height: Pixels,
+    /// Font size in logical pixels, at the default step.
+    pub(crate) base: Pixels,
+    /// Line height in logical pixels, at the default step.
+    pub(crate) base_line: Pixels,
+    /// Which text size setting scales it.
+    pub(crate) kind: scale::Kind,
+}
+
+impl TextSize {
+    const fn ui(size: Pixels, line_height: Pixels) -> Self {
+        Self { base: size, base_line: line_height, kind: scale::Kind::Ui }
+    }
+
+    const fn code(size: Pixels, line_height: Pixels) -> Self {
+        Self { base: size, base_line: line_height, kind: scale::Kind::Code }
+    }
+
+    /// Font size in logical pixels at the user's text size.
+    pub fn size(self) -> Pixels {
+        px((self.base.as_f32() * scale::factor(self.kind)).round().max(8.))
+    }
+
+    /// Line height in logical pixels at the user's text size (never under the font size + 2).
+    pub fn line_height(self) -> Pixels {
+        let line = (self.base_line.as_f32() * scale::factor(self.kind)).round();
+        px(line.max(self.size().as_f32() + 2.))
+    }
 }
 
 /// Font sizes: Tailwind's scale plus t3code's `2xs` and `3xs` for dense metadata
@@ -606,57 +712,27 @@ pub mod text {
     use gpui_kit::px;
 
     /// 10 px, line 14: counters, kbd hints.
-    pub const XXS3: TextSize = TextSize {
-        size: px(10.),
-        line_height: px(14.),
-    };
+    pub const XXS3: TextSize = TextSize::ui(px(10.), px(14.));
     /// 11 px, line 16: metadata rows, badges.
-    pub const XXS2: TextSize = TextSize {
-        size: px(11.),
-        line_height: px(16.),
-    };
+    pub const XXS2: TextSize = TextSize::ui(px(11.), px(16.));
     /// 12 px, line 16.
-    pub const XS: TextSize = TextSize {
-        size: px(12.),
-        line_height: px(16.),
-    };
+    pub const XS: TextSize = TextSize::ui(px(12.), px(16.));
     /// 14 px, line 20: the interface's body text.
-    pub const SM: TextSize = TextSize {
-        size: px(14.),
-        line_height: px(20.),
-    };
+    pub const SM: TextSize = TextSize::ui(px(14.), px(20.));
     /// 16 px, line 24.
-    pub const BASE: TextSize = TextSize {
-        size: px(16.),
-        line_height: px(24.),
-    };
+    pub const BASE: TextSize = TextSize::ui(px(16.), px(24.));
     /// 18 px, line 28.
-    pub const LG: TextSize = TextSize {
-        size: px(18.),
-        line_height: px(28.),
-    };
+    pub const LG: TextSize = TextSize::ui(px(18.), px(28.));
     /// 20 px, line 28.
-    pub const XL: TextSize = TextSize {
-        size: px(20.),
-        line_height: px(28.),
-    };
+    pub const XL: TextSize = TextSize::ui(px(20.), px(28.));
     /// 24 px, line 32.
-    pub const XL2: TextSize = TextSize {
-        size: px(24.),
-        line_height: px(32.),
-    };
+    pub const XL2: TextSize = TextSize::ui(px(24.), px(32.));
     /// 36 px, line 40: a page's headline figure (`text-4xl`).
-    pub const XL4: TextSize = TextSize {
-        size: px(36.),
-        line_height: px(40.),
-    };
+    pub const XL4: TextSize = TextSize::ui(px(36.), px(40.));
     /// The interface's body text.
     pub const BODY: TextSize = SM;
     /// Code and paths: 13 px, line 20.
-    pub const CODE: TextSize = TextSize {
-        size: px(13.),
-        line_height: px(20.),
-    };
+    pub const CODE: TextSize = TextSize::code(px(13.), px(20.));
 }
 
 #[cfg(test)]
@@ -829,9 +905,9 @@ mod tests {
         assert_eq!(radius::XL.as_f32(), 12.);
         // Larger radii are larger.
         assert!(radius::SM < radius::MD && radius::MD < radius::LG && radius::LG < radius::XL);
-        assert_eq!(text::BODY.size, px(14.));
+        assert_eq!(text::BODY.size(), px(14.));
         for size in [text::XXS3, text::XXS2, text::XS, text::SM, text::BASE] {
-            assert!(size.line_height > size.size);
+            assert!(size.line_height() > size.size());
         }
     }
 }

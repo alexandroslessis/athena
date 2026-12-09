@@ -88,7 +88,7 @@ fn render(state: &State, _: &mut Window, cx: &mut App) -> AnyElement {
                     .child(
                         div()
                             .w(px(LABEL_WIDTH))
-                            .text_size(text::XXS2.size)
+                            .text_size(text::XXS2.size())
                             .child(*name),
                     )
             }))
@@ -122,7 +122,7 @@ fn render(state: &State, _: &mut Window, cx: &mut App) -> AnyElement {
                         .bg(palette.accent.hsla())
                         .probe(),
                 )
-                .child(label(text::XXS2.size, format!("{name} {}", h.as_f32())))
+                .child(label(text::XXS2.size(), format!("{name} {}", h.as_f32())))
         }));
     let radii = div().flex().items_end().gap(space(3.)).children(
         [
@@ -146,7 +146,7 @@ fn render(state: &State, _: &mut Window, cx: &mut App) -> AnyElement {
                         .border_color(palette.input.hsla())
                         .bg(palette.card.hsla()),
                 )
-                .child(label(text::XXS2.size, format!("{name} {}", r.as_f32())))
+                .child(label(text::XXS2.size(), format!("{name} {}", r.as_f32())))
         }),
     );
 
@@ -158,27 +158,27 @@ fn render(state: &State, _: &mut Window, cx: &mut App) -> AnyElement {
         .child(
             div()
                 .font_family(fonts.ui.clone())
-                .text_size(text::SM.size)
+                .text_size(text::SM.size())
                 .child("Halo! How can I help you today? Worked for 2.8s"),
         )
         .child(
             div()
                 .font_family(fonts.ui.clone())
                 .font_weight(FontWeight::BOLD)
-                .text_size(text::SM.size)
+                .text_size(text::SM.size())
                 .child("ayo  main  hermes-rs  18k / 200k"),
         )
         .child(
             div()
                 .font_family(fonts.ui.clone())
                 .text_color(palette.muted_foreground.hsla())
-                .text_size(text::XXS2.size)
+                .text_size(text::XXS2.size())
                 .child("20h  now  Uncommitted  +6,770 -0"),
         )
         .child(
             div()
                 .font_family(fonts.mono.clone())
-                .text_size(text::CODE.size)
+                .text_size(text::CODE.size())
                 .child("fn main() { let x = 0xFF; } // crates/native/src/lib.rs"),
         );
 

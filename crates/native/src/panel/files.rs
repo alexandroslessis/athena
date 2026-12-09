@@ -513,7 +513,7 @@ impl FilesPanel {
                     .px(px(8.))
                     .rounded(radius::MD)
                     .cursor_pointer()
-                    .text_size(text::XS.size)
+                    .text_size(text::XS.size())
                     .text_color(palette.muted_foreground.hsla())
                     .hover(move |s| s.bg(palette.accent.hsla().opacity(0.6)))
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(FilesEvent::OpenFinder)))
@@ -558,7 +558,7 @@ impl FilesPanel {
         match &row.kind {
             RowKind::Note { error } => base
                 .pl(left + px(20.))
-                .text_size(text::XXS2.size)
+                .text_size(text::XXS2.size())
                 .text_color(if *error {
                     palette.destructive_foreground.hsla()
                 } else {
@@ -623,7 +623,7 @@ impl FilesPanel {
                             .min_w_0()
                             .flex_1()
                             .truncate()
-                            .text_size(text::XS.size)
+                            .text_size(text::XS.size())
                             .text_color(name_color)
                             .child(SharedString::from(super::fs::shown_name(&row.name)))
                             .probe(),
@@ -657,7 +657,7 @@ impl FilesPanel {
             .justify_center()
             .gap(px(8.))
             .p(px(24.))
-            .text_size(text::XS.size)
+            .text_size(text::XS.size())
             .text_center()
             .text_color(palette.muted_foreground.hsla())
             .child(text_)

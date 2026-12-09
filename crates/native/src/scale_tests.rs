@@ -157,8 +157,8 @@ fn the_frame_and_the_settings_fit_a_full_hd_screen_at_every_scale() {
             draw(&mut cx, window);
             let frame = layout(&mut cx, window);
             let mut check = frame.check();
-            check.inside("settings-slot/settings", "workspace");
-            check.no_overflow("settings-slot/settings");
+            check.inside("settings-box/settings", "workspace");
+            check.no_overflow("settings-box/settings");
             check.assert();
         }
     }

@@ -38,7 +38,7 @@ use crate::design::{
     Badge, Button, EmptyState, KbdGroup, MiddleTruncate,
     badge::Variant as BadgeVariant,
     button::{self, Variant, icon_button},
-    tokens::{Palette, radius, text},
+    tokens::{Palette, control, radius, text},
 };
 use crate::dev::ProbeExt as _;
 use crate::theme::DesignTheme as _;
@@ -102,7 +102,7 @@ impl SettingsView {
             .px(px(8.))
             .rounded(radius::LG)
             .cursor_pointer()
-            .text_size(text::SM.size)
+            .text_size(text::SM.size())
             .font_weight(FontWeight::MEDIUM)
             .text_color(if active { palette.sidebar_foreground } else { palette.sidebar_muted_foreground }.hsla())
             .when(active, |d| d.bg(palette.sidebar_row_active.hsla()))
@@ -130,7 +130,7 @@ impl SettingsView {
                         .id("nav-nothing")
                         .py(px(24.))
                         .text_center()
-                        .text_size(text::XS.size)
+                        .text_size(text::XS.size())
                         .text_color(palette.sidebar_muted_foreground.hsla())
                         .child("No settings found")
                         .probe()
@@ -164,7 +164,7 @@ impl SettingsView {
                         .child(
                             div()
                                 .truncate()
-                                .text_size(text::SM.size)
+                                .text_size(text::SM.size())
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(palette.sidebar_foreground.hsla())
                                 .child(hit.title.clone()),
@@ -172,7 +172,7 @@ impl SettingsView {
                         .child(
                             div()
                                 .truncate()
-                                .text_size(text::XXS3.size)
+                                .text_size(text::XXS3.size())
                                 .text_color(palette.sidebar_muted_foreground.hsla())
                                 .child(hit.section.label()),
                         )
@@ -207,7 +207,7 @@ impl SettingsView {
                             .px(px(8.))
                             .pt(px(12.))
                             .pb(px(4.))
-                            .text_size(text::XS.size)
+                            .text_size(text::XS.size())
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(palette.sidebar_muted_foreground.hsla())
                             .when(rail, |d| d.h(px(1.)).overflow_hidden())
@@ -364,7 +364,7 @@ impl SettingsView {
                     .flex_shrink_0()
                     .rounded(radius::MD)
                     .cursor_pointer()
-                    .text_size(text::SM.size)
+                    .text_size(text::SM.size())
                     .hover(move |s| s.bg(hover))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.press(&key, Press::Pick(pick.clone()), window, cx)
@@ -448,7 +448,7 @@ impl SettingsView {
                                     })
                                     .bg(palette.background.hsla())
                                     .font_family(cx.theme().mono_font_family.clone())
-                                    .text_size(text::XS.size)
+                                    .text_size(text::XS.size())
                                     // A text editor: Tab indents by two spaces (SKILL.md's YAML),
                                     // Shift+Tab goes back to the control before, F6 to the next.
                                     .when_some(lines.clone(), |d, lines| {
@@ -511,7 +511,7 @@ impl SettingsView {
                     .when_some(spec.unit.clone(), |d, unit| {
                         d.child(
                             div()
-                                .text_size(text::XS.size)
+                                .text_size(text::XS.size())
                                 .text_color(palette.muted_foreground.hsla())
                                 .child(unit),
                         )
@@ -543,7 +543,7 @@ impl SettingsView {
                     .id(id(format!("value:{}", row.id)))
                     .min_w_0()
                     .max_w(px(if stacked { 10_000. } else { 360. }))
-                    .text_size(text::XS.size)
+                    .text_size(text::XS.size())
                     .text_color(palette.muted_foreground.hsla())
                     .when(*mono, |d| d.font_family(family));
                 if *mono {
@@ -607,7 +607,7 @@ impl SettingsView {
             .mt(px(8.));
         match block {
             Block::Text { text: value, mono: is_mono } => frame
-                .text_size(text::XS.size)
+                .text_size(text::XS.size())
                 .line_height(px(18.))
                 .when(*is_mono, |d| {
                     d.font_family(mono)
@@ -623,13 +623,13 @@ impl SettingsView {
                 let state = self.markdown_state(key, source, cx);
                 frame
                     .overflow_hidden()
-                    .text_size(text::SM.size)
+                    .text_size(text::SM.size())
                     .child(crate::thread::markdown::document(TextView::new(&state), cx))
                     .probe()
                     .into_any_element()
             }
             Block::Diff(diff) => frame
-                .text_size(text::XS.size)
+                .text_size(text::XS.size())
                 .rounded(radius::MD)
                 .border_1()
                 .border_color(palette.border.fade(153).hsla())
@@ -673,8 +673,8 @@ impl SettingsView {
                 .child(
                     div()
                         .id(id(format!("figure:{key}")))
-                        .text_size(text::XL4.size)
-                        .line_height(text::XL4.line_height)
+                        .text_size(text::XL4.size())
+                        .line_height(text::XL4.line_height())
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(value.clone())
                         .probe_text(value.clone()),
@@ -682,7 +682,7 @@ impl SettingsView {
                 .child(
                     div()
                         .id(id(format!("caption:{key}")))
-                        .text_size(text::XS.size)
+                        .text_size(text::XS.size())
                         .text_color(palette.muted_foreground.hsla())
                         .child(caption.clone())
                         .probe(),
@@ -705,15 +705,15 @@ impl SettingsView {
                         .gap(px(2.))
                         .child(
                             div()
-                                .text_size(text::XS.size)
+                                .text_size(text::XS.size())
                                 .text_color(palette.muted_foreground.hsla())
                                 .child(stat.label.clone()),
                         )
                         .child(
                             div()
                                 .id(id(format!("value:{key}:{at}")))
-                                .text_size(text::BASE.size)
-                                .line_height(text::BASE.line_height)
+                                .text_size(text::BASE.size())
+                                .line_height(text::BASE.line_height())
                                 .font_weight(FontWeight::MEDIUM)
                                 .child(stat.value.clone())
                                 .probe_text(stat.value.clone()),
@@ -727,7 +727,7 @@ impl SettingsView {
                 .probe()
                 .into_any_element(),
             Block::Note(note) => frame
-                .text_size(text::XS.size)
+                .text_size(text::XS.size())
                 .line_height(px(18.))
                 .text_color(palette.muted_foreground.hsla())
                 .child(note.clone())
@@ -765,7 +765,7 @@ impl SettingsView {
             .flex()
             .gap(px(GAP))
             .pb(px(6.))
-            .text_size(text::XS.size)
+            .text_size(text::XS.size())
             .text_color(palette.muted_foreground.hsla())
             .child(div().flex_1().min_w_0().child(table.name.clone()))
             .children(table.columns.iter().enumerate().map(|(column, (label, width))| {
@@ -823,8 +823,8 @@ impl SettingsView {
                                 d.child(
                                     div()
                                         .id(id(format!("cellnote:{name}:{at}:{column}")))
-                                        .text_size(text::XXS2.size)
-                                        .line_height(text::XXS2.line_height)
+                                        .text_size(text::XXS2.size())
+                                        .line_height(text::XXS2.line_height())
                                         .text_color(palette.muted_foreground.hsla())
                                         .child(note.clone())
                                         .probe_text(note),
@@ -907,7 +907,7 @@ impl SettingsView {
             .flex()
             .flex_col()
             .px(px(16.))
-            .py(px(12.))
+            .py(px(crate::design::tokens::scale::space(12.)))
             .when(!first || nested, |d| d.border_t_1().border_color(palette.border.fade(128).hsla()))
             .when(nested, |d| d.bg(palette.muted.fade(51).hsla()))
             .when(targeted, |d| d.border_1().border_color(palette.ring.hsla()))
@@ -939,8 +939,8 @@ impl SettingsView {
                                                 .id(id(format!("label:{}", spec.id)))
                                                 .min_w_0()
                                                 .truncate()
-                                                .text_size(text::SM.size)
-                                                .line_height(text::SM.line_height)
+                                                .text_size(text::SM.size())
+                                                .line_height(text::SM.line_height())
                                                 .font_weight(FontWeight::MEDIUM)
                                                 .child(spec.title.clone())
                                                 .probe_text(spec.title.clone()),
@@ -959,7 +959,7 @@ impl SettingsView {
                                     div()
                                         .id(id(format!("desc:{}", spec.id)))
                                         .max_w(px(672.))
-                                        .text_size(text::XS.size)
+                                        .text_size(text::XS.size())
                                         .line_height(px(18.))
                                         .text_color(palette.muted_foreground.hsla())
                                         .child(spec.description.clone())
@@ -971,9 +971,14 @@ impl SettingsView {
                                     div()
                                         .id(id(format!("note:{}", spec.id)))
                                         .max_w(px(672.))
-                                        .text_size(text::XS.size)
+                                        .text_size(text::XS.size())
                                         .text_color(palette.muted_foreground.hsla())
                                         .child(note)
+                                        .when_some(spec.note_tip.clone(), |d, tip| {
+                                            d.tooltip(move |window, cx| {
+                                                crate::design::tooltip::view(tip.clone().into(), None, window, cx)
+                                            })
+                                        })
                                         .probe(),
                                 )
                             })
@@ -982,7 +987,7 @@ impl SettingsView {
                                     div()
                                         .id(id(format!("status:{}", spec.id)))
                                         .max_w(px(672.))
-                                        .text_size(text::XS.size)
+                                        .text_size(text::XS.size())
                                         .text_color(color.hsla())
                                         .child(message)
                                         .probe(),
@@ -1038,8 +1043,8 @@ impl SettingsView {
                     .child(
                         div()
                             .id(id(format!("title:{}", spec.id)))
-                            .text_size(text::BASE.size)
-                            .line_height(text::BASE.line_height)
+                            .text_size(text::BASE.size())
+                            .line_height(text::BASE.line_height())
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(spec.title.clone())
                             .probe(),
@@ -1062,7 +1067,7 @@ impl SettingsView {
                                 .id(id(format!("empty:{}", spec.id)))
                                 .px(px(16.))
                                 .py(px(16.))
-                                .text_size(text::SM.size)
+                                .text_size(text::SM.size())
                                 .text_color(palette.muted_foreground.hsla())
                                 .child(spec.empty.clone().unwrap_or_else(|| "Nothing here.".into()))
                                 .probe(),
@@ -1116,7 +1121,7 @@ impl SettingsView {
                         .child(
                             div()
                                 .id("confirm-detail")
-                                .text_size(text::XS.size)
+                                .text_size(text::XS.size())
                                 .line_height(px(18.))
                                 .text_color(palette.muted_foreground.hsla())
                                 .child(confirm.detail.clone()),
@@ -1145,6 +1150,29 @@ impl SettingsView {
                 .probe()
                 .into_any_element(),
         )
+    }
+
+    /// The close button at the panel's top right (t3code's `AppRouteModalClose`): over the page
+    /// with the page's own background, so what scrolls under it is hidden.
+    fn close_button(&self, palette: &crate::design::Palette, cx: &mut Context<Self>) -> AnyElement {
+        // Level with the page title (t3code puts the button in the page's header row), at every
+        // text size: the title's line is centred on the button's (CP8.9 review; it sat 12 px
+        // above at 100 % and 17 px at 140 %).
+        let top = PAGE_PAD + ((text::XL.line_height().as_f32() - control::SM.as_f32()) / 2.).max(0.);
+        div()
+            .id("settings-close-slot")
+            .absolute()
+            .top(px(top))
+            .right(px(12.))
+            .rounded(radius::LG)
+            .bg(palette.background.hsla())
+            .child(
+                icon_button("settings-close", IconName::Close, "Close (Esc)")
+                    .variant(Variant::GhostMuted)
+                    .size(button::Size::Sm)
+                    .on_click(cx.listener(|this, _, _, cx| this.request_close(cx))),
+            )
+            .into_any_element()
     }
 
     fn page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -1185,7 +1213,7 @@ impl SettingsView {
                     div()
                         .id("loading")
                         .when(usage, |d| d.w_full().py(px(48.)).text_center())
-                        .text_size(text::SM.size)
+                        .text_size(text::SM.size())
                         .text_color(palette.muted_foreground.hsla())
                         .child(if section.reads_own_data() { "Loading…" } else { "Loading the settings…" })
                         .probe()
@@ -1239,17 +1267,13 @@ impl SettingsView {
             .flex()
             .items_center()
             .gap(px(8.))
-            .child(
-                icon_button("settings-back", IconName::ArrowLeft, "Back (Esc)")
-                    .variant(Variant::GhostMuted)
-                    .size(button::Size::Sm)
-                    .on_click(cx.listener(|this, _, _, cx| this.request_close(cx))),
-            )
+            // Room for the close button, which stands at the panel's top right.
+            .pr(px(36.))
             .child(
                 div()
                     .id("page-title")
-                    .text_size(text::XL.size)
-                    .line_height(text::XL.line_height)
+                    .text_size(text::XL.size())
+                    .line_height(text::XL.line_height())
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(section.label())
                     .probe(),
@@ -1303,8 +1327,8 @@ impl Render for SettingsView {
                 .overflow_hidden()
                 .bg(palette.background.hsla())
                 .text_color(palette.foreground.hsla())
-                .text_size(text::SM.size)
-                .line_height(text::SM.line_height)
+                .text_size(text::SM.size())
+                .line_height(text::SM.line_height())
                 .child(page)
                 .children(confirm)
                 .probe()
@@ -1352,11 +1376,12 @@ impl Render for SettingsView {
             .overflow_hidden()
             .bg(palette.background.hsla())
             .text_color(palette.foreground.hsla())
-            .text_size(text::SM.size)
-            .line_height(text::SM.line_height)
+            .text_size(text::SM.size())
+            .line_height(text::SM.line_height())
             .child(nav)
             .child(page)
             .children(overlay)
+            .child(self.close_button(&palette, cx))
             .children(confirm)
             .probe()
             .into_any_element()

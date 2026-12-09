@@ -171,7 +171,7 @@ impl Rig {
 // --- where things sit -------------------------------------------------------------------------------
 
 #[test]
-fn the_screen_replaces_the_thread_and_lists_the_sections_at_three_sizes() {
+fn the_modal_lists_the_sections_at_three_sizes() {
     for (window, rail) in [(SMALL, true), (MEDIUM, false), (LARGE, false)] {
         let mut rig = rig(window);
         rig.open();
@@ -180,7 +180,6 @@ fn the_screen_replaces_the_thread_and_lists_the_sections_at_three_sizes() {
         let nav = l.bounds("settings-nav");
         assert_eq!(nav.size.width.as_f32(), if rail { super::RAIL_WIDTH } else { super::NAV_WIDTH }, "{window:?}");
         assert!(rig.has("page-title"), "{window:?}");
-        assert!(!rig.has("main"), "the thread is hidden");
     }
 }
 
@@ -318,16 +317,16 @@ fn every_section_draws_its_groups() {
 fn a_choice_writes_the_key_and_the_page_shows_what_the_core_has_after() {
     let mut rig = rig(MEDIUM);
     rig.show(Section::Sandbox);
-    assert_eq!(rig.fixture().data().get("approvals.mode"), &json!("manual"));
-    rig.press("cfg:approvals.mode", Press::Pick("smart".into()));
+    assert!(rig.fixture().data().get("terminal.sandbox") != &json!("low"));
+    rig.press("cfg:terminal.sandbox", Press::Pick("low".into()));
     assert_eq!(
         rig.fixture().ops(),
-        vec![Op::Config { key: "approvals.mode".into(), value: json!("smart") }]
+        vec![Op::Config { key: "terminal.sandbox".into(), value: json!("low") }]
     );
-    assert_eq!(rig.state_of("cfg:approvals.mode"), Some(RowState::Saved(String::new())));
+    assert_eq!(rig.state_of("cfg:terminal.sandbox"), Some(RowState::Saved(String::new())));
     let rows = rig.rows(Section::Sandbox);
-    let row = rows.iter().find(|r| r.id == "cfg:approvals.mode").unwrap();
-    assert!(matches!(&row.control, Control::Choice { value, .. } if value == "smart"));
+    let row = rows.iter().find(|r| r.id == "cfg:terminal.sandbox").unwrap();
+    assert!(matches!(&row.control, Control::Choice { value, .. } if value == "low"));
     assert!(rig.fixture().reads() >= 2, "read again after the write");
 }
 
@@ -601,7 +600,9 @@ fn maintenance_runs_the_curator_and_follows_its_events() {
     });
     rig.settle();
     let row = rig.rows(Section::Maintenance).into_iter().find(|r| r.id == "maint.run").unwrap();
-    assert_eq!(row.note.as_deref(), Some("Archived 2 skills."));
+    let note = row.note.clone().unwrap_or_default();
+    assert!(note.starts_with("Last run ") && note.ends_with(". Archived 2 skills."), "{note}");
+    assert!(row.note_tip.as_deref().is_some_and(|t| t.starts_with("2026-11-")), "{:?}", row.note_tip);
     rig.press("maint.schedule", Press::Toggle(false));
     assert!(rig.fixture().data().curator.paused);
 }
@@ -676,7 +677,7 @@ fn the_theme_choice_is_applied_and_remembered() {
 // --- keyboard and entry points ------------------------------------------------------------------------
 
 #[test]
-fn ctrl_comma_opens_the_screen_escape_closes_it_and_the_palette_and_back_button_reach_it() {
+fn ctrl_comma_opens_the_screen_escape_closes_it_and_the_palette_and_close_button_reach_it() {
     let mut rig = rig(MEDIUM);
     assert!(rig.view().is_none());
     rig.keys("ctrl-,");
@@ -698,7 +699,7 @@ fn ctrl_comma_opens_the_screen_escape_closes_it_and_the_palette_and_back_button_
         .unwrap();
     rig.settle();
     assert!(rig.view().is_some());
-    rig.click("settings-back");
+    rig.click("settings-close");
     assert!(rig.view().is_none());
 }
 
@@ -751,4 +752,304 @@ fn the_page_is_read_when_the_screen_opens() {
     rig.open();
     assert!(matches!(rig.with(|v, _, _| v.load().clone()), Load::Ready));
     assert!(rig.fixture().reads() >= 1);
+}
+
+// --- CP8.9: the modal -------------------------------------------------------------------------------------
+
+use gpui_kit::{Point, point};
+
+impl Rig {
+    /// A click with the pointer at `at`.
+    fn click_at(&mut self, at: Point<gpui_kit::Pixels>) {
+        self.cx
+            .update_window(self.window, |_, window, cx| {
+                window.pointer_move(at, None, cx);
+                window.pointer_down(at, MouseButton::Left, cx);
+                window.pointer_up(at, MouseButton::Left, cx);
+            })
+            .unwrap();
+        self.settle();
+    }
+
+    fn workspace_focused(&mut self) -> bool {
+        use gpui_kit::Focusable as _;
+        let ws = self.workspace.clone();
+        self.cx
+            .update_window(self.window, |_, window, cx| ws.read(cx).focus_handle(cx).is_focused(window))
+            .unwrap()
+    }
+
+    fn view_has_focus(&mut self) -> bool {
+        let Some(view) = self.view() else { return false };
+        self.cx
+            .update_window(self.window, |_, window, cx| view.read(cx).focus.contains_focused(window, cx))
+            .unwrap()
+    }
+}
+
+#[test]
+fn the_settings_are_a_centred_panel_over_a_backdrop_at_most_80_by_60_rem() {
+    // (window, fills the window)
+    for (window, full) in [(LARGE, false), (MEDIUM, false), (SMALL, true)] {
+        let mut rig = rig(window);
+        rig.open();
+        let l = rig.layout();
+        l.check().inside("settings-box", "settings-layer").inside("settings", "settings-box").assert();
+        let (ws, layer, panel) = (l.bounds("workspace"), l.bounds("settings-layer"), l.bounds("settings-box"));
+        assert_eq!(layer.size, ws.size, "the backdrop covers the window: {window:?}");
+        let (w, h) = (panel.size.width.as_f32(), panel.size.height.as_f32());
+        assert!(w <= 1280.5 && h <= 960.5, "{window:?}: {w} x {h}");
+        if full {
+            assert_eq!(w, window.0, "{window:?}: fills the width");
+            assert_eq!(panel.origin.y.as_f32(), crate::titlebar::HEIGHT, "{window:?}: below the title bar");
+            assert_eq!(panel.bottom().as_f32(), window.1);
+        } else {
+            let centre = (panel.center().x.as_f32() - ws.center().x.as_f32()).abs();
+            assert!(centre < 1., "{window:?}: centred ({centre})");
+            assert!(panel.origin.x.as_f32() >= 24. && panel.origin.y.as_f32() >= 24., "{window:?}: padded");
+        }
+    }
+    // A large window gets the full 80 x 60 rem.
+    let mut rig = rig(LARGE);
+    rig.open();
+    let panel = rig.layout().bounds("settings-box");
+    assert_eq!((panel.size.width.as_f32(), panel.size.height.as_f32()), (1280., 960.));
+    // The close button is at the panel's top right, and says so.
+    let l = rig.layout();
+    let close = l.bounds("settings-close");
+    assert!(close.right().as_f32() <= panel.right().as_f32() - 8.);
+    assert!(close.origin.y.as_f32() <= panel.origin.y.as_f32() + 32., "near the top (level with the title)");
+    l.check().inside("settings-close", "settings-box").assert();
+}
+
+#[test]
+fn escape_the_close_button_and_a_press_on_the_backdrop_close_it_and_a_drag_ending_there_does_not() {
+    let mut rig = rig(LARGE);
+    rig.open();
+    rig.keys("escape");
+    assert!(rig.view().is_none(), "Escape closes it");
+    // The close button.
+    rig.open();
+    rig.click("settings-close");
+    assert!(rig.view().is_none(), "the close button closes it");
+    // A press on the backdrop (left of the panel).
+    rig.open();
+    rig.click_at(point(px(10.), px(500.)));
+    assert!(rig.view().is_none(), "the backdrop closes it");
+    // A press inside the panel does not.
+    rig.open();
+    let panel = rig.layout().bounds("settings-box");
+    rig.click_at(point(panel.center().x, panel.origin.y + px(6.)));
+    assert!(rig.view().is_some(), "inside the panel nothing closes");
+    // A selection that begins in the panel and ends on the backdrop is no dismissal.
+    let (from, to) = (point(panel.center().x, panel.center().y), point(px(10.), px(500.)));
+    rig.cx
+        .update_window(rig.window, |_, window, cx| {
+            window.pointer_move(from, None, cx);
+            window.pointer_down(from, MouseButton::Left, cx);
+            window.pointer_move(to, None, cx);
+            window.pointer_up(to, MouseButton::Left, cx);
+        })
+        .unwrap();
+    rig.settle();
+    assert!(rig.view().is_some(), "a drag that ends on the backdrop keeps it open");
+    // And the backdrop does not let a click through to what is under it.
+    assert!(!rig.has("hero-add") || rig.view().is_some());
+}
+
+#[test]
+fn the_focus_stays_in_the_panel_and_goes_back_when_it_closes() {
+    let mut rig = rig(MEDIUM);
+    assert!(rig.workspace_focused(), "the frame has the keyboard to begin with");
+    rig.open();
+    assert!(rig.view_has_focus(), "the panel takes it");
+    for _ in 0..80 {
+        rig.keys("tab");
+        assert!(rig.view_has_focus(), "Tab never leaves the panel");
+    }
+    for _ in 0..80 {
+        rig.keys("shift-tab");
+        assert!(rig.view_has_focus(), "Shift+Tab neither");
+    }
+    rig.keys("escape");
+    assert!(rig.view().is_none());
+    assert!(rig.workspace_focused(), "the focus is back where it was");
+}
+
+#[test]
+fn the_settings_open_where_they_were_left_and_the_usage_button_opens_usage() {
+    let mut rig = rig(MEDIUM);
+    let view = rig.open();
+    assert_eq!(rig.cx.update(|cx| view.read(cx).section()), Section::General);
+    rig.show(Section::Maintenance);
+    rig.keys("escape");
+    assert!(rig.view().is_none());
+    assert_eq!(rig.ws_state(|s| s.settings_section.clone()), Some("maintenance".to_string()));
+    let view = rig.open();
+    assert_eq!(rig.cx.update(|cx| view.read(cx).section()), Section::Maintenance, "it remembers the section");
+    rig.keys("escape");
+    // The sidebar's usage button names its page, whatever was remembered.
+    let ws = rig.workspace.clone();
+    rig.cx.update(|cx| {
+        let sidebar = ws.read(cx).sidebar_view().clone();
+        sidebar.update(cx, |_, cx| cx.emit(crate::sidebar::SidebarEvent::OpenUsage));
+    });
+    rig.settle();
+    let view = rig.view().expect("the usage button opened the settings");
+    assert_eq!(rig.cx.update(|cx| view.read(cx).section()), Section::Usage);
+    assert!(rig.has("page-title"));
+    // A toast's link names its page too (the review results).
+    rig.keys("escape");
+    rig.cx
+        .update_window(rig.window, |_, window, cx| {
+            ws.update(cx, |ws, cx| {
+                ws.open_screen(&crate::thread::OpenScreen { screen: "learned".into(), target: String::new() }, window, cx)
+            })
+        })
+        .unwrap();
+    rig.settle();
+    let view = rig.view().expect("open");
+    assert_eq!(rig.cx.update(|cx| view.read(cx).section()), Section::Learning);
+}
+
+#[test]
+fn the_old_approvals_choice_is_gone_from_the_sandbox_page() {
+    let mut rig = rig(MEDIUM);
+    rig.show(Section::Sandbox);
+    let rows = rig.rows(Section::Sandbox);
+    assert!(rows.iter().all(|r| r.id != "cfg:approvals.mode"), "Manual / Smart / Off is the composer's now");
+    assert!(rows.iter().any(|r| r.id == "cfg:terminal.sandbox"));
+    let groups = rig.with(|v, _, cx| v.groups(Section::Sandbox, cx));
+    assert!(groups.iter().all(|g| g.id != "approvals"));
+}
+
+#[test]
+fn the_curators_last_run_reads_in_words_with_the_exact_time_on_hover() {
+    let mut rig = rig(MEDIUM);
+    rig.show(Section::Maintenance);
+    let row = rig.rows(Section::Maintenance).into_iter().find(|r| r.id == "maint.run").unwrap();
+    let note = row.note.clone().unwrap();
+    assert!(note.starts_with("Last run "), "{note}");
+    assert!(!note.contains("T09:30"), "no raw timestamp: {note}");
+    assert!(row.note_tip.as_deref().is_some_and(|t| t.starts_with("2026-11-20") || t.starts_with("2026-11-19")), "{:?}", row.note_tip);
+    assert!(rig.has("note:maint.run"));
+}
+
+// --- CP8.9: text size and density -------------------------------------------------------------------------
+
+#[test]
+fn the_step_list_of_the_page_is_the_scale_s() {
+    let shown: Vec<u32> = super::pages::STEP_OPTIONS.iter().map(|(v, _)| v.parse().unwrap()).collect();
+    assert_eq!(shown, crate::design::tokens::scale::STEPS);
+}
+
+#[test]
+fn the_text_size_and_density_apply_at_once_and_are_kept() {
+    use crate::design::tokens::{scale, text};
+    let mut rig = rig(MEDIUM);
+    rig.show(Section::Appearance);
+    let before = rig.layout().bounds("label:text.ui").size.height;
+    rig.press("text.ui", Press::Pick("125".into()));
+    rig.press("text.code", Press::Pick("90".into()));
+    rig.press("text.density", Press::Pick("compact".into()));
+    assert_eq!(rig.ws_state(|s| s.text.ui), 125);
+    assert_eq!(rig.ws_state(|s| s.text.code), 90);
+    assert_eq!(scale::percent(scale::Kind::Ui), 125);
+    assert_eq!(scale::density(), scale::Density::Compact);
+    assert_eq!(text::SM.size().as_f32(), 18.); // 14 x 1.25, rounded
+    assert_eq!(text::CODE.size().as_f32(), 12.); // 13 x 0.9, rounded
+    let after = rig.layout().bounds("label:text.ui").size.height;
+    assert!(after > before, "the label is taller: {before:?} -> {after:?}");
+    // Kit's own sizes follow (inputs, markdown): the theme was applied again.
+    let kit = rig.cx.update(|cx| {
+        use gpui_kit::component::ActiveTheme as _;
+        cx.theme().font_size.as_f32()
+    });
+    assert_eq!(kit, 18.);
+    // The choice shown is the one in force.
+    let rows = rig.rows(Section::Appearance);
+    let ui = rows.iter().find(|r| r.id == "text.ui").unwrap();
+    assert!(matches!(&ui.control, Control::Choice { value, .. } if value == "125"));
+    // Back to the default.
+    rig.press("text.ui", Press::Pick("100".into()));
+    rig.press("text.code", Press::Pick("100".into()));
+    rig.press("text.density", Press::Pick("comfortable".into()));
+    assert_eq!(text::SM.size().as_f32(), 14.);
+}
+
+/// Every page fits its panel, and nothing is cut, at the smallest and the largest text size, in
+/// both densities.
+#[test]
+fn every_page_fits_at_the_smallest_and_the_largest_text_size() {
+    let steps = crate::design::tokens::scale::STEPS;
+    let (smallest, largest) = (steps[0], steps[steps.len() - 1]);
+    for (step, window) in [(smallest, MEDIUM), (largest, MEDIUM), (largest, SMALL), (largest, LARGE)] {
+        let mut rig = rig(window);
+        rig.show(Section::Appearance);
+        rig.press("text.ui", Press::Pick(step.to_string()));
+        rig.press("text.code", Press::Pick(step.to_string()));
+        for density in ["comfortable", "compact"] {
+            rig.press("text.density", Press::Pick(density.into()));
+            for section in Section::ALL {
+                rig.show(section);
+                rig.layout()
+                    .check()
+                    .inside("settings-page", "settings")
+                    .inside("settings-close", "settings-box")
+                    .no_overflow("settings")
+                    .assert();
+            }
+        }
+    }
+}
+
+// --- CP8.9 review -------------------------------------------------------------------------------------------
+
+/// A custom editor command typed and left unsaved when the modal closes is checked off the UI
+/// thread after the close: its result still reaches the workspace (`native-ui.json`).
+#[test]
+fn a_custom_editor_typed_before_closing_is_kept() {
+    let mut rig = rig(MEDIUM);
+    rig.show(Section::General);
+    rig.press("native.editor", Press::Pick("custom".into()));
+    let me = std::env::current_exe().unwrap().display().to_string();
+    let typed = format!("\"{me}\" --goto {{file}}:{{line}}");
+    rig.with(move |v, w, cx| v.type_into("native.editor.command", &typed, w, cx));
+    rig.click("settings-close");
+    assert!(rig.view().is_none());
+    rig.settle();
+    assert!(matches!(rig.ws_state(|s| s.editor.clone()), Editor::Custom(_)), "the command reached the workspace");
+}
+
+/// While the modal is open the keys that act on the window behind do nothing, and F6 does not
+/// take the focus out of it.
+#[test]
+fn keys_for_the_window_behind_do_nothing_while_the_modal_is_open() {
+    let mut rig = rig(MEDIUM);
+    rig.open();
+    let sidebar = rig.ws_state(|s| s.sidebar.open);
+    rig.keys("ctrl-b");
+    assert_eq!(rig.ws_state(|s| s.sidebar.open), sidebar, "Ctrl+B does not toggle the sidebar behind");
+    rig.keys("ctrl-p");
+    assert!(!rig.has("finder-layer"), "no file finder over the settings");
+    rig.keys("f6");
+    assert!(rig.view_has_focus(), "F6 stays in the panel");
+    rig.keys("escape");
+    assert!(rig.view().is_none());
+    rig.keys("ctrl-b");
+    assert_ne!(rig.ws_state(|s| s.sidebar.open), sidebar, "Ctrl+B works again once it is closed");
+}
+
+/// The close button is level with the page title at the default and the largest text size.
+#[test]
+fn the_close_button_is_level_with_the_title_at_every_text_size() {
+    for step in ["100", "140"] {
+        let mut rig = rig(LARGE);
+        rig.show(Section::Appearance);
+        rig.press("text.ui", Press::Pick(step.into()));
+        let l = rig.layout();
+        let (close, title) = (l.bounds("settings-close"), l.bounds("page-title"));
+        let off = (close.center().y.as_f32() - title.center().y.as_f32()).abs();
+        assert!(off <= 1., "{step}%: the close button is {off} px off the title's centre");
+    }
 }

@@ -820,8 +820,8 @@ fn branch_line(name: SharedString, palette: &Palette) -> AnyElement {
         .min_w_0()
         .px(px(12.))
         .pt(px(6.))
-        .text_size(text::XS.size)
-        .line_height(text::XS.line_height)
+        .text_size(text::XS.size())
+        .line_height(text::XS.line_height())
         .text_color(palette.muted_foreground.hsla())
         .child(
             div()
@@ -941,7 +941,7 @@ impl Render for ComposerView {
                     .px(px(16.))
                     .pt(px(16.))
                     .pb(px(8.))
-                    .text_size(text::SM.size)
+                    .text_size(text::SM.size())
                     .text_color(palette.foreground.hsla())
                     .children(strip)
                     .child(
@@ -1079,8 +1079,8 @@ impl ComposerView {
                                 .flex_1()
                                 .min_w_0()
                                 .truncate()
-                                .text_size(text::XS.size)
-                                .line_height(text::XS.line_height)
+                                .text_size(text::XS.size())
+                                .line_height(text::XS.line_height())
                                 .text_color(palette.muted_foreground.hsla())
                                 .child(says.clone())
                                 .probe_text(says),
@@ -1251,8 +1251,8 @@ impl ComposerView {
                 .border_color(palette.border.hsla())
                 .bg(palette.message_surface.hsla())
                 .text_color(palette.message_foreground.hsla())
-                .text_size(text::SM.size)
-                .line_height(text::SM.line_height)
+                .text_size(text::SM.size())
+                .line_height(text::SM.line_height())
                 .line_clamp(2)
                 .child(SharedString::from(item.text.clone()))
                 .probe();
@@ -1263,7 +1263,7 @@ impl ComposerView {
                     .gap(px(4.))
                     .child(
                         div()
-                            .text_size(text::XS.size)
+                            .text_size(text::XS.size())
                             .text_color(palette.foreground.hsla())
                             .child("Editing in the composer"),
                     )
@@ -1496,7 +1496,7 @@ impl ComposerView {
             .text_color(palette.popover_foreground.hsla())
             .child(
                 div()
-                    .text_size(text::XS.size)
+                    .text_size(text::XS.size())
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(palette.muted_foreground.hsla())
                     .child("Permissions"),
@@ -1518,7 +1518,7 @@ impl ComposerView {
                     .child(
                         div()
                             .id("mode-name")
-                            .text_size(text::SM.size)
+                            .text_size(text::SM.size())
                             .text_color(if shown == current {
                                 palette.foreground.hsla()
                             } else {
@@ -1531,7 +1531,7 @@ impl ComposerView {
                         div()
                             .id("mode-description")
                             .min_h(px(32.))
-                            .text_size(text::XS.size)
+                            .text_size(text::XS.size())
                             .line_height(px(16.))
                             .text_color(palette.muted_foreground.hsla())
                             .child(shown.description())
@@ -1627,7 +1627,7 @@ impl ComposerView {
                     .flex_shrink_0()
                     .rounded(radius::MD)
                     .cursor_pointer()
-                    .text_size(text::SM.size)
+                    .text_size(text::SM.size())
                     .text_color(palette.foreground.hsla())
                     .hover(|s| s.bg(palette.accent.hsla()))
                     .on_click(move |_, window, cx| {
@@ -1645,7 +1645,7 @@ impl ComposerView {
                     )
                     .child(
                         div()
-                            .text_size(text::XXS2.size)
+                            .text_size(text::XXS2.size())
                             .text_color(palette.muted_foreground.hsla())
                             .child(SharedString::from(provider)),
                     )
@@ -1673,7 +1673,7 @@ impl ComposerView {
                 .px(px(12.))
                 .rounded(radius::MD)
                 .cursor_pointer()
-                .text_size(text::SM.size)
+                .text_size(text::SM.size())
                 .text_color(palette.foreground.hsla())
                 .hover(|s| s.bg(palette.accent.hsla()))
                 .on_click(move |_, _, cx| view.update(cx, |this, cx| this.pick_effort(id, cx)))
@@ -1742,7 +1742,7 @@ impl ComposerView {
                                         .id("model-status")
                                         .px(px(12.))
                                         .py(px(8.))
-                                        .text_size(text::XS.size)
+                                        .text_size(text::XS.size())
                                         .text_color(palette.muted_foreground.hsla())
                                         .child(status),
                                 )
@@ -1764,7 +1764,7 @@ impl ComposerView {
                         div()
                             .px(px(12.))
                             .py(px(8.))
-                            .text_size(text::XS.size)
+                            .text_size(text::XS.size())
                             .text_color(palette.muted_foreground.hsla())
                             .child(format!("Reasoning effort: {}", effort_label(picked))),
                     )
@@ -1797,8 +1797,8 @@ pub fn hero(
                 .id("new-thread-headline")
                 .px(px(16.))
                 .pb(px(8.))
-                .text_size(text::XL2.size)
-                .line_height(text::XL2.line_height)
+                .text_size(text::XL2.size())
+                .line_height(text::XL2.line_height())
                 .text_color(palette.foreground.hsla())
                 .child(headline)
                 .probe(),
@@ -1844,7 +1844,7 @@ fn chip(
         .w_full()
         .overflow_hidden()
         .rounded(radius::MD)
-        .text_size(text::SM.size)
+        .text_size(text::SM.size())
         .text_color(fg)
         .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
         .styles(move |s| s.selected(move |s| s.bg(hover_bg).text_color(hover_fg)))

@@ -529,8 +529,8 @@ fn chip(id: &'static str, palette: &Palette) -> gpui_kit::Stateful<gpui_kit::Div
         .h(px(20.))
         .px(px(6.))
         .rounded(radius::MD)
-        .text_size(text::XS.size)
-        .line_height(text::XS.line_height)
+        .text_size(text::XS.size())
+        .line_height(text::XS.line_height())
         .text_color(palette.muted_foreground.hsla())
 }
 

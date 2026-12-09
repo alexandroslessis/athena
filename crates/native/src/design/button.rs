@@ -469,7 +469,7 @@ impl RenderOnce for Button {
                 row.child(
                     div()
                         .id("label")
-                        .text_size(size.text().size)
+                        .text_size(size.text().size())
                         .child(label.clone())
                         .probe_text(label),
                 )
@@ -479,7 +479,7 @@ impl RenderOnce for Button {
                     div()
                         .id("hint")
                         .opacity(0.6)
-                        .text_size(text::XXS2.size)
+                        .text_size(text::XXS2.size())
                         .child(hint.clone())
                         .probe_text(hint),
                 )
@@ -499,7 +499,7 @@ impl RenderOnce for Button {
             .border_color(colors.border.hsla())
             .bg(colors.background.hsla())
             .text_color(colors.foreground.hsla())
-            .text_size(size.text().size)
+            .text_size(size.text().size())
             .when(!self.disabled, |b| {
                 b.hover(move |s| s.bg(hover_bg.hsla()).text_color(hover_fg.hsla()))
                     .active(move |s| s.bg(pressed_bg.hsla()).text_color(hover_fg.hsla()))

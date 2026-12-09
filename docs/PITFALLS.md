@@ -416,8 +416,15 @@ ACP mode (`--acp`, [docs/acp/](acp/README.md)):
   `Assets`, or an icon outside the default set fails to load. Kit's `Icon::with_size` needs
   `component::Sizable` in scope.
 - **Text needs a line height.** GPUI's default line height is about 1.6x the font size, so a 12 px
-  label in a 16 px row overflows it by 3 px in the dump: set `.line_height(text::XS.line_height)`
+  label in a 16 px row overflows it by 3 px in the dump: set `.line_height(text::XS.line_height())`
   together with `.text_size(..)`.
+- **Text sizes are read at render, and follow the user (CP8.9).** `text::SM.size()` and
+  `.line_height()` scale with Settings ▸ Appearance's text size (90 to 140 %), held in a
+  `thread_local` (`design/tokens.rs`, `scale`) that the workspace sets at start, on a change and
+  on each render; a test sets it through `UiState::text` (each test is its own thread). Read them
+  in `render`, never in a `const` or on a background thread (it reads 100 % there). A fixed row
+  height that holds text must grow with it (`thread/cards.rs` `line_h()`: a fixed 18 px row cut
+  the 140 % step's 17 px text); a layout test at the largest step finds the rest.
 - **Hover holds toasts.** While the pointer is over the toast stack none expires (t3code's
   behaviour); a test that ticks the clock must move the pointer away first. Dismissing the last
   toast under the pointer removes the stack, so no "pointer left" arrives: `Toasts::dismiss` ends

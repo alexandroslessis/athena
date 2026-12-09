@@ -848,3 +848,64 @@ fn the_sidebar_footer_has_no_theme_button() {
     assert!(l.get("settings").is_ok() && l.get("usage").is_ok());
     assert!(l.get("theme").is_err(), "no theme button in the sidebar");
 }
+
+/// CP8.9, finding 8: the frame with a thread, the right panel and the drawer open fits at the
+/// smallest and the largest text size, in both densities, and the text really is that size.
+#[core::prelude::v1::test]
+fn the_frame_fits_at_the_smallest_and_the_largest_text_size() {
+    use crate::design::tokens::scale;
+    let steps = scale::STEPS;
+    for step in [steps[0], steps[steps.len() - 1]] {
+        for density in [scale::Density::Comfortable, scale::Density::Compact] {
+            for window in [MEDIUM, LARGE] {
+                let mut cx = headless_app();
+                let mut state = UiState::default();
+                state.right_panel.open = true;
+                state.drawer.open = true;
+                state.text = ui_state::TextPrefs { ui: step, code: step, density };
+                let handle = open(&mut cx, window, state);
+                with(&mut cx, handle, |ws, _, cx| {
+                    let id = ws.model().read(cx).snapshot().threads[0].id.clone();
+                    ws.model().clone().update(cx, |m, cx| m.open(&id, cx));
+                });
+                cx.run_until_parked();
+                draw(&mut cx, handle);
+                draw(&mut cx, handle);
+                assert_eq!(scale::percent(scale::Kind::Ui), step, "the workspace put the size in force");
+                let l = layout(&mut cx, handle);
+                let mut check = l.check();
+                check.inside("sidebar", "workspace");
+                check.inside("main", "workspace");
+                check.inside("composer", "main");
+                check.inside("titlebar", "workspace");
+                check.no_overflow("titlebar");
+                check.no_overflow("sidebar");
+                check.assert();
+            }
+        }
+    }
+}
+
+/// The text size and the remembered section come back from `native-ui.json`.
+#[core::prelude::v1::test]
+fn the_text_size_and_settings_section_survive_a_restart() {
+    let dir = tempdir().unwrap();
+    let mut state = UiState::default();
+    state.text = ui_state::TextPrefs { ui: 125, code: 90, density: crate::design::tokens::scale::Density::Compact };
+    state.settings_section = Some("usage".into());
+    state.save(dir.path()).unwrap();
+    let loaded = UiState::load(dir.path());
+    assert_eq!(loaded.text, state.text);
+    assert_eq!(loaded.settings_section.as_deref(), Some("usage"));
+    // A hand-edited size lands on a step; a bad one on the default.
+    std::fs::write(
+        UiState::path(dir.path()),
+        r#"{"text":{"ui":128,"code":95,"density":"compact"}}"#,
+    )
+    .unwrap();
+    let loaded = UiState::load(dir.path());
+    assert_eq!((loaded.text.ui, loaded.text.code), (125, 90));
+    std::fs::write(UiState::path(dir.path()), r#"{"text":{"ui":"big"}}"#).unwrap();
+    let loaded = UiState::load(dir.path());
+    assert_eq!(loaded.text, ui_state::TextPrefs::default().sanitized());
+}

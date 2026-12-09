@@ -107,6 +107,11 @@ pub struct Metrics {
 }
 
 impl Metrics {
+    /// The font size at the user's code text size (CP8.9).
+    pub fn size() -> Pixels {
+        px((FONT_SIZE * crate::design::tokens::scale::factor(crate::design::tokens::scale::Kind::Code)).round())
+    }
+
     /// The theme's monospace font at [`FONT_SIZE`]: the cell is the width of `m` and 1.2 lines.
     pub fn measure(window: &Window, cx: &mut App) -> Self {
         let family = Fonts::install(cx).mono;
@@ -118,16 +123,17 @@ impl Metrics {
             "MS Gothic".into(),
             "Malgun Gothic".into(),
         ]));
-        let font_size = px(FONT_SIZE);
+        let font_size = Self::size();
+        let base = font_size.as_f32();
         let text = window.text_system();
         let id = text.resolve_font(&font);
         let cell_w = text
             .advance(id, font_size, 'm')
             .map(|s| s.width.as_f32())
-            .unwrap_or(FONT_SIZE * 0.55);
+            .unwrap_or(base * 0.55);
         let ascent = text.ascent(id, font_size).as_f32();
         let descent = text.descent(id, font_size).as_f32().abs();
-        let cell_h = (ascent + descent).ceil().max((FONT_SIZE * 1.2).round());
+        let cell_h = (ascent + descent).ceil().max((base * 1.2).round());
         Self {
             font,
             font_size,
@@ -925,7 +931,7 @@ impl TerminalView {
                 .top(px(PAD_Y))
                 .left(px(PAD_X))
                 .right(px(PAD_X))
-                .text_size(text::XS.size)
+                .text_size(text::XS.size())
                 .text_color(palette.destructive.hsla())
                 .child(message)
                 .probe()
@@ -955,7 +961,7 @@ impl TerminalView {
                 .border_1()
                 .border_color(palette.border.hsla())
                 .bg(palette.popover.hsla())
-                .text_size(text::XS.size)
+                .text_size(text::XS.size())
                 .text_color(palette.foreground.hsla())
                 .cursor_pointer()
                 .hover(move |s| s.bg(palette.accent.hsla()))
@@ -1004,7 +1010,7 @@ struct Frame {
 impl Render for TerminalView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = TermColors::of(cx.design_theme());
-        if self.metrics.is_none() {
+        if self.metrics.as_ref().is_none_or(|m| m.font_size != Metrics::size()) {
             self.metrics = Some(Metrics::measure(window, cx));
         }
         let metrics = self.metrics.clone().expect("measured above");

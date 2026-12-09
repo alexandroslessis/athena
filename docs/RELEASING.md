@@ -1,5 +1,9 @@
 # Releasing: the Windows installer
 
+> **Phase 9 CP9.1 (2026-12-09): there is no installer build right now.** This file describes the
+> Tauri NSIS bundle, retired with the Tauri app; `scripts/build-installer.ps1` stops with an
+> explanation. See `docs/native-ui/progress/phase-9.md` (CP9.1, "The installer").
+
 (For people: the step-by-step version is [INSTALLER-TUTORIAL.md](INSTALLER-TUTORIAL.md). Keep the
 two in step when the build changes.)
 

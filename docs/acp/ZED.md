@@ -9,14 +9,14 @@ machine (`%LOCALAPPDATA%\Programs\Zed`) and Zed's source (`../zed`,
 1. Build the exe (or use the installed one):
    ```powershell
    $env:CARGO_TARGET_DIR = "target/claude"
-   cargo build -p hermes-desktop
+   cargo build -p hermes-acp
    ```
 2. In Zed: command palette → `zed: open settings file` (`%APPDATA%\Zed\settings.json`), add:
    ```jsonc
    "agent_servers": {
      "Hermes (rs)": {
        "type": "custom",
-       "command": "C:\\Users\\alexandros\\repos\\hermes-rs\\target\\claude\\debug\\hermes-desktop.exe",
+       "command": "C:\\Users\\alexandros\\repos\\hermes-rs\\target\\claude\\debug\\hermes-acp.exe",
        "args": [],
        "env": {
          // Optional. Without it the agent uses the desktop app's data (%APPDATA%\hermes-rs):
@@ -49,7 +49,7 @@ from both apps at once (README decision D5; Phase 5 may add a guard).
 - **Zed caches the agent process** per window: after rebuilding the exe, close the threads and
   restart Zed (or the agent fails to start because the exe is locked by the old process: the
   build reports "Access is denied" — close Zed's Hermes threads first).
-- More detail on our side: `"RUST_LOG": "info,hermes_desktop::acp=debug"` in the `env` above.
+- More detail on our side: `"RUST_LOG": "info,hermes_acp::acp=debug"` in the `env` above.
 
 ## Checklists for the user (one per phase)
 

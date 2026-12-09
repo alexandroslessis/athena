@@ -51,7 +51,8 @@ ignore.workspace = true
 notify = "8.2.2"
 # Pinned exactly (AGENTS.md ground rule 3, the GPUI Kit exception); vendor/SOURCES.md records it.
 # `syntect` highlights fenced code: GPUI Kit's `tree-sitter` features pull tree-sitter 0.26,
-# which Cargo refuses next to crates/highlight's 0.27 (both declare `links = "tree-sitter"`).
+# which Cargo refused next to crates/highlight's 0.27 (both declare `links = "tree-sitter"`; that crate
+# is gone since Phase 9 CP9.1, so switching is now possible, as a decision of its own).
 gpui-kit = { version = "=0.10.0", features = ["syntect"] }
 # The GPUI snapshot crate GPUI Kit 0.10.0 pins (the same exact version), for its offscreen
 # renderer; only with `snapshots`.

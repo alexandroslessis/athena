@@ -1,5 +1,11 @@
 # ACP: using hermes-rs from Zed (and later t3code)
 
+> **Since Phase 9 CP9.1 (2026-12-09)** the agent is its own crate, `crates/acp` (package
+> `hermes-acp`, the one exe `hermes-acp.exe`; the Tauri app and its `hermes-desktop.exe --acp` mode
+> are gone). Paths below under `crates/desktop/src/acp/`, `gateway/`, `hub.rs`, `transcript.rs` and
+> `tests/acp.rs` are now under `crates/acp/`; the gateway there serves only the methods the ACP
+> server calls. The log targets are `hermes_acp::...`.
+
 Status: **phases 0-5 built** (2026-11-10/11), checked by the test suite and, for the basics, by
 the user in Zed (the checklists in [ZED.md](ZED.md)); phase 6 (t3code) is built ([T3CODE.md](T3CODE.md)). This folder
 is the plan and the reference: read it before changing the code, and keep it true.

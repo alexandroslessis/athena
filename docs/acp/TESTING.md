@@ -1,5 +1,11 @@
 # Testing ACP
 
+> **Since Phase 9 CP9.1 (2026-12-09)** the agent is its own crate, `crates/acp` (package
+> `hermes-acp`, the one exe `hermes-acp.exe`; the Tauri app and its `hermes-desktop.exe --acp` mode
+> are gone). Paths below under `crates/desktop/src/acp/`, `gateway/`, `hub.rs`, `transcript.rs` and
+> `tests/acp.rs` are now under `crates/acp/`; the gateway there serves only the methods the ACP
+> server calls. The log targets are `hermes_acp::...`.
+
 Four layers, in order of preference. The first two run in `cargo test` and are the gate for every
 commit; the probe is for debugging; Zed is the user's check.
 
@@ -13,8 +19,8 @@ commit; the probe is for debugging; Zed is the user's check.
 Build and run (from the repo root, PowerShell):
 ```powershell
 $env:CARGO_TARGET_DIR = "target/claude"
-cargo test -p hermes-desktop acp            # unit tests whose names contain "acp" + module tests
-cargo test -p hermes-desktop --test acp     # the black-box tests (builds the exe first)
+cargo test -p hermes-acp --lib              # the unit and module tests
+cargo test -p hermes-acp --test acp         # the black-box tests (builds the exe first)
 ```
 
 ## 1. Unit tests
@@ -177,7 +183,7 @@ the per-phase checklists are in [ZED.md](ZED.md).
 
 ```powershell
 $env:CARGO_TARGET_DIR = "target/claude"
-cargo test -p hermes-desktop                    # includes tests/acp.rs
+cargo test -p hermes-acp                        # includes tests/acp.rs
 cargo test -p hermes_runtime --test turns       # if the runtime changed
 cargo build --workspace
 ```

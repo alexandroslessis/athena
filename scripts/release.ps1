@@ -5,16 +5,17 @@
 #
 # What it does, in order (it stops at the first problem, before building anything it can):
 #   1. Checks: the GitHub CLI (`gh`) is installed and signed in; the working tree is clean; you are
-#      on `main` and everything is pushed; the version in tauri.conf.json, crates/desktop/Cargo.toml
-#      and Cargo.lock agree; the tag `v<version>` doesn't exist yet.
-#   2. Builds Hermes's frontend (scripts/build-hermes-webapp.ps1) and the installer with both apps
-#      (scripts/build-installer.ps1: Tauri's NSIS bundle plus hermes-native.exe), into -TargetDir
-#      (default target\release-build; theirs never locks a running app).
+#      on `main` and everything is pushed; the version in crates/native/Cargo.toml,
+#      crates/acp/Cargo.toml and Cargo.lock agree; the tag `v<version>` doesn't exist yet.
+#   2. Builds the installer (scripts/build-installer.ps1) into -TargetDir (default
+#      target\release-build; theirs never locks a running app). NOTE (Phase 9 CP9.1): there is no
+#      installer build since the Tauri app was retired; build-installer.ps1 stops with an
+#      explanation, so a release stops there too (docs/native-ui/progress/phase-9.md).
 #   3. Writes a SHA-256 file next to the installer and creates the release `v<version>` on the
 #      commit you are on, with both files attached. Release notes: -Notes <file>, else GitHub's
 #      generated list of what changed since the last release.
 #
-# The version comes from crates/desktop/Cargo.toml (raise it first with scripts/bump-version.ps1).
+# The version comes from crates/native/Cargo.toml (raise it first with scripts/bump-version.ps1).
 # -DryRun does the checks that don't need `gh`, builds nothing, and prints what it would run.
 # -SkipBuild publishes an installer that is already in -TargetDir (a rerun after a failed upload).
 # -Draft creates the release unpublished, for a last look on github.com.
@@ -35,16 +36,18 @@ function Fail([string]$Message) { Write-Error $Message }
 function Step([string]$Message) { Write-Output "==> $Message" }
 
 # --- the version, and that every file agrees on it ---------------------------------------------
-$cargoToml = Get-Content (Join-Path $root 'crates\desktop\Cargo.toml') -Raw
-if ($cargoToml -notmatch '(?m)^version = "([^"]+)"') { Fail 'No version in crates/desktop/Cargo.toml.' }
+$cargoToml = Get-Content (Join-Path $root 'crates\native\Cargo.toml') -Raw
+if ($cargoToml -notmatch '(?m)^version = "([^"]+)"') { Fail 'No version in crates/native/Cargo.toml.' }
 $version = $Matches[1]
-$tauriConf = Get-Content (Join-Path $root 'crates\desktop\tauri.conf.json') -Raw | ConvertFrom-Json
-if ($tauriConf.version -ne $version) {
-    Fail "tauri.conf.json says $($tauriConf.version), Cargo.toml says $version. Run scripts/bump-version.ps1."
+$acpToml = Get-Content (Join-Path $root 'crates\acp\Cargo.toml') -Raw
+if ($acpToml -notmatch '(?m)^version = "([^"]+)"' -or $Matches[1] -ne $version) {
+    Fail "crates/acp/Cargo.toml disagrees with crates/native/Cargo.toml ($version). Run scripts/bump-version.ps1."
 }
 $lock = Get-Content (Join-Path $root 'Cargo.lock') -Raw
-if ($lock -notmatch '(?m)name = "hermes-desktop"\r?\nversion = "([^"]+)"' -or $Matches[1] -ne $version) {
-    Fail "Cargo.lock disagrees with Cargo.toml ($version). Run scripts/bump-version.ps1."
+foreach ($package in @('hermes-native', 'hermes-acp')) {
+    if ($lock -notmatch "(?m)name = `"$package`"\r?\nversion = `"([^`"]+)`"" -or $Matches[1] -ne $version) {
+        Fail "Cargo.lock disagrees with Cargo.toml for $package ($version). Run scripts/bump-version.ps1."
+    }
 }
 $tag = "v$version"
 Step "Releasing Hermes $version as $tag"
@@ -76,16 +79,14 @@ if ($gh -and -not $DryRun) {
 }
 
 # --- build -------------------------------------------------------------------------------------
+# The Tauri bundle's name; the installer that replaces it (CP9.1: none yet) sets its own.
 $installer = Join-Path $TargetDir "release\bundle\nsis\Hermes_${version}_x64-setup.exe"
 if ($SkipBuild) {
     if (-not (Test-Path $installer)) { Fail "-SkipBuild, but there is no installer at $installer" }
 } elseif ($DryRun) {
-    Step "Would build the webapp and the installer into $TargetDir"
+    Step "Would build the installer into $TargetDir"
 } else {
-    Step 'Building Hermes''s frontend'
-    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'build-hermes-webapp.ps1')
-    if ($LASTEXITCODE -ne 0) { Fail 'The frontend build failed.' }
-    Step 'Building both apps and the installer (the first build takes 20+ minutes)'
+    Step 'Building the installer'
     & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'build-installer.ps1') -TargetDir $TargetDir
     if ($LASTEXITCODE -ne 0) { Fail 'The installer build failed.' }
     if (-not (Test-Path $installer)) { Fail "The build finished but $installer is not there." }

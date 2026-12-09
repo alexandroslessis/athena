@@ -1,5 +1,9 @@
 # hermes-rs
 
+> **Phase 9 in progress (2026-12-09):** the Tauri app described below is retired (CP9.1); the app
+> is the native one (`hermes-native.exe`), plus `hermes-acp.exe` for editors. This README is
+> rewritten in CP9.3.
+
 A Windows desktop re-implementation of the [Hermes agent](https://github.com/NousResearch/hermes-agent)
 in Rust: an agent with persistent memory and a self-improvement loop (skills, background
 review, curator), Hermes's own desktop frontend, and OpenAI-compatible model providers.

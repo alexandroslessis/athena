@@ -925,6 +925,34 @@ the plan before it:
 
 ### CP9.1 — Retire the Tauri app and the old code (M)
 
+**Status (2026-12-09):** steps 1, 2 and 4 **built and reviewed** (Opus 5.5; `progress/phase-9.md`, CP9.1). Step 3's
+installer is **deferred to CP9.5 by the user's decision** (2026-12-09): the only installer was Tauri's NSIS bundle, so
+there is no installer build until CP9.5 writes a standalone NSIS one; `build-installer.ps1` explains and exits 1,
+`release.ps1` stops there, `bump-version.ps1` works.
+
+**Follow-ups from CP9.1 (review, 2026-12-09):**
+- *Hermes-specific code left for CP9.2 to delete or rename* (the user wants no dependency on Hermes): the Hermes
+  importer (`crates/core/src/hermes_import.rs`; `/import-hermes` in `crates/core/src/commands.rs`; the native
+  Settings import page: `crates/native/src/settings/backend.rs` `scan_import`/`Op::ImportAll`, `api.rs`
+  `ImportScan`, `mod.rs`, `pages.rs`, `fixture.rs`, `tests.rs`, any snapshot of the page) is **deleted**, not renamed (it reads
+  the original Hermes's data: `HERMES_HOME`, `%LOCALAPPDATA%\hermes`, `~\.hermes`); `prompts/hermes/` (extracted
+  from Hermes) and `skills/` + `assets/skills/` (from Hermes: `skills/SOURCE.md`,
+  `assets/skills/LICENSE-hermes`; the Hermes-operating skills `autonomous-ai-agents/hermes-agent` and
+  `hermes-tools-guide` are dropped); the `.hermes` project folders and `HERMES_*` variables (step 2);
+  `crates/memory/src/threats.rs`'s `~/.hermes/.env` pattern; the `//! Hermes: <file>` port headers in about 65
+  modules and the `tui_gateway` / `hermes_cli` names in `crates/acp`'s comments (reworded or dropped: they cite a
+  source nobody follows any more; the licence attribution stays in `THIRD_PARTY_NOTICES.md`).
+- *The ACP gateway onto the core: a checkpoint of its own after Phase 9 (not CP9.2).* `crates/acp` still drives the
+  page's gateway in-process (`Gateway::call("prompt.submit")` ...) and translates its `tui_gateway` event frames
+  (`acp/translate.rs`). Rewriting `acp/server.rs` (1,234 lines) and `acp/translate.rs` (846) straight onto
+  `hermes_core`'s typed calls and `CoreEvent`s would delete `gateway/`, `hub.rs`, `transcript.rs`, `commands.rs`
+  and `attachments.rs` (about 2,700 more lines). It does not belong in CP9.2: the rename changes names, not
+  behaviour, and the "no Hermes left" check is satisfied by rewording comments (the method and event names
+  carry no "hermes"); the frames are now an internal format with no Hermes code behind them, so nothing depends
+  on Hermes; and the rewrite is behaviour work on an agent the user relies on, guarded by 68 black-box tests,
+  which should not land in the release phase right before v0.5. So: after v0.5, as its own checkpoint (the 68
+  tests in `crates/acp/tests/acp.rs` unchanged as the acceptance test).
+
 1. Find what `crates/core`, `crates/native`, `crates/runtime` and the other crates still take from
    `crates/desktop` (shared types, the ACP agent in `src/acp` and `src/bin/hermes-acp.rs`).
    Move the ACP agent into a new crate `crates/acp` (binary `hermes-acp` for now: the rename is
@@ -1013,7 +1041,20 @@ the plan before it:
 1. The whole-phase pass: `scripts/check-names.ps1` clean, the docs link check, `cargo build
    --workspace --locked`, every test suite, `scripts/native/check.ps1`, the native live checks and
    the a11y check; the installer built into `target/claude` (not released), installed to a scratch
-   folder and started once to confirm shortcuts, icon and data folder name; the release version
+   folder and started once to confirm shortcuts, icon and data folder name. **The installer is
+   written here** (the user's decision, 2026-12-09; CP9.1 left none): a standalone NSIS script,
+   adapted from the old Tauri template (`git show 1e1ba8f:crates/desktop/nsis/installer.nsi`)
+   without Tauri's include files and `nsis_tauri_utils` plugin: a per-user install (no admin) of
+   the app and the ACP binary (`athena.exe`, `athena-acp.exe` after CP9.2) and the notices, Start
+   menu and desktop shortcuts carrying the application id (`app_id.rs`), the "Installed apps"
+   entry, and an uninstaller. `scripts/build-installer.ps1` builds the release exes and runs
+   `makensis`; it first checks that `makensis` is found (on `PATH`, or under
+   `%LOCALAPPDATA%\tauri\NSIS\` where Tauri's CLI left NSIS 3 on this machine) and, if not, stops
+   and says how to get it (`winget install NSIS.NSIS`, or https://nsis.sourceforge.io). A test
+   replaces the one CP9.1 deleted from `app_id.rs`: the script registers the same application id
+   and every file it names exists. `release.ps1` then works again (its installer path follows the
+   script's output name). The release version
+   proposed (0.5.0) and `CHANGELOG.md` written (not tagged, not published).
    proposed (0.5.0) and `CHANGELOG.md` written (not tagged, not published).
 2. The repository rename, prepared and not done by an agent: `docs/RENAMING.md` (deleted after) with
    the exact steps for the user: close the app and the worktrees, rename the GitHub repository to

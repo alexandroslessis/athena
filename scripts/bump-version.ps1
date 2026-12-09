@@ -2,9 +2,8 @@
 #
 #   powershell -File scripts/bump-version.ps1 -Version 0.3.0 [-Commit]
 #
-# - crates/desktop/tauri.conf.json  ("version": the installer's file name and Windows' "Installed apps")
-# - crates/desktop/Cargo.toml       (the package version)
-# - crates/native/Cargo.toml        (the native app's About page)
+# - crates/native/Cargo.toml        (the app's version: its About page, the release's tag)
+# - crates/acp/Cargo.toml           (the ACP agent's version, which it reports to an editor)
 # - Cargo.lock                      (both packages' entries, so `cargo build --locked` stays valid)
 #
 # With -Commit it commits them as "Version X.Y.Z". Run it from a clean working tree.
@@ -29,15 +28,14 @@ function Set-First([string]$Path, [string]$Pattern, [string]$Replacement) {
     [System.IO.File]::WriteAllText($Path, $regex.Replace($text, $Replacement, 1), $utf8)
 }
 
-Set-First (Join-Path $root 'crates\desktop\tauri.conf.json') '"version":\s*"[^"]*"' "`"version`": `"$Version`""
-Set-First (Join-Path $root 'crates\desktop\Cargo.toml') '(?m)^version = "[^"]*"' "version = `"$Version`""
-Set-First (Join-Path $root 'Cargo.lock') '(name = "hermes-desktop"\r?\nversion = ")[^"]*(")' "`${1}$Version`${2}"
+Set-First (Join-Path $root 'crates\acp\Cargo.toml') '(?m)^version = "[^"]*"' "version = `"$Version`""
+Set-First (Join-Path $root 'Cargo.lock') '(name = "hermes-acp"\r?\nversion = ")[^"]*(")' "`${1}$Version`${2}"
 Set-First (Join-Path $root 'crates\native\Cargo.toml') '(?m)^version = "[^"]*"' "version = `"$Version`""
 Set-First (Join-Path $root 'Cargo.lock') '(name = "hermes-native"\r?\nversion = ")[^"]*(")' "`${1}$Version`${2}"
 
-Write-Output "Version is now $Version for both apps (tauri.conf.json, the two Cargo.toml files and Cargo.lock)."
+Write-Output "Version is now $Version for the app and the ACP agent (the two Cargo.toml files and Cargo.lock)."
 if ($Commit) {
-    git -C $root add crates/desktop/tauri.conf.json crates/desktop/Cargo.toml crates/native/Cargo.toml Cargo.lock
+    git -C $root add crates/acp/Cargo.toml crates/native/Cargo.toml Cargo.lock
     git -C $root commit -m "Version $Version"
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 } else {

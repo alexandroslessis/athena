@@ -1,5 +1,10 @@
 # Architecture
 
+> **Phase 9 CP9.1 (2026-12-09):** the Tauri page, its server and `crates/desktop` are gone; the app
+> is `crates/native` over `hermes_core`, and the ACP agent with the gateway it drives is
+> `crates/acp`. What this file says about the page and its protocol is history until CP9.3
+> rewrites it.
+
 How a click in the window becomes a model request and a tool call, and where each piece lives.
 Read [AGENTS.md](../AGENTS.md) first.
 

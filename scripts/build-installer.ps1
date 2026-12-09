@@ -1,56 +1,27 @@
-# Builds the Windows installer with both apps in it: the Tauri app (hermes-desktop.exe and
-# hermes-acp.exe, as before) and the native app (hermes-native.exe) beside them. It does not run
-# or install anything.
+# Builds the Windows installer. NOT AVAILABLE since Phase 9 CP9.1 (2026-12-09): it stops with
+# an explanation and builds nothing.
 #
-#   powershell -File scripts/build-installer.ps1 [-TargetDir <folder>] [-TauriCli <tauri.js>]
+#   powershell -File scripts/build-installer.ps1 [-TargetDir <folder>]
 #
-# 1. Builds hermes-native in release and copies it to target\native-bundle\ (the fixed place
-#    crates\desktop\tauri.native.conf.json bundles it from).
-# 2. Runs Tauri's bundler with that overlay: <TargetDir>\release\bundle\nsis\Hermes_<v>_x64-setup.exe.
-#
-# Prerequisite: Hermes's frontend is built (scripts\build-hermes-webapp.ps1). -TargetDir defaults to
-# target\release-build, which never locks a running app. -TauriCli runs an already downloaded CLI
-# (its tauri.js) instead of `npx -y @tauri-apps/cli@2`.
+# Until CP9.1 the installer was Tauri's NSIS bundle of the Tauri app (crates/desktop: its
+# Handlebars NSIS template crates/desktop/nsis/installer.nsi, rendered by Tauri's CLI together with
+# Tauri's own NSIS include files and plugin), with hermes-native.exe added to it as an overlay
+# (CP8.1). CP9.1 retired the Tauri app, and with it the only installer the native app had: there
+# is no Tauri-free installer in the repository yet (the WiX file installer/hermes-rs.wxs packaged
+# the frozen GPUI app, hermes-rs.exe, and went with it). The old template is in git at 1e1ba8f
+# (crates/desktop/nsis/installer.nsi) for whoever writes the replacement, which must install
+# hermes-native.exe and hermes-acp.exe and put the application id `com.hermes-rs.native`
+# (crates/native/src/app_id.rs) on the Start menu shortcut and in the registry.
+# The user's decision (2026-12-09): a standalone NSIS installer, written in CP9.5
+# (docs/native-ui/PHASES.md, CP9.5 step 1). See docs/native-ui/progress/phase-9.md (CP9.1,
+# "The installer").
 param(
-    [string]$TargetDir = '',
-    [string]$TauriCli = ''
+    [string]$TargetDir = ''
 )
 
-$ErrorActionPreference = 'Stop'
-$root = Split-Path -Parent $PSScriptRoot
-Set-Location $root
-if (-not $TargetDir) { $TargetDir = Join-Path $root 'target\release-build' }
-$TargetDir = [System.IO.Path]::GetFullPath($TargetDir)
-
-$webapp = Join-Path $root 'target\hermes-src\apps\desktop\dist-webapp\index.html'
-if (-not (Test-Path $webapp)) {
-    Write-Error "Hermes's frontend is not built ($webapp). Run scripts\build-hermes-webapp.ps1 first."
-}
-$nodeDir = Join-Path $root 'tools\node'
-if (Test-Path $nodeDir) { $env:PATH = "$nodeDir;$env:PATH" }
-# Absolute: the CLI runs cargo from crates\desktop.
-$env:CARGO_TARGET_DIR = $TargetDir
-
-Write-Output '==> Building the native app (release)'
-cargo build --release --locked -p hermes-native --bin hermes-native
-if ($LASTEXITCODE -ne 0) { Write-Error 'The native app did not build.' }
-$staging = Join-Path $root 'target\native-bundle'
-New-Item -ItemType Directory -Force $staging | Out-Null
-Copy-Item (Join-Path $TargetDir 'release\hermes-native.exe') $staging -Force
-
-Write-Output '==> Building the installer'
-Push-Location (Join-Path $root 'crates\desktop')
-try {
-    if ($TauriCli) {
-        node $TauriCli build --config tauri.native.conf.json
-    } else {
-        npx -y '@tauri-apps/cli@2' build --config tauri.native.conf.json
-    }
-    if ($LASTEXITCODE -ne 0) { Write-Error 'The installer build failed.' }
-} finally {
-    Pop-Location
-}
-$version = (Get-Content (Join-Path $root 'crates\desktop\tauri.conf.json') -Raw | ConvertFrom-Json).version
-$installer = Join-Path $TargetDir "release\bundle\nsis\Hermes_${version}_x64-setup.exe"
-if (-not (Test-Path $installer)) { Write-Error "The build finished but $installer is not there." }
-Write-Output ("==> Built {0} ({1:N1} MB)" -f $installer, ((Get-Item $installer).Length / 1MB))
+# Not Write-Error under 'Stop': that would end the script with a PowerShell error record instead
+# of the message and exit code 1.
+[Console]::Error.WriteLine('There is no installer build since Phase 9 CP9.1 retired the Tauri app ' +
+    '(its NSIS bundle was the installer). A standalone NSIS installer is written in CP9.5. See ' +
+    'docs/native-ui/progress/phase-9.md, CP9.1, "The installer".')
+exit 1

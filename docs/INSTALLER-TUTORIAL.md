@@ -1,5 +1,8 @@
 # Tutorial: making a release
 
+> **Phase 9 CP9.1 (2026-12-09): there is no installer build right now.** The steps below built the
+> Tauri app's installer, which is retired; `scripts/build-installer.ps1` stops with an explanation.
+
 A step-by-step guide to turning the code on `main` into a GitHub Release with
 `Hermes_<version>_x64-setup.exe` attached: the file you download and run on any computer to install
 or update the app. It takes about 20 minutes, most of it waiting for the build. For the background

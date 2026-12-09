@@ -1,4 +1,4 @@
-// Talks to `hermes-desktop.exe --acp` like an editor does and prints every line both ways, for
+// Talks to `hermes-acp.exe` like an editor does and prints every line both ways, for
 // seeing what goes over the wire and for checking a build (debug or release) by hand.
 //
 //   node scripts/acp/acp-probe.mjs --exe <path> --home <data folder> [--cwd <folder>]
@@ -24,7 +24,7 @@ const value = name => {
 const exe = value('exe')
 const home = value('home')
 if (!exe || !home) {
-  console.error('usage: acp-probe.mjs --exe <hermes-desktop.exe> --home <data folder> [--cwd dir] [--prompt text] [--allow] [--forms]')
+  console.error('usage: acp-probe.mjs --exe <hermes-acp.exe> --home <data folder> [--cwd dir] [--prompt text] [--allow] [--forms]')
   process.exit(2)
 }
 const cwd = value('cwd') ?? process.cwd()
@@ -34,7 +34,7 @@ const started = Date.now()
 const stamp = () => `${String(Date.now() - started).padStart(6)}ms`
 let failed = 0
 
-const child = spawn(exe, ['--acp'], {
+const child = spawn(exe, [], {
   env: { ...process.env, HERMES_RS_HOME: home },
   stdio: ['pipe', 'pipe', 'pipe']
 })

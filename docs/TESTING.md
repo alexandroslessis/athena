@@ -1,5 +1,11 @@
 # Testing
 
+> **Phase 9 CP9.1 (2026-12-09):** the Tauri app is gone, and with it `scripts/perf/perf.ps1`, the
+> DevTools tools and the `*-check.mjs` live checks of its page. What still applies: the unit and turn
+> tests, §6 (the native UI: `scripts/native/check.ps1`, `scripts/perf/native-*-check.ps1`,
+> `scripts/native/a11y-check.ps1`) and the ACP tests (`cargo test -p hermes-acp`, docs/acp/TESTING.md).
+> This file is rewritten in CP9.3.
+
 Every feature ships with three layers of evidence, in this order of preference: unit tests in the
 module, a runtime turn test when the agent loop is involved, and a live check script against a
 running instance of the app when the page calls it. Then the user gets a short checklist for what

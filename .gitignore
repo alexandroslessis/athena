@@ -1,5 +1,3 @@
 /target
-/vendor/*/target
 .venv/
 /tools
-/crates/desktop/gen

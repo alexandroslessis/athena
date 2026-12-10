@@ -11,9 +11,9 @@ interface of Athena: one Rust process, GPUI on Windows, over the application lay
 | [PHASES.md](PHASES.md) | What each phase built, and Phase 9 (Athena: rename, one app, docs, user guide, installer) |
 | [reference/t3code/README.md](reference/t3code/README.md) | The t3code screenshots the look was measured against |
 
-Read [AGENTS.md](../../AGENTS.md) first; its ground rules apply here. Status (2026-12-09): Phases 0
-to 8 are built (the user's trial of Phase 8 ended: "these are fine, leave as is"), Phase 9 is under
-way, and the app ships as **v0.5**.
+Read [AGENTS.md](../../AGENTS.md) first; its ground rules apply here. Status (2026-12-10): Phases 0
+to 9 are built (the user's trial of Phase 8 ended: "these are fine, leave as is"; Phase 9 made it
+Athena), and the app ships as **v0.5** (proposed 0.5.0, not released yet).
 
 ## The goal
 

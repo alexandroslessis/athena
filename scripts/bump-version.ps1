@@ -1,10 +1,13 @@
 # Sets the version in every place that must agree, so a release can be tagged:
 #
-#   powershell -File scripts/bump-version.ps1 -Version 0.3.0 [-Commit]
+#   powershell -File scripts/bump-version.ps1 -Version 0.5.0 [-Commit]
 #
 # - crates/native/Cargo.toml        (the app's version: its About page, the release's tag)
 # - crates/acp/Cargo.toml           (the ACP agent's version, which it reports to an editor)
 # - Cargo.lock                      (both packages' entries, so `cargo build --locked` stays valid)
+#
+# Nothing else holds the number: both exes' VERSIONINFO (crates/native/build_resource.rs) and the
+# installer (scripts/build-installer.ps1 → installer/athena.nsi) take it from these files.
 #
 # With -Commit it commits them as "Version X.Y.Z". Run it from a clean working tree.
 param(

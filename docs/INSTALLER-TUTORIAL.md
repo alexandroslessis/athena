@@ -1,9 +1,5 @@
 # Tutorial: making a release
 
-> **The installer arrives with CP9.5.** Until then `scripts\release.ps1` does its checks and stops
-> at the build, with a message that there is no installer build. Steps 1 to 4 work today; steps
-> marked "arrives with CP9.5" do not yet. Background: [RELEASING.md](RELEASING.md).
-
 A step-by-step guide to turning the code on `main` into a GitHub Release with
 `Athena_<version>_x64-setup.exe` attached: the file you download and run on any computer to install
 or update Athena. All commands are for **PowerShell**, run from the repository folder (for example
@@ -27,9 +23,12 @@ or update Athena. All commands are for **PowerShell**, run from the repository f
    gh auth login        # GitHub.com > HTTPS > log in with a web browser, follow the prompts
    gh auth status       # should say "Logged in to github.com"
    ```
-5. **NSIS** (arrives with CP9.5): the installer is built with `makensis`. The build looks for it on
-   `PATH` or under `%LOCALAPPDATA%\tauri\NSIS\`, and says how to install it
-   (`winget install NSIS.NSIS`) if it is missing.
+5. **NSIS**, which builds the installer:
+   ```powershell
+   winget install NSIS.NSIS
+   ```
+   The build finds `makensis` on `PATH`, in `Program Files\NSIS` (where winget puts it) or under
+   `%LOCALAPPDATA%\tauri\NSIS\`, and says how to install it if it is missing.
 
 ## Part 2: make a release
 
@@ -79,7 +78,7 @@ powershell -NoProfile -File scripts\release.ps1 -DryRun
 This runs the checks that need no `gh`, builds nothing, and prints the `gh` command it would run.
 It stops with a plain message if something is wrong (see the table below).
 
-### Step 5: build and publish (arrives with CP9.5)
+### Step 5: build and publish
 
 ```powershell
 powershell -NoProfile -File scripts\release.ps1 -Notes C:\temp\notes.md
@@ -91,11 +90,11 @@ and look at it on github.com first; you publish it with its "Publish release" bu
 What it does, in order: checks `gh` is installed and signed in, the working tree is clean, you are
 on `main`, `main` is pushed, the version numbers agree and the tag is free (all before the long
 build); builds the release `athena.exe` and `athena-acp.exe` and the installer
-(`scripts\build-installer.ps1`); writes `Athena_<version>_x64-setup.exe.sha256` next to it; creates
+(`scripts\build-installer.ps1`, into `target\release-build\installer\`); writes `Athena_<version>_x64-setup.exe.sha256` next to it; creates
 the release `v<version>` on your commit with both files attached and prints its address. If the
 upload fails after a successful build, fix the cause and rerun with `-SkipBuild`.
 
-### Step 6: try it (arrives with CP9.5)
+### Step 6: try it
 
 1. On the release page, under "Assets", download the installer.
 2. Close Athena if it is running, double-click the installer and click through it. It installs for
@@ -107,11 +106,12 @@ Installing over an existing copy updates it in place. Your settings and threads 
 `%APPDATA%\athena`, outside the install folder, so installing, updating and uninstalling never
 touch them.
 
-## Part 3: install it on another computer (arrives with CP9.5)
+## Part 3: install it on another computer
 
 The installer puts `athena.exe` (the app) and `athena-acp.exe` (what an editor such as Zed starts to
 use Athena; see [acp/ZED.md](acp/ZED.md): `command` is the full path of `athena-acp.exe`, no
-arguments) in `%LOCALAPPDATA%` for your user.
+arguments) in `%LOCALAPPDATA%\Programs\Athena` for your user, with a Start menu shortcut (and a
+desktop shortcut if you tick it on the components page).
 
 Open the repository's **Releases** page on GitHub, pick the newest release and download
 `Athena_<version>_x64-setup.exe` under "Assets". Run it. For a private repository, the computer
@@ -120,6 +120,22 @@ needs a GitHub login with access to it.
 Optional integrity check: download the `.sha256` file too, then in PowerShell
 `(Get-FileHash .\Athena_<version>_x64-setup.exe).Hash` should equal the hash in that file (ignore
 upper/lower case).
+
+To remove Athena: **Settings** > **Apps** > **Installed apps** > **Athena** > **Uninstall**. It
+removes the program, its shortcuts and its registry entries, and keeps `%APPDATA%\athena` (delete
+that folder yourself if you want your threads and settings gone too).
+
+## Building the installer without publishing
+
+To try an installer before releasing (or to install a build of your own on this computer):
+
+```powershell
+powershell -NoProfile -File scripts\build-installer.ps1
+```
+
+It builds the release exes into `target\release-build` (several minutes the first time) and prints
+where the installer is: `target\release-build\installer\Athena_<version>_x64-setup.exe`. Nothing
+is published.
 
 ## If something goes wrong
 
@@ -131,9 +147,10 @@ upper/lower case).
 | `release.ps1`: "main and origin/main differ" | `git push` (or `git pull`); the release is built from what GitHub has. |
 | `release.ps1`: "The tag v... already exists" | You already released that version: raise it (Step 2). |
 | `release.ps1`: "... disagrees with crates/native/Cargo.toml" or "Cargo.lock disagrees" | Use `scripts\bump-version.ps1`, don't edit the numbers by hand. |
-| `release.ps1` or `build-installer.ps1`: "There is no Athena installer build" | Expected until CP9.5. |
 | The build: `linker 'link.exe' not found` | Part 1, step 3 (Visual Studio Build Tools). |
 | The build: "Access is denied" writing the exe | A copy of the app built into that same folder is running; close it, or use `-TargetDir` with another folder. |
-| `makensis` not found (CP9.5) | Part 1, step 5. |
+| `build-installer.ps1`: "NSIS (makensis) was not found" | Part 1, step 5; close and reopen PowerShell after installing. |
+| `release.ps1`: "CHANGELOG.md has no '## ...' section" | Step 3. |
+| The installer: "Athena is running ... Close it, then click Retry" | Close Athena, and any editor (Zed, t3code) that uses `athena-acp.exe`, then Retry. |
 | Windows SmartScreen warns about an unknown publisher | The installer isn't code-signed. Click "More info" > "Run anyway". |
 | A release was published with a mistake | On the release's page, "Edit" to fix the notes, or "Delete" it, then also `git push origin --delete v<version>` so the tag is free, and release again (raise the version if you had already told anyone). |

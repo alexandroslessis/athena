@@ -5,7 +5,7 @@
 #   why      the reason, mandatory
 # An entry that allows nothing is itself an error, so the list cannot go stale.
 # A temporary entry's reason starts with 'TEMPORARY:' and names the checkpoint that removes it;
-# `check-names.ps1 -Strict` ignores temporary entries (CP9.5 requires -Strict to pass).
+# `check-names.ps1 -Strict` ignores temporary entries. Since CP9.5 there are none (keep it so).
 # The script and this file are exempt (they must hold the words).
 
 # --- permanent: attribution and third-party data ---------------------------------------------------
@@ -17,7 +17,7 @@ crates/llm/src/canonical/data/canonical_models.json | - | third-party model cata
 
 README.md | heavily inspired by \[NousResearch's Hermes Agent\] | the acknowledgement paragraph: the one place the front page names the project Athena grew out of
 
-# --- temporary, until CP9.5 --------------------------------------------------------------------------
-# CP9.5 must leave none of these.
-CHANGELOG.md | - | TEMPORARY: CP9.5 rewrites the changelog for Athena
-docs/native-ui/progress/phase-9.md | - | TEMPORARY: CP9.5 condenses the Phase 9 note (its CP9.1 and CP9.2 sections describe the rename and must name the old words)
+# --- until the user has renamed the repository ---------------------------------------------------
+# Not TEMPORARY (no checkpoint removes it): the user deletes the file and this line together after
+# the rename (the file says so); the check fails if the file goes and the line stays.
+docs/RENAMING.md | - | the user's steps for renaming the repository and its folder must name the old folder, repository, worktrees and environment variable

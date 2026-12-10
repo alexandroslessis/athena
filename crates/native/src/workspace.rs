@@ -1942,7 +1942,7 @@ impl Render for Workspace {
                         .items_center()
                         .gap(px(6.))
                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                        .child(crate::design::icons::brand_mark(16., palette.foreground.hsla()))
+                        .child(crate::design::icons::brand_mark_in_text(16., palette.foreground.hsla()))
                         .child("Athena"),
                 )
                 .probe()

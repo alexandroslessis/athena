@@ -10,8 +10,9 @@ the editor agent uses the app's settings and keys. Without one, the editor shows
 model set up. Open the Athena desktop app, go to Settings ▸ Providers, add one, then start a new
 thread."
 
-`athena-acp.exe` is next to `athena.exe`: in a build of your own, in the same `target\...\release`
-folder. Use `athena-acp.exe`, not `athena.exe` (the window app cannot talk to an editor).
+`athena-acp.exe` is next to `athena.exe`: installed, in `%LOCALAPPDATA%\Programs\Athena`
+(`C:\Users\<you>\AppData\Local\Programs\Athena\athena-acp.exe`); in a build of your own, in the
+same `target\...\release` folder. Use `athena-acp.exe`, not `athena.exe` (the window app cannot talk to an editor).
 
 ## Zed
 

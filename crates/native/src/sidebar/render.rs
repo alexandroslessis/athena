@@ -1078,7 +1078,7 @@ impl Sidebar {
                     .items_center()
                     .gap(px(6.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(crate::design::icons::brand_mark(16., palette.foreground.hsla()))
+                    .child(crate::design::icons::brand_mark_in_text(16., palette.foreground.hsla()))
                     .child("Athena"),
             )
             .child(

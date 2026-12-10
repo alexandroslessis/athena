@@ -30,7 +30,7 @@ servers).
    }
    ```
    For the installed app, `command` is `athena-acp.exe` in the install folder, next to the app
-   (`C:/Users/<you>/AppData/Local/Athena/athena-acp.exe`), with no args. **Not** `athena.exe`: it
+   (`C:/Users/<you>/AppData/Local/Programs/Athena/athena-acp.exe`), with no args. **Not** `athena.exe`: it
    is a GUI program without a console, and Zed on Windows cannot drive it (it would exit right
    after `initialize`, "Server exited with status exit code: 0"). `athena-acp.exe` is the agent as
    a console program.

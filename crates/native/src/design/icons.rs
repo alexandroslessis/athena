@@ -158,6 +158,20 @@ pub fn brand_mark(size: f32, color: Hsla) -> AnyElement {
         .into_any_element()
 }
 
+/// The mark beside the word "Athena" in a row centred on its items (the title bar, the sidebar).
+/// The α is a lowercase glyph centred in its square, so centred on the line its foot stood 2 px
+/// above the text's baseline (measured in the CP9.5 snapshots: its foot at 72, the letters' at 76
+/// device px, scale 2). It is drawn `size / 8` lower (2 px at 16), which puts its foot on the
+/// baseline without moving anything else in the row.
+pub fn brand_mark_in_text(size: f32, color: Hsla) -> AnyElement {
+    div()
+        .flex_shrink_0()
+        .relative()
+        .top(px(size / 8.))
+        .child(brand_mark(size, color))
+        .into_any_element()
+}
+
 /// GPUI Kit's default icons plus [`ExtraIcons`], [`EDITOR_ICONS`] and [`MARK_PATH`]: the app's
 /// asset source.
 pub struct AppAssets;

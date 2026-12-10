@@ -9,7 +9,7 @@ Its data is in `%USERPROFILE%\.t3` (settings in `userdata\settings.json`, logs i
 In t3code: Settings ▸ Providers ▸ add an **ACP Registry** provider, source **Local**, and set the
 command to `athena-acp.exe`:
 
-- installed app: `C:\Users\<you>\AppData\Local\Athena\athena-acp.exe`
+- installed app: `C:\Users\<you>\AppData\Local\Programs\Athena\athena-acp.exe`
 - a build of your own: `...\<repo>\target\<dir>\release\athena-acp.exe`
 
 No arguments. In `settings.json` that is:
@@ -22,7 +22,7 @@ No arguments. In `settings.json` that is:
     "enabled": true,
     "config": {
       "source": "local",
-      "commandPath": "C:\\Users\\<you>\\AppData\\Local\\Athena\\athena-acp.exe"
+      "commandPath": "C:\\Users\\<you>\\AppData\\Local\\Programs\\Athena\\athena-acp.exe"
     }
   }
 }

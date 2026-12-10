@@ -1,369 +1,86 @@
 # Phase 9 progress (Athena)
 
-Worktree: C:\Users\alexandros\repos\hermes-rs-n9   Branch: native/p9-athena   Base: 1e1ba8f (`main` 11925c0 + the
-Phase 9 plan)
+Worktree: the repository folder's `-n9` sibling   Branch: native/p9-athena   Base: 1e1ba8f (`main`
+11925c0 + the Phase 9 plan)
+
+Condensed in CP9.5 (the plan's step 4): the CP9.1 and CP9.2 sections below keep what a later
+reader needs and call the project Athena grew out of "the original project" and its name "the old
+name" (written `<old>` inside code names, e.g. `<old>_core` for what is now `athena_core`). The
+full record, with every review and the visual check's lines, is this file at commit 50bf721
+(`git show 50bf721:docs/native-ui/progress/phase-9.md`). CP9.3 and CP9.4 are as their reviews left
+them.
 
 ## CP9.1 — Retire the Tauri app and the old code
-Model: Opus 5.5 (subagent)
+Model: Opus 5.5 (subagent); review Opus 5.5. Verdict: built and reviewed (steps 1, 2, 4; the
+installer deferred to CP9.5 by the user's decision of 2026-12-09).
 
-Uncommitted (staged for the reviewer: `git diff --cached -M`). Every name stays as it was (the rename is CP9.2).
-
-### What was done
-
-1. **What the kept crates took from `crates/desktop`.** Nothing in Rust: `crates/core`, `native`, `runtime`, `tools`,
-   `memory`, `store`, `prompts`, `llm`, `agent` and `testdir` have no dependency on `hermes-desktop`, and no
-   `include_str!`/`include_bytes!` reaches into it. Comments name its files (history; CP9.3). One test did read its
-   files: `crates/native/src/app_id.rs` checked the NSIS template's `NATIVE_AUMID` and the Tauri overlay's resource list
-   (see "The installer").
-2. **The ACP agent moved to `crates/acp`** (package `hermes-acp`, lib `hermes_acp`, binary `hermes-acp`, version 0.4.6
-   like the app). The ACP server does not call `hermes_core` directly: it drives the page's **gateway** in-process
-   (`Gateway::call("session.create" | "prompt.submit" | ...)`) and translates the page's event frames
-   (`acp/translate.rs`). So "what it still needs" was the gateway and its helpers, moved with it: `gateway/`, `hub.rs`,
-   `transcript.rs`, `commands.rs`, `attachments.rs`. Then trimmed to what the ACP server calls:
-   - `Request`/`SERVED`/`dispatch` keep the 13 methods the server calls (`session.create`, `session.resume`,
-     `session.delete`, `session.rewind`, `session.interrupt`, `prompt.submit`, `approval.respond`, `clarify.respond`,
-     `config.set`, `model.options`, `commands.catalog`, `slash.exec`, `image.attach_bytes`); 67 page-only methods, their
-     param types and handlers are gone (handlers found by the compiler's dead-code warnings, removed round by round).
-   - Gone with the page: the WebSocket (`connection`, `handle`), the REST router (`Gateway::rest`, `rest.rs`'s `Rest`;
-     the config record is read through `core.config()` as `Rest` did), file tickets, the replay epoch,
-     `Gateway::new`/`schedule` (the app's background jobs; the ACP gateway never ran them), the projects, foreign-session
-     (Hermes importer), delegation, staging, insights and requests handlers, `paths.rs`, `files.rs`, `export.rs`,
-     `projects.rs`, `staging.rs`, the upload helpers in `attachments.rs`, `hub::is_approval`.
-   - Kept on purpose: `Gateway.viewing` (switching an editor's thread notes "left"/"viewed" to the runtime, which the
-     idle review uses) and `install_review_route`.
-   - `session/list` called the REST route `GET /api/profiles/sessions`; it now calls `Gateway::session_list` (the same
-     function the route ran) on a blocking thread (`gateway/rows.rs`, was `gateway/rest.rs`).
-   - `server::log_missing` and `wants_git_bash` moved to `lib.rs`; log targets `hermes_desktop::*` are `hermes_acp::*`.
-   - The exe no longer needs `--acp` (it never parsed it); the test harness and `scripts/acp/acp-probe.mjs` stop passing it.
-   - Tests moved with the code: `tests/acp.rs` unchanged but for the exe's arguments and the log target; the gateway's
-     budget and `/sandbox` tests kept (`config.get`/`delegation.status` calls replaced by reading the core's config
-     record and the runtime's budget), its staging tests (methods gone) and `rpc_table_tests.rs` (the page's method
-     table against a fixture, a Hermes-frontend contract test) deleted; the `rpc.rs` parse tests rewritten over the 13
-     methods; `attachments.rs`'s upload-route tests replaced by one over `image_from_base64` + `image_paths`.
-3. **Deleted** (inventory below). Workspace `Cargo.toml`: members `["crates/*"]` (no `vendor/zed/*`, no exclude, no
-   default-members); the workspace dependencies of the deleted crates and the vendored-Zed block gone, keeping, exactly
-   as they were, the 17 third-party entries kept crates use (`anyhow`, `chrono`, `futures`, `http`, `image`,
-   `parking_lot`, `regex`, `schemars`, `serde`, `serde_json`, `tempfile`, `thiserror`, `tracing`, `tracing-subscriber`,
-   `url`, `uuid`, `windows`: same versions and features, so nothing that builds changes); `[patch.crates-io]` gone;
-   `[profile.dev.package]` loses `gpui_macros`, `derive_refineable`, `ui_macros` (packages that no longer exist).
-4. **Scripts.** `bump-version.ps1` sets `crates/native/Cargo.toml`, `crates/acp/Cargo.toml` and both `Cargo.lock`
-   entries (run with 0.4.6: no change). `release.ps1` reads the version from `crates/native/Cargo.toml`, checks
-   `crates/acp` and both lock entries, no webapp build (`-DryRun` passes its version checks and stops, as it must, at
-   "not on main"). `build-installer.ps1`: see below. `scripts/perf/README.md` rewritten to what is left.
-   `scripts/acp/acp-probe.mjs` points at `hermes-acp.exe`.
-5. **Docs**, only where they would mislead now (CP9.3 rewrites): `AGENTS.md` (a Phase 9 banner; what the project is;
-   read-next rows for `PORTING.md` and the patches gone; the commands; package names; "where things are": `crates/acp`,
-   `scripts/native`, `scripts/acp`, no `crates/desktop`, no `target/hermes-src`; rule 9's live check and the
-   "own instance" bullet no longer name `perf.ps1`; a note over the ground rules that 1, 2, 4, 5 and 10's
-   `PORTING.md`/patch parts are about what is gone). One-paragraph banners on `README.md`, `docs/ARCHITECTURE.md`,
-   `docs/TESTING.md`, `docs/RELEASING.md`, `docs/INSTALLER-TUTORIAL.md`, `docs/acp/README.md`, `docs/acp/TESTING.md`;
-   `docs/acp/TESTING.md` and `docs/acp/ZED.md` commands use `hermes-acp`. `vendor/SOURCES.md`: the Zed block and the
-   async-task section gone, the GPUI Kit, themes and Hermes notes say what changed. `THIRD_PARTY_NOTICES.md`: the rows
-   for the vendored Zed crates, Zed's `assets/` and the async-task fork removed (that code is no longer in the
-   repository; GPUI from crates.io keeps its row in the native table; no snapshot shows this file, the About page only
-   copies it). `.gitignore`: `/crates/desktop/gen`, `/vendor/*/target` gone. `crates/native/Cargo.toml`: the comment
-   about `crates/highlight`'s tree-sitter clash says the crate is gone.
-
-### The installer (blocker, not solved here)
-
-**There is no installer build after this checkpoint.** The installer was Tauri's NSIS bundle: `build-installer.ps1`
-ran `npx @tauri-apps/cli@2 build --config tauri.native.conf.json` in `crates/desktop`, which rendered the Handlebars
-template `crates/desktop/nsis/installer.nsi` with Tauri's own NSIS include files (`utils.nsh`, `FileAssociation.nsh`,
-language files) and its `nsis_tauri_utils` plugin, around `hermes-desktop.exe` as the main binary, with
-`hermes-native.exe` and the notices added as resources (CP8.1). CP8.1 did not give the native app an installer of its
-own; the only other installer file, `installer/hermes-rs.wxs` + `scripts/build-msi.ps1` (WiX), packaged the frozen GPUI
-app `hermes-rs.exe` from `crates/app` and is deleted with it. The plan's step 3 ("use the installer tool the native
-installer already uses") has no Tauri-free tool to use, and writing a new installer (a plain NSIS script driven by
-`makensis`, or WiX) would be inventing one, which this checkpoint was told not to do. So:
-- `scripts/build-installer.ps1` stops with an explanation (exit 1) and names what a replacement must do: install
-  `hermes-native.exe` and `hermes-acp.exe`, put the application id `com.hermes-rs.native` on the Start menu shortcut
-  and in the registry (`crates/native/src/app_id.rs`), ship the notices.
-- `release.ps1` keeps its checks and stops at the build step.
-- The old template is in git at 1e1ba8f (`crates/desktop/nsis/installer.nsi`); NSIS 3.13 is on this machine under
-  `%LOCALAPPDATA%\tauri\NSIS` (downloaded by Tauri's CLI).
-- `app_id.rs`'s test that read the NSIS template and the Tauri overlay is deleted; its module doc says an installer that
-  replaces the bundle must register the same id.
-
-**Decision for the user / orchestrator:** a new installer before v0.5 (a plain NSIS script adapted from the template,
-without Tauri's helpers; or WiX), as a checkpoint of its own (CP9.5 builds and installs one, so it is needed by then).
-
-### Inventory
-
-| Path | Files | Why |
-|---|---:|---|
-| `crates/desktop/src/acp/`, `src/bin/hermes-acp.rs`, `tests/acp.rs` | 11 | **Moved** to `crates/acp/` (the ACP agent, kept by the user) |
-| `crates/desktop/src/gateway/` (mod, rpc, sessions, settings, slash, turn, usage, attachments, tests, rest → rows), `hub.rs`, `transcript.rs`, `commands.rs`, `attachments.rs`, `lib.rs` | 15 | **Moved** to `crates/acp/src/` and trimmed: the engine the ACP server drives |
-| `crates/desktop/src/gateway/{projects,delegation,rpc_table_tests}.rs` | 3 | Deleted: page-only handlers and the page's method-table contract test |
-| the rest of `crates/desktop` (main.rs, server.rs, rest.rs, terminal.rs, the REST modules, `hermes_import.rs`, `paths/files/export/projects/staging.rs`, patches, plugins, placeholder, nsis, icons, `tauri*.conf.json`, `build.rs`, README, tests/fixtures) | 58 | Deleted: the Tauri app (page server, REST, patches, plugin, NSIS, icons, its tests, the importer's page side) |
-| `crates/app` | 26 | Deleted: the frozen GPUI-era app (nothing depends on it) |
-| `crates/markdown`, `crates/highlight`, `crates/themes` | 19 | Deleted: used only by `crates/app` (`cargo tree`/manifests: no kept crate, `crates/native` included, depends on them) |
-| `vendor/zed` (26 crates) | 449 | Deleted: used only by `crates/app`, `markdown`, `highlight`, `themes` |
-| `vendor/async-task` + `[patch.crates-io]` | 11 | Deleted: Zed's fork for the vendored scheduler; `gpui-pre-scheduler` (GPUI Kit) now builds on crates.io's `async-task` 4.7.1, the same version (it is published against crates.io's, and uses only `Builder::metadata`/`spawn`, which upstream has) |
-| `assets/fonts`, `assets/icons`, `assets/themes` | 420 | Deleted: Zed's assets copied by `vendor_zed.py`, read only by `crates/app`, `crates/themes` and the vendored Zed (the native app bundles its own under `crates/native/assets/`). `assets/skills` stays (embedded by `hermes_tools`) |
-| `HERMES_COMMIT`, `PORTING.md` | 2 | Deleted: the pinned Hermes commit and the port map |
-| `scripts/build-hermes-webapp.ps1`, `contract.mjs`, `hermes-update-report.mjs`, `extract_hermes_prompts.py`, `vendor_zed.py`, `make-app-icon.py` | 6 | Deleted: they build from, check or copy from Hermes's or Zed's commits (`make-app-icon.py` made the Tauri icon from Hermes's exported icon) |
-| `scripts/build-msi.ps1`, `installer/hermes-rs.wxs` | 2 | Deleted: the GPUI app's MSI (built `crates/app`); the native installer never used them |
-| `scripts/perf/*.mjs` (43), `perf.ps1`, `make-hermes-db.py` | 46 | Deleted: they drive the Tauri page (DevTools, `/api`, port 47810) or seed the importer's check |
-| `count.ps1` | 1 | Deleted: a 50-second counter, unused |
-| `scripts/__pycache__/` | 1 | Deleted (`vendor_zed`'s bytecode, tracked by mistake) |
-| `tools/node` | — | Not in the repository (ignored, per checkout); none in this worktree. Kept where it is: `scripts/acp/acp-probe.mjs` needs Node |
-
-Kept scripts and why: `scripts/perf/mock_llm.py` (the native live checks' provider), `native-thread-check.ps1`,
-`native-approval-check.ps1`, `scripts/native/check.ps1` and `a11y-check.ps1` (the native checks; none of them used
-`perf.ps1` or Node), `scripts/acp/acp-probe.mjs` (the ACP hand probe), `mock-error-provider.py` (a failing provider for
-the error card, any front end), `trim-model-registry.py` (`crates/llm`'s catalogue), `clean-test-temp.ps1`,
-`build-installer.ps1` (now the explanation), `release.ps1`, `bump-version.ps1`.
-
-**`Cargo.lock`** (`cargo build --workspace` once, then `--locked`): 1,250 packages before, 959 after. 292 removed (the
-deleted crates, Tauri, axum, wry, the vendored Zed and what only they pulled in), 1 added (`hermes-acp`). **No kept
-package changed version.** Changed entries: `async-task` 4.7.1 went from the path patch to crates.io (source and
-checksum added); about 50 entries' dependency lists lost a version suffix (`"indexmap 2.14.0"` → `"indexmap"`,
-`"schemars 1.0.4"` → `"schemars"`, ...) because the other version of that crate left the lock; and a few lost an
-optional dependency only a deleted crate's features turned on (`bitflags`/`bytes`/`deranged`/`slotmap` → serde,
-`log` → `value-bag`, `time` → `time-macros`, `hashbrown` → `allocator-api2`/`equivalent`, `lyon` → `lyon_extra`,
-`tower` → `tracing`, `tower-http` → five, `icu_normalizer` → three, two `objc2` ones). The comparison script read both
-locks with `tomllib`. `crates/acp` dropped `hermes_agent`, `hermes_memory` and `base64`, which it no longer used.
-
-### Tests
-
-All with `CARGO_TARGET_DIR=target/claude`:
-- `cargo build --workspace --locked`: ok, no warnings.
-- `cargo test -p hermes-acp`: lib 89, `tests/acp.rs` 68, all pass.
-- `cargo test --locked` for `hermes_core` 478 (7 ignored), `hermes_runtime` 265 + `turns` 259 (7 ignored),
-  `hermes_llm` 203 + 1 + 4, `hermes_memory` 101 (1 ignored), `hermes_store` 37, `hermes_prompts` 35,
-  `hermes_agent` 7, `hermes_testdir` 5: all pass.
-- `cargo test -p hermes_tools`: 376 pass, 1 fails: `script::tests::a_powershell_timeout_kills_the_process_tree_and_removes_the_script`
-  ("before" not in the output after the 2 s timeout). It passes alone (twice, 4 s) and fails in the full run with
-  either TEMP: a timing race under load, in a crate this checkpoint does not touch.
-- `scripts/native/check.ps1` (no `-Update`): all ok (909 unit/layout tests; snapshots: **none changed**, none new).
-- `scripts/perf/native-thread-check.ps1`, `native-approval-check.ps1`, `scripts/native/a11y-check.ps1`: ok.
-- `bump-version.ps1 -Version 0.4.6`: no change. `release.ps1 -DryRun`: version checks pass, stops at "not on main".
-  `build-installer.ps1`: exits 1 with its explanation.
-- `clean-test-temp.ps1`: 8 folders, 4 MB, removed with `-Delete`. No process of ours left.
-
-### Deviations
-
-- The plan's step 3 (a working installer for the one app) is not done: see "The installer".
-- The gateway (listed as part of the Tauri app to drop) survives inside `crates/acp`, trimmed to 13 methods, because the
-  ACP agent is built on it. Replacing it by calls to `hermes_core` (the native app's way) would let `crates/acp` drop
-  Hermes's `tui_gateway` shapes altogether; that is a rewrite of `acp/server.rs` and `acp/translate.rs` (about 2,000
-  lines), not part of this checkpoint.
-- The Hermes importer's **core** side stays (`crates/core/src/hermes_import.rs`, used by the native settings' import
-  page and `/import-hermes`): the plan's step 2 names the desktop's importer; removing a native feature is a product
-  change for CP9.2 (which must remove "Hermes" anyway) or a decision of the user's.
-- `THIRD_PARTY_NOTICES.md` rows for code no longer in the repository removed (not asked; they named deleted paths).
-
-### For the reviewer
-
-1. `crates/acp/src/gateway/`: the dispatch keeps exactly the 13 methods `acp/server.rs` calls (`grep -n '\.call(' crates/acp/src/acp/server.rs`)
-   — check none is missing (a missing one answers -32601 at run time; the 68 black-box tests cover them all but
-   `image.attach_bytes` only through the image tests).
-2. The dead-code removal was by script over the compiler's warnings: read `git diff --cached -M crates/acp/src/gateway/`
-   for anything removed with a neighbour (doc comments of the next item), and the module docs rewritten for what is left.
-3. `Gateway.viewing` kept on purpose (thread switches in an editor feed the idle review); `starts` (the admission gate)
-   kept; `replay_epoch`, `file_tickets`, `rest` gone.
-4. `session/list` goes through `Gateway::session_list` directly instead of the REST route: same function, now on
-   `spawn_blocking` (the route did the same through `rest_blocking`).
-5. `Cargo.lock`: the claims above (no version changed; `async-task` source) — `git diff --cached Cargo.lock`, or compare
-   the two locks with any TOML reader.
-6. `[patch.crates-io]` removal puts GPUI Kit's scheduler on upstream `async-task`: the native tests, snapshots and live
-   checks below ran on it.
-7. The installer decision (above) needs the user. (Decided 2026-12-09: a standalone NSIS installer in CP9.5; see
-   the review.)
-8. Docs are fixed only where they would mislead now; `docs/ARCHITECTURE.md`, `TESTING.md`, `RELEASING.md`,
-   `INSTALLER-TUTORIAL.md`, `WORKFLOW.md`, `CONVENTIONS.md`, `PITFALLS.md`, `GAPS.md`, `FEATURES.md`, `PLAN.md`,
-   `docs/backend/`, `docs/opencode/`, the older progress notes and many module comments still name `crates/desktop`,
-   the page or `PORTING.md` (CP9.3). `GAPS.md`/`PORTING.md` rows were not updated (`PORTING.md` is deleted).
-
-### Review (Opus 5.5)
-
-Verdict: **CP9.1 built and reviewed** (steps 1, 2, 4). Step 3's installer is **deferred to CP9.5 by the user's
-decision** (2026-12-09: a standalone NSIS installer, per-user, the app and the ACP binary, Start menu and desktop
-shortcuts, an uninstaller, adapted from the old Tauri template; written into PHASES.md CP9.5 step 1 with the
-`makensis` check and how to get it).
-
-What was checked:
-1. **Gateway and ACP.** The 13 methods in `rpc::SERVED`/`dispatch` are exactly the 13 the ACP server calls (every
-   method string in `crates/acp/src/acp/`). Each moved file compared with `git show 1e1ba8f:crates/desktop/src/...`:
-   only whole functions were removed (page-only handlers, the socket, REST, tickets, replay epoch, `schedule`);
-   the kept functions' bodies are unchanged except `Rest`'s config getters replaced by `core.config()` (the same
-   object `Rest::with_config` held) and `crate::rest::VERSION`/`query_param` moved into the crate. `call` (admission
-   release), `new_for_acp` (`core.start(false)`), `install_review_route` (still called by `acp/mod.rs`), `viewing`
-   and `wants_git_bash` behave as before. `session/list`'s `session_list` is the route's function unchanged, now
-   on `spawn_blocking`. `acp/server.rs`, `translate.rs`, `controls.rs`, `history.rs`, `permissions.rs`, `prompt.rs`,
-   `tools.rs` and `transcript.rs` are unchanged but for the log call and `session/list`; `tests/acp.rs` (68 tests)
-   changes only the exe, `--acp` and the log target, so it still tests the real exe on pipes. No doc comment was left
-   on the wrong item.
-2. **Deletions.** Every item of step 2 is gone (checked on disk); `tools/node` was never tracked. `assets/fonts`,
-   `icons`, `themes`: nothing in `crates/native`, `crates/acp` or `scripts` references them (every `include_str!` /
-   `include_bytes!` points into `crates/native/assets/`; no `build.rs` left; the installer scripts are gone);
-   `assets/skills` stays. 1,055 files deleted, the moved ones as renames.
-3. **Cargo.** Both locks compared with `tomllib`: 1,250 → 959 packages, one added (`hermes-acp`), **no kept package
-   changed version or source** except `async-task` 4.7.1 (path patch → crates.io). Members `crates/*`, no
-   `default-members`/`exclude`/`[patch]`; every `[workspace.dependencies]` entry is used by some crate.
-4. **Notices.** Goose, models.dev, Hermes (prompts, skills), GPUI Kit, GPUI (`gpui-pre*`), Alacritty, AccessKit,
-   syntect, Lucide, Inter, the t3code Zed path and the One/Ayu themes keep their rows and licence texts; only the rows
-   for the removed vendored Zed, Zed's `assets/` and the async-task fork went (nothing ships them now).
-5. **Scripts.** `build-installer.ps1` exits 1 with a plain message (now naming CP9.5); `release.ps1 -DryRun` passes its
-   version checks and stops at "not on main"; `bump-version.ps1` covers `crates/native`, `crates/acp` and both lock
-   entries.
-
-Fixed in review:
-- `crates/acp/src/attachments.rs`: the replacement upload test only asserted "not 200"; it now asserts 400 and the
-  exact refusal text (as the deleted route test did), plus 400 for data that is not base64.
-- `crates/acp/src/gateway/mod.rs`: an over-long doc line left by the move, rewrapped.
-- `scripts/build-installer.ps1`: writes its message to stderr and exits 1 (no PowerShell error record), and says the
-  installer comes in CP9.5. `AGENTS.md`'s banner and "read next" row say the same.
-- `docs/native-ui/PHASES.md`: CP9.1 status; **follow-ups**: the Hermes-specific code CP9.2 must delete or rename
-  (the importer in core, `/import-hermes` and the native import page deleted; `prompts/hermes/`, the Hermes skills,
-  `.hermes`/`HERMES_*`, the threat pattern, the `//! Hermes:` headers), and the decision that rewriting the ACP
-  gateway onto `hermes_core` is its own checkpoint after v0.5, not CP9.2 (with the evidence); CP9.5 step 1 holds the
-  installer.
-- Not fixed (CP9.3 by plan): docs and comments that still describe the page; the `app_id.rs` installer test is gone
-  until CP9.5's installer brings its replacement (written into CP9.5).
-
-Checks (CARGO_TARGET_DIR=target/claude): `cargo build --workspace --locked` ok; `cargo test --workspace --locked`:
-every suite passes (`hermes-acp` 89 + 68, `hermes-native` 909, `hermes_core`, `hermes_runtime` 265 + `turns` 259,
-`hermes_llm`, `hermes_memory`, `hermes_store`, `hermes_prompts`, `hermes_agent`, `hermes_testdir`) except the known
-`hermes_tools` timing race `a_powershell_timeout_kills_the_process_tree_and_removes_the_script`, which passes alone;
-`hermes-acp` re-run after the test fix: 89 + 68 ok; `scripts/native/check.ps1` (no `-Update`): all ok, no snapshot
-changed; `native-thread-check.ps1`, `native-approval-check.ps1`, `a11y-check.ps1`: ok; `scripts/acp/acp-probe.mjs`
-against our `hermes-acp.exe` on an empty data folder: `initialize` answers, `session/new` refuses with the "no model
-set up" message as it should, the agent exits 0 when the probe closes its input. `clean-test-temp.ps1`: 6 folders,
-2.6 MB, removed. No process of ours left.
+- **The ACP agent moved to `crates/acp`.** It drives the old page's **gateway** in-process
+  (`Gateway::call(...)`) and translates its event frames (`acp/translate.rs`), so the gateway and
+  its helpers (`gateway/`, `hub.rs`, `transcript.rs`, `commands.rs`, `attachments.rs`) moved with
+  it, trimmed to the **13 methods** the ACP server calls (`session.create`, `session.resume`,
+  `session.delete`, `session.rewind`, `session.interrupt`, `prompt.submit`, `approval.respond`,
+  `clarify.respond`, `config.set`, `model.options`, `commands.catalog`, `slash.exec`,
+  `image.attach_bytes`). Gone with the page: the WebSocket, the REST router, file tickets, the
+  replay epoch, the app's background jobs, and the page-only handlers. Kept on purpose:
+  `Gateway.viewing` (editor thread switches feed the idle review) and `install_review_route`.
+  `session/list` calls `Gateway::session_list` on a blocking thread (it was a REST route).
+  `tests/acp.rs` (68 black-box tests on the real exe) unchanged but for the exe's arguments.
+  Rewriting the ACP agent onto `athena_core` is its own checkpoint after v0.5 (GAPS F1).
+- **Deleted** (1,055 files): the rest of `crates/desktop` (Tauri app, page server, REST, patches,
+  plugin, NSIS template, icons), `crates/app` (the frozen GPUI-era app), `crates/markdown`,
+  `highlight`, `themes`, `vendor/zed` (26 crates), `vendor/async-task` and `[patch.crates-io]`
+  (GPUI Kit's scheduler now builds on crates.io's `async-task` 4.7.1, the same version),
+  `assets/fonts|icons|themes`, the pinned original commit and its port map, the scripts that built
+  from or checked the original project or Zed, the WiX installer of the GPUI-era app, the 43 page
+  live checks and `perf.ps1`.
+- **`Cargo.lock`:** 1,250 → 959 packages; **no kept package changed version or source** except
+  `async-task` (path patch → crates.io), checked by comparing both locks with `tomllib`.
+- **The installer:** the only one was Tauri's NSIS bundle; with Tauri gone there was none, so
+  `build-installer.ps1` stopped with an explanation until CP9.5, and `app_id.rs`'s test of the old
+  template was deleted (CP9.5 brings a new one).
+- Checks: `cargo build --workspace --locked`, every test suite, `scripts/native/check.ps1` (no
+  snapshot changed), the native live checks and the a11y check, the ACP probe: all ok, apart from
+  the known timing race `a_powershell_timeout_kills_the_process_tree_and_removes_the_script`
+  (passes alone).
 
 ## CP9.2 — Athena: the rename
+Model: Sonnet 5.5 (subagent); review Opus 5.5. Verdict: built and reviewed.
 
-Model: Sonnet 5.5 (subagent). Uncommitted in the `hermes-rs-n9` worktree (about 858 changed paths); no baseline accepted.
+- **Crates and binaries:** `<old>_*` became `athena_*` (agent, core, llm, memory, prompts,
+  runtime, store, testdir, tools); the native app's package became `athena` (lib `athena_native`,
+  `athena.exe`), the gallery `athena-gallery`, the ACP agent `athena-acp`. `Cargo.lock`: only our
+  11 package names changed (948 third-party packages identical).
+- **Data and config (clean break, no migration):** `%APPDATA%\athena`; `ATHENA_HOME` and every
+  `ATHENA_*` variable; `.athena` folders and `ATHENA.md` / `.athena.md` in projects; Credential
+  Manager service `athena`; app id `com.athena.app` (changed in CP9.5); git branch prefix
+  `athena/`; export prefix `athena-`. The OpenRouter key variable for real-model tests is
+  `athena_or_api_key`.
+- **Deleted:** the importer of the original project's data (core, the `/` command, the settings
+  row), the original project's prompt folder (the 13 texts in use moved to `prompts/text/`), the
+  duplicate root `skills/`, three skills about operating the original project, two tests that
+  needed its clone, and all 59 source-citation headers that named its files.
+- **Model-visible text** re-read: the identity prompt, steer note, review and curator prompts, plan
+  rules, the Windows shell hint, the tools guide skill (`athena-tools-guide`), skill metadata key
+  `metadata.athena`, `_athena_home.py`, the setup text of the pdf/office/youtube/google-workspace
+  skills; 17 skills' paths rewritten to the real data folder.
+- **Icons:** `assets/athena/` (the pack) → `scripts/make-app-icon.py` →
+  `crates/native/assets/athena/athena.ico` (16 to 256 px) and `mark.svg`; the icon is resource 1 of
+  both exes (`embed-resource`); the in-app mark beside "Athena" in the title bar and sidebar and
+  above the welcome title (`BRAND_BLOCK` measured, 114 px).
+- **The names check:** `scripts/check-names.ps1` with `scripts/check-names.allow` (path, pattern,
+  reason per entry; an entry that allows nothing is an error), run by `scripts/native/check.ps1`.
+  `TEMPORARY:` entries must name the checkpoint that removes them; `-Strict` ignores them.
+- **Review fixes:** a real bug from the blind rename (`path_policy.rs` expanded the wrong variable
+  for the data folder; fixed, its test passes); wrong claims left in skills (a fabricated quote, a
+  gateway the app does not have) removed; about 45 headers that cited the original's files reworded
+  to say what the module does.
+- **Snapshots:** 48 accepted after the reviewer looked at each diff (the name, the mark, the
+  deleted importer's toast, and fixture project and crate names).
+- Checks: build without warnings, every test suite (apart from the machine's known
+  `msys_programs_do_not_start_at_low` and the timing race), `scripts/native/check.ps1`, the live
+  checks, the a11y check and the ACP probe: ok.
+- Left: inherited skills that still mention features Athena lacks (`cronjob` in the price and competitor monitors, Telegram in maps and google-workspace; no scheduled jobs, GAPS 3.6). The application id and a VERSIONINFO resource were left to CP9.5 (done there).
 
-### What changed
-- **Crates and binaries:** `hermes_*` became `athena_*` (agent, core, llm, memory, prompts, runtime, store, testdir, tools); `hermes-native` became `athena` (lib `athena_native`, `athena.exe`), `hermes-native-gallery` became `athena-gallery`, `hermes-acp` became `athena-acp`. Cargo.lock: only our 11 package names changed (checked by a tomllib comparison: 948 third-party packages identical) plus the new `embed-resource` edge on `athena`.
-- **Data and config:** `%APPDATA%\athena`; `ATHENA_HOME` (was `HERMES_RS_HOME`) and every `HERMES_*` became `ATHENA_*`; `.athena` folders; keyring service "athena"; app id `com.athena.app`; git branch prefix `athena/`, export prefix `athena-`. No migration code (clean break). The user's OpenRouter key variable is now `athena_or_api_key` (was `hermes_rs_or_api_key`): the user must set it.
-- **Deleted:** the Hermes importer (`hermes_import.rs`, the `/import-hermes` command, the settings "Import from Hermes" row and its test), `prompts/hermes/` (the 13 used texts moved flat to `prompts/text/`), the duplicate root `skills/`, `assets/skills/LICENSE-hermes`, the skills `hermes-agent`, `teams-meeting-pipeline`, `computer-use`, two tests that needed the `../hermes-agent` clone, all `//! Hermes:` citations (59 headers) and the `PORTING.md`-style claims in comments.
-- **Model-visible text:** the identity prompt, steer note, review prompt (tool list corrected), plan rules (docker/ssh/modal claim removed), Windows shell hint, tool guide skill (`athena-tools-guide`), skill metadata key `metadata.athena`, `_athena_home.py` helpers (stdlib; default `%APPDATA%\athena`), pdf/office/youtube/google-workspace setup text (uv based).
-- **Icons:** pack copied to `assets/athena/`; `scripts/make-app-icon.py` (uv, resvg-py) writes `crates/native/assets/athena/athena.ico` (16, 24, 32, 48, 64, 128, 256) and `mark.svg`; `build.rs` embeds the icon as resource 1 with `embed-resource` (already in the lock; used by `athena` and `athena-gallery`; verified: the exe's associated icon is the alpha). In-app mark (`design::icons::brand_mark`) beside "Athena" in the title bar and sidebar and above the welcome title; `BRAND_BLOCK` 100 to 122.
-- **Names check:** `scripts/check-names.ps1` + `scripts/check-names.allow`, run at the end of `scripts/native/check.ps1`. Currently ok (1001 files, 2169 allowed hits). An allow entry that allows nothing is an error.
-
-### Allow-list (reason per entry in the file)
-Permanent: `THIRD_PARTY_NOTICES.md` (attribution); `licenses/` (verbatim licence texts, `MIT-hermes-agent.txt`); `assets/skills/productivity/pdf/LICENSE` and `.../microsoft-office/LICENSE` (third-party licences); `crates/llm/src/canonical/data/canonical_models.json` (other vendors' real model ids, `nousresearch/...`).
-TEMPORARY, to delete in CP9.3/CP9.5: `README.md`, `AGENTS.md`, `GAPS.md`, `PLAN.md`, `FEATURES.md`, `CHANGELOG.md`, `docs/`.
-
-### Tests
-`cargo build --workspace --locked --all-targets`: no warnings. `cargo test --workspace --no-fail-fast`: all pass except 3 in `athena` (the monogram and colour tests for the fixture project name), fixed afterwards (AA, AT, Emerald) and re-run ok. `native-thread-check`, `native-approval-check`, `a11y-check`: ok. ACP probe against `athena-acp.exe`: initialize ok, `session/new` refuses with the "no model set up" message, exit 0. Temp sweep: 10 folders removed. No process left.
-
-### Snapshots (not accepted)
-`scripts/native/check.ps1` fails only on `snapshots`: 48 differ (`target\claude\snapshots\*.diff.png`, one pair light/dark each): tokens-swatches, thread-row-status, toast, palette, app-frame, settings-modal, settings-modal-narrow, sidebar, sidebar-more, empty-states, composer-asks, sidebar-waiting, sidebar-containers, thread-tools-long, thread-activity, thread-header, settings, athena-memory, athena-skills, athena-staging, athena-learned, usage, welcome, terminal. The 8 `hermes-*` baseline files were renamed `athena-*`.
-
-### Deviations
-- Docs and top-level markdown are allow-listed temporarily (about 5,000 hits; CP9.3/CP9.5 rewrite them).
-- `AGENTS.md` Commands still use old names until CP9.3.
-
-### For the reviewer
-1. Look at the 48 diffs: the title bar, sidebar, welcome, settings and toast ones are expected (name, mark, project "athena"); tokens-swatches, thread-row-status, palette, usage, terminal and the thread ones should not show the name. I did not view them: if they are unrelated pixel noise, check whether the baselines pass on main on this machine.
-2. Skill markdown still names `~/.athena/...` and `${ATHENA_HOME:-$HOME/.athena}` paths that are not the real Windows data dir (wrong before the rename too).
-3. `canonical_models.json` allow-list: confirm that real third-party ids may stay.
-4. Re-read the reworded prompts and skills (identity, review, plan rules, pdf/office/youtube setup) for wrong claims.
-5. `athena_or_api_key` env var rename; keyring service name changes (stored keys are not found: clean break).
-6. `BRAND_BLOCK` 122 is estimated, not measured.
-
-### Visual check (Haiku 5.5)
-
-Checked all 48 `*.actual.png` against their `*.diff.png` masks and the old baselines (light and dark, one line per name). Totals: 32 expected, 0 noise, 16 unexpected (8 names, both themes). Every diff is a text or name change; no shifted layout, missing or added element, or colour change. The unexpected ones are project and fixture text that the note says should not show the name.
-
-- tokens-swatches-light / -dark: unexpected — sample breadcrumb "ayo main hermes-rs 18k / 200k" now reads "athena" (bottom-left, y about 805 of 922 in the view); fixture project name.
-- thread-row-status-t3-light / -dark: unexpected — project label "hermes-rs" becomes "athena" and the HE monogram becomes AT, in all five status cards (top-left of each card); fixture project name.
-- toast-t3-light / -dark: expected — the sixth toast reads "Exporting threads" where the baseline had "Importing from Hermes" (top right, same size and place); the importer was deleted.
-- palette-t3-light / -dark: unexpected — "Fix the sidebar width" subtitle changes from "hermes-rs · native/p2-design" to "athena · native/p2-design" (right edge); fixture project name.
-- app-frame-t3-light / -dark: expected — title bar "Hermes" becomes "α Athena" (the mark is dark on light and white on dark, legible, no box); sidebar project "hermes-rs" becomes "athena".
-- settings-modal-t3-light / -dark: expected — title bar "α Athena"; the nav group label "Hermes" becomes "Athena" (left, under About); the modal body is unchanged.
-- settings-modal-narrow-t3-light / -dark: expected — "α Athena" in the title bar, mark and name not clipped.
-- sidebar-t3-light / -dark: expected — header "α Athena"; project row renamed with the AA monogram; no reflow.
-- sidebar-more-t3-light / -dark: expected — header "α Athena"; search result and delete dialog unchanged apart from the project name.
-- empty-states-t3-light / -dark: expected — sidebar header "α Athena" (right panel); the main "What should we work on?" text is unchanged.
-- composer-asks-t3-light / -dark: expected — the "Always allow" warning in one approval card now says "Athena won't ask again" (right of the centre, about the seventh card); layout unchanged.
-- sidebar-waiting-t3-light / -dark: expected — header "α Athena"; project row renamed.
-- sidebar-containers-t3-light / -dark: expected — header "α Athena"; the athena project row replaces hermes-rs (its monogram too); the container controls are unchanged.
-- thread-tools-long-t3-light / -dark: unexpected — the fixture command in the first row changes from "cargo test -p hermes-native ..." to "cargo test -p athena --features snapshots ..."; the row does not reflow; crate name in fixture text.
-- thread-activity-t3-light / -dark: unexpected — fixture cargo output "Compiling hermes_core" and "Compiling hermes-native" becomes "athena_core" and "athena" (inside the two cargo cards); fixture text.
-- thread-header-t3-light / -dark: unexpected — header project label "hermes-rs" becomes "athena" with AA monogram (first row); the rest of the header is unchanged; fixture project name.
-- settings-t3-light / -dark: unexpected — the sidebar label change is expected, but the Archived threads row (around x 1660 to 1750 of the 2576 px view, the subtitle under "Old spike: websocket reconnect") has a red mask on a project name. The strip is 17996 px wide, so I could not read the exact text at a zoom that would confirm it.
-- athena-memory-t3-light / -dark: expected — group label "Athena"; the fixture memory line "Tests make folders with hermes_testdir." becomes "athena_testdir." (crate rename, no layout change).
-- athena-skills-t3-light / -dark: expected — group label "Athena"; the File row path changes its data-folder segment (…\athe… instead of …\hermes…).
-- athena-staging-t3-light / -dark: expected — group label "Athena" only.
-- athena-learned-t3-light / -dark: expected — group label "Athena" only.
-- usage-t3-light / -dark: expected — group label "Athena" only.
-- welcome-t3-light / -dark: expected — the α mark sits above the title (legible on both grounds); "Welcome to Hermes" becomes "Welcome to Athena", and the title moves about 64 px lower because of the mark; project row "hermes-rs" becomes "athena". In the first state the rows after "Context window" (Daily request limit) now sit below the visible form, so check that the form scrolls.
-- terminal-t3-light / -dark: unexpected — htop process name "hermes-native" becomes "athena" (first row of the htop pane, top centre); scripted fixture text, not the product name.
-
-### Review (Opus 5.5)
-
-Verdict: **CP9.2 built and reviewed.**
-
-Findings and fixes:
-1. **A real bug from the blind rename:** `crates/tools/src/path_policy.rs` expanded `$env:athena_rs_home` (from
-   the old `*_RS_HOME`), not `ATHENA_HOME`, so a command writing to the data folder through `$env:ATHENA_HOME` was
-   not flagged. `athena_tools`' `commands_naming_protected_paths_are_flagged` failed on it (the implementer's note
-   said all passed). Fixed (`athena_home`); the test passes.
-2. **Names check.** Accepted the temporary allow-list entries for the docs, README, AGENTS, GAPS, PLAN, FEATURES
-   (CP9.3) and CHANGELOG (CP9.5): each reason starts `TEMPORARY:` and names its checkpoint, which the script now
-   enforces. New `scripts/check-names.ps1 -Strict` ignores temporary entries (today: 2,183 hits, all in those
-   files, none elsewhere); the normal run lists the temporary entries with their hit counts. The script now
-   searches `git ls-files --cached --others --exclude-standard` (new, uncommitted names are checked) and skips paths
-   deleted in the worktree. PHASES.md CP9.5 now asks for `-Strict` clean. The permanent entries are right (notices,
-   `licenses/`, the two third-party skill LICENSE files, the model catalogue's real vendor ids).
-3. **Wrong claims left by the rename (fixed):** a fabricated quote in `ascii-video/references/inputs.md` ("Athena
-   has a winner here", attributed to a real person, plus its TTS line spelling the old company's name phonetically,
-   which the check cannot see) replaced by a neutral Dijkstra quote; the codex skill's "Athena Gateway Caveat"
-   (Telegram sessions; Athena has no gateway) removed; the himalaya skill's "Athena Email gateway adapter" sentence
-   removed; "Rules for Athenas" and "Athena'" fixed; ACP `agentInfo.title` "Athena (rs)" → "Athena". About 45 module
-   headers still cited the original's Python files with the name stripped ("ported from the `tools/skills_tool.py`",
-   and blind renames such as `athena_cli/config.py`, `athena_constants`, `tui_gateway`): reworded to say what the
-   module does, no source citation.
-4. **Skill paths** (`~/.athena`, `${ATHENA_HOME:-$HOME/.athena}`, `skills/github/github-auth/...`,
-   `skills/maps/...`, `cache/scratch`), 17 files: rewritten to the real data folder. Commands use `$APPDATA/athena`
-   (the Windows form: the shell hint says MSYS path conversion is off, so `~`/`$HOME` paths fail for native
-   programs); tool paths (`workdir=`, files the agent writes) keep `~/AppData/Roaming/athena` (the tools expand `~`);
-   prose says `%APPDATA%\athena\...`; skill folders follow the seeded layout (`skills/<category>/<name>`); scratch is
-   `<data>\scratch`.
-5. **Prompts.** Identity, steer note, Windows shell hint, plan rules (backend claim gone), the review prompt (tool
-   list only names tools Athena has) and the curator prompt are correct. Bundled skills load (skills tests pass; the
-   `RustEmbed` folder exists; no `include_*` points at a deleted path); prompt-cache tests pass.
-6. **Icons.** The `.ico` holds 16 to 256 px (PNG entries), embedded as resource 1 (`embed-resource` 3 was already in
-   the lock); the 256 px image looked at: white alpha on black. The mark reads well in both themes (title bar,
-   sidebar, welcome page). `BRAND_BLOCK` measured: **114 px** (estimated 122); set to 114 and pinned by the collapse
-   test in `workspace_tests` (new probe on `topbar-left`). The welcome page scrolls at 640x480 (its fit test passes;
-   the actions stay in view).
-7. **Snapshots.** I looked at every one of the 48 diffs (crops of each changed region, before and after; the
-   `settings` Archived row at full resolution: "hermes-rs · 18 message(s)" → "athena · 18 message(s)"). All are the
-   name, the mark, the deleted importer's toast, or fixture project/crate names. Accepted with `check.ps1 -Update`;
-   `thread-navigator-t3-dark` and `thread-t3-dark`, rewritten by `-Update` for no reason of this checkpoint, restored.
-8. **Tests lost:** only the importer's 5, the import-page test and the 2 that needed the clone; the rest are renames.
-   No assertion weakened. `Cargo.lock` vs 44bdb3f: only our 11 packages renamed; no third-party package, version,
-   checksum or dependency list changed.
-9. **Left as they are (not rename errors; for CP9.4's skill pass or CP9.5):** inherited skills still mention
-   features Athena does not have (`cronjob` in the price/competitor monitors and weekly review, Telegram pins in maps,
-   "CLI, Telegram, Discord" in google-workspace); skill `author:` fields now read "Athena" where the original's name
-   stood (attribution stays in `THIRD_PARTY_NOTICES.md`); no VERSIONINFO resource (Task Manager shows the exe name);
-   the app id `com.athena.app` is generic (decide before CP9.5's installer registers it).
-
-Checks (CARGO_TARGET_DIR=target/claude): `cargo build --workspace --locked --all-targets` ok, no warnings; `cargo
-test --workspace --locked --no-fail-fast`: every suite passes (`athena` 909, `athena-acp` 89 + 68, `athena_core`
-198, `athena_runtime` 264 + `turns` 259, `athena_llm` 478 + 1 + 4, `athena_memory` 101, `athena_prompts` 37,
-`athena_agent` 7, `athena_testdir` 5, `athena_tools` 374 after the fix) except the known
-`msys_programs_do_not_start_at_low` (this machine) and the timing race
-`a_powershell_timeout_kills_the_process_tree_and_removes_the_script`, which passes alone.
-After the fixes: `athena_tools` again (374 pass, the two known), `athena-acp` 89 + 68, `athena_core`,
-`athena_runtime` ok; `scripts/native/check.ps1` without `-Update`: all ok (the native tests incl. the new brand
-check, snapshots unchanged after acceptance, names check ok); `native-thread-check.ps1`, `native-approval-check.ps1`,
-`a11y-check.ps1`: ok; `scripts/acp/acp-probe.mjs` against `athena-acp.exe` on an empty `target/acp-home`:
-`initialize` answers (`agentInfo` name `athena`), `session/new` refuses with "Athena has no model set up...", exit
-0; `check-names.ps1`: ok (999 files, 7 temporary entries listed); `-Strict`: 2,185 hits, all in the temporary
-files; `clean-test-temp.ps1`: 10 folders, 5.2 MB, removed. No process of ours left.
-
-What the user must do: set the environment variable `athena_or_api_key` (was `hermes_rs_or_api_key`) for
-real-model tests; Athena starts empty in `%APPDATA%\athena` (no migration): re-enter API keys (the Credential
-Manager service is now `athena`), re-add projects, copy memories/skills by hand if wanted; project folders use
-`.athena` and `ATHENA.md` / `.athena.md` instead of the old names.
 
 ## CP9.3 — Docs of the repository
 
@@ -629,3 +346,372 @@ documents, 641 links and paths); `check-names.ps1` ok; `-Strict`: hits only in `
 this note; `scripts/native/check.ps1` without `-Update`: "native check: all ok" after the two
 accepted snapshots (a first run failed only on them, before acceptance); `clean-test-temp.ps1`: 4
 folders, 2.6 MB, removed. No process of ours left.
+
+## CP9.5 — Release readiness and the repo rename
+
+Model: Sonnet 5.5 (subagent)
+
+Uncommitted in the phase worktree. Nothing tagged, pushed or published; no version changed (0.4.6
+stays; 0.5.0 is proposed).
+
+### What changed
+
+1. **The installer** (the user's decision: standalone NSIS, per-user).
+   - `installer/athena.nsi` (new, written fresh; adapted from the old Tauri template's registry
+     entries, shortcut-id macro and uninstall order; only NSIS's own includes and System plugin):
+     installs `athena.exe`, `athena-acp.exe`, `athena.ico`, `LICENSE.txt`,
+     `notices\THIRD_PARTY_NOTICES.md`, `notices\licenses\*.txt` and `uninstall.exe` into
+     `%LOCALAPPDATA%\Programs\Athena` (no admin; `RequestExecutionLevel user`). Pages: welcome (says
+     the data folder is never touched), components (app required; Start menu shortcut on; desktop
+     shortcut off, or `/DESKTOP`, kept on update when one exists), directory, progress, finish
+     ("Start Athena"). Both shortcuts carry the AppUserModelID; `HKCU\Software\Classes\AppUserModelId\<id>`
+     gets DisplayName "Athena" and IconUri; `HKCU\...\Uninstall\Athena` gets DisplayName, DisplayIcon,
+     DisplayVersion, Publisher "Athena", InstallLocation, UninstallString, QuietUninstallString,
+     EstimatedSize, NoModify, NoRepair. Updates go to the last install's folder (`InstallDirRegKey`);
+     a different folder uninstalls the old one first (its uninstaller, silently, in place). A
+     running `athena.exe`/`athena-acp.exe` (open for write fails) stops install and uninstall with
+     Retry/Cancel; silent runs exit 2 and change nothing. The uninstaller deletes only its own files
+     (never `RMDir /r $INSTDIR`), both shortcuts and both registry keys; never the data folder. The
+     installer carries its own version resource ("Athena installer", the version).
+   - **Install folder:** `%LOCALAPPDATA%\Programs\Athena` (the per-user convention Zed and Ollama use
+     on this machine), not the `%LOCALAPPDATA%\Athena` the ACP docs had assumed; `docs/acp/T3CODE.md`,
+     `ZED.md` and `docs/user/editors.md` now name it.
+   - **Application id: `Athena.LocalAgent`** (was `com.athena.app`, never registered). Reasons
+     (also in `app_id.rs`'s header): Microsoft's `Company.Product` form; reverse-DNS would claim a
+     domain we do not own; a short generic id could be shared by another "Athena" app on the same
+     machine, merging taskbar buttons and notifications; it is fixed from v0.5 on (a change orphans
+     the registered name).
+   - **Test restored:** `app_id::tests::the_installer_registers_this_id_and_installs_what_exists`
+     reads the script (`include_str!`): `APPID` equals `APP_USER_MODEL_ID`, the AppUserModelId key
+     and `WriteUninstaller "$INSTDIR\uninstall.exe"` are there (what `is_installed` relies on),
+     `PRODUCTNAME` is "Athena", `MAINEXE`/`ACPEXE` are the `[[bin]]` names of `crates/native` and
+     `crates/acp`, and every `"${ROOT}\..."` file or folder the script takes exists.
+   - `scripts/build-installer.ps1` rewritten: finds `makensis` (PATH, `%ProgramFiles(x86)%\NSIS`,
+     `%ProgramFiles%\NSIS`, `%LOCALAPPDATA%\tauri\NSIS`; else exit 1 with
+     "winget install NSIS.NSIS"), reads and cross-checks the version, `cargo build --release
+     --locked` of the two bins into `-TargetDir` (default `target\release-build`; `-SkipCargo`
+     reuses, still checking the exes' version), then `makensis` →
+     `<TargetDir>\installer\Athena_<version>_x64-setup.exe` (path printed last).
+   - **VERSIONINFO** on both exes: `crates/native/build_resource.rs` (new) writes the `.rc` into
+     `OUT_DIR` with the icon and a VERSIONINFO block from `CARGO_PKG_VERSION` (ProductName
+     "Athena", CompanyName "Athena", FileDescription "Athena" / "Athena editor agent",
+     OriginalFilename, LegalCopyright "GPL-3.0-or-later"); `crates/native/build.rs` and the new
+     `crates/acp/build.rs` `include!` it. `crates/native/assets/athena/athena.rc` deleted (generated
+     now). `crates/acp` gains the build-dependency `embed-resource = "3"` (already in the lock; the
+     lock gains that one edge). `athena-acp.exe` now also has the app icon.
+   - `scripts/release.ps1`: installer path `<TargetDir>\installer\...` (the old Tauri bundle path is
+     gone); checks the built installer's version equals the release's; new check that
+     `CHANGELOG.md` has a `## <version>` section; `-DryRun` now reports every failed check without
+     stopping, asks nothing of the network (no fetch, no `ls-remote`, no `gh`) and exits 1 when a
+     check failed. `scripts/bump-version.ps1`: header says nothing else holds the number.
+2. **Whole-phase pass.** `scripts/check-names.allow`: both `TEMPORARY:` entries gone.
+   - `CHANGELOG.md` rewritten: the 0.5.0 entry, and the old entries collapsed into one "Before
+     Athena (0.1 to 0.4.x)" paragraph that does not use the old name (no allow entry).
+   - This note **condensed** (the plan's step 4) instead of allow-listed: CP9.1 and CP9.2 rewritten
+     short with "the original project" / "the old name" / `<old>_*`; the full text stays in git
+     (50bf721). Cleaner than an allow entry: a whole-file allowance would let any later slip in this
+     file pass, and the plan asked for the condensed record anyway.
+   - One new, **non-temporary** entry: `docs/RENAMING.md` (it must name the old folder, repository,
+     worktrees and variable; the user deletes the file and the entry together after the rename;
+     the check fails if the file goes and the line stays, so it cannot be forgotten).
+3. **Version:** 0.5.0 proposed, not set. `CHANGELOG.md` `## 0.5.0 (not released yet): Athena`:
+   what users must do (set up again, rename `.athena`/instruction files, uninstall the old app,
+   delete old data and keys), one app, the editor agent, the installer, the user guide, the
+   `athena` skill, the trial's fixes, known limits.
+4. **`docs/RENAMING.md`** (new, for the user, to delete after): merge first; close the app,
+   editors, terminals; `git worktree remove` the n8 and n9 worktrees and `prune`; `gh repo rename
+   athena` or the web page; `git remote set-url origin .../athena`; `Rename-Item` the folder; then
+   the coding assistant's per-project memory folder (rename before the first session in the new
+   folder), the `target` folders, shortcuts and terminal profiles, the env var
+   `athena_or_api_key`, and the old app, data folder and Credential Manager entries; last, delete
+   the file with its allow line and AGENTS.md mention.
+   `.claude/skills/checkpoint/SKILL.md`: names and paths only: the native plan only (one table),
+   worktrees `athena-n<N>`, a sentence that the Backend v2 plan is in git
+   (`git show 35f1ca2:docs/backend/PHASES.md`), the `<backend: ...>` placeholders removed, "the
+   Tauri app's tests" → "the ACP tests", "*Roles and models* table" → the plan's "How the work is
+   run" (Models), "ground rule 10 (... PORTING.md ...)" → "ground rule 9 (FEATURES.md, GAPS.md,
+   ...)". The process is unchanged.
+5. **Docs:** `docs/RELEASING.md` (the installer, what it installs and registers, updates, silent
+   use, the smoke test as done here, the release flow and `-DryRun`) and
+   `docs/INSTALLER-TUTORIAL.md` (NSIS setup, no "arrives with CP9.5", install folder, uninstall,
+   building without publishing, new troubleshooting rows) rewritten; `README.md` Install section and
+   status line, `docs/user/getting-started.md` Install, `docs/user/editors.md` and the ACP docs'
+   install path; `AGENTS.md` (`installer/` row, `RENAMING.md`, names check comment); `GAPS.md` F2
+   removed (done); `PHASES.md` CP9.5 "built; under review" (the phase is **not** marked done).
+
+### The installer test (this machine, 2026-12-10)
+
+Built: `scripts/build-installer.ps1 -TargetDir target\claude` →
+`target\claude\installer\Athena_0.4.6_x64-setup.exe` (23.4 MB; NSIS 3 from
+`%LOCALAPPDATA%\tauri\NSIS`). For the upgrade path a second installer of the same exes labelled
+0.4.5 (`makensis /DVERSION=0.4.5`, `target\claude\installer-old\`). The script (scratch, not in
+the repository) first stopped if any `Athena` uninstall key, `Athena.LocalAgent` key, Start menu
+or desktop `Athena.lnk`, or `%LOCALAPPDATA%\Programs\Athena` existed (none did), and recorded that
+`%APPDATA%\athena` did not exist. Everything installed under `target\claude\install-test`. Results,
+all ok (0 failures):
+1. "0.4.5" `/S /DESKTOP /D=...\A\Athena`: exit 0, uninstall entry 0.4.5.
+2. 0.4.6 `/S /D=...\B\Athena`: exit 0; A's install was uninstalled and folder A removed; B holds
+   the 6 files and 5 of 5 licence texts; `athena.exe` VERSIONINFO "Athena"/"Athena"/0.4.6,
+   `athena-acp.exe` "Athena"/"Athena editor agent"/0.4.6; uninstall entry: DisplayName Athena,
+   DisplayVersion 0.4.6, Publisher Athena, DisplayIcon `B\athena.exe,0`, InstallLocation B,
+   UninstallString and QuietUninstallString, EstimatedSize 89,647 KB, NoModify/NoRepair 1; exactly
+   one "Athena" entry; AppUserModelId key DisplayName Athena, IconUri `B\athena.ico`; Start menu and
+   desktop `Athena.lnk` → `B\athena.exe`, each with `System.AppUserModel.ID` = `Athena.LocalAgent`
+   (read through Shell.Application).
+3. 0.4.6 `/S` again with no `/D=`: went to B (registry), not `%LOCALAPPDATA%\Programs\Athena`; the
+   desktop shortcut kept.
+4. Started the installed `athena.exe` once with `ATHENA_HOME=target\claude\install-test\home`:
+   running, window title "Athena", Product/Description "Athena"; it wrote its data (sessions.db,
+   memory.db, index.db, skills, app.lock, native-ui.json, requests.json) into that folder;
+   `%APPDATA%\athena` still absent. While it ran: the installer `/S` → exit 2, `athena.exe` not
+   replaced; `uninstall.exe /S _?=B` → exit 2, files kept. Then stopped that process by its id.
+5. `uninstall.exe /S`: folder B gone, uninstall entry and AppUserModelId key gone, both shortcuts
+   gone, `%LOCALAPPDATA%\Programs\Athena` never made, `%APPDATA%\athena` still absent, no
+   `athena`/`Au_` process left. `target\claude\install-test` deleted afterwards.
+Not tried (needs a person): the GUI pages (components page, directory page, finish page's "Start
+Athena", the Retry dialog), the taskbar grouping and a notification headed "Athena" from the
+installed app.
+
+### The whole-phase checklist for the user
+
+On this computer, after the merge (or on another one). Close any Athena built from the repository
+first: an installed copy and a build share `%APPDATA%\athena`.
+
+1. **Build the installer:** in PowerShell in the repository,
+   `powershell -NoProfile -File scripts\build-installer.ps1`. It ends with the path
+   `target\release-build\installer\Athena_0.4.6_x64-setup.exe` (0.5.0 once the version is raised).
+2. **Install:** double-click it. SmartScreen may say "Windows protected your PC": **More info** >
+   **Run anyway**. No administrator prompt appears. The welcome page says your data in
+   `%APPDATA%\athena` is never touched. On **Choose Components** tick **Desktop shortcut** if you
+   want one; **Install** goes to `C:\Users\alexandros\AppData\Local\Programs\Athena`. Finish with
+   **Start Athena** ticked: Athena opens.
+3. **Where it went:** Start menu: **Athena** with the alpha icon; desktop shortcut if ticked;
+   **Settings > Apps > Installed apps**: "Athena", version 0.4.6, publisher Athena. Task Manager
+   shows "Athena" (not "athena.exe") with the icon, and Athena's taskbar button groups with the
+   Start menu shortcut when you pin it.
+4. **First run:** **Welcome to Athena** (the alpha mark above the title). **Add endpoint**: e.g.
+   Ollama, Base URL `http://localhost:11434/v1`, a model; **Test connection**, **Add endpoint**;
+   **Add folder** (a scratch repository); **Start**. Top left of the window: the sidebar toggle,
+   the alpha and **Athena**, the alpha's foot on the same line as the letters' (CP9.5 review).
+5. **A thread:** `Ctrl+N`, ask "list the files here and summarise the README". Tool cards appear,
+   an approval panel above the message box when the mode asks; the reply streams. While it runs,
+   switch to another window: when it waits for you, the taskbar flashes and a notification headed
+   **Athena** (with the icon) appears.
+6. **Skills:** **Settings** (`Ctrl+,`) > **Skills**: the built-in list includes **athena** (under
+   autonomous-ai-agents). In a thread ask "how do I add an endpoint to Athena?": the answer should
+   point at Settings > Providers (the agent may load the athena skill for it; a skill-view card shows
+   when it does).
+7. **Memory:** ask "remember that I prefer short answers"; **Settings > Memory** shows the entry
+   with **Edit** and **Delete**.
+8. **The panes:** `Alt+0` opens **Diff** (after the agent edited a file: the file, **Diff scope**
+   This turn / This thread / Working tree / Branch); `Alt+1` **Files** (tree, viewer, `Ctrl+P`
+   finder); `` Ctrl+` `` the terminal drawer.
+9. **Settings:** **Appearance**: theme, **text size** and density change at once; **About**:
+   version 0.4.6, **Copy the notices**.
+10. **ACP from an editor:** in Zed's settings put
+    `"command": "C:\\Users\\alexandros\\AppData\\Local\\Programs\\Athena\\athena-acp.exe"` under
+    `agent_servers` ([docs/user/editors.md](../../user/editors.md)); Agent panel > **New Athena
+    Thread**; a prompt answers, and the thread shows in Athena's sidebar.
+11. **The running guard:** with Athena open, run the installer again: it says "Athena is running
+    ... Close it, then click Retry"; close Athena, **Retry**: it updates in place (same folder, your
+    desktop shortcut kept).
+12. **Uninstall:** close Athena and Zed. **Installed apps > Athena > Uninstall**: the confirm page
+    says your data is kept. Afterwards the program folder, the Start menu and desktop shortcuts and
+    the Installed apps entry are gone; `%APPDATA%\athena` is still there (delete it yourself if
+    you want).
+13. **The rename:** follow `docs/RENAMING.md` after the merge.
+
+### Tests
+
+All with `CARGO_TARGET_DIR=target/claude`:
+- `cargo build --workspace --locked`: ok. Release build of `athena` + `athena-acp`: 8 min 15 s.
+- `cargo test --workspace --locked --no-fail-fast`: every suite passes (`athena` 911 + 3 ignored,
+  incl. the two `app_id` tests; `athena-acp` 89 + 68; `athena_agent` 7; `athena_core` 198;
+  `athena_llm` 478 + 1 + 4; `athena_memory` 101; `athena_prompts` 37; `athena_runtime` 264 +
+  `turns` 259; `athena_store` 35; `athena_testdir` 5; `athena_tools` 378). The two known flaky
+  `athena_tools` tests passed this time.
+- `scripts/native/check.ps1` (no `-Update`): "native check: all ok" (911 tests; 138 snapshots
+  unchanged, 324 s; names and docs ok). A first run failed only on check-docs (a backticked
+  `notices\...` install path in RELEASING.md); reworded, rerun clean. **No snapshot baseline
+  changed or accepted.**
+- `check-names.ps1` and `-Strict`: both ok (984 files, 23 covered hits); no `TEMPORARY:` entry left.
+  `check-docs.ps1`: ok (37 documents, 646 links and paths).
+- `native-thread-check.ps1`, `native-approval-check.ps1`, `a11y-check.ps1`: ok.
+- ACP probe (Node from the main checkout's `tools\node`) against `target/claude/debug/athena-acp.exe`
+  on an empty `target/acp-home`: `initialize` answers (`agentInfo` athena / Athena / 0.4.6),
+  `session/new` refuses with "Athena has no model set up...", the agent exits 0 when the probe
+  closes its input (the probe itself exits 1 on that refusal, as before).
+- `build-installer.ps1`: builds (above); with `LOCALAPPDATA`/`ProgramFiles` pointed at a missing
+  folder it exits 1 with the "winget install NSIS.NSIS" message. `release.ps1 -DryRun -TargetDir
+  target\claude`: reports the 4 expected problems from this branch (no `## 0.4.6` changelog
+  section, not on main, uncommitted changes, ahead of origin/main), prints the `gh` command with
+  the `installer\` path, exits 1; nothing fetched. `bump-version.ps1 -Version 0.4.6`: no change.
+- `clean-test-temp.ps1`: 8 folders, 4.6 MB, removed. No process of ours left; no shortcut or
+  registry entry left; `%APPDATA%\athena` never created.
+
+### Deviations
+
+- The application id changed to `Athena.LocalAgent` (the task allowed choosing a better one).
+- The install folder is `%LOCALAPPDATA%\Programs\Athena`, not the `%LOCALAPPDATA%\Athena` the ACP
+  docs had assumed (docs updated).
+- `athena-acp.exe` now carries the app icon too (the shared resource script); the gallery exe gets
+  the VERSIONINFO as well (same `compile_for`).
+- `release.ps1` gained two checks (CHANGELOG section, installer version) and a network-free
+  `-DryRun`; not asked, small.
+- One new non-temporary allow entry (`docs/RENAMING.md`), by necessity.
+- The PHASES plan's step 6 visual check of every screen with the name or icon is not done by me
+  (the orchestrator's visual-check step); no screen changed in this checkpoint.
+
+### For the reviewer
+
+1. `installer/athena.nsi`: the `EnsureNotRunning` approach (a running exe cannot be opened for
+   writing) is tested silently only; the Retry dialog in the GUI was not seen. The `SetShortcutAppId`
+   macro writes `VT_LPWSTR` with a `SysAllocString` buffer (the old template used `VT_BSTR`);
+   verified by reading the id back from both shortcuts.
+2. The relocated-update path runs the old uninstaller with `_?=` (in place) and then deletes it;
+   an old install whose uninstaller refuses (running app) is checked first, so it should not leave
+   two entries. Downgrades are allowed silently (no prompt). Decide whether that is fine.
+3. The uninstaller deletes `Athena.lnk` in Start menu and desktop by name without checking its
+   target (the old template checked); only one Athena install exists at a time, so I judged it
+   enough.
+4. `crates/native/build_resource.rs` is `include!`d by `crates/acp/build.rs` across crates; the
+   `rerun-if-changed` lines name it. `athena.rc` is deleted; `scripts/make-app-icon.py` never wrote
+   it (check).
+5. The app-id test parses the script's `File "${ROOT}\..."` lines; a file added with another form
+   (e.g. `File /r`) would not be checked.
+6. `.claude/skills/checkpoint/SKILL.md`: only names and paths changed; the reviewer brief still
+   says "protocol shapes unchanged unless ported" (there is no protocol rule in AGENTS.md now). I
+   left it, as process text.
+7. `CHANGELOG.md` 0.5.0: the trial items are summarised from PHASES.md's Phase 8 paragraph and the
+   commit titles; check the wording against what the user saw. The "Before Athena" paragraph
+   avoids the old name entirely.
+8. `docs/RENAMING.md`: the steps were written, not run (they touch GitHub and the folder). The
+   per-project memory folder name follows the assistant's path rule as seen on this machine.
+9. Not tried by me: the installer's GUI pages, taskbar grouping with the pinned shortcut, a
+   notification headed "Athena" from the installed app, ACP from Zed with the installed exe.
+
+### Visual check (Sonnet 5.5)
+
+Committed baselines in `crates/native/snapshots/` (no snapshot changed in CP9.5; these are the
+CP9.2 brand baselines), the pack in `assets/athena/`, the in-app `crates/native/assets/athena/mark.svg`
+(the pack's glyph path without the black square, tinted to the theme's text colour: no black box
+on dark), and t3code's `reference/t3code/app-sidebar_closeup-dark.png` (toggle, then the wordmark;
+ours: toggle, mark, "Athena", same place). The `.ico` was not previewable and was skipped.
+
+- app-frame (t3-light): ok — title bar left: toggle, α, "Athena" in both panes; mark dark on light, same size as the sidebar's; no old name.
+- app-frame (t3-dark): ok — same, mark white on black, no box behind it.
+- title-bar (t3-light): ok — thread title bar only ("structure / halo"); no brand expected, none shown.
+- title-bar (t3-dark): ok — same.
+- sidebar (t3-light): issue (minor) — top left of every pane: the α sits about 2 logical px above the text baseline of "Athena" (centred on the cap height and the toggle icon, so it reads slightly raised next to the lowercase letters); otherwise size, contrast, spelling, weight fine; no clipping.
+- sidebar (t3-dark): issue (minor) — same raised α as light; contrast fine.
+- welcome (t3-light): ok — α above "Welcome to Athena", left-aligned with the title, larger by design (brand block); all three panes incl. narrow; no overlap.
+- welcome (t3-dark): ok — same, white glyph, no box.
+- settings (t3-light): ok — nav group heading "Athena" (Memory, Skills, Staging, Review results), muted, spelled right; General page has no brand; no old name in any pane.
+- settings (t3-dark): ok — same.
+- settings-modal (t3-light): ok — dimmed title bar behind the modal keeps α + "Athena"; nav heading "Athena"; scaled pane (third) not clipped.
+- settings-modal (t3-dark): ok — same.
+- settings-modal-narrow (t3-light): ok — dimmed α + "Athena" in the title bar, icon rail; nothing overlaps.
+- settings-modal-narrow (t3-dark): ok — same.
+- empty-states (t3-light): ok — third pane: sidebar brand as in sidebar (same raised α).
+- empty-states (t3-dark): ok — same.
+- toast (t3-light): ok — no brand in toasts; the deleted importer's toast is gone; no old name.
+- toast (t3-dark): ok — same.
+- athena-skills (t3-light): ok — nav heading "Athena"; fixture path `...\Roaming\athe…` middle-truncated as intended.
+- palette (t3-light): ok — fixture project "athena" in a thread row; no old name.
+
+### Review (Opus 5.5)
+
+Reviewed the whole diff and every new file (`installer/athena.nsi`, `build_resource.rs`,
+`crates/acp/build.rs`, `docs/RENAMING.md`), the scripts, the docs and the checklist. The
+implementation is sound; fixes below.
+
+**Fixed**
+1. **Downgrades now ask.** `.onInit` compares the installed `DisplayVersion` with the installer's
+   (`WordFunc` `VersionCompare`): an older installer over a newer install asks Yes/No ("...Replace
+   it with the older x? Your data folder is not touched."); No quits. A silent run goes ahead (a
+   scripted rollback stays possible). Script header and `docs/RELEASING.md` say so.
+2. **The uninstaller checks a shortcut's target.** New macro `DeleteShortcutTo` loads the `.lnk`
+   (`IShellLink` + `IPersistFile`, `GetPath` with `SLGP_RAWPATH`) and deletes it only when it starts
+   this install's `athena.exe`; otherwise it keeps it and says so in the details. Reason: an
+   `Athena.lnk` on the desktop may be the user's own (to a build in `target\release`, say); it is
+   cheap to be right. Tested both ways (below).
+3. **The α in the brand row** (visual check's minor issue): measured in the baselines its foot was
+   at y 72, the letters' baseline at 76 (device px, scale 2), i.e. 2 logical px high. New
+   `design::icons::brand_mark_in_text` draws the mark `size / 8` lower (`relative().top`, so no
+   layout moves; the layout tests still pass); used by the sidebar's and the title bar's brand rows
+   (the welcome page's mark above its title is unchanged). Now foot and baseline are both at 76.
+   16 snapshots changed, every difference inside the brand row (checked by script: changed pixels
+   only in the top 100 px at the brand's x positions); I looked at before/after crops of sidebar
+   light/dark, app-frame, settings-modal (incl. its scaled pane), settings-modal-narrow,
+   empty-states, sidebar-more/-containers/-waiting, and accepted those 16 (app-frame, empty-states,
+   settings-modal, settings-modal-narrow, sidebar, sidebar-more, sidebar-containers, sidebar-waiting;
+   t3-light and t3-dark each).
+4. `.claude/skills/checkpoint/SKILL.md`: the reviewer brief's "protocol shapes unchanged unless
+   ported, store schema frozen" named rules AGENTS.md no longer has; now the current ground rules
+   (copy never depend, schema only on purpose, no blocking, prompt caching, the old name kept out).
+5. Phase 9 marked done 2026-12-10 in the PHASES.md map, CP9.5 "built and reviewed";
+   `docs/native-ui/README.md` status and AGENTS.md status line updated; the user checklist (item 4)
+   gains the α-on-the-baseline look.
+
+**Checked, no change**
+- Per-user install: `RequestExecutionLevel user`, every key HKCU, `InstallDir
+  $LOCALAPPDATA\Programs\Athena`, `InstallDirRegKey` for updates, relocated update runs the old
+  uninstaller in place first, running-app guard by open-for-write (both exes, both folders), silent
+  exit 2. `SetShortcutAppId` with `VT_LPWSTR` reads back correctly.
+- The application id `Athena.LocalAgent` is the same in `app_id.rs` (process id and toasts in
+  `notify.rs` when installed), the installer (shortcuts and the `AppUserModelId` key), PITFALLS and
+  RELEASING; `com.athena.app` remains only in history text. The restored test pins id, product
+  name, uninstaller name, exe names and the files. Its `File` parsing covers every `File` line the
+  script has now (implementer's point 5: a `File /r` would not be checked; acceptable).
+- VERSIONINFO from `CARGO_PKG_VERSION` in both exes (read back from the installed files). Minor,
+  left: `athena-gallery.exe` (a dev tool) shares the app's script, so its OriginalFilename says
+  `athena.exe`. `athena.rc` is not written by `scripts/make-app-icon.py` (only `athena.ico` and
+  `mark.svg`), so deleting it is right.
+- `release.ps1 -DryRun -TargetDir target\claude`: offline, lists the 4 expected problems on this
+  branch, exit 1. Note for the release: the `## 0.5.0 (not released yet): Athena` heading satisfies
+  the changelog check; drop "(not released yet)" when releasing.
+- Names: `check-names.ps1` and `-Strict` ok, no `TEMPORARY:` entry; the permanent entries are the
+  licence texts and notices, the model catalogue's vendor ids, the README acknowledgement
+  (pattern-narrow) and `docs/RENAMING.md` (until the user deletes it). CHANGELOG 0.5.0: accurate
+  (keyring service `athena`, `.athena.md`/`ATHENA.md`, GAPS 3.1/3.2 as known limits); the older
+  history paragraph is honest.
+- `docs/RENAMING.md`: order is safe (merge, close, worktrees removed and pruned before the folder
+  rename, `gh repo rename`, `remote set-url`, `Rename-Item`, the assistant's project folder before
+  the first session in the new folder, `target`, the env var, the old app, data and Credential
+  Manager entries, then the file and its allow line together).
+
+**The installer test, again** (this machine, scratch script outside the repository; release build
+into `target\claude`, `build-installer.ps1 -TargetDir target\claude` with the fixed script,
+23.4 MB): preconditions (no `Athena` uninstall key, no `Athena.LocalAgent` key, no Start menu or
+desktop `Athena.lnk`, no `%LOCALAPPDATA%\Programs\Athena`; `%APPDATA%\athena` absent) held.
+`/S /DESKTOP /D=target\claude\install-review\A\Athena`: exit 0; 6 files and 5 licence texts; the
+uninstall entry's DisplayName, DisplayVersion 0.4.6, Publisher, DisplayIcon, InstallLocation,
+UninstallString, QuietUninstallString, EstimatedSize, NoModify, NoRepair; the AUMID key's
+DisplayName and IconUri; both shortcuts → the installed `athena.exe` with
+`System.AppUserModel.ID` = `Athena.LocalAgent`; VERSIONINFO of both exes and of the installer.
+Started the installed `athena.exe` with `ATHENA_HOME` under `target\claude`: window "Athena", its
+`sessions.db` there; `uninstall.exe /S` while it ran → exit 2, files kept; stopped that process by
+its id. Replaced the desktop `Athena.lnk` with one to Notepad, then `uninstall.exe /S`: folder,
+both registry keys and the Start menu shortcut gone, the Notepad shortcut kept (then deleted by the
+test); `%LOCALAPPDATA%\Programs\Athena` never made; `%APPDATA%\athena` still absent; no process,
+no `Athena*` entry under `HKCU\Software\Classes`, `AppUserModelId` or the notification settings
+left. 37 checks, 0 failures. Not tried (needs a person): the GUI pages, the downgrade question, the
+Retry dialog, taskbar grouping, a toast from the installed app.
+
+**Verification** (`CARGO_TARGET_DIR=target/claude`)
+- `cargo build --workspace --locked`: ok. `cargo test --workspace --locked --no-fail-fast`: 29
+  suites, 2835 passed, 0 failed (the two known flaky `athena_tools` tests passed).
+- `scripts/native/check.ps1` (no `-Update`): build and `athena` tests ok, names and docs ok; the
+  snapshot step reported exactly the 16 brand-row differences of fix 3, accepted as above; the
+  snapshot test rerun alone afterwards: ok (319 s).
+- `native-thread-check.ps1`, `native-approval-check.ps1`, `a11y-check.ps1`: ok. ACP probe on an
+  empty `target/acp-home`: `initialize` answers (0.4.6), `session/new` refuses with "Athena has no
+  model set up...", the agent exits 0.
+- `check-names.ps1` and `-Strict`: ok (984 files, 23 covered). `check-docs.ps1`: ok (37 documents,
+  646 links and paths). `release.ps1 -DryRun`: as above. `clean-test-temp.ps1`: 8 folders, 4.6 MB,
+  removed. No process of ours left; `%APPDATA%\athena` never created.
+
+**For the user:** the whole-phase checklist is above ("The whole-phase checklist for the user").
+Decide the release: version **0.5.0** is proposed, not set (`scripts/bump-version.ps1 -Version
+0.5.0 -Commit`, drop "(not released yet)" from the CHANGELOG heading, then `scripts/release.ps1`).
+After the merge, the repository rename is `docs/RENAMING.md`.

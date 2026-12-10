@@ -11,8 +11,8 @@ coding agent, with the conversation, the diff, the files and a terminal side by 
 
 Status: version 0.4.x, moving to 0.5. Windows 10/11 x64 only. The interface is native (Rust and
 [GPUI](https://www.gpui.rs), through [GPUI Kit](https://github.com/longbridge/gpui-kit)); there is
-no web page, no Electron and no WebView. An installer is coming (see "Install"); today you build
-Athena from source.
+no web page, no Electron and no WebView. Install it with the per-user installer, or build it from
+source (see "Install").
 
 ## What it can do
 
@@ -52,11 +52,16 @@ Athena from source.
 
 ## Install
 
-The installer: Athena will ship as a per-user NSIS installer (no administrator prompt). It is
-being written for the 0.5 release; until then, build from source
-([docs/RELEASING.md](docs/RELEASING.md) says where that stands).
+**The installer** (from 0.5.0 on). Download `Athena_<version>_x64-setup.exe` from the repository's
+GitHub releases and run it. It installs for your Windows user only (no administrator prompt) into
+`%LOCALAPPDATA%\Programs\Athena`: `athena.exe` (the app), `athena-acp.exe` (the editor agent), a
+Start menu shortcut and, if you tick it, a desktop shortcut. Running a newer installer updates
+Athena in place; uninstall it from Settings > Apps > Installed apps. Neither touches your data
+(`%APPDATA%\athena`). The installer is not code-signed, so SmartScreen may warn about an unknown
+publisher ("More info" > "Run anyway"). Building the installer yourself:
+[docs/RELEASING.md](docs/RELEASING.md).
 
-Build from source. You need Windows 10/11 x64, the Visual Studio Build Tools (the "Desktop
+**Build from source.** You need Windows 10/11 x64, the Visual Studio Build Tools (the "Desktop
 development with C++" workload and the Windows 11 SDK), Git and [rustup](https://rustup.rs);
 `rust-toolchain.toml` pins Rust 1.98.1 and rustup fetches it on the first build.
 

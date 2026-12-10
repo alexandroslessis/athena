@@ -1,6 +1,6 @@
 # Athena's native interface, phase by phase
 
-What each phase of [README.md](README.md) built, and Phase 9, the one in progress. Checkpoint by
+What each phase of [README.md](README.md) built, the last being Phase 9. Checkpoint by
 checkpoint history is in the git log (`native p<N> cp<x>: ...`), and the phase's working note is
 `docs/native-ui/progress/phase-<N>.md` while the phase is open. Read README.md first, then
 [AGENTS.md](../../AGENTS.md), [docs/ARCHITECTURE.md](../ARCHITECTURE.md),
@@ -19,7 +19,7 @@ checkpoint history is in the git log (`native p<N> cp<x>: ...`), and the phase's
 | 6 | Right panel: diff, files, terminal | done 2026-11-25 |
 | 7 | Athena screens: settings, memory, skills, staging, usage | done 2026-12-01 |
 | 8 | First run, polish, accessibility, the user's trial | done 2026-12-09 (trial ended: "these are fine, leave as is") |
-| 9 | Athena: rename, one app, docs, user guide, installer | CP9.1 to CP9.4 built and reviewed; CP9.5 planned |
+| 9 | Athena: rename, one app, docs, user guide, installer | done 2026-12-10 (CP9.1 to CP9.5 built and reviewed; not merged, not released: v0.5.0 proposed) |
 
 The finished app ships as **v0.5**.
 
@@ -144,17 +144,17 @@ Moved the ACP agent into `crates/acp`, deleted the Tauri app, the GPUI-era app a
 the vendored Zed and the async-task fork, the pinned original commit and its port map, the scripts that
 built from or checked the original project, and the live checks that drove the page; the lock file
 went from 1,250 to 959 packages with no kept package changing version. The installer was the Tauri
-bundle, so there is none until CP9.5.
+bundle, so there was none until CP9.5.
 
 ### CP9.2: Athena, the rename (built and reviewed)
 
 Crates `athena_*`, binaries `athena`, `athena-gallery` and `athena-acp`, data in `%APPDATA%\athena`,
-`ATHENA_*` variables, `.athena` folders, application id `com.athena.app`; the importer, the
-original project's prompts and the skills about operating it deleted; the prompts and skills
+`ATHENA_*` variables, `.athena` folders, application id `com.athena.app` (`Athena.LocalAgent` since
+CP9.5); the importer, the original project's prompts and the skills about operating it deleted; the prompts and skills
 re-read for claims that no longer hold; the icon pack turned into the app icon and the in-app mark;
 48 snapshots accepted. The names check is in `scripts/native/check.ps1`; `-Strict` ignores the
 allow-list's `TEMPORARY:` entries (the docs until CP9.3, `CHANGELOG.md` until CP9.5) and must
-pass at the end of CP9.5.
+pass at the end of CP9.5 (since CP9.5 there are none).
 
 ### CP9.3: Docs of the repository (built and reviewed)
 
@@ -188,7 +188,7 @@ pass at the end of CP9.5.
    conventions. It points at `docs/user/` and `docs/ARCHITECTURE.md` rather than repeating them,
    and contains no trace of the old name.
 
-### CP9.5: Release readiness and the repo rename (S, planned)
+### CP9.5: Release readiness and the repo rename (S, built and reviewed)
 
 1. The whole-phase pass: `scripts/check-names.ps1 -Strict` clean (no `TEMPORARY:` entry left in
    `scripts/check-names.allow`), the docs link check, `cargo build --workspace --locked`, every test

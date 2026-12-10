@@ -38,3 +38,7 @@ wiremock = "0.6"
 
 [lints]
 workspace = true
+
+[build-dependencies]
+# The icon and VERSIONINFO resource of athena-acp.exe (build.rs), as crates/native does.
+embed-resource = "3"

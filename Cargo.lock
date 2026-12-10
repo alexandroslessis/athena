@@ -580,6 +580,7 @@ dependencies = [
  "athena_tools",
  "chrono",
  "dirs 7.0.0",
+ "embed-resource",
  "rmcp",
  "serde",
  "serde_json",

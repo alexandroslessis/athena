@@ -1,88 +1,70 @@
 # Changelog
 
-## 0.4.5 (2026-12-01): Native app preview
+## 0.5.0 (not released yet): Athena
 
-The installer now also installs **Hermes (native)**, a new app written in Rust that replaces the web
-page with its own window. It is a preview: **Hermes** stays as it was, and both read the same data
-folder, one at a time. Back up `%APPDATA%\hermes-rs` before trying the new one.
+The app has a new name, **Athena**, and is now one native app: a Rust window (GPUI) over the same
+agent backend, with nothing hosted and no accounts. This release is a clean break from 0.4.x:
+Athena starts empty under its own names and does not read the old data.
 
-### Hermes (native)
-- Projects and threads in a sidebar; a conversation view with streaming replies, tool cards and
-  per-turn footers.
-- A message box with `@` file mentions, `/` commands, attachments, a message queue, model, effort and
-  mode pickers, and approvals and questions (with a taskbar flash and a notification).
-- A right panel with the diff, a file browser and viewer, and a built-in terminal.
-- Settings, memory, skills, changes waiting for review, and usage.
-- A welcome page for a first run, keyboard navigation, and names for screen readers.
-- It starts faster and uses much less memory than the web app.
+### What you must do
+- **Set up again in Athena:** add your endpoints and re-enter their API keys (Settings >
+  Providers; keys are stored in Windows Credential Manager under the service `athena`), add your
+  projects again, and copy any memory notes or skills you want to keep by hand from the old app's
+  data folder under `%APPDATA%` into Athena's (`%APPDATA%\athena`; see
+  [docs/user/data-and-troubleshooting.md](docs/user/data-and-troubleshooting.md)).
+- In your repositories, Athena reads `.athena` folders and ATHENA.md or .athena.md instruction
+  files: rename the old ones if you used them. The data folder override is `ATHENA_HOME`, and every
+  other environment setting starts with `ATHENA_`.
+- **Uninstall the old app** (Settings > Apps > Installed apps, under its old name) when you no
+  longer need it: Athena installs beside it and does not replace it. Delete the old data folder and
+  its Credential Manager entries once you are sure you have what you need.
 
-### Known limits of the preview
-- The installer's new parts (second shortcut, notifications, update over 0.4.0, uninstall) have not
-  been tried on a real install yet.
-- Narrator reads the controls but not message or terminal text.
-- No font size or density setting.
-- If `config.json` is broken, saving in Settings > Providers overwrites it.
+### Athena
+- **One app.** The web-page app (Tauri and WebView2) and its page server are retired; the native
+  app that was a preview in 0.4.5 is now the app (`athena.exe`). The older GPUI app is gone too.
+- **The editor agent stays:** `athena-acp.exe` lets Zed and t3code use Athena over the Agent Client
+  Protocol, on the same data folder ([docs/user/editors.md](docs/user/editors.md)).
+- **A new installer:** a per-user NSIS installer (no administrator prompt) into
+  `%LOCALAPPDATA%\Programs\Athena`, with a Start menu shortcut, an optional desktop shortcut, an
+  "Installed apps" entry and an uninstaller. Installing, updating and uninstalling never touch your
+  data. Both exes carry their name and version (Task Manager shows "Athena").
+- **A user guide** in [docs/user/](docs/user/README.md): getting started, providers and models,
+  modes and approvals, projects and threads, skills, memory, the panes, settings, shortcuts,
+  editors, data and troubleshooting.
+- **The `athena` skill**, bundled and installed into your skills folder: it tells the agent how
+  Athena is set up and changed (where settings and data live, how to add an endpoint, a skill, a
+  memory note, a theme; how the code fits together).
+- The new name and icon everywhere: the title bar, the sidebar, the welcome page, notifications.
 
-## 0.4.0 (2026-11-17): Backend v2
+### Fixed and improved after the 0.4.5 preview (the trial)
+- **Threads:** a details card per thread, projects as containers (with or without a folder,
+  threads moved between projects), smoother scrolling, long prompts folded, a message navigator,
+  retry from a message.
+- **Tool cards and activity:** clearer command and edit cards, activity rings and dots that move
+  smoothly, selection and right-click menus in tool output and in every text field.
+- **Composer and attachments:** drop files anywhere on the window, large files copied in the
+  background, file chips, image input per model with an override, the mode's description and the
+  branch under the message box.
+- **The diff pane:** the file list first, only opened files' hunks, whole-row headers, a Branch
+  scope.
+- **Settings** as a large dialog over the window, with a Usage button, **text size and density**,
+  and the curator's last run in words.
+- One cached list of each endpoint's models (no wait when a menu opens), a gear to edit a project,
+  dividers in the sidebar.
 
-A new agent backend: it uses far fewer model requests, improves itself without being asked every
-time, keeps its memory in a database, and can run shell commands in a low-privilege sandbox.
-Still work in progress: a few parts are new and lightly tested in the real app (marked below).
-The chat database (`sessions.db`) keeps its shape, so 0.3.x and 0.4.0 read the same chats.
+### Known limits
+- Windows 10/11 x64 only. The installer is not code-signed: SmartScreen warns about an unknown
+  publisher ("More info" > "Run anyway").
+- A screen reader finds the controls but not the text of messages, tool output or the terminal.
+- MCP servers cannot be added from the app; checkpoints are taken but there is no restore screen
+  yet ([GAPS.md](GAPS.md)).
 
-### Saving requests (for providers that limit requests per day)
-- **Request gauge and daily limit.** The status bar shows requests used / limit; Settings > Providers
-  has a "Daily request limit" per provider.
-- **Budget profiles** (Settings > Model > Main): `requests` (default, fewest calls), `balanced`
-  (as in 0.3), `tokens` (fewest tokens: rarely used tools are loaded on demand).
-- **Fewer round trips.** The first message in a git repository carries a repository overview
-  (branch, recent commits, changes, file tree, README); the agent can run a whole PowerShell, Python
-  or bash script in one call (`run_script`), read several files at once, and batch independent tool
-  calls.
-- **Background jobs off your quota.** Titles are made locally; "Use a local model for background
-  jobs" (Settings > Model > Auxiliary) keeps review and curator calls on an Ollama / LM Studio model.
-- **Provider fallback.** Settings > Model > Fallbacks: when a provider's daily quota is used up (or it
-  is down), the turn continues on a second provider, with a note that its cache starts empty.
+## Before Athena (0.1 to 0.4.x)
 
-### Self-improvement
-- **Review rewritten:** one background request after a session in which you corrected the agent
-  (or went idle), not a review every few turns. Settings > Model > Main > Review mode.
-- **Skill curator:** finds near-duplicate or failing skills and proposes a merge or repair (Command
-  Center > Maintenance > Run now). Proposals wait for your Apply / Reject.
-- **Skill outcomes and sources:** skills record where each change came from and how they performed.
-- **Project skills:** `<repo>/.agents/skills/` is read for chats in that repository.
-- **Safer memory and skills:** after the agent read untrusted content (web pages, search results), its
-  memory and skill changes wait under "Waiting for your review" in Settings > Memory and Capabilities >
-  Skills instead of being saved. Yolo mode warns and never blocks.
-
-### Memory
-- Memory lives in `memory.db` with tiers: core (MEMORY.md / USER.md as before), per-project notes,
-  and an archive found by a local index. Duplicates are caught ("similar to an existing entry").
-  Old memory files are backed up next to the originals on first start.
-- A local full-text index finds relevant skills and notes for each message.
-
-### Safety
-- Path rules stop the agent writing into the app's own data folder; secrets are removed from the
-  environment of the commands it runs.
-- **Shell sandbox (new, off by default):** `"terminal": { "sandbox": "low" }` in
-  `desktop-config.json` runs commands with a low-integrity token: they can write only to the workspace,
-  scratch and folders you grant, and cannot write to your profile. Git Bash is replaced by PowerShell
-  while it is on. `/sandbox` shows the state, `/sandbox remove-labels` undoes every folder label.
-  Not yet run end to end in the app.
-
-### Under the hood
-- Conversations share messages instead of copying them; the store has one writer thread; blocking work
-  is off the async workers; each session runs as its own actor; the agent loop is a plain loop; the
-  gateway's methods are one typed list.
-- Removed about 8,000 lines of unused Goose code and cut the embedded model catalog from 5.8 MB to
-  335 KB (context lengths and prices resolve the same).
-- Fixed: test runs used to leave hundreds of `.tmpXXXXXX` folders in `%TEMP%` (300 GB on one
-  machine). Tests now clean up after themselves; `scripts/clean-test-temp.ps1` sweeps old ones.
-
-### Known gaps
-- The desktop app ignores `background_review: false` in `config.json`.
-- A sandboxed command can still edit workspace files you later run yourself (`build.rs`, git hooks).
-- Performance was not measured during this work.
-
-## Earlier versions
-See the GitHub releases (v0.1.0 to v0.3.3).
+Releases 0.1.0 to 0.4.6 came out under the project's earlier name, as a web-page desktop app on a
+Rust backend, with the native app added as a preview in 0.4.5. Along the way they brought the
+request-frugal agent loop (daily request limits, budget profiles, provider fallback), the
+self-improvement loop (a review after a session, the skill curator, staging of writes that follow
+untrusted content), memory in a database with tiers and a local index, the path policy and the
+optional low-integrity shell sandbox. Their notes are in this file's git history and on the
+repository's GitHub releases.

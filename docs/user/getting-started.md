@@ -7,9 +7,17 @@ llama.cpp) or a hosted one (OpenRouter, or any OpenAI-compatible service).
 
 ## Install
 
-Athena runs on Windows 10 and 11 (64-bit). The installer arrives with version 0.5; until then,
-build it from source as the [README](../../README.md#install) explains. You get `athena.exe` (the
-app) and `athena-acp.exe` (the agent for code editors, see [Using Athena from an editor](editors.md)).
+Athena runs on Windows 10 and 11 (64-bit). Run the installer, `Athena_<version>_x64-setup.exe` (from
+version 0.5 on): it installs for your Windows user only, with no administrator prompt, into
+`%LOCALAPPDATA%\Programs\Athena`, and adds **Athena** to the Start menu (tick **Desktop shortcut**
+on its components page for one on the desktop too). Windows may say the publisher is unknown (the
+installer is not signed): **More info** > **Run anyway**. A newer installer updates Athena in
+place; **Settings > Apps > Installed apps > Athena > Uninstall** removes it. Neither touches your
+threads and settings (`%APPDATA%\athena`). Or build it from source as the
+[README](../../README.md#install) explains.
+
+You get `athena.exe` (the app) and `athena-acp.exe` (the agent for code editors, see
+[Using Athena from an editor](editors.md)).
 
 ## The first start
 

@@ -29,7 +29,6 @@ These came out of the Phase 8 trial. Each has a default that is in place now; sa
 | # | Item | Effort |
 |---|---|---|
 | F1 | **Rewrite the ACP gateway onto `athena_core`** (after v0.5): delete `crates/acp/src/gateway/`, `hub.rs`, `transcript.rs`, `commands.rs` and `attachments.rs` (about 2,700 lines) and have the ACP server call the core directly. The 68 tests in `crates/acp/tests/acp.rs` stay as the acceptance test. | L |
-| F2 | The installer, release flow and the user guide: CP9.4 and CP9.5 in [docs/native-ui/PHASES.md](docs/native-ui/PHASES.md) | M |
 
 ## 3. Missing features
 

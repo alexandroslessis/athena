@@ -4,7 +4,11 @@
 //!
 //! The app icon (`assets/athena/athena.ico`, made by `scripts/make-app-icon.py`) goes into both
 //! binaries as resource 1: GPUI's window class loads that id, so the title bar, the taskbar and
-//! Alt+Tab show it, and Explorer shows it on the exe.
+//! Alt+Tab show it, and Explorer shows it on the exe. Beside it a VERSIONINFO resource (CP9.5):
+//! the name Task Manager and the file's Properties show, and the version from `Cargo.toml`
+//! (`build_resource.rs`, shared with `crates/acp/build.rs`).
+
+include!("build_resource.rs");
 
 fn main() {
     let target = std::env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
@@ -12,14 +16,11 @@ fn main() {
         println!("cargo:rustc-link-arg-bins=/STACK:{}", 8 * 1024 * 1024);
     }
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
-        println!("cargo:rerun-if-changed=assets/athena/athena.rc");
+        println!("cargo:rerun-if-changed=build_resource.rs");
         println!("cargo:rerun-if-changed=assets/athena/athena.ico");
-        embed_resource::compile_for(
-            "assets/athena/athena.rc",
-            ["athena", "athena-gallery"],
-            embed_resource::NONE,
-        )
-        .manifest_required()
-        .expect("embedding the app icon");
+        let script = write_resource_script("Athena", "athena.exe");
+        embed_resource::compile_for(script, ["athena", "athena-gallery"], embed_resource::NONE)
+            .manifest_required()
+            .expect("embedding the app icon and version");
     }
 }

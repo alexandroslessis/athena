@@ -1,6 +1,6 @@
 //! Counting model requests where they leave the machine.
 //!
-//! (backend behaviour is ours, AGENTS.md rule 1; `docs/backend/PHASES.md`
+//! (backend behaviour is ours, AGENTS.md rule 2; the Backend v2 plan,
 //! Phase 2). [`ApiClient`](crate::api_client::ApiClient) tells the *observer* of the current
 //! [`RequestContext`] about every HTTP attempt of a POST (one call into `response_post` /
 //! `multipart_post` is one attempt, so a retried request shows up once per try, streaming requests

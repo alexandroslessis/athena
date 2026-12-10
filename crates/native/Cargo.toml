@@ -49,7 +49,7 @@ ignore.workspace = true
 # The watch on a repository's HEAD behind the branch under the composer (thread/composer/branch.rs).
 # Already in Cargo.lock (GPUI Kit's).
 notify = "8.2.2"
-# Pinned exactly (AGENTS.md ground rule 3, the GPUI Kit exception); vendor/SOURCES.md records it.
+# Pinned exactly (AGENTS.md ground rule 1, the GPUI Kit exception); vendor/SOURCES.md records it.
 # `syntect` highlights fenced code: GPUI Kit's `tree-sitter` features pull tree-sitter 0.26,
 # which Cargo refused next to crates/highlight's 0.27 (both declare `links = "tree-sitter"`; that crate
 # is gone since Phase 9 CP9.1, so switching is now possible, as a decision of its own).
@@ -70,7 +70,7 @@ tracing-subscriber.workspace = true
 
 # The taskbar flash and the toast of a waiting thread (src/notify.rs; Windows only). All three are
 # already in Cargo.lock: the workspace's `windows`, the window handle GPUI's windows implement, and
-# the Tauri app's toast crate.
+# a toast crate.
 [target.'cfg(windows)'.dependencies]
 raw-window-handle = "0.6"
 tauri-winrt-notification = "0.8"

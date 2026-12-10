@@ -1,7 +1,7 @@
 //! Where may the agent's file tools write? One answer, used by `check_edit` (and from CP1.2 on by
 //! the terminal guard).
 //!
-//! Backend behaviour is ours (`docs/backend/PHASES.md` Phase 1).
+//! Backend behaviour is ours (the Backend v2 plan Phase 1).
 //!
 //! A path is classified into one of five [`PathClass`]es after being made canonical: the longest
 //! existing prefix goes through `fs::canonicalize` (so junctions, symlinks, 8.3 short names and

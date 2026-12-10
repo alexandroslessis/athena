@@ -299,9 +299,8 @@ pub struct Exported {
     pub file_name: String,
 }
 
-/// The kinds of file the menu exports. JSON is the transcript shape and is built by the page's
-/// gateway (`crates/desktop/src/export.rs`), not by `athena_core`, so the native app offers the
-/// two formats the core builds.
+/// The kinds of file the menu exports. JSON (the transcript shape) is not built by `athena_core`, so
+/// the native app offers the two formats the core builds.
 pub const EXPORT_FORMATS: [(Format, &str); 2] =
     [(Format::Markdown, "Markdown"), (Format::Html, "HTML")];
 

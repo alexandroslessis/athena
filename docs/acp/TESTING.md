@@ -1,191 +1,136 @@
 # Testing ACP
 
-> **Since Phase 9 CP9.1 (2026-12-09)** the agent is its own crate, `crates/acp` (package
-> `hermes-acp`, the one exe `hermes-acp.exe`; the Tauri app and its `hermes-desktop.exe --acp` mode
-> are gone). Paths below under `crates/desktop/src/acp/`, `gateway/`, `hub.rs`, `transcript.rs` and
-> `tests/acp.rs` are now under `crates/acp/`; the gateway there serves only the methods the ACP
-> server calls. The log targets are `hermes_acp::...`.
-
-Four layers, in order of preference. The first two run in `cargo test` and are the gate for every
-commit; the probe is for debugging; Zed is the user's check.
+Four layers, in order of preference. The first two run in `cargo test -p athena-acp` and are the
+gate for every commit; the probe is for debugging; the editor is the user's check.
 
 | Layer | Where | Catches |
 |---|---|---|
-| 1. Unit tests | `#[cfg(test)]` in `acp/rpc.rs`, `translate.rs`, `tools.rs`, `prompt.rs`, `history.rs`, `permissions.rs` | Wrong shapes, wrong mappings, edge cases (Windows paths, empty text, unknown tools) |
-| 2. Black-box protocol tests | `crates/desktop/tests/acp.rs` | The whole path: stdio framing → server → gateway → runtime → mock model → events → updates |
+| 1. Unit tests | `#[cfg(test)]` in `crates/acp/src/acp/` (`rpc.rs`, `translate.rs`, `tools.rs`, `prompt.rs`, `history.rs`, `permissions.rs`, `controls.rs`) and in `hub.rs`, `transcript.rs`, `commands.rs`, `attachments.rs`, `gateway/rpc.rs`, `gateway/tests.rs` | Wrong shapes, wrong mappings, edge cases (Windows paths, empty text, unknown tools) |
+| 2. Black-box protocol tests | `crates/acp/tests/acp.rs` | The whole path: stdio framing, server, gateway, runtime, scripted model, events, updates |
 | 3. Probe script | `scripts/acp/acp-probe.mjs` | Seeing the raw traffic; trying a real model; checking the release exe |
-| 4. Zed | [ZED.md](ZED.md) checklists | What only the real editor shows |
+| 4. Zed and t3code | the checklists in [ZED.md](ZED.md) and [T3CODE.md](T3CODE.md) | What only the real editors show |
 
 Build and run (from the repo root, PowerShell):
 ```powershell
 $env:CARGO_TARGET_DIR = "target/claude"
-cargo test -p hermes-acp --lib              # the unit and module tests
-cargo test -p hermes-acp --test acp         # the black-box tests (builds the exe first)
+cargo test -p athena-acp --lib              # the unit and module tests
+cargo test -p athena-acp --test acp         # the black-box tests (Cargo builds athena-acp.exe first)
+cargo test -p athena-acp                    # both
 ```
+Test folders are made with `athena_testdir::tempdir()` (see [docs/TESTING.md](../TESTING.md)).
 
 ## 1. Unit tests
 
-Pure functions, plain inputs, assert on `serde_json::Value`. Name tests as sentences
-(docs/TESTING.md). What each module must cover:
+Pure functions, plain inputs, assertions on `serde_json::Value`, tests named as sentences. What
+the modules cover:
 
-- **rpc.rs:** request / notification / response (result and error) parse; id as number and as
-  string; `\r\n`; blank line; invalid JSON → -32700; `Sender::request` gets *its* response even
-  when another response arrives first; an unanswered request fails when the reader stops.
-- **translate.rs:** feed recorded gateway frames (as `json!` literals copied from real wire logs;
-  see "recording frames" below) and assert the `Action`s: deltas → chunks in order; one
-  `messageId` per reply, a new one after a tool call; `tool.start`/`tool.complete` pairing by
-  `tool_id`; open calls failed at the end; `complete`/`interrupted`/`error`.
-- **tools.rs:** one test per table row (kind, title), locations for relative and absolute paths
-  (`C:\x`, `C:/x`, `src\a.rs` against a cwd), failure detection (`{"error":…}`,
-  `{"success":false}`, `Error: …`, a normal result), truncation at 5000 chars, plan mapping
-  including cancelled items.
-- **prompt.rs:** each block type; `file:///C:/Users/a%20b/x.rs` → `C:\Users\a b\x.rs`; resource
-  without name; text joining.
-- **history.rs:** a stored conversation with text, reasoning, a tool call + result, an empty
-  assistant row → the expected update list.
-- **permissions.rs:** options built from `choices`; every outcome → the right gateway answer,
-  including `cancelled` and an unknown `optionId` → `deny`; clarify form schema for free / choices /
-  multi-select; elicitation answers → clarify answers.
+- **`acp/rpc.rs`:** request, notification and response parsing; ids as numbers and strings; a
+  `\r\n` line ending; invalid JSON is -32700; a request gets *its* response.
+- **`acp/translate.rs`:** gateway frames as `json!` literals in, `Action`s out: deltas become
+  chunks in order; one `messageId` per reply and a new one after a tool call; `tool.start` and
+  `tool.complete` paired by `tool_id`; open calls failed at the end; `complete`, `interrupted`,
+  `error`; subagent lines on the delegate card; the context meter.
+- **`acp/tools.rs`:** a kind for every tool, titles, absolute locations (`C:\x`, `C:/x`, a
+  relative path against the cwd), failure detection, truncation, diffs from patches, the plan from
+  a todo list.
+- **`acp/prompt.rs`:** each block type; a `file:///C:/Users/a%20b/x.rs` link as a Windows path;
+  text joining.
+- **`acp/history.rs`:** a stored conversation as the replay updates for `session/load`.
+- **`acp/permissions.rs`:** options built from `choices`; every outcome to the right gateway
+  answer, including `cancelled` and an unknown `optionId` as `deny`; clarify forms and cards.
+- **`acp/controls.rs`:** the mode list and ids, the model picker from `model.options`, the effort
+  list and the `off` / `none` mapping.
+- **`hub.rs`, `transcript.rs`, `commands.rs`, `attachments.rs`, `gateway/`:** the core's events as
+  frames, stored rows as replayable rows, the slash catalog, image attachments, the gateway's
+  JSON-RPC answers.
 
-**Recording frames:** run the desktop perf instance with the wire log (`perf.ps1` sets
-`RUST_LOG=info,hermes_desktop::wire=debug`) or, better, have the probe log what the ACP server
-received from the gateway (add a debug log line in the pump under target `hermes_desktop::acp::wire`).
-Paste a few real frames into the tests; don't invent payload fields.
+When a test needs a wire frame, copy a real one (the log at debug level shows them,
+`RUST_LOG=info,athena_acp::acp=debug`); don't invent payload fields.
 
-## 2. Black-box protocol tests (`crates/desktop/tests/acp.rs`)
+## 2. Black-box protocol tests (`crates/acp/tests/acp.rs`)
 
-`hermes-desktop` is a binary crate, so integration tests can't call its functions — but Cargo
-builds the exe for them and gives its path in `env!("CARGO_BIN_EXE_hermes-desktop")`. The test
-spawns it with `--acp` and talks to it over pipes, exactly like Zed. (Python analogy: a pytest that
-runs the CLI with `subprocess.Popen` and speaks to its stdin/stdout.)
+`athena-acp` has a library and a binary; Cargo builds the exe for integration tests and gives its
+path in `env!("CARGO_BIN_EXE_athena-acp")`. The tests spawn it and talk to it over pipes exactly
+like Zed does. (Python analogy: a pytest that runs the CLI with `subprocess.Popen` and speaks to
+its stdin and stdout.)
 
-Dev-dependencies to add to `crates/desktop/Cargo.toml` (both already in `Cargo.lock`):
-`wiremock = "0.6"`, `tokio` (with `process`, `io-util`, `macros`, `rt-multi-thread`, `time`).
+The harness is in the same file:
 
-### The harness
+- **A scripted model** (`Model`, on wiremock): an OpenAI-compatible server that answers
+  chat-completion requests from a list of scripted replies (`text_reply`, `thinking_reply`,
+  `tool_reply` build the streamed bodies), optionally after a delay, and records every request
+  (`model.requests()`) so a test can assert what the model was sent.
+- **`Agent`:** one exe process per test. Its data folder (`ATHENA_HOME`) and its working folder
+  are fresh test folders; the data folder gets a `config.json` that points the `mock` provider at
+  the scripted model (background review and checkpoints off). `RUST_LOG` is
+  `info,athena_acp::acp=debug`. It reads the exe's stdout on a task and keeps every line it saw,
+  and its helpers (`initialize`, `new_session`, `with_session`, `request`, `prompt`, `notify`,
+  `agent_request` for a request the agent sends such as `session/request_permission`, `reply`,
+  `updates` and `reply_text` for what streamed) all wait under a timeout (`WAIT`), so a hang fails
+  the test with what was seen instead of blocking forever. `Agent::sharing` starts a second
+  process on the same data folder; `start_without_a_model` and `start_profile` vary the setup.
+- **Cleanup:** dropping an `Agent` kills the process tree (`taskkill`), so the test folders can
+  be removed.
+- **Never the user's data:** `ATHENA_HOME` is always set to a test folder.
 
-Write it once, at the top of `tests/acp.rs`:
+What the tests cover (names are sentences; `grep "async fn" crates/acp/tests/acp.rs` lists them):
+the handshake, unknown methods and bad lines; streaming, thinking and message ids; cancel; errors
+and the no-model message; independent sessions; tool calls, diffs, patches, failures and the plan;
+permission cards (allow, deny, cancel); questions as forms or cards; the stdout rule
+(`the_stdout_rule_holds_through_a_whole_tool_turn`: every stdout line is JSON); load, resume,
+list, close, titles and the context meter; slash commands, linked files, unsaved buffers and
+images; the model, effort and mode pickers and each mode's behaviour (manual, accept edits, plan,
+yolo); `/undo` and `/retry`; the refusal while another process runs a turn on the thread; two
+agent processes sharing threads; subagent progress; a panicking handler; t3code's policy mode.
 
-```rust
-struct Agent {
-    child: tokio::process::Child,
-    stdin: tokio::process::ChildStdin,
-    lines: tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
-    next_id: u64,
-    seen: Vec<Value>,               // every line the agent sent, for asserts and for failure output
-    home: tempfile::TempDir,        // HERMES_RS_HOME
-    work: tempfile::TempDir,        // the session cwd
-    model: MockModel,               // wiremock server + scripted replies + recorded requests
-}
+Patterns the tests use:
 
-impl Agent {
-    /// Starts the exe with --acp; HERMES_RS_HOME = a temp folder with config.json pointing at the
-    /// mock model: {"providers":[{"id":"mock","name":"Mock","base_url":"<mock>/v1"}],
-    ///              "provider":"mock","model":"mock","background_review":false,"checkpoints":false}
-    async fn start(replies: Vec<String>) -> Self;
-    async fn request(&mut self, method: &str, params: Value) -> Value;   // sends, collects notifications into `seen` until the response with our id; panics on timeout (30 s) with `seen` printed
-    async fn notify(&mut self, method: &str, params: Value);
-    async fn next_request_from_agent(&mut self, method: &str) -> (Value /*id*/, Value /*params*/); // e.g. session/request_permission
-    async fn reply(&mut self, id: Value, result: Value);
-    fn updates(&self, session: &str) -> Vec<Value>;                       // the `update` objects of session/update notifications
-    async fn initialized_session(replies: Vec<String>) -> (Self, String); // start + initialize + session/new
-}
-```
-
-- **The mock model:** copy `sse`, `text_reply`, `tool_reply`, `delta` and the `Script` responder
-  from `crates/runtime/tests/turns.rs` (same crate graph, copy is fine: they're test helpers).
-  Add: a **non-streaming** POST (titles, `"stream": false` in the body) answers a fixed title
-  JSON, without consuming a scripted reply; `GET /v1/models` answers `{"data":[{"id":"mock"}]}`.
-- **Timeouts everywhere:** every read is under `tokio::time::timeout`; a hang must fail the test
-  with the transcript (`seen`), not block CI forever.
-- **Never the user's data:** `HERMES_RS_HOME` always set; also set `HERMES_DESKTOP_PORT` to
-  something unused, and `RUST_LOG=info,hermes_desktop::acp=debug` so failures have logs (stderr is
-  captured; print it on failure).
-- **Kill on drop:** `kill_on_drop(true)` on the `Command`.
-- **Parallel tests:** each test has its own exe process, home and mock port; that's fine.
-
-### T-stdout: the stdout guard
-
-`stdout_carries_only_json_lines`: run a full prompt with a tool call, then close stdin, read all
-remaining stdout and assert every line parses as JSON with `"jsonrpc":"2.0"`. Any log line on
-stdout fails it. Keep this test in every phase.
-
-### Tests by phase
-
-The names are in [PHASES.md](PHASES.md) under each phase. Shape of a typical one:
-
-```rust
-#[tokio::test]
-async fn a_prompt_streams_the_reply_and_ends_the_turn() {
-    let (mut agent, session) = Agent::initialized_session(vec![text_reply("Hello there")]).await;
-    let result = agent
-        .request("session/prompt", json!({"sessionId": session, "prompt": [{"type": "text", "text": "hi"}]}))
-        .await;
-    assert_eq!(result["result"]["stopReason"], "end_turn");
-    let text: String = agent.updates(&session).iter()
-        .filter(|u| u["sessionUpdate"] == "agent_message_chunk")
-        .map(|u| u["content"]["text"].as_str().unwrap().to_string())
-        .collect();
-    assert_eq!(text, "Hello there");
-    // What the model was sent: the user's text.
-    assert!(agent.model.requests()[0].to_string().contains("\"hi\""));
-}
-```
-
-Cancel test pattern: script a reply the mock **delays** (wiremock `ResponseTemplate::set_delay`,
-5 s), send `session/prompt` without awaiting (`write` the line yourself), wait for the first
-update or 300 ms, send `session/cancel`, then read until the prompt's response:
-`stopReason == "cancelled"` within 3 s.
-
-Permission test pattern: script `tool_reply(terminal, {"command": "Remove-Item -Recurse C:\\x"})`
-(a command the approval patterns flag — pick one from `crates/tools/src/approval.rs` tests) then
-`text_reply("done")`; send the prompt without awaiting; `next_request_from_agent("session/request_permission")`;
-assert the options; reply `{"outcome":{"outcome":"selected","optionId":"deny"}}`; await the
-prompt; assert the second model request contains the denial text and nothing ran.
+- **Cancel:** script a reply the model delays, send `session/prompt` without awaiting, wait for
+  the first update, send `session/cancel`, expect `stopReason: "cancelled"` soon.
+- **Permission:** script a `tool_reply` for a command the approval patterns flag, send the
+  prompt, take the `session/request_permission` request with `agent_request`, reply with the
+  chosen outcome, await the prompt, assert on the file system and on what the model was sent next.
 
 ## 3. The probe (`scripts/acp/acp-probe.mjs`)
 
-For seeing what actually goes over the wire, and for runs against a real model.
+For seeing what goes over the wire, and for runs against a real model. Node is not on `PATH`:
 
 ```powershell
-# a conversation script: JSON array of messages to send; "$session" is replaced by the id session/new returned
 tools/node/node.exe scripts/acp/acp-probe.mjs `
-  --exe target/claude/debug/hermes-acp.exe `
+  --exe target/claude/debug/athena-acp.exe `
   --home target/acp-home `
-  --script scripts/acp/scripts/hello.json `
-  [--allow allow_once]            # how to answer permission requests (default: deny)
+  [--cwd <folder>] [--prompt "Say hello"] [--allow] [--forms]
 ```
 
-- Prints every line with direction (`→` to the agent, `←` from it) and milliseconds since start;
-  stderr lines prefixed `!`.
-- Waits for each request's response before sending the next message (notifications are sent at
-  once); `{"sleep": 500}` entries pause.
-- Exits non-zero if any stdout line isn't JSON.
-- `target/acp-home` is yours: set it up once with a `config.json` (the mock as above, or a real
-  OpenRouter model with the key from `hermes_rs_or_api_key` stored the way `providers.rs` reads
-  keys — never write the key into a file, never print it).
-- Keep a few scripts in `scripts/acp/scripts/` (`hello.json`, `tool.json`, `cancel.json`,
-  `load.json`) and mention the probe in `scripts/perf/README.md`.
+- `--home` is `ATHENA_HOME`: use a folder of your own (`target/acp-home`), never the real one
+  unless you mean to. Put a `config.json` in it with a provider (the mock as the tests do, or a
+  real model; never write an API key into a file or print it).
+- Without `--prompt` it does `initialize`, `session/new` and `session/list`, then closes stdin.
+  With it, it sends the prompt and prints the answer.
+- Permission and question requests are answered: denied, or allowed with `--allow`; `--forms`
+  makes it advertise form support.
+- Prints every line with its direction (`->` to the agent, `<-` from it) and milliseconds since
+  start; stderr lines are prefixed `!`.
+- Exits 1 when a stdout line isn't JSON (the stdout rule) or the agent errors out.
 
-## 4. Zed
+## 4. Zed and t3code
 
-Zed is the real client; it's on this machine (`%LOCALAPPDATA%\Programs\Zed`, 1.26.2). Setup and
-the per-phase checklists are in [ZED.md](ZED.md).
+The real clients. Setup and checklists are in [ZED.md](ZED.md) and [T3CODE.md](T3CODE.md).
 
 - **Don't edit the user's Zed settings** (`%APPDATA%\Zed\settings.json`) without asking; give them
   the snippet. If the user agrees to you running Zed yourself, use an isolated profile
   (`zed.exe --user-data-dir <repo>\target\zed-profile`), never their own.
-- What the user reports back is best captured as **ACP logs**: Zed command palette →
-  `dev: open acp logs` shows every message both ways; ask them to copy the relevant part. Our side:
-  `<HERMES_RS_HOME>\logs\acp.log`.
+- What the user reports back is best captured as **ACP logs**: Zed command palette,
+  `dev: open acp logs`, shows every message both ways; ask them to copy the relevant part. Our
+  side: `<data folder>\logs\acp.log` (`%APPDATA%\athena\logs\acp.log` by default).
 
-## Before you commit (every ACP phase)
+## Before you commit
 
 ```powershell
 $env:CARGO_TARGET_DIR = "target/claude"
-cargo test -p hermes-acp                        # includes tests/acp.rs
-cargo test -p hermes_runtime --test turns       # if the runtime changed
+cargo test -p athena-acp                        # includes tests/acp.rs
+cargo test -p athena_runtime --test turns       # if the runtime changed
 cargo build --workspace
 ```
-All green, the phase's ZED.md checklist written for the user, docs updated (PHASES.md "Finishing
-each phase").
+All green, the editor checklist written for the user if the change shows in an editor, docs
+updated.

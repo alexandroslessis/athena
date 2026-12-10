@@ -1,6 +1,6 @@
 //! Learning signals: what in a session suggests there is something worth learning from it (a
 //! correction, an undone turn, a denied command, a workaround the agent found, a long procedure,
-//! an explicit "remember this"). Phase 7 of `docs/backend/PHASES.md` reviews a session only when
+//! an explicit "remember this"). Phase 7 of the Backend v2 plan reviews a session only when
 //! its signals add up, instead of the fixed every-N-turns nudges; this module is the
 //! detection half (CP7.1). The review that reads them (the evidence packet, the one-shot request,
 //! when it runs) is CP7.2/7.3.
@@ -20,9 +20,9 @@
 //!   tool output are never read for phrases; only what the user wrote.
 //! - **Never the system prompt.** Nothing here reaches the model.
 //! - **Persistence**: `data_dir/signals/<session id>.json`, one small file per session (the store
-//!   schema is frozen, ground rule 6). One plain OS thread ([`SignalStore`]) applies every change
+//!   schema is frozen, ground rule 4). One plain OS thread ([`SignalStore`]) applies every change
 //!   in order (read, change, write the file whole through a temp file), so no async worker ever
-//!   touches the disk (ground rule 7): callers only send it a message. Each change re-reads the
+//!   touches the disk (ground rule 5): callers only send it a message. Each change re-reads the
 //!   file, so two processes on one data folder (the app and `athena-acp`) lose at most a change
 //!   made in the same instant (last writer wins, as for the other side files). A panic in one
 //!   change is caught (the thread goes on); a file a newer version wrote is never rewritten.

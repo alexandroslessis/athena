@@ -1,7 +1,7 @@
 //! Budget profiles: one setting, `requests | balanced | tokens`, sets a bundle of knobs that
 //! decide how many model requests, retries and tokens the backend spends.
 //!
-//! `docs/backend/PHASES.md`, Phase 3. `balanced` is exactly
+//! the Backend v2 plan, Phase 3. `balanced` is exactly
 //! the behaviour before profiles existed (every value below is the constant it replaced, and a
 //! unit test pins them), so a user can switch back to it. `requests` is the default profile
 //! ([`BudgetProfile::default`]); `tokens` spends requests freely and saves tokens.
@@ -10,7 +10,7 @@
 //! runtime (`Runtime::budget`, set from the config's `budget` by the desktop) and threads the copy
 //! to every step it builds, so a change applies from the next turn. Anything that changes the
 //! system prompt or the tool list (the budget wording, `skills_index`, `tool_schemas`) applies
-//! from the next *session* (prompt caching, ground rule 8); a compaction or a model switch, which
+//! from the next *session* (prompt caching, ground rule 6); a compaction or a model switch, which
 //! rebuild the prompt anyway, take the profile the session runs under then.
 //!
 //! A knob whose `requests` or `tokens` value needs a later phase holds its `balanced` value until

@@ -2,10 +2,6 @@
 //! the agent's memory and skill writes are kept in `staging/` instead of being saved
 //! (`athena_tools::staging`); these calls are how the user reviews them: list, apply, reject.
 //!
-//! **Ours, not the contract**: the page ignores a method it
-//! doesn't know, and an older page never calls these. The page's shapes (`staging.list`,
-//! `staging.apply`, `staging.reject` and the REST mirror) are `crates/desktop/src/staging.rs`.
-//!
 //! - Apply: the write goes through the memory or skill store like a direct one, with its limits,
 //!   threat scan and checks that what it was reviewed against is unchanged. When it can't be
 //!   applied the item stays listed with the error.

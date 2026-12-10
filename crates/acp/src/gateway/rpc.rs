@@ -2,7 +2,7 @@
 //! tagged by `method`, its params as `params`) and `RpcError` (the three codes the page reads).
 //!
 //! A name that is not a variant is -32601 ("not
-//! here", ground rule 5): `Request::parse` answers it, with the old message, for any spelling
+//! here"): `Request::parse` answers it, with the old message, for any spelling
 //! that is not exactly a served name (other case, spaces, empty).
 //!
 //! Params are **lenient on purpose**. the page sends loose JSON (a missing field, a number

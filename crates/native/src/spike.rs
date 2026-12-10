@@ -2,7 +2,7 @@
 //! It checks the pieces the native UI depends on: a virtual list of 2,000 mixed-height messages
 //! pinned to the bottom while the last one streams, markdown with highlighted code, selection and
 //! copy, a multiline input (IME, undo, paste), a resizable three-pane layout and a Zed theme.
-//! The verdict is in `docs/native-ui/progress/phase-0.md`.
+//! The verdict is in the native Phase 0 note.
 
 use std::{rc::Rc, time::Duration};
 

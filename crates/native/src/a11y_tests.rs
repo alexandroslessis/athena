@@ -10,7 +10,7 @@
 //!    (`// a11y: ...`).
 //!
 //! The real tree, as Windows UI Automation reads it, is checked on our own instance by
-//! `scripts/native/a11y-check.ps1`; Narrator is checked by hand (`progress/phase-8.md`).
+//! `scripts/native/a11y-check.ps1`; Narrator is checked by hand (gaps: GAPS.md, 3.12).
 
 use std::path::{Path, PathBuf};
 
@@ -54,7 +54,7 @@ pub(crate) fn problem(entry: &Entry) -> Option<String> {
     let role = entry.role.as_deref()?;
     let named = entry.label.as_deref().is_some_and(|l| !l.trim().is_empty());
     // GPUI Kit's own, which it gives no name and offers no way to name: the folding arrows in
-    // the gutter of its code editor (the file viewer). Listed in progress/phase-8.md.
+    // the gutter of its code editor (the file viewer). Listed in GAPS.md, 3.12.
     if entry
         .path
         .iter()

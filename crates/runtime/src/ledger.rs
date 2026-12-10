@@ -1,6 +1,6 @@
 //! The request ledger: how many requests went to each provider today, and why.
 //!
-//! (backend behaviour is ours, AGENTS.md rule 1; `docs/backend/PHASES.md`
+//! (backend behaviour is ours, AGENTS.md rule 2; the Backend v2 plan,
 //! Phase 2): the user's provider allows a fixed number of requests per day, so every request is
 //! counted per provider, per day and per [`Purpose`].`diverged`.
 //!
@@ -9,7 +9,7 @@
 //! - [`athena_llm::observer`] reports each HTTP attempt to [`LedgerObserver`], which only *sends a
 //!   message* to the ledger thread (a channel send: no lock, no file I/O on the request's task).
 //! - One plain OS thread owns the state and the file `data_dir/requests.json` (a side file: the
-//!   store schema is frozen, ground rule 6). It applies messages, and writes the file at most
+//!   store schema is frozen, ground rule 4). It applies messages, and writes the file at most
 //!   every [`FLUSH_EVERY`] when something changed, and once more when the ledger is dropped. This
 //!   is the "actor" of the plan, in Python terms a worker thread draining a `queue.Queue`.
 //! - Reads ([`Ledger::snapshot`]) ask the thread over a oneshot channel and await the answer.

@@ -414,7 +414,7 @@ impl Store {
     }
 
     /// Move to project: the stored workspace is replaced, never merged. The sidebar groups by it; the git identity
-    /// (branch / repo root) lives beside it in a side file (`crates/desktop/src/workspace.rs`),
+    /// (branch / repo root) lives beside it in a side file (`crates/core/src/workspace.rs`),
     /// not in this shared schema.
     pub fn set_session_cwd(&self, id: &str, cwd: &str) -> Result<()> {
         let (id_owned, cwd) = (id.to_string(), cwd.to_string());

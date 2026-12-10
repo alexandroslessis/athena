@@ -133,7 +133,7 @@ impl Gateway {
     }
 
     /// Runs `work` on a blocking thread: SQLite, file and repository work must not hold an async
-    /// worker (ground rule 7; a store read also waits for the writer's pending commit). A thread
+    /// worker (ground rule 5; a store read also waits for the writer's pending commit). A thread
     /// that panicked or was cancelled answers as a failed request, never a panic here.
     async fn blocking<T: Send + 'static>(
         self: &Arc<Self>,

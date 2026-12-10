@@ -53,7 +53,7 @@ if ($failed.Count -eq 0) {
     # Only the snapshot tests: the feature adds nothing else, and the rest has just run. They
     # take minutes (every story is rendered and compared in a debug build); the harness writes
     # one line per image to the log as it goes, so a slow run does not look like a hung one.
-    Write-Output "snapshots: rendering, a few minutes (progress: $logs\snapshots.log)"
+    Write-Output "snapshots: rendering, about six minutes, do not stop it (progress: $logs\snapshots.log)"
     Step 'snapshots' 'test -p athena --features snapshots --lib gallery::snapshots'
     # A filter that matches nothing passes: make sure the comparison ran.
     $ran = Select-String -Path (Join-Path $logs 'snapshots.log') -Pattern 'every_story_matches_its_snapshot \.\.\. ' -Quiet
@@ -74,6 +74,10 @@ if (Test-Path $snapshots) {
 # The old project name must not be in the repository (CP9.2; scripts/check-names.allow).
 & powershell -NoProfile -File (Join-Path $root 'scripts\check-names.ps1')
 if ($LASTEXITCODE -ne 0) { $failed += 'check-names' }
+
+# Every link and path in the docs exists (CP9.3).
+& powershell -NoProfile -File (Join-Path $root 'scripts\check-docs.ps1')
+if ($LASTEXITCODE -ne 0) { $failed += 'check-docs' }
 
 if ($failed.Count -eq 0) {
     if ($Update) { Write-Output 'native check: all ok (snapshots accepted: review git diff crates/native/snapshots)' }

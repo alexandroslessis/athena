@@ -1,4 +1,4 @@
-//! Session titles without a request (Phase 4 of docs/backend/PHASES.md; the model-written title is
+//! Session titles without a request (Phase 4 of the Backend v2 plan; the model-written title is
 //! `generate_title` in `lib.rs`).
 //!
 //! Under the `requests` budget profile, with no auxiliary title model set, a session is named from

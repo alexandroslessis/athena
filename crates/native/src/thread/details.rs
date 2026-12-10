@@ -22,7 +22,7 @@
 //! - **Context**, a bar and `27k / 200k`: the last model request's prompt against the model's
 //!   window, from the composer model's controls. It moved here from the composer's footer.
 //!   (Not the turn footer's "243k in": that adds every request of the turn, see
-//!   [`super::work::Usage`] and `progress/phase-8.md`.)
+//!   [`super::work::Usage`] and the native Phase 8 note.)
 //!
 //! **Hover shapes** (t3code's `threadDetailsPanelStyles.ts`): a row is one rounded rectangle; with
 //! two parts (the "Open in" label and its chevron) the whole rectangle takes a soft fill when the

@@ -13,7 +13,7 @@
 //! The contract: one click puts every side job on a local model server so they stop costing
 //! requests on the main provider's quota.
 //!
-//! Typed inputs and outputs and [`AuxError`]; the page's JSON is `crates/desktop/src/aux_models.rs`.
+//! Typed inputs and outputs and [`AuxError`].
 
 use std::path::Path;
 
@@ -312,7 +312,7 @@ fn same_server(a: &str, b: &str) -> bool {
 /// The local servers that answer: local providers from Settings, then `well_known` ones not
 /// already configured. Servers that are down are left out.
 pub async fn local_servers(data_dir: &Path, well_known: &[(&str, &str, &str)]) -> Vec<LocalServer> {
-    // Reading config.json and the key store is blocking work (ground rule 7).
+    // Reading config.json and the key store is blocking work (ground rule 5).
     let dir = data_dir.to_path_buf();
     let well_known: Vec<(String, String, String)> = well_known
         .iter()
@@ -421,7 +421,7 @@ pub async fn use_local(
     };
     let server = server.clone();
     let dir = data_dir.to_path_buf();
-    // config.json writes (and the key store) off the async workers (ground rule 7).
+    // config.json writes (and the key store) off the async workers (ground rule 5).
     tokio::task::spawn_blocking(move || {
         let mut provider_id = server.id.clone();
         if !server.configured {

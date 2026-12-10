@@ -4,7 +4,7 @@
 //! Goose: `goose/src/agents/state_machine/machine.rs` (Apache-2.0), which ran a `Vec` of
 //! `Step` trait objects through `StateMachine::{step, run, finalize}` and was copied as
 //! `crates/agent/src/machine.rs`. Phase 13 CP13e replaced it with this module: the same
-//! semantics with the plumbing written out (PORTING.md row `diverged`). What did not change,
+//! semantics with the plumbing written out. What did not change,
 //! and must not without a reason in this header:
 //!
 //! - **One pass, one action.** Each pass takes a fresh snapshot of the session

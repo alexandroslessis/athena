@@ -7,7 +7,7 @@
 //! the permission modes, their names and descriptions), `ComposerModelEffort.tsx` (the effort
 //! names), `QueuedRunsControl.tsx` (a queue shows its first messages and "Show all N queued"),
 //! `lib/contextWindow.ts` (`formatContextWindowTokens`: `18k`, `1.2M`). Our modes are the runtime's
-//! `ApprovalMode` (the editor menu of `crates/desktop/src/acp/controls.rs`: Auto, Manual, Accept
+//! `ApprovalMode` (the editor menu of `crates/acp/src/acp/controls.rs`: Auto, Manual, Accept
 //! edits, Plan, YOLO); the efforts are the own list as that file has it.
 
 use std::collections::{BTreeMap, HashMap};

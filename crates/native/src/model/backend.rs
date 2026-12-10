@@ -10,7 +10,7 @@
 //!
 //! Every method here blocks (store reads and writes, git probes for the automatic projects): the
 //! model calls them from GPUI's background executor, never from a handler or `render`
-//! (ground rule 7). `delete` and `move` are async in the core; [`CoreBackend`] runs them on the
+//! (ground rule 5). `delete` and `move` are async in the core; [`CoreBackend`] runs them on the
 //! core's own tokio handle with `block_on`, which is allowed from a thread that is not a tokio
 //! worker, as the background executor's threads are not.
 //!

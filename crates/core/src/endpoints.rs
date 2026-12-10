@@ -5,8 +5,7 @@
 //!
 //! athena speaks the Chat Completions API only, so another `api_mode` is refused.
 //!
-//! Typed inputs and outputs and [`EndpointError`]; the page's JSON (field names, the `{detail}`
-//! answers and their statuses) is `crates/desktop/src/endpoints.rs`.
+//! Typed inputs and outputs and [`EndpointError`].
 
 use std::path::Path;
 

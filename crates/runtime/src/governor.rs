@@ -1,6 +1,6 @@
 //! The governor: decides from today's request count whether a kind of request may go out.
 //!
-//! (backend behaviour is ours, AGENTS.md rule 1; `docs/backend/PHASES.md`
+//! (backend behaviour is ours, AGENTS.md rule 2; the Backend v2 plan,
 //! Phase 2): the user's provider allows a fixed number of requests per day, so when the quota runs
 //! low the agent stops spending it on things the user didn't ask for, and keeps the rest for the
 //! conversation. With no limit known (not set in Settings and none learned from a 429) it allows

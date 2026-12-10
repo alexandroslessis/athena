@@ -1,7 +1,7 @@
 //! Project skills (Backend v2, Phase 8, CP8.2): skills that live in a repository and are loaded
 //! only for sessions whose working folder is inside it.
 //!
-//! (decision D5 in `docs/backend/PHASES.md`). A repository's
+//! (decision D5 in the Backend v2 plan). A repository's
 //! skills are `<git root>/.agents/skills/<name>/SKILL.md` (the only place we write), plus, read-only,
 //! `<git root>/.athena/skills/` and `<git root>/.claude/skills/` when they exist.
 //!

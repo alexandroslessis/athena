@@ -364,3 +364,106 @@ What the user must do: set the environment variable `athena_or_api_key` (was `he
 real-model tests; Athena starts empty in `%APPDATA%\athena` (no migration): re-enter API keys (the Credential
 Manager service is now `athena`), re-add projects, copy memories/skills by hand if wanted; project folders use
 `.athena` and `ATHENA.md` / `.athena.md` instead of the old names.
+
+## CP9.3 — Docs of the repository
+
+Model: Sonnet 5.5 (subagent)
+
+Docs and scripts only; no product code changed.
+
+What changed:
+- `README.md`: a human front page (what Athena is, what it can do, install and build today, where the data lives, a
+  tour, status, link to `docs/user/`, one acknowledgement paragraph). The paragraph is the only place it names the
+  project Athena grew out of; the permanent allow entry in `scripts/check-names.allow` matches that paragraph's
+  wording only.
+- `AGENTS.md`: rewritten for one app (nine ground rules; `CLAUDE.md` unchanged and still points at it).
+- `scripts/check-docs.ps1` (new): every relative markdown link and every backticked repository path in the root `*.md`
+  files, `scripts/perf/README.md` and `docs/**/*.md` must exist (progress notes are exempt: they are a dated record).
+  Run at the end of `scripts/native/check.ps1`.
+- `scripts/check-names.allow`: temporary entries for README, AGENTS, GAPS, PLAN, FEATURES and `docs/` removed; the
+  README entry is permanent and narrow; two temporary entries remain, both for CP9.5 (`CHANGELOG.md`, this note).
+
+Inventory:
+| Document | Action | Reason |
+|---|---|---|
+| `README.md`, `AGENTS.md`, `GAPS.md`, `FEATURES.md` | rewritten | one app; GAPS keeps the seven open decisions of the Phase 8 trial and the follow-up "rewrite the ACP gateway onto `athena_core`" |
+| `docs/ARCHITECTURE.md` | rewritten (head) and pruned | no page, gateway, REST or patches; the runtime sections kept |
+| `docs/PITFALLS.md` | pruned and reworded | 4 sections about the Tauri page, protocol and live checks removed (2,242 to 2,075 lines) |
+| `docs/TESTING.md`, `CONVENTIONS.md`, `WORKFLOW.md`, `RELEASING.md`, `INSTALLER-TUTORIAL.md` | rewritten | the page checks, protocol rules and the Tauri bundle are gone; the installer is marked "arrives with CP9.5" |
+| `docs/acp/README.md`, `PROTOCOL.md`, `ZED.md`, `T3CODE.md`, `TESTING.md` | rewritten or edited | `athena-acp.exe`, no citations of the other agent |
+| `docs/native-ui/README.md`, `PHASES.md`, `reference/t3code/README.md` | rewritten compactly | 1,088-line plan became a phase map; paths verified |
+| `scripts/perf/README.md` | edited | the diff-open numbers now live in it |
+| `docs/user/README.md` | new stub | the user guide is CP9.4 |
+| `PLAN.md`, `docs/backend/` (18 files), `docs/opencode/`, `docs/GAPS-PLAYBOOK.md`, `docs/acp/PHASES.md`, `docs/native-ui/progress/phase-0..8.md` | removed | history of finished or abandoned work; git keeps it; keeping it would need allow-list entries |
+| `docs/native-ui/progress/phase-9.md`, `CHANGELOG.md` | kept | CP9.5 |
+
+Tests: `cargo build --workspace --locked`, `scripts/check-names.ps1` (clean), `-Strict` (hits only in `CHANGELOG.md`
+and this note), `scripts/check-docs.ps1` (clean), `scripts/native/check.ps1` without `-Update`, and
+`scripts/clean-test-temp.ps1`: see the final report of the checkpoint for the results.
+
+Deviations: PORTING.md was already gone (CP9.1). The progress notes are exempt from the link check. Phase 8 is
+written as done (the user's trial ended); `docs/native-ui/PHASES.md` says so.
+
+For the reviewer:
+1. About 50 comments in `crates/` still cite deleted docs (`docs/backend/PHASES.md`, `progress/phase-N.md`,
+   `PORTING.md`), and `.claude/skills/checkpoint/SKILL.md` still points at `docs/backend/PHASES.md`. Product code
+   and the skill were out of scope; they need a sweep.
+2. `crates/core/src/lib.rs` still describes the Tauri gateway in its header; `crates/native/src/thread/composer/data.rs`
+   cites a deleted `crates/desktop` path.
+3. `docs/acp/*`: the installed exe folder `%LOCALAPPDATA%\Athena\` is an assumption until CP9.5.
+4. `RELEASING.md`: `release.ps1` still looks for the installer under the old bundle path; CP9.5 settles it.
+5. README claims were checked against code (modes, settings sections, themes, keys, scratch folders, project skills
+   in `.agents/skills`, keyless web tools, MCP not configurable). Skim them for tone.
+6. The names allow entry for README matches one line; check it is narrow enough.
+
+### Review (Opus 5.5)
+
+Verdict: **CP9.3 built and reviewed.**
+
+1. **The "stalled" snapshot step is slow, not hung, and not caused by CP9.3.** A full
+   `scripts/native/check.ps1` (no `-Update`) on this tree renders 138 images in 320 s; the log
+   grows one `snapshot:` line every few seconds, with long gaps on the big stories and the
+   harness's "has been running for over 60 seconds" line, which read as a hang. The implementer's
+   runs were stopped mid-way (one at about image 66, one at image 4). The first full run of this
+   review (2026-12-09, 22:34 to 22:42) and the final one after the fixes both ended "native check:
+   all ok" (no snapshot changed, names and docs checks ok). The step's message now says "about six
+   minutes, do not stop it", and TESTING.md gives the times.
+2. **Docs checked against the code** (over 30 claims): keys (`Ctrl+K`, `Ctrl+N`, `Ctrl+Alt+B`,
+   `Ctrl+,`, `Ctrl+P`, JetBrains defaults), the five modes, settings sections, themes (t3code, One,
+   Ayu, `<data>\themes`), keyless web tools, `run_script` languages, memory tiers and threat scan,
+   `.agents\skills`, `scratch\`, keyring service `athena`, first-run page, daily limits per
+   endpoint, fallbacks, text size and density, steer, retry, branch, pin, diff scopes and revert,
+   toolchain 1.98.1, GPL-3.0-or-later, GPUI Kit link, every data-folder file name in ARCHITECTURE,
+   the runtime's 4 workers, every `cargo -p` name and script path in the docs. Fixed: README's diff
+   scopes (the Branch scope was missing) and `memory.db` in the data table; native-ui README's
+   "tree-sitter code view" (the app uses syntect); FEATURES' "terminal in a sandbox" (the sandbox is
+   optional); `acp/PROTOCOL.md`'s "the page's `@` mentions".
+3. **Removed material.** Nothing of lasting value was lost except two things, now kept: Phase 8's
+   accessibility gaps (GAPS.md 3.12; the a11y tests and two comments point at it) and the
+   pointer to the Backend v2 plan and the old phase notes, which ~30 module headers cite for their
+   reasons and measurements (ARCHITECTURE.md, top: `git show 35f1ca2:...`). The seven open user
+   decisions of Phase 8 are GAPS.md D1 to D7, matching the old list. The Phase 8 user checklists
+   and the Backend v2 try-out checklist were for the trial and the Tauri page: history.
+4. **Comments (comment-only, `crates/`).** Every reference to a deleted doc or crate path fixed:
+   `crates/core` headers that named `crates/desktop` files (the page's JSON) trimmed, and
+   `crates/core/src/lib.rs` now describes the app and the editor agent; "`docs/backend/PHASES.md`"
+   became "the Backend v2 plan", "`progress/phase-N.md`" "the native Phase N note" (or GAPS.md 3.12),
+   the "PORTING.md row `diverged`" clauses dropped; the `ground rule N` numbers in ~25 comments
+   renumbered to the new AGENTS.md (blocking 7→5, schema 6→4, caching 8→6, copy 3→1, backend
+   1→2); a few sentences broken by CP9.2's citation removal repaired (`script.rs`,
+   `script_guard.rs`, `provenance.rs`, `taint.rs`, `runtime/deferred.rs`, `review_once.rs`).
+   `crates/native/Cargo.toml`: the toast crate's comment. Left: about 20 historical mentions of
+   the Tauri page in `crates/core` and `crates/native` comments, and the page's vocabulary in
+   `crates/acp` (it still speaks those shapes; GAPS F1), and `.claude/skills/checkpoint/SKILL.md`,
+   which still names the backend plan (the orchestrator's own skill: for the user or CP9.5).
+5. **check-docs** does what its header says; on a scratch repository it failed (exit 1) on a
+   broken link, a missing top-level path and an unknown `thread/gone.rs`, ignored a fenced one, and
+   passed once fixed. The progress-note exemption is sensible (a dated record). Wired after the
+   names check in `check.ps1`.
+6. **PHASES.md** coherent: Phases 0 to 8 done, CP9.1 to CP9.3 built and reviewed.
+
+Checks (CARGO_TARGET_DIR=target/claude): `cargo build --workspace --locked` ok;
+`scripts/check-docs.ps1` ok (24 documents, 547 links and paths); `scripts/check-names.ps1` ok;
+`-Strict`: 72 hits, only in `CHANGELOG.md` and this note (CP9.5); `scripts/native/check.ps1`
+without `-Update`: all ok (909 tests in 159 s, 138 snapshots unchanged in 320 s, about ten
+minutes in all); `scripts/clean-test-temp.ps1`: 14 folders, 12 MB, removed. No process of ours left.

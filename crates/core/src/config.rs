@@ -3,9 +3,6 @@
 //! and skills, the approval mode, the budget profile, the memory sizes, the sessions' auto-archive
 //! and the rest of Settings are kept here, one dotted key at a time. The model and provider are
 //! the athena settings' instead (`providers.rs`, `config.json`).
-//!
-//! The page's REST routes over this (`/api/config`, `/api/config/defaults`, the schema) are
-//! `crates/desktop/src/rest.rs`.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;

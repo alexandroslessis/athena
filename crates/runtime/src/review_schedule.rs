@@ -1,4 +1,4 @@
-//! When the evidence review (`review_once.rs`) runs: Phase 7 of `docs/backend/PHASES.md`, CP7.3.
+//! When the evidence review (`review_once.rs`) runs: Phase 7 of the Backend v2 plan, CP7.3.
 //!
 //!
 //! marks the review `diverged`. Under `review_mode = idle_once` (the `requests` profile) a session

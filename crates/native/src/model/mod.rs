@@ -13,7 +13,7 @@
 //!   ([`Snapshot::apply`]), then runs the [`Op`] on GPUI's background executor, then re-reads the
 //!   list so the core's answer wins; a failure shows a toast and the re-read puts the old state
 //!   back. Edits reach the backend **one at a time, in the order the user made them** (a queue):
-//!   two quick renames of one thread must not land in the store the other way round. No handler or `render` ever blocks (ground rule 7: the core's store, file and git work
+//!   two quick renames of one thread must not land in the store the other way round. No handler or `render` ever blocks (ground rule 5: the core's store, file and git work
 //!   happens on the background thread inside [`Backend`]).
 //! - **One re-read at a time**, coalesced: events that change the list (a turn started or ended, a
 //!   title) set a dirty flag while a read is in flight; a read that arrives while an edit is still

@@ -7,8 +7,8 @@
 //!     why: "the user corrected the deploy order twice"
 //! ```
 //!
-//! (Phase 8 of `docs/backend/PHASES.md``skill_manage` as
-//! `diverged`). Every write a review makes, and every write the agent makes in a session, appends
+//! (Phase 8 of the Backend v2 plan.)
+//! Every write a review makes, and every write the agent makes in a session, appends
 //! one entry; later edits keep the list.
 //!
 //! ## Text edit, not a YAML round trip

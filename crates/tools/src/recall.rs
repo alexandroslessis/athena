@@ -155,7 +155,7 @@ struct Recall<'a> {
 
 impl SessionTools {
     /// The `session_search` tool. It reads the session database, which may wait for the store's
-    /// writer to commit, so it runs on a blocking thread (ground rule 7).
+    /// writer to commit, so it runs on a blocking thread (ground rule 5).
     pub(crate) async fn session_search(&self, args: &Value) -> ToolOutput {
         let Some(store) = self.history.clone() else {
             return error("Session search is not available: the session database is not open.");

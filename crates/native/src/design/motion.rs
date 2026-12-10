@@ -56,7 +56,7 @@ use super::icons::icon;
 
 /// One turn of the ring (Tailwind's `animate-spin`), and its frames a second: 6° a step, smooth.
 /// A tick redraws only the thread view's own elements and the frame (the layer, CP8.10), so this
-/// costs a few percent of one core, measured in `progress/phase-8.md`, CP8.10 (12 a second, 30°
+/// costs a few percent of one core, measured in the native Phase 8 note, CP8.10 (12 a second, 30°
 /// a step, redrawing the whole window, was CP8.5's compromise).
 pub const SPIN: (Duration, f32) = (Duration::from_secs(1), 60.);
 /// One sweep of the shine, and its frames a second (in its row: each tick redraws the timeline).

@@ -2,10 +2,10 @@
 //! so the model gets them at zero requests instead of asking (`skill_view`).
 //!
 //! 
-//! `docs/backend/PHASES.md`, Phase 5. `Runtime::begin_turn` asks the local index
+//! the Backend v2 plan, Phase 5. `Runtime::begin_turn` asks the local index
 //! ([`athena_tools::index`]) with the user's message, the last assistant message and the project
 //! name, and builds a `<context>` block that is **prepended to the user message** (never the
-//! system prompt: ground rule 8). The block is part of the stored message, so resume, rewind,
+//! system prompt: ground rule 6). The block is part of the stored message, so resume, rewind,
 //! branches and replays send the same bytes and the provider's prompt cache holds.
 //!
 //! The page must show what the user typed, not the block: the message carries a `preinject` note

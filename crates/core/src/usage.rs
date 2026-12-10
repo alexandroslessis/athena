@@ -2,8 +2,7 @@
 //! is (the status bar), the generation speed, the request ledger's numbers for a provider
 //! (`requests.status`), and the activity summary (`insights.get`). 
 //!
-//! Typed; the page's `session.usage` / `requests.status` / `insights.get` JSON is
-//! `crates/desktop/src/gateway/usage.rs`.
+//! Typed.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;

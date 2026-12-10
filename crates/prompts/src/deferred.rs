@@ -1,5 +1,5 @@
 //! Deferred tool schemas (Phase 11, CP11.2): the text and the names behind the `tokens` profile's
-//! `tool_search`. `docs/backend/PHASES.md`,
+//! `tool_search`. the Backend v2 plan,
 //! Phase 11. The mechanism lives in `crates/runtime/src/deferred.rs`; this module holds what the
 //! model reads.
 //!
@@ -25,7 +25,7 @@ pub const REVIEW_ONLY: &str = "skill_manage";
 
 /// The built-in tools that are not in a deferred session's tool list until loaded, with the one
 /// line the prompt gives each. Chosen by size and by how rarely a coding session needs them
-/// (`docs/backend/progress/phase-11.md` has the sizes); the rest are core.
+/// (the Backend v2 Phase 11 note has the sizes); the rest are core.
 pub const BUILTIN: &[(&str, &str)] = &[
     (
         "session_search",

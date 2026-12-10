@@ -1,6 +1,6 @@
 //! Which provider failures send a request to the next provider of the fallback chain.
 //!
-//! (backend behaviour is ours, AGENTS.md rule 1; `docs/backend/PHASES.md`
+//! (backend behaviour is ours, AGENTS.md rule 2; the Backend v2 plan,
 //! Phase 12). A switch sends the conversation to ANOTHER provider, so the list is short and each
 //! entry is about the provider being unable to serve, never about the request being wrong:
 //!

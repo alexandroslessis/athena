@@ -2,8 +2,7 @@
 //! the built-in memory files (sizes, reset), with the action status the page follows a run by.
 //!
 //! A curator run reports through [`CoreEvent::CuratorStarted`] / [`CoreEvent::CuratorFinished`]
-//! (it belongs to no session) and through [`Actions`], which the page polls by name. The page's
-//! JSON is `crates/desktop/src/maintenance.rs`.
+//! (it belongs to no session) and through [`Actions`], which a front end can poll by name.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

@@ -1,241 +1,197 @@
-# Hermes native: a Rust UI in the shape of t3code
+# Athena's native interface
 
-Status: planned 2026-11-17; **Phases 0 to 7 built** (2026-12-01), Phase 8's CP8.1 (first run,
-accessibility, scaling, installer) built, reviewed, merged and released in v0.4.5 as a preview; the user's trial
-found 39 things, built and reviewed as CP8.2 to CP8.9 (2026-12-01 to 2026-12-09, branch `native/p8-trial`, not merged:
-the details card, projects as containers, the timeline, tool cards, selection and menus, the composer and attachments,
-the diff pane, Settings as t3code's large modal with text size and density). The phase stays open: the trial goes on,
-and further findings become CP8.10 and on. This folder is the plan and the reference:
-read it before changing the code, and keep it true.
+The design doc of the interface as built: `crates/native`, package `athena`, binary `athena.exe`,
+with `athena-gallery.exe` beside it (every component and screen on fake data). It is the only
+interface of Athena: one Rust process, GPUI on Windows, over the application layer
+`crates/core` (`athena_core`). Read it before changing the code, and keep it true.
 
 | File | What it is |
 |---|---|
-| [README.md](README.md) | This file: the goal, the decisions, the architecture, the look, the dev loop |
-| [PHASES.md](PHASES.md) | The implementation, phase by phase: checkpoints, files, tests, done criteria |
+| [README.md](README.md) | This file: goal, decisions, architecture, what came from t3code, the dev loop |
+| [PHASES.md](PHASES.md) | What each phase built, and Phase 9 (Athena: rename, one app, docs, user guide, installer) |
+| [reference/t3code/README.md](reference/t3code/README.md) | The t3code screenshots the look was measured against |
 
-Read [AGENTS.md](../../AGENTS.md) first. Its ground rules apply here, with the three changes listed
-under *Rule changes* below (confirmed by the user 2026-11-17 and written into AGENTS.md).
-
-**Release:** when this app reaches parity and replaces the Tauri app, it ships as **v0.5**.
+Read [AGENTS.md](../../AGENTS.md) first; its ground rules apply here. Status (2026-12-09): Phases 0
+to 8 are built (the user's trial of Phase 8 ended: "these are fine, leave as is"), Phase 9 is under
+way, and the app ships as **v0.5**.
 
 ## The goal
 
-**"What if t3code had been built by the Zed team."** A native Windows app, in Rust, on GPUI:
+"What if t3code had been built by the Zed team." A native Windows app in Rust:
 
 - **t3code's structure:** projects and their threads in a left sidebar, the conversation in the
   middle, a composer at the bottom, a right panel with tabs (diff, files, terminal), a command
-  palette, settings in a large modal with its own navigation (t3code's `AppRouteModal`, CP8.9). Same density, same restraint, same
-  shadcn-style controls (zinc neutrals, 8px radius, Lucide icons).
+  palette, settings in a large modal with its own navigation. Same density and restraint, same
+  shadcn-style controls (zinc neutrals, 8 px radius, Lucide icons).
 - **Zed's qualities:** instant (no spinner for anything local, no layout shift, smooth scrolling of
   long conversations), keyboard-first (every action has a name, a keybinding and a palette entry),
-  excellent text (crisp, selectable, real highlighted code everywhere), Zed themes.
-- **Hermes's features:** what our backend has and t3code doesn't (memory, skills, the curator and
-  review, staging, budgets, fallbacks, the sandbox) as first-class screens, not bolted on.
+  excellent text (crisp, selectable, real highlighted code), themes in Zed's JSON format.
+- **Athena's own features** as first-class screens: memory, skills, the curator and review, staging
+  (writes waiting for the user), budgets, provider fallbacks, usage and the request ledger.
 
-It replaces the Tauri app (Hermes's React frontend) once it reaches parity, and the frozen GPUI app
-(`crates/app`) after that. Until then all three build; the Tauri app stays the one the user runs.
-
-### Why not the earlier GPUI app
-
-`crates/app` stalled because every small thing (text selection, a button's alignment, a hover
-colour) was hand-made: it was built on Zed's `ui`/`theme` crates plus our own widgets (a 1,600-line
-text area). This plan changes the three things that caused that:
-
-1. **A component library** (GPUI Kit, below) instead of Zed's crates and home-made widgets.
-2. **A thin design layer of our own** on top, so sizes, spacing and states are decided once.
-3. **A dev loop that checks the UI without a person**: layout assertions in tests, image
-   snapshots, a component gallery (see *The dev loop*).
+It is built for a local coding and agent harness on the user's own machine, against an
+OpenAI-compatible endpoint. Nothing hosted, no accounts.
 
 ## Decisions
 
 | Decision | Choice | Why |
 |---|---|---|
-| UI framework | **GPUI**, through **GPUI Kit** (Longbridge's `gpui-kit` / `gpui-component`, Apache-2.0) | GPUI is built for an editor: text, long lists and highlighting are its strength. GPUI Kit adds 75+ components: inputs, virtual lists, tables, dock and resizable panels, menus, popovers, tooltips, markdown and HTML views, a tree-sitter code view, themes, AccessKit accessibility, UI test support. Its look is shadcn-based, the same family as t3code's. |
-| Zed code | **None of ours.** GPUI itself arrives only as GPUI Kit's pinned dependency. | See *Zed dependency policy*. |
-| Layout and behaviour | t3code's (`../t3code`, MIT, `apps/web/src`), copied as structure, sizes and tokens, never as code | It is the closest existing app to the use case (a local coding-agent harness). |
-| Backend access | **In-process**, through a new UI-agnostic crate `hermes_core` (Phase 1) | No JSON-RPC to ourselves. The Tauri gateway and the ACP agent become adapters over the same crate. |
-| Crate and binary | `crates/native`, package `hermes-native`, binary `hermes-native.exe` | Renamed to the shipping name when it replaces the Tauri app (Phase 9). |
-| Data | The same data folder as the other apps (`%APPDATA%\hermes-rs`, `sessions.db` schema frozen) | The user keeps their sessions. A cross-app lock stops two apps from using the data at once (CP1.1). |
-| Platform | Windows only (like the rest of the project) | GPUI Kit is cross-platform, but nothing here is tested elsewhere. |
+| UI framework | **GPUI**, through **GPUI Kit** (`gpui-kit` / `gpui-component`, Apache-2.0) | GPUI is built for an editor: text, long lists and highlighting are its strength. GPUI Kit adds inputs, virtual lists, tables, resizable panels, menus, popovers, markdown with highlighted code, themes, AccessKit accessibility and UI test support, in the shadcn look t3code uses. |
+| Dependencies | `gpui-kit` and the GPUI snapshot crates it pins (`gpui-pre*`) from crates.io, pinned to exact versions (`=x.y.z`) and upgraded on purpose; no other Zed code anywhere | The one exception to "copy, never depend" (AGENTS.md); the pins are recorded in `vendor/SOURCES.md`. |
+| Layout and behaviour | t3code's (MIT, `apps/web/src`), copied as structure, sizes and tokens, never as code | The closest existing app to the use case. |
+| Backend access | **In process**, through `athena_core`: typed calls and one event stream, no JSON, no protocol | Views never call the runtime. |
+| Data | One data folder, `%APPDATA%\athena`; `sessions.db` schema frozen; new data in side files (`native-ui.json`, `projects.json`, ...) | Changing the schema is a decision of its own (AGENTS.md). |
+| Platform | Windows only | Nothing here is tested elsewhere. |
 
-### Rule changes (confirmed 2026-11-17, in AGENTS.md)
-
-1. **Ground rule 3, "copy, never depend":** an exception for `gpui-kit` and the GPUI snapshot crates
-   it pins (`gpui-pre*`, published by GPUI Kit's maintainer from Zed's source). We pin exact
-   versions (`=x.y.z`) and upgrade on purpose, like a Hermes update. Vendoring them instead is
-   possible (a `vendor_gpui_kit.py` like `vendor_zed.py`), but copies a large, fast-moving library
-   for no gain in stability over an exact pin and `Cargo.lock`.
-2. **Ground rule 1, "port Hermes's protocol":** applies to the Tauri page only. The native UI has
-   no protocol; it calls `hermes_core`.
-3. **"Don't screenshot the app":** stays true for the user's app. For the native UI the agent may
-   capture **its own instance** (data in `target/native-test`, never `%APPDATA%`), as cropped
-   images, to check layout (see *The dev loop*). Rule 9's live checks for the native UI are the
-   layout and snapshot tests, not `scripts/perf/*-check.mjs`.
-
-## Zed dependency policy
-
-The user's goal is to depend on Zed as little as possible. GPUI is Zed's, so "nothing" isn't
-reachable while we use GPUI; the minimum is GPUI itself, and only through GPUI Kit.
-
-| Need | Today (`crates/app`) | Native app |
-|---|---|---|
-| UI framework | `vendor/zed/gpui*`, `scheduler`, `sum_tree`, `collections`, `refineable`, `http_client`, async-task fork | `gpui-kit` from crates.io (it pins and re-exports GPUI) |
-| Components | `vendor/zed/ui`, `ui_macros`, `component`, `menu`, `icons` + our own widgets | GPUI Kit components + our design layer (`crates/native/src/design/`) |
-| Themes | `vendor/zed/theme`, `syntax_theme` + `crates/themes` | Our own reader for Zed's **theme JSON format** (serde structs written here) mapped onto GPUI Kit's theme. Theme files ship with their licence files. No Zed code. |
-| Markdown | `crates/markdown` (from Zed's, uses `ui`, `theme`, `sum_tree`, `mermaid_render`) | GPUI Kit's markdown view, with our extensions (see CP4.1) |
-| Code highlighting | `crates/highlight` (tree-sitter) | GPUI Kit's tree-sitter highlighting; `crates/highlight`'s grammar list as the reference for which languages to enable |
-| Fuzzy matching | `vendor/zed/fuzzy` | `nucleo-matcher` (crates.io, from Helix), or what is already in `Cargo.lock` |
-| Terminal emulation | — | `alacritty_terminal` (crates.io, Apache-2.0) + our own GPUI renderer. Zed's `terminal_view` may be read for reference, not copied. |
-| Logging | `zlog`, `ztracing` | `tracing` (already used everywhere else) |
-
-When `crates/app` is retired (Phase 9) the whole `vendor/zed/` tree, the async-task fork,
-`crates/markdown`, `crates/highlight`, `crates/themes` and `scripts/vendor_zed.py` go with it.
-Until then the workspace builds **two** GPUI copies (vendored for `crates/app`, GPUI Kit's for
-`crates/native`). CP0.1 checks that this works (a duplicate `links =` key between them would make
-Cargo refuse; the fallback is moving `crates/app` out of the default workspace members).
+Other choices that hold across the app: the terminal emulator is `alacritty_terminal` (pinned) with
+our own renderer; fuzzy matching is a crates.io matcher; logging is `tracing`; Inter is bundled and
+Consolas is used for code (`theme/fonts.rs`); themes are Zed theme JSON files read by our own
+code (`theme/zed.rs`) and mapped onto t3code's tokens (`design/tokens.rs`), with t3code's light and
+dark as the defaults and the user's folder `<data>/themes/` watched while the app runs.
 
 ## Architecture
 
 ```
-┌────────────────────────── hermes-native.exe ─────────────────────────────┐
-│ main thread: GPUI app ── window ── Workspace view                        │
-│   ├─ Sidebar (projects → threads)                                        │
-│   ├─ ThreadView (header, timeline, composer)                             │
-│   ├─ RightPanel (tabs: Diff, Files, Terminal, Memory…)                   │
-│   ├─ TerminalDrawer, CommandPalette, Settings page, toasts               │
-│   └─ design layer (Button, IconButton, ListRow, Panel…) over GPUI Kit    │
-│          │ calls (async, on the tokio runtime)   ▲ events (channel)      │
-│          ▼                                        │                      │
-│ tokio runtime ── hermes_core::Core ───────────────┘                      │
-│   sessions, turns, approvals and questions (UserBridge), git review,     │
-│   files, terminal (PTY), attachments, settings, skills, memory, staging, │
-│   curator, usage, commands, export, import                               │
-│          ▼                                                               │
-│   hermes_runtime / hermes_tools / hermes_memory / hermes_store / …       │
-└──────────────────────────────────────────────────────────────────────────┘
-       crates/desktop (Tauri page gateway, ACP agent) = adapters over hermes_core
+athena.exe
+  main thread: GPUI app, one window, Workspace view
+    app frame (title bar, palette, keymap, toasts)   app.rs workspace.rs titlebar.rs palette.rs keymap.rs
+    Sidebar (projects, threads)                      sidebar/
+    ThreadView (timeline, header, details card)      thread/
+    Composer (input, menus, approvals, questions)    thread/composer/
+    RightPanel (tabs: diff, files, terminal)         panel/  terminal/
+    Settings modal and first-run welcome page        settings/  onboarding.rs
+    design layer over GPUI Kit                       design/  theme/
+         | calls (async, on the tokio runtime)        ^ typed events (channel)
+         v                                            |
+    app model: the one place that calls the core     model/
+         |
+  tokio runtime: athena_core::Core
+    sessions, turns, approvals and questions, git review, files, terminal (PTY), attachments,
+    settings, skills, memory, staging, curator, usage, commands, export
+         |
+    athena_runtime, athena_tools, athena_memory, athena_store, athena_prompts, athena_llm, athena_agent
 ```
 
-- **`hermes_core`** (Phase 1) is the backend's application layer: typed Rust calls and one event
-  stream, no JSON, no protocol. It is extracted from `crates/desktop`, where most of that logic
-  lives today, mixed with Hermes's JSON shapes (`git_review.rs`, `files.rs`, `terminal.rs`,
-  `attachments.rs`, `skills.rs`, `learning.rs`, `endpoints.rs`, `aux_models.rs`, `fallback.rs`,
-  `transcript.rs`, `hub.rs`, `gateway/sessions.rs`, `gateway/turn.rs`…). Each module splits into
-  the logic (moved to `hermes_core`) and the protocol shape (stays in `crates/desktop`).
-- **Threads between GPUI and tokio.** GPUI owns the main thread and its own executor; the runtime
-  needs tokio. `Core` holds a `tokio::runtime::Handle`; views call `core.spawn(...)` and get results
-  back through GPUI's `cx.spawn` + a oneshot channel. Events from the runtime arrive on one channel
-  that a GPUI task drains into the models (`Entity<ThreadState>` per open thread). Ground rule 7
-  still holds inside `hermes_core`.
-- **State.** One GPUI entity per concern: `AppState` (projects, thread list, settings snapshot),
-  `ThreadState` per open thread (messages, streaming part, pending approval, composer draft),
-  `PanelState` (right panel tabs). Views read entities and never call the runtime directly.
-- **Persistence of UI state** (sidebar width, open tabs, collapsed projects, drafts) in a side file
-  `native-ui.json` in the data folder (ground rule 6), written debounced.
+- **`athena_core`** (`crates/core`) is the application layer: logic with typed inputs and outputs,
+  Rust errors, and `Core::subscribe()` for the typed `CoreEvent` stream. It also owns the lock that
+  stops two instances using one data folder. `Core::start` is the one call a front end makes after
+  `Core::new` (background jobs, the curator, the auto-archive sweep).
+- **`crates/native/src/model/`** is the only code that calls `athena_core` (`backend.rs`), or a
+  fake with `--fixture` (`fixture.rs`). Views read entities and send operations through it; the
+  same seam in each screen (`panel/backend.rs`, `settings/backend.rs`) has a fixture twin, which is
+  what the layout tests and the gallery run on.
+- **Threads.** GPUI owns the main thread and its executor; the runtime needs tokio. `Core` holds a
+  tokio handle: views call it through the model and get results back through GPUI's `cx.spawn`.
+  Runtime events arrive on one channel that a GPUI task drains into the models. File, git,
+  SQLite and process work from an async path goes through `spawn_blocking` (AGENTS.md).
+- **State.** One GPUI entity per concern (the thread list, one per open thread, the panel, the
+  settings screen). UI state that survives a restart (sidebar width, open tabs, collapsed projects,
+  drafts, theme, text size and density) is the side file `native-ui.json` (`ui_state.rs`), written
+  debounced.
+- **Design layer** (`crates/native/src/design/`): buttons, icon buttons, list rows, panels, badges,
+  kbd, tooltips, toasts, empty states, tokens (`tokens.rs`: colours, radius, the control sizes
+  20/24/28/32 px, text size and density), accessibility names and focus rings (`a11y.rs`), motion
+  (`motion.rs`: use it for any animation; things stay still when hidden, with Windows' "Show
+  animations" off, and in snapshots). Views use these components with the token scale, so most
+  misalignment cannot happen.
 
-## The look: t3code's structure, Zed's feel
+### The Zed half, concretely
 
-Sources in t3code (`../t3code/apps/web/src`) to read before each screen; every native module that
-copies a layout cites its source in its header, like the Hermes port map
-(`//! t3code: \`components/Sidebar.tsx\` (...)`).
-
-| Screen | t3code reference | Native module |
-|---|---|---|
-| App frame, sidebar layout | `components/AppSidebarLayout.tsx`, `components/ui/sidebar.tsx` | `workspace.rs` |
-| Sidebar | `components/Sidebar.tsx`, `components/sidebar/*` (`SidebarThreadRow`, `SidebarProjectFolderHeader`), `ThreadStatusIndicators.tsx` | `sidebar/` |
-| Thread header, branch bar | `components/chat/ChatHeader.tsx`, `BranchToolbar.tsx`, `GitActionsControl.tsx` | `thread/header.rs`, `header_data.rs` (CP4.3: the title bar's middle; git state and the model as chips, no separate branch bar; the git chip shows only while the details card is hidden) |
-| Thread details card (top right of the thread) | `components/chat/ThreadDetailsCard.tsx`, `ThreadDetailsPanel.tsx`, `ThreadDetailsUsage.tsx`, `threadDetailsPanelStyles.ts`, `GitActionsControl.tsx`, `OpenInPicker.tsx` | `thread/details.rs`, `details_tip.rs`, `change_kinds.rs` (CP8.2, CP8.2.5: Open in <editor> with its logo and a menu of the editors found, branch, Push, Changes (Uncommitted, with a tooltip by kind of file), the context meter; hidden when it would cover the text; story `thread-details`) |
-| Timeline | `components/ChatView.tsx`, `components/chat/ChatCanvas.tsx`, `ChatMarkdown.tsx`, `CommandBlock.tsx`, `chat/ChangedFilesTree.tsx` | `thread/` (CP4.1: `view.rs`, `model.rs`, `markdown.rs`; CP4.2: `tools.rs`, `work.rs`, `cards.rs`, `ansi.rs`, `diff.rs`; CP8.4: `scroller.rs` the virtual list (GPUI's `ListState`, Kit's `MessageScroller` no longer used), long prompts folded past 10 lines, Retry on each prompt; story `thread-timeline`) |
-| Right-click menus, selecting in tool content | `components/ui/menu.tsx`; the browser's selection | `menu.rs`, `select.rs` (CP8.6) |
-| Moving things (the running ring, the "Thinking" shine, the activity dots) | `index.css` (`live-activity-focus`, `visible-animate-spin`, `status-pulse`), `lib/visibleAnimation.ts` | `design/motion.rs` (CP8.5: still when hidden, with Windows' "Show animations" off, and in snapshots; CP8.10: the timeline's rings and dots painted by a layer of the thread view over a timeline reused from the last frame, at the display's frame rate) |
-| Message navigator | `components/chat/TimelineMinimap.tsx`, `chat/MessagesTimeline.logic.ts`, `chat/timelineMinimapItems.ts` | `thread/navigator.rs` (CP8.4: the rules) and `ThreadView::navigator` in `thread/view.rs`; story `thread-navigator` |
-| Composer | `components/chat/ChatComposer.tsx`, `Composer*` (model and effort, command menu, pending approval, user input panel, attachments) | `thread/composer/` (CP8.7: `drop.rs` drops onto the thread, `branch.rs` the branch under the card; CP5.3: `ask.rs`, `panel.rs`, `notify.rs`; CP5.2: `mention.rs`, `suggest.rs`, `attach.rs`, `strip.rs`; CP5.1: `model.rs`, `view.rs`, `data.rs`; the new-thread screen is `view::hero`) |
-| Right panel | `components/RightPanelTabs.tsx`, `rightPanelStore.ts`, `DiffPanel.tsx`, `components/diffs/*`, `components/files/*` | `panel/` (CP6.1: `mod.rs` the strip and `RightPanel`, `diff.rs` the diff tab (CP8.8: the list first, then only the opened files' hunks; our own file headers in Kit's list; tests `diff_tests.rs`, timings `perf_tests.rs`), `data.rs`, `backend.rs`, `fixture.rs`; CP6.2: `files.rs`, `tree.rs`, `viewer.rs`, `finder.rs`, `fs.rs`, `fixture_files.rs` the Files tab; CP6.3: the Terminal tab and the "+" surface chooser in `mod.rs`) |
-| Terminal drawer | `components/ThreadTerminalDrawer.tsx` | `terminal/` (CP6.3: `emulator.rs` over `alacritty_terminal` =0.26.0, `session.rs` pump, `view.rs` renderer, `group.rs` drawer / panel groups, `fixture.rs`) |
-| Command palette | `components/CommandPalette*.tsx` | `palette.rs` |
-| Settings | `components/AppRouteModal.tsx` (the modal, CP8.9), `routes/_chat.settings.*.tsx`, `components/settings/*` | `settings/` (CP8.9: drawn as a modal by `workspace.rs` `settings_modal`, the welcome page alone still takes the main area; text size and density in `design/tokens.rs` `scale`, "2 hours ago" in `design/when.rs`; CP7.1: `mod.rs` the screen and its state, `pages.rs`, `spec.rs`, `render.rs`, `api.rs` + `backend.rs` + `fixture.rs`, `schema.rs`, `editor.rs`; CP7.2: `hermes/` = Memory, Skills, Staging, Review results) |
-| Usage | `components/usage/*` | `settings/usage/` (CP7.3: `mod.rs` the page and its sample, `tests.rs`, `real_tests.rs`; the report is `hermes_core::usage`) |
-| Empty and first-run states | `NoProjectsHero.tsx`, `NoActiveThreadState.tsx`, `onboarding/*` | `onboarding.rs` (CP8.1: the welcome page), `sidebar/empty.rs` (the two heroes) |
-| Tokens (colours, radius, sizes) | `index.css` (`:root`, `.dark`), `components/ui/button.tsx` (size scale) | `design/tokens.rs` |
-
-**What we keep from t3code:** the frame, sidebar, thread view, composer, right panel tabs (diff,
-files, terminal), terminal drawer, command palette, settings page, usage page, toasts, keyboard
-shortcuts, the control sizes (micro 20px, xs 24px, sm 28px, default 32px), `--radius: 0.5rem`, the
-zinc neutral palette as the default light/dark theme, Lucide icons (GPUI Kit ships them).
-
-**What we drop:** everything about other providers and accounts (Codex, Claude, Cursor, providers
-list, Clerk, cloud, pairing, devices, mobile), pull requests and issues (GitHub/GitLab), the browser
-preview panel and the device panel, voice, the guest/share links, worktree-per-thread environments.
-Some may come back later; none is in this plan.
-
-**What we add (Hermes features):** memory (MEMORY.md, USER.md, tiers, notes), skills (list,
-view, enable, curator status), staging (writes waiting for the user), learning signals and review
-results, budgets and the request ledger, provider fallbacks, auxiliary models, toolsets, the
-sandbox, import from the original Hermes, `/` commands from our catalog.
-
-**The Zed half, concretely:**
 - Every user-visible action is a GPUI `action!` with a name; the palette lists them with their
-  keybindings; keybindings live in one table (`keymap.rs`), later user-editable.
+  keybindings; keybindings live in one table (`keymap.rs`).
 - No loading state for local data: lists render from what the core already has; only model calls
   show progress.
-- The timeline is a virtual list with variable heights; streaming appends without re-laying out
-  earlier messages; scroll stays pinned to the bottom while streaming unless the user scrolls up.
-- Monospace for code, paths and commands; text selection works inside every message and code block;
-  every message and code block has a copy button.
+- The timeline is a virtual list with variable heights (`thread/scroller.rs`); streaming appends
+  without re-laying out earlier messages; the scroll stays pinned to the bottom unless the user
+  scrolls up.
+- Monospace for code, paths and commands; text selects inside every message, code block and tool
+  card; every message and code block has a copy button. Selection does not span messages.
 - Panels resize with exact handles and remember their size; nothing jumps when a panel opens.
-- Themes: Zed theme JSON files load as-is (bundled One and Ayu + the user folder
-  `<data>/themes/`, re-read when a file changes; `theme/`), mapped onto t3code's tokens
-  (`design/tokens.rs`); t3code's own light and dark are the defaults. Light and dark follow the
-  system unless set (the setting is CP2.2's). The folder reading and watching are built and
-  tested (CP2.1) and, since CP2.2, called by the app (`app.rs`): the user's themes folder is read at
-  start and watched while it runs; the theme follows the system's light or dark until one is
-  picked (it is then remembered in `native-ui.json`). Fonts: Inter bundled, Consolas for code (`theme/fonts.rs`).
+
+## What came from t3code
+
+Layout, sizes, colours and behaviour were read from t3code (`apps/web/src` in its repository) and
+rewritten in Rust; no code is copied. A native module that follows a t3code file cites it in its
+header (`//! t3code: \`apps/web/src/components/Sidebar.tsx\` (...)`). Paths below are relative to
+`apps/web/src`.
+
+| Screen | t3code source | Native module |
+|---|---|---|
+| App frame, sidebar layout | `components/AppSidebarLayout.tsx`, `components/ui/sidebar.tsx` | `workspace.rs`, `titlebar.rs` |
+| Sidebar | `components/Sidebar.tsx`, `components/sidebar/SidebarThreadRow.tsx`, `components/sidebar/SidebarProjectFolderHeader.tsx`, `components/ThreadStatusIndicators.tsx` | `sidebar/` |
+| Thread header, branch line | `components/chat/ChatHeader.tsx`, `components/BranchToolbar.tsx`, `components/GitActionsControl.tsx` | `thread/header.rs`, `thread/header_data.rs` |
+| Thread details card | `components/chat/ThreadDetailsCard.tsx`, `components/chat/ThreadDetailsPanel.tsx`, `components/chat/ThreadDetailsUsage.tsx`, `components/chat/OpenInPicker.tsx` | `thread/details.rs`, `thread/details_tip.rs`, `thread/change_kinds.rs` |
+| Timeline, markdown, tool cards | `components/ChatView.tsx`, `components/chat/ChatCanvas.tsx`, `components/ChatMarkdown.tsx`, `components/CommandBlock.tsx`, `components/chat/WorkLog.tsx`, `components/chat/TimelineWorkGroupRows.tsx`, `components/chat/ChangedFilesTree.tsx` | `thread/` (`view.rs`, `model.rs`, `markdown.rs`, `tools.rs`, `work.rs`, `cards.rs`, `ansi.rs`, `diff.rs`, `scroller.rs`) |
+| Message navigator | `components/chat/TimelineMinimap.tsx`, `components/chat/MessagesTimeline.logic.ts`, `components/chat/timelineMinimapItems.ts` | `thread/navigator.rs` |
+| Right-click menus, selection | `components/ui/menu.tsx` | `menu.rs`, `select.rs` |
+| Moving things (ring, shine, dots) | `index.css`, `lib/visibleAnimation.ts` | `design/motion.rs` |
+| Composer | `components/chat/ChatComposer.tsx`, `components/chat/ComposerCommandMenu.tsx`, `components/chat/ComposerBanner.tsx`, `components/chat/ComposerAttachmentStrip.tsx`, `components/chat/ComposerPendingUserInputPanel.tsx`, `components/ContextChip.tsx` | `thread/composer/` (`view.rs`, `model.rs`, `mention.rs`, `suggest.rs`, `attach.rs`, `strip.rs`, `drop.rs`, `branch.rs`, `ask.rs`, `panel.rs`), `notify.rs` |
+| Right panel, diff, files | `components/RightPanelTabs.tsx`, `rightPanelStore.ts`, `components/DiffPanel.tsx`, `components/diffs/DiffFileTree.tsx`, `components/files/FilePreviewPanel.tsx`, `components/files/ProjectFilePicker.tsx` | `panel/` (`mod.rs`, `diff.rs`, `files.rs`, `tree.rs`, `viewer.rs`, `finder.rs`, `fs.rs`) |
+| Terminal drawer | `components/ThreadTerminalDrawer.tsx` | `terminal/` (`emulator.rs` over `alacritty_terminal`, `session.rs`, `view.rs`, `group.rs`) |
+| Command palette | `components/CommandPalette.tsx` | `palette.rs` |
+| Settings, usage | `components/AppRouteModal.tsx`, `routes/_chat.settings.tsx`, `components/settings/SettingsSidebarNav.tsx`, `components/settings/settingsLayout.tsx`, `components/usage/` | `settings/` (`mod.rs`, `pages.rs`, `spec.rs`, `render.rs`; `settings/usage/`) |
+| Empty and first-run states | `components/NoProjectsHero.tsx`, `components/NoActiveThreadState.tsx`, `components/onboarding/` | `onboarding.rs`, `sidebar/empty.rs` |
+| Tokens | `index.css`, `components/ui/button.tsx` | `design/tokens.rs` |
+
+**What Athena keeps from t3code:** the frame, sidebar, thread view, composer, right panel tabs, the
+terminal drawer, command palette, settings modal, usage page, toasts and shortcuts, the control
+sizes, `--radius: 0.5rem`, the zinc palette as the default light and dark theme, Lucide icons.
+
+**What it leaves out:** other providers and accounts, pull requests and issues, the browser and
+device panels, voice, share links, worktree-per-thread environments.
+
+**What it adds** (no t3code counterpart): the Memory, Skills, Staging and Review results pages
+(`settings/athena/`), budgets and the request ledger, fallbacks, auxiliary models, toolsets and
+the sandbox in the settings pages, and the `/` commands from `athena_core`'s catalog.
 
 ## The dev loop
 
-Most of the earlier pain was round trips: change, rebuild, look, repeat. Checks happen in this
-order, cheapest first. Image tokens cost about one per 750 pixels (a full 1920×1080 window is about
-2,800 tokens, a 400×200 component crop about 100), so images are small, rare and looked at by a
-subagent.
+Most of the pain in an earlier GPUI app was round trips: change, rebuild, look, repeat. Checks run
+cheapest first, and images are small, rare and looked at by a subagent (about one token per 750
+pixels: a 400x200 crop is about 100, a full window about 2,800).
 
-1. **Design layer by construction.** Views only use `design/` components with the token scale, so
-   most misalignment can't happen.
-2. **Layout assertions (text, every change).** A debug mode dumps the element tree with names
-   (`debug_selector`), bounds, colours and state as compact text. Tests assert on it: "toolbar
-   buttons share top and height", "no label overflows", "hovered row uses the hover colour". These
-   run in `cargo test -p hermes-native`.
-3. **Image snapshots (every change, no tokens unless something changed).** The gallery renders each
-   component (as a grid of its states: normal, hover, pressed, focused, disabled) and each screen
-   with fixture data to PNG, and compares with approved baselines in `crates/native/snapshots/`. A
-   difference produces a cropped diff image; only that is looked at.
-4. **The gallery** (`hermes-native-gallery.exe`, like Zed's storybook and GPUI Kit's `story`): every
-   component and screen with fake data, both themes. Polishing happens there, not in the full app.
-5. **A subagent looks at images** and answers in text ("row 3: icon 2px below the label"), so
-   images never enter the orchestrating session. Full-screen captures only at the end of a
-   checkpoint.
-6. **The user's checklist** at the end of each checkpoint, for what only a person can judge (feel
-   of hover, scrolling, animation).
+1. **Layout assertions** (text, every change). The `dev` feature compiles in the element dump:
+   `.probe()` names an element, and a test asserts on the dump of the last frame through
+   `crates/native/src/testing.rs`: same row, same height, inside, no overflow, colour, hovered or
+   focused state. They run in `cargo test -p athena`.
+2. **Image snapshots.** `athena-gallery` registers each component and screen as a story
+   (`crates/native/src/gallery/mod.rs`); the snapshot tests render each story off-screen (GPUI's
+   headless wgpu renderer with the real DirectWrite text, no window), crop it, and compare with the
+   baselines in `crates/native/snapshots/`. A difference writes `.actual.png` and `.diff.png` into
+   `target/claude/snapshots/`; only those are looked at. `check.ps1 -Update` accepts them.
+3. **A subagent looks at the images** and answers in text ("row 3: icon 2px below the label"), so
+   images never enter the orchestrating session. A diff is accepted only after a verdict of
+   "expected: what changed and why".
+4. **The user's checklist**, numbered, at the end of a UI-affecting change: what only a person can
+   judge (feel of hover, scrolling, animation, the title bar's snap layouts, DPI changes).
 
-How images are made (decided in CP0.2): **off-screen, no window.** GPUI's test platform renders
-through `gpui-pre-wgpu`'s headless renderer (Vulkan or DirectX 12), with the real DirectWrite text
-system; GPUI Kit's own image tests skip Windows only because GPUI wires that renderer on Linux.
-The harness crops each story to its element. Never the user's window, and no `PrintWindow`
-fallback was needed. How to run and read the checks: [docs/TESTING.md](../TESTING.md) §6.
+```powershell
+powershell -NoProfile -File scripts/native/check.ps1            # build, layout tests, snapshots, names and docs checks
+powershell -NoProfile -File scripts/native/check.ps1 -Update    # accept the rendered snapshots
+powershell -NoProfile -File scripts/native/a11y-check.ps1       # Windows UI Automation names of our own instance
+```
 
-## Effort
+- The scripts build into `target/claude`, never the user's `target/debug`, and run with
+  `ATHENA_HOME=target/native-test`. Captures and dumps are of **our own instance only**, never the
+  user's app or `%APPDATA%`; only stop processes whose path is under `target\claude`.
+- `athena.exe --fixture` runs the app on the fake backend (no data folder needed); `--dev`,
+  `--dev-provider`, `--dev-send` and `--dev-answer` drive a turn against a mock provider;
+  `--theme`, `--quit-after` and `--no-stream` do what they say. A build with `--features dev`
+  writes the element dump with `--dump <file>` (half a second after start) or F12
+  (`layout-dump.txt` in the data folder).
+- `crates/native/fixtures/` holds a turn recorded from the real core, used by the thread stories.
 
-The earlier GPUI app was about 16,000 lines and covered less. Expect 25,000–40,000 lines for parity
-with the Tauri app, plus the `hermes_core` extraction (a refactor of about 10,000 lines of
-`crates/desktop`). [PHASES.md](PHASES.md) splits it into ten phases of one to three checkpoints.
+More: [docs/TESTING.md](../TESTING.md) section 6 (how to write a layout check, a story, how to
+accept and review a snapshot, what cannot be tested headlessly) and
+[docs/PITFALLS.md](../PITFALLS.md) ("Native UI": GPUI and GPUI Kit surprises, most of what goes
+wrong is in it). The architecture of the other crates is in
+[docs/ARCHITECTURE.md](../ARCHITECTURE.md).
 
-## Risks
+## Risks that remain
 
 | Risk | What we do |
 |---|---|
-| GPUI Kit or GPUI changes its API | Exact pins; upgrades are their own commits with the gallery and snapshots as the check |
-| Two GPUI copies in one workspace don't build together | CP0.1 checks first; fallback: `crates/app` out of `default-members`, or retire it early |
-| Windows-specific GPUI bugs (IME, DPI changes, custom title bar, focus) | CP0.1 spike covers IME and DPI; title bar in CP2.2 |
-| Selecting text across several messages | Not built in GPUI: selection works within a message; copy buttons per message and per thread. Revisit only if the user needs it |
-| Terminal emulator is large | Its own checkpoint (CP6.3); the drawer can ship later than the rest |
-| Off-screen rendering for snapshots | Works (CP0.2: wgpu headless renderer on Windows); fallback if a GPUI update breaks it: capture of our own on-screen instance |
-| `hermes_core` extraction breaks the page or ACP | Pure refactor: `gateway/rpc_table_tests.rs`, the ACP tests and the live checks must stay green at every checkpoint |
+| GPUI Kit or GPUI changes its API | Exact pins; an upgrade is its own commit, with the gallery and snapshots as the check |
+| Windows-specific GPUI behaviour (IME, DPI, the custom title bar, focus) | Layout tests where headless allows it; the rest is on the user's checklist |
+| Selecting text across messages | Not built: selection works within a message; copy buttons per message and per thread |
+| The headless renderer breaks with a GPUI update | Fall back to capturing our own on-screen instance |

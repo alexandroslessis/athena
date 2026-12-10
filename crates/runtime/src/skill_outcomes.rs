@@ -1,4 +1,4 @@
-//! How the turns a skill was used in went: Phase 8 of `docs/backend/PHASES.md` (CP8.1). Each use
+//! How the turns a skill was used in went: Phase 8 of the Backend v2 plan (CP8.1). Each use
 //! of a skill gets an outcome (`clean`, `corrected`, `undone`, `errored`) in the skill's record
 //! in `.usage.json` (`athena_tools::curator`), so that a skill that keeps being corrected shows
 //! up (CP8.3's curator repairs low performers) and the Skills screen can show a rate.

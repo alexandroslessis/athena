@@ -4,7 +4,7 @@
 //! The skill hub (`/api/skills/hub/*`, `tools/skills_hub*.py`) isn't ported: the gateway's routes
 //! answer with no sources and no official catalog, and installing says so.
 //!
-//! Typed calls and [`SkillError`]; the page's routes and JSON are `crates/desktop/src/skills.rs`.
+//! Typed calls and [`SkillError`].
 //!
 //! The native screen also reads each skill's curator record ([`curation`]), its files
 //! ([`detail`], [`file`]) and pins, archives and restores skills ([`set_pinned`], [`archive`],

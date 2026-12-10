@@ -9,7 +9,7 @@
 //! [`SettingsApi::read`].
 //!
 //! Every method blocks (the config record, `config.json`, the store, a network probe): the views
-//! call them from GPUI's background executor (ground rule 7), never from a handler or `render`.
+//! call them from GPUI's background executor (ground rule 5), never from a handler or `render`.
 //!
 //! Validation is the core's, applied before anything is written (`schema::check` for the config
 //! record's keys, which asks `athena_runtime::budget` for the budget's, and `athena_core::

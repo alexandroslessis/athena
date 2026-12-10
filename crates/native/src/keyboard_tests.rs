@@ -196,7 +196,7 @@ fn tab_goes_round_every_control_of_the_frame_and_comes_back() {
         );
     }
     // Every stop is a control with a name. (One is GPUI Kit's own: the body of its diff view
-    // takes the keyboard to scroll and has no role; progress/phase-8.md.)
+    // takes the keyboard to scroll and has no role; GAPS.md, 3.12.)
     let nameless: Vec<&str> = text
         .lines()
         .filter(|l| l.starts_with("(no control") && !l.ends_with("diff-body)"))

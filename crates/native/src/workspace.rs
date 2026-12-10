@@ -1131,7 +1131,7 @@ impl Workspace {
             let Ok(state) = this.read_with(cx, |this, _| this.state.clone()) else {
                 return;
             };
-            // The file is written off the UI thread (ground rule 7).
+            // The file is written off the UI thread (ground rule 5).
             let written = cx.background_spawn(async move { state.save(&dir) }).await;
             if let Err(error) = written {
                 tracing::warn!("could not write native-ui.json: {error}");
@@ -1887,7 +1887,7 @@ impl Workspace {
         vertical: bool,
         cx: &mut Context<Self>,
     ) -> gpui_kit::Stateful<gpui_kit::Div> {
-        // a11y: a border dragged with the pointer; no keyboard resize (progress/phase-8.md).
+        // a11y: a border dragged with the pointer; no keyboard resize (GAPS.md, 3.12).
         div()
             .id(id)
             .absolute()

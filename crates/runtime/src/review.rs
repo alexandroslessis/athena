@@ -4,7 +4,7 @@
 //! requests reuse the prompt cache), may only dispatch the review tools, and its messages never
 //! join the session. `/refine` runs the same review on request.
 //!
-//! Phase 7 (`docs/backend/PHASES.md`) diverges on when it runs (`budget.review_mode`): under
+//! Phase 7 (the Backend v2 plan) diverges on when it runs (`budget.review_mode`): under
 //! `nudges` (the `balanced` and `tokens` profiles) the counters start it as before and a
 //! learning-signal score at the threshold (`signals.rs`) starts it too, and a finished review of
 //! memory and skills marks the signals it saw reviewed; under `agentic` it is the plain

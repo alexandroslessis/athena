@@ -1,4 +1,4 @@
-//! The curator's one-request jobs (Phase 8 of `docs/backend/PHASES.md`, CP8.3): merging a cluster
+//! The curator's one-request jobs (Phase 8 of the Backend v2 plan, CP8.3): merging a cluster
 //! of near-duplicate skills, and repairing a skill whose uses often went wrong. 
 //! (its curator is one long agent loop, `review::curator_message`); the text is ours.
 

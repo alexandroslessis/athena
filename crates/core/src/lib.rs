@@ -1,6 +1,6 @@
-//! `athena_core`: the backend's application layer, one crate every front end calls. The Tauri
-//! page's gateway (`crates/desktop/src/gateway/`), the ACP agent (through that gateway) and the
-//! native UI (`crates/native`) all reach the runtime through a [`Core`]: typed Rust calls and one
+//! `athena_core`: the backend's application layer, one crate every front end calls. The app
+//! (`crates/native`) and the editor agent (`crates/acp`, through its gateway layer in
+//! `crates/acp/src/gateway/`) reach the runtime through a [`Core`]: typed Rust calls and one
 //! event stream ([`CoreEvent`]), no JSON-RPC and no protocol field names.
 //!
 //! What it holds beside the runtime: the questions waiting for the user (the runtime's
@@ -32,7 +32,7 @@
 //!
 //! Threads (README "Architecture"): `Core` holds the tokio runtime's `Handle`; a front end on
 //! another executor (GPUI) starts work with [`Core::spawn`]. Methods that touch the store or files
-//! are synchronous and blocking: call them from `spawn_blocking` (ground rule 7), as the gateway's
+//! are synchronous and blocking: call them from `spawn_blocking` (ground rule 5), as the gateway's
 //! `blocking` does; the `async` ones do their own.
 
 pub mod archive;

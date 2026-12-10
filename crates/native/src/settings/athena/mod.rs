@@ -11,7 +11,7 @@
 //! [`super::api::Op`]s. Nothing here calls the core.
 //!
 //! What a change reaches, as the pages say it: memory and the skills list are in the system prompt
-//! a thread got when it started and are never rewritten mid-thread (ground rule 8); a skill that
+//! a thread got when it started and are never rewritten mid-thread (ground rule 6); a skill that
 //! is off or archived cannot be loaded from the next call.
 //!
 //! t3code has no such screens; they use its settings layout (`apps/web/src/components/settings/

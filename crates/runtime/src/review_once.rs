@@ -1,6 +1,6 @@
 //! The evidence review: one request, no tools, a JSON answer applied deterministically (Phase 7
-//! of `docs/backend/PHASES.md`, CP7.2). It replaces replaying the conversation to a forked agent
-//!, which costs up to 16 requests and lets
+//! of the Backend v2 plan, CP7.2). It replaces replaying the conversation to a forked agent, which
+//! costs up to 16 requests and lets
 //! the model write through tools as it goes.
 //!
 //! [`run_review_once`] takes a session's unreviewed learning signals (`signals.rs`) and:

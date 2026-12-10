@@ -2,8 +2,7 @@
 //! each owning the sessions whose folder lies in one of its folders; then one automatic project
 //! per git repository the other sessions ran in; and a "Home" bucket, first, for the rest. A
 //! repository shows as one lane (not split by branch or worktree: neither is recorded
-//! per session). Typed over any session row ([`TreeRow`]); the Tauri page's
-//! `projects.tree` JSON is built from it in `crates/desktop/src/projects.rs`.
+//! per session). Typed over any session row ([`TreeRow`]).
 //!
 //! Diverged (native CP8.3): [`tree_with`] takes a [`Placement`]: a session put in
 //! a project by choice (`projects.json`, [`crate::project_data`]) goes there, and threads working

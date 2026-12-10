@@ -1,11 +1,11 @@
 //! The first-turn context pack: what a session in a git repository would otherwise spend its
 //! first requests finding out (the file tree, which project documents exist, the git state).
 //!
-//! `docs/backend/PHASES.md`, Phase 10, step 3. Under the `requests` profile
+//! the Backend v2 plan, Phase 10, step 3. Under the `requests` profile
 //! (`budget.context_pack`) the **first user message of a session** whose working folder is inside
 //! a git repository gets a `<repo-context>` element at the front of its `<context>` block
 //! ([`crate::preinject::Block::with_pack`]), in the user message and never in the system prompt
-//! (ground rule 8). The block is stored with the message, so resume, rewind and branches replay
+//! (ground rule 6). The block is stored with the message, so resume, rewind and branches replay
 //! the same bytes (the prompt cache holds), and the page shows what the user typed because the
 //! block carries the note `preinject::strip` looks for. A session is given a pack once: a message
 //! after the first, or a session that already has a user message (a resumed one), gets none.

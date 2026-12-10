@@ -15,12 +15,9 @@ assets/skills/productivity/pdf/LICENSE | - | a third-party licence text, copyrig
 assets/skills/productivity/microsoft-office/LICENSE | - | a third-party licence text, copyright line kept verbatim
 crates/llm/src/canonical/data/canonical_models.json | - | third-party model catalogue: real model ids of other vendors (nousresearch/...), data not ours
 
-# --- temporary, until CP9.3 (README, AGENTS.md, docs/) and CP9.5 (CHANGELOG) rewrite them -----------
-# Delete each line when its file is rewritten; CP9.5 must leave none of these.
-README.md | - | TEMPORARY: CP9.3 writes the new README with the acknowledgement paragraph (the only permanent entry then)
-AGENTS.md | - | TEMPORARY: CP9.3 rewrites the guide
-GAPS.md | - | TEMPORARY: CP9.3 (history of the old name)
-PLAN.md | - | TEMPORARY: CP9.3
-FEATURES.md | - | TEMPORARY: CP9.3
-CHANGELOG.md | - | TEMPORARY: CP9.5
-docs/ | - | TEMPORARY: CP9.3 rewrites the guides and moves or removes the old plans and phase notes (any history kept needs its own permanent entry, the user's decision)
+README.md | heavily inspired by \[NousResearch's Hermes Agent\] | the acknowledgement paragraph: the one place the front page names the project Athena grew out of
+
+# --- temporary, until CP9.5 --------------------------------------------------------------------------
+# CP9.5 must leave none of these.
+CHANGELOG.md | - | TEMPORARY: CP9.5 rewrites the changelog for Athena
+docs/native-ui/progress/phase-9.md | - | TEMPORARY: CP9.5 condenses the Phase 9 note (its CP9.1 and CP9.2 sections describe the rename and must name the old words)

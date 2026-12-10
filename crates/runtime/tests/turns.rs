@@ -41,7 +41,7 @@ struct Script {
 }
 
 /// Why a request was sent; the backend labels each one with the `x-athena-purpose` header
-/// (Phase 2 of docs/backend/PHASES.md). Until then every request arrives unlabelled and counts
+/// (Phase 2 of the Backend v2 plan). Until then every request arrives unlabelled and counts
 /// as `Main`, so the per-purpose assertions of later phases start from these numbers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[allow(dead_code)] // the other purposes are used from Phase 2 on
@@ -3580,7 +3580,7 @@ async fn a_rewind_waits_for_no_other_windows_turn() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Request baselines (docs/backend/PHASES.md, Phase 0). Each scenario asserts how many model
+// Request baselines (the Backend v2 plan, Phase 0). Each scenario asserts how many model
 // requests today's backend makes, so later phases show their savings as a change to these
 // numbers. The numbers are what the code does now, not what we'd like it to do; when a phase
 // lowers one, it edits the assertion and the *Baselines* table in the plan.
@@ -3880,7 +3880,7 @@ async fn the_ledger_counts_every_model_call_of_a_turn_as_main_and_writes_request
 }
 
 // ---------------------------------------------------------------------------------------------
-// Phase 2: the governor and the purpose of every request (docs/backend/PHASES.md).
+// Phase 2: the governor and the purpose of every request (the Backend v2 plan).
 // ---------------------------------------------------------------------------------------------
 
 /// Pretends `used` of `limit` requests were already made today on the mock provider.
@@ -7511,7 +7511,7 @@ async fn a_review_in_one_repository_never_reads_anothers_skill() {
 
 // ---------------------------------------------------------------------------------------------
 // Phase 8, CP8.3: curator v2 (one request per duplicate cluster or low performer, proposals to
-// the staging area), docs/backend/PHASES.md.
+// the staging area), the Backend v2 plan.
 // ---------------------------------------------------------------------------------------------
 
 /// A numbered-steps skill; the same `steps` under two names make near-duplicates.
@@ -8822,7 +8822,7 @@ async fn the_first_message_in_a_repository_carries_the_pack_once_and_never_in_th
     ] {
         assert!(sent.contains(part), "{part}: {sent}");
     }
-    // Never in the system prompt (ground rule 8).
+    // Never in the system prompt (ground rule 6).
     let system = system_of(&first);
     assert!(!system.contains("<repo-context>") && !system.contains("A demo repository for the pack."));
     // Stored with the message; the page shows what the user typed.
@@ -9122,7 +9122,7 @@ async fn the_system_prompt_has_the_batching_guidance_in_every_profile_and_the_to
 /// Phase 11 / CP11.1: the four long tool schemas (`skill_manage`, `session_search`, `memory`,
 /// `delegate_task`) are short in every profile, point at the `athena-tools-guide` skill, and the
 /// turn still takes one request. Before CP11.1 the four were 13,092 bytes of the request's `tools`
-/// and the whole list 30,501 (`docs/backend/progress/phase-11.md`).
+/// and the whole list 30,501 (the Backend v2 Phase 11 note).
 #[tokio::test]
 async fn the_long_tool_schemas_are_short_in_every_profile() {
     for profile in [
@@ -10020,7 +10020,7 @@ async fn the_context_breakdown_counts_the_tools_a_deferred_session_sends() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Phase 12: the provider fallback chain (docs/backend/PHASES.md). Two mock providers, "a" (the
+// Phase 12: the provider fallback chain (the Backend v2 plan). Two mock providers, "a" (the
 // session's) and "b" (the chain's); every request each one sees is recorded with its purpose.
 // ---------------------------------------------------------------------------------------------
 

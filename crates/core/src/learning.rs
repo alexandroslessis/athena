@@ -4,8 +4,7 @@
 //! which the user can edit or delete (a skill is archived, restorable; a memory entry is removed
 //! under the memory store's lock).
 //!
-//! Typed [`Graph`] and node calls with [`LearningError`]; the page's JSON (`StarmapGraph`, the
-//! `{ok, message, detail}` answers) is `crates/desktop/src/learning.rs`.
+//! Typed [`Graph`] and node calls with [`LearningError`].
 //!
 //! **Links (Backend v2 Phase 9, CP9.3).** A memory entry may link to skills, files, sessions and
 //! other memories (`memory.db`'s `links`). The page's graph knows nodes and `{source, target}`

@@ -1203,7 +1203,7 @@ mod core_backend {
                 .contains("&lt;script&gt;alert(1)&lt;/script&gt;")
         );
         assert!(html.content.contains("<title>Keys &amp; things</title>"));
-        // JSON is the page's shape, built by crates/desktop: not offered here.
+        // JSON is not built by the core: not offered here.
         assert!(backend.export(&record.id, Format::Json).is_err());
         assert!(backend.export("nope", Format::Markdown).is_err());
         drop(backend);

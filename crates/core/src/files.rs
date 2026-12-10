@@ -1,9 +1,6 @@
 //! The side panel's file preview and spot editor: reading a file as text, saving an edit, making a
 //! folder, the git root of a path, and resolving the paths the page names (relative to the
 //! session's folder, `~`, `file:` URLs).
-//!
-//! The byte routes (`/api/fs/download`, `/api/files/stream`) are in `crates/desktop/src/server.rs`;
-//! the routes' JSON is `crates/desktop/src/files.rs`.
 
 use std::path::{Path, PathBuf};
 

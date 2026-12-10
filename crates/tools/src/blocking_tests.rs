@@ -1,5 +1,5 @@
 //! Phase 13 CP13c: the tools that read or write the disk or the session database must not hold
-//! an async worker (ground rule 7). Each test runs one of them on a runtime with one thread (so
+//! an async worker (ground rule 5). Each test runs one of them on a runtime with one thread (so
 //! a blocked worker is a blocked everything), makes it slow with the `slow` hook (a sleep where
 //! the disk or database work happens), and watches a timer that ticks every 20 ms beside it.
 //! If the tool ran its work on the worker, the timer would stall for the whole delay.

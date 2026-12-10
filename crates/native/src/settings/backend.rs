@@ -4,7 +4,7 @@
 //! `activate`, `delete`, the session delete) run on the core's own tokio handle with `block_on`,
 //! which is allowed from a thread that is not a tokio worker (as `model/backend.rs` does).
 //!
-//! What each change does for prompt caching (ground rule 8) is the core's: `Core::apply_settings`
+//! What each change does for prompt caching (ground rule 6) is the core's: `Core::apply_settings`
 //! puts the config record on the runtime for the next turn; the prompt text and the skills block
 //! a budget profile picks apply to sessions made after; a model or endpoint change applies from
 //! the next session or the next turn's model pick. Nothing here rewrites a past message or a

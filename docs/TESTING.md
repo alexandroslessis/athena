@@ -1,15 +1,10 @@
 # Testing
 
-> **Phase 9 CP9.1 (2026-12-09):** the Tauri app is gone, and with it `scripts/perf/perf.ps1`, the
-> DevTools tools and the `*-check.mjs` live checks of its page. What still applies: the unit and turn
-> tests, §6 (the native UI: `scripts/native/check.ps1`, `scripts/perf/native-*-check.ps1`,
-> `scripts/native/a11y-check.ps1`) and the ACP tests (`cargo test -p hermes-acp`, docs/acp/TESTING.md).
-> This file is rewritten in CP9.3.
-
-Every feature ships with three layers of evidence, in this order of preference: unit tests in the
-module, a runtime turn test when the agent loop is involved, and a live check script against a
-running instance of the app when the page calls it. Then the user gets a short checklist for what
-only a human can see.
+Every feature ships with layers of evidence, in this order of preference: unit tests in the
+module, a runtime turn test when the agent loop is involved, layout assertions and snapshot
+stories for anything in the native interface, and a test over a real `Core` (or a live check
+script) when a whole turn matters. Then the user gets a short checklist for what only a human can
+see.
 
 Always build into `target/claude` (`$env:CARGO_TARGET_DIR = "target/claude"`, from the repo root
 or as an absolute path). The user's own build locks `target/debug`.
@@ -17,16 +12,16 @@ or as an absolute path). The user's own build locks `target/debug`.
 ## 1. Unit tests (in the module)
 
 - A `#[cfg(test)] mod tests { use super::*; … }` at the bottom of the module you changed.
-- Test the plain functions the gateway calls (that's why logic lives outside `gateway/`): give
-  them a `hermes_testdir::tempdir()` (section 5) as the data folder or the working folder, call them, assert on the
+- Test the plain functions the core and the views call (that's why logic lives outside the views): give
+  them a `athena_testdir::tempdir()` (section 5) as the data folder or the working folder, call them, assert on the
   returned `Value` / file contents.
 - Name tests as sentences describing behaviour: `a_disabled_toolset_is_not_offered`,
   `branching_keeps_tool_calls`, `credential_files_are_refused`.
 - Cover: the happy path, the refusal paths (bad input, missing file, path outside the folder), and
-  every decision the module doc mentions (each "unlike Hermes, …" deserves a test).
+  every decision the module doc mentions (each "unlike the obvious way, …" deserves a test).
 - Git-touching tests make their own repo in a tempdir and set `user.name`/`user.email` and the
   branch name explicitly (the machine's global git config sets `init.defaultBranch=master`).
-- Run: `cargo test -p hermes-desktop <filter>` (or the crate you changed).
+- Run: `cargo test -p <crate> <filter>` (the crate you changed).
 
 ## 2. Runtime turn tests (`crates/runtime/tests/turns.rs`)
 
@@ -62,16 +57,16 @@ Read the existing tests near the area you change before writing a new one; the h
 - `run_turn(&h, session, text)` returns all `RuntimeEvent`s up to `TurnFinished`.
 - `h.requests` holds every request body: assert on what the model was sent (`sent_messages`,
   `request["tools"]`). `last_text(&h, session)` reads the stored reply.
-- Run: `cargo test -p hermes_runtime --test turns`. The harness runs `balanced` unless
-  `HERMES_TEST_PROFILE=requests|tokens` says otherwise (the whole suite passes under each; a test that
+- Run: `cargo test -p athena_runtime --test turns`. The harness runs `balanced` unless
+  `ATHENA_TEST_PROFILE=requests|tokens` says otherwise (the whole suite passes under each; a test that
   depends on one profile's caps or prompt wording names it with `harness_profile`). The profile also
   decides the system prompt's wording (stored with the session at creation), so read a session's prompt
   through `h.runtime.store().session(id)`.
 - Pre-injection tests (`s6_*`, `a_skill_is_attached_once_...`, `resuming_and_rewinding_...`) use the bundled
   `arxiv` skill (`ARXIV_ASK`) under `harness_profile(.., Requests)`; helpers `user_contents(request)` (the user
   messages of a request as text) and `system_of(request)`. The whole suite also passes under
-  `HERMES_TEST_PROFILE=requests`, where messages the index matches get a `<context>` block.
-- Review scheduling tests (Phase 7 CP7.3, after the `// Phase 7 CP7.3` banner): `review_budget(profile,
+  `ATHENA_TEST_PROFILE=requests`, where messages the index matches get a `<context>` block.
+- Review scheduling tests (after the `// Phase 7 CP7.3` banner): `review_budget(profile,
   mode, idle)` / `idle_once(idle)` set a sub-second idle time on the knob directly (the config refuses
   under 3 s), `scheduled_harness` holds the `review` replies back with a delay, `wait_for` polls
   `request_count` or `h.runtime.review_schedule_status(id)`. Tests that run the evidence review by hand
@@ -82,25 +77,24 @@ Read the existing tests near the area you change before writing a new one; the h
   a `REFUSE_400` makes it keep retrying across the following turns. An app restart is a second
   `runtime_with_budget(h.data.path(), ..)` dropped mid-review (`an_exit_mid_review_...`,
   `reviews_cut_off_twice_...`).
-- Curator v2 tests (Phase 8 CP8.3, after the `// Phase 8, CP8.3` banner): `curator_harness(replies,
+- Curator v2 tests (after the `// Phase 8, CP8.3` banner): `curator_harness(replies,
   per_cluster_budget(n))` scripts the `curator` replies, `two_clusters` / `deploy_pair` make the library
   (`procedure_skill` builds skills whose shared steps make them near-duplicates), `run_curator_now` runs
   the curator with the mock as its model, and `h.runtime.staging().list()` is where proposals appear.
   Clustering, the contract and `deliver` are unit tests in `runtime/src/curator/tests.rs`
-  (`bundled_skills_do_not_cluster` reads `assets/skills`; `hermes_full_skill_set_is_reported` reads
-  `../hermes-agent` when it is there and never fails). Tests of the agent-loop curator pin `Balanced`.
-- Memory v2 tests (Phase 9 CP9.3, after the `// ---- memory retrieval, dedupe, hygiene` banner):
+  (`bundled_skills_do_not_cluster` reads `assets/skills`). Tests of the agent-loop curator pin `Balanced`.
+- Memory v2 tests (after the `// ---- memory retrieval, dedupe, hygiene` banner):
   `archive_scenario(profile)` is turn 1 writing an archive entry through the tool and turn 2 asking
   about it (3 requests under every profile; only `requests` attaches it, in the user message);
   `memory_budget(profile)` is the profile's knobs with no review of its own. The pieces are unit
-  tests: `hermes_memory` `retrieval_tests.rs` (dedupe, confirmation, generation, batched hits,
-  hygiene candidates, `demote_core`), `hermes_tools` `index_memory_tests.rs` (retrieval goldens on a
+  tests: `athena_memory` `retrieval_tests.rs` (dedupe, confirmation, generation, batched hits,
+  hygiene candidates, `demote_core`), `athena_tools` `index_memory_tests.rs` (retrieval goldens on a
   fixture, a 240-entry archive that small talk and vague requests leave alone, two repositories'
   isolation incl. the filter-before-limit case, freshness across stores,
   skill boost, schema bump), `runtime/src/memory_hygiene.rs` and `review_once/tests.rs` (supersedes),
-  `core/src/learning.rs` and `desktop/src/learning.rs` (the graph JSON; link edges, dangling links, no project memory). The curator turns test
+  `core/src/learning.rs` (the graph JSON; link edges, dangling links, no project memory). The curator turns test
   backdates `memory.db` rows with `rusqlite` (a dev-dependency of the runtime only for that).
-- `run_script` tests (Phase 10 CP10.1): the analysis is unit-tested in `crates/tools/src/script_guard.rs`
+- `run_script` tests: the analysis is unit-tested in `crates/tools/src/script_guard.rs`
   (one list per smuggling construct and language, continuation joins, benign scripts that must pass);
   approval and execution in `crates/tools/src/script.rs` (every mode, taint, Yolo warning, persistence,
   outside paths, remembered approvals ignored; real PowerShell/uv/Git Bash runs that skip themselves
@@ -109,8 +103,8 @@ Read the existing tests near the area you change before writing a new one; the h
   `// ---- Phase 10, CP10.1` banner: `script_call(id, language, code)` builds the model's reply,
   `tool_result_texts` reads the results back, and `one_run_script_call_does_the_work_of_three_tool_calls`
   holds the request counts (4 main requests with three terminal calls, 2 with one script).
-  The tests use PowerShell (always present on Windows); no live check: the page calls nothing new.
-- Context pack, multi-path reads and batching guidance (Phase 10 CP10.2): `crates/runtime/src/context_pack_tests.rs`
+  The tests use PowerShell (always present on Windows).
+- Context pack, multi-path reads and batching guidance: `crates/runtime/src/context_pack_tests.rs`
   builds real git repositories in temp folders (skipped when `git` is missing): sections, cache per HEAD +
   status (a sentinel put into the cache file shows through; a commit or a status change replaces it; corrupt,
   oversized and wrong-key entries are recomputed; hand-edited entries cannot forge tags), a 6,000-file tree
@@ -124,16 +118,15 @@ Read the existing tests near the area you change before writing a new one; the h
   repository or under `balanced` / `tokens` / the knob off, in front of the attached skills, cached across
   sessions, a hostile README, S1 in 2 requests (one script) and 3 (multi-path or parallel reads) against the
   baseline's 5, taint per path of a multi-path read, the guidance lines in each profile's frozen prompt.
-  Two Phase 8 tests (`a_repositorys_skill_is_attached...`, `a_hostile_project_skill...`) run with
+  Two project-skill tests (`a_repositorys_skill_is_attached...`, `a_hostile_project_skill...`) run with
   `context_pack: false`: their repositories are fixtures and the pack's tree would name the skill folders.
-  Live check: `scripts/perf/context-pack-check.mjs`.
-- Short tool schemas (Phase 11 CP11.1): `hermes_prompts` `tools.rs` tests (byte budgets per schema and for the
+- Short tool schemas: `athena_prompts` `tools.rs` tests (byte budgets per schema and for the
   whole block, the shape snapshot `crates/prompts/tests/fixtures/tool_shapes.json`, the phrases a call depends
-  on, the pointer sentence), `hermes_tools` `skills.rs` `the_tools_guide_is_bundled_and_documents_every_parameter...`
+  on, the pointer sentence), `athena_tools` `skills.rs` `the_tools_guide_is_bundled_and_documents_every_parameter...`
   (every property name of the four schemas appears in the skill), `turns.rs`
   `the_long_tool_schemas_are_short_in_every_profile` (bytes of the request's `tools` in each profile, one
   request). The whole `turns` suite passes unchanged under each profile: request counts did not move.
-- Deferred tools (Phase 11 CP11.2): `hermes_prompts` `deferred.rs` (block, strip, size caps, the skill_manage rewrites), `hermes_runtime`
+- Deferred tools: `athena_prompts` `deferred.rs` (block, strip, size caps, the skill_manage rewrites), `athena_runtime`
   `deferred.rs` (`loaded_in`: order, direct calls, unanswered calls, too many names, truncation), and in `turns.rs` (after the `CP11.2` banner):
   `other_profiles_send_every_tool_unchanged` (18 tools, same list every request, schema text, size pinned), `tokens_sends_the_core_tools_and_tool_search_only`
   (the list, the byte saving against a threshold computed from the schema files, the prompt, no `skill_manage` anywhere), the flow
@@ -141,9 +134,9 @@ Read the existing tests near the area you change before writing a new one; the h
   names / query, restart + rewind, compaction, switched-off tools, MCP tools past N (a `Many` mock server), the review with `skill_manage`, a subagent, a
   profile change mid-session; and (CP11.2 review) `a_compaction_or_a_model_switch_keeps_the_kind_of_tool_list`, `a_copied_deferred_block_in_a_context_file_changes_nothing`,
   `the_core_mcp_tools_are_the_ones_the_session_started_with`, `the_context_breakdown_counts_the_tools_a_deferred_session_sends`. Live:
-  `scripts/perf/deferred-tools-check.mjs`. Under `HERMES_TEST_PROFILE=tokens` the suite keeps `tokens`' other knobs but **not** its deferred list
+  Under `ATHENA_TEST_PROFILE=tokens` the suite keeps `tokens`' other knobs but **not** its deferred list
   (`test_budget(None)` sets `tool_schemas: All`: the other tests call deferred tools directly); the deferral is covered by the tests that name `Tokens`.
-- Provider fallback (Phase 12 CP12.1): classification and config validation are unit tests (`crates/llm/src/fallback.rs`: real OpenRouter /
+- Provider fallback: classification and config validation are unit tests (`crates/llm/src/fallback.rs`: real OpenRouter /
   OpenAI / Ollama bodies and Retry-After values; `crates/core/src/fallback.rs`; `crates/runtime/src/fallback.rs`: the gate, the cap, the fit
   limit). `turns.rs` (after the `Phase 12` banner) runs two or three mock providers, `duo(a_handler, b_handler, http_retries)`, each recording
   (purpose, body) per request: the daily 429 -> b with the same messages and tools, the notice and the ledger on both; the next turn skips a known
@@ -154,16 +147,15 @@ Read the existing tests near the area you change before writing a new one; the h
   come first) is not re-asked and nothing is duplicated; an in-stream error as the FIRST frame does move to b; a working primary
   makes the same requests as without a chain; a smaller window compresses first (the summary request goes to b) and the real request fits; a
   fallback nothing can make fit is skipped and never sent the request; a session resumes on the primary after a restart.
-  Live: `scripts/perf/fallback-check.mjs`.
-- The store's writer (Phase 13 CP13b): `crates/store/src/writer/tests.rs` (order, a waiting write after queued ones,
+- The store's writer: `crates/store/src/writer/tests.rs` (order, a waiting write after queued ones,
   read-after-write from both connections and another thread, another `Store` on the file after a flush, batches, the
   256 cap, superseded upserts, failures per session and reported once, a refused id, a commit that fails, a write
   that ends the batch's transaction (nothing run twice), a write that panics, drop and `shutdown` draining, a write
   during another thread's shutdown landing after the queue, a delete keeping the writer's own failure, many threads, and a killed process: the test binary runs itself with
-  `HERMES_STORE_CRASH_DB` set, flushes, queues more and exits without destructors). To fill a batch on purpose a
+  `ATHENA_STORE_CRASH_DB` set, flushes, queues more and exits without destructors). To fill a batch on purpose a
   test holds `store.writer.write.lock()` while it queues. `turns.rs` (after the `CP13b` banner): a finished turn is
   readable from another connection, and a write the database refuses (a test trigger) fails the turn with the reason.
-- No blocking work on an async worker (Phase 13 CP13c): `crates/tools/src/blocking_tests.rs`. One-thread
+- No blocking work on an async worker: `crates/tools/src/blocking_tests.rs`. One-thread
   (`current_thread`) runtime, a timer task ticking every 20 ms beside the tool call, a test-only hook
   (`slow::set(session_id, delay)`, honoured by `test_pause` inside each blocking closure) making the tool's
   disk/database work take 300 ms; the longest tick gap must stay under 150 ms (generous: a blocked worker shows
@@ -171,19 +163,19 @@ Read the existing tests near the area you change before writing a new one; the h
   `memory`, a staged `memory` write, `session_search` (discover and browse), `skills_list`, `skill_manage`,
   `skill_view`; `a_blocked_worker_is_seen_by_the_timer` is the control. It measures time: if it fails only on
   a very loaded machine, re-run alone before suspecting the code. The same file checks
-  `off_worker_unless_stopped` (the tool follow-ups' hop): raced against Stop as `runtime/agent_loop.rs` races a
+  `off_worker_unless_stopped` (the tool follow-ups' hop): raced against Stop as `crates/runtime/src/agent_loop.rs` races a
   check, it keeps the result where a plain `spawn_blocking` hop loses it, and without Stop it leaves the worker free.
-- The session actor (Phase 13 CP13d): `crates/runtime/src/session_actor/tests.rs` (unit tests over a real actor
+- The session actor: `crates/runtime/src/session_actor/tests.rs` (unit tests over a real actor
   thread: order from one and many senders, a barrier, answers from a panicking handler and a stopped actor,
   commands queued when its thread ends, re-entrancy refused, the thread ending with its last handle, the registry,
   a waiting call on a one-thread runtime; the run slot (`RunGuard` claim / drop, stale releases, a panicking turn's
   task), Stop's priority path while the actor is held up, the review pause (`IdleEpoch` / `ConfirmIdle`), the
-  review slot's rules and the scheduler pair raced 300 times; the page's queue order, `only_if_running`, live,
+  review slot's rules and the scheduler pair raced 300 times; the front end's queue order, `only_if_running`, live,
   model pick, effort, revision, images, close vs delete; from the review: a pick after the turn ended drops the
   one it left, a dead actor is replaced and its turn stopped, a losing load gets its copy back).
-  `session::testing::open_session` makes an `OpenSession`. The `turns` suite and the desktop / ACP tests run
+  `session::testing::open_session` makes an `OpenSession`. The `turns` suite and the ACP tests run
   unchanged on top.
-- The agent loop (Phase 13 CP13e): `crates/runtime/src/agent_loop_tests.rs` asks each check of `ops.rs` at its
+- The agent loop: `crates/runtime/src/agent_loop_tests.rs` asks each check of `ops.rs` at its
   retry / continuation boundary under the `balanced`, `requests` and `tokens` knobs and checks the `Next` it returns
   (truncated tool call with the growing output cap, invented tool names, malformed JSON, cut-off text and its
   stitching, the empty-reply ladder, the iteration budget's summary), plus Stop's "interrupted" answers; its
@@ -196,115 +188,30 @@ Read the existing tests near the area you change before writing a new one; the h
   name; all `turns` tests are `current_thread`, so their spawned tasks log there too) when an env var names a
   folder; run the suite under each profile before and after, normalise ids, timestamps, temp names, ports and
   durations, and compare per test. Run the "before" twice: the tests whose order differs between two identical runs
-  are the noise floor (concurrent tool calls, background reviews). CP13e's patch and comparer are described in
-  `docs/backend/progress/phase-13.md`.
-- The typed gateway dispatch (Phase 13 CP13f): `crates/desktop/src/gateway/rpc.rs` tests (every served name parses
-  from any shape of params, a name that is not exactly served is `MethodNotFound` with the old text and no `data`, the `SERVED`
-  list is the enum, the page's payloads land in the typed fields, a wrong-typed field reads as absent, errors keep codes,
-  texts and `data`) and `gateway/rpc_table_tests.rs`: every method over a spread of params that need no session
-  (absent, `{}`, a string, a number, a number / string / null in every field, plus payloads shaped like the page's), the
-  code and text of every error and the shape of every success, compared with `tests/fixtures/rpc_table.txt` (900 lines,
-  recorded on the code **before** CP13f); a second test sends the unserved names through `Gateway::call`. After changing
-  a handler's answer on purpose: `HERMES_RPC_TABLE_BLESS=1 cargo test -p hermes-desktop --lib rpc_table` and read the
-  fixture's diff. Live: `scripts/perf/rpc-dispatch-check.mjs` (all 80 methods over the socket). **Golden comparison**
-  for a change to the dispatch itself (method in `docs/backend/progress/phase-13.md`, CP13f): a throw-away per-method
-  gateway test over ~25 params per method (2,181 answers, sessions included), and a throw-away line in `handle` logging
-  every request and reply frame to a file named by an env var while the live checks run; normalise ids, times, temp names
-  and compare before and after. The table test above is the part that stayed.
+  are the noise floor (concurrent tool calls, background reviews). The method is not kept as a script.
 - ACP tests must not count on a background job being late: `/retry` and `/undo` are learning signals, so under
-  `balanced` a review may follow the turn (the desktop app ignores the test config's `background_review: false`),
+  `balanced` a review may follow the turn (the editor agent ignores the test config's `background_review: false`),
   with the turn's tools and system prompt; filter its requests out (its last message is the review prompt). A test
   that stops a turn waits for the turn's request to reach the mock, not a fixed delay.
 - Known flaky under heavy load: `an_exhausted_budget_ends_with_a_toolless_summary` (timing).
   Re-run it alone before suspecting your change.
 
-## 3. Live checks against your own instance (`scripts/perf/*-check.mjs`)
+## 3. Live checks against your own instance
 
-The page talks JSON-RPC and REST; a check script talks the same protocol to a real, running
-`hermes-desktop` so the whole path (server, gateway, runtime, store, side files) is exercised.
+Three scripts start a window of our own build (`target/claude`, data in a folder under `target/`,
+never the user's) and read it as text, not as pictures:
 
-### The instance
+- `scripts/perf/native-thread-check.ps1`: a live turn against `scripts/perf/mock_llm.py`: the
+  streamed reply and the stored one must hold the mock's text (section 6, "The thread view").
+- `scripts/perf/native-approval-check.ps1`: a question and a flagged command in a live turn,
+  answered once with allow and once with deny (section 6, "Approvals and questions").
+- `scripts/native/a11y-check.ps1`: the names Windows UI Automation reads from the window.
 
-`scripts/perf/perf.ps1` starts a **separate** copy of the app: data in `target/perf/home`
-(`HERMES_RS_HOME`), port **47810** (`HERMES_DESKTOP_PORT`), its own WebView2 profile
-(`target/perf/wv2`), DevTools on **9223**, wire logging on, provider
-`http://127.0.0.1:47900/v1` (model `mock`).
-
-```powershell
-$env:CARGO_TARGET_DIR = "target/claude"
-cargo build -p hermes-desktop                       # cargo test does NOT rebuild the exe
-$env:HERMES_PERF_EXE = "$PWD\target\claude\debug\hermes-desktop.exe"
-powershell -File scripts/perf/perf.ps1 -Do start
-tools/node/node.exe scripts/perf/<feature>-check.mjs 47810
-powershell -File scripts/perf/perf.ps1 -Do stop     # stops only that exe's process tree
-```
-
-- The provider on :47900 is either `mock_llm.py` (a generic streaming model, for perf) or —
-  usually for checks — **the check script itself**, which embeds a tiny provider tailored to the
-  feature. Stop `mock_llm.py` first if it's running; the port must be free.
-- The instance's data persists between runs (`target/perf/home`). Checks must not assume an
-  empty store: use unique titles/names (`Date.now()`) and find "their" session by id.
-- Logs: `target/perf/app.out` (stdout, wire log of every frame: `→`/`←`) and `app.log`.
-- To test the importer, set `HERMES_HOME` to a home made by `scripts/perf/make-hermes-db.py`
-  before `-Do start`.
-
-### Writing a check script
-
-Copy the skeleton of `toolsets-check.mjs` (provider + socket + rest helpers) and keep its shape:
-
-```js
-// <What it checks> against a running hermes-desktop (the perf instance, provider
-// http://127.0.0.1:47900/v1): this script is that provider (stop mock_llm.py first). <steps>.
-//   node scripts/perf/<feature>-check.mjs [port]
-import http from 'node:http'
-
-const port = process.argv[2] ?? '47810'
-const base = `http://127.0.0.1:${port}`
-let failed = 0
-const check = (label, ok, detail) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${label}…`); if (!ok) failed++ }
-// rest(method, path, body) → {status, body};  rpc(method, params) over ws://…/api/ws
-// with subprotocol 'hermes-gateway-ticket.<anything>';  events[] collects 'event' notifications
-// …the provider: GET → model list; non-stream POST → a title; stream POST → scripted SSE…
-// …steps: each followed by check('what the user would see', condition, detail)…
-console.log(failed ? `${failed} FAILED` : 'all ok')
-process.exit(failed ? 1 : 0)
-```
-
-Rules:
-- Check what the page relies on: response shapes (field names exactly as the contract), status
-  codes, events and their order, and the side effects (a file written, a setting kept after
-  re-reading it, the next turn's request to the provider).
-- Wait for events with a polling helper and a timeout, never fixed sleeps alone.
-- Leave the instance as you found it (switch settings back, delete what you made where possible).
-- Add a sentence for the new script to `scripts/perf/README.md`.
-
-### Page checks without screenshots
-
-Policy: never screenshot or drive the **user's** app. For your own instance, read the page as
-text/DOM through DevTools:
-
-- `tools/node/node.exe scripts/perf/cdp.mjs "<js expression>"` — e.g.
-  `"location.hash='#/settings'"`, then
-  `"document.querySelector('[data-tour=\"nav-config:memory\"]')?.offsetParent !== null"` to check
-  a section is visible, or `"document.body.innerText.includes('Star map')"`.
-- `tools/node/node.exe scripts/perf/hover.mjs "<selector|aria-label|text>" [click]` — hover or
-  click and get the boxes of popovers/tooltips that appear (positioning bugs).
-- The page routes by hash: navigate with `location.hash = '#/…'`, not `pushState`.
-- **A patch is checked by building it, not by `git apply --check` alone.** In a worktree:
-  `target/hermes-src` may be a junction to the main checkout's (gitignored) and
-  `build-hermes-webapp.ps1` starts by deleting that folder, so first remove the junction with
-  `cmd /c rmdir <worktree>\target\hermes-src` (never a recursive delete through it); `tools/` is
-  gitignored too, so link Node in with `cmd /c mklink /J <worktree>\tools <main>\tools` (remove it
-  the same way afterwards). Then run the script (its `npm ci` needs the network the first time) and
-  type-check: `node <src>\.build\webapp-workspace\node_modules\typescript\bin\tsc -p . --noEmit` in
-  `<src>\.build\webapp-workspace\apps\desktop` (Hermes's own test files have ~28 errors at the
-  pinned commit; look for the files your patch touches). To rebuild after editing one patch
-  without a fresh export: re-apply it in `target/hermes-src` (with `GIT_CEILING_DIRECTORIES` set to
-  `target\`, see PITFALLS) and run `node scripts/build-webapp.mjs` in its `apps\desktop`.
-- After editing a patch, `hide.css` or `plugin.js`: rebuild the webapp (patches), then always
-  the exe (`cargo build`: it recopies the webapp next to the exe, and `hide.css` / `plugin.js`
-  are `include_str!`'d), then restart the instance.
-
+Rules for a new live check: build `athena` with `--features dev` first (`cargo test` does not
+rebuild the exe), use a fresh data folder under `target/`, wait on events or the element dump with a
+timeout (never a fixed sleep alone), stop only processes whose path is under `target\claude`, and
+add a sentence to `scripts/perf/README.md`. Most features need none: a test over a real `Core` and a
+wiremock provider (`real_tests.rs` beside the view) is the live check.
 ## 4. The user's checklist
 
 After anything visible, end your report with a numbered list the user can follow in their own
@@ -314,8 +221,8 @@ run (they must rebuild/restart their app; your `target/claude` build isn't their
 
 ## 5. Temp folders and leaks
 
-Tests make their folders with `hermes_testdir::tempdir()` (crate `crates/testdir`), not
-`tempfile::tempdir()`, in `hermes_tools`, `hermes_runtime` and `hermes-desktop`; a fixture struct
+Tests make their folders with `athena_testdir::tempdir()` (crate `crates/testdir`), not
+`tempfile::tempdir()`, in `athena_tools`, `athena_runtime`, `athena_core` and `athena`; a fixture struct
 declares the `TestDir` field last. Why, and the numbers: docs/PITFALLS.md, "Test folders that do not
 go away" (a test run used to leave ~1.6 GB in `%TEMP%`; 300 GB over a few hundred runs).
 
@@ -328,12 +235,12 @@ powershell -NoProfile -File scripts/clean-test-temp.ps1 -Delete    # remove
 ```
 
 Do not redirect `TEMP` for a test run (the taint test treats paths under it as scratch). A line
-`hermes_testdir: could not remove ...` in test output is a leak: fix the field order or the owner of
+`athena_testdir: could not remove ...` in test output is a leak: fix the field order or the owner of
 the open file.
 
 ## 6. Native UI (`crates/native`)
 
-The native UI ([docs/native-ui/](native-ui/README.md)) has no protocol, so no `*-check.mjs`. Its
+The native UI ([docs/native-ui/](native-ui/README.md)) has no wire protocol to check. Its
 checks are three kinds, cheapest first, all run by one script:
 
 ```powershell
@@ -341,7 +248,7 @@ powershell -NoProfile -File scripts/native/check.ps1           # build (--featur
 powershell -NoProfile -File scripts/native/check.ps1 -Update   # accept the rendered snapshots
 ```
 
-It builds into `target/claude`, sets `HERMES_RS_HOME=target/native-test`, opens no window, and
+It builds into `target/claude`, sets `ATHENA_HOME=target/native-test`, opens no window, and
 prints only failures, the `*.diff.png` / `*.actual.png` paths to look at, and a summary line.
 
 **1. Layout checks (text; every change).** Name the elements a check needs with `.probe()` (any
@@ -368,7 +275,7 @@ GPUI's fixed-width fake: use `headless_app()` whenever a check depends on text w
 stories get there with `gallery::open_story(cx, story, state, theme)` (it applies the state's
 hover, press or focus). The same dump comes from a running instance: build with
 `--features dev`, then `--dump <file>` (written half a second after start) or F12 (writes
-`layout-dump.txt` in `HERMES_RS_HOME`). One line per element, indented under its parent:
+`layout-dump.txt` in `ATHENA_HOME`). One line per element, indented under its parent:
 
 ```
 # window 160x60  pointer 65,28
@@ -379,7 +286,7 @@ story  0,0 130x56 bg=#ffffffff fg=#0a0a0aff hovered
 
 `bg` is the element's own solid background (its computed style, else the topmost painted quad of
 exactly its bounds, which is how a Kit button's is read), `fg` the text colour its content gets
-(probed elements only), `hovered` the pointer over its hitbox. `cargo test -p hermes-native --lib
+(probed elements only), `hovered` the pointer over its hitbox. `cargo test -p athena --lib
 the_dump -- --nocapture` prints this one.
 
 **2. Snapshots (images, no tokens unless something changed).** Each story registered in
@@ -391,8 +298,11 @@ compared with `crates/native/snapshots/<story>-<theme>.png` (a pixel counts as c
 channel moves by more than 8). On a difference the test writes `<name>.actual.png` and
 `<name>.diff.png` (changed pixels red over the faded baseline) to `target/claude/snapshots/` and
 fails; a story with no baseline writes only `.actual.png`. Images are at scale 2 (the test
-window's). Run alone: `cargo test -p hermes-native --features snapshots --lib gallery::snapshots`. It takes minutes;
-progress is one `snapshot: <name>` line per image on stderr.
+window's). Run alone: `cargo test -p athena --features snapshots --lib gallery::snapshots`. It takes about
+six minutes on this machine (138 images, 320 s in Phase 9), and the whole `check.ps1` about ten;
+progress is one `snapshot: <name>` line per image in the log, and the harness's "has been running
+for over 60 seconds" line is normal. A log that grows slowly is not a hung run: do not stop it
+before the `test result:` line.
 
 To accept: look at (or have a subagent look at) the `.actual.png`, then `check.ps1 -Update` (or
 `UPDATE_SNAPSHOTS=1` on the cargo command) and commit the changed files in
@@ -405,7 +315,7 @@ To accept: look at (or have a subagent look at) the `.actual.png`, then `check.p
 ring missing", "dark: label clipped on the right"). The reviewer reads verdicts, and opens an image
 only for an "unexpected" one. Full-window captures of our own instance are for the end of a phase.
 
-**The frame and the design layer (CP2.2).** `workspace_tests.rs` opens the whole `Workspace` in a
+**The frame and the design layer.** `workspace_tests.rs` opens the whole `Workspace` in a
 headless window at three sizes (640x480, 1100x700, 1920x1080) and presses real shortcuts
 (`window.press("ctrl-b", cx)`, `window.input("tog", cx)` after `keymap::bind` and `palette::bind`),
 drags the borders (`window.drag(from, to, cx)` on the `*-handle` elements) and reads sizes back from
@@ -415,40 +325,40 @@ unit tests. Each design component's states are asserted in `gallery/design.rs` a
 through `each_state(story, ...)`. An element a test names needs `.probe()` (a bare `div().id(..)`
 is not in the dump). What cannot be tested headlessly: the Windows non-client hit test (snap
 layouts flyout, caption drag, double-click to maximise), DPI changes, real window position
-restore: they are on the user's checklist (`progress/phase-2.md`).
+restore: they are on the user's checklist.
 
-**The sidebar (CP3.1).** `sidebar/tests.rs` opens a `Sidebar` over a `FixtureBackend` (fake data that
+**The sidebar.** `sidebar/tests.rs` opens a `Sidebar` over a `FixtureBackend` (fake data that
 records every `Op` and can be told to fail or to emit `CoreEvent`s) in a headless window: layout (row
 and header heights, titles under the folder's name, status icons and times on one right edge, the
 tile of a pinned row, nothing overflowing), then real key presses and clicks (arrows, Enter, F2, Delete
 and its question, Ctrl+F, drag onto a header) and the `Op` that reaches the backend. `CoreBackend` is
-tested against a real `Core` on a `hermes_testdir` folder (a tokio runtime of the test's own, calls from
-the test thread). Run the app on fake data with `hermes-native.exe --fixture` (no lock, no core). Names in
+tested against a real `Core` on a `athena_testdir` folder (a tokio runtime of the test's own, calls from
+the test thread). Run the app on fake data with `athena.exe --fixture` (no lock, no core). Names in
 the dump of a row's parts carry the thread id (`title-t1`, `status-icon-t1`), because a context menu wraps
 the row and puts its own id in the path; `no_overflow` ignores the rows inside a scrolling `threads` list.
 `edits_through_the_model_survive_a_restart` drives `AppModel` over a real core, then opens a second
 core on the same folder and checks the store. To run the app on many threads without the user's
 data, seed a synthetic folder (empty, under `target\native-test`):
-`$env:HERMES_NATIVE_SEED = "$PWD\target\native-test\seed"; cargo test -p hermes-native
+`$env:ATHENA_NATIVE_SEED = "$PWD\target\native-test\seed"; cargo test -p athena
 seed_synthetic -- --ignored --nocapture` (three projects, 50 threads with emoji / newline / long / untitled titles, pins,
-archives, no-project ones), then `$env:HERMES_RS_HOME` to that folder.
+archives, no-project ones), then `$env:ATHENA_HOME` to that folder.
 
-**The thread view (CP4.1).** `thread/tests.rs` opens a `ThreadView` over a `FixtureBackend` (histories
+**The thread view.** `thread/tests.rs` opens a `ThreadView` over a `FixtureBackend` (histories
 from `model/fixture.rs`, any length with `fixture::long_history(n)`) in a headless window and feeds the
 model `CoreEvent`s directly (`ThreadModel::on_event`, or `on_event_at` with a time): layout (bubble and
 reply against the content lane, the code block's header), the virtual list (painted `row:<key>` elements
 of a 2,000-row thread), older pages through real wheel events (`ScrollEvent` on `timeline`), pinning and
 the `jump-to-latest` button, the parse counter (`markdown::probe`: paragraphs containing `PARSEPROBE`),
 copy buttons, the dev prompt, the workspace wiring, a timing printed as `stream-20: ... stream-2000: ...`
-(`cargo test -p hermes-native --lib two_thousand -- --nocapture`). Mouse selection is tested under
+(`cargo test -p athena --lib two_thousand -- --nocapture`). Mouse selection is tested under
 `#[gpui_kit::test]` (`TestAppContext`): under `headless_app()` a drag selects nothing (PITFALLS). A real
 turn is kept in `crates/native/fixtures/thread-session.json`: `the_recorded_session_is_what_the_real_core_sends`
 runs a real `Core` against a `wiremock` provider and fails when the core's events change;
 `UPDATE_FIXTURES=1` rewrites the file. The gallery's `thread` and `thread-live` stories replay it. To try a
-turn by hand: `hermes-native --fixture --dev` (the strip under the thread replays the recording), or the real
+turn by hand: `athena --fixture --dev` (the strip under the thread replays the recording), or the real
 core on a synthetic folder with `--dev --dev-provider http://127.0.0.1:47900/v1` and `scripts/perf/mock_llm.py`.
 
-**The header (CP4.3).** `thread/header_tests.rs` renders a `Workspace` over a `FixtureBackend` with a thread open
+**The header.** `thread/header_tests.rs` renders a `Workspace` over a `FixtureBackend` with a thread open
 and checks the header in the title bar at 640, 1100 and 1920 px with the sidebar open and collapsed (one row
 with the toggles and caption buttons, the drag zone keeps 24 px, the title and its menu keep 40 px) with a
 300-character title, project, branch and model and a folder 30 levels deep (`no_overflow("thread-header")`; the
@@ -456,12 +366,12 @@ title shows an ellipsis); the chips that leave when room is short; renaming (the
 "one click": `double_click` dispatches `click_count: 2` events itself); the toggles and keymap-built tooltips;
 every menu entry's backend operation (`FixtureBackend::ops` / `thread_ops` / `exports`); the "git is read in the
 background, at open and at a turn's end, never per frame" counters (`header_reads`); `git_state` on real repos made
-with `git init` in a `hermes_testdir` folder (clean, dirty, detached, no repo, missing folder); and
+with `git init` in a `athena_testdir` folder (clean, dirty, detached, no repo, missing folder); and
 `CoreBackend::header_info` / `export` on a real core (key masked in the file). The pure parts (git mapping, menu
 state, rename rule) are unit tests in `thread/header_data.rs`. Hand-only: the save dialog, the dropdown's look, a
 right click, the real tooltips.
 
-**The composer (CP5.1).** `thread/composer/tests.rs` renders the card headless over a `FixtureBackend` (which records
+**The composer.** `thread/composer/tests.rs` renders the card headless over a `FixtureBackend` (which records
 every `ComposerOp` and plays the core's queue): Enter, Shift+Enter, white space, an IME composition's Enter (marked
 text), undo, a failed send (text kept, toast, no row waited for), the queue from the core's list (also what another
 front end queued), remove, send now, edit, Ctrl+Enter steer, Stop, `QueuedFailed` giving the text back, the three
@@ -471,12 +381,12 @@ maximum and scrolling, the queue above the card, the menus inside the window. `w
 composer and hands it the core's events, the new thread is created, opened and sent to with its picks, the workspace keeps
 drafts per thread in `native-ui.json` (restored, saved, emptied = removed, stale ones of unlisted threads pruned) and lays
 the card out with the sidebar open or collapsed and the right panel open. `real_tests.rs`: a real `Core` on a
-`hermes_testdir` folder with a wiremock provider whose first reply is held: send, queue two, remove one, the queued
+`athena_testdir` folder with a wiremock provider whose first reply is held: send, queue two, remove one, the queued
 one runs and shows its row when its turn starts, Stop, a model/effort/mode picked mid-turn (the model applies after the
 turn), a new thread started from the new-thread screen. Snapshots `composer`, `composer-menus`, `composer-new`. Hand-only:
 IME with a real IME, Win+. emoji, paste, the feel of the menus.
 
-**Mentions, commands, attachments (CP5.2).** `thread/composer/tests/input.rs` (same rig, a child of `tests.rs`): the `@` drawer
+**Mentions, commands, attachments.** `thread/composer/tests/input.rs` (same rig, a child of `tests.rs`): the `@` drawer
 (opens on `@`, filters with the word, arrows wrap, Enter/Tab/Escape/click, chips deleted as a unit, copy/paste and drafts bring the
 chips back, an old plain draft loads as it was), the `/` drawer (catalog + reports + app commands, argument hint, a local answer is a
 `RowKind::Command` row and sends nothing, a skill is sent shown as what was typed, `/new` `/settings` `/terminal` reach the frame,
@@ -486,11 +396,11 @@ the send is refused, handed back when the first send of a new thread fails) and 
 window, at most 288 px, scrolling the highlighted row into view), the chip (one line high, on the text's row) and the strip
 (wraps, capped at 166 px, scrolls) at 640/1100/1920 px. `thread/tests.rs`: the command-answer card in the lane, live thumbnails.
 `composer/real_tests.rs`: a real core and wiremock provider receive a prompt with an `@file:` mention, an attached image and an
-attached file (what the provider got, the stored row and its image, the copy in `.hermes/attachments`). Snapshots
+attached file (what the provider got, the stored row and its image, the copy in `.athena/attachments`). Snapshots
 `composer-mentions`, `composer-commands`, `composer-attachments` (strip pictures are synthetic: `ComposerModel::seed_attachments`).
 Hand-only: a real clipboard image, a drag from Explorer, the Windows file dialog.
 
-**Approvals and questions (CP5.3).** `thread/composer/ask.rs` has the pure parts (the request queue built from the core's
+**Approvals and questions.** `thread/composer/ask.rs` has the pure parts (the request queue built from the core's
 events, `Nav`: what each key does on an approval or a question) with unit tests; `thread/composer/tests/asking.rs` (same rig,
 a child of `tests.rs`) drives the panel over a `FixtureBackend` (`ask` opens a question the way the core does, a second
 answer finds it closed): each of the four buttons reaches `Backend::answer`, Enter/Escape/digits/arrows, Escape in the
@@ -505,14 +415,14 @@ opens the thread). `real_tests.rs`: a real `Core` + a scripted wiremock provider
 `chmod 777` (a file that does not exist in the test's own temp folder); the composer's model answers both, for allow and
 for deny, and the turn's reply shows the outcome; stopping a waiting turn closes the panel. Snapshots `composer-asks`
 (approval of a command and of an edit, question with choices and with free text, a second request queued, a narrow card; since the review also "Always allow" asking for its confirmation, an edit whose diff is not in the timeline, a command with hidden characters shown escaped; review tests: an early key, a held Enter on the next request, focus not taken from outside the composer, escaped characters, the narrow two-pair wrap)
-and `sidebar-waiting`. **Live check** `scripts/perf/native-approval-check.ps1` (the Phase 5 Done criterion): seeds
+and `sidebar-waiting`. **Live check** `scripts/perf/native-approval-check.ps1`: seeds
 `target\native-live`, starts `mock_llm.py` on :47902 and our build (`--features dev`) with `--dev --dev-send "please ask ..."
 --dev-answer once|deny --dump <file>`; the app answers through the open thread's composer model, writes the element dump of
 each panel while it is on screen (`<file>.question`, `<file>.approval`) and the script checks the panels' names in the dumps,
 the mock's `ANSWERS colour=blue command=ran|denied` in the streamed and the stored reply. No notification is made in that
 mode. Hand-only: the Windows toast and the taskbar flash (`OsNotifier`), clicking the toast, the feel of the keys.
 
-**Phase 4 Done list, and what covers it.** *A recorded fixture session of every event kind replays in the
+**What covers a live turn in the thread view.** *A recorded fixture session of every event kind replays in the
 gallery:* `thread::recording` (the recorder test and the replay round trip) and the stories `thread`, `thread-live`
 and `thread-tools-*`. *Timeline layout tests:* `thread/tests.rs`, `thread/tests/tools.rs`. *Snapshots of every
 card kind:* `thread-tools-{command,edit,lookup,agent,group,footer}`, `thread-*`, `thread-header`. *A live turn
@@ -526,7 +436,7 @@ reading the thread back from the store, `dev-send: stored ...`; the check wants 
 two equal. A window shows for a few seconds; the folder is deleted afterwards (`-Keep` keeps it). With
 `--features dev`, `--dump <file>` is written when the turn has ended.
 
-**The work log (CP4.2).** `thread/tests/tools.rs` drives the same thread view with tool events: runs of
+**The work log.** `thread/tests/tools.rs` drives the same thread view with tool events: runs of
 calls fold into one group row (a reply, a reasoning row or a notice ends a run; the header counts while
 a call runs), history pages join a run they cut, every card kind's layout (24 px lines aligned, a card
 opens under its line and gives its height back), a 10,000-line command stays a 16-line virtual list
@@ -546,7 +456,7 @@ temporary folders are scrubbed so it is deterministic) and that the cards the li
 the ones the stored transcript builds. The gallery's `thread-tools-*` stories replay slices of that
 recording through the model.
 
-**The terminal (CP6.3).** `terminal/tests.rs` is the scripted session with no window: byte streams through the
+**The terminal.** `terminal/tests.rs` is the scripted session with no window: byte streams through the
 emulator (`alacritty_terminal`) checked on the screen the view draws: SGR 16 / 256 / true colour and every attribute,
 cursor movement and erasing, wide and emoji characters, the alternate screen, scrolling regions, a full-screen program's
 screen (`fixture::tui_demo`: box drawing, inverse status bar, mouse reporting), resize with reflow, the program's
@@ -559,26 +469,26 @@ over the fixture's scripted shell (`terminal/fixture.rs`): the drawer and the ri
 (cell-grid alignment, toolbar, list, `no_overflow`), keys (what reaches the shell, what the app keeps), Ctrl+C, paste,
 mouse selection, mouse reports, the wheel and the "lines below" indicator, debounced resize, Ctrl+click on a path,
 several terminals and thread switches, the "+" chooser, the bell, the IME. **`terminal/real_tests.rs` is the live
-check:** a real `Core` on a `hermes_testdir` folder starts a real shell through `Backend::terminal_spawn`, runs a
+check:** a real `Core` on a `athena_testdir` folder starts a real shell through `Backend::terminal_spawn`, runs a
 command, sees a resize (`$Host.UI.RawUI.WindowSize`), runs Git for Windows' `less` when installed (its first and
 second pages on the alternate screen, the shell's screen back after `q`), waits on computed markers, never on time
 (`Term::sync`: a marker command resent until its output shows, since a program that just quit may eat input), and checks with
 `tasklist` that the shell and a hidden `ping` it started are gone after close and after `terminals_close_all` (the
-app's quit). `hermes_core::terminal`'s own test does the same at the core level.
+app's quit). `athena_core::terminal`'s own test does the same at the core level.
 
-**The settings screen (CP7.1).** `settings/tests.rs` drives the workspace over the fixture backend's `FixtureSettings` (fake data that validates with the same `schema::check` as the core and records every `Op`): the screen at 640 / 1100 / 1920 (rail or list, rows with label and control on one line or stacked, long paths and refusals inside their rows), the search, every control kind reaching the right operation, a refusal shown under the row with nothing changed, the masked key, the confirmations, the curator's run followed through `CuratorStarted` / `CuratorFinished`, the import's dry run, `Ctrl+,` / Escape / the palette / the footer, the arrow keys, and the editor reaching the backend. **`settings/real_tests.rs` is the live check:** a real `Core` on a `hermes_testdir` folder (each setting round-trips through the core and survives a restart, refusals carry the core's text, endpoints, fallbacks, archived threads, the allowlist, the curator, export, testing an endpoint against wiremock). It does not store an API key (Credential Manager is the user's) and does not look for Hermes sessions (it reads this machine's Hermes folders); `panel/real_tests.rs` checks the panel's open-in-editor obeys the chosen editor. Story: `settings` (ten states).
+**The settings screen.** `settings/tests.rs` drives the workspace over the fixture backend's `FixtureSettings` (fake data that validates with the same `schema::check` as the core and records every `Op`): the screen at 640 / 1100 / 1920 (rail or list, rows with label and control on one line or stacked, long paths and refusals inside their rows), the search, every control kind reaching the right operation, a refusal shown under the row with nothing changed, the masked key, the confirmations, the curator's run followed through `CuratorStarted` / `CuratorFinished`, the import's dry run, `Ctrl+,` / Escape / the palette / the footer, the arrow keys, and the editor reaching the backend. **`settings/real_tests.rs` is the live check:** a real `Core` on a `athena_testdir` folder (each setting round-trips through the core and survives a restart, refusals carry the core's text, endpoints, fallbacks, archived threads, the allowlist, the curator, export, testing an endpoint against wiremock). It does not store an API key (Credential Manager is the user's); `panel/real_tests.rs` checks the panel's open-in-editor obeys the chosen editor. Story: `settings` (ten states).
 
-**The Memory, Skills, Staging and Review results pages (CP7.2).** `settings/hermes/tests.rs` drives the workspace over
-the fixture (`settings/hermes/fixture.rs`, which applies each change with the core's threat scan and limits): every page at
+**The Memory, Skills, Staging and Review results pages.** `settings/athena/tests.rs` drives the workspace over
+the fixture (`settings/athena/fixture.rs`, which applies each change with the core's threat scan and limits): every page at
 640 / 1100 / 1920 with long unbroken text and names (nothing sticks out sideways), edit / delete / confirm, refusals under
 their rows with the typed text kept, the skill detail with files, staged diffs applied only while shown, the toasts' and
-tool cards' links. **`settings/hermes/real_tests.rs` is the live check:** a real `Core` on a `hermes_testdir` folder
+tool cards' links. **`settings/athena/real_tests.rs` is the live check:** a real `Core` on a `athena_testdir` folder
 (memory edits reaching the files in their tiers with the limits and the scan, skills surviving a restart, the security
 scan, staged writes applied / discarded / refused when stale, the `write_approval` queues). The rules themselves are unit
-tested in `hermes_core` (`memory.rs`, `skills.rs`). Stories: `hermes-memory`, `hermes-skills`, `hermes-staging`,
-`hermes-learned`.
+tested in `athena_core` (`memory.rs`, `skills.rs`). Stories: `athena-memory`, `athena-skills`, `athena-staging`,
+`athena-learned`.
 
-**The Files tab (CP6.2).** `panel/files_tests.rs` drives the workspace over the fixture backend's *virtual* project
+**The Files tab.** `panel/files_tests.rs` drives the workspace over the fixture backend's *virtual* project
 (`panel/fixture_files.rs`: a Rust-ish project with an ignored `target/`, a credentials file, a link that leaves the
 project, a binary, a picture, an SVG, a non-UTF-8 file, a file claimed to be 34 MB) and, where `.gitignore` files or the
 disk matter, over a real temporary folder (`Source::Disk`): lazy listing, ignored rows, keys, the layout at 640 / 1100 /
@@ -587,10 +497,10 @@ editor, "Diff". `panel/finder_tests.rs` has the dialog (placement as the palette
 20,000 files indexed while typing); `finder.rs` the ranking and a 100,000-path timing; `fs.rs` the disk rules with real
 folders (nested `.gitignore` with negation, `.git/info/exclude`, a project inside a repository, links and junctions
 (skipped with a message when none can be made), the size limits, and a **100,000-file tree** made in 1,000 folders:
-`cargo test -p hermes-native --lib panel::fs -- --nocapture` prints the timings). The headless platform runs
+`cargo test -p athena --lib panel::fs -- --nocapture` prints the timings). The headless platform runs
 background tasks on the test's own thread: a test cannot tell a background decode from a foreground one by thread id.
 
-**The right panel's diff (CP6.1).** `panel/tests.rs` drives the workspace over the fixture repository
+**The right panel's diff.** `panel/tests.rs` drives the workspace over the fixture repository
 (`panel/fixture.rs`: a Rust file with two hunks, a new file, a deleted one, a rename, a binary file, very long
 lines, no newline at the end): the panel reads once when it is on screen and never while hidden, letters and
 counts of every kind of change, the layout at 640 / 1100 / 1920 (tab strip 40 px, toolbar, scope buttons, 26 px
@@ -609,10 +519,10 @@ user's) read the three scopes (modified, renamed, deleted, binary, untracked, co
 a revert restores or removes the file on disk (a thread in a subfolder included), and a wiremock agent patches
 a file, writes a new one and changes a third with a terminal command: the footer lists all three from git (and
 not the untracked file that was already there), the diff tab shows them, and a revert from the panel changes the
-disk only after its confirmation. `hermes_core::git` has the timeout tests (a hung child is killed; a fake
+disk only after its confirmation. `athena_core::git` has the timeout tests (a hung child is killed; a fake
 `git` script whose helper keeps the pipes open still returns).
 
-**The diff tab's two-step read (CP8.8).** `panel/diff_tests.rs` (the panel's rig; `rig_in_root` puts the workspace
+**The diff tab's two-step read.** `panel/diff_tests.rs` (the panel's rig; `rig_in_root` puts the workspace
 under Kit's `Root`, which owns Tab, for the keyboard): every file opens collapsed and a collapsed file's hunks are
 never read (the fixture records each `diff_files` call: `FixtureDiffs::file_reads`), a click anywhere on a header
 toggles its file while its buttons keep their clicks, the header is one lit row with no arrow, clear of Kit's scrollbar,
@@ -621,12 +531,12 @@ staying open (and Kit left alone, the scroll kept) across refreshes, a load answ
 failed load and its retry, opening from a card during a working-tree read. `real_tests.rs`
 `the_list_and_the_opened_files_read_every_kind_of_file`: renamed, deleted, binary, untracked, non-UTF-8, CRLF and a
 1 GiB attachment copy (`set_len`, never read) through the real core, the counts equal to the details card's, and the
-Branch scope. `hermes_core` `git_review::tests::stats_*` and `a_files_patch_is_capped_at_a_whole_line`. The open
-timings: `panel/perf_tests.rs`, ignored, `cargo test -p hermes-native --lib panel::perf_tests -- --ignored --nocapture
+Branch scope. `athena_core` `git_review::tests::stats_*` and `a_files_patch_is_capped_at_a_whole_line`. The open
+timings: `panel/perf_tests.rs`, ignored, `cargo test -p athena --lib panel::perf_tests -- --ignored --nocapture
 --test-threads 1` (a README with +100 lines, the same with 31 untracked attachment copies, 200 changed files, this
 repository; medians of 5).
 
-**Motion, the card's room and the model list (CP8.10).** `design/motion.rs` tests: one clock, each view at its own
+**Motion, the card's room and the model list.** `design/motion.rs` tests: one clock, each view at its own
 pace, the layer painting the rings and dots of a pane that is reused from the last frame (`allow_reuse(true)`; the
 crate's tests draw every view afresh otherwise, so the element dump has every element) and drawn afresh only every
 `STALE`, the dots' eased pulse. `thread/tests/activity.rs` `the_rings_and_dots_of_a_running_turn_are_left_to_the_layer`.
@@ -636,19 +546,19 @@ path: before, it found none and its check passed whatever the layout). `sidebar/
 `lines_part_the_search_the_pinned_threads_and_the_projects` (both themes). `model/models.rs` with the fixture's
 read counter (`FixtureBackend::choice_reads`, `fail_choices`): N pickers = one read, a read after ten minutes, a failed
 read keeping the list, an endpoint change reading again. The CPU of a turn with a ring and the dots on screen was
-measured on a release build against a mock whose command sleeps (`progress/phase-8.md`, *CP8.10*).
+measured on a release build against a mock whose command sleeps.
 
-**The Usage page (CP7.3).** `settings/usage/tests.rs` (what the figures and tables say with partial, unknown and no
+**The Usage page.** `settings/usage/tests.rs` (what the figures and tables say with partial, unknown and no
 prices; columns lining up and one-line figures at 640 / 1100 / 1920 with huge numbers and a 200-character model name;
 loading, empty, failed and refresh; the section list scrolling to the chosen row) and `real_tests.rs` (a real `Core` on
 a temp folder). The counting itself (days across midnight and daylight saving, purposes in each provider's zone, unknown
-prices) is `hermes_core`'s `usage` tests, the query `hermes_store`'s `usage_rows_since` test.
+prices) is `athena_core`'s `usage` tests, the query `athena_store`'s `usage_rows_since` test.
 
-**The gallery** (`hermes-native-gallery.exe`, `cargo run -p hermes-native --bin
-hermes-native-gallery`): every story in every state, with t3code's default / GPUI Kit / Zed One and
+**The gallery** (`athena-gallery.exe`, `cargo run -p athena --bin
+athena-gallery`): every story in every state, with t3code's default / GPUI Kit / Zed One and
 light / dark switches, for a person to judge hover, press and focus by hand (the user's checklist).
 
-### The thread details card, the keys and the frame (CP8.2)
+### The thread details card, the keys and the frame
 
 - `thread/header_tests.rs`, `mod details` (the header's rig with the card on or off: `rig_full(.., details, ..)`; the header's own tests
   run with it off, so the branch is a chip): the card at the top right of the thread area (280 px, 12 px from the corner) at 1920 and
@@ -657,8 +567,8 @@ light / dark switches, for a person to judge hover, press and focus by hand (the
   `open t1 vscode`), Push (one click only arms it, the second pushes; unconfirmed it disarms after `CONFIRM_WINDOW`; a success and a
   refused one as toasts, git read again; disabled with a reason without a branch, without an upstream, with nothing ahead), Changes
   opening the diff tab, sections leaving with nothing to say, long names; and `git_state` (the working tree's lines by kind of file, the upstream) and
-  `push_upstream` against real repositories made with `git init` in a `hermes_testdir` folder (a trunk, a feature branch, a bare
-  `origin`). `hermes_core` `git_review::tests::push_upstream_pushes_the_current_branch_to_its_upstream_and_nothing_else` (no
+  `push_upstream` against real repositories made with `git init` in a `athena_testdir` folder (a trunk, a feature branch, a bare
+  `origin`). `athena_core` `git_review::tests::push_upstream_pushes_the_current_branch_to_its_upstream_and_nothing_else` (no
   upstream refused, `push.default=matching` and `push.followTags` in the repository's config ignored, a differently named upstream
   refused, a detached head refused; the remote is a local bare repository) and `credentials_in_urls_are_masked`. No test pushes
   to a real remote.
@@ -669,7 +579,7 @@ light / dark switches, for a person to judge hover, press and focus by hand (the
   `workspace_tests.rs`: the JetBrains keys at work (``Ctrl+` ``, `Alt+F12`, `Alt+1`, `Alt+0`, `Ctrl+Shift+A`, `Ctrl+Alt+S`) and the pane
   borders having no hover fill. `terminal/view_tests.rs` checks every key of every command is either reserved for the app in the
   terminal or passed to the shell.
-- `hermes_core` `settings_tests::the_context_is_the_last_prompt_not_the_sum_of_a_turns_requests`: the context is the turn loop's last
+- `athena_core` `settings_tests::the_context_is_the_last_prompt_not_the_sum_of_a_turns_requests`: the context is the turn loop's last
   request, not the sum and not the review's row (finding 17).
 
 ### The details card, as t3code has it (CP8.2.5)
@@ -689,7 +599,7 @@ light / dark switches, for a person to judge hover, press and focus by hand (the
 - `thread/change_kinds.rs`: every naming rule of the Code / Tests / Mocks / Generated / Docs sort, and its order. `settings/editor.rs`:
   which editor is the default and what it is called; `panel/data.rs`: where editors are looked for besides the `PATH`.
 
-### Timeline: scrolling, folding, navigator, retry (CP8.4)
+### Timeline: scrolling, folding, navigator, retry
 
 - `thread/tests/timeline.rs` (a `ThreadView` in a real GPUI test window over the fixture backend): **scroll regressions**, each
   failing without its fix: a wheel step over long (over 4 KB) messages moves by about the step and never skips a turn (held text
@@ -708,7 +618,7 @@ light / dark switches, for a person to judge hover, press and focus by hand (the
   the card's width from the gutter (never over the text column; no card in a narrow gutter, also checked on the view).
 - `thread/tests/tools.rs` `retry_of_a_prompt_whose_turn_changed_files_asks_first`: a retry that would forget a turn's file
   changes asks first even with no later turn.
-- `hermes_core` `turns::tests::a_retry_drops_everything_after_the_prompt_and_sends_it_again_with_its_image`: `Core::retry_prompt`
+- `athena_core` `turns::tests::a_retry_drops_everything_after_the_prompt_and_sends_it_again_with_its_image`: `Core::retry_prompt`
   against a real store and a mock provider: the rows after the prompt are gone from the store, the prompt is sent again with its
   typed text (not the expanded references) and its image. `a_retry_refused_after_its_cut_puts_the_conversation_back`: the
   turn cannot start after the cut (the provider gone): every row is back in the store and the runtime.
@@ -719,7 +629,7 @@ light / dark switches, for a person to judge hover, press and focus by hand (the
   `a_turn_base_is_taken_with_no_commit_yet_and_in_a_conflicted_merge`: the two cases `git stash create` had no base for.
 - Stories `thread-timeline` (folded, expanded, Retry on hover, the confirmation) and `thread-navigator` (rest, hover), both themes.
 
-### Selection, copy and menus (CP8.6)
+### Selection, copy and menus
 
 - `menu_tests.rs`: what each right-click target offers; drags in a card's output (past the visible
   lines, under live output), the menu with pointer and keys, Copy message, a field's menu, a rename
@@ -732,7 +642,7 @@ light / dark switches, for a person to judge hover, press and focus by hand (the
 - `panel/fs.rs` `copy_contents_takes_the_whole_text_or_says_why_not`; `thread/tests.rs`
   `a_copy_button_changes_colour_while_it_is_held_down`. Stories `context-menus`, `tool-selection`.
 
-### Tool cards and activity indicators (CP8.5)
+### Tool cards and activity indicators
 
 - `thread/tests/activity.rs`: every card kind with a very long command, token and path at 420 and 900 px: the head and its icon
   column stay put, the opened card shows the call wrapped inside the lane; a finished command without output still opens; a
@@ -744,16 +654,16 @@ light / dark switches, for a person to judge hover, press and focus by hand (the
   every moving thing shares one clock (`probe::take_ticks`: ticks a second at the fastest pace drawn, none once still). The
   review added `a_running_turn_redraws_at_the_pace_of_what_moves`, `a_long_diff_line_wraps_inside_the_card` and
   `a_stopped_call_of_an_older_turn_does_not_run_again_when_a_new_turn_starts` to `thread/tests/activity.rs`.
-- `hermes_tools` `shell::tests`: the live relay's trailing event (output printed just before a command goes quiet arrives
+- `athena_tools` `shell::tests`: the live relay's trailing event (output printed just before a command goes quiet arrives
   while it runs) and its bounded, whole-line tail.
 - Stories `thread-activity` (thinking, producing, running, folded) and `thread-tools-long`. The snapshot harness holds every
   animation at phase 0.4 (`motion::freeze`).
 - One story alone while working on it: `SNAPSHOT_ONLY=<part of its name>` with the snapshot test (a Bash environment
   variable); the full run (`check.ps1`) must not have it set.
 
-### Accessibility, keyboard, scaling and first run (CP8.1)
+### Accessibility, keyboard, scaling and first run
 
-All headless, in `cargo test -p hermes-native` unless said:
+All headless, in `cargo test -p athena` unless said:
 
 - `a11y_tests.rs`: every observed element of every gallery story that is a control (by its role)
   has a name; every `.on_click` / `.on_mouse_down` in a view is on a design or Kit control, says
@@ -764,11 +674,11 @@ All headless, in `cargo test -p hermes-native` unless said:
   and F6 leaves it; a question and the palette hold the focus and give it back.
 - `scale_tests.rs`: no story gets a cut label at 100% or 150% that it does not have at 200%; the
   frame and every settings page fit a maximised 1920 x 1080 screen at 100/150/200%. Pictures to
-  look at (not baselines): `cargo test -p hermes-native --features snapshots -- --ignored
+  look at (not baselines): `cargo test -p athena --features snapshots -- --ignored
   other_scales` writes `<target>/snapshots/scale-100/` and `scale-150/`.
 - `onboarding/tests.rs`: the first run on an empty temp data folder with a real core.
 - `scripts/native/a11y-check.ps1` (not in `check.ps1`: it opens a window of our own instance):
-  starts `hermes-native --fixture` from `target\claude` with its data in `target\native-test` and
+  starts `athena --fixture` from `target\claude` with its data in `target\native-test` and
   reads the tree Windows UI Automation gets from that process; fails on a nameless control.
 
 The headless window builds no AccessKit tree (GPUI asks the platform to switch it on); what the
@@ -777,10 +687,13 @@ tests read is each element's own role and name (Kit's test support). Narrator is
 ## Before you commit
 
 ```powershell
-cargo build --workspace                       # the frozen GPUI app still compiles
-cargo test -p hermes-desktop
+cargo build --workspace                       # the whole workspace builds
+cargo test -p athena
+cargo test -p athena_core -p athena_tools -p athena_memory -p athena_store -p athena_prompts
+cargo test -p athena-acp                      # if the editor agent or the runtime changed
+powershell -NoProfile -File scripts/native/check.ps1   # layout tests, snapshots, names and docs checks
 cargo test -p <every crate you touched>
-cargo test -p hermes_runtime --test turns     # if the runtime changed
+cargo test -p athena_runtime --test turns     # if the runtime changed
 # live: the feature's check script, plus any check whose area you touched (all print "all ok")
 ```
 

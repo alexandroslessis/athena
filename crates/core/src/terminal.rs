@@ -22,8 +22,6 @@
 //! `COLORTERM`, `TERM_PROGRAM(_VERSION)` and `ATHENA_DESKTOP_TERMINAL`. Nothing is added that the
 //! user's own environment did not hold (the app never puts a provider key in its environment: keys
 //! live in Settings and the keyring), so a terminal sees what a terminal opened beside the app sees.
-//!
-//! The page's socket protocol is `crates/desktop/src/terminal.rs`.
 
 use std::collections::HashMap;
 use std::io::{Read as _, Write as _};

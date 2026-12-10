@@ -1,5 +1,5 @@
 //! `native-ui.json`: the native app's remembered layout, in the data folder beside `sessions.db`
-//! (AGENTS.md ground rule 6: a side file, never the store's schema). Window position and size,
+//! (AGENTS.md ground rule 4: a side file, never the store's schema). Window position and size,
 //! whether it was maximised, the sidebar, right panel and bottom drawer (open or not, and their
 //! sizes), the theme, and (Phase 3) the sidebar list's closed folders and project colours. Later
 //! phases add per-thread drafts here.

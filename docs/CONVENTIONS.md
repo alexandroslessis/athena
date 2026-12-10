@@ -6,126 +6,122 @@ code and mention it.
 
 ## Where new code goes
 
-- **A page feature** (something Hermes's frontend calls): a new module in `crates/desktop/src/`
-  named after the feature (`files.rs`, `git_review.rs`, `branch.rs`, `toolsets.rs`), declared in
-  `main.rs`. The module holds the logic as plain functions taking what they need (`&Path` data
-  dir, `&Value` body, a store handle) and returning `Value` or `(u16, Value)`. `gateway/` gets
-  only a thin handler: a variant in `gateway/rpc.rs`, a handler in the area's file under `gateway/`
-  and one arm in `dispatch`, or one prefix block in `rest` (`gateway/rest.rs`). The gateway is already
-  about 4,800 lines in ten files, plus `rpc.rs`: don't grow it with logic.
-- **Agent behaviour** (what happens in a turn, new tool semantics): `crates/runtime` (turn
+- **A capability the interface needs** (git, files, terminal, settings, skills, memory, usage...):
+  a typed call on `athena_core::Core` in `crates/core/src/<area>.rs`, plain functions taking what
+  they need (a `&Path` data folder, a store handle) and returning typed values. When the interface
+  must react later, add a `CoreEvent`. The native UI reaches it only through the one `Backend` seam
+  in `crates/native/src/model/` (AGENTS.md rule 3).
+- **Agent behaviour** (what happens in a turn, a new tool's semantics): `crates/runtime` (turn
   machinery) or `crates/tools` (a tool). Expose a small method on `Runtime` and call it from the
-  gateway; don't reach into runtime internals from the desktop crate.
-- **Prompt text**: `prompts/hermes/…` (extracted from Hermes) or `crates/prompts/src/*.rs`
-  (assembling it). Never paraphrase a Hermes prompt inline in Rust; extract it (see
-  [WORKFLOW.md](WORKFLOW.md#prompts)).
-- **Per-session or per-feature persistent data**: a JSON side file in the data folder with a tiny
-  struct that loads it, mutates under a `Mutex`, and writes it back whole (pattern:
-  `branch.rs` `Links`, `hermes_import.rs`). Not a store schema change.
-- **Settings**: Hermes's Settings page reads/writes `desktop-config.json` keys named exactly like
-  Hermes's `config.yaml` keys (`memory.memory_char_limit`, `approvals.mode`). Read them with
-  `self.rest.config_value("a.b")` (in `hermes_core`: `self.config.value("a.b")`); if the runtime
-  needs them, apply them in `Core::apply_settings()` (`hermes_core` `settings.rs`).
-  Defaults go in `hermes_core` `config.rs` (`defaults()`), descriptions in `rest.rs`'s tables, copied from Hermes's `hermes_cli/config.py`
-  `DEFAULT_CONFIG`.
+  core; the core is the only caller of the runtime.
+- **The interface**: a view under `crates/native/src/<area>/`, reading a model; the model calls the
+  core. A new component or screen gets a gallery story and a snapshot (docs/TESTING.md).
+- **Prompt text**: `prompts/text/`, `prompts/identity.md`, tool schemas in `prompts/tools/`, loaded
+  and assembled by `crates/prompts/src/*.rs`. Never inline a long prompt in Rust.
+- **Per-thread or per-feature persistent data**: a JSON side file in the data folder with a tiny
+  struct that loads it, mutates under a `Mutex` and writes it back whole (pattern: `branches.json`,
+  `projects.json`, `native-ui.json`). Not a store schema change (AGENTS.md rule 4).
+- **Settings**: keys in the config record (`crates/core/src/config.rs`; defaults there), read with
+  `self.config.value("a.b")`; if the runtime needs a key, apply it in `Core::apply_settings()`
+  (`crates/core/src/settings.rs`). A setting that changes what the model sees applies from the next
+  turn or session (AGENTS.md rule 6). The settings screen lists it in `crates/native/src/settings/`.
 
 ## Module header
 
 Every module starts with a `//!` doc comment that says, in plain sentences:
 
-1. What it is from the user's point of view (which screen / command / tool).
-2. How it works in one or two sentences, and any decision that differs from Hermes, with the
-   reason.
-3. A `Hermes:` line naming the files (and functions) it ports. Example from `branch.rs`:
+1. What it is from the user's point of view (which screen, command or tool).
+2. How it works in one or two sentences, and any decision a reader would otherwise question, with
+   the reason.
+3. For a native module that copies a layout from t3code, a `t3code:` line naming its source (or
+   `t3code: none`). Code copied from Goose or Zed is also listed in `vendor/SOURCES.md` and
+   `THIRD_PARTY_NOTICES.md` and keeps its licence header (AGENTS.md rule 1).
 
-```rust
-//! `/branch`: a new session that starts with this one's conversation (up to a message, or all
-//! of it), listed under it in the sidebar. The store's schema (shared with the GPUI app) has no
-//! parent column, so the links live in the data folder's `branches.json`.
-//!
-//! Hermes: `tui_gateway/methods_session_branch.py` (`session.branch`, `session.branch_whole`,
-//! `session.branch_stored`); Hermes copies the visible user/assistant text only, this copies the
-//! messages as stored (tool calls and results too), so the branch keeps the working context.
-```
+A module that holds several submodules lists them in a table in its header (see
+`crates/native/src/sidebar/mod.rs`).
 
 ## Comments
 
-- Comments say **why**, not what: the constraint, the Hermes behaviour being matched, the bug it
-  avoids. `// A changed endpoint may have a new window or models.` is the style.
-- Full sentences, plain words, no jargon the user wouldn't know. Name the page element the user
-  sees (`Settings ▸ Memory`, `Capabilities ▸ Tools`) using `▸`.
+- Comments say **why**, not what: the constraint, the decision, the bug it avoids.
+- Full sentences, plain words, no jargon the user would not know. Name the screen element the user
+  sees (`Settings > Memory`).
 - Doc comments (`///`) on every `pub` item and on non-obvious private ones.
-- No commented-out code, no TODO without a GAPS.md entry.
+- No commented-out code, no TODO without a [GAPS.md](../GAPS.md) entry.
 
 ## Rust style
 
-- Edition 2024, stable toolchain. `anyhow::Result` + `.context("doing x")` inside modules;
-  convert to the protocol's error at the gateway boundary.
-- Errors to the page: RPC `Err((SERVER_ERROR, "Readable sentence."))`, REST
-  `(4xx/500, json!({"detail": "Readable sentence."}))`. Use `format!("{error:#}")` for anyhow
-  chains. Messages are user-facing: say what failed and what to do.
-- `serde_json::Value` + `json!` for protocol payloads (shapes are Hermes's, not ours; a typed
-  struct per payload adds code without catching anything the live check doesn't). Typed structs
-  for our own files and runtime APIs.
-- Read params defensively: `params["x"].as_str().unwrap_or_default()`; required ones through a
-  helper that returns `INVALID_PARAMS` (`session_id(params)?`).
-- No `unwrap()`/`expect()` outside tests except on truly impossible states (and then say why).
-  Locks: `.lock().unwrap_or_else(|e| e.into_inner())`.
-- Blocking work in async: `tokio::task::spawn_blocking`. Never hold a lock across `.await`.
-- Don't shadow a function name with a local variable (`let detail = …` when `detail()` is in
+- Edition 2024, the toolchain pinned in `rust-toolchain.toml`. `anyhow::Result` with
+  `.context("doing x")` inside modules; a typed error only where a caller must tell cases apart.
+- Errors the user sees are readable sentences that say what failed and what to do; use
+  `format!("{error:#}")` for an anyhow chain.
+- Typed structs for our own files, events and APIs; `serde_json::Value` only where the shape is
+  not ours (a provider's reply, a tool's arguments).
+- No `unwrap()` / `expect()` outside tests except on truly impossible states (and then say why).
+  Locks: `.lock().unwrap_or_else(|e| e.into_inner())`, so a panic in one thread does not poison
+  the app.
+- Blocking work from async: `tokio::task::spawn_blocking` (AGENTS.md rule 5). Never hold a lock
+  across `.await`. The interface thread never waits on I/O.
+- Don't shadow a function name with a local variable (`let detail = ...` while `detail()` is in
   scope gives the confusing E0618 "expected function").
 - Keep functions short enough to read; extract helpers rather than nesting matches four deep.
-- Windows first: paths through `Path`/`PathBuf`, never string concatenation with `/`; child
-  processes get `CREATE_NO_WINDOW` (see existing `Command` uses) so no console flashes.
+- Windows first: paths through `Path` / `PathBuf`, never string concatenation with `/`; child
+  processes get `CREATE_NO_WINDOW` (see `crates/core/src/git.rs`) so no console flashes.
+- Animation in the interface goes through `crates/native/src/design/motion.rs`.
 
 ## Formatting
 
-- Our crates (`crates/*`) are **rustfmt-clean** (formatted 2026-11-10, default settings, max width
-  100). Run `cargo fmt -p <crate>` for each crate you changed before committing; the vendored Zed
-  crates (`vendor/`) are never formatted. Check the whole set with
-  `cargo fmt -p hermes-desktop -p hermes_runtime -p hermes_tools -p hermes_memory -p hermes_store -p hermes_prompts -p hermes_llm -p hermes_agent -p hermes_highlight -p hermes_themes -p markdown -p hermes-rs -- --check`.
-- Don't run a bare `cargo fmt` / `cargo fmt --all`: the workspace includes `vendor/zed/*`.
+- The crates are **rustfmt-clean** with default settings. Run `cargo fmt -p <crate>` for each
+  crate you changed before committing (the package names are in AGENTS.md, "Commands"), and check
+  with `cargo fmt -p <crate> -- --check`.
+- Don't run a bare `cargo fmt` or `cargo fmt --all`: it reformats crates you did not touch and
+  buries your change in noise.
 - A formatting-only change is its own commit; never mix it into a feature commit.
-- Clippy: `cargo clippy -p <crate>` on what you changed; fix new warnings in your code. Known
-  pre-existing errors in `hermes_tools` (`recall.rs`, `skill_manage.rs` redundant clones) are not
-  yours to fix inside a feature commit.
-- JS check scripts: ES modules, 2-space indent, no semicolons (match `scripts/perf/*.mjs`).
-- Markdown: wrap at ~100 columns, sentence-case headings, tables for maps.
+- Clippy: `cargo clippy -p <crate>` on what you changed; fix new warnings in your code.
+- JS and PowerShell helper scripts: match the neighbouring file (`scripts/acp/acp-probe.mjs`: ES
+  modules, 2-space indent, no semicolons).
+- Markdown: wrap at about 100 columns, sentence-case headings, tables for maps.
 
 ## Dependencies
 
-- Prefer what's already in `Cargo.lock` (tokio, axum, tower-http, serde_json, anyhow, rusqlite,
-  parking_lot, portable-pty, keyring, uuid, chrono, regex, walkdir, tempfile/wiremock for tests).
-- A new crate needs a reason in the commit body. Never a git dependency, never Hermes/Goose/Zed
-  crates: copy the code and cite it.
-- Workspace dependencies are declared in the root `Cargo.toml` `[workspace.dependencies]` when
-  shared by more than one crate.
+- Prefer what is already in `Cargo.lock`. Shared dependencies are declared in the root
+  `Cargo.toml` `[workspace.dependencies]`.
+- A new crate needs a reason in the commit body. Never a git dependency, never a dependency on
+  Goose's or Zed's crates (one exception: GPUI Kit and its `gpui-pre*` crates, pinned exactly,
+  AGENTS.md rule 1): copy the code and cite it.
 
 ## Naming
 
-- Modules and files: the feature, lowercase (`git_review.rs`, `hermes_import.rs`).
-- Functions mirror the action the page asks for (`list`, `save`, `validate`, `activate`, `delete`,
-  `route` for a sub-router).
-- Constants for magic values with a doc comment saying where the number comes from (Hermes's
-  default, a measured limit).
-- Side files: kebab-case JSON in the data folder (`hermes-imports.json`).
-- Check scripts: `scripts/perf/<feature>-check.mjs`.
-- Patches: `NNNN-short-description.patch`, next free number.
+- Crates: `athena_<area>` (the app is `athena`, the editor agent `athena-acp`). Modules and files:
+  the feature, lowercase (`git.rs`, `workspace.rs`).
+- Functions mirror the action (`list`, `save`, `validate`, `activate`, `delete`).
+- Constants for magic values, with a doc comment saying where the number comes from (a default, a
+  measured limit).
+- Side files: kebab-case JSON in the data folder (`native-ui.json`).
+- Tests are named as sentences (`a_disabled_toolset_is_not_offered`); see docs/TESTING.md.
+- The name of the project Athena grew out of never appears in a file or file name:
+  `scripts/check-names.ps1` fails on it (AGENTS.md rule 7).
 
 ## Commits
 
-- One feature (or one fix) per commit, building and tested. Subject: `Area: what changed`
-  in sentence case, or a short feature name (`Memory manager: the Star map and Settings ▸ Memory`,
-  `/branch, /btw and /bg`, `App icon: Hermes's dark icon, sharp in the taskbar`).
-- Body: what the user can now do, then how (the decisions, what differs from Hermes and why),
-  then a **Checks:** paragraph listing the tests and live checks that passed, then the trailer the
-  session gives you (`Co-Authored-By: …`).
-- Never commit secrets, the data folder, `target/`, or build outputs. Don't push unless asked.
-- Docs updated in the same commit as the feature (see ground rule 10 in AGENTS.md).
+- One feature (or one fix) per commit, building and tested. Subject: an area, then what changed,
+  lower case, as in `git log` (`native p9 cp9.2: Athena, the rename (...), reviewed`); outside a
+  phase, a short plain sentence.
+- Body: what the user can now do, then how (decisions and why), then the checks that passed, then
+  the `Co-Authored-By:` trailer the session gives you.
+- Never commit secrets, the data folder, `target/` or build outputs. Don't push unless asked.
+- Docs updated in the same commit as the feature (AGENTS.md rule 9).
 
 ## User-facing text
 
-- Labels, errors and descriptions shown in the app match Hermes's tone: short, plain, no
-  exclamation marks. Reuse Hermes's own strings where the page shows ours next to theirs.
-- When something isn't available, say so and what to do instead
-  ("Archiving isn't available in hermes-rs; delete the session instead.").
+- Labels, errors and descriptions shown in the app are short and plain, with no exclamation marks.
+- When something isn't available, say so and what to do instead.
+
+## Windows and PowerShell
+
+- PowerShell 5.1 has no `&&` or `||`: chain with `;` and `if ($?)`. Run `cargo` and the scripts from
+  PowerShell; Git Bash is for `git` and POSIX tools.
+- Build into `target/claude` (`$env:CARGO_TARGET_DIR = "target/claude"`), never into the user's
+  `target/debug`.
+- Scripts are run as `powershell -NoProfile -File scripts/<name>.ps1`; use
+  `-ExecutionPolicy Bypass` when a script is blocked.
+- Files have LF line endings. More: [PITFALLS.md](PITFALLS.md), "Shell and tooling (Windows)".

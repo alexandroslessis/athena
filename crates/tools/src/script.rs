@@ -1,9 +1,8 @@
 //! The `run_script` tool: several commands, reads or searches in one model call (CP10.1).
 //!
-//! Only that idea is ported. the script calls the tools over an RPC channel and keeps a
-//! persistent kernel; ours is a plain script in PowerShell, Python or bash that uses the machine's
-//! own commands and libraries, runs once, and leaves nothing behind. The PORTING.md row is
-//! `diverged`.
+//! The idea comes from another agent, where the script calls the tools over an RPC channel and
+//! keeps a persistent kernel; ours is a plain script in PowerShell, Python or bash that uses the
+//! machine's own commands and libraries, runs once, and leaves nothing behind.
 //!
 //! **How it runs.** The code is checked ([`crate::script_guard`] and
 //! [`SessionTools::check_script`]), written to `<scratch>/scripts/<random>/script.<ext>` and run

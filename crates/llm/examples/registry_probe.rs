@@ -4,7 +4,7 @@
 //! CP14.2 used it to prove the trimmed registry resolves like the full one: build this file
 //! at the commit before the trim (`git archive a7c24dc | tar -x -C <dir>`, copy this file into
 //! `crates/llm/examples/`), build it again here, run both with the same two input files and
-//! `diff` the outputs. See `docs/backend/progress/phase-14.md`.
+//! `diff` the outputs. See the Backend v2 Phase 14 note.
 //!
 //!   cargo run --release -p athena_llm --example registry_probe -- providers.txt models.txt out.txt
 //!

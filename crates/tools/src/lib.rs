@@ -942,7 +942,7 @@ impl SessionTools {
 
     /// Protected paths named in a terminal command ([`path_policy::command_flag`]).
     ///
-    /// Classifying paths canonicalizes folders (file-system calls, ground rule 7), so it runs on a
+    /// Classifying paths canonicalizes folders (file-system calls, ground rule 5), so it runs on a
     /// blocking thread; a panic there falls back to the strictest answer (persistence: ask).
     async fn command_flag(&self, command: &str) -> Option<path_policy::CommandFlag> {
         let ctx = path_policy::PolicyContext::new(

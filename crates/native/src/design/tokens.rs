@@ -30,7 +30,7 @@
 //! t3code: `apps/web/src/index.css` (`:root` and `@variant dark` blocks, `[data-app-sidebar]`,
 //! `@theme inline` radii and text sizes), `apps/web/src/components/ui/button.tsx` (control
 //! sizes: `icon-micro` and `micro` h-5, `xs` h-6, `sm` h-7, `default` h-8, `lg` h-9 on desktop).
-//! Screenshot check of the dark values: `docs/native-ui/progress/phase-2.md`.
+//! Screenshot check of the dark values: the native Phase 2 note.
 
 use gpui_kit::{Hsla, Pixels, Rgba, px, rgba};
 

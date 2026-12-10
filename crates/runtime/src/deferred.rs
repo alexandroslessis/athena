@@ -2,11 +2,10 @@
 //! core tools plus `tool_search`; the rarely used ones are named in the frozen system prompt
 //! (`athena_prompts::deferred`) and join the list when the model loads them.
 //!
-//! `docs/backend/PHASES.md`, Phase 11;
-//! row `diverged`.
+//! The Backend v2 plan, Phase 11.
 //!
 //! **What is deferred.** The built-in tools in `athena_prompts::deferred::BUILTIN` (the sizes and
-//! the choice are in `docs/backend/progress/phase-11.md`) and every MCP tool but the ones the
+//! the choice are in the Backend v2 Phase 11 note) and every MCP tool but the ones the
 //! session's block recorded as core (the first `deferred_mcp_keep` when it was made, server-name
 //! order; a server that connects later is deferred whole, see [`split`]). `skill_manage` is not
 //! deferred but absent: the background review (which has its own tool set) keeps it, the main

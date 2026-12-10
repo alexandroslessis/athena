@@ -1,5 +1,5 @@
 //! The staging area: memory and skill writes that wait for the user (Phase 6 of
-//! `docs/backend/PHASES.md`).
+//! the Backend v2 plan).
 //!
 //! While a session is tainted (it has read something the user didn't write, see [`crate::taint`])
 //! the `memory` and `skill_manage` tools don't write. The write is checked now, turned into an item
@@ -37,7 +37,7 @@
 //! `spawn_blocking` from async code.
 //!
 //! (its `write_approval` queues, kept as they are in the stores, are per store and
-//! switched on by a setting); the PORTING.md row is `diverged`.
+//! switched on by a setting).
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;

@@ -1,7 +1,7 @@
 //! The branch under the composer (CP8.7): what is checked out in the thread's folder (or the
 //! project's, on the new-thread screen), shown and nothing more. The reading is
 //! `athena_core::git::checkout` through the [`crate::model::Backend`], off the UI thread
-//! (ground rule 7). It is read again when the repository's `HEAD` file changes (a watch on the
+//! (ground rule 5). It is read again when the repository's `HEAD` file changes (a watch on the
 //! git folder: the operating system tells us, nothing polls), when the thread goes idle after a turn and when the
 //! window is activated (a folder that became a repository has no git folder to watch yet).
 //!

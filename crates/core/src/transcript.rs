@@ -1,8 +1,8 @@
 //! Reading a stored conversation the way the user sees it: the visible entries (what was typed,
 //! the replies with their reasoning, each tool call with its result, the boundary a provider error
 //! left), the rows a cut or a rewind names, the turn a finished prompt wrote, and the error a turn
-//! ended on with the words that explain it. Typed; the Tauri page's `TranscriptMessage` JSON is
-//! built from these in `crates/desktop/src/transcript.rs`.
+//! ended on with the words that explain it. Typed; the ACP agent's transcript rows
+//! (`crates/acp/src/transcript.rs`) are built from these.
 
 use std::collections::HashMap;
 

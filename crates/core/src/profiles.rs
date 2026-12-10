@@ -7,8 +7,6 @@
 //!
 //! The multi-profile routes (create, rename, delete, export, import, setup-command) are not served: there is no second
 //! profile to serve and no relaunch to switch to one.
-//!
-//! The page's JSON and its 404 / 500 answers are in `crates/desktop/src/profiles.rs`.
 
 use std::path::{Path, PathBuf};
 

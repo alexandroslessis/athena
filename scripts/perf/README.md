@@ -35,7 +35,17 @@ with `CARGO_PROFILE_RELEASE_LTO=false` for optimized numbers). Over a real `Core
 on temporary repositories (a README with +100 lines; the same with 31 untracked attachment copies, one of 64 MiB; 200
 changed files) and on this repository, and prints `diff-open:` lines: the backend's reads (the whole patch, the list),
 the list shown, settled, the first file opened, and what the UI thread pays to install the list against giving Kit every
-file (the cost before CP8.8). The numbers are in `docs/native-ui/progress/phase-8.md`, CP8.8.
+file (the cost before the two-step read). Release build (no LTO), 2026-12-08, preparation = what the UI thread pays
+to install the list ("as before" gives Kit every file's hunks):
+
+| Case | List shown | Preparation | As before: preparation |
+|---|---|---|---|
+| A README, +100 lines | 116 ms | 5 ms | 6 ms |
+| The same and 31 attachment copies | 133 ms | 10 ms | 90 ms |
+| 200 files | 361 ms | 11 ms | 1,649 ms |
+| This repository | 199 ms | 11 ms | 463 ms |
+
+Opening one file: 13 to 62 ms in release.
 
 The ACP agent's checks are its integration tests (`cargo test -p athena-acp`) and the hand probe
 `scripts/acp/acp-probe.mjs` (docs/acp/TESTING.md).

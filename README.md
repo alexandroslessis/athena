@@ -1,68 +1,125 @@
-# hermes-rs
+# Athena
 
-> **Phase 9 in progress (2026-12-09):** the Tauri app described below is retired (CP9.1); the app
-> is the native one (`hermes-native.exe`), plus `hermes-acp.exe` for editors. This README is
-> rewritten in CP9.3.
+A local AI agent app for your own machine. Athena runs an agent (a model that can read and edit
+your files, run commands and search the web) on a Rust backend, behind a native Windows window.
+It talks to any OpenAI-compatible endpoint: Ollama, LM Studio, llama.cpp, OpenRouter, or anything
+else that serves `/v1/chat/completions`. Nothing is hosted, there are no accounts, and your
+conversations stay in a folder on your disk.
 
-A Windows desktop re-implementation of the [Hermes agent](https://github.com/NousResearch/hermes-agent)
-in Rust: an agent with persistent memory and a self-improvement loop (skills, background
-review, curator), Hermes's own desktop frontend, and OpenAI-compatible model providers.
+It is built for coding and agent work in your own projects: a desktop alternative to a terminal
+coding agent, with the conversation, the diff, the files and a terminal side by side.
 
-The app is `crates/desktop` (`hermes-desktop.exe`): Hermes's own desktop frontend, built from the
-pinned Hermes commit, in a Tauri window over the Rust backend. The earlier GPUI app (`crates/app`)
-is frozen. See [GAPS.md](GAPS.md) for what's still missing, [FEATURES.md](FEATURES.md) for scope
-and [PORTING.md](PORTING.md) for what comes from where in Hermes and how to update to a newer
-Hermes. ([PLAN.md](PLAN.md) is the GPUI-era roadmap, kept as history.)
+Status: version 0.4.x, moving to 0.5. Windows 10/11 x64 only. The interface is native (Rust and
+[GPUI](https://www.gpui.rs), through [GPUI Kit](https://github.com/longbridge/gpui-kit)); there is
+no web page, no Electron and no WebView. An installer is coming (see "Install"); today you build
+Athena from source.
 
-**Working on the code (people or coding agents): start with [AGENTS.md](AGENTS.md)**, then the
-guides in [`docs/`](docs/): architecture, conventions, workflow, testing, pitfalls, the playbook
-for each remaining gap, and releasing.
+## What it can do
 
-## Build and run
+- **Projects and threads.** A sidebar of projects (a folder each, or none) and their threads, with
+  search, pinning, archiving, renaming, branching a thread from a message, and a command palette
+  (`Ctrl+K`). While the agent works you can queue a message, steer the turn, stop it or retry a
+  prompt.
+- **A coding agent with tools.** A terminal (PowerShell or Git Bash) and background processes;
+  read, write and patch files; search; a todo list; questions back to you; one-call scripts
+  (PowerShell, Python or bash); web search and page fetch (no key needed); image analysis; and
+  subagents for parallel or background work. The runtime has an MCP client, but MCP servers cannot
+  be configured from the app yet ([GAPS.md](GAPS.md)).
+- **You stay in control.** Five modes (Manual, Plan, Accept edits, Auto, YOLO) decide what asks
+  first; approvals and questions show as a panel above the message box. File edits and commands
+  are checked against a path policy, and an optional low-integrity shell sandbox limits where a
+  command can write.
+- **Skills.** Reusable instructions (`SKILL.md` folders) the agent loads when they fit. A set is
+  bundled; you can write your own, keep skills inside a repository, and see what the agent
+  learned.
+- **Memory.** Notes about you and your projects that carry across threads, in tiers (core, per
+  project, archive), with a security scan on every write and a screen to read, edit and delete
+  them.
+- **Review and curator.** After a turn the agent can review what happened and propose memory and
+  skill updates, and a curator tidies the skill library. Writes that come from content the agent
+  merely read wait in a staging area for your yes.
+- **Panes.** A right panel with the **diff** of what the agent changed (this turn, this thread,
+  the working tree or the branch; revert a file), a **Files** tab (tree, viewer, `Ctrl+P`
+  finder) and a **terminal**, plus a terminal drawer at the bottom, all on the thread's folder.
+- **Models and cost.** Several endpoints, per-model settings, separate models for background jobs
+  (titles, compression, review), a provider fallback chain, request limits per provider, and a
+  usage page with tokens, requests and prices.
+- **Editors.** `athena-acp.exe` lets Zed or t3code use Athena as their agent over the Agent
+  Client Protocol, on the same data folder.
+- **Looks.** Light and dark themes (t3code's default, Zed's One and Ayu, and your own Zed theme
+  files), text size and density, keyboard shortcuts (the JetBrains keymap by default) and
+  accessible names for screen readers.
 
-Requirements: Windows 10/11 x64, Visual Studio Build Tools with the C++ workload and the
-Windows 11 SDK, and [rustup](https://rustup.rs). `rust-toolchain.toml` selects Rust 1.98.1
-automatically (rustup downloads it on first use).
+## Install
+
+The installer: Athena will ship as a per-user NSIS installer (no administrator prompt). It is
+being written for the 0.5 release; until then, build from source
+([docs/RELEASING.md](docs/RELEASING.md) says where that stands).
+
+Build from source. You need Windows 10/11 x64, the Visual Studio Build Tools (the "Desktop
+development with C++" workload and the Windows 11 SDK), Git and [rustup](https://rustup.rs);
+`rust-toolchain.toml` pins Rust 1.98.1 and rustup fetches it on the first build.
 
 ```powershell
-powershell -File scripts/build-hermes-webapp.ps1  # Hermes's frontend, once per HERMES_COMMIT (Node 26+ in tools\node)
-cargo run -p hermes-desktop                       # the app (debug build; first build takes several minutes)
-cargo run -p hermes-desktop --release             # optimized build
-cargo test                                        # our crates' tests
+git clone <this repository> athena
+cd athena
+cargo run --release --bin athena       # the app: target\release\athena.exe (the first build takes a while)
+cargo build --release -p athena-acp    # the editor agent: target\release\athena-acp.exe
 ```
 
-Run the agent headless against a real endpoint (dev example; OpenRouter by default, works in
-the current folder, sessions stored in `%APPDATA%\hermes-rs-dev`):
+On first start a welcome page asks for an endpoint (its address, an API key if it needs one, and a
+model) and a folder to work in. API keys are stored in the Windows Credential Manager, never in a
+file.
 
-```powershell
-$env:OPENROUTER_API_KEY = "sk-or-..."
-cargo run -p hermes_runtime --example agent -- --models
-$env:HERMES_MODEL = "anthropic/claude-sonnet-4.5"
-cargo run -p hermes_runtime --example agent -- "List the files here and summarize the README"
-```
+## Where things live
 
-For another OpenAI-compatible server set `HERMES_BASE_URL` (e.g. `http://localhost:1234/v1`) and
-`HERMES_API_KEY`. Ctrl+C stops the turn.
-
-## Layout
-
-| Path | What |
+| What | Where |
 |---|---|
-| `crates/desktop` | The app (`hermes-desktop.exe`): serves Hermes's frontend, speaks its protocol (see its README) |
-| `crates/app` | The GPUI app (`hermes-rs.exe`), frozen |
-| `crates/runtime` | Sessions and turns: assembles the agent, persists, streams events to the UI |
-| `crates/tools` | Agent tools: terminal, background processes, files, patch, search, todo, clarify |
-| `crates/prompts` | System-prompt builder and tool schemas (`prompts/tools`) |
-| `crates/store` | SQLite sessions, messages, usage |
-| `crates/agent` | Agent steps (streaming a reply, running tool calls) (from Goose); the loop is `crates/runtime/src/agent_loop.rs` |
-| `crates/llm` | Messages, OpenAI-compatible provider, a trimmed model catalog (models.dev data via Goose) and discovery (from Goose) |
-| `vendor/zed` | GPUI, `ui`, `theme` and support crates copied from Zed (`scripts/vendor_zed.py`) |
-| `HERMES_COMMIT` | The Hermes commit this tree ports ([PORTING.md](PORTING.md)) |
-| `prompts/hermes` | Hermes prompts and tool schemas (`scripts/extract_hermes_prompts.py`) |
-| `skills` | Bundled skills from Hermes |
-| `assets` | Fonts, icons and themes from Zed |
+| Everything of yours | `%APPDATA%\athena` (set `ATHENA_HOME` to use another folder) |
+| Threads | `sessions.db` (SQLite) in that folder |
+| Skills and memory | `skills\`, `memories\` and `memory.db` in that folder; a repository's own skills in its `.agents\skills` |
+| Your Zed theme files | `themes\` in that folder |
+| Working folders of projects that have no folder | `scratch\` in that folder |
+| API keys | Windows Credential Manager (service `athena`) |
 
-## License
+Copy the data folder to back everything up. One Athena window uses a data folder at a time;
+`athena-acp.exe` can run beside it.
 
-GPL-3.0-or-later. Contains code from Zed (GPL-3.0 / Apache-2.0), Goose (Apache-2.0) and Hermes
-(MIT); see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [vendor/SOURCES.md](vendor/SOURCES.md).
+## A short tour
+
+1. Start `athena.exe` and finish the welcome page.
+2. Add a project (a folder) in the sidebar and press `Ctrl+N` for a new thread.
+3. Type a task. `@` mentions a file, `/` lists commands and skills, the paperclip (or dropping a
+   file anywhere on the thread) attaches files and images.
+4. Watch the tool cards in the conversation and answer approvals in the panel above the message
+   box.
+5. Open the right panel (`Ctrl+Alt+B`): Diff shows what changed, Files browses the folder,
+   Terminal is a shell in it.
+6. Open Settings (`Ctrl+,`) for providers, models, tools, budget, memory, skills and usage.
+
+The user guide, with each of these in detail, is next: [docs/user/](docs/user/README.md).
+
+## For developers
+
+Start with [AGENTS.md](AGENTS.md) (the rules and the commands), then the guides in
+[docs/](docs/): [architecture](docs/ARCHITECTURE.md), [conventions](docs/CONVENTIONS.md),
+[workflow](docs/WORKFLOW.md), [testing](docs/TESTING.md), [pitfalls](docs/PITFALLS.md) and the
+native interface's [plan and reference](docs/native-ui/README.md). [GAPS.md](GAPS.md) lists what is
+missing and [FEATURES.md](FEATURES.md) what is built.
+
+The crates: `athena` (the app, in `crates/native`), `athena_core` (the application layer the
+interface calls), `athena_runtime` (sessions, turns, subagents, review), `athena_tools`,
+`athena_memory`, `athena_store` (SQLite), `athena_prompts`, `athena_llm` and `athena_agent`
+(providers and the agent's steps), `athena-acp` (the editor agent) and `athena_testdir`.
+
+## Acknowledgements
+
+Athena is heavily inspired by [NousResearch's Hermes Agent](https://github.com/NousResearch/hermes-agent):
+its agent design, its skills and its memory. Code was adapted from Goose (the providers and the
+agent's steps) and from Zed's GPUI, which Athena uses through GPUI Kit; the layout follows t3code.
+All of it is used under its licence: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+## Licence
+
+GPL-3.0-or-later ([LICENSE](LICENSE)). Third-party code and assets keep their own licences
+([THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).

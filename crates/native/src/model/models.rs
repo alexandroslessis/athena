@@ -150,7 +150,7 @@ impl ModelList {
         let generation = self.generation;
         cx.notify();
         cx.spawn(async move |this, cx| {
-            // The endpoints are asked over the network: a background thread (ground rule 7).
+            // The endpoints are asked over the network: a background thread (ground rule 5).
             let read = cx
                 .background_spawn(async move { backend.model_choices(None) })
                 .await;

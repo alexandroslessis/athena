@@ -7,10 +7,8 @@
 //! Backend, ours: which keys exist and what they put on the runtime is
 //! `desktop-config.json` (`config.rs`) and `config.json` (`providers.rs`).
 //!
-//! Typed calls; the page's `config.get`, `config.set`, `setup.*` and `model.options` JSON, the
-//! `session.info` frames a change triggers and the RPC errors are `crates/desktop/src/gateway/
-//! settings.rs`. Where a call used to emit a frame mid-way (a deferred model pick), it takes a
-//! callback so the order stays the same.
+//! Typed calls. Where a call emits something mid-way (a deferred model pick), it takes a callback
+//! so the order stays the same.
 
 use std::collections::HashMap;
 use std::path::PathBuf;

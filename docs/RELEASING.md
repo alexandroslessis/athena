@@ -1,137 +1,106 @@
-# Releasing: the Windows installer
+# Releasing
 
-> **Phase 9 CP9.1 (2026-12-09): there is no installer build right now.** This file describes the
-> Tauri NSIS bundle, retired with the Tauri app; `scripts/build-installer.ps1` stops with an
-> explanation. See `docs/native-ui/progress/phase-9.md` (CP9.1, "The installer").
+> **The installer arrives with CP9.5.** `scripts/build-installer.ps1` currently builds nothing: it
+> prints an explanation and exits 1, so `scripts/release.ps1` stops at its build step. What works
+> today: `scripts/bump-version.ps1`, and the checks at the start of `scripts/release.ps1`. The
+> plan for the installer is in [native-ui/PHASES.md](native-ui/PHASES.md) (CP9.5, step 1) and
+> [native-ui/progress/phase-9.md](native-ui/progress/phase-9.md) ("The installer"). Steps marked
+> "arrives with CP9.5" describe the planned shape and are not yet true.
 
 (For people: the step-by-step version is [INSTALLER-TUTORIAL.md](INSTALLER-TUTORIAL.md). Keep the
-two in step when the build changes.)
+two in step when the scripts change.)
 
-The app ships as an NSIS installer built by Tauri's CLI and published as a **GitHub Release**
-(`v<version>`, with `Hermes_<version>_x64-setup.exe` and its `.sha256` attached). The old
-`installer` branch is gone; installers are no longer stored in git history. Build and publish only
-when the user asks for it.
+Athena ships as a per-user Windows installer attached to a **GitHub Release** (`v<version>`, with
+`Athena_<version>_x64-setup.exe` and its `.sha256`). Installers are not stored in git. Build and
+publish only when the user asks for it; an agent bumps the version, leaves the docs true, and
+pushes and publishes only when asked. `gh` is installed and signed in on the machine agents work
+on.
 
-**Publishing uses the GitHub CLI (`gh`)** with `scripts/release.ps1`; the step-by-step is
-[INSTALLER-TUTORIAL.md](INSTALLER-TUTORIAL.md). Since 2026-12-01 `gh` is installed and signed in on
-the machine agents work on. An agent bumps the version (`scripts/bump-version.ps1`), leaves the docs
-true, and pushes and publishes only when the user asks for it.
+## The version
 
-## Build
+One number, kept in four places that must agree:
 
-Prerequisites: the webapp built at the current `HERMES_COMMIT` (`scripts/build-hermes-webapp.ps1`,
-from PowerShell), Node in `tools/node`.
+- `crates/native/Cargo.toml` (the app: its About page, the release's tag),
+- `crates/acp/Cargo.toml` (the editor agent, which reports it to an editor),
+- the two matching entries in `Cargo.lock` (`athena`, `athena-acp`), so `cargo build --locked`
+  stays valid.
 
 ```powershell
-# from the repo root, in PowerShell: both apps, into target\release-build (or -TargetDir)
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-installer.ps1
+powershell -NoProfile -File scripts/bump-version.ps1 -Version 0.5.0 -Commit   # commits "Version 0.5.0"
+git push
 ```
 
-The script builds `hermes-native.exe` in release, copies it to `target\native-bundle\`, then runs
-Tauri's bundler (`npx @tauri-apps/cli@2 build --config tauri.native.conf.json`; `-TauriCli
-<tauri.js>` runs a downloaded CLI). Output:
-`<TargetDir>\release\bundle\nsis\Hermes_<version>_x64-setup.exe`. A plain `tauri build`
-(without the overlay) still gives an installer with the Tauri app alone; `cargo build` needs
-neither the staged native exe nor the overlay.
+The script wants `X.Y.Z`, fails when a file's layout changed (no silent skip), and keeps line
+endings. Without `-Commit` it only edits; review with `git diff`. Run it from a clean tree. Write
+the release's notes in [CHANGELOG.md](../CHANGELOG.md) before releasing.
 
-What `crates/desktop/tauri.conf.json` sets:
-- `bundle.targets: ["nsis"]`, `installMode: "currentUser"` (no admin prompt, installs under
-  `%LOCALAPPDATA%`), `webviewInstallMode: downloadBootstrapper` (fetches WebView2 if missing).
-- `resources`: `../../target/hermes-src/apps/desktop/dist-webapp/` → `webapp/` next to the exe;
-  `main.rs` `webapp_dist()` looks there first. If the webapp isn't built, the bundle fails or ships
-  without a page — always build it first.
-- Icons: `icons/icon.ico` (made by `scripts/make-app-icon.py` from Hermes's `icon-dark.png`).
-- `version`: bump it here (and in `crates/desktop/Cargo.toml` to keep them equal) for a new
-  release; the file name follows it.
+## Build the installer (arrives with CP9.5)
 
-The installed app uses the same data folder as a developer build (`%APPDATA%\hermes-rs`), so an
-installed copy and a built copy share settings and sessions on one machine.
+`scripts/build-installer.ps1 [-TargetDir <folder>]` is to build the release `athena.exe` and
+`athena-acp.exe` and run NSIS's `makensis` on a standalone script (the user's decision,
+2026-12-09: no Tauri). Planned shape:
 
-### The native app in the installer
+- `makensis` is found on `PATH` or under `%LOCALAPPDATA%\tauri\NSIS\`; if not, the script stops and
+  says how to get it (`winget install NSIS.NSIS`).
+- A **per-user** install (no administrator prompt, under `%LOCALAPPDATA%`) of `athena.exe`,
+  `athena-acp.exe` and `notices\` (`THIRD_PARTY_NOTICES.md` and the licence texts).
+- Start menu and desktop shortcuts carrying the application id `com.athena.app`
+  (`APP_USER_MODEL_ID` in `crates/native/src/app_id.rs`), with the matching registry entry so
+  notifications are headed "Athena"; the "Installed apps" entry; an `uninstall.exe`. The app
+  treats itself as installed when `uninstall.exe` lies beside it (`is_installed`).
+- It asks to close a running `athena.exe` before installing or uninstalling; uninstalling never
+  touches the data folder (`%APPDATA%\athena`).
+- A test replaces the one that checked the old script: the NSIS script registers the same
+  application id and every file it names exists.
+- Output name: `Athena_<version>_x64-setup.exe`; `release.ps1` looks for it under
+  `<TargetDir>\release\bundle\nsis\` until CP9.5 settles the path, then follows the script.
 
-`crates/desktop/tauri.native.conf.json` (merged over `tauri.conf.json` for installer builds only)
-adds to the bundle: `hermes-native.exe`, `hermes.ico` and `notices\` (`THIRD_PARTY_NOTICES.md`,
-the licence texts, Inter's OFL and the two theme licences). The template does the rest, and nothing
-of it when `hermes-native.exe` is not in the bundle:
+**One app at a time per data folder.** `athena.exe` takes `<data>\app.lock`; a second copy says
+Athena is already open and exits. `athena-acp.exe` does not take the lock. An installed copy and a
+copy built from the repository share `%APPDATA%\athena`.
 
-- a Start menu shortcut **Hermes (native)** beside **Hermes** (not for `/NS`; an update does not
-  bring back one the user removed, except on the first install that has the native app);
-- the AppUserModelID `com.hermes-rs.native` on that shortcut, and
-  `HKCU\Software\Classes\AppUserModelId\com.hermes-rs.native` with `DisplayName` = "Hermes",
-  so the native app's notifications are headed "Hermes" (the app sets the same id for its process
-  and uses it for toasts when `uninstall.exe` lies beside it, `crates/native/src/app_id.rs`);
-- before installing or uninstalling it asks to close a running `hermes-native.exe`;
-- uninstalling removes the program, the notices, the shortcut and the registry key. The data folder
-  (`%APPDATA%\hermes-rs`) is never touched.
-
-An upgrade from an installer without the native app is the ordinary in-place update (same product,
-same folder): it adds the new files and the shortcut.
-
-**One app at a time per data folder.** Both apps use `%APPDATA%\hermes-rs` and take
-`<data>\app.lock`: the second one to start says "Hermes is already open" and exits.
-`hermes-acp.exe` does not take the lock.
-
-**Versions.** The installer shows the Tauri app's version; `hermes-native`'s own package version
-appears in the native app's About page. `scripts/bump-version.ps1` sets both (since 0.4.5).
-
-**Custom NSIS template** (`nsis/installer.nsi`, set by `bundle ▸ windows ▸ nsis ▸ template`): the
-desktop shortcut is removed from the installer — no "Add desktop shortcut" checkbox on the finish
-page, and silent/passive installs don't create one (the Start menu shortcut is unchanged; the
-uninstaller still cleans up a leftover desktop shortcut from an older install). The file is
-Tauri's own template (copied from `tauri-bundler` at the CLI's version, `tauri-cli-v2.12.4`) with
-those pieces taken out. When the Tauri CLI updates, refresh the copy against the new version's
-template — a stale one can break the bundle — and re-check the changes still read honestly.
-
-`scripts/build-msi.ps1` and `installer/hermes-rs.wxs` are the old WiX MSI for the frozen GPUI
-app; not used for hermes-desktop.
+Unsigned installers make Windows SmartScreen warn about an unknown publisher; code signing is not
+set up.
 
 ## Smoke test before publishing
 
 You can't run the installer against the user's data. Check what you can:
-1. Run the built release exe as your perf instance (`$env:HERMES_PERF_EXE` = the release exe, or
-   rely on perf.ps1 picking `target\claude\release`) and run `smoke.mjs` plus a couple of feature
-   checks.
-2. Confirm the bundle contains the webapp: the NSIS script lists `webapp\index.html`
-   (`target/claude/release/nsis/x64/installer.nsi`).
-3. Give the user a checklist for installing on the other computer (install, start from the Start
-   menu, set up the endpoint, import Hermes sessions, send a prompt).
 
-## What the installer contains
-
-`hermes-desktop.exe` (the app), `hermes-native.exe` (the native app, see above), `webapp\`
-(Hermes's frontend), `notices\`, `hermes.ico` and `hermes-acp.exe`, the console
-program editors (Zed) start for ACP. Tauri bundles every binary of the package next to the main
-one, so `hermes-acp.exe` (`crates/desktop/src/bin/hermes-acp.rs`) needs no setting of its own: a
-`tauri build` builds and ships it. (Check: `<TargetDir>\release\nsis\x64\installer.nsi` has a
-`File ... hermes-acp.exe` line under "Copy external binaries", and `File` lines for
-`hermes-native.exe` and the notices.)
+1. `powershell -NoProfile -File scripts/native/check.ps1` and the test suites in
+   [TESTING.md](TESTING.md) pass on the commit to release.
+2. When the installer exists (CP9.5): build it into `target/claude`, install it to a scratch folder,
+   start it once and confirm shortcuts, icon and the data folder name.
+3. Give the user a checklist for installing on another computer (install, start from the Start
+   menu, set up the endpoint, send a prompt, point an editor at `athena-acp.exe`).
 
 ## Publish (a GitHub Release)
 
 ```powershell
-powershell -File scripts\bump-version.ps1 -Version 0.3.0 -Commit    # the three version numbers
-git push
-powershell -File scripts\release.ps1 [-Notes notes.md] [-Draft]      # checks, builds, publishes
+powershell -NoProfile -File scripts/release.ps1 [-Notes notes.md] [-Draft] [-DryRun] [-SkipBuild] [-TargetDir <folder>]
 ```
 
-`scripts/release.ps1` refuses to start unless: `gh` is installed and signed in, the working tree is
-clean, you are on `main` and it equals `origin/main`, `tauri.conf.json`, `crates/desktop/Cargo.toml`
-and `Cargo.lock` carry the same version, and the tag `v<version>` is free. Then it builds the
-frontend and the installer into `target\release-build` (`-TargetDir` changes it), writes the
-SHA-256 file and runs `gh release create v<version> <installer> <sha256> --target <HEAD>` with
-either `-Notes <file>` or GitHub's generated notes. `-DryRun` runs the checks and prints the `gh`
-command; `-SkipBuild` publishes an installer that is already built (a rerun after a failed upload).
+`release.ps1` stops at the first problem. In order:
+
+1. **Checks** (work today): the version in `crates/native/Cargo.toml` equals `crates/acp/Cargo.toml`
+   and both `Cargo.lock` entries; you are on `main`; the tree is clean; `main` equals `origin/main`
+   (after a fetch); the tag `v<version>` is free locally and on GitHub; the `-Notes` file exists;
+   `gh` is installed and signed in (`-DryRun` skips the `gh` checks).
+2. **Build** (arrives with CP9.5): runs `build-installer.ps1` into `-TargetDir` (default
+   `target\release-build`). Today this step fails with the installer's explanation.
+3. **Publish**: writes `<installer>.sha256` and runs `gh release create v<version> <installer>
+   <sha256> --title "Athena <version>" --target <HEAD>` with `-Notes <file>`, or GitHub's generated
+   notes.
+
+`-DryRun` runs the checks that need no `gh`, builds nothing and prints the `gh` command. `-SkipBuild`
+publishes an installer already in `-TargetDir` (a rerun after a failed upload). `-Draft` creates
+the release unpublished for a last look on github.com.
 
 Notes:
+
 - A release is made from a pushed `main`, so "built from" is always a commit anyone can check out.
 - Versions are used once: a mistaken release is edited or deleted on GitHub (delete its tag too:
   `git push origin --delete v<version>`), then the next one gets a new number.
-- Binaries live in the release's assets, not in git: the repository stops growing by ~22 MB per
-  installer.
-- Not done yet: building the release in GitHub Actions on a tag push (would need the Hermes clone at
-  `HERMES_COMMIT`, Node, Rust 1.98.1 and the same two build commands), and Tauri's in-app updater.
-
-## Updating Hermes before a release
-
-See [PORTING.md](../PORTING.md#updating-hermes): report, port, patches, prompts, pin, rebuild,
-check the missing-call log, check hiding. One commit per Hermes update.
+- Binaries live in the release's assets, not in git.
+- Not done: building the release in GitHub Actions on a tag push, and an in-app updater.
+- The repository rename (folder and GitHub repo to `athena`) is the user's, planned in CP9.5; the
+  release scripts do not depend on the repository's name.

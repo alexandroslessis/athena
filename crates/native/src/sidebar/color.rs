@@ -8,7 +8,7 @@
 //! characters such as full-width letters.)
 //!
 //! The choice is presentation, not data: it lives in `native-ui.json` (`sidebar_list.colors`,
-//! project id -> name), not in the store (frozen schema, ground rule 6) and not in a second side
+//! project id -> name), not in the store (frozen schema, ground rule 4) and not in a second side
 //! file.
 //!
 //! t3code: `apps/web/src/projectIdentity.ts` (`projectMonogram`, `projectColor`),

@@ -1,8 +1,7 @@
 //! What the approval guard says about a whole `run_script` script (CP10.1).
 //!
-//! the `execute_code` runs Python that calls the own tools over RPC and
-//! has no approval step for the script text. This is ours (AGENTS.md rule 1 row
-//! `diverged`).
+//! The agent this grew out of has an `execute_code` that runs Python calling its own tools over
+//! RPC, with no approval step for the script text. This is ours (AGENTS.md rule 2).
 //!
 //! The terminal guard (`approval.rs`) reads one command. A script is many commands in a language
 //! that can build more of them at run time, so the question changes from "is this line

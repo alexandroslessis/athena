@@ -214,7 +214,7 @@ pub fn review_message(memory: bool, skills: bool, focus: Option<&str>) -> String
     )
 }
 
-// --- The evidence review (ours: docs/backend/PHASES.md Phase 7) -----------------------------
+// --- The evidence review (ours: the Backend v2 plan Phase 7) -----------------------------
 //
 // The review gets an evidence packet (signals with excerpts, skills, memory) in
 // place of the conversation, has no tools, and answers with one JSON object the runtime

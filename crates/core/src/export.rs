@@ -1,5 +1,4 @@
-//! `/save`: a conversation as a file, in Markdown or HTML (JSON is the transcript shape: the
-//! page's side builds it, `crates/desktop/src/export.rs`), optionally with secrets masked, and the
+//! `/save`: a conversation as a file, in Markdown or HTML, optionally with secrets masked, and the
 //! file name it suggests.
 
 use athena_store::SessionRecord;

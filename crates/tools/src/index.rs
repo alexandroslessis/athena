@@ -27,7 +27,7 @@
 //!   background thread refreshes it (writes never wait). [`LocalIndex::query`] refreshes first when
 //!   it is dirty, so it never answers from before a write. The runtime also marks it dirty at startup.
 //! - **Threads.** Everything here is blocking SQLite: call it from `spawn_blocking` (the `*_async`
-//!   wrappers do) or a plain thread, never from an async worker (ground rule 7).
+//!   wrappers do) or a plain thread, never from an async worker (ground rule 5).
 //! - **Escaping.** User text never reaches `MATCH` as written: it is cut into lowercase
 //!   alphanumeric tokens, stopwords dropped, and each token is sent as a quoted phrase, joined with
 //!   `OR`. A quoted token can't be an operator (`NEAR`, `AND`, `*`, `:`, `-`, `(`).

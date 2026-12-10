@@ -1293,7 +1293,7 @@ pub(super) mod tests {
     fn goldens() {
         let f = bundled();
         let report = f.index.refresh().unwrap();
-        assert!(report.added >= 37, "{report:?}");
+        assert!(report.added >= 36, "{report:?}");
         let mut failures = Vec::new();
         for (message, expected) in GOLDENS {
             let hits = f
@@ -2196,7 +2196,7 @@ pub(super) mod tests {
         let f = bundled();
         let index = f.index.clone();
         let report = index.refresh_async().await.unwrap();
-        assert!(report.added >= 37);
+        assert!(report.added >= 36);
         let hits = index
             .query_async(q("search arxiv papers"), Limits::default())
             .await

@@ -8,7 +8,7 @@
 
 <mandatory_tool_use>
 NEVER answer these from memory or mental computation — ALWAYS use a tool:
-- Arithmetic, math, calculations → use terminal or execute_code
+- Arithmetic, math, calculations → use terminal or run_script
 - Hashes, encodings, checksums → use terminal (e.g. sha256sum, base64)
 - Current time, date, timezone → use terminal (e.g. date)
 - System state: OS, CPU, memory, disk, ports, processes → use terminal

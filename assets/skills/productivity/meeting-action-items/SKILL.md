@@ -8,7 +8,7 @@ platforms: [linux, macos, windows]
 metadata:
   athena:
     tags: [Meetings, Action-Items, Follow-Up, Productivity]
-    related_skills: [teams-meeting-pipeline, google-workspace, notion]
+    related_skills: [google-workspace]
 ---
 
 # Meeting Action Items

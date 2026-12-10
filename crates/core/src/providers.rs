@@ -54,12 +54,12 @@ fn positive_u32_or_none<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option
 pub struct ModelChoice {
     pub provider: String,
     pub model: String,
-    /// The job's own reasoning effort (Settings ▸ Model ▸ Auxiliary); ours, the GPUI app has none.
+    /// The job's own reasoning effort (Settings ▸ Models ▸ Side jobs).
     #[serde(default)]
     pub effort: Option<String>,
 }
 
-/// The side-job models (Settings ▸ Model ▸ Auxiliary, `aux_models.rs`; the GPUI app's names).
+/// The side-job models (Settings ▸ Models ▸ Side jobs, `aux_models.rs`; the GPUI app's names).
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct AuxModels {
     #[serde(default)]

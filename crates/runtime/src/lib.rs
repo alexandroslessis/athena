@@ -81,7 +81,7 @@ impl ProviderConfig {
             Some(key) if !key.is_empty() => AuthMethod::BearerToken(key.clone()),
             _ => AuthMethod::NoAuth,
         };
-        Ok(ApiClient::new_with_tls(self.base_url.trim_end_matches('/').to_string(), auth, None)?
+        Ok(ApiClient::new(self.base_url.trim_end_matches('/').to_string(), auth)?
             .with_provider_id(self.id.clone()))
     }
 
@@ -121,7 +121,7 @@ impl ProviderConfig {
         let root = base.strip_suffix("/v1");
         if local || (root.is_some() && models.iter().any(|m| m.context_length.is_none())) {
             let root = root.unwrap_or(base).to_string();
-            let root = ApiClient::new_with_tls(root, AuthMethod::NoAuth, None)?;
+            let root = ApiClient::new(root, AuthMethod::NoAuth)?;
             if !athena_llm::discovery::enrich_from_ollama(&root, &mut models).await
                 && local
                 && !athena_llm::discovery::enrich_from_lmstudio(&root, &mut models).await
@@ -177,7 +177,7 @@ struct SmartGuard {
     llm: Arc<dyn Provider>,
     model: String,
     base_url: String,
-    /// The approval model's own effort (Settings ▸ Model ▸ Auxiliary); off when unset.
+    /// The approval model's own effort (Settings ▸ Models ▸ Side jobs); off when unset.
     effort: Option<String>,
     /// The quota governor and the id of the provider the judge calls; `None` = no accounting.
     governor: Option<(governor::Governor, String)>,
@@ -506,7 +506,7 @@ pub struct Runtime {
     last_activity: Arc<Mutex<std::time::Instant>>,
     /// The `delegate_task` children running now (the page lists, steers and stops them).
     subagents: Arc<subagents::Subagents>,
-    /// Tools the user switched off (Capabilities ▸ Tools); each turn takes them as it starts.
+    /// Tools the user switched off (Settings ▸ Tools); each turn takes them as it starts.
     disabled_tools: Mutex<std::collections::HashSet<String>>,
     /// The knobs now (the config's `budget`): each turn and each new session takes them as it
     /// starts.
@@ -2588,7 +2588,7 @@ impl Runtime {
         Ok(answer.trim().to_string())
     }
 
-    /// Tools the user switched off (Capabilities ▸ Tools), from the next turn on: not offered to
+    /// Tools the user switched off (Settings ▸ Tools), from the next turn on: not offered to
     /// the model (nor to subagents), and refused if called anyway.
     pub fn set_disabled_tools(&self, tools: impl IntoIterator<Item = String>) {
         *self.disabled_tools.lock() = tools.into_iter().collect();

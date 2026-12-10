@@ -1,4 +1,4 @@
-//! The core tools an agent session gets, served through goose-agent's `ToolProvider` trait.
+//! The core tools an agent session gets, served through athena_agent's `ToolProvider` trait.
 //!
 //! One [`SessionTools`] exists per agent session and lives across turns: it owns the session's
 //! persistent shell, background processes, todo list and the file-read state that guards

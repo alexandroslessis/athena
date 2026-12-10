@@ -144,9 +144,7 @@ where
             .filter(|message| message.is_agent_visible())
             .flat_map(|message| message.content.iter())
             .filter_map(MessageContent::as_tool_request)
-            .filter(|request| {
-                !request.was_executed_externally() && !answered.contains(request.id.as_str())
-            })
+            .filter(|request| !answered.contains(request.id.as_str()))
             .cloned()
             .collect::<Vec<_>>();
         if pending.is_empty() {

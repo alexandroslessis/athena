@@ -29,7 +29,7 @@ async fn main() -> anyhow::Result<()> {
 
     let provider = OpenAiCompatibleProvider::new(
         "dev".into(),
-        ApiClient::new_with_tls(base_url, auth, None)?,
+        ApiClient::new(base_url, auth)?,
         String::new(),
     );
     let mut stream = provider

@@ -1,15 +1,13 @@
-//! Settings ▸ Model ▸ Auxiliary: which model runs each side job. Four of the slots are jobs
-//! athena runs: compression (context summaries), approval (judging flagged commands under
-//! smart approvals), title generation and the background review (memories and skills after a
-//! turn). Each follows the session's model ("auto") until a model is picked for it, with its own
-//! reasoning effort if one is chosen.
+//! Settings ▸ Models ▸ Side jobs: which model runs each side job. There are four: compression
+//! (context summaries), approval (judging flagged commands under smart approvals), title
+//! generation and the background review (memories and skills after a turn). Each follows the
+//! session's model ("auto") until a model is picked for it, with its own reasoning effort if one
+//! is chosen.
 //!
-//! The choices live in `config.json` `aux_models` (the GPUI app's place and names: `compression`,
-//! `approval`, `titles`, `review`), each `{provider, model, effort?}`, so both apps agree. Other
-//! slots (vision, MCP, the skills hub, voice, kanban, the curator's consolidation) are jobs
-//! this backend doesn't run with a model.
+//! The choices live in `config.json` `aux_models` (keys `compression`, `approval`, `titles`,
+//! `review`), each `{provider, model, effort?}`.
 //!
-//! Athena, diverged (backend v2 Phase 4): [`local_servers`] / [`use_local`] are ours, not
+//! Athena, diverged (backend v2 Phase 4): [`local_servers`] / [`use_local`] are ours.
 //! The contract: one click puts every side job on a local model server so they stop costing
 //! requests on the main provider's quota.
 //!
@@ -22,7 +20,7 @@ use serde_json::{Value, json};
 use crate::providers::{ModelChoice, Settings};
 
 /// One side job: the slot name, its key in `config.json` `aux_models`, and, for a slot the
-/// page doesn't list itself, the label and hint it shows (as for a plugin's task).
+/// page doesn't list itself, the label and hint it shows.
 pub struct Task {
     pub slot: &'static str,
     pub key: &'static str,

@@ -128,8 +128,8 @@ pub fn set_curator_paused(skills: &SkillStore, paused: bool) {
 
 /// The model the per-cluster curator (backend v2 Phase 8) asks, when the knobs say it runs
 /// (`budget.curator_mode`: the `requests` profile's): the curator's own model if one is set in
-/// `config.json` (`aux_models.curator`), else the background review's (Settings ▸ Model ▸
-/// Auxiliary), else the main model. Its requests count as `curator` in the ledger and the governor
+/// `config.json` (`aux_models.curator`), else the background review's (Settings ▸ Models ▸
+/// Side jobs), else the main model. Its requests count as `curator` in the ledger and the governor
 /// holds them back below 20% of the day's quota. `None` under the other profiles: today's curator
 /// runs without a model here (the deterministic archive pass only).
 pub fn curator_model(runtime: &Runtime, data_dir: &Path) -> Option<CuratorModel> {

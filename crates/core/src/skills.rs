@@ -1,4 +1,4 @@
-//! Capabilities ▸ Skills: the installed skills, their on/off switches, and reading, creating
+//! Settings ▸ Skills: the installed skills, their on/off switches, and reading, creating
 //! and editing them from the app.
 //!
 //! The skill hub (`/api/skills/hub/*`, `tools/skills_hub*.py`) isn't ported: the gateway's routes

@@ -595,7 +595,7 @@ impl SkillStore {
         Ok(ops)
     }
 
-    /// A write the user makes in the app (create or edit from Capabilities ▸ Skills): applied
+    /// A write the user makes in the app (create or edit from Settings ▸ Skills): applied
     /// without the write-approval queue, which is for the agent's writes (the dashboard
     /// `POST /api/skills` / `PUT /api/skills/content`, "an authenticated dashboard write IS the
     /// user").

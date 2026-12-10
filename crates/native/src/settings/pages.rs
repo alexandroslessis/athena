@@ -947,7 +947,7 @@ fn maintenance(ctx: &Ctx) -> Vec<GroupSpec> {
                     ctx,
                     "curator.auto_apply",
                     "Apply its proposals without asking",
-                    "Merge near-duplicate skills and repair the ones that often go wrong at once. Off: every proposal waits in Skills ▸ Pending for you.",
+                    "Merge near-duplicate skills and repair the ones that often go wrong at once. Off: every proposal waits in Staging for you.",
                 ),
                 run,
             ],
@@ -1033,7 +1033,7 @@ fn about(ctx: &Ctx) -> Vec<GroupSpec> {
             "notices",
             "Third-party notices",
             vec![RowSpec::new("about.notices", "Notices")
-                .describe("What this app contains of other projects (Zed, goose, models.dev, GPUI Kit and the crates it builds on, and the MIT-licensed prompts and skills) and their licences.")
+                .describe("What this app contains of other projects (Zed, Goose, models.dev, GPUI Kit and the crates it builds on, and the MIT-licensed prompts and skills) and their licences.")
                 .buttons(vec![ButtonSpec::new("copy", "Copy the notices", Look::Outline)])
                 .keywords("licences licenses open source credits")],
         ),

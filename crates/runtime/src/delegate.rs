@@ -78,7 +78,7 @@ pub struct Delegator {
     pub mcp: Arc<crate::mcp::McpManager>,
     /// The running children, for the page to list, steer and stop (`subagents.rs`).
     pub subagents: Arc<crate::subagents::Subagents>,
-    /// Tools the user switched off (Capabilities ▸ Tools), for children too.
+    /// Tools the user switched off (Settings ▸ Tools), for children too.
     pub disabled: Arc<std::collections::HashSet<String>>,
     /// The quota governor and the provider the children call: delegation stops when the daily
     /// request quota is nearly gone.

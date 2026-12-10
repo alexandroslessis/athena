@@ -57,10 +57,9 @@ async fn streams_text_and_reassembles_a_tool_call() {
         .mount(&server)
         .await;
 
-    let client = ApiClient::new_with_tls(
+    let client = ApiClient::new(
         format!("{}/v1", server.uri()),
         AuthMethod::BearerToken("test-key".into()),
-        None,
     )
     .unwrap();
     let provider = OpenAiCompatibleProvider::new("test".into(), client, String::new());

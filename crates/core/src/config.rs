@@ -52,12 +52,12 @@ pub fn defaults() -> Value {
         // On by default: a coding harness keeps a way back from the agent's
         // edits, as Claude Code does. Settings ▸ Safety ▸ Checkpoints switches it.
         // The skills curator (backend v2 Phase 8): `auto_apply` applies its merge and repair
-        // proposals at once, through the same checks as an approval; off, they wait in Capabilities
-        // ▸ Skills ▸ Pending.
+        // proposals at once, through the same checks as an approval; off, they wait in Settings
+        // ▸ Staging.
         "curator": {"auto_apply": false},
         "checkpoints": {"enabled": true},
         "stt": {"enabled": false},
-        // Settings ▸ Sessions: hide sessions idle this many days (`archive.rs`); off by default.
+        // Settings ▸ Archived threads: hide sessions idle this many days (`archive.rs`); off by default.
         "sessions": {"auto_archive": false, "auto_archive_days": 3},
         // The built-in memory (MEMORY.md, USER.md), applied to new sessions.
         "memory": {

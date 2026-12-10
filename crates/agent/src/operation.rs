@@ -212,21 +212,6 @@ pub trait MachineEffect {
 pub enum ConversationEffect {
     AppendMessage(Message),
     ReplaceConversation(Conversation),
-    PatchToolRequestMeta {
-        tool_call_id: String,
-        patch: serde_json::Value,
-    },
-    SetMessageOperationNote {
-        message_id: String,
-        operation: String,
-        key: String,
-        value: serde_json::Value,
-    },
-    SetMessageVisibility {
-        message_id: String,
-        user_visible: bool,
-        agent_visible: bool,
-    },
 }
 
 impl MachineEffect for ConversationEffect {
@@ -241,7 +226,6 @@ impl MachineEffect for ConversationEffect {
                 }
                 return;
             }
-            _ => return,
         };
         for message in messages {
             if message.id.is_none() {

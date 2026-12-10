@@ -42,7 +42,7 @@ you later when the environment changes):\n  \
 mismatches, 'command not found', unconfigured credentials, uninstalled packages. The user can fix \
 these — they are not durable rules.\n  \
 • Negative claims about tools or features ('browser tools do not work', 'X tool is broken', 'cannot \
-use Y from execute_code'). These harden into refusals the agent cites against itself for months \
+use Y from run_script'). These harden into refusals the agent cites against itself for months \
 after the actual problem was fixed.\n  \
 • Session-specific transient errors that resolved before the conversation ended. If retrying \
 worked, the lesson is the retry pattern, not the original failure.\n  \

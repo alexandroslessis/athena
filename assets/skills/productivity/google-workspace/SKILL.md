@@ -33,7 +33,7 @@ Gmail, Calendar, Drive, Contacts, Sheets, and Docs — through Athena-managed OA
 ## First-Time Setup
 
 The setup is fully non-interactive — you drive it step by step so it works
-on CLI, Telegram, Discord, or any platform.
+in the chat, with the user answering in their own messages.
 
 Run the setup script with Python that has the Google client libraries
 (`google-api-python-client`, `google-auth-oauthlib`, `google-auth-httplib2`):

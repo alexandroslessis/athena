@@ -276,10 +276,9 @@ mod tests {
 
     #[test]
     fn max_retries_is_the_default_until_set() {
-        let client = ApiClient::new_with_tls(
+        let client = ApiClient::new(
             "http://localhost:1/v1".to_string(),
             crate::api_client::AuthMethod::NoAuth,
-            None,
         )
         .unwrap();
         let provider = OpenAiCompatibleProvider::new("p".into(), client, String::new());
@@ -418,10 +417,9 @@ mod tests {
     fn build_request_respects_non_streaming_mode() {
         let provider = OpenAiCompatibleProvider::new(
             "test".to_string(),
-            ApiClient::new_with_tls(
+            ApiClient::new(
                 "http://localhost".to_string(),
                 super::super::api_client::AuthMethod::NoAuth,
-                None,
             )
             .unwrap(),
             String::new(),
@@ -455,7 +453,7 @@ mod tests {
 
         let provider = OpenAiCompatibleProvider::new(
             "test".to_string(),
-            ApiClient::new_with_tls(server.uri(), crate::api_client::AuthMethod::NoAuth, None)
+            ApiClient::new(server.uri(), crate::api_client::AuthMethod::NoAuth)
                 .unwrap(),
             String::new(),
         )
@@ -483,7 +481,7 @@ mod tests {
 
         let provider = OpenAiCompatibleProvider::new(
             "test".to_string(),
-            ApiClient::new_with_tls(server.uri(), crate::api_client::AuthMethod::NoAuth, None)
+            ApiClient::new(server.uri(), crate::api_client::AuthMethod::NoAuth)
                 .unwrap(),
             String::new(),
         )
@@ -523,7 +521,7 @@ mod tests {
 
         let provider = OpenAiCompatibleProvider::new(
             "test".to_string(),
-            ApiClient::new_with_tls(server.uri(), crate::api_client::AuthMethod::NoAuth, None)
+            ApiClient::new(server.uri(), crate::api_client::AuthMethod::NoAuth)
                 .unwrap(),
             String::new(),
         )

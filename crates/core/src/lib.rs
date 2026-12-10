@@ -25,7 +25,7 @@
 //! | `aux_models.rs`, `fallback.rs` | the side jobs' models (and "use a local model"), the fallback chain |
 //! | `settings.rs` | Settings put on the runtime, the model picker and switching, a model's window, a session's provider, a turn's options |
 //! | `usage.rs` | the status bar's usage, generation speed, the request ledger's numbers, activity |
-//! | `toolsets.rs`, `skills.rs`, `profiles.rs` | Capabilities ▸ Tools and Skills, the SOUL.md editor |
+//! | `toolsets.rs`, `skills.rs` | Settings ▸ Tools and Skills |
 //! | `maintenance.rs` | the skills curator (run, schedule, pause), the built-in memory files, background actions |
 //! | `staging.rs`, `learning.rs` | the writes waiting for review, the Star map |
 //! | `git.rs` | running `git` quietly |
@@ -56,7 +56,6 @@ pub mod memory;
 pub mod model_overrides;
 pub mod open_file;
 pub mod paths;
-pub mod profiles;
 pub mod project_data;
 pub mod projects;
 pub mod providers;
@@ -161,7 +160,7 @@ impl Core {
     /// record's keys (`apply_settings`: approvals, sandbox, ledger limits, budget, checkpoints,
     /// memory, switched-off tools), the auto-archive sweep when it is on, the scheduled curator
     /// when `background` (the desktop app and the native UI; not the ACP agent, which may run
-    /// beside the desktop app on the same folder), and the skills switched off in Capabilities ▸
+    /// beside the desktop app on the same folder), and the skills switched off in Settings ▸
     /// Skills. Blocking (files and the store): call it off the async workers.
     pub fn start(&self, background: bool) {
         self.apply_settings();

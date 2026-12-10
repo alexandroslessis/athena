@@ -333,13 +333,13 @@ impl Core {
                     .unwrap_or(defaults.project_char_limit),
                 write_approval: flag("write_approval", defaults.write_approval),
             });
-        // The tools switched off in Capabilities ▸ Tools.
+        // The tools switched off in Settings ▸ Tools.
         let off = crate::toolsets::disabled_toolsets(&config.value(crate::toolsets::CONFIG_KEY));
         self.runtime
             .set_disabled_tools(crate::toolsets::disabled_tools(&off));
     }
 
-    /// Settings ▸ Sessions' auto-archive (`archive.rs`): when it's on, sessions idle for
+    /// Settings ▸ Archived threads' auto-archive (`archive.rs`): when it's on, sessions idle for
     /// `sessions.auto_archive_days` go to the archive (at most once a day). Blocking.
     pub fn sweep_archive(&self) {
         let sessions = self.config.value("sessions");
@@ -408,8 +408,8 @@ impl Core {
     }
 
     /// What every turn of a session runs with: its model's window (so compression starts in
-    /// time for a small local model) and the side jobs' models (Settings ▸ Model ▸ Auxiliary),
-    /// the effort, vision support and the fallback chain (Settings ▸ Model ▸ Fallbacks).
+    /// time for a small local model) and the side jobs' models (Settings ▸ Models ▸ Side jobs),
+    /// the effort, vision support and the fallback chain (Settings ▸ Models ▸ Fallbacks).
     pub fn turn_options(&self, session: &str) -> TurnOptions {
         let settings = Settings::load(&self.data_dir);
         let record = self.runtime.store().session(session).ok().flatten();
@@ -420,7 +420,7 @@ impl Core {
             // "ultra" is the own step above max: the wire has no more than max.
             .map(|e| if e == "ultra" { "max".to_string() } else { e });
         let mut aux = crate::aux_models::runtime_models(&settings, &context);
-        // "Inherit main model effort" (the Auxiliary page's default): compression and the
+        // "Inherit main model effort" (the side jobs' default): compression and the
         // background review think as hard as the chat. The approval judge and titles keep
         // reasoning off unless picked.
         for job in [&mut aux.compression, &mut aux.review]
@@ -438,7 +438,7 @@ impl Core {
                 .as_ref()
                 .is_some_and(|r| self.sends_images(&r.provider, &r.model)),
             aux,
-            // Settings ▸ Model ▸ Fallbacks (`fallback.rs`): the providers a request moves to when
+            // Settings ▸ Models ▸ Fallbacks (`fallback.rs`): the providers a request moves to when
             // the main one cannot serve it.
             fallback: crate::fallback::resolve(
                 &self.config.value("fallback_providers"),

@@ -348,22 +348,6 @@ pub trait Provider: Send + Sync {
         Ok(model_info_for_provider_model(self.get_name(), model_name))
     }
 
-    /// Whether the provider manages its own conversation context (e.g. CLI
-    /// wrappers like Claude Code or Gemini CLI). When true, goose-side
-    /// context management such as tool-pair summarization is skipped because
-    /// the provider's internal state is the source of truth.
-    fn manages_own_context(&self) -> bool {
-        false
-    }
-
-    fn uses_local_session_naming(&self) -> bool {
-        self.manages_own_context()
-    }
-
-    fn supports_builtin_tools(&self) -> bool {
-        !self.manages_own_context()
-    }
-
     async fn refresh_credentials(&self) -> Result<(), ProviderError> {
         Err(ProviderError::NotImplemented(
             "credential refresh not supported by this provider".to_string(),

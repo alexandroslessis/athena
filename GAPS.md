@@ -23,6 +23,8 @@ These came out of the Phase 8 trial. Each has a default that is in place now; sa
 | D5 | Backup of `sessions.db` | Copies the file | Also run `PRAGMA integrity_check` on the copy |
 | D6 | The default mode of a new thread | A new thread starts in Accept edits (the default `approvals.mode` "manual" maps to it; "smart" gives Auto, "off" YOLO); the Approvals row was removed, so `approvals.mode` is reachable only by editing `desktop-config.json`. A mode picked in the composer is forgotten when the thread is unloaded (a restart, a move to another project) | The composer's pick becomes the default, or bring back a "Default mode" row |
 | D7 | Window buttons under the settings modal | A click on the dimmed title bar closes the modal first | The buttons act at once |
+| D8 | Bundled skills whose main step needs a tool Athena lacks: `baoyu-infographic` (`image_generate`), `product-price-monitor` and `competitor-news-monitor` (`cronjob`, GAPS 3.6) | Bundled as they are | Remove them, or rewrite them for what Athena has |
+| D9 | Code with no caller (found 2026-12-10): the CP0.1 spike window (`--spike`, `spike.rs` and `fake.rs`, about 900 lines), `athena_core`'s `gh_auth`, `ship_info`, `pr_list`, `create_pr`, `complete_command`, `dispatch_command`, `subagent_tail`, `drop_questions`, `live_sessions`; comments that still describe the retired Tauri page and the GPUI-era app | Kept | Delete them (and reword the comments) |
 
 ## 2. Planned follow-up
 

@@ -192,7 +192,7 @@ impl Core {
             .context("the archive's thread stopped")
     }
 
-    /// Archives or restores a session (the sidebar, a shortcut, Settings ▸ Sessions). An
+    /// Archives or restores a session (the sidebar, a shortcut, Settings ▸ Archived threads). An
     /// archived session leaves the pins. `Ok(false)`: no such session.
     /// Blocking.
     pub fn set_archived(&self, id: &str, archived: bool) -> Result<bool> {
@@ -213,7 +213,7 @@ impl Core {
         self.archive.reopened(id);
     }
 
-    /// The idle sweep (Settings ▸ Sessions' auto-archive): unpinned sessions idle `days` or more,
+    /// The idle sweep (Settings ▸ Archived threads' auto-archive): unpinned sessions idle `days` or more,
     /// not running a turn, go to the archive, at most once a day. Returns the ids it archived.
     /// Blocking.
     pub fn auto_archive(&self, days: f64) -> Vec<String> {

@@ -21,7 +21,3 @@ tokio-util.workspace = true
 tracing.workspace = true
 tracing-futures.workspace = true
 uuid.workspace = true
-
-[dev-dependencies]
-schemars.workspace = true
-tempfile = "3.10.1"

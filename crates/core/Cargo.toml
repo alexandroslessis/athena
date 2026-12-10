@@ -20,7 +20,6 @@ futures.workspace = true
 # and version the native UI already uses (no SVG, nothing fetched).
 image = { version = "0.25.1", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
 keyring = { version = "3.6.3", features = ["windows-native"] }
-rusqlite.workspace = true
 sha2 = "0.10"
 portable-pty = "0.9"
 athena_agent.workspace = true

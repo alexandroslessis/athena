@@ -1,4 +1,4 @@
-//! Capabilities ▸ Tools: the agent's tools in the toolsets, each switchable. A toolset switched
+//! Settings ▸ Tools: the agent's tools in the toolsets, each switchable. A toolset switched
 //! off is kept in `desktop-config.json` (`disabled_toolsets`) and its tools are neither offered to the model
 //! nor run, from the next turn on (subagents included).
 //!

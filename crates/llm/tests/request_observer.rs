@@ -46,10 +46,9 @@ fn ok_stream() -> ResponseTemplate {
 }
 
 fn provider_for(server: &MockServer) -> OpenAiCompatibleProvider {
-    let client = ApiClient::new_with_tls(
+    let client = ApiClient::new(
         format!("{}/v1", server.uri()),
         AuthMethod::BearerToken("k".into()),
-        None,
     )
     .unwrap()
     .with_provider_id("test");
@@ -104,7 +103,7 @@ async fn a_streaming_request_is_observed_once_with_its_labels() {
 #[tokio::test]
 async fn every_retry_attempt_is_observed() {
     // No backoff sleeps between the attempts (read by the retry layer).
-    unsafe { std::env::set_var("GOOSE_PROVIDER_SKIP_BACKOFF", "true") };
+    unsafe { std::env::set_var("ATHENA_PROVIDER_SKIP_BACKOFF", "true") };
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/v1/chat/completions"))

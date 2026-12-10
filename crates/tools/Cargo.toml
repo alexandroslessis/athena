@@ -15,7 +15,6 @@ base64.workspace = true
 image.workspace = true
 async-trait.workspace = true
 dirs.workspace = true
-futures.workspace = true
 chrono = { workspace = true, features = ["clock"] }
 athena_agent.workspace = true
 athena_llm.workspace = true

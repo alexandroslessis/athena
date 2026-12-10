@@ -194,13 +194,13 @@ fn a_library_of_thousands_is_cut_to_the_cap() {
     );
 }
 
-/// The skills the app bundles (38 since CP9.4, our own `athena-tools-guide` and `athena` among them): none clusters, and the
+/// The skills the app bundles (36 since `dogfood` and `sdlc-review` left on 2026-12-10, our own `athena-tools-guide` and `athena` among them): none clusters, and the
 /// most similar pair stays far under the threshold.
 #[test]
 fn bundled_skills_do_not_cluster() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/skills");
     let docs = docs_of(&root);
-    assert!(docs.len() >= 37, "{} bundled skills", docs.len());
+    assert!(docs.len() >= 36, "{} bundled skills", docs.len());
     let (best, a, b) = cluster::most_similar(&docs).unwrap();
     println!(
         "bundled: {} skills, most similar pair {best:.3}: {a} / {b}",

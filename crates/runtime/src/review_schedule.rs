@@ -50,7 +50,7 @@
 //!   one (the runtime alone, tests) the last turn's route in this process is used.
 //!
 //! What it learned is reported through `UserBridge::review_finished` (the desktop logs it, as for
-//! the agentic review; staged items show in Settings ▸ Memory / Capabilities ▸ Skills ▸ Pending).
+//! the agentic review; staged items show in Settings ▸ Staging).
 //! No page event: the page has none for a background review's result.
 
 use std::collections::{HashMap, VecDeque};

@@ -23,9 +23,9 @@ const INHERITED_SESSION_PARAM_KEYS: &[&str] = &[
     "preserve_unsigned_thinking",
 ];
 
-/// Request params goose consumes itself: formats that forward unknown params into
+/// Request params this crate consumes itself: formats that forward unknown params into
 /// the payload must skip these, or the provider gets an unrecognized wire parameter.
-pub fn is_goose_internal_request_param(key: &str) -> bool {
+pub fn is_internal_request_param(key: &str) -> bool {
     matches!(
         key,
         "thinking_effort"
@@ -385,18 +385,6 @@ impl ModelConfig {
         self
     }
 
-    /// Clamp the prompt-cache TTL back to the provider default (5m).
-    /// Burst-only surfaces (headless runs, subagents, scheduled recipes) call
-    /// this so a user-level 1h opt-in never pays the 2x cache-write premium on
-    /// workloads that finish in one burst and cannot idle.
-    pub fn with_cache_ttl_clamped(self) -> Self {
-        if self.cache_ttl().is_some_and(|ttl| ttl != "5m") {
-            self.with_cache_ttl("5m")
-        } else {
-            self
-        }
-    }
-
     pub fn cache_ttl(&self) -> Option<String> {
         self.request_param::<String>("cache_ttl")
     }
@@ -424,14 +412,6 @@ mod tests {
     }
 
     #[test]
-    fn cache_ttl_clamp_resets_one_hour_to_default() {
-        let config = ModelConfig::new("claude-sonnet-4-5")
-            .with_cache_ttl("1h")
-            .with_cache_ttl_clamped();
-        assert_eq!(config.cache_ttl().as_deref(), Some("5m"));
-    }
-
-    #[test]
     fn without_cache_ttl_removes_the_param_and_empty_map() {
         let config = ModelConfig::new("claude-sonnet-4-5")
             .with_cache_ttl("1h")
@@ -454,12 +434,6 @@ mod tests {
             config.request_param::<String>("thinking_effort").as_deref(),
             Some("high")
         );
-    }
-
-    #[test]
-    fn cache_ttl_clamp_leaves_unset_ttl_absent() {
-        let config = ModelConfig::new("claude-sonnet-4-5").with_cache_ttl_clamped();
-        assert!(config.cache_ttl().is_none());
     }
 
     #[test]
@@ -623,14 +597,6 @@ mod tests {
 
         #[test]
         fn effort_suffix_stripped_from_model_name() {
-            let _guard = env_lock::lock_env([
-                ("GOOSE_THINKING_EFFORT", None::<&str>),
-                ("GOOSE_MAX_TOKENS", None::<&str>),
-                ("GOOSE_TEMPERATURE", None::<&str>),
-                ("GOOSE_CONTEXT_LIMIT", None::<&str>),
-                ("GOOSE_TOOLSHIM", None::<&str>),
-                ("GOOSE_TOOLSHIM_OLLAMA_MODEL", None::<&str>),
-            ]);
             let config = ModelConfig::new("o3-mini-high");
             assert_eq!(config.model_name, "o3-mini");
             assert_eq!(config.thinking_effort(), Some(ThinkingEffort::High));
@@ -638,14 +604,6 @@ mod tests {
 
         #[test]
         fn none_suffix_stripped_from_model_name() {
-            let _guard = env_lock::lock_env([
-                ("GOOSE_THINKING_EFFORT", Some("high")),
-                ("GOOSE_MAX_TOKENS", None::<&str>),
-                ("GOOSE_TEMPERATURE", None::<&str>),
-                ("GOOSE_CONTEXT_LIMIT", None::<&str>),
-                ("GOOSE_TOOLSHIM", None::<&str>),
-                ("GOOSE_TOOLSHIM_OLLAMA_MODEL", None::<&str>),
-            ]);
             let config = ModelConfig::new("o3-mini-none");
             assert_eq!(config.model_name, "o3-mini");
             assert_eq!(config.thinking_effort(), Some(ThinkingEffort::Off));
@@ -653,14 +611,6 @@ mod tests {
 
         #[test]
         fn xhigh_suffix_stripped_from_model_name() {
-            let _guard = env_lock::lock_env([
-                ("GOOSE_THINKING_EFFORT", Some("low")),
-                ("GOOSE_MAX_TOKENS", None::<&str>),
-                ("GOOSE_TEMPERATURE", None::<&str>),
-                ("GOOSE_CONTEXT_LIMIT", None::<&str>),
-                ("GOOSE_TOOLSHIM", None::<&str>),
-                ("GOOSE_TOOLSHIM_OLLAMA_MODEL", None::<&str>),
-            ]);
             let config = ModelConfig::new("gpt-5.4-xhigh");
             assert_eq!(config.model_name, "gpt-5.4");
             assert_eq!(config.thinking_effort(), Some(ThinkingEffort::Max));
@@ -668,14 +618,6 @@ mod tests {
 
         #[test]
         fn effort_suffix_not_stripped_when_thinking_effort_set() {
-            let _guard = env_lock::lock_env([
-                ("GOOSE_THINKING_EFFORT", None::<&str>),
-                ("GOOSE_MAX_TOKENS", None::<&str>),
-                ("GOOSE_TEMPERATURE", None::<&str>),
-                ("GOOSE_CONTEXT_LIMIT", None::<&str>),
-                ("GOOSE_TOOLSHIM", None::<&str>),
-                ("GOOSE_TOOLSHIM_OLLAMA_MODEL", None::<&str>),
-            ]);
             let mut params = HashMap::new();
             params.insert("thinking_effort".to_string(), serde_json::json!("low"));
             let mut config = ModelConfig::new("o3-mini-high");
@@ -691,42 +633,18 @@ mod tests {
 
         #[test]
         fn no_suffix_no_change() {
-            let _guard = env_lock::lock_env([
-                ("GOOSE_THINKING_EFFORT", None::<&str>),
-                ("GOOSE_MAX_TOKENS", None::<&str>),
-                ("GOOSE_TEMPERATURE", None::<&str>),
-                ("GOOSE_CONTEXT_LIMIT", None::<&str>),
-                ("GOOSE_TOOLSHIM", None::<&str>),
-                ("GOOSE_TOOLSHIM_OLLAMA_MODEL", None::<&str>),
-            ]);
             let config = ModelConfig::new("o3-mini");
             assert_eq!(config.model_name, "o3-mini");
         }
 
         #[test]
         fn non_reasoning_model_suffix_not_stripped() {
-            let _guard = env_lock::lock_env([
-                ("GOOSE_THINKING_EFFORT", None::<&str>),
-                ("GOOSE_MAX_TOKENS", None::<&str>),
-                ("GOOSE_TEMPERATURE", None::<&str>),
-                ("GOOSE_CONTEXT_LIMIT", None::<&str>),
-                ("GOOSE_TOOLSHIM", None::<&str>),
-                ("GOOSE_TOOLSHIM_OLLAMA_MODEL", None::<&str>),
-            ]);
             let config = ModelConfig::new("claude-sonnet-4-high");
             assert_eq!(config.model_name, "claude-sonnet-4-high");
         }
 
         #[test]
         fn xai_reasoning_effort_suffix_is_normalized() {
-            let _guard = env_lock::lock_env([
-                ("GOOSE_THINKING_EFFORT", None::<&str>),
-                ("GOOSE_MAX_TOKENS", None::<&str>),
-                ("GOOSE_TEMPERATURE", None::<&str>),
-                ("GOOSE_CONTEXT_LIMIT", None::<&str>),
-                ("GOOSE_TOOLSHIM", None::<&str>),
-                ("GOOSE_TOOLSHIM_OLLAMA_MODEL", None::<&str>),
-            ]);
             let config = ModelConfig::new("grok-4.5-high");
             assert_eq!(config.model_name, "grok-4.5");
             assert_eq!(config.thinking_effort(), Some(ThinkingEffort::High));
@@ -791,10 +709,6 @@ mod tests {
 
         #[test]
         fn sets_limits_from_canonical_model() {
-            let _guard = env_lock::lock_env([
-                ("GOOSE_MAX_TOKENS", None::<&str>),
-                ("GOOSE_CONTEXT_LIMIT", None::<&str>),
-            ]);
             let config = ModelConfig::new("gpt-4o").with_canonical_limits("openai");
             assert_eq!(config.max_tokens, Some(16_384));
             assert_eq!(config.reasoning, Some(false));
@@ -802,10 +716,6 @@ mod tests {
 
         #[test]
         fn does_not_override_existing_max_tokens() {
-            let _guard = env_lock::lock_env([
-                ("GOOSE_MAX_TOKENS", None::<&str>),
-                ("GOOSE_CONTEXT_LIMIT", None::<&str>),
-            ]);
             let mut config = ModelConfig::new("gpt-4o");
             config.max_tokens = Some(1_000);
             let config = config.with_canonical_limits("openai");
@@ -815,10 +725,6 @@ mod tests {
 
         #[test]
         fn skips_canonical_output_limit_when_it_equals_context_limit() {
-            let _guard = env_lock::lock_env([
-                ("GOOSE_MAX_TOKENS", None::<&str>),
-                ("GOOSE_CONTEXT_LIMIT", None::<&str>),
-            ]);
             let config = ModelConfig::new("moonshotai/kimi-k2.6").with_canonical_limits("nvidia");
             assert_eq!(config.max_tokens, None);
             assert_eq!(config.max_output_tokens(), 4_096);
@@ -826,10 +732,6 @@ mod tests {
 
         #[test]
         fn resolves_claude_sonnet_5_on_aws_bedrock() {
-            let _guard = env_lock::lock_env([
-                ("GOOSE_MAX_TOKENS", None::<&str>),
-                ("GOOSE_CONTEXT_LIMIT", None::<&str>),
-            ]);
             let config = ModelConfig::new("global.anthropic.claude-sonnet-5")
                 .with_canonical_limits("aws_bedrock");
             assert_eq!(config.max_tokens, Some(128_000));
@@ -838,10 +740,6 @@ mod tests {
 
         #[test]
         fn unknown_model_leaves_fields_none() {
-            let _guard = env_lock::lock_env([
-                ("GOOSE_MAX_TOKENS", None::<&str>),
-                ("GOOSE_CONTEXT_LIMIT", None::<&str>),
-            ]);
             let config = ModelConfig::new("totally-unknown-model").with_canonical_limits("openai");
 
             assert_eq!(config.context_limit, None);
@@ -851,10 +749,6 @@ mod tests {
 
         #[test]
         fn resolves_after_stripping_reasoning_effort_suffix() {
-            let _guard = env_lock::lock_env([
-                ("GOOSE_MAX_TOKENS", None::<&str>),
-                ("GOOSE_CONTEXT_LIMIT", None::<&str>),
-            ]);
 
             // "gpt-5.6-sol-xhigh" should resolve via "gpt-5.6-sol"
             let config = ModelConfig::new("gpt-5.6-sol-xhigh").with_canonical_limits("openai");
@@ -871,16 +765,12 @@ mod tests {
 
         #[test]
         fn resolves_gpt_6_astra_limits_for_databricks_model_service() {
-            let _guard = env_lock::lock_env([
-                ("GOOSE_MAX_TOKENS", None::<&str>),
-                ("GOOSE_CONTEXT_LIMIT", None::<&str>),
-            ]);
-            let config = ModelConfig::new("data_workflow_tools.goose.goose-gpt-6-astra")
+            let config = ModelConfig::new("data_workflow_tools.acme.acme-gpt-6-astra")
                 .with_canonical_limits("databricks_v2");
 
             let canonical = crate::canonical::maybe_get_canonical_model(
                 "databricks_v2",
-                "data_workflow_tools.goose.goose-gpt-6-astra",
+                "data_workflow_tools.acme.acme-gpt-6-astra",
             )
             .expect("GPT-6 Astra should have canonical metadata");
             assert_eq!(canonical.limit.context, 1_050_000);
@@ -892,10 +782,6 @@ mod tests {
 
         #[test]
         fn fills_supports_vision_from_canonical_model() {
-            let _guard = env_lock::lock_env([
-                ("GOOSE_MAX_TOKENS", None::<&str>),
-                ("GOOSE_CONTEXT_LIMIT", None::<&str>),
-            ]);
             // gpt-4o is a vision model in the canonical catalog (image input modality).
             let config = ModelConfig::new("gpt-4o").with_canonical_limits("openai");
             assert_eq!(config.supports_vision, Some(true));
@@ -903,10 +789,6 @@ mod tests {
 
         #[test]
         fn does_not_override_existing_supports_vision() {
-            let _guard = env_lock::lock_env([
-                ("GOOSE_MAX_TOKENS", None::<&str>),
-                ("GOOSE_CONTEXT_LIMIT", None::<&str>),
-            ]);
             let config = ModelConfig::new("gpt-4o")
                 .with_vision_support(false)
                 .with_canonical_limits("openai");
@@ -917,17 +799,9 @@ mod tests {
     mod is_openai_reasoning_model {
         use super::*;
 
-        const ENV_LOCK_KEYS: [(&str, Option<&str>); 5] = [
-            ("GOOSE_MAX_TOKENS", None),
-            ("GOOSE_TEMPERATURE", None),
-            ("GOOSE_CONTEXT_LIMIT", None),
-            ("GOOSE_TOOLSHIM", None),
-            ("GOOSE_TOOLSHIM_OLLAMA_MODEL", None),
-        ];
 
         #[test]
         fn uses_catalog_with_reasoning_family_fallback() {
-            let _guard = env_lock::lock_env(ENV_LOCK_KEYS);
             assert!(ModelConfig::new("o3-mini").is_openai_reasoning_model());
             assert!(!ModelConfig::new("gpt-4o").is_openai_reasoning_model());
             assert!(ModelConfig::new("gpt-5-unknown-deployment").is_openai_reasoning_model());
@@ -937,7 +811,6 @@ mod tests {
 
         #[test]
         fn explicit_reasoning_overrides_catalog_and_unknown_names() {
-            let _guard = env_lock::lock_env(ENV_LOCK_KEYS);
             let mut config = ModelConfig::new("o3-mini");
             config.reasoning = Some(false);
             assert!(!config.is_openai_reasoning_model());
@@ -952,23 +825,15 @@ mod tests {
     mod is_reasoning_model {
         use super::*;
 
-        const ENV_LOCK_KEYS: [(&str, Option<&str>); 5] = [
-            ("GOOSE_MAX_TOKENS", None),
-            ("GOOSE_TEMPERATURE", None),
-            ("GOOSE_CONTEXT_LIMIT", None),
-            ("GOOSE_TOOLSHIM", None),
-            ("GOOSE_TOOLSHIM_OLLAMA_MODEL", None),
-        ];
 
         #[test]
         fn includes_reasoning_model_families() {
-            let _guard = env_lock::lock_env(ENV_LOCK_KEYS);
             assert!(ModelConfig::new("o3-mini").is_reasoning_model());
             assert!(ModelConfig::new("claude-sonnet-4").is_reasoning_model());
             assert!(ModelConfig::new("gemini-3-pro").is_reasoning_model());
             assert!(ModelConfig::new("glm-5.3").is_reasoning_model());
             assert!(
-                ModelConfig::new("data_workflow_tools.goose.goose-glm-5-3").is_reasoning_model()
+                ModelConfig::new("data_workflow_tools.acme.acme-glm-5-3").is_reasoning_model()
             );
             assert!(!ModelConfig::new("glm-5.30").is_reasoning_model());
             assert!(!ModelConfig::new("glm_5_3_models.prod.llama-3").is_reasoning_model());
@@ -982,7 +847,7 @@ mod tests {
             for model in [
                 "kimi-k3",
                 "moonshotai/kimi-k3",
-                "catalog.schema.goose-kimi-k3",
+                "catalog.schema.acme-kimi-k3",
                 "Kimi-K3",
             ] {
                 assert!(ModelConfig::new(model).is_reasoning_model(), "{model}");
@@ -1000,7 +865,6 @@ mod tests {
 
         #[test]
         fn uses_explicit_metadata_first() {
-            let _guard = env_lock::lock_env(ENV_LOCK_KEYS);
             let mut config = ModelConfig::new("provider-alias");
             config.reasoning = Some(true);
             assert!(config.is_reasoning_model());

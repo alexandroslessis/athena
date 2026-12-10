@@ -12,6 +12,11 @@
 - **A rounded app icon**, like Windows 11's own (taskbar, Start menu, Alt+Tab, the installer).
 - **No icon at the top left** of the window: the title bar and the sidebar show the name only.
 - **Shorter tooltips** on buttons ("Refresh", "Skip the question", "Nothing to push").
+- **Bundled skills:** `dogfood` and `sdlc-review` are no longer bundled (they needed a browser
+  tool and a kanban board Athena does not have; a copy already in your skills folder stays), and
+  the others no longer point at tools, skills or chat apps Athena does not have.
+- **Staging named right:** the curator's **Apply its proposals without asking** and `/memory` now
+  send you to **Settings ▸ Staging** (they named pages that no longer exist).
 - **Smoother running indicators:** the spinning ring and the three dots both draw at 90 frames a
   second (60 and 30 before), where the display is that fast.
 

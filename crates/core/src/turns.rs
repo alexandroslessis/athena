@@ -146,7 +146,7 @@ pub struct TurnEnd {
 pub struct TurnSettings {
     /// The session's provider (else the default); `None` when nothing is configured.
     pub provider: Option<ProviderConfig>,
-    /// Settings ▸ Model ▸ Auxiliary names a title model.
+    /// Settings ▸ Models ▸ Side jobs names a title model.
     pub titles_configured: bool,
     /// The model that names a new session: the auxiliary one, else the session's own; with an
     /// effort only for the auxiliary one.

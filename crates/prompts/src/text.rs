@@ -48,8 +48,8 @@ pub const EXECUTION_GUIDANCE_MODELS: &[&str] = &[
 /// when none of its tools is available, so the prompt never steers toward a missing tool.
 pub const EXECUTION_GUIDANCE_LINE_TOOLS: &[(&str, &[&str])] = &[
     (
-        "- Arithmetic, math, calculations → use terminal or execute_code\n",
-        &["terminal", "execute_code"],
+        "- Arithmetic, math, calculations → use terminal or run_script\n",
+        &["terminal", "run_script"],
     ),
     (
         "- Hashes, encodings, checksums → use terminal (e.g. sha256sum, base64)\n",

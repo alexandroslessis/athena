@@ -2,7 +2,7 @@
 """Google Workspace OAuth2 setup for Athena.
 
 Fully non-interactive — designed to be driven by the agent via terminal commands.
-The agent mediates between this script and the user (works on CLI, Telegram, Discord, etc.)
+The agent mediates between this script and the user in the chat.
 
 Commands:
   setup.py --check                          # Is auth valid? Exit 0 = yes, 1 = no

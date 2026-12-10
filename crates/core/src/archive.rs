@@ -1,7 +1,7 @@
 //! Archived sessions: hidden from the sidebar and the project tree, kept (messages, title and
-//! all), listed in Settings ▸ Sessions to restore or delete, and still found by search. The
+//! all), listed in Settings ▸ Archived threads to restore or delete, and still found by search. The
 //! sidebar's Archive, the keyboard shortcut and Settings' Unarchive all land here, and so does
-//! the opt-in auto-archive (Settings ▸ Sessions: `sessions.auto_archive`, idle days in
+//! the opt-in auto-archive (Settings ▸ Archived threads: `sessions.auto_archive`, idle days in
 //! `sessions.auto_archive_days`), which hides unpinned sessions idle that long, at most once a
 //! day; a session it hid comes back when it's used again.
 //!

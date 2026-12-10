@@ -35,7 +35,7 @@
 //! without the schema, which a small local model gets wrong often enough to matter.
 //!
 //! **Gating.** The wrapper sits inside `GuardedTools`, which filters the tools the user switched
-//! off (Capabilities > Tools) from the list and refuses calls to them, so a loaded tool of a
+//! off (Settings > Tools) from the list and refuses calls to them, so a loaded tool of a
 //! disabled toolset (or of a disconnected MCP server: it is not in the inner list) is never
 //! offered; `tool_search` says "turned off" and does not return its schema.
 

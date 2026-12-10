@@ -30,8 +30,8 @@
 //! 4. **The answer** (`contract.rs`) is validated against the job and becomes one batch of skill
 //!    operations: `edit` of the kept skill (merged or corrected text; the merged skill's `sources`
 //!    is the union of the cluster's plus this run's entry) and `archive` of each absorbed one.
-//!    It is **staged** as one item with the diff (the user approves or rejects it in Capabilities
-//!    ▸ Skills ▸ Pending), unless `curator.auto_apply` is on (and `skills.write_approval` is not)
+//!    It is **staged** as one item with the diff (the user approves or rejects it in Settings
+//!    ▸ Staging), unless `curator.auto_apply` is on (and `skills.write_approval` is not)
 //!    and every skill it touches is one the background review created: then the same batch goes
 //!    through the skill store's validated write path, exactly as an approval would apply it. A
 //!    skill whose SKILL.md changed while the model read it refuses the proposal ([`deliver`]); a

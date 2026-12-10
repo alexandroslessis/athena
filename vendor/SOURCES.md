@@ -11,10 +11,10 @@ Commit `b23d21cabd9b4de0c045dcdd731821a3a15c2bfc` from https://github.com/aaif-g
 
 | Goose source | athena location | Changes |
 |---|---|---|
-| `crates/goose-provider-types/src/` | `crates/llm/src/` | Kept only the OpenAI chat-completions format (removed anthropic, databricks, google, ollama, openai_responses, snowflake). Restored the thinking-signature retry check inline in `retry.rs`. 7 image-path tests ignored on Windows (`/`-rooted paths only). |
+| `crates/goose-provider-types/src/` | `crates/llm/src/` | Kept only the OpenAI chat-completions format (removed anthropic, databricks, google, ollama, openai_responses, snowflake). Restored the thinking-signature retry check inline in `retry.rs`. 7 image-path tests ignored on Windows (`/`-rooted paths only). Removed later (2026-12-10) as never used here: the tool-call title, chain-summary, extension-name and external-dispatch metadata, the conversation effects nothing emitted, the CLI-provider hooks (`manages_own_context`), the `GOOSE_*` test variables (`GOOSE_PROVIDER_SKIP_BACKOFF` is `ATHENA_PROVIDER_SKIP_BACKOFF`). |
 | `crates/goose-provider-types/build.rs` | `crates/llm/build.rs` | none |
 | `crates/goose-provider-types/src/canonical/data/canonical_models.json` | `crates/llm/src/canonical/data/canonical_models.json` | Trimmed (Phase 14 CP14.2): 1,371 of 8,744 rows, 10 fields; `scripts/trim-model-registry.py`. The mapping report and `provider_metadata.json` are deleted. |
-| `crates/goose-providers/src/{api_client,http_status,openai_compatible}.rs` | `crates/llm/src/` | Removed the Responses API streaming path. |
+| `crates/goose-providers/src/{api_client,http_status,openai_compatible}.rs` | `crates/llm/src/` | Removed the Responses API streaming path; the TLS client-certificate code (behind features this crate never had, so never compiled) removed 2026-12-10, `ApiClient::new` / `with_timeout` replace `new_with_tls` / `with_timeout_and_tls`. |
 | `crates/goose-agent/src/` | `crates/agent/src/` | `goose_provider_types` → `athena_llm`; `ToolOperation::run` executes a response's tool calls concurrently (`join_all`) instead of one by one. Phase 14 CP14.1 deleted the unused `skills` (with its `goose-sdk-types` copy) and `subagent` modules, the typed-tool registration and every `wasm32` branch. |
 | `crates/goose/src/agents/state_machine/ops_{empty_response,exit_on_error,maxturns,remaining_tool_calls}.rs` | `crates/runtime/src/ops.rs` | Adapted to our session/effect types; max turns doesn't fire on a finished answer; unanswered calls name the available tools. |
 | — | `crates/llm/src/discovery.rs` | New (athena): model discovery from `/models` with catalog fallback. |
@@ -24,7 +24,7 @@ Commit `b23d21cabd9b4de0c045dcdd731821a3a15c2bfc` from https://github.com/aaif-g
 
 `gpui-kit` **0.10.0** from crates.io (https://github.com/longbridge/gpui-kit, Apache-2.0), a
 dependency of `crates/native`, pinned `=0.10.0` (the exception to "copy, never depend" in
-AGENTS.md ground rule 3; upgrade on purpose). Not copied: it is an ordinary
+AGENTS.md ground rule 1; upgrade on purpose). Not copied: it is an ordinary
 locked dependency. It brings `gpui-base` 0.10.0, `gpui-component` 0.10.0, `gpui-kit-assets` 0.10.0
 and GPUI as the `gpui-pre*` crates **0.3.12**, "a gpui-pre snapshot of zed@d2a4fb6" (Zed commit
 `d2a4fb6`, per `gpui-pre`'s description). Features: `syntect` (code highlighting; the `tree-sitter`

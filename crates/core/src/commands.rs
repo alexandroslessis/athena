@@ -668,7 +668,7 @@ impl Core {
                 "off"
             };
             // Since Phase 6 the agent's own writes wait in the staging area (reviewed in
-            // Settings ▸ Memory & Context); the old queue holds older and review items.
+            // Settings ▸ Staging); the old queue holds older and review items.
             let staged = runtime
                 .staging()
                 .list()
@@ -681,7 +681,7 @@ impl Core {
         .unwrap_or_default();
         let review = (staged > 0).then(|| {
             format!(
-                "{staged} memory change(s) wait for your review in Settings ▸ Memory & Context."
+                "{staged} memory change(s) wait for your review in Settings ▸ Staging."
             )
         });
         let mut out = if pending.is_empty() {

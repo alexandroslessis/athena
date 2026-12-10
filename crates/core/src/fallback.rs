@@ -1,4 +1,4 @@
-//! Settings ▸ Model ▸ Fallbacks: the providers a request moves to when the main one cannot serve
+//! Settings ▸ Models ▸ Fallbacks: the providers a request moves to when the main one cannot serve
 //! it (backend v2 Phase 12, `crates/runtime/src/fallback.rs`).
 //!
 //! The chain is the config record's `fallback_providers` (`desktop-config.json`, the key the

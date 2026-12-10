@@ -20,13 +20,11 @@ categories, zero dependencies (Python stdlib only), no API key required.
 
 Data sources: OpenStreetMap/Nominatim, Overpass API, OSRM, TimeAPI.io.
 
-This skill supersedes the old `find-nearby` skill — all of find-nearby's
-functionality is covered by the `nearby` command below, with the same
-`--near "<place>"` shortcut and multi-category support.
+The `nearby` command below takes a `--near "<place>"` shortcut and several categories at once.
 
 ## When to Use
 
-- User sends a Telegram location pin (latitude/longitude in the message) → `nearby`
+- User gives coordinates (latitude/longitude in the message) → `nearby`
 - User wants coordinates for a place name → `search`
 - User has coordinates and wants the address → `reverse`
 - User asks for nearby restaurants, hospitals, pharmacies, hotels, etc. → `nearby`
@@ -67,7 +65,7 @@ Returns: full address breakdown (street, city, state, country, postcode).
 ### nearby — Find places by category
 
 ```bash
-# By coordinates (from a Telegram location pin, for example)
+# By coordinates (pasted by the user, for example)
 python $MAPS nearby 48.8584 2.2945 restaurant --limit 10
 python $MAPS nearby 40.7128 -74.0060 hospital --radius 2000
 
@@ -141,18 +139,18 @@ python $MAPS bbox 40.75 -74.00 40.77 -73.98 restaurant --limit 20
 Finds POIs within a geographic rectangle. Use `area` first to get the
 bounding box coordinates for a named place.
 
-## Working With Telegram Location Pins
+## Working With Coordinates
 
-When a user sends a location pin, the message contains `latitude:` and
-`longitude:` fields. Extract those and pass them straight to `nearby`:
+When the user gives a position (from a map app, a photo's metadata), take the latitude
+and longitude and pass them straight to `nearby`:
 
 ```bash
-# User sent a pin at 36.17, -115.14 and asked "find cafes nearby"
+# User gave 36.17, -115.14 and asked "find cafes nearby"
 python $MAPS nearby 36.17 -115.14 cafe --radius 1500
 ```
 
 Present results as a numbered list with names, distances, and the
-`maps_url` field so the user gets a tap-to-open link in chat. For "open
+`maps_url` field so the user gets a link to open. For "open
 now?" questions, check the `hours` field; if missing or unclear, verify
 with `web_search` since OSM hours are community-maintained and not always
 current.
@@ -163,8 +161,8 @@ current.
 1. `nearby --near "Colosseum Rome" --category restaurant --radius 500`
    — one command, auto-geocoded
 
-**"What's near this location pin they sent?":**
-1. Extract lat/lon from the Telegram message
+**"What's near these coordinates?":**
+1. Extract lat/lon from the message
 2. `nearby LAT LON cafe --radius 1500`
 
 **"How do I walk from hotel to conference center?":**

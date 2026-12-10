@@ -55,7 +55,7 @@ impl Gateway {
         let param = |name: &str| query_param(query, name).and_then(|v| v.parse::<usize>().ok());
         let limit = param("limit").unwrap_or(50);
         let offset = param("offset").unwrap_or(0);
-        // `archived=exclude` (the sidebar, default), `only` (Settings ▸ Sessions), `include`.
+        // `archived=exclude` (the sidebar, default), `only` (Settings ▸ Archived threads), `include`.
         let filter = crate::archive::Filter::parse(query_param(query, "archived").as_deref());
         let all = self.core.sessions(filter);
         let sessions: Vec<Value> = all

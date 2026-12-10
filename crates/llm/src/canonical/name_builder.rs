@@ -43,7 +43,7 @@ pub(crate) fn is_meta_provider(provider: &str) -> bool {
 
 pub fn map_provider_name(provider: &str) -> &str {
     match provider {
-        // Goose provider names that differ from models.dev names
+        // Provider ids that differ from models.dev names
         "xai" | "xai_oauth" => "x-ai",
         "azure_openai" | "azure_foundry" => "azure",
         "aws_bedrock" => "amazon-bedrock",
@@ -413,7 +413,7 @@ mod tests {
             Some("anthropic/claude-sonnet-4.5".to_string())
         );
         assert_eq!(
-            map_to_canonical_model("databricks", "goose-claude-sonnet-4-5-bedrock", &r),
+            map_to_canonical_model("databricks", "acme-claude-sonnet-4-5-bedrock", &r),
             Some("anthropic/claude-sonnet-4.5".to_string())
         );
         assert_eq!(
@@ -443,7 +443,7 @@ mod tests {
             Some("openai/gpt-4o".to_string())
         );
         assert_eq!(
-            map_to_canonical_model("databricks", "kgoose-gpt-4o", &r),
+            map_to_canonical_model("databricks", "kacme-gpt-4o", &r),
             Some("openai/gpt-4o".to_string())
         );
         assert_eq!(
@@ -461,15 +461,15 @@ mod tests {
 
         // === OpenAI O-series ===
         assert_eq!(
-            map_to_canonical_model("databricks", "goose-o1", &r),
+            map_to_canonical_model("databricks", "acme-o1", &r),
             Some("openai/o1".to_string())
         );
         assert_eq!(
-            map_to_canonical_model("databricks", "kgoose-o3", &r),
+            map_to_canonical_model("databricks", "kacme-o3", &r),
             Some("openai/o3".to_string())
         );
         assert_eq!(
-            map_to_canonical_model("databricks", "headless-goose-o3-mini", &r),
+            map_to_canonical_model("databricks", "headless-acme-o3-mini", &r),
             Some("openai/o3-mini".to_string())
         );
 
@@ -509,7 +509,7 @@ mod tests {
             Some("x-ai/grok-4.3".to_string())
         );
         assert_eq!(
-            map_to_canonical_model("databricks", "kgoose-grok-4.3", &r),
+            map_to_canonical_model("databricks", "kacme-grok-4.3", &r),
             Some("x-ai/grok-4.3".to_string())
         );
 
@@ -520,7 +520,7 @@ mod tests {
             Some("cohere/command-r-plus-08".to_string())
         );
         assert_eq!(
-            map_to_canonical_model("databricks", "goose-command-r-08-2024", &r),
+            map_to_canonical_model("databricks", "acme-command-r-08-2024", &r),
             Some("cohere/command-r-08".to_string())
         );
 

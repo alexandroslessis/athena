@@ -79,8 +79,8 @@ const EMPTY_RESPONSE_NOTE_SCOPE: &str = "inference";
 const EMPTY_RESPONSE_NOTE: &str = "empty_response";
 
 /// The model's response stayed empty after retries. The fallback message is stored
-/// hidden so that operations owning the end of a turn (recipe retries, final output)
-/// can take over; when none does, it is revealed to the user.
+/// hidden so that the turn's empty-response recovery (`crates/runtime/src/ops.rs`) can take
+/// over; when it gives up, the failure is shown to the user.
 pub fn is_empty_response_marker(message: &Message) -> bool {
     message
         .metadata
@@ -403,7 +403,7 @@ fn request_base(conversation: &Conversation, turn: &[Arc<Message>]) -> Option<Ve
 
 fn inference_span(provider: &dyn Provider, model_config: &ModelConfig) -> tracing::Span {
     let span = tracing::info_span!(
-        target: "goose::state_machine",
+        target: "athena_agent::inference",
         "chat",
         "gen_ai.operation.name" = "chat",
         "gen_ai.provider.name" = %provider.get_name(),

@@ -10,8 +10,8 @@
 > ```html
 > <!-- No CDN needed — uses system fonts -->
 > ```
-> Use `write_file` to create HTML, serve via `generative-widgets` skill (cloudflared tunnel).
-> Verify visual accuracy with `browser_exec` (`capture_screenshot()`) after generating.
+> Use `write_file` to create HTML and open it in the user's browser (`terminal`: `start page.html`).
+> To check it yourself, screenshot it with a headless browser from `terminal` and look with `vision_analyze`.
 
 ## 1. Visual Theme & Atmosphere
 

@@ -469,9 +469,7 @@ impl UnhandledToolCalls {
             .iter()
             .filter(|message| message.is_agent_visible())
             .flat_map(|message| tool_requests(message))
-            .filter(|request| {
-                !request.was_executed_externally() && !answered.contains(request.id.as_str())
-            })
+            .filter(|request| !answered.contains(request.id.as_str()))
             .collect();
         if unanswered.is_empty() {
             return Ok(None);
@@ -494,7 +492,7 @@ impl UnhandledToolCalls {
                 _ => None,
             };
             let text = if self.disabled.contains(&name) {
-                format!("{name} is turned off by the user (Capabilities ▸ Tools); do without it.")
+                format!("{name} is turned off by the user (Settings ▸ Tools); do without it.")
             } else if let Some(reply) = deferred_reply {
                 reply
             } else {
@@ -676,7 +674,7 @@ pub struct GuardedTools {
     pub state: SharedTurnState,
     /// Characters a single result may put into the context (see [`result_size_limit`]).
     pub result_limit: usize,
-    /// Tools the user switched off (Capabilities ▸ Tools): not offered, and refused if called.
+    /// Tools the user switched off (Settings ▸ Tools): not offered, and refused if called.
     pub disabled: Arc<std::collections::HashSet<String>>,
     /// The session's tools, whose taint a result can raise (web, outside files...) and whose
     /// Yolo warnings are shown after the call. `None` for the review and curator agents.
@@ -728,7 +726,7 @@ impl ToolProvider<TurnSession> for GuardedTools {
         if self.disabled.contains(&name) {
             let text = serde_json::json!({
                 "success": false,
-                "error": format!("{name} is turned off by the user (Capabilities ▸ Tools); do without it."),
+                "error": format!("{name} is turned off by the user (Settings ▸ Tools); do without it."),
             });
             return Ok(CallToolResult::error(vec![
                 rmcp::model::ContentBlock::text(text.to_string()),

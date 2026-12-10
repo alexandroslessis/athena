@@ -13,7 +13,7 @@ use athena_agent::events::AgentEvent;
 use athena_agent::inference::InferenceEffect;
 use athena_agent::operation::{ConversationEffect, Emitter, MachineEffect, MachineSession};
 use athena_llm::conversation::Conversation;
-use athena_llm::conversation::message::{Message, MessageContent};
+use athena_llm::conversation::message::Message;
 use athena_llm::conversation::token_usage::ProviderUsage;
 use athena_store::{SessionRecord, Store, StoreOp};
 use athena_tools::SessionTools;
@@ -381,65 +381,6 @@ impl TurnRuntime {
                     *self.session.conversation.lock() = conversation.clone();
                     emit.emit(AgentEvent::HistoryReplaced(conversation.clone()));
                 }
-                AthenaEffect::Conversation(ConversationEffect::PatchToolRequestMeta {
-                    tool_call_id,
-                    patch,
-                }) => {
-                    let message_id = self
-                        .session
-                        .conversation
-                        .lock()
-                        .messages()
-                        .iter()
-                        .find(|message| {
-                            message
-                                .content
-                                .iter()
-                                .filter_map(|content| content.as_tool_request())
-                                .any(|request| &request.id == tool_call_id)
-                        })
-                        .and_then(|message| message.id.clone());
-                    if let Some(message_id) = message_id {
-                        let tool_call_id = tool_call_id.clone();
-                        let patch = patch.clone();
-                        self.update_message(&message_id, |message| {
-                            for content in &mut message.content {
-                                if let MessageContent::ToolRequest(request) = content {
-                                    if request.id == tool_call_id {
-                                        merge_json(
-                                            request
-                                                .tool_meta
-                                                .get_or_insert_with(|| serde_json::json!({})),
-                                            &patch,
-                                        );
-                                    }
-                                }
-                            }
-                        })?;
-                    }
-                }
-                AthenaEffect::Conversation(ConversationEffect::SetMessageOperationNote {
-                    message_id,
-                    operation,
-                    key,
-                    value,
-                }) => {
-                    let (operation, key, value) = (operation.clone(), key.clone(), value.clone());
-                    self.update_message(message_id, |message| {
-                        message.metadata.set_operation_note(&operation, &key, value);
-                    })?;
-                }
-                AthenaEffect::Conversation(ConversationEffect::SetMessageVisibility {
-                    message_id,
-                    user_visible,
-                    agent_visible,
-                }) => {
-                    let (user_visible, agent_visible) = (*user_visible, *agent_visible);
-                    self.update_message(message_id, |message| {
-                        message.metadata.user_visible = user_visible;
-                        message.metadata.agent_visible = agent_visible;
-                    })?;
-                }
                 AthenaEffect::Compacted {
                     conversation,
                     system_prompt,
@@ -481,20 +422,6 @@ impl TurnRuntime {
             }
         }
         Ok(())
-    }
-}
-
-fn merge_json(target: &mut serde_json::Value, patch: &serde_json::Value) {
-    match (target, patch) {
-        (serde_json::Value::Object(target), serde_json::Value::Object(patch)) => {
-            for (key, value) in patch {
-                merge_json(
-                    target.entry(key.clone()).or_insert(serde_json::Value::Null),
-                    value,
-                );
-            }
-        }
-        (target, patch) => *target = patch.clone(),
     }
 }
 

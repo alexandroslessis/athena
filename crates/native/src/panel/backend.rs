@@ -14,7 +14,7 @@
 //! - **This thread:** the runtime's own per-session review (`Runtime::changes`: the files this
 //!   thread's `write_file` / `patch` calls wrote, compared with the checkpoint taken at its first
 //!   edit when checkpoints are on, else with `HEAD`). Revert is `Runtime::revert_file`, which takes
-//!   a checkpoint first so `/rollback` can undo it. Asking wakes the session in the runtime.
+//!   a checkpoint of the file first (nothing in the app restores one yet: GAPS.md 3.2). Asking wakes the session in the runtime.
 //! - **Branch** (CP8.8): `review_stats("sinceBranch")`: since the merge-base with the default
 //!   branch, committed or not, untracked files included. No revert.
 //! - **Hunk revert:** the core has none (`git_review::revert` is per file); not offered.

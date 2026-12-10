@@ -467,3 +467,165 @@ Checks (CARGO_TARGET_DIR=target/claude): `cargo build --workspace --locked` ok;
 `-Strict`: 72 hits, only in `CHANGELOG.md` and this note (CP9.5); `scripts/native/check.ps1`
 without `-Update`: all ok (909 tests in 159 s, 138 snapshots unchanged in 320 s, about ten
 minutes in all); `scripts/clean-test-temp.ps1`: 14 folders, 12 MB, removed. No process of ours left.
+
+## CP9.4 — User docs and the Athena skill
+
+Model: Sonnet 5.5 (subagent)
+
+Docs, the skill, and tests that keep both true; no product code changed.
+
+What changed:
+- `docs/user/`: the stub README became the index of eleven pages, each written for a person using
+  the app, task by task, quoting the labels the code shows (verified in `crates/native/src` and
+  `crates/core/src`, see "For the reviewer"):
+  `getting-started.md` (install, the welcome page, a first thread, the layout),
+  `providers-and-models.md` (adding and changing an endpoint, base URLs of Ollama, LM Studio,
+  llama.cpp and OpenRouter, keys in Credential Manager, the model picker and the cached model list
+  with its refresh, image input per model, side jobs, fallbacks),
+  `modes-and-approvals.md` (the five modes, approvals and their keys, questions, revoking
+  "Always allow", the sandbox, toolsets), `projects-and-threads.md` (projects with and without
+  folders and the scratch folder, the sidebar's and the header's menus, archive, retry, branch, the
+  navigator, thread details, project instruction files), `skills.md`, `memory.md`, `panes.md`
+  (diff scopes and revert, files and the finder, terminal and drawer, the editor setting),
+  `settings.md` (appearance in detail, a map of every page), `shortcuts.md` (from
+  `keymap.rs` `COMMANDS` and the context bindings of the palette, finder, files tree, sidebar,
+  settings, header, composer, approval panel and terminal), `editors.md` (Zed and t3code over
+  ACP, from `docs/acp/`), `data-and-troubleshooting.md` (the data folder's files, backup, starting
+  over, common errors with their real messages, logs). No pictures: every step names a label.
+- The skill `athena`, `assets/skills/autonomous-ai-agents/athena/SKILL.md`: bundled by
+  `crates/tools/src/skills.rs`'s `RustEmbed` folder like the others and copied into
+  `<data>\skills\autonomous-ai-agents\athena\` by the seeding every start runs (`Runtime::new` →
+  `seed_bundled_in_background`), so existing installs get it on their next start. Name: `athena`,
+  because the sibling agent skills are named after their product (`claude-code`, `codex`) and the
+  `athena-` prefix is already the narrower tools reference (`athena-tools-guide`). Written from
+  the code after reading the original project's equivalent once for its shape (a hub: key paths, a
+  routing table, hard rules): which case the agent is in (using the app, or a source checkout), the
+  data folder and every file in it, how to add an endpoint, change a model, write a skill, a memory
+  entry, a theme (the file tools refuse the data folder, so settings go through the Settings
+  screen and themes through the user), how the crates fit and where a tool, a setting, a bundled
+  skill, a theme or a shortcut goes, the build/test/check commands, and the AGENTS.md rules an
+  agent changing Athena follows. It points at `docs/user/` and `docs/ARCHITECTURE.md` and says an
+  installed app ships no docs. No relative links (it is installed far from the repository).
+- `scripts/check-docs.ps1` now also checks the `athena` skill (its backticked repository paths, and
+  any relative link that leaves the skill's folder is a miss); the other bundled skills stay
+  unchecked on purpose (text from elsewhere, paths relative to the skill or the data folder). The
+  header says so. Tried: a made-up path and a `../../../../README.md` link in the skill both fail it.
+- `README.md` links every page of the guide; `AGENTS.md`'s task table points at the guide and the
+  skill (keep both true), its "Where things are" names the skill.
+
+Tests:
+- `athena_tools` `skills::tests::the_athena_skill_is_bundled_and_installed`: in the bundle, name
+  `athena`, a "Use when" description, runs on Windows, points at `docs/user/` and
+  `docs/ARCHITECTURE.md`, none of the old words, a clean `Scope::Strict` threat scan, no link out
+  of its folder; seeded into a temp skills folder, found under its category, the same bytes,
+  `skill_view` works.
+- `athena_tools` `index::tests::the_athena_skill_comes_for_athena_and_not_for_ordinary_work`: four
+  messages about Athena rank it first; seven ordinary ones ("fix the failing cargo test...", "add a
+  settings page to my web app", "change the theme of my website"...) score it under the 5.0
+  pre-injection threshold. The description was tuned for this: the first wording (settings,
+  models, themes, tools) scored 5.4 to 6.7 on ordinary messages.
+- `athena` `keymap::tests::the_user_guide_lists_every_shortcut`: the guide's "Everywhere" table
+  has one row per command with its title, the shown key and its other keys (`include_str!` of the
+  page).
+- `athena_runtime` `curator/tests.rs`: the stale "40 skills" comment of
+  `bundled_skills_do_not_cluster` now says 38 (the test passes with the new skill: no cluster).
+
+Checks (CARGO_TARGET_DIR=target/claude): `cargo build --workspace --locked` ok;
+`cargo test -p athena_tools -p athena_prompts -p athena_core -p athena_runtime --locked
+--no-fail-fast`: all pass (`athena_tools` 378, `athena_core` 198, `athena_prompts` 37,
+`athena_runtime` 264 + `turns` 259; the machine's known `msys_programs_do_not_start_at_low` failed
+in one earlier run and passed in this one); `scripts/check-names.ps1` ok; `-Strict`: 72 hits, only
+in `CHANGELOG.md` and this note; `scripts/check-docs.ps1` ok (36 documents);
+`scripts/native/check.ps1` without `-Update`: "native check: all ok", no snapshot changed;
+`scripts/clean-test-temp.ps1`: 2 folders, 1.3 MB, removed. No process of ours left.
+
+Deviations:
+- Tests were added beside the docs (the skill's bundling, its retrieval, the shortcuts table);
+  they are the guard that keeps the docs and the skill true, not product code.
+- The skill's description is narrower than first planned (it names endpoints, skills and memory,
+  not settings, models, themes or tools) because of pre-injection (above); the agent still sees the
+  skill in its skills list and loads it for any Athena task.
+- No pictures.
+
+For the reviewer:
+1. Labels to spot-check against the code (all were looked up, some are easy to get wrong): the
+   welcome page ("Welcome to Athena", **Add endpoint**, **Add folder**, **Start**, **Start without a
+   model**); the endpoint form (**Name**, **Base URL**, **Default model**, **API key**, **Context
+   window**, **Daily request limit**, **Ask the server for its models**, **Test connection**, **Save
+   changes**, **Make default**, **Remove**); the approval choices; the sidebar menus (**Rename**,
+   **Pin**, **Archive**, **Move to project**, **Copy thread ID**, **Delete…**; the project's **Edit
+   project…**, **Rename project**, **Color**, **Remove project…**); the header menu (**Branch from
+   latest reply**, **Export as Markdown…**); the diff scopes; the settings sections and rows in
+   `settings.md`.
+2. **The starting mode is Accept edits, not Manual** (`model/backend.rs` `mode_of`: the default
+   `approvals.mode` "manual" maps to Accept edits; a pick is forgotten when the thread is unloaded,
+   e.g. after a restart). `modes-and-approvals.md` says so. Worth a look whether that is intended.
+3. **`/rollback` is named by the UI but nothing reaches it**: Settings ▸ General ▸ File checkpoints
+   ("so /rollback can put it back") and the diff's revert note ("so /rollback can undo it"), but
+   `Runtime::rollback` has no caller outside its tests and `/rollback` is not in the `/` menu. The
+   user guide does not mention `/rollback`. A product fix or a GAPS entry is for the orchestrator.
+4. `docs/ARCHITECTURE.md` "Startup" says the app's stderr log is filtered by `RUST_LOG`; the app's
+   subscriber (`crates/native/src/lib.rs` `log_to_stderr`) is fixed at WARN. The user guide says
+   "warnings and errors". Not changed here.
+5. A remote endpoint with no key: `ProviderSettings::ready` treats any host other than localhost /
+   127.0.0.1 as needing a key; the guide says to type any text as the key. Plausible from the
+   code, not tried against a real LAN server.
+6. Not verifiable here: the llama.cpp and OpenRouter base URLs (external defaults), the t3code and
+   Zed steps (copied from `docs/acp/`, not re-run), Windows Credential Manager's menu path.
+7. The skill's paths are repository paths and only make sense in a source checkout; it says so and
+   tells the agent an installed app has no docs. Read it once for tone and for anything a model
+   could misuse (it tells the agent never to ask for a key in chat, and that settings go through
+   the Settings screen because the file tools refuse the data folder).
+
+### Review (Opus 5.5)
+
+Verdict: **CP9.4 built and reviewed.**
+
+1. **The guide checked against the code** (over 60 claims, every page; all of the providers
+   page): the welcome page, the endpoint form and its buttons (`settings/pages.rs` `providers`,
+   `endpoint_form`), the key mask and Credential Manager service `athena` (`core/src/endpoints.rs`,
+   `providers.rs`), the ten-minute model list (`model/models.rs` `REFRESH`), the image settings,
+   side jobs, fallbacks, the five modes and their descriptions, the approval choices, keys and the
+   Manual/Plan pair, the sandbox rows, the ten toolsets, the sidebar, project and header menus,
+   retry's warnings, the diff scopes and revert, the Files toolbar, the editor setting, every
+   settings section and the Appearance rows (90 to 140 %, Ayu Mirage, Inter/Consolas), the memory
+   page and the `§` file format, project instruction files (`prompts/src/system.rs`), the data
+   folder's files, the "already open" lock, the ACP refusal text and Zed/t3code steps against
+   `docs/acp/` and `crates/acp` (`default_mode` ids, `logs\acp.log`). The base URLs match the
+   form's placeholder (`http://localhost:11434/v1`) and the servers' defaults (LM Studio 1234,
+   `llama-server` 8080, OpenRouter `https://openrouter.ai/api/v1`); a URL without `/v1` is retried
+   with it (`endpoints::validate`). Fixed:
+   - **A remote server without a key**: the advice was right but its reason wrong. A turn runs
+     without a key (`NoAuth`); what a non-`localhost` endpoint without a key loses is the model
+     listing (`picker_ids`: only the default model) and its place as a fallback. Both pages say so.
+   - Troubleshooting quoted a message that does not exist ("Could not send: no provider"): now the
+     real toast, "Could not send the message" / "No provider is configured".
+   - `panes.md`: revert in **This thread** is not "cannot be undone" (a checkpoint is taken).
+   - `modes-and-approvals.md`: moving a thread to another project also forgets its mode (the
+     session is evicted, `sessions.rs` `move_session`).
+2. **The skill**: a good map (cases, data folder, how each change is made, crate map, commands
+   with real package names, the AGENTS.md rules). Paths and commands checked (`athena-gallery`,
+   `prompts/tools/`, `toolsets.rs`, `model-overrides.json`, `SOUL.md`, `api_key_env`, the path
+   policy's refusal and the terminal flag); no 8-word run in common with the other project's skill;
+   seeding is the generic manifest rule (an edited copy is never overwritten). Fixed: a thread's
+   scratch folder is the one writable place in the data folder.
+3. **The implementer's findings.** (a) Confirmed (`model/backend.rs` `mode_of`); product unchanged;
+   GAPS D6 now states it, and its "`config.json`" was wrong (`approvals.mode` is in
+   `desktop-config.json`). (b) Fixed as text: Settings ▸ General ▸ File checkpoints now says "so
+   Revert file can put it back" (true: `changes::revert_file` needs the thread's checkpoint) and the
+   diff's revert question "Its current version is kept as a checkpoint first."; two comments
+   likewise; GAPS 3.2 records that `Runtime::rollback` has no caller. Snapshots
+   `settings-t3-light/dark` accepted after looking at them (only that line differs; a first,
+   longer wording wrapped and was cut off at the story's edge, so it was shortened). (c)
+   ARCHITECTURE.md: the app is fixed at WARN; `RUST_LOG` filters the editor agent's log only.
+4. **check-docs** covers `docs/user/` (under `docs/`) and the skill (tracked or not: `ls-files
+   --others`); skipping the other bundled skills is right (their paths are relative to the skill
+   or the data folder).
+
+Checks (CARGO_TARGET_DIR=target/claude): `cargo build --workspace --locked` ok; `cargo test -p
+athena_tools -p athena_core -p athena_prompts -p athena_runtime --locked`: all pass (378, 198, 37,
+264 + `turns` 259; the two known flaky tools tests passed this time); `check-docs.ps1` ok (36
+documents, 641 links and paths); `check-names.ps1` ok; `-Strict`: hits only in `CHANGELOG.md` and
+this note; `scripts/native/check.ps1` without `-Update`: "native check: all ok" after the two
+accepted snapshots (a first run failed only on them, before acceptance); `clean-test-temp.ps1`: 4
+folders, 2.6 MB, removed. No process of ours left.

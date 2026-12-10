@@ -1,0 +1,51 @@
+# Settings
+
+Open the settings with `Ctrl+Alt+S` (or `Ctrl+,`), the gear at the bottom of the sidebar, or
+`/settings` in the message box. They open over the window; `Esc` closes them. The search box
+(`Ctrl+F`) finds a setting on any page. Changes are saved as you make them; a note under a setting
+says when it takes effect ("Applies from the next turn").
+
+## Looks
+
+**Settings ▸ Appearance**:
+
+- **Colour mode:** **System** follows Windows' light or dark setting; **Light** and **Dark** always
+  use that one.
+- **Theme:** any theme Athena knows: its own **Default Light** and **Default Dark**, the bundled
+  **One** (One Dark, One Light) and **Ayu** (Ayu Dark, Ayu Light, Ayu Mirage), and your own.
+  `Ctrl+Alt+Shift+A` (**Cycle theme**) steps through them.
+- **Your themes folder:** Athena reads Zed theme files (`.json`) from `%APPDATA%\athena\themes`.
+  **Open folder** opens it; drop a theme file in and it shows in the list, and Athena re-reads a
+  file when it changes. A file that cannot be read is skipped.
+- **Interface text size** and **Code text size:** 90% to 140%, applied at once. **Code text size**
+  covers code, paths, commands and the terminal.
+- **Density:** **Comfortable** (the default) or **Compact**, for how close rows and messages sit.
+
+The fonts are fixed: Inter for the interface, Consolas for code.
+
+## The other pages
+
+| Page | What you set there |
+|---|---|
+| **General** | **Notifications**, **Editor** (what **Open in editor** starts), **Reasoning effort** for new turns, **Images** (see [Providers and models](providers-and-models.md#images-and-vision)), **File checkpoints** (a copy of a file before the agent first changes it) |
+| **Providers** | Your endpoints and API keys ([Providers and models](providers-and-models.md)) |
+| **Models** | **Default model**, **Image input**, **Side jobs**, **Fallbacks** |
+| **Budget and limits** | **Profile** (**Requests**: the fewest model requests per task; **Balanced**; **Tokens**: the smallest context), **Background review**, the limits per turn, **Daily request limits** |
+| **Tools** | A switch per toolset |
+| **Sandbox** | **Always allowed commands**, the command sandbox ([Modes and approvals](modes-and-approvals.md)) |
+| **Keybindings** | Every command and its key ([Keyboard shortcuts](shortcuts.md)) |
+| **Archived threads** | **Archive idle threads**, and the archived threads to **Restore** or **Delete** |
+| **Maintenance** | The **Skills curator** and the **Memory** switches and sizes |
+| **Data** | The **Data folder** (**Open folder**, **Copy path**) and **Export all…** |
+| **About** | Version, build, licence, **Copy the notices** |
+| **Memory**, **Skills**, **Staging**, **Review results** | [Memory](memory.md), [Skills](skills.md) |
+| **Usage** | Tokens, cost and requests: per day, per model, by purpose, and each provider's daily quota |
+
+The **Usage** page also opens from the chart button at the bottom of the sidebar.
+
+## Where the settings are kept
+
+In the data folder (`%APPDATA%\athena`): `config.json` holds the endpoints and the models,
+`desktop-config.json` the rest of the settings, `native-ui.json` the window, panels, theme, text
+size and drafts. API keys are not in any of them: they are in Windows Credential Manager. See
+[Data, backup and troubleshooting](data-and-troubleshooting.md).

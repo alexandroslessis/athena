@@ -1424,4 +1424,59 @@ mod tests {
         assert_eq!(describe_invocation("plain text"), None);
         assert_eq!(store.list_tool(&json!({"category": "devops"}))["count"], 1);
     }
+
+    /// The skill about Athena itself (Phase 9, CP9.4): bundled, installed into the user's skills
+    /// folder by the seeding every start does, listed for the agent, and clean of what the app
+    /// would refuse in a skill. It is installed far from the repository, so it may not link to
+    /// files outside its own folder (it names repository paths in code spans instead).
+    #[test]
+    fn the_athena_skill_is_bundled_and_installed() {
+        const PATH: &str = "autonomous-ai-agents/athena/SKILL.md";
+        let bundled = Bundled::get(PATH).expect("the athena skill is in the bundle");
+        let text = String::from_utf8(bundled.data.into_owned()).unwrap();
+
+        let (frontmatter, body) = parse_frontmatter(&text);
+        assert_eq!(field(&frontmatter, "name").as_deref(), Some("athena"));
+        let description = normalize_description(&frontmatter);
+        assert!(description.starts_with("Use when"), "{description}");
+        assert!(description.len() <= MAX_DESCRIPTION_LENGTH);
+        assert!(runs_on_windows(&frontmatter));
+        assert!(body.contains("docs/user/") && body.contains("docs/ARCHITECTURE.md"));
+
+        // The old name stays out (scripts/check-names.ps1 covers the file too; the words are
+        // written in pieces so this test file does not hold them).
+        let lower = text.to_lowercase();
+        for word in [["her", "mes"].concat(), ["no", "us"].concat()] {
+            assert!(
+                !lower
+                    .split(|c: char| !c.is_alphanumeric())
+                    .any(|w| w.starts_with(&word)),
+                "the skill names {word}"
+            );
+        }
+        // The strictest scan (the one for the user's own memory and skill writes) finds nothing.
+        let threats =
+            athena_memory::threats::scan_for_threats(&text, athena_memory::threats::Scope::Strict);
+        assert!(threats.is_empty(), "{threats:?}");
+        // No markdown link leaves the skill's folder.
+        for link in text.split("](").skip(1) {
+            let target = link.split(')').next().unwrap_or_default();
+            assert!(
+                target.starts_with("http") || target.starts_with('#') || !target.contains(".."),
+                "a link out of the skill's folder: {target}"
+            );
+        }
+
+        let dir = athena_testdir::tempdir().unwrap();
+        let root = dir.path().join("skills");
+        let store = SkillStore::new(root.clone(), SkillsConfig::default());
+        store.seed_bundled();
+        let installed = store.find("athena").expect("seeded into the skills folder");
+        assert_eq!(installed.category.as_deref(), Some("autonomous-ai-agents"));
+        assert!(installed.skill_md().starts_with(&root));
+        assert!(installed.skill_md().ends_with(Path::new(PATH)));
+        assert_eq!(std::fs::read_to_string(installed.skill_md()).unwrap(), text);
+        let view = store.view_tool(&json!({"name": "athena"}));
+        assert_eq!(view["success"], true, "{view}");
+    }
 }

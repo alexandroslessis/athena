@@ -1,0 +1,95 @@
+# Providers and models
+
+Athena talks to any server that speaks the OpenAI chat API (`/v1/chat/completions`). Athena calls
+such a server an **endpoint**. You can have several, and pick a model from any of them per thread.
+
+## To add an endpoint
+
+1. Open **Settings ▸ Providers** and press **Add endpoint** (on the first start, the welcome page
+   has the same form).
+2. Fill in:
+   - **Name:** anything you like ("Local Ollama").
+   - **Base URL:** the server's address, starting with `http://` or `https://`. The `/v1` at the
+     end may be left out; testing finds it.
+   - **Default model:** the model new threads start with on this endpoint (may be empty).
+   - **API key:** only if the server needs one. Leave it empty for a server on your own machine.
+   - **Context window** and **Daily request limit:** optional, see below.
+   - **Ask the server for its models:** on by default. Off: only the default model is offered.
+3. Press **Test connection**. It asks the server for its models with what you typed and says what
+   it found.
+4. Press **Add endpoint**. The endpoint new threads use carries the **Default** badge; to make
+   another one the default, press **Make default** on its row (the welcome page makes its first
+   endpoint the default for you).
+
+Common base URLs:
+
+| Server | Base URL | Key |
+|---|---|---|
+| Ollama | `http://localhost:11434/v1` | none |
+| LM Studio (its local server switched on) | `http://localhost:1234/v1` | none |
+| llama.cpp (`llama-server`) | `http://localhost:8080/v1` (or the `--port` you gave it) | none, unless you started it with `--api-key` |
+| OpenRouter | `https://openrouter.ai/api/v1` | your OpenRouter key |
+
+A server on another computer (any address but `localhost` or `127.0.0.1`) is treated as one that
+needs a key: without one, Athena does not ask it for its models (the picker offers only its
+**Default model**) and skips it as a fallback. If your server needs no key, type any text as the
+key; a server that has no key of its own ignores it.
+
+## Where the API key goes
+
+The key is stored in **Windows Credential Manager** (under the name `athena`, one entry per
+endpoint), never in a file. The app shows it back only masked ("Key sk-f…0000"). To change it,
+press **Edit** on the endpoint and type the new key; leaving the field empty keeps the stored one.
+**Remove** deletes the endpoint and its stored key.
+
+## To change an endpoint
+
+Press **Edit** on its row in **Settings ▸ Providers**, change what you need, press **Test
+connection** if you changed the URL or the key, then **Save changes**. The fields are the ones
+above:
+
+- **Context window:** the size Athena assumes for this endpoint's models when the server does not
+  say. Set it when long threads are cut short or compressed too early.
+- **Daily request limit:** how many requests a day the provider allows. Athena holds the agent
+  back as it gets near, and the **Usage** page shows how many were used. Also in **Settings ▸ Budget
+  and limits ▸ Daily request limits**.
+
+## To choose a model
+
+- **For one thread:** the model button in the message box's footer ("Pick the model and the
+  reasoning effort"). Search with **Search models...**, pick a model, and pick a **Reasoning
+  effort** for models that think. A thread keeps its model until you pick another. On a new
+  thread, the model you pick also becomes the default for new threads.
+- **For new threads:** **Settings ▸ Models ▸ Default model**.
+- `/model` in the message box opens the same picker.
+
+The model list is read from your endpoints once when Athena starts and kept, so the picker opens
+at once. It is read again in the background every ten minutes, and at once when you save, remove
+or make default an endpoint. A model you just pulled or loaded therefore shows within ten minutes,
+or at once if you press **Save changes** on its endpoint. If an endpoint does not answer, the
+picker lists only the models configured for that endpoint until the next read.
+
+## Images and vision
+
+Whether a picture you attach reaches the model as a picture depends on the model.
+
+- **Settings ▸ General ▸ Images** decides for every model: **When the model sees images** (the
+  default), **Always as images**, or **Never (a file path)** (the agent is given the file's path
+  and can look at it with its vision tool).
+- **Settings ▸ Models ▸ Image input** lists models with their own setting. Each has **Auto** (go by
+  what its endpoint says), **Yes** or **No**, and a badge saying what happens ("Sends images" or
+  "Sends file paths"). Local servers often do not say that a model sees pictures: choose the model
+  in **Another model takes images** to tell Athena it does. This only counts while **General ▸
+  Images** is on its default.
+
+## Side jobs and fallbacks
+
+**Settings ▸ Models** also has:
+
+- **Side jobs:** the models for **Compression** (summarising a long conversation), **Approvals**
+  (judging risky commands in the Auto mode), **Thread titles** and **Background review**. "Same as
+  the default model" unless you pick another, for example a small, cheap one. **Reset all** puts
+  them all back.
+- **Fallbacks:** when the default endpoint cannot answer (its daily quota is used up, it is down,
+  or it lacks the model), the request moves to the next fallback, in order. Note that each fallback
+  receives your conversation when that happens.

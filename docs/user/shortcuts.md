@@ -1,0 +1,94 @@
+# Keyboard shortcuts
+
+Athena's default keys follow the JetBrains keymap (as Zed ships it) where JetBrains has the
+action, and t3code's keys where it does not. Where a command has several keys, the first is the
+one the app shows in tooltips and in **Settings ▸ Keybindings**; the others work too.
+
+The same list is always in the app: **Settings ▸ Keybindings**, and **Show all actions**
+(`Ctrl+Shift+A`) lists every command with its key. The keys cannot be changed yet.
+
+## Everywhere
+
+| Command | Key | Also |
+|---|---|---|
+| Open command palette | `Ctrl+K` | |
+| Show all actions | `Ctrl+Shift+A` | `Ctrl+Shift+P` |
+| New thread | `Ctrl+N` | |
+| Toggle sidebar | `Ctrl+B` | |
+| Toggle right panel | `Ctrl+Alt+B` | |
+| Toggle terminal drawer | `` Ctrl+` `` | `Alt+F12`, `Ctrl+J` |
+| Go to file | `Ctrl+Shift+N` | `Ctrl+E`, `Ctrl+P` |
+| Cycle theme | `Ctrl+Alt+Shift+A` | |
+| Focus next region | `F6` | |
+| Focus previous region | `Shift+F6` | |
+| Open settings | `Ctrl+Alt+S` | `Ctrl+,` |
+| Show project files | `Alt+1` | `Ctrl+Shift+E` |
+| Show changes | `Alt+0` | `Ctrl+Shift+G` |
+| Toggle thread details | Not bound | |
+| Open in editor | `Ctrl+O` | |
+
+The command palette (`Ctrl+K`) finds threads, projects and actions by name. **Show project files**
+and **Show changes** open the right panel on the Files or the Diff tab; pressed again while that
+tab shows, they close it.
+
+## In the message box
+
+| Key | What it does |
+|---|---|
+| `Enter` | Send the message (while the agent works: queue it) |
+| `Shift+Enter` | A new line |
+| `Ctrl+Enter` | While the agent works: send the message into the running turn now |
+| `@` | Mention a file or folder |
+| `/` | Commands and skills |
+
+## When the agent asks
+
+With an approval or a question showing above the message box:
+
+| Key | Approval | Question |
+|---|---|---|
+| `Enter` | Allow once (or the highlighted choice) | Send the typed answer, or pick the highlighted choice |
+| `Esc` | Deny | Skip |
+| `1`, `2`, ... | The choice with that number, in the order shown | Pick that choice |
+| `Up`, `Down` | Move between the buttons | Move between the choices |
+| `Tab` | Next button | Go to the answer field |
+| `Space` | | Pick or tick the highlighted choice |
+
+## In the sidebar
+
+With the sidebar focused (click it, or `F6` until it is):
+
+| Key | What it does |
+|---|---|
+| `Up`, `Down`, `Home`, `End` | Move between rows |
+| `Enter` | Open the thread, or open or close the project |
+| `Right`, `Left` | Open or close a project |
+| `F2` | Rename |
+| `Delete` | Delete the thread, or remove the project (both ask first) |
+| `Ctrl+F` | Filter threads |
+| `Esc` | Leave the filter, a rename or a question |
+
+## In the terminal
+
+While a terminal has the focus, most keys go to the shell (so `Ctrl+P`, `Ctrl+E` and the like
+reach the program running there).
+
+| Key | What it does |
+|---|---|
+| `Ctrl+C` | Copy when text is selected, else interrupt the program |
+| `Ctrl+Shift+C` | Copy |
+| `Ctrl+V`, `Ctrl+Shift+V` | Paste |
+| `Shift+PageUp`, `Shift+PageDown` | Scroll a page |
+| `Ctrl+Shift+Home`, `Ctrl+Shift+End` | Scroll to the top or the bottom |
+| `Ctrl+Shift+T` | New terminal |
+| `Ctrl+Shift+W` | Close the terminal |
+
+## Elsewhere
+
+- **Files tab:** arrow keys, `Home` and `End` move in the tree; `Right` and `Left` open and close
+  a folder; `Enter` or `Space` opens a file.
+- **Go to file** and the **command palette:** `Up` and `Down` (or `Ctrl+N` and `Ctrl+P`) move,
+  `Enter` opens, `Esc` closes.
+- **Settings:** `Ctrl+F` searches every page, `Esc` closes the settings.
+- **The thread's title**, while you rename it: `Esc` keeps the old title.
+- **The permission menu** in the message box: the arrow keys move between the modes.

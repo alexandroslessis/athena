@@ -1632,7 +1632,7 @@ impl DiffPanel {
                     "Put {} back as it was before this thread's first edit?",
                     confirm.path
                 ),
-                "A checkpoint is taken first, so /rollback can undo it.",
+                "Its current version is kept as a checkpoint first.",
                 "Revert file",
             ),
         };

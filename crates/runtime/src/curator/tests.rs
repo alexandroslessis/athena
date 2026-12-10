@@ -194,7 +194,7 @@ fn a_library_of_thousands_is_cut_to_the_cap() {
     );
 }
 
-/// The 40 skills the app bundles (the plan's "37", two nested ones and our own `athena-tools-guide`): none clusters, and the
+/// The skills the app bundles (38 since CP9.4, our own `athena-tools-guide` and `athena` among them): none clusters, and the
 /// most similar pair stays far under the threshold.
 #[test]
 fn bundled_skills_do_not_cluster() {

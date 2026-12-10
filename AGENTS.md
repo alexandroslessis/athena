@@ -45,7 +45,8 @@ copies from them on a schedule; the other agent's name is kept out of the reposi
 | Using the agent from Zed / t3code | [docs/acp/README.md](docs/acp/README.md) |
 | Building the installer, shipping | [docs/RELEASING.md](docs/RELEASING.md); the user's step-by-step: [docs/INSTALLER-TUTORIAL.md](docs/INSTALLER-TUTORIAL.md) |
 | Live checks and numbers | [scripts/perf/README.md](scripts/perf/README.md) |
-| User docs (written in Phase 9, CP9.4) | [docs/user/README.md](docs/user/README.md) |
+| What the user sees and does (labels, settings, shortcuts, data folder) | The user guide, [docs/user/README.md](docs/user/README.md): a change to a label, a setting or a key updates its page (the shortcuts page is checked against `crates/native/src/keymap.rs` by a test) |
+| The agent changing Athena from inside the app | The bundled `athena` skill, `assets/skills/autonomous-ai-agents/athena/SKILL.md`: keep its paths, commands and rules true when they change |
 
 ## Ground rules (every change)
 
@@ -87,8 +88,9 @@ copies from them on a schedule; the other agent's name is kept out of the reposi
    filled 300 GB of the user's disk (docs/PITFALLS.md, "Test folders that do not go away").
 9. **Leave the docs true.** A feature commit also updates [FEATURES.md](FEATURES.md) and
    [GAPS.md](GAPS.md) (a done item leaves the to-do list), `scripts/perf/README.md` for a new live
-   check, the module table in docs/native-ui/README.md when a module is added, and any guide it
-   makes stale. `scripts/check-docs.ps1` fails on a link or a repository path in the docs that does
+   check, the module table in docs/native-ui/README.md when a module is added, the user guide
+   (`docs/user/`) when a label, setting or key the user sees changes, and any guide it makes
+   stale. `scripts/check-docs.ps1` fails on a link or a repository path in the docs that does
    not exist; it runs at the end of `scripts/native/check.ps1`.
 
 ## Working with the user
@@ -158,6 +160,6 @@ More: docs/PITFALLS.md, "Shell and tooling (Windows)".
 | `crates/llm`, `crates/agent` | From Goose: messages, the OpenAI-compatible provider, model metadata; the agent's inference and tool steps (the loop is `crates/runtime/src/agent_loop.rs`) |
 | `crates/acp/` | `athena-acp.exe`: the editor agent (`src/acp/`), with the gateway layer it drives (`src/gateway/`) |
 | `crates/testdir/` | `athena_testdir`: test folders that really get removed on Windows |
-| `assets/skills/` | Bundled skills, embedded in the binary; `assets/athena/` the icon pack |
+| `assets/skills/` | Bundled skills, embedded in the binary and copied into the user's skills folder on every start (`autonomous-ai-agents/athena/` is the skill about Athena itself); `assets/athena/` the icon pack |
 | `scripts/` | `native/` (the checks), `perf/` (live checks, the mock model), `acp/` (a probe), `check-names.*`, `check-docs.ps1`, `bump-version.ps1`, `release.ps1`, `build-installer.ps1`, `make-app-icon.py`, `clean-test-temp.ps1` |
-| `docs/` | The guides; `native-ui/` (plan, reference, the phase's progress note, t3code reference images), `acp/`, `user/` |
+| `docs/` | The guides; `native-ui/` (plan, reference, the phase's progress note, t3code reference images), `acp/`, `user/` (the user guide) |

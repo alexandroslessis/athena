@@ -79,7 +79,9 @@ second program that builds its own `Runtime`.
 6. On close, the terminals' shells are ended with everything they started (no orphans) and the
    store's writer is drained.
 
-Logging goes to stderr (`RUST_LOG` filters it); the editor agent also writes `logs\acp.log`.
+The app logs warnings and errors to stderr (fixed at WARN in `crates/native/src/lib.rs`
+`log_to_stderr`; `RUST_LOG` does not change it). The editor agent logs to stderr and
+`logs\acp.log`, filtered by `RUST_LOG` (default `info`).
 
 ## The editor agent (`crates/acp`)
 

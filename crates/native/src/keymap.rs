@@ -438,6 +438,44 @@ mod tests {
         assert_eq!(shadowed.len(), allowed.len(), "{shadowed:#?}");
     }
 
+    /// CP9.4: the user guide's table of shortcuts (`docs/user/shortcuts.md`) is this table: one
+    /// row per command, with its title, the shown key in the second column and its other keys in
+    /// the third.
+    #[core::prelude::v1::test]
+    fn the_user_guide_lists_every_shortcut() {
+        let guide = include_str!("../../../docs/user/shortcuts.md");
+        let rows: Vec<&str> = guide
+            .split("## Everywhere")
+            .nth(1)
+            .and_then(|rest| rest.split("\n## ").next())
+            .expect("the guide's \"Everywhere\" section")
+            .lines()
+            .filter(|l| l.starts_with("| ") && !l.starts_with("| Command"))
+            .collect();
+        assert_eq!(rows.len(), COMMANDS.len(), "{rows:#?}");
+        for command in COMMANDS {
+            let row = rows
+                .iter()
+                .find(|r| r.starts_with(&format!("| {} |", command.title)))
+                .unwrap_or_else(|| panic!("no row for {:?} in the guide", command.title));
+            let cells: Vec<&str> = row.split(" | ").collect();
+            assert_eq!(cells.len(), 3, "{row}");
+            let labels = shortcut_labels(command);
+            match labels.split_first() {
+                Some((shown, others)) => {
+                    assert!(cells[1].contains(shown.as_str()), "{row}");
+                    for other in others {
+                        assert!(cells[2].contains(other.as_str()), "{row}");
+                    }
+                    let also = cells[2].trim_end_matches('|').trim();
+                    let listed = also.split(", ").filter(|k| !k.is_empty()).count();
+                    assert_eq!(listed, others.len(), "{row}");
+                }
+                None => assert!(cells[1].contains("Not bound"), "{row}"),
+            }
+        }
+    }
+
     #[core::prelude::v1::test]
     fn every_command_makes_its_action() {
         for command in COMMANDS {

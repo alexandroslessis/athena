@@ -182,8 +182,8 @@ pub enum Revert {
     None,
     /// To `HEAD`: tracked files restored, untracked ones deleted. Nothing can bring it back.
     ToHead,
-    /// To how the file was before the thread's first edit; the core takes a checkpoint first, so
-    /// `/rollback` can undo it.
+    /// To how the file was before the thread's first edit; the core takes a checkpoint of the
+    /// file as it is first.
     ToThreadStart,
 }
 

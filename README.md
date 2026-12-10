@@ -97,7 +97,13 @@ Copy the data folder to back everything up. One Athena window uses a data folder
    Terminal is a shell in it.
 6. Open Settings (`Ctrl+,`) for providers, models, tools, budget, memory, skills and usage.
 
-The user guide, with each of these in detail, is next: [docs/user/](docs/user/README.md).
+The [user guide](docs/user/README.md) has each of these in detail: [getting started](docs/user/getting-started.md),
+[providers and models](docs/user/providers-and-models.md), [modes and approvals](docs/user/modes-and-approvals.md),
+[projects and threads](docs/user/projects-and-threads.md), [skills](docs/user/skills.md),
+[memory](docs/user/memory.md), [diff, files and terminal](docs/user/panes.md), [settings](docs/user/settings.md),
+[keyboard shortcuts](docs/user/shortcuts.md), [using Athena from an editor](docs/user/editors.md) and
+[data, backup and troubleshooting](docs/user/data-and-troubleshooting.md). Athena's agent knows
+itself too: ask it to set something up and it loads its bundled `athena` skill.
 
 ## For developers
 

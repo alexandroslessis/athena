@@ -221,7 +221,7 @@ fn general(ctx: &Ctx) -> Vec<GroupSpec> {
                     ctx,
                     "checkpoints.enabled",
                     "File checkpoints",
-                    "Keep a copy of a file before the agent first changes it, so /rollback can put it back.",
+                    "Keep a copy of a file before the agent first changes it, so Revert file can put it back.",
                 )
                 .note("Applies from the next edit."),
             ],

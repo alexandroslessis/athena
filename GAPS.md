@@ -21,7 +21,7 @@ These came out of the Phase 8 trial. Each has a default that is in place now; sa
 | D3 | The editor menu | Picking an editor opens the folder once | Make the pick the new default (as t3code does) |
 | D4 | Focus of the delete question | Opens on the confirming button, so Enter deletes | Focus Cancel instead |
 | D5 | Backup of `sessions.db` | Copies the file | Also run `PRAGMA integrity_check` on the copy |
-| D6 | The default mode of a new thread | The Approvals row was removed; `approvals.mode` is reachable only through `config.json` | The composer's pick becomes the default, or bring back a "Default mode" row |
+| D6 | The default mode of a new thread | A new thread starts in Accept edits (the default `approvals.mode` "manual" maps to it; "smart" gives Auto, "off" YOLO); the Approvals row was removed, so `approvals.mode` is reachable only by editing `desktop-config.json`. A mode picked in the composer is forgotten when the thread is unloaded (a restart, a move to another project) | The composer's pick becomes the default, or bring back a "Default mode" row |
 | D7 | Window buttons under the settings modal | A click on the dimmed title bar closes the modal first | The buttons act at once |
 
 ## 2. Planned follow-up
@@ -36,7 +36,7 @@ These came out of the Phase 8 trial. Each has a default that is in place now; sa
 | # | Gap | Notes | Effort |
 |---|---|---|---|
 | 3.1 | **MCP servers cannot be added from the app.** The runtime has an MCP client (`crates/runtime/src/mcp.rs`) but nothing in the core or the native settings configures it. | A Settings page over the config, test and reload | M |
-| 3.2 | **No restore UI for checkpoints.** Checkpoints are taken (`checkpoints.enabled`) but nothing in the native app rolls back. | A list per thread and a restore action | M |
+| 3.2 | **No restore UI for checkpoints.** Checkpoints are taken (`checkpoints.enabled`) but nothing in the native app rolls back: `Runtime::rollback` has no caller and `/rollback` is not a command (the two UI strings that named it were reworded in CP9.4). | A list per thread and a restore action | M |
 | 3.3 | No skill hub (browse and install skills from a registry) | Skills are bundled, learned, or in project folders | L |
 | 3.4 | No browser automation tool | | L |
 | 3.5 | No goals or loops (`/goal`, `/loop`) | | M |

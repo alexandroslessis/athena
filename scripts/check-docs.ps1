@@ -18,6 +18,11 @@
 #      not checked. A path inside a fenced code block is not checked either.
 # The progress notes (docs/native-ui/progress/) are a dated record of what was done: they name files
 # that were later removed, on purpose, and are not checked (CP9.5 condenses the Phase 9 note).
+# The bundled skills (assets/skills/) are not checked, with one exception: the `athena` skill
+# (assets/skills/autonomous-ai-agents/athena/, CP9.4) names this repository's files, so its
+# backticked paths are checked like the docs'. The others are text from elsewhere whose paths are
+# relative to the skill or the data folder. A skill is installed into the user's data folder, far
+# from the repository, so a relative link in it that leaves its own folder is a miss too.
 # Prints `file:line: what` for every miss and exits 1; exits 0 with a summary otherwise.
 param([switch]$Quiet)
 
@@ -58,8 +63,9 @@ function Test-Suffix([string]$path) {
     return $false
 }
 
+$skill = 'assets/skills/autonomous-ai-agents/athena/'
 $docs = $all | Where-Object {
-    $_ -like '*.md' -and ($_ -notlike 'docs/native-ui/progress/*') -and ($_ -notmatch '/' -or $_ -like 'docs/*' -or $_ -eq 'scripts/perf/README.md')
+    $_ -like '*.md' -and ($_ -notlike 'docs/native-ui/progress/*') -and ($_ -notmatch '/' -or $_ -like 'docs/*' -or $_ -eq 'scripts/perf/README.md' -or $_.StartsWith($skill))
 }
 
 $misses = New-Object System.Collections.Generic.List[string]
@@ -89,7 +95,9 @@ foreach ($doc in $docs) {
                 elseif ($seg -ne '.' -and $seg -ne '') { $parts.Add($seg) }
             }
             $resolved = ($parts -join '/')
-            if ($parts.Count -gt 0 -and -not (Test-Exists $resolved)) {
+            if ($doc.StartsWith($skill) -and -not ($resolved + '/').StartsWith($skill)) {
+                $misses.Add("${doc}:${n}: link target '$($m.Groups[1].Value)' leaves the skill's folder (a skill is installed elsewhere)")
+            } elseif ($parts.Count -gt 0 -and -not (Test-Exists $resolved)) {
                 $misses.Add("${doc}:${n}: link target '$($m.Groups[1].Value)' does not exist")
             }
         }

@@ -1239,6 +1239,56 @@ pub(super) mod tests {
         }
     }
 
+    /// CP9.4: the `athena` skill (about configuring and changing Athena itself) ranks first for a
+    /// message about Athena, and ordinary coding work does not attach it: its body names cargo,
+    /// tests, settings, models, memory and skills, words of everyday messages. Pre-injection
+    /// attaches a skill from a score of 5.0 (`athena_runtime::preinject::MIN_SKILL_SCORE`).
+    #[test]
+    fn the_athena_skill_comes_for_athena_and_not_for_ordinary_work() {
+        const ATTACHED_FROM: f64 = 5.0;
+        let f = bundled();
+        f.index.refresh().unwrap();
+        let hits = |message: &str| -> Vec<(String, f64)> {
+            f.index
+                .query(&q(message), &Limits::default())
+                .unwrap()
+                .skills
+                .into_iter()
+                .map(|h| (h.name, h.score))
+                .collect()
+        };
+        for message in [
+            "add an ollama endpoint to athena",
+            "where does athena keep its memory",
+            "how do I configure athena for LM Studio",
+            "change the athena source code and run its checks",
+        ] {
+            let found = hits(message);
+            assert_eq!(
+                found.first().map(|(name, _)| name.as_str()),
+                Some("athena"),
+                "{message:?}: {found:?}"
+            );
+        }
+        for message in [
+            "fix the failing cargo test in the parser crate",
+            "the build fails with a linker error",
+            "add a settings page to my web app",
+            "which model should I use for summarising",
+            "remember that I prefer tabs",
+            "write a skill for deploying the site",
+            "change the theme of my website",
+        ] {
+            let found = hits(message);
+            assert!(
+                found
+                    .iter()
+                    .all(|(name, score)| name != "athena" || *score < ATTACHED_FROM),
+                "{message:?}: {found:?}"
+            );
+        }
+    }
+
     #[test]
     fn goldens() {
         let f = bundled();

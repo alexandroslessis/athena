@@ -19,7 +19,7 @@ checkpoint history is in the git log (`native p<N> cp<x>: ...`), and the phase's
 | 6 | Right panel: diff, files, terminal | done 2026-11-25 |
 | 7 | Athena screens: settings, memory, skills, staging, usage | done 2026-12-01 |
 | 8 | First run, polish, accessibility, the user's trial | done 2026-12-09 (trial ended: "these are fine, leave as is") |
-| 9 | Athena: rename, one app, docs, user guide, installer | CP9.1, CP9.2 and CP9.3 built and reviewed; CP9.4 and CP9.5 planned |
+| 9 | Athena: rename, one app, docs, user guide, installer | CP9.1 to CP9.4 built and reviewed; CP9.5 planned |
 
 The finished app ships as **v0.5**.
 
@@ -171,7 +171,7 @@ pass at the end of CP9.5.
 3. Stale planning material removed; this folder (README, PHASES, the t3code reference) condensed to
    what exists. `scripts/check-docs.ps1` checks that nothing points at a missing file.
 
-### CP9.4: User docs and the Athena skill (S-M, planned)
+### CP9.4: User docs and the Athena skill (S-M, built and reviewed)
 
 1. `docs/user/`, brief but explanatory, with pictures only where text cannot say it (taken from our
    own test instance): getting started and first run; setting up a provider (OpenAI-compatible

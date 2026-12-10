@@ -22,8 +22,10 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
-if (-not $TargetDir) { $TargetDir = Join-Path $root 'target\release-build' }
-$TargetDir = [System.IO.Path]::GetFullPath((Join-Path $root $TargetDir))
+if (-not $TargetDir) { $TargetDir = 'target\release-build' }
+# A relative -TargetDir is taken from the repository root; an absolute one is used as it is.
+if (-not [System.IO.Path]::IsPathRooted($TargetDir)) { $TargetDir = Join-Path $root $TargetDir }
+$TargetDir = [System.IO.Path]::GetFullPath($TargetDir)
 
 # Not Write-Error: that would end the script with a PowerShell error record instead of the message.
 function Fail([string]$Message) { [Console]::Error.WriteLine($Message); exit 1 }

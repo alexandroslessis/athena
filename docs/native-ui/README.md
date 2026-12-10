@@ -13,8 +13,8 @@ interface of Athena: one Rust process, GPUI on Windows, over the application lay
 
 Read [AGENTS.md](../../AGENTS.md) first; its ground rules apply here. Status (2026-12-10): Phases 0
 to 9 are built (the user's trial of Phase 8 ended: "these are fine, leave as is"; Phase 9 made it
-Athena), and the app shipped as **v0.5.0** on 2026-12-10; `main` carries the unreleased 0.5.1
-changes ([CHANGELOG.md](../../CHANGELOG.md)).
+Athena), and the app shipped as **v0.5.0** on 2026-12-10, followed by **v0.5.1** the same day (text sizes,
+a context window per model; see [CHANGELOG.md](../../CHANGELOG.md)).
 
 ## The goal
 

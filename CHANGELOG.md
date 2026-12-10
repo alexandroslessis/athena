@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (planned 0.5.1)
+## 0.5.1 (2026-12-10)
 
 - **Text sizes in pixels.** Settings > Appearance has a size for each kind of text instead of
   the two percentages: **Interface text** (14 px), **Conversation text** (14 px; the message box

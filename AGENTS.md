@@ -24,8 +24,8 @@ GPUI interface**. One app, one repository:
 - **Use case:** a local coding/agent harness on the user's own machine, talking to an
   OpenAI-compatible endpoint (Ollama, LM Studio, llama.cpp, OpenRouter...). Nothing hosted, no
   server mode, no accounts.
-- **Status:** v0.5.0, released 2026-12-10 (Phase 9 of the native UI plan done the same day); `main`
-  carries the unreleased 0.5.1 changes ([CHANGELOG.md](CHANGELOG.md)). Windows only. GPUI only.
+- **Status:** v0.5.1, released 2026-12-10 (0.5.0, with Phase 9 of the native UI plan, came out the same day;
+  [CHANGELOG.md](CHANGELOG.md)). Windows only. GPUI only.
 
 Athena is heavily inspired by another open-source agent (its agent design, skills and memory) and
 copies code from Goose and Zed's GPUI under their licences

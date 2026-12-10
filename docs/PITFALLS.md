@@ -581,6 +581,15 @@ The editor agent (`crates/acp`, `athena-acp.exe`, [docs/acp/](acp/README.md)):
   compression assumed the runtime's 128k default (threshold 96k) whatever the model held: a 32k
   local model overflowed first. Build options with `Core::turn_options`, never
   `TurnOptions::default()`.
+- **One order for the window, one place** (`Core::known_context`): the model's own
+  `model_settings.<model>.context_length`, then the endpoint's `context_length`, then what the
+  endpoint listed (the catalog fills a gap, `discovery.rs`), else `None` (the runtime's 128k).
+  `Core::context_length` (the `/usage` report, the editor's gauge) and `usage_snapshot` (the
+  composer's meter) go through the same order; the meter used to read only the listing, so an
+  endpoint's window never reached it. A new consumer of a window calls these, never
+  `ProviderSettings::context_length` alone (the curator, which asks no endpoint, uses
+  `ProviderSettings::window_setting`). Out-of-bounds values in a hand-edited file are ignored with
+  a warning, never an error: `Settings::load` failing would lose every endpoint.
 - **Compression must be visible.** A turn that compresses first emits a status event (`compacting`,
   then `compacted`: `athena_core::stream`) that a front end should show as a "Summarizing thread"
   indicator; without it a long compression on a local model looks like a hung turn.

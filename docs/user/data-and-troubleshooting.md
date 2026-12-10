@@ -66,8 +66,10 @@ To read it now, open the endpoint with **Edit** and press **Save changes**.
 pictures: choose the model under **Settings ▸ Models ▸ Image input ▸ Another model takes
 images**. See [Providers and models](providers-and-models.md#images-and-vision).
 
-**Threads get cut short or compressed early.** Set the endpoint's **Context window**
-(**Settings ▸ Providers ▸ Edit**) to the size the model really has.
+**Threads get cut short or compressed early (or too late).** Set the model's window under
+**Settings ▸ Models ▸ Context window** to the size the model really has, or the endpoint's
+**Context window** (**Settings ▸ Providers ▸ Edit**) for all its models. See
+[Providers and models](providers-and-models.md#context-window-per-model).
 
 **The agent stops because of a daily limit.** The **Usage** page shows each provider's requests
 today. Raise or clear the endpoint's **Daily request limit**, or add a **Fallback** in **Settings ▸

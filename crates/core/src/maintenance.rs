@@ -153,11 +153,14 @@ pub fn curator_model(runtime: &Runtime, data_dir: &Path) -> Option<CuratorModel>
     if !provider.ready() || model.trim().is_empty() {
         return None;
     }
+    // The window the user set (the model's own, else the endpoint's); the curator runs
+    // without asking the endpoint.
+    let context_length = provider.window_setting(&model);
     Some(CuratorModel {
         provider: provider.runtime(),
         model,
         options: TurnOptions {
-            context_length: provider.context_length,
+            context_length,
             effort,
             ..Default::default()
         },

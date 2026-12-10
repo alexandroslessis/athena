@@ -97,6 +97,9 @@ pub struct Ctx<'a> {
     /// Why the endpoints' models could not be listed (already masked).
     pub models_error: Option<&'a str>,
     pub draft: Option<&'a Draft>,
+    /// Models picked under Context window ▸ Another model that have no window yet: each gets a
+    /// row to type one into (the screen keeps them until it closes).
+    pub context_added: &'a [(String, String)],
     pub curator: &'a CuratorRun,
     /// The app's version, for About.
     pub version: &'a str,
@@ -450,7 +453,7 @@ fn endpoint_form(draft: &Draft) -> Vec<RowSpec> {
             .describe("Stored in Windows Credential Manager. It is never shown again; leave empty to keep the stored one.")
             .field(FieldSpec::new(FieldKind::Secret, "").placeholder(key_placeholder).form()),
         RowSpec::new("form.context", "Context window")
-            .describe("Assumed for this endpoint's models when it does not say.")
+            .describe("Used for every model of this endpoint, over what the server says. Models ▸ Context window sets one model's.")
             .field(
                 FieldSpec::new(
                     FieldKind::Number,
@@ -600,6 +603,7 @@ fn models(ctx: &Ctx) -> Vec<GroupSpec> {
         GroupSpec::new("vision", "Image input", vision_rows(ctx)),
         GroupSpec::new("aux", "Side jobs", aux_rows),
         GroupSpec::new("fallback", "Fallbacks", fallback_rows),
+        GroupSpec::new("context", "Context window", context_rows(ctx)),
     ]
 }
 
@@ -655,6 +659,88 @@ fn vision_rows(ctx: &Ctx) -> Vec<RowSpec> {
         add = add.note("General ▸ Images is not on Auto: it decides for every model, over these.");
     }
     rows.push(add);
+    rows
+}
+
+/// The row id of a model's context window: `ctx.` and a hash of the endpoint and the model. Not
+/// by place (as Image input is): the row holds a text field whose typing and placeholder belong to
+/// its model, and a row that is cleared away must not hand them to the next one. Not the name
+/// itself: a model's name may hold what an element id can't.
+pub fn context_row_id(provider: &str, model: &str) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    (provider, model).hash(&mut hasher);
+    format!("ctx.{:016x}", hasher.finish())
+}
+
+/// The models the Context window group shows, in order: the core's rows (the default model, then
+/// every model with a window of its own), then those picked under Another model that have none
+/// yet (`None` for what Auto gives: not known here).
+pub fn context_models(
+    data: &Data,
+    added: &[(String, String)],
+) -> Vec<(String, String, Option<usize>, Option<usize>)> {
+    let mut models: Vec<(String, String, Option<usize>, Option<usize>)> = data
+        .context
+        .iter()
+        .map(|c| (c.provider.clone(), c.model.clone(), c.set, c.auto))
+        .collect();
+    for (provider, model) in added {
+        if !models.iter().any(|(p, m, ..)| p == provider && m == model) {
+            models.push((provider.clone(), model.clone(), None, None));
+        }
+    }
+    models
+}
+
+/// A model's context window: a row for the default model and for each one with a window of its
+/// own, a number field each (empty is Auto, whose value is the placeholder), and a way to set one
+/// for another model.
+fn context_rows(ctx: &Ctx) -> Vec<RowSpec> {
+    let endpoint = |id: &str| {
+        ctx.data
+            .endpoints
+            .iter()
+            .find(|e| e.id == id)
+            .map_or_else(|| id.to_string(), |e| e.name.clone())
+    };
+    let tokens = athena_core::endpoints::thousands;
+    let shown = context_models(ctx.data, ctx.context_added);
+    let mut rows: Vec<RowSpec> = shown
+        .iter()
+        .map(|(provider, model, set, auto)| {
+            let says = match auto {
+                Some(n) => format!("Auto is {} tokens", tokens(*n)),
+                None => "Auto: the endpoint has not said its window".to_string(),
+            };
+            let row = RowSpec::new(context_row_id(provider, model), model.clone())
+                .describe(format!("{}. {says}.", endpoint(provider)))
+                .field(
+                    FieldSpec::new(
+                        FieldKind::Number,
+                        set.map(|n| n.to_string()).unwrap_or_default(),
+                    )
+                    .placeholder(match auto {
+                        Some(n) => format!("Auto ({})", tokens(*n)),
+                        None => "Auto".to_string(),
+                    })
+                    .unit("tokens"),
+                )
+                .keywords("context window length size tokens compression limit");
+            match set {
+                Some(_) => row.badge("Custom", Tone::Neutral),
+                None => row,
+            }
+        })
+        .collect();
+    let mut options = model_options(ctx.models, None);
+    options.retain(|o| !shown.iter().any(|(p, m, ..)| o.value == format!("{p}/{m}")));
+    rows.push(
+        RowSpec::new("ctx.add", "Another model")
+            .describe("Set the window a model really has when its server says a wrong one, or none. It wins over the endpoint's own Context window and what the server lists, from the next message. Leave a field empty for Auto.")
+            .select(options, "", "Choose a model")
+            .keywords("context window length size tokens override compression ollama lm studio"),
+    );
     rows
 }
 
@@ -1061,6 +1147,7 @@ mod tests {
             models_loaded: true,
             models_error: None,
             draft: None,
+            context_added: &[],
             curator,
             version: "0.0.0-test",
             now_ms: 0,

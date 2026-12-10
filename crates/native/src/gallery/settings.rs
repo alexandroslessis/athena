@@ -39,11 +39,12 @@ const fn at_rest(name: &'static str) -> State {
     }
 }
 
-const STATES: [State; 10] = [
+const STATES: [State; 11] = [
     at_rest("general"),
     at_rest("providers"),
     at_rest("form"),
     at_rest("models"),
+    at_rest("context"),
     at_rest("budget"),
     at_rest("sandbox"),
     at_rest("archived"),
@@ -77,7 +78,7 @@ fn make(name: &str, window: &mut Window, cx: &mut App) -> Entity<SettingsView> {
     });
     let section = match name {
         "providers" | "form" => Section::Providers,
-        "models" => Section::Models,
+        "models" | "context" => Section::Models,
         "budget" => Section::Budget,
         "sandbox" => Section::Sandbox,
         "archived" | "confirm" => Section::Archived,
@@ -103,6 +104,10 @@ fn make(name: &str, window: &mut Window, cx: &mut App) -> Entity<SettingsView> {
                 view.preset_state("cfg:budget.profile", RowState::Saved(String::new()));
             }
             "maintenance" => view.preset_state("maint.schedule", RowState::Saved(String::new())),
+            // Models ▸ Context window: the default model on Auto (the endpoint's 32k as the
+            // placeholder), one model with its own window and the Custom badge,
+            // Another model (the page scrolled to its end).
+            "context" => view.pin_page_to_end(),
             "confirm" => view.preset_confirm(Confirm {
                 title: "Delete \"Old spike: websocket reconnect\"?".into(),
                 detail:
@@ -136,7 +141,7 @@ fn cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
         .into_any_element()
 }
 
-/// The settings screen in ten states.
+/// The settings screen in eleven states.
 pub static SETTINGS: Story = Story {
     name: "settings",
     title: "Settings",

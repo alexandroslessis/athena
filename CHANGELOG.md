@@ -17,6 +17,20 @@
   the others no longer point at tools, skills or chat apps Athena does not have.
 - **Staging named right:** the curator's **Apply its proposals without asking** and `/memory` now
   send you to **Settings ▸ Staging** (they named pages that no longer exist).
+- **A context window per model.** **Settings ▸ Models ▸ Context window** has a field for the
+  default model and for any model you choose under **Another model**: empty is **Auto** (the field
+  shows what Auto gives, "Auto (131,072)"), a number of tokens (1,024 to 10,000,000) is used for
+  that model over the endpoint's own **Context window** and what the server says. It decides when a
+  thread is compressed, how full the context meter is and how large tool results may be, from the
+  next message. In `config.json` it is the endpoint's `model_settings`, for example
+  `"model_settings": {"qwen3:32b": {"context_length": 40960}}`; a hand-edited value out of bounds is
+  ignored, not an error. See [docs/user/providers-and-models.md](docs/user/providers-and-models.md).
+- **The context meter follows the endpoint's Context window** (it showed what the server listed,
+  even when you had set the endpoint's window), and an endpoint's **Context window** below 1,024 or
+  above 10,000,000 tokens is refused with the reason.
+- **Settings files tidied:** `desktop-config.json` no longer gets defaults for the `display.*` and
+  `stt` keys nothing reads (a file that has them still loads), and a few internals of the retired
+  web page are gone. Nothing you set changes.
 - **Smoother running indicators:** the spinning ring and the three dots both draw at 90 frames a
   second (60 and 30 before), where the display is that fast.
 

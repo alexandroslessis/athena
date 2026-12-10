@@ -1,43 +1,23 @@
 //! The config record as the Settings pages write it: `desktop-config.json` in the data
 //! folder, read over the defaults for the keys this backend honours. Switched-off toolsets
 //! and skills, the approval mode, the budget profile, the memory sizes, the sessions' auto-archive
-//! and the rest of Settings are kept here, one dotted key at a time. The model and provider are
-//! the athena settings' instead (`providers.rs`, `config.json`).
+//! and the rest of Settings are kept here, one dotted key at a time. The endpoints, the model and
+//! the side jobs' models are `config.json`'s instead (`providers.rs`).
+//!
+//! Keys nobody reads are not in [`defaults`] (the `display.*` and `stt` keys of the retired web
+//! page were dropped on 2026-12-10); a file that still holds them loads as before and keeps them
+//! (the record is a JSON value: nothing refuses a key it does not know).
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use serde_json::{Value, json};
 
-/// The model new sessions use, from the athena settings (`config.json`).
-#[derive(Clone, Debug, Default)]
-pub struct DefaultModel {
-    pub provider: String,
-    pub model: String,
-}
-
-pub fn default_model(data_dir: &Path) -> DefaultModel {
-    let config: Value = std::fs::read(data_dir.join("config.json"))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default();
-    DefaultModel {
-        provider: config["provider"].as_str().unwrap_or_default().to_string(),
-        model: config["model"].as_str().unwrap_or_default().to_string(),
-    }
-}
-
-/// The config defaults for the keys this backend honours: what `/api/config/defaults` reports and `/api/config` starts from.
+/// The config defaults for the keys this backend honours: what [`ConfigRecord::merged`] lays the
+/// stored record over.
 pub fn defaults() -> Value {
     json!({
         "agent": {"reasoning_effort": ""},
-        "display": {
-            "show_reasoning": true,
-            "busy_input_mode": "steer",
-            "interim_assistant_messages": true,
-            "timestamps": false,
-            "tool_progress": "all",
-        },
         "approvals": {"mode": "manual"},
         // The providers a request moves to when the main one cannot serve it (daily quota used
         // up, server down, unknown model): `[{provider, model}, ...]`, in order, at most three
@@ -49,14 +29,13 @@ pub fn defaults() -> Value {
         // `review_mode` "" is the profile's own background review (Phase 7: `idle_once` under
         // `requests`, `nudges` otherwise); a Settings select can pick another.
         "budget": {"profile": "requests", "review_mode": ""},
-        // On by default: a coding harness keeps a way back from the agent's
-        // edits, as Claude Code does. Settings ▸ Safety ▸ Checkpoints switches it.
         // The skills curator (backend v2 Phase 8): `auto_apply` applies its merge and repair
         // proposals at once, through the same checks as an approval; off, they wait in Settings
         // ▸ Staging.
         "curator": {"auto_apply": false},
+        // On by default: a coding harness keeps a way back from the agent's
+        // edits, as Claude Code does. Settings ▸ General ▸ File checkpoints switches it.
         "checkpoints": {"enabled": true},
-        "stt": {"enabled": false},
         // Settings ▸ Archived threads: hide sessions idle this many days (`archive.rs`); off by default.
         "sessions": {"auto_archive": false, "auto_archive_days": 3},
         // The built-in memory (MEMORY.md, USER.md), applied to new sessions.
@@ -71,7 +50,7 @@ pub fn defaults() -> Value {
     })
 }
 
-/// `PUT /api/config` deep-merges onto what's stored
+/// Merges `changes` into `target`: objects key by key, anything else replaces what was there.
 pub fn deep_merge(target: &mut Value, changes: &Value) {
     match (target.as_object_mut(), changes.as_object()) {
         (Some(target), Some(changes)) => {
@@ -109,21 +88,19 @@ impl ConfigRecord {
         }
     }
 
-    /// The stored record over the defaults (unless `with_defaults` is off), with the model from
-    /// the athena settings. `None` when the record's lock is poisoned.
+    /// The stored record over the defaults (unless `with_defaults` is off). `None` when the
+    /// record's lock is poisoned. (The default model is `config.json`'s, read with
+    /// [`crate::providers::Settings`]; until 2026-12-10 it was copied in here as `model` for the
+    /// retired web page, and nothing read it.)
     pub fn merged(&self, with_defaults: bool) -> Option<Value> {
         let stored = self.record.lock().ok()?.clone();
         let mut record = if with_defaults { defaults() } else { json!({}) };
         deep_merge(&mut record, &stored);
-        let model = default_model(&self.data_dir);
-        if !model.model.is_empty() {
-            record["model"] = json!({"default": model.model, "provider": model.provider});
-        }
         Some(record)
     }
 
-    /// Merges `changes` (a partial record) into the stored one and writes it. The model is the
-    /// athena settings' (the model picker changes it), so a `model` key is dropped; budget
+    /// Merges `changes` (a partial record) into the stored one and writes it. The model is
+    /// `config.json`'s (the model picker changes it), so a `model` key is dropped; budget
     /// settings the runtime would refuse (an unknown profile, a 0 cap) are dropped, and a `budget`
     /// that isn't an object (it would replace the stored one whole) is too. `false` when the
     /// record's lock is poisoned.
@@ -142,7 +119,7 @@ impl ConfigRecord {
 
     /// [`Self::save`] that reports a failed write: the file is written first and the record in
     /// memory changes only when that worked, so a refused write changes nothing (the native
-    /// settings screen shows the error instead of "Saved"). The Tauri page's routes keep
+    /// settings screen shows the error instead of "Saved"). The editor agent's `config.set` keeps
     /// [`Self::save`]'s answer.
     pub fn try_save(&self, changes: Value) -> Result<(), String> {
         let changes = Self::allowed(changes);
@@ -186,7 +163,7 @@ impl ConfigRecord {
         changes
     }
 
-    /// One dotted key of the record (`display.in_app_tips`), as `config.set` writes it.
+    /// One dotted key of the record (`approvals.mode`), as `config.set` writes it.
     pub fn set_value(&self, key: &str, value: Value) {
         let changes = key
             .rsplit('.')
@@ -194,7 +171,7 @@ impl ConfigRecord {
         self.save(changes);
     }
 
-    /// One dotted key of the record (`display.busy_input_mode`), defaults included; `null` when
+    /// One dotted key of the record (`budget.profile`), defaults included; `null` when
     /// it isn't there.
     pub fn value(&self, key: &str) -> Value {
         let record = self.merged(true).unwrap_or_default();
@@ -219,21 +196,43 @@ mod tests {
         .unwrap();
         let record = ConfigRecord::load(dir.path());
         assert!(
-            record.save(json!({"display": {"show_reasoning": false}, "model": {"default": "x"}}))
+            record.save(json!({"memory": {"write_approval": true}, "model": {"default": "x"}}))
         );
         let config = record.merged(true).unwrap();
-        assert_eq!(config["display"]["show_reasoning"], false);
-        // Untouched defaults stay, and the model is the athena settings'.
-        assert_eq!(config["display"]["busy_input_mode"], "steer");
-        assert_eq!(config["model"]["default"], "qwen");
+        assert_eq!(config["memory"]["write_approval"], true);
+        // Untouched defaults stay; the model is `config.json`'s and is neither stored nor shown.
+        assert_eq!(config["memory"]["memory_char_limit"], 2200);
+        assert!(config.get("model").is_none());
         assert_eq!(record.value("approvals.mode"), "manual");
-        // Without defaults: only what was saved (plus the model).
+        // Without defaults: only what was saved.
         assert!(record.merged(false).unwrap().get("approvals").is_none());
         // It survives a restart.
         assert_eq!(
-            ConfigRecord::load(dir.path()).value("display.show_reasoning"),
-            false
+            ConfigRecord::load(dir.path()).value("memory.write_approval"),
+            true
         );
+    }
+
+    /// Keys nobody reads any more (the retired web page's `display.*` and `stt`) are not
+    /// defaults, and a file that still holds them, or keys this version never knew, loads and
+    /// keeps them.
+    #[test]
+    fn old_and_unknown_keys_load_and_are_kept() {
+        let dir = athena_testdir::tempdir().unwrap();
+        assert!(defaults().get("display").is_none() && defaults().get("stt").is_none());
+        std::fs::write(
+            dir.path().join("desktop-config.json"),
+            r#"{"display": {"show_reasoning": false}, "stt": {"enabled": true},
+                "future": {"knob": 3}, "approvals": {"mode": "smart"}}"#,
+        )
+        .unwrap();
+        let record = ConfigRecord::load(dir.path());
+        assert_eq!(record.value("approvals.mode"), "smart");
+        record.set_value("checkpoints.enabled", json!(false));
+        let again = ConfigRecord::load(dir.path());
+        assert_eq!(again.value("future.knob"), 3);
+        assert_eq!(again.value("display.show_reasoning"), false);
+        assert_eq!(again.value("checkpoints.enabled"), false);
     }
 
     #[test]
@@ -245,8 +244,8 @@ mod tests {
         assert_eq!(record.value("projects.active_id"), "p1");
         assert_eq!(record.value("nothing.here"), Value::Null);
         // The other keys of the group are kept.
-        record.set_value("display.timestamps", json!(true));
-        assert_eq!(record.value("display.tool_progress"), "all");
+        record.set_value("memory.write_approval", json!(true));
+        assert_eq!(record.value("memory.memory_char_limit"), 2200);
     }
 
     #[test]
@@ -273,17 +272,25 @@ mod tests {
     fn try_save_reports_a_failed_write_and_changes_nothing() {
         let dir = athena_testdir::tempdir().unwrap();
         let record = ConfigRecord::load(dir.path());
-        record.try_set_value("display.timestamps", json!(true)).unwrap();
-        assert_eq!(record.value("display.timestamps"), true);
+        record
+            .try_set_value("checkpoints.enabled", json!(true))
+            .unwrap();
+        assert_eq!(record.value("checkpoints.enabled"), true);
         // The file's place is taken by a folder: the write fails.
         let file = dir.path().join("desktop-config.json");
         std::fs::remove_file(&file).unwrap();
         std::fs::create_dir(&file).unwrap();
-        let error = record.try_set_value("display.timestamps", json!(false)).unwrap_err();
+        let error = record
+            .try_set_value("checkpoints.enabled", json!(false))
+            .unwrap_err();
         assert!(error.contains("desktop-config.json"), "{error}");
-        assert_eq!(record.value("display.timestamps"), true, "the record did not change");
-        // `save` keeps its answer for the Tauri page's routes.
-        assert!(record.save(json!({"display": {"timestamps": false}})));
+        assert_eq!(
+            record.value("checkpoints.enabled"),
+            true,
+            "the record did not change"
+        );
+        // `save` (the editor agent's `config.set`) keeps its answer.
+        assert!(record.save(json!({"checkpoints": {"enabled": false}})));
         // Budget values the runtime would refuse are dropped by both.
         std::fs::remove_dir(&file).unwrap();
         record.try_save(json!({"budget": {"max_iterations": 0}})).unwrap();

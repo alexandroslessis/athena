@@ -522,6 +522,122 @@ fn image_input_is_decided_per_model_and_taken_back() {
     );
 }
 
+fn field_of(rig: &mut Rig, row: &str) -> super::spec::FieldSpec {
+    let row = row.to_string();
+    let control = rig.with(move |v, _, cx| v.control_of(&row, cx));
+    match control {
+        Some(Control::Field(field)) => field,
+        other => panic!("not a field: {other:?}"),
+    }
+}
+
+#[test]
+fn a_model_s_context_window_sits_on_its_row_and_shows_auto() {
+    let mut rig = rig(LARGE);
+    rig.show(Section::Models);
+    // The group is the page's last: scroll to it, as the user would.
+    rig.with(|v, _, _| v.pin_page_to_end());
+    let default = pages::context_row_id("local", "qwen3-coder");
+    let custom = pages::context_row_id("fixture", "fixture-large");
+    let l = rig.layout();
+    l.check()
+        .same_row(&format!("text:{default}"), &format!("control:{default}"))
+        .inside(&format!("control:{default}"), &format!("row:{default}"))
+        .inside(&format!("input:{default}"), &format!("row:{default}"))
+        .no_overflow(&format!("label:{default}"))
+        .same_row(&format!("text:{custom}"), &format!("control:{custom}"))
+        .inside(&format!("row:{default}"), "group:context")
+        .inside("row:ctx.add", "group:context")
+        .assert();
+    // The two fields line up at the right, like the other controls of the page.
+    let (a, b) = (
+        l.bounds(&format!("control:{default}")),
+        l.bounds(&format!("control:{custom}")),
+    );
+    assert!(
+        (a.right().as_f32() - b.right().as_f32()).abs() < 1.5,
+        "{a:?} {b:?}"
+    );
+    // The group is the page's last, after Fallbacks.
+    assert!(l.bounds("group:context").top() > l.bounds("group:fallback").bottom() - px(1.));
+    // Empty is Auto, whose value is the placeholder; a model's own window is the field's text.
+    let field = field_of(&mut rig, &default);
+    assert_eq!(
+        (field.value.as_str(), field.placeholder.as_str()),
+        ("", "Auto (32,768)")
+    );
+    assert_eq!(field.unit.as_deref(), Some("tokens"));
+    let field = field_of(&mut rig, &custom);
+    assert_eq!(field.value, "200000");
+    let rows = rig.rows(Section::Models);
+    let custom_row = rows.iter().find(|r| r.id == custom).unwrap();
+    assert!(
+        custom_row.badges.iter().any(|b| b.0 == "Custom"),
+        "{:?}",
+        custom_row.badges
+    );
+    assert!(
+        custom_row.description.contains("Auto is 1,000,000 tokens"),
+        "{}",
+        custom_row.description
+    );
+}
+
+#[test]
+fn a_model_s_context_window_is_set_refused_added_and_taken_back() {
+    let mut rig = rig(MEDIUM);
+    rig.show(Section::Models);
+    let default = pages::context_row_id("local", "qwen3-coder");
+    let custom = pages::context_row_id("fixture", "fixture-large");
+    // Typed with a thousands separator: written as a number, applied from the next message.
+    rig.press(&default, Press::Text("65,536".into()));
+    assert_eq!(
+        rig.fixture().ops().last(),
+        Some(&Op::ModelContext {
+            provider: "local".into(),
+            model: "qwen3-coder".into(),
+            tokens: Some(65_536),
+        })
+    );
+    assert_eq!(rig.fixture().data().context[0].set, Some(65_536));
+    assert!(
+        matches!(rig.state_of(&default), Some(RowState::Saved(m)) if m.contains("next message"))
+    );
+    assert_eq!(field_of(&mut rig, &default).value, "65536");
+    // Out of bounds: the core's text under the row, nothing changes. Not a number: the same.
+    for bad in ["512", "lots"] {
+        rig.press(&default, Press::Text(bad.into()));
+        assert!(
+            matches!(rig.state_of(&default), Some(RowState::Failed(w)) if w.contains("1,024") && w.contains("Auto")),
+            "{bad}: {:?}",
+            rig.state_of(&default)
+        );
+        assert_eq!(rig.fixture().data().context[0].set, Some(65_536), "{bad}");
+    }
+    // Another model gets a row to type into; nothing is written until a window is typed.
+    let before = rig.fixture().ops().len();
+    let added = pages::context_row_id("fixture", "fixture-model");
+    rig.press("ctx.add", Press::Pick("fixture/fixture-model".into()));
+    assert_eq!(rig.fixture().ops().len(), before);
+    assert!(rig.rows(Section::Models).iter().any(|r| r.id == added));
+    assert_eq!(field_of(&mut rig, &added).placeholder, "Auto");
+    rig.press(&added, Press::Text("8192".into()));
+    assert!(matches!(
+        rig.fixture().ops().last(),
+        Some(Op::ModelContext { model, tokens: Some(8_192), .. }) if model == "fixture-model"
+    ));
+    // Taken back: a model's row goes with its window; the default model's row stays, on Auto.
+    rig.press(&custom, Press::Text(String::new()));
+    assert!(!rig.rows(Section::Models).iter().any(|r| r.id == custom));
+    rig.press(&default, Press::Text(String::new()));
+    assert!(matches!(
+        rig.fixture().ops().last(),
+        Some(Op::ModelContext { tokens: None, .. })
+    ));
+    assert_eq!(rig.fixture().data().context[0].set, None);
+    assert!(rig.rows(Section::Models).iter().any(|r| r.id == default));
+}
+
 #[test]
 fn models_pick_the_default_the_side_jobs_and_the_fallbacks() {
     let mut rig = rig(MEDIUM);

@@ -308,12 +308,9 @@ impl Core {
         let record = store.session(id).ok().flatten();
         let context_max = record
             .as_ref()
-            .map(|r| {
-                self.models
-                    .get(&r.provider, &r.model)
-                    .and_then(|facts| facts.context_length)
-                    .unwrap_or(FALLBACK_CONTEXT)
-            })
+            // The window the turns use (the user's setting first; it used to read only what the
+            // endpoint listed, so an endpoint's Context window never reached the meter).
+            .map(|r| self.known_context(&r.provider, &r.model).unwrap_or(FALLBACK_CONTEXT))
             .unwrap_or(0);
         let used = last_input
             .or_else(|| self.context.get(id))

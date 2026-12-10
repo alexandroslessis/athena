@@ -1,0 +1,250 @@
+//! A model's context window set by the user (Settings ▸ Models ▸ Context window, `config.json`'s
+//! `model_settings`): it wins over the endpoint's own setting and over what the endpoint lists,
+//! it reaches the turn's options, the context meter and compression, and it applies from the next
+//! turn. Absent, everything is as before.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use athena_runtime::{ProviderConfig, RuntimeConfig, TurnOptions};
+use athena_store::SessionRecord;
+use serde_json::{Value, json};
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
+
+use crate::turns::{SubmitTurn, TurnHooks, TurnSettings};
+use crate::{Core, CoreEvent, NewSession};
+
+/// What the endpoint lists for the model: a window far too large to compress at.
+const LISTED: usize = 1_000_000;
+/// The prompt every reply says it was sent: past 75% of a 40k window (`balanced`), nowhere near
+/// half of the listed million.
+const PROMPT_TOKENS: u64 = 35_000;
+
+struct Fixture {
+    core: Arc<Core>,
+    session: String,
+    data: std::path::PathBuf,
+    base_url: String,
+    _server: MockServer,
+    _work: athena_testdir::TestDir,
+    // Last: the core holds files in it until it drops.
+    _data: athena_testdir::TestDir,
+}
+
+/// Answers a compaction with a summary, anything else with a long reply that reports
+/// [`PROMPT_TOKENS`] of prompt.
+struct Replies;
+
+impl Respond for Replies {
+    fn respond(&self, request: &Request) -> ResponseTemplate {
+        let body = String::from_utf8_lossy(&request.body);
+        let text = if body.contains("TURNS TO SUMMARIZE") {
+            "## Goal\nthe summary".to_string()
+        } else {
+            format!("reply {}", "x".repeat(8_000))
+        };
+        let chunk = json!({"id": "r", "object": "chat.completion.chunk", "model": "big",
+            "choices": [{"index": 0, "delta": {"role": "assistant", "content": text},
+                         "finish_reason": "stop"}]});
+        let usage = json!({"id": "r", "object": "chat.completion.chunk", "model": "big",
+            "choices": [], "usage": {"prompt_tokens": PROMPT_TOKENS, "completion_tokens": 10,
+                                      "total_tokens": PROMPT_TOKENS + 10}});
+        ResponseTemplate::new(200).set_body_raw(
+            format!("data: {chunk}\n\ndata: {usage}\n\ndata: [DONE]\n\n"),
+            "text/event-stream",
+        )
+    }
+}
+
+async fn fixture() -> Fixture {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1/models"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            json!({"data": [{"id": "big", "context_length": LISTED}, {"id": "other"}]}),
+        ))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(Replies)
+        .mount(&server)
+        .await;
+    let data = athena_testdir::tempdir().unwrap();
+    let work = athena_testdir::tempdir().unwrap();
+    let base_url = format!("{}/v1", server.uri());
+    let config = RuntimeConfig {
+        data_dir: data.path().to_path_buf(),
+        ..RuntimeConfig::for_current_user().unwrap()
+    };
+    let core = Core::new(config, tokio::runtime::Handle::current()).unwrap();
+    let (record, _) = core
+        .create_session(NewSession {
+            provider: ProviderConfig {
+                id: "mock".into(),
+                base_url: base_url.clone(),
+                api_key: None,
+            },
+            model: "big".into(),
+            cwd: work.path().to_path_buf(),
+            title: Some("Window".into()),
+            seeded: vec![],
+            parent: None,
+        })
+        .unwrap();
+    let f = Fixture {
+        core,
+        session: record.id,
+        data: data.path().to_path_buf(),
+        base_url,
+        _server: server,
+        _work: work,
+        _data: data,
+    };
+    f.endpoint(json!({}));
+    f
+}
+
+impl Fixture {
+    /// `config.json` with the one endpoint, `extra` merged into its entry.
+    fn endpoint(&self, extra: Value) {
+        let mut entry = json!({"id": "mock", "name": "Mock", "base_url": self.base_url});
+        for (key, value) in extra.as_object().unwrap() {
+            entry[key] = value.clone();
+        }
+        std::fs::write(
+            self.data.join("config.json"),
+            json!({"providers": [entry], "provider": "mock", "model": "big"}).to_string(),
+        )
+        .unwrap();
+    }
+
+    /// The window a turn of the session would run with now.
+    async fn turn_window(&self) -> Option<usize> {
+        let (core, id) = (self.core.clone(), self.session.clone());
+        tokio::task::spawn_blocking(move || {
+            core.ensure_model_facts("mock", "big");
+            core.turn_options(&id).context_length
+        })
+        .await
+        .unwrap()
+    }
+
+    /// Runs one turn and gives the kinds of the status lines it showed.
+    async fn turn(&self, text: &str) -> Vec<String> {
+        let mut events = self.core.subscribe();
+        let hooks = Arc::new(Plain {
+            core: self.core.clone(),
+        });
+        let (core, id) = (self.core.clone(), self.session.clone());
+        let turn = SubmitTurn {
+            text: text.into(),
+            ..Default::default()
+        };
+        tokio::task::spawn_blocking(move || core.submit(&id, turn, hooks))
+            .await
+            .unwrap()
+            .unwrap();
+        let mut kinds = Vec::new();
+        tokio::time::timeout(Duration::from_secs(60), async {
+            while let Some(event) = events.recv().await {
+                match event {
+                    CoreEvent::Status { kind, .. } => kinds.push(kind),
+                    CoreEvent::TurnEnded { .. } => break,
+                    _ => {}
+                }
+            }
+        })
+        .await
+        .expect("the turn ends");
+        kinds
+    }
+}
+
+/// The hooks of a front end that asks nothing of its own before a turn (the native app's).
+struct Plain {
+    core: Arc<Core>,
+}
+
+impl TurnHooks for Plain {
+    fn settings(&self, record: &SessionRecord) -> TurnSettings {
+        let settings = crate::providers::Settings::load(self.core.data_dir());
+        TurnSettings {
+            provider: settings.provider(&record.provider).map(|p| p.runtime()),
+            titles_configured: false,
+            title_model: None,
+        }
+    }
+
+    fn options(&self, session: &str) -> TurnOptions {
+        self.core.turn_options(session)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_model_s_window_wins_over_the_endpoint_and_the_listing_and_goes_back_when_cleared() {
+    let f = fixture().await;
+    // Nothing set: what the endpoint lists, as before.
+    assert_eq!(f.turn_window().await, Some(LISTED));
+    assert_eq!(f.core.auto_context("mock", "big"), Some(LISTED));
+    assert_eq!(f.core.model_window("mock", "big"), None);
+    // The endpoint's window wins over the listing (as before).
+    f.endpoint(json!({"context_length": 65_536}));
+    assert_eq!(f.turn_window().await, Some(65_536));
+    // The model's own wins over both, and is "Auto"'s replacement only for that model.
+    f.core
+        .set_model_window("mock", "big", Some(40_000))
+        .unwrap();
+    assert_eq!(f.turn_window().await, Some(40_000));
+    assert_eq!(f.core.known_context("mock", "big"), Some(40_000));
+    assert_eq!(f.core.auto_context("mock", "big"), Some(65_536));
+    assert_eq!(f.core.known_context("mock", "other"), Some(65_536));
+    let ctx = f.core.context_length("mock", "big").await;
+    assert_eq!(ctx, 40_000, "the /usage and editor gauge's window");
+    assert_eq!(
+        f.core
+            .model_windows()
+            .iter()
+            .map(|w| (w.model.as_str(), w.tokens))
+            .collect::<Vec<_>>(),
+        [("big", 40_000)]
+    );
+    // A bad value is refused and changes nothing.
+    assert!(f.core.set_model_window("mock", "big", Some(12)).is_err());
+    assert_eq!(f.turn_window().await, Some(40_000));
+    // Cleared: the endpoint's again; without that, the listing's.
+    f.core.set_model_window("mock", "big", None).unwrap();
+    assert_eq!(f.turn_window().await, Some(65_536));
+    f.endpoint(json!({}));
+    assert_eq!(f.turn_window().await, Some(LISTED));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_meter_and_compression_use_the_model_s_window_from_the_next_turn() {
+    let f = fixture().await;
+    // `balanced` compresses at 75% of a window under 512k (the default profile waits for 90%).
+    f.core
+        .config()
+        .set_value("budget.profile", json!("balanced"));
+    f.core.apply_settings();
+    // With the listed million, 35k of prompt is nothing: three turns, no compaction.
+    for text in ["first", "second", "third"] {
+        let kinds = f.turn(text).await;
+        assert!(
+            !kinds.iter().any(|k| k == "compacting"),
+            "{text}: {kinds:?}"
+        );
+    }
+    let meter = f.core.usage_snapshot(&f.session, None).context.unwrap();
+    assert_eq!(meter.max, LISTED);
+    // The user says the model really holds 40k: the meter shows it, and the next turn
+    // compresses before it sends.
+    f.core
+        .set_model_window("mock", "big", Some(40_000))
+        .unwrap();
+    let meter = f.core.usage_snapshot(&f.session, None).context.unwrap();
+    assert_eq!(meter.max, 40_000);
+    let kinds = f.turn("fourth").await;
+    assert!(kinds.iter().any(|k| k == "compacting"), "{kinds:?}");
+}

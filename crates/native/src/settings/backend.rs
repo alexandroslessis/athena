@@ -24,7 +24,7 @@ use athena_core::{
 use serde_json::{Value, json};
 
 use super::api::{
-    ArchivedRow, Data, Done, EndpointForm, FallbackRow, Folder, Op, SettingsApi,
+    ArchivedRow, ContextRow, Data, Done, EndpointForm, FallbackRow, Folder, Op, SettingsApi,
     Tested, VisionRow,
 };
 use super::athena::data::{EntryRef, Learned, Overview, SkillDetail, SkillsData, Staged};
@@ -132,7 +132,6 @@ impl CoreSettings {
             daily_request_limit: Some(form.daily_limit),
             api_key: form.api_key.clone(),
             make_default: form.make_default,
-            api_mode: None,
         }
     }
 }
@@ -174,6 +173,7 @@ impl SettingsApi for CoreSettings {
         let disabled = toolsets::disabled_toolsets(&core.config().value(toolsets::CONFIG_KEY));
         Ok(Data {
             vision: self.vision(&list.current),
+            context: self.context(&list.current),
             fallbacks: self.fallbacks(&config, &settings),
             current: list.current,
             endpoints: list.endpoints,
@@ -273,12 +273,45 @@ impl CoreSettings {
             .collect()
     }
 
+    /// The default model's context window, then that of every other model with one of its own.
+    /// Auto is what the endpoint's setting or its listing says so far: nothing is asked here.
+    fn context(&self, current: &endpoints::Current) -> Vec<ContextRow> {
+        let core = &self.core;
+        let mut models: Vec<(String, String)> = Vec::new();
+        if !current.provider.is_empty() && !current.model.is_empty() {
+            models.push((current.provider.clone(), current.model.clone()));
+        }
+        for set in core.model_windows() {
+            let model = (set.provider, set.model);
+            if !models.contains(&model) {
+                models.push(model);
+            }
+        }
+        models
+            .into_iter()
+            .map(|(provider, model)| ContextRow {
+                set: core.model_window(&provider, &model),
+                auto: core.auto_context(&provider, &model),
+                provider,
+                model,
+            })
+            .collect()
+    }
+
     fn apply_op(&self, op: &Op) -> Result<Done, String> {
         let core = &self.core;
         let dir = self.data_dir();
         let handle = core.handle();
         match op {
             Op::Config { key, value } => self.set_config(key, value),
+            Op::ModelContext {
+                provider,
+                model,
+                tokens,
+            } => {
+                core.set_model_window(provider, model, *tokens)?;
+                Ok(Done::say("Used from the next message."))
+            }
             Op::ModelVision {
                 provider,
                 model,
@@ -326,7 +359,6 @@ impl CoreSettings {
                     daily_request_limit: Some(*limit),
                     api_key: None,
                     make_default: false,
-                    api_mode: None,
                 };
                 endpoints::save(dir, &input).map_err(text)?;
                 Ok(Done::default())
@@ -472,7 +504,7 @@ impl CoreSettings {
         let found = self
             .core
             .handle()
-            .block_on(endpoints::validate(dir, id, base_url, api_key, None))
+            .block_on(endpoints::validate(dir, id, base_url, api_key))
             .map_err(text)?;
         Ok(match found {
             endpoints::Validation::Reached { url, models } => Tested {

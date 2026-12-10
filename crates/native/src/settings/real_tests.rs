@@ -166,6 +166,58 @@ fn toolsets_the_allowlist_and_the_side_jobs_round_trip() {
 }
 
 #[test]
+fn a_model_s_context_window_is_written_to_config_json_read_back_and_reaches_the_turns() {
+    let w = world();
+    let row = |w: &World, model: &str| {
+        w.api
+            .read()
+            .unwrap()
+            .context
+            .into_iter()
+            .find(|c| c.provider == "mock" && c.model == model)
+    };
+    // The default model has its row on Auto (the endpoint lists nothing: not known).
+    let first = row(&w, "m1").expect("the default model's row");
+    assert_eq!((first.set, first.auto), (None, None));
+    assert!(row(&w, "m2").is_none());
+    let set = |tokens| Op::ModelContext {
+        provider: "mock".into(),
+        model: "m2".into(),
+        tokens,
+    };
+    w.api.apply(&set(Some(40_960))).unwrap();
+    assert_eq!(row(&w, "m2").unwrap().set, Some(40_960));
+    assert_eq!(w.core.known_context("mock", "m2"), Some(40_960));
+    let file: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(w.dir.join("config.json")).unwrap()).unwrap();
+    assert_eq!(
+        file["providers"][0]["model_settings"],
+        json!({"m2": {"context_length": 40960}})
+    );
+    // Refused with the core's text; nothing changes.
+    let why = w.api.apply(&set(Some(100))).unwrap_err();
+    assert!(why.contains("1,024"), "{why}");
+    assert_eq!(row(&w, "m2").unwrap().set, Some(40_960));
+    // It is the file that holds it: a fresh reader sees it.
+    let again = CoreSettings::new(w.core.clone());
+    assert_eq!(
+        again
+            .read()
+            .unwrap()
+            .context
+            .iter()
+            .find(|c| c.model == "m2")
+            .unwrap()
+            .set,
+        Some(40_960)
+    );
+    // Taken back: the row goes, the turns are on Auto again.
+    w.api.apply(&set(None)).unwrap();
+    assert!(row(&w, "m2").is_none());
+    assert_eq!(w.core.known_context("mock", "m2"), None);
+}
+
+#[test]
 fn endpoints_are_added_edited_limited_defaulted_and_removed_with_the_cores_rules() {
     let w = world();
     let form = |name: &str, url: &str| EndpointForm {

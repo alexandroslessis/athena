@@ -309,6 +309,9 @@ pub(crate) struct Field {
     /// differs.
     pub committed: String,
     pub auto: bool,
+    /// The placeholder it shows: follows the page's (Context window's "Auto (131,072)" changes
+    /// once the endpoint has listed its models).
+    placeholder: String,
     _sub: Subscription,
 }
 
@@ -361,6 +364,8 @@ pub struct SettingsView {
     pub(crate) draft: Option<Draft>,
     /// The discover switch of the endpoint form (not a text field).
     pub(crate) draft_discover: bool,
+    /// Models picked under Models ▸ Context window ▸ Another model, waiting for a window.
+    pub(crate) context_added: Vec<(String, String)>,
     pub(crate) confirm: Option<Confirm>,
     /// The question card's keyboard.
     pub(crate) modal: crate::design::a11y::Modal,
@@ -383,6 +388,7 @@ pub struct SettingsView {
     pub(crate) hit: usize,
     /// The row a search result named: scrolled to and outlined once.
     pub(crate) target: Option<String>,
+    /// A row the page scrolls to without outlining it (a story's view of a group further down).
     pub(crate) scroll_to: Option<usize>,
     /// The section list's scrolling, and whether the next draw brings the chosen section into
     /// view (at small heights the list scrolls).
@@ -447,6 +453,7 @@ impl SettingsView {
             open_select: None,
             draft: None,
             draft_discover: true,
+            context_added: Vec::new(),
             confirm: None,
             modal: crate::design::a11y::Modal::new(cx),
             models: Vec::new(),
@@ -754,6 +761,7 @@ impl SettingsView {
             models_loaded: self.models_loaded,
             models_error: self.models_error.as_deref(),
             draft: self.draft.as_ref(),
+            context_added: &self.context_added,
             curator: &curator,
             version: env!("CARGO_PKG_VERSION"),
             now_ms: self.now_ms,
@@ -867,6 +875,13 @@ impl SettingsView {
                 }
                 field.committed = spec.value.clone();
             }
+            if field.placeholder != spec.placeholder {
+                field.placeholder = spec.placeholder.clone();
+                if let FieldState::Line(state) = &field.state {
+                    let placeholder = spec.placeholder.clone();
+                    state.update(cx, |s, cx| s.set_placeholder(placeholder, window, cx));
+                }
+            }
             return field.state.clone();
         }
         let secret = spec.kind == FieldKind::Secret;
@@ -914,6 +929,7 @@ impl SettingsView {
             Field {
                 state: state.clone(),
                 committed: spec.value.clone(),
+                placeholder: spec.placeholder.clone(),
                 auto: spec.auto,
                 _sub: sub,
             },
@@ -1293,6 +1309,16 @@ impl SettingsView {
                 ),
                 None => self.failed(row, "Choose a model.", cx),
             },
+            // A row to type the model's window into; nothing is written until one is typed.
+            ("ctx.add", Press::Pick(value)) => match pages::split_model(&value) {
+                Some(picked) => {
+                    if !self.context_added.contains(&picked) {
+                        self.context_added.push(picked);
+                    }
+                    cx.notify();
+                }
+                None => self.failed(row, "Choose a model.", cx),
+            },
             ("aux.reset", Press::Button(_)) => self.write(row, Op::ResetAux, Then::Nothing, cx),
             ("fb.add", Press::Button(button)) => self.fallbacks(row, &button, cx),
             ("maint.schedule", Press::Toggle(on)) => {
@@ -1379,6 +1405,24 @@ impl SettingsView {
             };
             match limit {
                 Ok(limit) => self.write(id, Op::EndpointLimit { id: endpoint.to_string(), limit }, Then::Nothing, cx),
+                Err(why) => self.failed(id, why, cx),
+            }
+        } else if id.starts_with("ctx.") {
+            let Press::Text(text) = press else { return };
+            let Some((provider, model)) = self.context_target(id) else {
+                return;
+            };
+            match parse_window(&text) {
+                Ok(tokens) => self.write(
+                    id,
+                    Op::ModelContext {
+                        provider,
+                        model,
+                        tokens,
+                    },
+                    Then::Nothing,
+                    cx,
+                ),
                 Err(why) => self.failed(id, why, cx),
             }
         } else if let Some(at) = id
@@ -1492,6 +1536,15 @@ impl SettingsView {
                 cx.notify();
             }
         }
+    }
+
+    /// The endpoint and model of Context window row `id` (`ctx.<hash>`), among the rows shown.
+    fn context_target(&self, id: &str) -> Option<(String, String)> {
+        let data = self.data.as_ref()?;
+        pages::context_models(data, &self.context_added)
+            .into_iter()
+            .find(|(provider, model, ..)| pages::context_row_id(provider, model) == id)
+            .map(|(provider, model, ..)| (provider, model))
     }
 
     /// The fallback chain as it is, for editing.
@@ -1786,5 +1839,38 @@ impl SettingsView {
 impl Focusable for SettingsView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
+    }
+}
+
+/// What a Context window field holds: empty is Auto (`None`); a whole number may be typed with
+/// thousands separators ("131,072", "131 072", "131_072"). The bounds are the core's.
+fn parse_window(text: &str) -> Result<Option<u64>, String> {
+    let digits: String = text
+        .trim()
+        .chars()
+        .filter(|c| !matches!(c, ',' | '_' | ' ' | '.' | '\u{a0}' | '\u{202f}'))
+        .collect();
+    if digits.is_empty() {
+        return Ok(None);
+    }
+    digits
+        .parse::<u64>()
+        .map(Some)
+        .map_err(|_| athena_core::endpoints::window_refused_text())
+}
+
+#[cfg(test)]
+mod window_tests {
+    use super::parse_window;
+
+    #[test]
+    fn a_window_may_be_typed_with_separators_and_empty_is_auto() {
+        assert_eq!(parse_window(""), Ok(None));
+        assert_eq!(parse_window("  "), Ok(None));
+        assert_eq!(parse_window("131072"), Ok(Some(131_072)));
+        assert_eq!(parse_window("131,072"), Ok(Some(131_072)));
+        assert_eq!(parse_window(" 131 072 "), Ok(Some(131_072)));
+        assert!(parse_window("128k").is_err());
+        assert!(parse_window("-5").is_err());
     }
 }

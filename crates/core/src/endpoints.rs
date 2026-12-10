@@ -1,9 +1,13 @@
-//! Settings ▸ Providers ▸ Custom endpoints: the OpenAI-compatible endpoints this app talks to,
-//! added, tested, edited, made the default and removed from the app. They are the providers in
-//! `config.json` (shared with the GPUI app); keys are in Windows Credential Manager under the
-//! provider's id, where the GPUI app keeps them too.
+//! Settings ▸ Providers: the OpenAI-compatible endpoints this app talks to, added, tested,
+//! edited, made the default and removed from the app. They are the providers in `config.json`;
+//! keys are in Windows Credential Manager under the provider's id. Also the context window the
+//! user sets for one model of an endpoint (Settings ▸ Models ▸ Context window,
+//! [`set_model_context`]), kept in the endpoint's entry.
 //!
-//! athena speaks the Chat Completions API only, so another `api_mode` is refused.
+//! Every write edits the file's JSON in place: keys this version does not know are kept.
+//!
+//! Athena speaks the Chat Completions API only. (An `api_mode` input that refused the others was
+//! the retired web page's; no front end sends one, and it was removed on 2026-12-10.)
 //!
 //! Typed inputs and outputs and [`EndpointError`].
 
@@ -12,7 +16,9 @@ use std::path::Path;
 use athena_runtime::ProviderConfig;
 use serde_json::{Map, Value, json};
 
-use crate::providers::{ProviderSettings, Settings, save_default};
+use crate::providers::{
+    MAX_CONTEXT_WINDOW, MIN_CONTEXT_WINDOW, ProviderSettings, Settings, save_default, valid_window,
+};
 
 const KEYRING_SERVICE: &str = "athena";
 
@@ -188,13 +194,38 @@ fn new_id(name: &str, taken: &[String]) -> String {
     id
 }
 
-fn refuse_other_apis(api_mode: Option<&str>) -> Result<(), EndpointError> {
-    match api_mode.unwrap_or_default() {
-        "" | "chat_completions" => Ok(()),
-        other => Err(EndpointError::Invalid(format!(
-            "athena speaks the Chat Completions API (OpenAI-compatible) only; \
-             \"{other}\" isn't available. Choose Auto-detect or Chat Completions."
-        ))),
+/// What is said when a context window is out of bounds (the settings screen shows it under the
+/// field).
+pub fn window_refused_text() -> String {
+    format!(
+        "A context window is a whole number of tokens from {} to {}; leave it empty for Auto.",
+        thousands(MIN_CONTEXT_WINDOW),
+        thousands(MAX_CONTEXT_WINDOW)
+    )
+}
+
+fn window_refused() -> EndpointError {
+    EndpointError::Invalid(window_refused_text())
+}
+
+/// `131072` as `131,072`.
+pub fn thousands(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (at, digit) in digits.chars().enumerate() {
+        if at > 0 && (digits.len() - at).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
+}
+
+/// `tokens` as a window to store: `None`/0 is unset, anything else must be within bounds.
+fn checked_window(tokens: Option<u64>) -> Result<Option<usize>, EndpointError> {
+    match tokens.filter(|n| *n > 0) {
+        None => Ok(None),
+        Some(n) => valid_window(n).map(Some).ok_or_else(window_refused),
     }
 }
 
@@ -209,7 +240,8 @@ pub struct EndpointInput {
     /// The fixed model list; `None` leaves the stored one.
     pub models: Option<Vec<String>>,
     pub discover_models: bool,
-    /// The window to assume; 0 or `None` is unset.
+    /// The window for every model of the endpoint; 0 or `None` is unset, anything else must be
+    /// within [`MIN_CONTEXT_WINDOW`]..=[`MAX_CONTEXT_WINDOW`].
     pub context_length: Option<u64>,
     /// `None`: the page did not send it, the stored limit stays (an older page must not wipe it).
     /// `Some(None)`: cleared. `Some(Some(n))`: set.
@@ -218,13 +250,11 @@ pub struct EndpointInput {
     pub api_key: Option<String>,
     /// Make it, and its model, the default for new sessions.
     pub make_default: bool,
-    /// Anything but "" / `chat_completions` is refused.
-    pub api_mode: Option<String>,
 }
 
 /// Adds an endpoint (no `id`) or edits one; returns its id.
 pub fn save(data_dir: &Path, input: &EndpointInput) -> Result<String, EndpointError> {
-    refuse_other_apis(input.api_mode.as_deref())?;
+    let context_length = checked_window(input.context_length)?;
     let (name, base_url, model) = (
         input.name.trim().to_string(),
         input.base_url.trim().to_string(),
@@ -273,10 +303,7 @@ pub fn save(data_dir: &Path, input: &EndpointInput) -> Result<String, EndpointEr
     if let Some(models) = &input.models {
         entry["models"] = json!(models);
     }
-    entry["context_length"] = input
-        .context_length
-        .filter(|n| *n > 0)
-        .map_or(Value::Null, |n| json!(n));
+    entry["context_length"] = context_length.map_or(Value::Null, |n| json!(n));
     // Only when the page sent it: an older page that has no such field must not wipe the limit.
     if let Some(limit) = input.daily_request_limit {
         entry["daily_request_limit"] = limit.filter(|n| *n > 0).map_or(Value::Null, |n| json!(n));
@@ -384,6 +411,96 @@ pub async fn activate(data_dir: &Path, id: &str) -> Result<Activated, EndpointEr
     })
 }
 
+/// One model's own context window (Settings ▸ Models ▸ Context window).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelWindow {
+    pub provider: String,
+    pub model: String,
+    pub tokens: usize,
+}
+
+/// Every model's own context window, by endpoint then model (as `config.json` lists them).
+pub fn model_windows(data_dir: &Path) -> Vec<ModelWindow> {
+    Settings::load(data_dir)
+        .providers
+        .iter()
+        .flat_map(|provider| {
+            provider.model_settings.iter().filter_map(|(model, set)| {
+                Some(ModelWindow {
+                    provider: provider.id.clone(),
+                    model: model.clone(),
+                    tokens: set.context_length?,
+                })
+            })
+        })
+        .collect()
+}
+
+/// Sets the context window of `model` on endpoint `id` (`Some`), or takes it back (`None` or 0:
+/// the endpoint's setting, what it lists, or the default decide again). Stored in the endpoint's
+/// entry as `"model_settings": {"<model>": {"context_length": N}}`; other keys there are kept, and
+/// an entry left empty is removed. A window out of bounds is refused, nothing is written.
+pub fn set_model_context(
+    data_dir: &Path,
+    id: &str,
+    model: &str,
+    tokens: Option<u64>,
+) -> Result<(), EndpointError> {
+    let model = model.trim();
+    if model.is_empty() {
+        return Err(EndpointError::Invalid("Choose a model.".into()));
+    }
+    let window = checked_window(tokens)?;
+    let mut config = read_config(data_dir);
+    let mut providers: Vec<Value> = config
+        .get("providers")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let Some(entry) = providers.iter_mut().find(|p| p["id"] == id) else {
+        return Err(EndpointError::NotFound(format!(
+            "There is no endpoint {id}."
+        )));
+    };
+    let Some(entry) = entry.as_object_mut() else {
+        return Err(failed(format!(
+            "config.json: the endpoint {id} is not an object."
+        )));
+    };
+    // A hand-edited `model_settings` that is not an object can't hold the window: it is
+    // replaced (it was ignored when read anyway).
+    if !entry.get("model_settings").is_some_and(Value::is_object) {
+        entry.insert("model_settings".into(), json!({}));
+    }
+    let models = entry
+        .get_mut("model_settings")
+        .and_then(Value::as_object_mut)
+        .ok_or_else(|| failed("config.json: model_settings could not be written."))?;
+    if !models.get(model).is_some_and(Value::is_object) {
+        models.insert(model.to_string(), json!({}));
+    }
+    if let Some(own) = models.get_mut(model).and_then(Value::as_object_mut) {
+        // The synonym a hand edit may have used goes: one key says it.
+        own.remove("context_window");
+        match window {
+            Some(n) => {
+                own.insert("context_length".into(), json!(n));
+            }
+            None => {
+                own.remove("context_length");
+            }
+        }
+        if own.is_empty() {
+            models.remove(model);
+        }
+    }
+    if models.is_empty() {
+        entry.remove("model_settings");
+    }
+    config.insert("providers".into(), json!(providers));
+    write_config(data_dir, &config)
+}
+
 /// What asking an endpoint for its models found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Validation {
@@ -400,9 +517,7 @@ pub async fn validate(
     id: &str,
     base_url: &str,
     api_key: Option<&str>,
-    api_mode: Option<&str>,
 ) -> Result<Validation, EndpointError> {
-    refuse_other_apis(api_mode)?;
     let base_url = base_url.trim().trim_end_matches('/').to_string();
     if base_url.is_empty() {
         return Err(EndpointError::Invalid(
@@ -523,7 +638,7 @@ mod tests {
                 .unwrap();
         assert_eq!(config["theme"], "One Dark");
 
-        // Editing keeps the id; another api_mode is refused; the list shows both.
+        // Editing keeps the id; a window out of bounds is refused; the list shows both.
         save(
             dir.path(),
             &EndpointInput {
@@ -542,7 +657,7 @@ mod tests {
         let refused = save(
             dir.path(),
             &EndpointInput {
-                api_mode: Some("anthropic_messages".into()),
+                context_length: Some(500),
                 ..input("x", "http://x", "")
             },
         );
@@ -572,6 +687,87 @@ mod tests {
             ));
         }
         assert!(!dir.path().join("config.json").exists());
+    }
+
+    #[test]
+    fn a_model_s_window_is_set_kept_by_an_endpoint_edit_and_cleared() {
+        let dir = athena_testdir::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("config.json"),
+            r#"{"providers": [{"id": "ollama", "name": "Ollama",
+                 "base_url": "http://localhost:11434/v1", "future_key": 1,
+                 "model_settings": {"qwen3:32b": {"notes": "mine"}}}],
+                "provider": "ollama", "model": "qwen3:32b"}"#,
+        )
+        .unwrap();
+        let window = |model: &str| {
+            Settings::load(dir.path())
+                .provider("ollama")
+                .unwrap()
+                .model_window(model)
+        };
+        set_model_context(dir.path(), "ollama", "qwen3:32b", Some(40_960)).unwrap();
+        set_model_context(dir.path(), "ollama", "llama3.2", Some(8_192)).unwrap();
+        assert_eq!(window("qwen3:32b"), Some(40_960));
+        assert_eq!(
+            model_windows(dir.path()),
+            [
+                ModelWindow {
+                    provider: "ollama".into(),
+                    model: "llama3.2".into(),
+                    tokens: 8_192
+                },
+                ModelWindow {
+                    provider: "ollama".into(),
+                    model: "qwen3:32b".into(),
+                    tokens: 40_960
+                },
+            ]
+        );
+        // Saving the endpoint's own form keeps the models' windows.
+        save(
+            dir.path(),
+            &EndpointInput {
+                id: "ollama".into(),
+                ..input("Ollama", "http://localhost:11434/v1", "qwen3:32b")
+            },
+        )
+        .unwrap();
+        assert_eq!(window("qwen3:32b"), Some(40_960));
+        // Out of bounds, or nowhere to put it: refused, nothing changes.
+        for bad in [Some(1_000), Some(10_000_001)] {
+            assert!(matches!(
+                set_model_context(dir.path(), "ollama", "qwen3:32b", bad),
+                Err(EndpointError::Invalid(_))
+            ));
+        }
+        assert!(matches!(
+            set_model_context(dir.path(), "gone", "m", Some(8_192)),
+            Err(EndpointError::NotFound(_))
+        ));
+        assert_eq!(window("qwen3:32b"), Some(40_960));
+        // Cleared: the key goes, what else the model's entry held stays; an empty entry goes.
+        set_model_context(dir.path(), "ollama", "qwen3:32b", None).unwrap();
+        set_model_context(dir.path(), "ollama", "llama3.2", Some(0)).unwrap();
+        assert_eq!(window("qwen3:32b"), None);
+        let config: Value =
+            serde_json::from_slice(&std::fs::read(dir.path().join("config.json")).unwrap())
+                .unwrap();
+        let entry = &config["providers"][0];
+        assert_eq!(
+            entry["model_settings"],
+            json!({"qwen3:32b": {"notes": "mine"}})
+        );
+        assert_eq!(entry["future_key"], 1);
+        assert!(model_windows(dir.path()).is_empty());
+    }
+
+    #[test]
+    fn thousands_are_grouped() {
+        assert_eq!(thousands(1_024), "1,024");
+        assert_eq!(thousands(131_072), "131,072");
+        assert_eq!(thousands(10_000_000), "10,000,000");
+        assert_eq!(thousands(512), "512");
     }
 
     #[test]

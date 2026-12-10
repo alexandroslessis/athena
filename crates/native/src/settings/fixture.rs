@@ -14,7 +14,7 @@ use athena_core::toolsets;
 use serde_json::{Value, json};
 
 use super::api::{
-    ArchivedRow, Data, Done, EndpointForm, FallbackRow, Folder, Op, SettingsApi,
+    ArchivedRow, ContextRow, Data, Done, EndpointForm, FallbackRow, Folder, Op, SettingsApi,
     Tested, VisionRow,
 };
 use super::athena::data::{EntryRef, Learned, Overview, SkillDetail, SkillsData, Staged};
@@ -117,6 +117,21 @@ impl FixtureSettings {
                 set: None,
                 listed: Some(false),
             }],
+            // The default model on Auto (its endpoint lists 32k), and one with its own window.
+            context: vec![
+                ContextRow {
+                    provider: "local".into(),
+                    model: "qwen3-coder".into(),
+                    set: None,
+                    auto: Some(32_768),
+                },
+                ContextRow {
+                    provider: "fixture".into(),
+                    model: "fixture-large".into(),
+                    set: Some(200_000),
+                    auto: Some(1_000_000),
+                },
+            ],
             toolsets: toolsets::list(&[]),
             curator: CuratorStatus {
                 paused: false,
@@ -373,6 +388,39 @@ impl SettingsApi for FixtureSettings {
                 }
                 return Ok(Done::say("Used from the next message."));
             }
+            Op::ModelContext {
+                provider,
+                model,
+                tokens,
+            } => {
+                // The core's bounds and text (`endpoints::set_model_context`).
+                let set = match tokens.filter(|n| *n > 0) {
+                    None => None,
+                    Some(n) => Some(
+                        athena_core::providers::valid_window(n)
+                            .ok_or_else(athena_core::endpoints::window_refused_text)?,
+                    ),
+                };
+                let at = data
+                    .context
+                    .iter()
+                    .position(|c| c.provider == *provider && c.model == *model);
+                let default = data.current.provider == *provider && data.current.model == *model;
+                match at {
+                    Some(at) if set.is_none() && !default => {
+                        data.context.remove(at);
+                    }
+                    Some(at) => data.context[at].set = set,
+                    None if set.is_some() => data.context.push(ContextRow {
+                        provider: provider.clone(),
+                        model: model.clone(),
+                        set,
+                        auto: None,
+                    }),
+                    None => {}
+                }
+                return Ok(Done::say("Used from the next message."));
+            }
             Op::Toolset { name, enabled } => {
                 let toolset = data
                     .toolsets
@@ -502,8 +550,23 @@ fn save_endpoint(data: &mut Data, form: &EndpointForm) -> Result<(), String> {
     if !url.starts_with("http://") && !url.starts_with("https://") {
         return Err("The base URL starts with http:// or https://.".into());
     }
-    let key = form.api_key.as_deref().map(str::trim).filter(|k| !k.is_empty());
-    let existing = data.endpoints.iter().position(|e| e.id == form.id && !form.id.is_empty());
+    // The core refuses a window out of bounds before writing anything.
+    let context_length = match form.context_length.filter(|n| *n > 0) {
+        None => None,
+        Some(n) => Some(
+            athena_core::providers::valid_window(n)
+                .ok_or_else(athena_core::endpoints::window_refused_text)?,
+        ),
+    };
+    let key = form
+        .api_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|k| !k.is_empty());
+    let existing = data
+        .endpoints
+        .iter()
+        .position(|e| e.id == form.id && !form.id.is_empty());
     let id = match existing {
         Some(at) => data.endpoints[at].id.clone(),
         None => {
@@ -536,7 +599,7 @@ fn save_endpoint(data: &mut Data, form: &EndpointForm) -> Result<(), String> {
     entry.base_url = url.trim_end_matches('/').to_string();
     entry.model = form.model.trim().to_string();
     entry.discover_models = form.discover_models;
-    entry.context_length = form.context_length.filter(|n| *n > 0).map(|n| n as usize);
+    entry.context_length = context_length;
     entry.daily_request_limit = form.daily_limit.filter(|n| *n > 0);
     if let Some(key) = key {
         entry.has_api_key = true;

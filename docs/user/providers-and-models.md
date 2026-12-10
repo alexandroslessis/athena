@@ -48,8 +48,9 @@ Press **Edit** on its row in **Settings ▸ Providers**, change what you need, p
 connection** if you changed the URL or the key, then **Save changes**. The fields are the ones
 above:
 
-- **Context window:** the size Athena assumes for this endpoint's models when the server does not
-  say. Set it when long threads are cut short or compressed too early.
+- **Context window:** the size, in tokens, Athena uses for every model of this endpoint, over what
+  the server says. Set it when long threads are cut short or compressed too early. To set it for one
+  model only, use **Settings ▸ Models ▸ Context window** ([below](#context-window-per-model)).
 - **Daily request limit:** how many requests a day the provider allows. Athena holds the agent
   back as it gets near, and the **Usage** page shows how many were used. Also in **Settings ▸ Budget
   and limits ▸ Daily request limits**.
@@ -81,6 +82,62 @@ Whether a picture you attach reaches the model as a picture depends on the model
   "Sends file paths"). Local servers often do not say that a model sees pictures: choose the model
   in **Another model takes images** to tell Athena it does. This only counts while **General ▸
   Images** is on its default.
+
+## Context window per model
+
+The context window is how many tokens a model can read at once. Athena uses it to know when to
+summarise a long thread (compression), how full the context meter in the message box is, and how
+large a tool result may be. It normally comes from the server: Ollama, LM Studio, llama.cpp and
+OpenRouter say it, and for well-known models Athena has a built-in value. Some servers say a wrong
+one (a model loaded with a smaller window than its maximum) or none.
+
+**Settings ▸ Models ▸ Context window** lists the default model and every model you gave a window
+of its own. Each row has a number field:
+
+- **Empty** is **Auto**: the field's grey text shows what Auto gives ("Auto (131,072)"), which is
+  the endpoint's own **Context window** if you set one, else what the server says. Plain "Auto"
+  means the server has not said yet; Athena then assumes 128,000 tokens for compression.
+- **A number** (from 1,024 to 10,000,000; you may type it as `131,072`) is used for that model
+  over everything else. The row gets a **Custom** badge.
+- To set a window for a model that has no row, choose it in **Another model**: a row appears to
+  type into. Nothing is saved until you type a number and press Enter (or leave the field).
+- To go back to Auto, empty the field and press Enter. A model's row then goes away (the default
+  model's stays).
+
+A change applies from the next message you send; a reply already being written keeps the window it
+started with. The order Athena goes by is: the model's own window, then the endpoint's **Context
+window**, then what the server says (or the built-in value), then 128,000.
+
+### In `config.json`
+
+The same setting can be written by hand in `config.json` in the data folder (close Athena first; it
+rewrites the file). Under the endpoint's entry in `providers`, `model_settings` holds one entry per
+model id, exactly as the server names the model:
+
+```json
+{
+  "providers": [
+    {
+      "id": "ollama",
+      "name": "Local Ollama",
+      "base_url": "http://localhost:11434/v1",
+      "context_length": 32768,
+      "model_settings": {
+        "qwen3:32b": { "context_length": 40960 },
+        "llama3.2:3b": { "context_length": 8192 }
+      }
+    }
+  ],
+  "provider": "ollama",
+  "model": "qwen3:32b"
+}
+```
+
+Here `qwen3:32b` gets 40,960 tokens, `llama3.2:3b` 8,192, and every other model of the endpoint
+32,768 (the endpoint's `context_length`). `context_window` is accepted as another name for
+`context_length` in a model's entry. A value that is not a whole number from 1,024 to 10,000,000
+is ignored (Auto), and the rest of the file still loads. Leave `model_settings` out, or a model out
+of it, and nothing changes.
 
 ## Side jobs and fallbacks
 

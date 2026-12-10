@@ -43,7 +43,7 @@ when it is set. In PowerShell: `if ($env:ATHENA_HOME) { $env:ATHENA_HOME } else 
 | Path in the data folder | What it is | Who writes it |
 |---|---|---|
 | `sessions.db` | Threads and messages (SQLite) | the app |
-| `config.json` | Endpoints (`providers`), the default endpoint and model, the side-job models | Settings ▸ Providers / Models |
+| `config.json` | Endpoints (`providers`, each with its `context_length` and per-model `model_settings`, e.g. `{"qwen3:32b": {"context_length": 40960}}`), the default endpoint and model, the side-job models | Settings ▸ Providers / Models |
 | `desktop-config.json` | Every other setting, as dotted keys (`budget.profile`, `memory.write_approval`, ...) | Settings |
 | `native-ui.json` | Window, panels, theme, text size, density, editor, drafts | the window |
 | `model-overrides.json` | Which models take images (Settings ▸ Models ▸ Image input) | Settings |
@@ -81,7 +81,8 @@ data folder is flagged for approval. So:
     **API key** (stored in Credential Manager), **Test connection**, **Add endpoint**; **Make
     default** to use it for new threads.
   - *Change the model:* the model button in the message box (this thread), or Settings ▸ Models ▸
-    **Default model** (new threads); side jobs, image input and fallbacks are on that page too.
+    **Default model** (new threads); image input, side jobs, fallbacks and a model's own
+    **Context window** are on that page too.
   - Anything else: Settings has a search box (`Ctrl+F`) over every page.
 - **A skill:** `skill_manage` with `create` (see the `athena-tools-guide` skill for every
   parameter). Write the `description` as *when* to use it. Built-in skills are re-copied on start

@@ -1,7 +1,8 @@
 //! What the user says about a model where its endpoint doesn't say (or says it wrong): whether
 //! it takes images (Settings ▸ Models ▸ Image input, CP8.7). Kept in `model-overrides.json` in
-//! the data folder, beside the shared store (its schema is frozen); the Tauri app reads the same
-//! file through [`crate::Core::sends_images`] and never writes it.
+//! the data folder, beside the shared store (its schema is frozen); read through
+//! [`crate::Core::sends_images`]. (A model's context window is not here: it is `config.json`'s
+//! `model_settings`, beside the endpoint's own window, `providers.rs`.)
 //!
 //! Backend, ours: a vision flag per model, not one for the active model only.
 //!

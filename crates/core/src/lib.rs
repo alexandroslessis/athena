@@ -41,6 +41,8 @@ pub mod aux_models;
 pub mod branch;
 pub mod commands;
 pub mod config;
+#[cfg(test)]
+mod context_tests;
 pub mod delegation;
 pub mod endpoints;
 pub mod events;

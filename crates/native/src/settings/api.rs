@@ -45,6 +45,8 @@ pub struct Data {
     pub fallbacks: Vec<FallbackRow>,
     /// Image input: the default model, then every other model the user decided about.
     pub vision: Vec<VisionRow>,
+    /// Context window: the default model, then every other model with a window of its own.
+    pub context: Vec<ContextRow>,
     pub toolsets: Vec<Toolset>,
     pub curator: CuratorStatus,
     /// The permanent allowlist: the command patterns the user chose "always allow" for.
@@ -154,6 +156,18 @@ pub struct VisionRow {
     pub listed: Option<bool>,
 }
 
+/// A model's context window (Settings ▸ Models ▸ Context window).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ContextRow {
+    pub provider: String,
+    pub model: String,
+    /// The window the user set for this model; `None`: Auto.
+    pub set: Option<usize>,
+    /// What Auto gives: the endpoint's own setting, else what it listed so far (`None`: it has
+    /// not said, and the runtime assumes its default).
+    pub auto: Option<usize>,
+}
+
 /// What a change did, for the line under the row.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Done {
@@ -197,6 +211,13 @@ pub enum Op {
         provider: String,
         model: String,
         vision: Option<bool>,
+    },
+    /// A model's own context window, in tokens; `None` takes it back (Auto). Checked by the core
+    /// (`athena_core::endpoints::set_model_context`).
+    ModelContext {
+        provider: String,
+        model: String,
+        tokens: Option<u64>,
     },
     Toolset {
         name: String,

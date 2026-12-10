@@ -298,7 +298,7 @@ Two settings files, with different owners; don't mix them up:
 
 | File | Read/written by | Holds |
 |---|---|---|
-| `config.json` | `providers::Settings::load/save`, `aux_models.rs` | providers (custom endpoints), the default model, the side jobs' models (`aux_models`) |
+| `config.json` | `providers::Settings::load` (read, leniently), `endpoints.rs`, `aux_models.rs` (written in place, unknown keys kept) | providers (custom endpoints, each with its `context_length` and per-model `model_settings`), the default model, the side jobs' models (`aux_models`) |
 | `desktop-config.json` | `athena_core` `config.rs` (`ConfigRecord::value("a.b")`, `set_value`) | everything on the Settings screen except the endpoints, as dotted keys (`approvals.mode`, `memory.memory_char_limit`, `budget.profile`...); `fallback_providers` is the fallback chain (read per turn by `fallback.rs`) |
 
 The native app's own preferences (window, panels, theme, text size, drafts) are the third file,
@@ -382,7 +382,7 @@ Data folder (`%APPDATA%\athena`, or `ATHENA_HOME`):
 | Path | Owner |
 |---|---|
 | `sessions.db` | `athena_store` (threads, messages, usage, projects) |
-| `config.json` | `athena_core` `providers.rs`, `endpoints.rs`, `aux_models.rs` (providers, default model, side-job models) |
+| `config.json` | `athena_core` `providers.rs`, `endpoints.rs`, `aux_models.rs` (providers with their context windows, default model, side-job models) |
 | `desktop-config.json` | `athena_core` `config.rs` (the config record Settings writes, dotted keys) |
 | `native-ui.json` | `crates/native` `ui_state.rs` (window, panels, theme, text size, drafts, notifications, editor) |
 | `generation-stats.json` | `athena_core` `usage.rs` (tokens/s per session) |

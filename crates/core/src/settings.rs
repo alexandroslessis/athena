@@ -590,28 +590,74 @@ impl Core {
         }
     }
 
-    /// A model's context window when it's known without asking the provider: the endpoint's
-    /// setting, else what its model list said (cached by `model_facts`). `None` lets the
-    /// runtime assume its default; the 256k display fallback is never passed on.
+    /// A model's context window when it's known without asking the provider, in this order: the
+    /// window the user set for the model (Settings ▸ Models ▸ Context window), the endpoint's
+    /// (Settings ▸ Providers ▸ Context window), what its model list said (or the bundled catalog
+    /// filled in; cached by `model_facts`). `None` lets the runtime assume its default; the 256k
+    /// display fallback is never passed on. Read from `config.json` on every call, so a change
+    /// applies from the next turn's options (rule 6: never to a request already sent).
     pub fn known_context(&self, provider: &str, model: &str) -> Option<usize> {
         let settings = Settings::load(&self.data_dir);
-        if let Some(length) = settings.provider(provider).and_then(|p| p.context_length) {
+        if let Some(length) = settings
+            .provider(provider)
+            .and_then(|p| p.window_setting(model))
+        {
             return Some(length);
         }
         self.models.get(provider, model)?.context_length
     }
 
-    /// A model's context window, as its provider lists it (remembered once the provider has
-    /// answered), else the fallback for an unknown window.
+    /// A model's context window as [`Self::known_context`] decides it, asking the provider when
+    /// it has not said yet, else the fallback for an unknown window.
     pub async fn context_length(&self, provider: &str, model: &str) -> usize {
         let settings = Settings::load(&self.data_dir);
-        if let Some(length) = settings.provider(provider).and_then(|p| p.context_length) {
+        if let Some(length) = settings
+            .provider(provider)
+            .and_then(|p| p.window_setting(model))
+        {
             return length;
         }
         self.model_facts(provider, model)
             .await
             .context_length
             .unwrap_or(FALLBACK_CONTEXT)
+    }
+
+    /// The window a model gets with no window of its own set ("Auto" in Settings ▸ Models ▸
+    /// Context window): the endpoint's setting, else what the endpoint listed so far. Nothing is
+    /// asked here.
+    pub fn auto_context(&self, provider: &str, model: &str) -> Option<usize> {
+        let settings = Settings::load(&self.data_dir);
+        settings
+            .provider(provider)
+            .and_then(|p| p.context_length)
+            .or_else(|| self.models.get(provider, model)?.context_length)
+    }
+
+    /// The window the user set for this model itself, if any.
+    pub fn model_window(&self, provider: &str, model: &str) -> Option<usize> {
+        Settings::load(&self.data_dir)
+            .provider(provider)?
+            .model_window(model)
+    }
+
+    /// Every model's own window (Settings ▸ Models ▸ Context window lists them).
+    pub fn model_windows(&self) -> Vec<crate::endpoints::ModelWindow> {
+        crate::endpoints::model_windows(&self.data_dir)
+    }
+
+    /// Sets (`Some`) or takes back (`None`) the context window of `model` on `provider`. It wins
+    /// over everything else from the next turn on (compression, the context meter, the result
+    /// sizes); a turn already running keeps the window it started with. Blocking (writes
+    /// `config.json`).
+    pub fn set_model_window(
+        &self,
+        provider: &str,
+        model: &str,
+        tokens: Option<u64>,
+    ) -> Result<(), String> {
+        crate::endpoints::set_model_context(&self.data_dir, provider, model, tokens)
+            .map_err(|e| e.to_string())
     }
 
     /// The model's window and whether it takes images, as its provider lists it (filled from the

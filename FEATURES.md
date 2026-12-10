@@ -10,7 +10,8 @@ OpenAI-compatible endpoint (a local server such as Ollama, LM Studio or llama.cp
 ## Kept (built)
 
 - **Agent core:** a tool-calling loop with an iteration budget, interrupts, a queue behind a running
-  turn, steering, retry and undo, context compression, a stable system prompt for prompt caching,
+  turn, steering, retry and undo, context compression (at a context window the server reports, or
+  one the user sets per endpoint or per model), a stable system prompt for prompt caching,
   reasoning effort, a provider fallback chain, subagents, a request ledger and budget profiles.
 - **Learning loop:** persistent memory (`MEMORY.md`, `USER.md`, tiers and notes in `memory.db`),
   skills (bundled, learned, project skills), a background review, the curator, staging of proposed

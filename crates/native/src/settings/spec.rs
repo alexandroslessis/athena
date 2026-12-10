@@ -53,6 +53,9 @@ pub struct FieldSpec {
     pub auto: bool,
     /// A unit shown after it ("days", "requests").
     pub unit: Option<String>,
+    /// What a screen reader calls it when the row's title alone does not say (a Context window
+    /// row is titled by its model); `None`: the row's title.
+    pub name: Option<String>,
 }
 
 impl FieldSpec {
@@ -63,6 +66,7 @@ impl FieldSpec {
             placeholder: String::new(),
             auto: true,
             unit: None,
+            name: None,
         }
     }
 
@@ -78,6 +82,11 @@ impl FieldSpec {
 
     pub fn unit(mut self, unit: impl Into<String>) -> Self {
         self.unit = Some(unit.into());
+        self
+    }
+
+    pub fn name(mut self, name: impl Into<String>) -> Self {
+        self.name = Some(name.into());
         self
     }
 }

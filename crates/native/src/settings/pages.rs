@@ -724,7 +724,8 @@ fn context_rows(ctx: &Ctx) -> Vec<RowSpec> {
                         Some(n) => format!("Auto ({})", tokens(*n)),
                         None => "Auto".to_string(),
                     })
-                    .unit("tokens"),
+                    .unit("tokens")
+                    .name(format!("Context window of {model}, in tokens")),
                 )
                 .keywords("context window length size tokens compression limit");
             match set {

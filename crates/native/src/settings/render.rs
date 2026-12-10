@@ -27,7 +27,7 @@ use gpui_kit::{
 };
 
 use super::spec::{
-    Block, ButtonSpec, Control, FieldKind, GroupSpec, Look, Opt, Press, RowSpec, RowState, Table,
+    Block, ButtonSpec, Control, FieldKind, FieldSpec, GroupSpec, Look, Opt, Press, RowSpec, RowState, Table,
     Tone,
 };
 use super::{
@@ -52,10 +52,12 @@ fn id(text: String) -> SharedString {
     SharedString::from(text)
 }
 
-/// What a screen reader calls a row's text field: the row's title, or (an editor that fills a
-/// row of its own has none) "Text editor".
-fn field_name(row: &RowSpec) -> String {
-    if row.title.is_empty() {
+/// What a screen reader calls a row's text field: the name the field was given, else the row's
+/// title, or (an editor that fills a row of its own has none) "Text editor".
+fn field_name(row: &RowSpec, spec: &FieldSpec) -> String {
+    if let Some(name) = &spec.name {
+        name.clone()
+    } else if row.title.is_empty() {
         "Text editor".to_string()
     } else {
         row.title.clone()
@@ -464,7 +466,7 @@ impl SettingsView {
                                         .field_menu(&lines)
                                         .child(
                                             Textarea::new(&lines)
-                                                .aria_label(field_name(row))
+                                                .aria_label(field_name(row, spec))
                                                 .appearance(false),
                                         )
                                     })
@@ -505,7 +507,7 @@ impl SettingsView {
                             .border_1()
                             .border_color(border)
                             .bg(palette.background.hsla())
-                            .child(div().flex_1().min_w_0().field_menu(&state).child(Input::new(&state).aria_label(field_name(row)).appearance(false)))
+                            .child(div().flex_1().min_w_0().field_menu(&state).child(Input::new(&state).aria_label(field_name(row, spec)).appearance(false)))
                             .probe(),
                     )
                     .when_some(spec.unit.clone(), |d, unit| {

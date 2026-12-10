@@ -167,7 +167,8 @@ pub enum Assigned {
 /// Applies an [`Assignment`] to `config.json`, keeping the rest of it.
 pub fn assign(data_dir: &Path, request: &Assignment) -> Result<Assigned, AuxError> {
     let task = request.task.as_str();
-    let mut config = read_config(data_dir);
+    let _guard = crate::config_file::lock();
+    let mut config = Value::Object(crate::config_file::read(data_dir).map_err(AuxError::Failed)?);
     let Some(object) = config.as_object_mut() else {
         return Err(AuxError::Failed("config.json isn't a JSON object".into()));
     };
@@ -489,6 +490,7 @@ pub fn runtime_models(
     }
 }
 
+#[cfg(test)]
 fn read_config(data_dir: &Path) -> Value {
     std::fs::read(data_dir.join("config.json"))
         .ok()
@@ -496,12 +498,13 @@ fn read_config(data_dir: &Path) -> Value {
         .unwrap_or_else(|| json!({}))
 }
 
-/// Writes `config.json` back whole: only `aux_models` changed, the rest (providers, the GPUI
-/// app's settings) is kept as read.
+/// Writes `config.json` back whole: only `aux_models` changed, the rest (the endpoints, keys
+/// this version does not know) is kept as read. Called with [`crate::config_file::lock`] held.
 fn write_config(data_dir: &Path, config: &Value) -> Result<(), String> {
-    let bytes = serde_json::to_vec_pretty(config).map_err(|e| e.to_string())?;
-    std::fs::write(data_dir.join("config.json"), bytes)
-        .map_err(|e| format!("Saving config.json: {e}"))
+    match config.as_object() {
+        Some(object) => crate::config_file::write(data_dir, object),
+        None => Err("config.json isn't a JSON object".into()),
+    }
 }
 
 #[cfg(test)]

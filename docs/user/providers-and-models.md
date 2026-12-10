@@ -139,6 +139,9 @@ Here `qwen3:32b` gets 40,960 tokens, `llama3.2:3b` 8,192, and every other model 
 is ignored (Auto), and the rest of the file still loads. Leave `model_settings` out, or a model out
 of it, and nothing changes.
 
+If the file itself does not parse (a missing comma, say), Athena reads it as having no endpoints and
+refuses to save an endpoint or model setting over it until you fix it; the log says why.
+
 ## Side jobs and fallbacks
 
 **Settings ▸ Models** also has:

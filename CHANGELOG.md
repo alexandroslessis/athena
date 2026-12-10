@@ -27,7 +27,12 @@
   ignored, not an error. See [docs/user/providers-and-models.md](docs/user/providers-and-models.md).
 - **The context meter follows the endpoint's Context window** (it showed what the server listed,
   even when you had set the endpoint's window), and an endpoint's **Context window** below 1,024 or
-  above 10,000,000 tokens is refused with the reason.
+  above 10,000,000 tokens is refused with the reason (one already in `config.json` outside those
+  bounds now counts as Auto).
+- **`config.json` is saved safely:** a change is written to a new file and swapped in (a crash no
+  longer leaves a cut file), changes made at the same moment (the model picker, Settings) no longer
+  overwrite each other, and a file a hand edit broke is never saved over: the setting is refused
+  with the reason until the file is fixed.
 - **Settings files tidied:** `desktop-config.json` no longer gets defaults for the `display.*` and
   `stt` keys nothing reads (a file that has them still loads), and a few internals of the retired
   web page are gone. Nothing you set changes.

@@ -91,12 +91,23 @@ fn window_from(value: &serde_json::Value, what: &str) -> Option<usize> {
     }
     let window = value.as_u64().and_then(valid_window);
     if window.is_none() {
-        tracing::warn!(
+        warn_once(format!(
             "config.json: {what} {value} is not a whole number from {MIN_CONTEXT_WINDOW} to \
              {MAX_CONTEXT_WINDOW}; it is ignored"
-        );
+        ));
     }
     window
+}
+
+/// Logs `message` the first time this process meets it: the file is read again for every turn
+/// and every refresh of the context meter, and one bad hand edit must not fill the log.
+fn warn_once(message: String) {
+    static SAID: std::sync::Mutex<Option<std::collections::HashSet<String>>> =
+        std::sync::Mutex::new(None);
+    let mut said = SAID.lock().unwrap_or_else(|p| p.into_inner());
+    if said.get_or_insert_with(Default::default).insert(message.clone()) {
+        tracing::warn!("{message}");
+    }
 }
 
 fn window_or_none<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<usize>, D::Error> {
@@ -117,14 +128,16 @@ fn model_settings_lenient<'de, D: serde::Deserializer<'de>>(
 fn read_model_settings(value: &serde_json::Value) -> BTreeMap<String, ModelSettings> {
     let Some(models) = value.as_object() else {
         if !value.is_null() {
-            tracing::warn!("config.json: model_settings is not an object; it is ignored");
+            warn_once("config.json: model_settings is not an object; it is ignored".into());
         }
         return BTreeMap::new();
     };
     let mut read = BTreeMap::new();
     for (model, entry) in models {
         let Some(entry) = entry.as_object() else {
-            tracing::warn!("config.json: model_settings.{model} is not an object; it is ignored");
+            warn_once(format!(
+                "config.json: model_settings.{model} is not an object; it is ignored"
+            ));
             continue;
         };
         let raw = entry
@@ -206,11 +219,21 @@ pub struct Settings {
 }
 
 impl Settings {
+    /// `config.json`, or no endpoints when there is none. One that does not parse (a hand edit's
+    /// typo) also reads as none, and says so in the log; the writers refuse to save over it
+    /// (`config_file.rs`).
     pub fn load(data_dir: &Path) -> Self {
-        std::fs::read(data_dir.join("config.json"))
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default()
+        let Ok(bytes) = std::fs::read(data_dir.join("config.json")) else {
+            return Self::default();
+        };
+        serde_json::from_slice(&bytes).unwrap_or_else(|e| {
+            if !bytes.iter().all(u8::is_ascii_whitespace) {
+                warn_once(format!(
+                    "config.json could not be read ({e}); no endpoints are configured until it is fixed"
+                ));
+            }
+            Self::default()
+        })
     }
 
     pub fn provider(&self, id: &str) -> Option<&ProviderSettings> {
@@ -229,14 +252,9 @@ impl Settings {
 /// Makes `model` on `provider` the default for new sessions, keeping the rest of `config.json`
 /// as it is.
 pub fn save_default(data_dir: &Path, provider: &str, model: &str) -> anyhow::Result<()> {
-    let path = data_dir.join("config.json");
-    let mut config: serde_json::Value = std::fs::read(&path)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_else(|| serde_json::json!({}));
-    let object = config
-        .as_object_mut()
-        .ok_or_else(|| anyhow::anyhow!("config.json isn't an object"))?;
+    let _guard = crate::config_file::lock();
+    let mut config = crate::config_file::read(data_dir).map_err(anyhow::Error::msg)?;
+    let object = &mut config;
     // The endpoint that stops being the default keeps its model (else it lists none, and its
     // edit form opens without one).
     let previous = object
@@ -258,7 +276,7 @@ pub fn save_default(data_dir: &Path, provider: &str, model: &str) -> anyhow::Res
     }
     object.insert("provider".into(), provider.into());
     object.insert("model".into(), model.into());
-    std::fs::write(&path, serde_json::to_vec_pretty(&config)?)?;
+    crate::config_file::write(data_dir, &config).map_err(anyhow::Error::msg)?;
     Ok(())
 }
 

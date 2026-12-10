@@ -298,7 +298,7 @@ Two settings files, with different owners; don't mix them up:
 
 | File | Read/written by | Holds |
 |---|---|---|
-| `config.json` | `providers::Settings::load` (read, leniently), `endpoints.rs`, `aux_models.rs` (written in place, unknown keys kept) | providers (custom endpoints, each with its `context_length` and per-model `model_settings`), the default model, the side jobs' models (`aux_models`) |
+| `config.json` | `providers::Settings::load` (read, leniently), `endpoints.rs`, `aux_models.rs` (written in place through `config_file.rs`: one lock, an atomic rename, unknown keys kept, a file that does not parse never written over) | providers (custom endpoints, each with its `context_length` and per-model `model_settings`), the default model, the side jobs' models (`aux_models`) |
 | `desktop-config.json` | `athena_core` `config.rs` (`ConfigRecord::value("a.b")`, `set_value`) | everything on the Settings screen except the endpoints, as dotted keys (`approvals.mode`, `memory.memory_char_limit`, `budget.profile`...); `fallback_providers` is the fallback chain (read per turn by `fallback.rs`) |
 
 The native app's own preferences (window, panels, theme, text size, drafts) are the third file,

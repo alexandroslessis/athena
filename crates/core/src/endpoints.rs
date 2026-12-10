@@ -53,19 +53,15 @@ fn failed(message: impl Into<String>) -> EndpointError {
     EndpointError::Failed(message.into())
 }
 
-/// `config.json` as a JSON object, to edit without losing what this app doesn't know.
-fn read_config(data_dir: &Path) -> Map<String, Value> {
-    std::fs::read(data_dir.join("config.json"))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-        .and_then(|v| v.as_object().cloned())
-        .unwrap_or_default()
+/// `config.json` as a JSON object, to edit without losing what this app doesn't know; refused
+/// when the file is there but does not parse (a hand edit's typo is not written over). Call it
+/// with [`crate::config_file::lock`] held until the write.
+fn read_config(data_dir: &Path) -> Result<Map<String, Value>, EndpointError> {
+    crate::config_file::read(data_dir).map_err(failed)
 }
 
 fn write_config(data_dir: &Path, config: &Map<String, Value>) -> Result<(), EndpointError> {
-    let bytes = serde_json::to_vec_pretty(config).unwrap_or_default();
-    std::fs::write(data_dir.join("config.json"), bytes)
-        .map_err(|e| failed(format!("Could not save config.json: {e}")))
+    crate::config_file::write(data_dir, config).map_err(failed)
 }
 
 fn stored_key(id: &str) -> Option<String> {
@@ -270,7 +266,8 @@ pub fn save(data_dir: &Path, input: &EndpointInput) -> Result<String, EndpointEr
             "The base URL starts with http:// or https://.".into(),
         ));
     }
-    let mut config = read_config(data_dir);
+    let guard = crate::config_file::lock();
+    let mut config = read_config(data_dir)?;
     let mut providers: Vec<Value> = config
         .get("providers")
         .and_then(Value::as_array)
@@ -317,6 +314,7 @@ pub fn save(data_dir: &Path, input: &EndpointInput) -> Result<String, EndpointEr
     }
     config.insert("providers".into(), json!(providers));
     write_config(data_dir, &config)?;
+    drop(guard);
     if input.make_default {
         let model = if model.is_empty() {
             Settings::load(data_dir)
@@ -334,19 +332,22 @@ pub fn save(data_dir: &Path, input: &EndpointInput) -> Result<String, EndpointEr
 /// Removes the endpoint and its stored key. The default moves to the first endpoint left.
 pub async fn delete(data_dir: &Path, id: &str) -> Result<(), EndpointError> {
     let was_default = Settings::load(data_dir).provider.as_deref() == Some(id);
-    let mut config = read_config(data_dir);
-    let mut providers: Vec<Value> = config
-        .get("providers")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    let before = providers.len();
-    providers.retain(|p| p["id"] != id);
-    if providers.len() == before {
-        return Err(EndpointError::NotFound(format!("No endpoint {id}.")));
+    {
+        let _guard = crate::config_file::lock();
+        let mut config = read_config(data_dir)?;
+        let mut providers: Vec<Value> = config
+            .get("providers")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let before = providers.len();
+        providers.retain(|p| p["id"] != id);
+        if providers.len() == before {
+            return Err(EndpointError::NotFound(format!("No endpoint {id}.")));
+        }
+        config.insert("providers".into(), json!(providers));
+        write_config(data_dir, &config)?;
     }
-    config.insert("providers".into(), json!(providers));
-    write_config(data_dir, &config)?;
     let _ = store_key(id, None);
     // The default moves to the first endpoint left, with a model it serves.
     if was_default {
@@ -357,10 +358,12 @@ pub async fn delete(data_dir: &Path, id: &str) -> Result<(), EndpointError> {
                 let _ = save_default(data_dir, &next.id, &model);
             }
             None => {
-                let mut config = read_config(data_dir);
-                config.insert("provider".into(), Value::Null);
-                config.insert("model".into(), Value::Null);
-                let _ = write_config(data_dir, &config);
+                let _guard = crate::config_file::lock();
+                if let Ok(mut config) = read_config(data_dir) {
+                    config.insert("provider".into(), Value::Null);
+                    config.insert("model".into(), Value::Null);
+                    let _ = write_config(data_dir, &config);
+                }
             }
         }
     }
@@ -451,7 +454,8 @@ pub fn set_model_context(
         return Err(EndpointError::Invalid("Choose a model.".into()));
     }
     let window = checked_window(tokens)?;
-    let mut config = read_config(data_dir);
+    let _guard = crate::config_file::lock();
+    let mut config = read_config(data_dir)?;
     let mut providers: Vec<Value> = config
         .get("providers")
         .and_then(Value::as_array)
@@ -760,6 +764,51 @@ mod tests {
         );
         assert_eq!(entry["future_key"], 1);
         assert!(model_windows(dir.path()).is_empty());
+    }
+
+    /// Writers on several threads at once (the Models page, the composer's picker, Providers)
+    /// each keep their change: the read-change-write is one at a time.
+    #[test]
+    fn writers_at_once_lose_nothing() {
+        let dir = athena_testdir::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("config.json"),
+            r#"{"providers": [{"id": "ollama", "name": "Ollama",
+                 "base_url": "http://localhost:11434/v1"}]}"#,
+        )
+        .unwrap();
+        std::thread::scope(|scope| {
+            for n in 0..8u64 {
+                let dir = dir.path();
+                scope.spawn(move || {
+                    for round in 0..5u64 {
+                        set_model_context(dir, "ollama", &format!("m{n}"), Some(8_192 + round))
+                            .unwrap();
+                        save_default(dir, "ollama", &format!("m{n}")).unwrap();
+                    }
+                });
+            }
+        });
+        let windows = model_windows(dir.path());
+        assert_eq!(windows.len(), 8, "{windows:?}");
+        assert!(windows.iter().all(|w| w.tokens == 8_196), "{windows:?}");
+    }
+
+    /// A `config.json` a hand edit broke is not written over: the change is refused with the
+    /// reason, and the file stays as the user left it.
+    #[test]
+    fn a_broken_config_json_is_not_written_over() {
+        let dir = athena_testdir::tempdir().unwrap();
+        let broken = r#"{"providers": [{"id": "ollama", "name": "Ollama",, }]"#;
+        std::fs::write(dir.path().join("config.json"), broken).unwrap();
+        let refused = set_model_context(dir.path(), "ollama", "m", Some(8_192)).unwrap_err();
+        assert!(refused.message().contains("nothing was saved"), "{refused:?}");
+        assert!(save(dir.path(), &input("New", "http://localhost:1/v1", "m")).is_err());
+        assert!(save_default(dir.path(), "ollama", "m").is_err());
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("config.json")).unwrap(),
+            broken
+        );
     }
 
     #[test]

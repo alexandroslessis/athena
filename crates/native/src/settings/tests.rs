@@ -567,6 +567,11 @@ fn a_model_s_context_window_sits_on_its_row_and_shows_auto() {
         ("", "Auto (32,768)")
     );
     assert_eq!(field.unit.as_deref(), Some("tokens"));
+    // A screen reader hears what the field is, not only the model's name (the row's title).
+    assert_eq!(
+        field.name.as_deref(),
+        Some("Context window of qwen3-coder, in tokens")
+    );
     let field = field_of(&mut rig, &custom);
     assert_eq!(field.value, "200000");
     let rows = rig.rows(Section::Models);

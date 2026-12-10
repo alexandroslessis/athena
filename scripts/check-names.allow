@@ -16,8 +16,3 @@ assets/skills/productivity/microsoft-office/LICENSE | - | a third-party licence 
 crates/llm/src/canonical/data/canonical_models.json | - | third-party model catalogue: real model ids of other vendors (nousresearch/...), data not ours
 
 README.md | heavily inspired by \[NousResearch's Hermes Agent\] | the acknowledgement paragraph: the one place the front page names the project Athena grew out of
-
-# --- until the user has renamed the repository ---------------------------------------------------
-# Not TEMPORARY (no checkpoint removes it): the user deletes the file and this line together after
-# the rename (the file says so); the check fails if the file goes and the line stays.
-docs/RENAMING.md | - | the user's steps for renaming the repository and its folder must name the old folder, repository, worktrees and environment variable

@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.0 (not released yet): Athena
+## 0.5.0 (2026-12-10): Athena
 
 The app has a new name, **Athena**, and is now one native app: a Rust window (GPUI) over the same
 agent backend, with nothing hosted and no accounts. This release is a clean break from 0.4.x:

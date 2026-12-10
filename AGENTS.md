@@ -24,8 +24,7 @@ GPUI interface**. One app, one repository:
 - **Use case:** a local coding/agent harness on the user's own machine, talking to an
   OpenAI-compatible endpoint (Ollama, LM Studio, llama.cpp, OpenRouter...). Nothing hosted, no
   server mode, no accounts.
-- **Status:** v0.4.x, moving to v0.5 (Phase 9 of the native UI plan done 2026-12-10; 0.5.0 not
-  released yet). Windows only. GPUI only.
+- **Status:** v0.5.0, released 2026-12-10 (Phase 9 of the native UI plan done the same day). Windows only. GPUI only.
 
 Athena is heavily inspired by another open-source agent (its agent design, skills and memory) and
 copies code from Goose and Zed's GPUI under their licences
@@ -164,4 +163,4 @@ More: docs/PITFALLS.md, "Shell and tooling (Windows)".
 | `assets/skills/` | Bundled skills, embedded in the binary and copied into the user's skills folder on every start (`autonomous-ai-agents/athena/` is the skill about Athena itself); `assets/athena/` the icon pack |
 | `scripts/` | `native/` (the checks), `perf/` (live checks, the mock model), `acp/` (a probe), `check-names.*`, `check-docs.ps1`, `bump-version.ps1`, `release.ps1`, `build-installer.ps1`, `make-app-icon.py`, `clean-test-temp.ps1` |
 | `installer/` | `athena.nsi`: the NSIS installer script (per-user; `scripts/build-installer.ps1` builds it; `app_id.rs`'s test keeps its application id and files true) |
-| `docs/` | The guides; `native-ui/` (plan, reference, the phase's progress note, t3code reference images), `acp/`, `user/` (the user guide); `RENAMING.md` the user's steps for renaming the repository (deleted once done) |
+| `docs/` | The guides; `native-ui/` (plan, reference, the phase's progress note, t3code reference images), `acp/`, `user/` (the user guide) |

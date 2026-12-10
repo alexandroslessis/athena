@@ -9,7 +9,7 @@ conversations stay in a folder on your disk.
 It is built for coding and agent work in your own projects: a desktop alternative to a terminal
 coding agent, with the conversation, the diff, the files and a terminal side by side.
 
-Status: version 0.4.x, moving to 0.5. Windows 10/11 x64 only. The interface is native (Rust and
+Status: version 0.5.0 (2026-12-10). Windows 10/11 x64 only. The interface is native (Rust and
 [GPUI](https://www.gpui.rs), through [GPUI Kit](https://github.com/longbridge/gpui-kit)); there is
 no web page, no Electron and no WebView. Install it with the per-user installer, or build it from
 source (see "Install").

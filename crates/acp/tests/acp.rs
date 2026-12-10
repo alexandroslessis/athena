@@ -1375,7 +1375,8 @@ async fn a_new_session_answers_at_once_and_the_full_model_picker_follows() {
     let effort = option(&result["configOptions"], "effort");
     assert_eq!(effort["category"], "thought_level");
     assert_eq!(effort["currentValue"], "medium");
-    assert_eq!(result["modes"]["currentModeId"], "accept_edits");
+    // Settings' default mode (Auto since v0.5.2).
+    assert_eq!(result["modes"]["currentModeId"], "auto");
     // The full picker arrives as a config_option_update.
     let sid = session.clone();
     let full = agent
@@ -1509,7 +1510,7 @@ async fn the_mode_is_a_config_option_that_switches_yolo() {
     let answer = agent.new_session_answer().await;
     let mode = option(&answer["result"]["configOptions"], "mode");
     assert_eq!(mode["category"], "mode");
-    assert_eq!(mode["currentValue"], "accept_edits");
+    assert_eq!(mode["currentValue"], "auto");
     let ids: Vec<&str> = mode["options"]
         .as_array()
         .unwrap()

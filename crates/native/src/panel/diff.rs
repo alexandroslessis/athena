@@ -4,6 +4,13 @@
 //! tree against `HEAD`, the branch since it left its trunk), revert of a file after a
 //! confirmation, and "open in editor".
 //!
+//! **The divider.** The list and the diff share the height under the toolbar. The list is as tall as
+//! its rows (seven at most) until the border under it is dragged ([`crate::design::resize`], the
+//! frame's handles); then it keeps the height it was dragged to, at least [`LIST_MIN`] and never
+//! so much that the diff gets less than [`DIFF_MIN`] (a lower window shrinks it the same way, and
+//! the height chosen comes back with the room). A double click puts it back to its rows. The
+//! owner keeps the height in `native-ui.json` ([`DiffPanelEvent::ListResized`]).
+//!
 //! **What keeps it fast (CP8.8).** The tab reads the scope's *list* first: paths, statuses and
 //! counts, no hunks ([`crate::model::Backend::diff_list`]: `git diff --raw --numstat` and the
 //! untracked files counted in-process, three `git` calls whatever the number of files). Every
@@ -60,7 +67,7 @@ use std::sync::Arc;
 use crate::design::a11y::AccessibleExt as _;
 use gpui_kit::{
     MouseDownEvent,
-    MouseButton,
+    MouseButton, DragMoveEvent, canvas,
     AnyElement, App, AppContext as _, Context, ElementId, Entity, EventEmitter, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, UniformListScrollHandle, Window,
@@ -82,6 +89,7 @@ use crate::design::{
     MiddleTruncate, Palette, ToastSpec,
     button::{Button, Size, Variant, icon_button},
     icons::icon,
+    resize,
     toast,
     tokens::{radius, text},
 };
@@ -99,13 +107,37 @@ pub const HUGE_FILE: usize = 20_000;
 pub const HIGHLIGHT_MAX: usize = 2_000;
 /// A row of the file list.
 pub const LIST_ROW: f32 = 26.;
-/// The file list shows at most this many rows before it scrolls.
+/// The file list shows at most this many rows before it scrolls, until the divider under it is
+/// dragged.
 pub const LIST_ROWS_MAX: usize = 7;
+/// The lowest the file list can be dragged: two rows.
+pub const LIST_MIN: f32 = crate::ui_state::diff_list::MIN;
+/// What a drag of the divider leaves the diff under the file list, at least.
+pub const DIFF_MIN: f32 = 120.;
 /// A file's header row in the diff.
 pub const HEADER_ROW: f32 = 32.;
 /// The width of Kit's vertical scrollbar strip (`gpui-base` `scrollbar.rs`, `WIDTH`), drawn over
 /// the list's right edge.
 pub const SCROLLBAR_STRIP: gpui_kit::Pixels = px(16.);
+
+/// The payload of a drag of the divider between the file list and the diff.
+#[derive(Clone, Copy)]
+struct DividerDrag;
+
+/// The file list's height: the one the user dragged it to (`chosen`), else as tall as its `rows`
+/// up to [`LIST_ROWS_MAX`]; never more than leaves the diff [`DIFF_MIN`] of `area` (the room under
+/// the toolbar; 0 before the first frame is measured: no limit then), and never less than
+/// [`LIST_MIN`] once dragged (a list of one file is one row tall until then). A window made
+/// smaller shrinks the list this way; the height chosen is kept for when there is room again.
+pub fn list_height_for(chosen: Option<f32>, rows: usize, area: f32) -> f32 {
+    let fit = rows.min(LIST_ROWS_MAX) as f32 * LIST_ROW;
+    let (want, floor) = match chosen {
+        Some(height) => (height, LIST_MIN),
+        None => (fit, fit.min(LIST_MIN)),
+    };
+    let most = if area > 0. { area - DIFF_MIN } else { f32::MAX };
+    want.min(most).max(floor)
+}
 
 /// The language a file is drawn in when it is not highlighted (Kit skips syntax for it).
 const PLAIN: &str = "text";
@@ -241,6 +273,9 @@ pub enum DiffPanelEvent {
     Loaded,
     /// A revert went through (the thread's header re-reads git).
     Reverted,
+    /// The divider under the file list was dragged (`Some`: the list's height) or reset with a
+    /// double click (`None`: as tall as its rows): the owner remembers it in `native-ui.json`.
+    ListResized(Option<f32>),
 }
 
 pub struct DiffPanel {
@@ -255,6 +290,13 @@ pub struct DiffPanel {
     wrap: bool,
     list_open: bool,
     tree_view: bool,
+    /// The file list's height the user dragged the divider to (`None`: as tall as its rows, at
+    /// most [`LIST_ROWS_MAX`]).
+    list_height: Option<f32>,
+    /// The height under the toolbar shared by the file list and the diff, in the last frame (0
+    /// before the first): the list never takes so much of it that the diff gets less than
+    /// [`DIFF_MIN`].
+    split_area: f32,
     closed: HashSet<String>,
     rows: Arc<Vec<ListRow>>,
     list_scroll: UniformListScrollHandle,
@@ -311,6 +353,8 @@ impl DiffPanel {
             wrap: true,
             list_open: true,
             tree_view: false,
+            list_height: None,
+            split_area: 0.,
             closed: HashSet::new(),
             rows: Arc::default(),
             list_scroll: UniformListScrollHandle::new(),
@@ -963,6 +1007,39 @@ impl DiffPanel {
         cx.notify();
     }
 
+    /// The file list's height the user chose (`None`: as tall as its rows).
+    pub fn list_height(&self) -> Option<f32> {
+        self.list_height
+    }
+
+    /// Sets the file list's height (what `native-ui.json` remembered; `None`: as tall as its rows).
+    /// Announces nothing: the owner already knows.
+    pub fn set_list_height(&mut self, height: Option<f32>, cx: &mut Context<Self>) {
+        self.list_height = height.filter(|h| h.is_finite()).map(|h| h.max(LIST_MIN));
+        cx.notify();
+    }
+
+    /// The divider under the file list dragged to `pointer_y` (window coordinates) in the part of
+    /// the panel that starts at `top` and is `area` high: the list ends at the pointer, within
+    /// [`LIST_MIN`] and what leaves the diff [`DIFF_MIN`].
+    pub fn drag_divider(&mut self, pointer_y: f32, top: f32, area: f32, cx: &mut Context<Self>) {
+        let most = (area - DIFF_MIN).max(LIST_MIN);
+        let height = (pointer_y - top).round().clamp(LIST_MIN, most);
+        if self.list_height == Some(height) {
+            return;
+        }
+        self.list_height = Some(height);
+        cx.emit(DiffPanelEvent::ListResized(self.list_height));
+        cx.notify();
+    }
+
+    /// A double click on the divider: the list is as tall as its rows again.
+    pub fn reset_divider(&mut self, cx: &mut Context<Self>) {
+        self.list_height = None;
+        cx.emit(DiffPanelEvent::ListResized(None));
+        cx.notify();
+    }
+
     pub fn toggle_folder(&mut self, path: &str, cx: &mut Context<Self>) {
         if !self.closed.remove(path) {
             self.closed.insert(path.to_string());
@@ -1524,7 +1601,8 @@ impl DiffPanel {
             .into_any_element()
     }
 
-    fn list(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// The file list and its height (the divider under it sits there).
+    fn list(&self, cx: &mut Context<Self>) -> Option<(AnyElement, f32)> {
         let shown = self.shown.as_ref()?;
         if !self.list_open || shown.entries.is_empty() {
             return None;
@@ -1534,15 +1612,16 @@ impl DiffPanel {
         let rows = self.rows.clone();
         let entries = shown.entries.clone();
         let panel = cx.entity();
-        let height = rows.len().min(LIST_ROWS_MAX) as f32 * LIST_ROW;
-        Some(
+        let height = list_height_for(self.list_height, rows.len(), self.split_area);
+        let count = rows.len();
+        Some((
             div()
                 .id("diff-list-box")
                 .flex_shrink_0()
                 .border_b_1()
                 .border_color(palette.border.hsla())
                 .child(
-                    uniform_list("diff-list", rows.len(), move |range: Range<usize>, _, _| {
+                    uniform_list("diff-list", count, move |range: Range<usize>, _, _| {
                         range
                             .map(|ix| list_row(&panel, &rows[ix], ix, &entries, &palette, &mono))
                             .collect::<Vec<_>>()
@@ -1551,8 +1630,68 @@ impl DiffPanel {
                     .h(px(height))
                     .probe(),
                 )
+                .probe()
                 .into_any_element(),
-        )
+            height,
+        ))
+    }
+
+    /// Everything under the toolbar: the file list, the divider under it, the notes and the diff.
+    /// The divider is drawn last, over the border between the list and what follows, so the
+    /// list's rows and the diff do not take the pointer from it.
+    fn split(&self, open: bool, cx: &mut Context<Self>) -> AnyElement {
+        let list = if open { self.list(cx) } else { None };
+        let divider = list.as_ref().map(|(_, height)| {
+            let panel = cx.weak_entity();
+            // Centred on the list's 1 px bottom border.
+            resize::handle("diff-divider", DividerDrag, true, move |_, cx| {
+                let _ = panel.update(cx, |this, cx| this.reset_divider(cx));
+            })
+            .left_0()
+            .right_0()
+            .top(px(height + 0.5 - resize::BAND / 2.))
+            .h(px(resize::BAND))
+            .probe()
+        });
+        let this = cx.weak_entity();
+        div()
+            .id("diff-sections")
+            .relative()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            // How much room there is: the list leaves the diff its share of it.
+            .child(
+                canvas(
+                    move |bounds, _, cx| {
+                        let _ = this.update(cx, |view, cx| {
+                            let area = bounds.size.height.as_f32();
+                            if view.split_area != area {
+                                view.split_area = area;
+                                cx.notify();
+                            }
+                        });
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            )
+            .on_drag_move(cx.listener(|this, event: &DragMoveEvent<DividerDrag>, _, cx| {
+                this.drag_divider(
+                    event.event.position.y.as_f32(),
+                    event.bounds.top().as_f32(),
+                    event.bounds.size.height.as_f32(),
+                    cx,
+                );
+            }))
+            .children(list.map(|(list, _)| list))
+            .when(open, |d| d.children(self.notes(cx)))
+            .child(self.body(cx))
+            .children(divider)
+            .probe()
+            .into_any_element()
     }
 
     fn notes(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -2144,9 +2283,7 @@ impl Render for DiffPanel {
             .text_color(palette.foreground.hsla())
             // No thread, nothing to scope or count: the message alone.
             .when(open, |d| d.child(self.toolbar(cx)))
-            .when(open, |d| d.children(self.list(cx)))
-            .when(open, |d| d.children(self.notes(cx)))
-            .child(self.body(cx))
+            .child(self.split(open, cx))
             .when(open, |d| d.children(self.confirm_bar(cx)))
             .probe()
     }

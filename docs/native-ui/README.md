@@ -93,8 +93,10 @@ athena.exe
   kbd, tooltips, toasts, empty states, tokens (`tokens.rs`: colours, radius, the control sizes
   20/24/28/32 px, text size and density), accessibility names and focus rings (`a11y.rs`), motion
   (`motion.rs`: use it for any animation; things stay still when hidden, with Windows' "Show
-  animations" off, and in snapshots). Views use these components with the token scale, so most
-  misalignment cannot happen.
+  animations" off, and in snapshots), the mouse wheel's rules (`scroll.rs`: an overlay occludes, a
+  scroll area inside another uses `scroll_area`) and the drag handle between two parts
+  (`resize.rs`). Views use these components with the token scale, so most misalignment cannot
+  happen.
 
 ### The Zed half, concretely
 

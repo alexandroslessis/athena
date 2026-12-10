@@ -298,7 +298,7 @@ impl ThreadView {
     /// the thread in dark), with the `input` edge (`border` was invisible on it in dark, CP8.4
     /// review) and a small shadow; under the pointer the edge darkens (findings 14: it was
     /// see-through; 35: the text under it took the pointer, so the cursor was a caret: the pill
-    /// occludes what is under it and asks for the hand).
+    /// keeps the pointer from what is under it, but not the wheel, and asks for the hand).
     fn scroll_to_end_button(&self, cx: &mut Context<Self>) -> AnyElement {
         let palette = cx.design_theme().palette;
         let model = self.model.clone();
@@ -316,7 +316,9 @@ impl ThreadView {
                 div()
                     .id("jump-to-latest")
                     .control(Role::Button, "Scroll to end", palette.ring.hsla())
-                    .occlude()
+                    // Hides the text under it from the pointer, but not from the wheel: turning it over
+                    // the pill scrolls the thread (`design::scroll`).
+                    .block_mouse_except_scroll()
                     .cursor_pointer()
                     .flex()
                     .items_center()

@@ -745,7 +745,7 @@ fn the_effort_picker_marks_the_current_effort_and_picks_stay_in_the_menu() {
 #[core::prelude::v1::test]
 fn the_mode_menu_picks_a_mode_and_closes() {
     let mut rig = rig();
-    assert_eq!(rig.controls().mode, Mode::AcceptEdits);
+    assert_eq!(rig.controls().mode, Mode::Auto, "a thread starts in Auto");
     rig.click("mode-chip");
     assert!(rig.present("mode-panel"));
     for mode in Mode::ALL {
@@ -797,7 +797,7 @@ impl Rig {
 fn the_permissions_description_follows_the_segment_under_a_fast_pointer() {
     let mut rig = rig();
     rig.click("mode-chip");
-    assert_eq!(rig.described(), Mode::AcceptEdits);
+    assert_eq!(rig.described(), Mode::Auto);
     let at = |mode: Mode| format!("mode-option-{}", mode.id());
     // Rightwards, leftwards, and from one end to the other.
     for mode in [
@@ -813,12 +813,15 @@ fn the_permissions_description_follows_the_segment_under_a_fast_pointer() {
     }
     // Off the segments: the thread's own mode again.
     rig.point_at("mode-description");
-    assert_eq!(rig.described(), Mode::AcceptEdits);
+    assert_eq!(rig.described(), Mode::Auto);
 }
 
 #[core::prelude::v1::test]
 fn the_permissions_description_follows_the_keyboard() {
-    let mut rig = rig();
+    // A thread in Accept edits (the arrows start from its segment).
+    let mut rig = rig_with(Target::Thread("t1".into()), (800., 600.), |b: &FixtureBackend| {
+        b.set_controls("t1", controls(|c| c.mode = Mode::AcceptEdits))
+    });
     rig.click("mode-chip");
     // A pointer left on a segment does not hold the description against the keys.
     rig.point_at("mode-option-manual");

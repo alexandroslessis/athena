@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.5.2 (unreleased)
+
+- **The mouse wheel scrolls only what is under the pointer.** The wheel in the command palette
+  no longer scrolls the conversation behind it, and the wheel over an open list in Settings (the
+  model list of **Settings ▸ Models ▸ Context window ▸ Another model**, and every other select)
+  scrolls that list without moving the page. The same holds everywhere: the file finder, the
+  project dialog and a list inside the conversation (a group of tool calls, a long command, its
+  output) keep the wheel while they have something to scroll; a list that fits passes it on. The
+  wheel over the **Scroll to end** button scrolls the conversation under it.
+- **The diff panel's split can be dragged.** The border between the list of changed files and the
+  diffs under it moves up and down (the pointer shows a resize arrow over it); the list keeps at
+  least two rows and the diffs at least 120 px, a smaller window shrinks the list the same way, and
+  Athena remembers the height. A double click on the border puts the list back to its own height.
+- **Threads start in Auto.** The default permission mode is **Auto** (a reviewer model judges risky
+  commands; file edits go through) instead of **Accept edits**. A mode you saved yourself in
+  `desktop-config.json` (`approvals.mode`) still wins. Zed's mode picker shows the mode a new
+  thread really starts in (it said Accept edits whatever the setting); t3code's threads still start
+  in Manual, so that t3code's own policy answers. A thread you put in **Accept edits** asks about a
+  risky command, as that mode says (with `approvals.mode` "smart" the reviewer used to judge it
+  there too). Likewise with `approvals.mode` "off": it only starts threads in **YOLO**; a thread you
+  put in **Accept edits** asks about a risky command again, and one in **Auto** has the reviewer
+  judge it (both used to run it without asking).
+
 ## 0.5.1 (2026-12-10)
 
 - **Text sizes in pixels.** Settings > Appearance has a size for each kind of text instead of

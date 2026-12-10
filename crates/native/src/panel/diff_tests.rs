@@ -410,3 +410,131 @@ fn opening_a_file_from_a_card_while_the_working_tree_is_read_shows_the_turn() {
     assert_eq!(rig.paths(), ["src/main.rs"]);
     assert_eq!(rig.show(MAIN), FileShow::Open, "opened from the card");
 }
+
+// --- the divider between the file list and the diff ---------------------------------------------
+
+impl Rig {
+    fn list_h(&mut self) -> f32 {
+        self.layout().bounds("diff-list").size.height.as_f32()
+    }
+
+    fn drag_divider_to(&mut self, y: f32) {
+        let from = self.layout().bounds("diff-divider").center();
+        let to = gpui_kit::point(from.x, gpui_kit::px(y));
+        self.cx
+            .update_window(self.window, |_, window, cx| window.drag(from, to, cx))
+            .unwrap();
+        self.settle();
+    }
+
+    fn double_click_divider(&mut self) {
+        use gpui_kit::{Modifiers, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput};
+        let at = self.layout().bounds("diff-divider").center();
+        self.cx
+            .update_window(self.window, |_, window, cx| {
+                window.dispatch_event(
+                    PlatformInput::MouseMove(MouseMoveEvent {
+                        position: at,
+                        pressed_button: None,
+                        modifiers: Modifiers::default(),
+                    }),
+                    cx,
+                );
+                for count in [1, 2] {
+                    window.dispatch_event(
+                        PlatformInput::MouseDown(MouseDownEvent {
+                            button: MouseButton::Left,
+                            position: at,
+                            modifiers: Modifiers::default(),
+                            click_count: count,
+                            first_mouse: false,
+                        }),
+                        cx,
+                    );
+                    window.dispatch_event(
+                        PlatformInput::MouseUp(MouseUpEvent {
+                            button: MouseButton::Left,
+                            position: at,
+                            modifiers: Modifiers::default(),
+                            click_count: count,
+                        }),
+                        cx,
+                    );
+                }
+            })
+            .unwrap();
+        self.settle();
+    }
+
+    fn remembered(&mut self) -> Option<f32> {
+        let ws = self.workspace.clone();
+        self.cx.update(|cx| ws.read(cx).state().diff_list)
+    }
+}
+
+#[core::prelude::v1::test]
+fn the_divider_under_the_file_list_drags_within_its_limits_and_is_remembered() {
+    use super::diff::{DIFF_MIN, LIST_MIN, LIST_ROW};
+    let mut rig = rig(MEDIUM, &[]);
+    // Seven files: the list is as tall as its rows, the divider on its lower border.
+    assert_eq!(rig.list_h(), 7. * LIST_ROW);
+    let l = rig.layout();
+    let mut check = l.check();
+    check.inside("diff-divider", "diff-sections");
+    check.assert();
+    let border = l.bounds("diff-list-box").bottom().as_f32();
+    let divider = l.bounds("diff-divider");
+    assert!(divider.top().as_f32() < border && divider.bottom().as_f32() > border);
+    assert_eq!(rig.remembered(), None);
+
+    // Down: the list ends at the pointer, and the frame remembers it.
+    let top = l.bounds("diff-sections").top().as_f32();
+    rig.drag_divider_to(top + 300.);
+    assert_eq!(rig.list_h(), 300.);
+    assert_eq!(rig.remembered(), Some(300.));
+
+    // Far down: the diff keeps its share. Far up: two rows.
+    rig.drag_divider_to(2000.);
+    let l = rig.layout();
+    let area = l.bounds("diff-sections").size.height.as_f32();
+    assert_eq!(rig.list_h(), area - DIFF_MIN);
+    assert!(l.bounds("diff-view").size.height.as_f32() >= DIFF_MIN - 2.);
+    rig.drag_divider_to(0.);
+    assert_eq!(rig.list_h(), LIST_MIN);
+    assert_eq!(rig.remembered(), Some(LIST_MIN));
+
+    // A double click: as tall as its rows again, and nothing is remembered.
+    rig.double_click_divider();
+    assert_eq!(rig.list_h(), 7. * LIST_ROW);
+    assert_eq!(rig.remembered(), None);
+}
+
+#[core::prelude::v1::test]
+fn a_window_too_small_for_the_height_chosen_shrinks_the_list_and_keeps_the_choice() {
+    use super::diff::DIFF_MIN;
+    // What `native-ui.json` gives a window lower than the one it was chosen in.
+    let mut rig = rig(super::tests::SMALL, &[]);
+    rig.panel_do(|p, cx| p.set_list_height(Some(400.), cx));
+    let l = rig.layout();
+    let area = l.bounds("diff-sections").size.height.as_f32();
+    assert!(area - DIFF_MIN < 400.);
+    assert_eq!(rig.list_h(), area - DIFF_MIN);
+    assert!(l.bounds("diff-view").size.height.as_f32() >= DIFF_MIN - 2.);
+    assert_eq!(rig.panel_do(|p, _| p.list_height()), Some(400.), "kept for a larger window");
+}
+
+#[core::prelude::v1::test]
+fn the_list_height_follows_the_rules() {
+    use super::diff::{DIFF_MIN, LIST_MIN, LIST_ROW, list_height_for};
+    // Not dragged: as tall as the rows, up to seven; one file is one row.
+    assert_eq!(list_height_for(None, 3, 0.), 3. * LIST_ROW);
+    assert_eq!(list_height_for(None, 30, 0.), 7. * LIST_ROW);
+    assert_eq!(list_height_for(None, 1, 0.), LIST_ROW);
+    // Dragged: what was chosen, never under two rows.
+    assert_eq!(list_height_for(Some(300.), 3, 0.), 300.);
+    assert_eq!(list_height_for(Some(10.), 3, 0.), LIST_MIN);
+    // Little room: the diff keeps its share, the list its minimum.
+    assert_eq!(list_height_for(Some(300.), 3, 350.), 350. - DIFF_MIN);
+    assert_eq!(list_height_for(Some(300.), 3, 100.), LIST_MIN);
+    assert_eq!(list_height_for(None, 30, 250.), 250. - DIFF_MIN);
+}

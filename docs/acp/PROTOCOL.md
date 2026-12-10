@@ -84,7 +84,7 @@ We answer:
 → gateway `session.create {"cwd": <cwd>}` (provider and model: the desktop app's default). Answer:
 ```json
 {"result":{"sessionId":"<our session id>",
-  "modes":{"currentModeId":"accept_edits","availableModes":[…]},
+  "modes":{"currentModeId":"auto","availableModes":[…]},
   "configOptions":[…]}}
 ```
 - ACP `sessionId` **is** our store's session id (no mapping table).
@@ -359,9 +359,10 @@ a free-text question without choices can only be skipped this way (say so in the
 ## 5. Modes and config options
 
 Modes (the session's approval modes, `crates/acp/src/acp/controls.rs`; the first is `auto`, a new
-thread starts in `accept_edits`, t3code's in `manual`):
+thread starts in Settings' `approvals.mode`: `auto` by default since v0.5.2, `accept_edits` for
+"manual", `yolo` for "off"; t3code's in `manual`):
 ```json
-"modes":{"currentModeId":"accept_edits","availableModes":[
+"modes":{"currentModeId":"auto","availableModes":[
   {"id":"auto","name":"Auto","description":"…"},{"id":"manual",…},{"id":"accept_edits",…},
   {"id":"plan",…},{"id":"yolo",…}]}
 // also as configOptions {"id":"mode","category":"mode"}: Zed ignores `modes` when it gets those

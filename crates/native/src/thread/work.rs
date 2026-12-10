@@ -20,7 +20,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use gpui_kit::UniformListScrollHandle;
+use gpui_kit::{ScrollHandle, UniformListScrollHandle};
 
 use super::data::duration_label;
 use super::tools::{ChangedFile, Node, Status, ToolCard, build_tree, dir_paths};
@@ -36,6 +36,10 @@ pub struct ToolEntry {
     pub ended_ms: Option<i64>,
     /// The scroll position of the card's output list (it follows the tail while the call runs).
     pub scroll: UniformListScrollHandle,
+    /// The scroll positions of the boxes that hold a call's text and its arguments when they are
+    /// tall (each keeps the wheel while it has something to scroll, `design::scroll`).
+    pub call_scroll: ScrollHandle,
+    pub args_scroll: ScrollHandle,
 }
 
 impl ToolEntry {
@@ -48,6 +52,8 @@ impl ToolEntry {
             started_ms: None,
             ended_ms: None,
             scroll: UniformListScrollHandle::new(),
+            call_scroll: ScrollHandle::new(),
+            args_scroll: ScrollHandle::new(),
         }
     }
 }
@@ -59,6 +65,8 @@ pub struct WorkGroup {
     pub open: bool,
     /// The span of a group read from the store (see the module docs).
     pub stored_span_ms: Option<u64>,
+    /// The scroll position of the opened group's list of calls.
+    pub scroll: ScrollHandle,
     /// Time its running calls spent waiting for the user (an approval, a question): not counted.
     paused_ms: u64,
     /// The wait going on now, since when.

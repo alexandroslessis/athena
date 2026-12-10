@@ -1,7 +1,8 @@
 //! The design layer: the tokens every view takes its colours, gaps, radii and sizes from
 //! ([`tokens`]) and the components built on them, which views use instead of building controls
 //! from bare `div`s: [`Button`] and its icon form, [`ListRow`] and [`ThreadRow`], [`SectionHeader`],
-//! [`Panel`], [`Badge`], [`Kbd`], [`Tooltip`], [`Toast`], [`EmptyState`] and [`MiddleTruncate`].
+//! [`Panel`], [`Badge`], [`Kbd`], [`Tooltip`], [`Toast`], [`EmptyState`] and [`MiddleTruncate`];
+//! [`scroll`] keeps the mouse wheel in the scroll area under the pointer.
 //! Each wraps GPUI Kit's component where Kit has one that fits (the button's activation, focus and
 //! accessibility are Kit's `Button`; icons are Kit's `Icon` over the Lucide set), takes every colour
 //! from the active palette (`cx.design_theme().palette`, [`crate::theme::DesignTheme`]) and is a
@@ -18,6 +19,8 @@ pub mod list_row;
 pub mod middle_truncate;
 pub mod motion;
 pub mod panel;
+pub mod resize;
+pub mod scroll;
 pub mod section_header;
 pub mod toast;
 pub mod tokens;

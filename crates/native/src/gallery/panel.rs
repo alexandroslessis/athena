@@ -5,6 +5,8 @@
 //! `tree`: the folder tree, `src/main.rs` open; `split`: side by side; `confirm`: a file's revert
 //! waiting for its confirmation (the file opens to show what is reverted); `empty`: a turn that
 //! changed nothing, with the note. (CP6.2 moved the Files tab to its own story, `panel-files`.)
+//! The story `panel-diff-divider`: the divider between the list and the diff dragged up (`short`:
+//! three rows) and down (`tall`).
 //! References: `sidebar-diff.png`, `sidebar-diff-content.png`, `sidebar-right.png`.
 //!
 //! The panel is given its data directly ([`crate::panel::diff::DiffPanel::show_data`], and
@@ -113,6 +115,16 @@ fn make(name: &str, window: &mut Window, cx: &mut App) -> Entity<RightPanel> {
                         d.show_open(&["src/main.rs"], cx);
                         d.ask_revert("src/main.rs", cx);
                     }
+                    // The divider between the list and the diff dragged up (three rows show, the
+                    // list scrolls) and down (the list taller than its seven rows).
+                    "short" => {
+                        d.set_list_height(Some(3. * crate::panel::diff::LIST_ROW), cx);
+                        d.show_open(&["src/main.rs"], cx);
+                    }
+                    "tall" => {
+                        d.set_list_height(Some(260.), cx);
+                        d.show_open(&["src/main.rs"], cx);
+                    }
                     _ => {}
                 }
             }
@@ -148,5 +160,17 @@ pub static PANEL_DIFF: Story = Story {
     size: (WIDTH + 24., HEIGHT + 24.),
     themes: Themes::T3,
     states: &STATES,
+    render: cell,
+};
+
+const DIVIDER_STATES: [State; 2] = [at_rest("short"), at_rest("tall")];
+
+/// The divider between the diff tab's file list and its diff, dragged up and down.
+pub static PANEL_DIFF_DIVIDER: Story = Story {
+    name: "panel-diff-divider",
+    title: "Right panel: diff, the list resized",
+    size: (WIDTH + 24., HEIGHT + 24.),
+    themes: Themes::T3,
+    states: &DIVIDER_STATES,
     render: cell,
 };

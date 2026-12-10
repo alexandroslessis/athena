@@ -735,9 +735,9 @@ impl SessionTools {
             tracing::warn!("hardline block in a script: {description}");
             return Err(blocked(approval::hardline_message(description)));
         }
-        let Some(store) = &self.approvals else {
+        if self.approvals.is_none() {
             return Ok(None);
-        };
+        }
         let mode = self.mode();
         let path_flag = self.command_flag(code).await;
         let outside = self.script_outside_path(code).await;
@@ -806,7 +806,8 @@ impl SessionTools {
             once_only: true,
         };
         let guard = self.guard.lock().clone();
-        let smart = !always_ask && (store.smart() || mode == ApprovalMode::Auto);
+        // Only in Auto (a thread in Accept edits asks even when Settings' default is "smart").
+        let smart = !always_ask && mode == ApprovalMode::Auto;
         if let Some(guard) = guard.filter(|_| smart) {
             match guard.assess(&request.command, &request.description).await {
                 approval::Verdict::Approve => return Ok(Some(description)),

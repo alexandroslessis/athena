@@ -38,6 +38,7 @@ use crate::design::{
     Badge, Button, EmptyState, KbdGroup, MiddleTruncate,
     badge::Variant as BadgeVariant,
     button::{self, Variant, icon_button},
+    scroll::{self, ScrollAreaExt as _},
     tokens::{Palette, control, radius, text},
 };
 use crate::dev::ProbeExt as _;
@@ -335,9 +336,11 @@ impl SettingsView {
             .into_any_element()
     }
 
-    fn options_list(&self, row: &RowSpec, options: &[Opt], value: &str, palette: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn options_list(&self, row: &RowSpec, options: &[Opt], value: &str, palette: &Palette, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let hover = palette.accent.hsla();
         let ring = palette.ring.hsla();
+        // A list inside the scrolling page: the wheel over it moves the list alone (`design::scroll`).
+        let scroll = scroll::kept_handle(id(format!("options-scroll:{}", row.id)), window, cx);
         div()
             .id(id(format!("options:{}", row.id)))
             .flex()
@@ -345,7 +348,7 @@ impl SettingsView {
             .mt(px(8.))
             .p(px(4.))
             .max_h(px(240.))
-            .overflow_y_scroll()
+            .scroll_area(&scroll)
             .rounded(radius::LG)
             .border_1()
             .border_color(palette.border.hsla())
@@ -377,6 +380,7 @@ impl SettingsView {
                         div().into_any_element()
                     }))
                     .child(div().truncate().child(option.label.clone()))
+                    .probe()
                     .into_any_element()
             }))
             .probe()
@@ -915,7 +919,7 @@ impl SettingsView {
             .map(|(at, block)| self.block(&format!("block:{}:{at}", spec.id), block, palette, cx))
             .collect();
         let open_options = match (&spec.control, self.open_select.as_deref() == Some(spec.id.as_str())) {
-            (Control::Select { options, value, .. }, true) => Some(self.options_list(spec, options, value, palette, cx)),
+            (Control::Select { options, value, .. }, true) => Some(self.options_list(spec, options, value, palette, window, cx)),
             _ => None,
         };
         let status = match &state {

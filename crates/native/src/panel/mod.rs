@@ -199,6 +199,8 @@ pub enum RightPanelEvent {
     Reverted,
     /// The Files tab's search field was clicked: the workspace opens the finder.
     OpenFinder,
+    /// The diff tab's divider was dragged or reset: the workspace remembers the list's height.
+    DiffListResized(Option<f32>),
 }
 
 pub struct RightPanel {
@@ -419,6 +421,7 @@ impl RightPanel {
             DiffPanelEvent::Notice(spec) => cx.emit(RightPanelEvent::Notice(spec.clone())),
             DiffPanelEvent::Reverted => cx.emit(RightPanelEvent::Reverted),
             DiffPanelEvent::Loaded => self.sync_diff_flag(cx),
+            DiffPanelEvent::ListResized(height) => cx.emit(RightPanelEvent::DiffListResized(*height)),
         }
     }
 

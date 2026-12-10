@@ -29,7 +29,8 @@ use std::sync::Arc;
 use crate::design::a11y::AccessibleExt as _;
 use gpui_kit::{
     AnyElement, App, ClipboardItem, ElementId, Entity, FontStyle, FontWeight, HighlightStyle, Hsla,
-    InteractiveElement as _, IntoElement, ParentElement as _, ScrollStrategy, SharedString,
+    InteractiveElement as _, IntoElement, ParentElement as _, ScrollHandle, ScrollStrategy,
+    SharedString,
     StatefulInteractiveElement as _, Styled as _, UnderlineStyle,
     UniformListScrollHandle,
     assets::IconName,
@@ -51,6 +52,7 @@ use crate::design::{
     button::{self, Button, Variant},
     icons::icon,
     motion,
+    scroll::{self, ScrollAreaExt as _},
     tokens::{radius, text},
 };
 use crate::dev::ProbeExt as _;
@@ -220,7 +222,8 @@ pub fn work_row(model: &Entity<ThreadModel>, row: &Row, group: &WorkGroup, cx: &
                     .flex()
                     .flex_col()
                     .max_h(px(288. + 80.))
-                    .overflow_y_scroll()
+                    // Inside the scrolling timeline: the wheel over a long list moves the list alone.
+                    .scroll_area(&group.scroll)
                     .when(skipped > 0, |d| {
                         d.child(
                             div()
@@ -543,6 +546,7 @@ fn call_box(
     id: (&'static str, usize),
     text: &str,
     block: &Block,
+    scroll: &ScrollHandle,
     palette: &Palette,
     mono: &SharedString,
 ) -> AnyElement {
@@ -553,7 +557,7 @@ fn call_box(
                 .id((id.0, id.1 + (1 << 32)))
                 .min_w_0()
                 .max_h(px(CALL_H))
-                .overflow_y_scroll()
+                .scroll_area(scroll)
                 .child(block.text("call", super::tools::capped(text))),
         )
         .probe()
@@ -649,7 +653,7 @@ fn body(
         // What the head's line could not hold.
         .when_some(e.card.call.clone(), |d, call| {
             let mono = cx.theme().mono_font_family.clone();
-            d.child(call_box(("call", e.key as usize), &call, &block, palette, &mono))
+            d.child(call_box(("call", e.key as usize), &call, &block, &e.call_scroll, palette, &mono))
         })
         .child(body_inner(model, row_key, e, &block, palette, dark, cx))
         .probe()
@@ -858,7 +862,7 @@ fn body_inner(
                                     .id(("args", key))
                                     .min_w_0()
                                     .max_h(px(CALL_H))
-                                    .overflow_y_scroll()
+                                    .scroll_area(&e.args_scroll)
                                     .child(block.text("args", super::tools::capped(args)))
                                     .probe(),
                             )
@@ -1122,6 +1126,7 @@ fn output_block(
                     .collect::<Vec<_>>()
             })
             .track_scroll(scroll)
+            .on_scroll(scroll::keep_list_wheel(scroll))
             .h(px(n.min(MAX_LINES) as f32 * line_h()))
             .font_family(mono.clone())
             .probe(),

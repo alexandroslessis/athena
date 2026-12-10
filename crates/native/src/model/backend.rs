@@ -777,14 +777,7 @@ impl CoreBackend {
         if let Some(mode) = session.and_then(|id| runtime.loaded_approval_mode(id)) {
             return mode_of_runtime(mode);
         }
-        let approvals = runtime.approvals();
-        if approvals.smart() {
-            Mode::Auto
-        } else if !approvals.asks() {
-            Mode::Yolo
-        } else {
-            Mode::AcceptEdits
-        }
+        mode_of_runtime(runtime.approvals().settings_mode())
     }
 
     fn set_mode(&self, session: &str, mode: Mode) -> Result<(), String> {

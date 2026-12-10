@@ -440,11 +440,9 @@ impl SessionTools {
         if let Some(mode) = *self.mode.lock() {
             return mode;
         }
-        match &self.approvals {
-            Some(store) if store.smart() => ApprovalMode::Auto,
-            Some(store) if !store.asks() => ApprovalMode::Yolo,
-            _ => ApprovalMode::AcceptEdits,
-        }
+        self.approvals
+            .as_ref()
+            .map_or(ApprovalMode::AcceptEdits, |store| store.settings_mode())
     }
 
     /// The reviewer smart approvals use (set per turn, for its model).
@@ -986,15 +984,19 @@ impl SessionTools {
         let warn_yolo = taint_reason.is_some() && flagged.is_some() && mode == ApprovalMode::Yolo;
         let always_ask =
             matches!(mode, ApprovalMode::Manual | ApprovalMode::Plan) || persistence || taint_ask;
+        // Whether a flagged command asks comes from this session's mode alone: Settings'
+        // `approvals.mode` only chose that mode for a session with none of its own (`mode()`), so
+        // "off" there no longer lets a thread the user put in Accept edits or Auto skip the gate.
+        let ask = mode != ApprovalMode::Yolo;
         // The lock is taken per call: holding it across the match would deadlock the arm below.
-        let first = approval::gate(command, store, &self.session_approved.lock());
+        let first = approval::gate(command, ask, store, &self.session_approved.lock());
         let gate = match first {
             // A protected path in the command flags it like a dangerous pattern (remembered by
-            // its description) unless approvals are off; persistence is never remembered.
+            // its description) unless the mode is Yolo; persistence is never remembered.
             approval::Gate::Run { approved } => match path_flag {
                 Some(flag)
                     if flag.persistence
-                        || (store.asks()
+                        || (ask
                             && !self.session_approved.lock().contains(flag.description)
                             && !store.is_always_allowed(flag.description)) =>
                 {
@@ -1045,8 +1047,10 @@ impl SessionTools {
             request.description = format!("{} ({reason})", request.description);
         }
         // Smart approvals: the reviewer decides first; only an uncertain verdict reaches the user.
+        // Only in Auto: Settings' "smart" is the mode a thread starts in (`mode()` falls back to
+        // it), so a thread the user put in Accept edits asks, as that mode says.
         let guard = self.guard.lock().clone();
-        let smart = !always_ask && (store.smart() || mode == ApprovalMode::Auto);
+        let smart = !always_ask && mode == ApprovalMode::Auto;
         if let Some(guard) = guard.filter(|_| smart) {
             match guard.assess(&request.command, &request.description).await {
                 approval::Verdict::Approve => return Ok(Some(key)),
@@ -1880,6 +1884,15 @@ pub(crate) mod tests {
         }
     }
 
+    struct DenyAll;
+
+    #[async_trait]
+    impl approval::ApprovalGuard for DenyAll {
+        async fn assess(&self, _command: &str, _description: &str) -> approval::Verdict {
+            approval::Verdict::Deny
+        }
+    }
+
     const FLAGGED: &str = "rm -rf build";
 
     #[tokio::test]
@@ -1910,6 +1923,87 @@ pub(crate) mod tests {
             );
             assert!(tools.take_taint_warnings().is_empty(), "{mode:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn accept_edits_asks_even_when_settings_default_is_smart() {
+        // Settings' "smart" (the default since v0.5.2) is the mode a thread starts in; a thread put
+        // in Accept edits asks about a flagged command instead of the reviewer approving it.
+        let bridge = AskBridge::new(approval::ApprovalChoice::Once);
+        let (_dir, tools) = guarded(bridge.clone());
+        tools.approvals.as_ref().unwrap().set_smart(true);
+        tools.set_guard(Some(Arc::new(ApproveAll)));
+        assert_eq!(tools.mode(), ApprovalMode::Auto, "the start");
+        assert!(tools.check_command(FLAGGED).await.is_ok());
+        assert!(bridge.asked.lock().is_empty(), "Auto: the reviewer approved");
+        tools.set_mode(ApprovalMode::AcceptEdits);
+        assert!(tools.check_command(FLAGGED).await.is_ok());
+        assert_eq!(bridge.asked.lock().len(), 1, "Accept edits: the user is asked");
+    }
+
+    #[tokio::test]
+    async fn a_threads_own_mode_wins_over_settings_off() {
+        // Settings' "off" is the mode a thread with no pick of its own runs in (Yolo); a thread
+        // the user put in a mode follows that mode instead.
+        let bridge = AskBridge::new(approval::ApprovalChoice::Once);
+        let (_dir, tools) = guarded(bridge.clone());
+        let store = tools.approvals.as_ref().unwrap();
+        store.set_ask(false);
+        store.set_smart(false);
+        tools.set_guard(Some(Arc::new(ApproveAll)));
+        // No pick: Yolo, nothing asked.
+        assert_eq!(tools.mode(), ApprovalMode::Yolo, "off maps to Yolo");
+        assert!(tools.check_command(FLAGGED).await.is_ok());
+        assert!(bridge.asked.lock().is_empty(), "no pick: runs without asking");
+        // Accept edits asks about a flagged command (and not about an ordinary one).
+        tools.set_mode(ApprovalMode::AcceptEdits);
+        assert!(tools.check_command("cargo build").await.is_ok());
+        assert!(bridge.asked.lock().is_empty(), "an ordinary command runs");
+        assert!(tools.check_command(FLAGGED).await.is_ok());
+        assert_eq!(*bridge.asked.lock(), ["recursive delete"], "Accept edits asks");
+        // So does a protected path, like a flagged pattern.
+        assert!(
+            tools
+                .check_command("echo {} > .data/desktop-config.json")
+                .await
+                .is_ok()
+        );
+        assert_eq!(bridge.asked.lock().len(), 2, "a protected path asks");
+        // Manual asks about every command.
+        tools.set_mode(ApprovalMode::Manual);
+        assert!(tools.check_command("cargo build").await.is_ok());
+        assert!(tools.check_command(FLAGGED).await.is_ok());
+        assert_eq!(bridge.asked.lock().len(), 4, "Manual asks about each command");
+        // Auto: the reviewer decides (it approves here), the user is not asked.
+        tools.set_mode(ApprovalMode::Auto);
+        assert!(tools.check_command(FLAGGED).await.is_ok());
+        assert_eq!(bridge.asked.lock().len(), 4, "Auto: the reviewer approved");
+        // An explicit Yolo still runs it.
+        tools.set_mode(ApprovalMode::Yolo);
+        assert!(tools.check_command(FLAGGED).await.is_ok());
+        assert_eq!(bridge.asked.lock().len(), 4, "Yolo runs it");
+    }
+
+    #[tokio::test]
+    async fn a_reviewer_denial_blocks_in_auto_even_with_settings_off() {
+        let bridge = AskBridge::new(approval::ApprovalChoice::Once);
+        let (_dir, tools) = guarded(bridge.clone());
+        tools.approvals.as_ref().unwrap().set_ask(false);
+        tools.set_guard(Some(Arc::new(DenyAll)));
+        tools.set_mode(ApprovalMode::Auto);
+        assert!(tools.check_command(FLAGGED).await.is_err(), "the reviewer refused");
+        assert!(bridge.asked.lock().is_empty());
+    }
+
+    #[tokio::test]
+    async fn settings_smart_leaves_auto_with_the_reviewer() {
+        let bridge = AskBridge::new(approval::ApprovalChoice::Deny);
+        let (_dir, tools) = guarded(bridge.clone());
+        tools.approvals.as_ref().unwrap().set_smart(true);
+        tools.set_guard(Some(Arc::new(ApproveAll)));
+        tools.set_mode(ApprovalMode::Auto);
+        assert!(tools.check_command(FLAGGED).await.is_ok());
+        assert!(bridge.asked.lock().is_empty(), "the reviewer approved");
     }
 
     #[tokio::test]

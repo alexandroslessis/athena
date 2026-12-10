@@ -191,9 +191,10 @@ pub fn sendable(text: &str) -> bool {
 pub enum Mode {
     /// Every file edit and every command asks first.
     Manual,
-    /// File edits go through; flagged commands ask (the default).
+    /// File edits go through; flagged commands ask.
     AcceptEdits,
-    /// A reviewer model judges risky commands; only an uncertain verdict asks.
+    /// A reviewer model judges risky commands; only an uncertain verdict asks (the default since
+    /// v0.5.2: Settings' `approvals.mode` "smart").
     Auto,
     /// Edits are refused; the model presents a plan.
     Plan,
@@ -302,7 +303,7 @@ impl Default for Controls {
             model: String::new(),
             provider_name: String::new(),
             effort: String::new(),
-            mode: Mode::AcceptEdits,
+            mode: Mode::Auto,
             context: None,
         }
     }

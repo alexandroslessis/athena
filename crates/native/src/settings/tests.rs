@@ -1254,3 +1254,67 @@ fn the_close_button_is_level_with_the_title_at_every_text_size() {
         assert!(off <= 1., "{size} px: the close button is {off} px off the title's centre");
     }
 }
+// --- the wheel ---------------------------------------------------------------------------------------
+
+impl Rig {
+    /// A turn of the wheel down over the element called `name`.
+    fn wheel_over(&mut self, name: &str) {
+        use gpui_kit::InputEvent as _;
+        let at = self.layout().bounds(name).center();
+        self.cx
+            .update_window(self.window, |_, window, cx| {
+                window.dispatch_event(
+                    gpui_kit::ScrollEvent {
+                        position: at,
+                        delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-40.))),
+                        ..Default::default()
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+            })
+            .unwrap();
+        self.settle();
+    }
+
+    /// How far the settings page is scrolled down.
+    fn page_offset(&mut self) -> f32 {
+        -self.with(|v, _, _| v.scroll.offset().y.as_f32())
+    }
+}
+
+/// The v0.5.1 report: the wheel over an open select's list (the model list of Models ▸ Context
+/// window) scrolled the list and the settings page with it. A list that scrolls keeps the wheel; one
+/// whose options fit passes it to the page, which then scrolls as anywhere else.
+#[test]
+fn the_wheel_over_an_open_select_moves_its_list_or_the_page_never_both() {
+    let mut rig = rig(SMALL);
+    rig.show(Section::Models);
+    // Twenty models: more than the list shows.
+    rig.with(|v, _, cx| {
+        v.models = (0..20)
+            .map(|i| pages::ModelOpt {
+                provider: "local".into(),
+                provider_name: "Local".into(),
+                model: format!("model-{i}"),
+            })
+            .collect();
+        cx.notify();
+    });
+    rig.click("trigger:model.default");
+    let list = rig.layout().bounds("options:model.default");
+    assert!(21. * 28. > list.size.height.as_f32());
+    let before = rig.page_offset();
+    let first = |rig: &mut Rig| rig.layout().bounds("option:model.default:0").origin.y.as_f32();
+    let top = first(&mut rig);
+    rig.wheel_over("options:model.default");
+    assert!(first(&mut rig) < top, "the list moves");
+    assert_eq!(rig.page_offset(), before, "the page does not");
+
+    // Five editors fit: the page takes the wheel.
+    rig.with(|v, _, cx| v.show(Section::General, cx));
+    rig.click("trigger:native.editor");
+    let before = rig.page_offset();
+    rig.wheel_over("options:native.editor");
+    assert!(rig.page_offset() > before, "the page moves under a list that fits");
+}

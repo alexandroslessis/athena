@@ -1,8 +1,8 @@
 //! `native-ui.json`: the native app's remembered layout, in the data folder beside `sessions.db`
 //! (AGENTS.md ground rule 4: a side file, never the store's schema). Window position and size,
 //! whether it was maximised, the sidebar, right panel and bottom drawer (open or not, and their
-//! sizes), the theme, and (Phase 3) the sidebar list's closed folders and project colours. Later
-//! phases add per-thread drafts here.
+//! sizes), the height of the diff tab's file list, the theme, and (Phase 3) the sidebar list's
+//! closed folders and project colours. Later phases add per-thread drafts here.
 //!
 //! Reading never fails: a missing file, a file that is not JSON, or a value out of range gives the
 //! defaults for what is wrong (a bad width does not reset the window position). Writing is atomic
@@ -58,6 +58,14 @@ pub mod drawer {
     pub const MIN: f32 = 120.;
     /// Tallest.
     pub const MAX: f32 = 640.;
+}
+
+/// The diff tab's file list (the divider between it and the diff, dragged): its height's limits.
+pub mod diff_list {
+    /// Lowest: two rows of the list.
+    pub const MIN: f32 = 52.;
+    /// Highest a file may say (the panel keeps the diff its share of the room anyway).
+    pub const MAX: f32 = 4000.;
 }
 
 /// The smallest window (logical pixels): the sidebar's minimum plus the middle's 320.
@@ -142,6 +150,9 @@ pub struct UiState {
     pub text: TextPrefs,
     /// The settings section the user left open (its slug): the settings open there again.
     pub settings_section: Option<String>,
+    /// The height of the diff tab's file list, dragged by the divider under it (`None`: as tall as
+    /// its rows, up to seven).
+    pub diff_list: Option<f32>,
 }
 
 /// The text sizes (pixels of each kind's body text, [`crate::design::tokens::scale`]) and the
@@ -303,6 +314,7 @@ impl Default for UiState {
             details: None,
             text: TextPrefs::default(),
             settings_section: None,
+            diff_list: None,
         }
     }
 }
@@ -363,6 +375,10 @@ impl UiState {
             right_panel::DEFAULT,
         );
         fix(&mut self.drawer, drawer::MIN, drawer::MAX, drawer::DEFAULT);
+        self.diff_list = self
+            .diff_list
+            .filter(|h| h.is_finite())
+            .map(|h| h.clamp(diff_list::MIN, diff_list::MAX));
         self
     }
 
@@ -430,6 +446,7 @@ impl UiState {
                 .and_then(|v| serde_json::from_value::<TextPrefs>(v).ok())
                 .unwrap_or_default(),
             settings_section: part("settings_section").and_then(|v| v.as_str().map(str::to_string)),
+            diff_list: part("diff_list").and_then(|v| v.as_f64()).map(|h| h as f32),
         }
         .sanitized()
     }
@@ -458,6 +475,20 @@ mod tests {
         assert_eq!(state, UiState::default().sanitized());
         assert!(state.sidebar.open && !state.right_panel.open && !state.drawer.open);
         assert!(!state.window.has_position());
+    }
+
+    #[test]
+    fn the_diff_lists_height_is_kept_and_kept_within_its_limits() {
+        let dir = tempdir().unwrap();
+        assert_eq!(UiState::load(dir.path()).diff_list, None);
+        let mut state = UiState::default();
+        state.diff_list = Some(300.);
+        state.save(dir.path()).unwrap();
+        assert_eq!(UiState::load(dir.path()).diff_list, Some(300.));
+        for (stored, read) in [("10", Some(diff_list::MIN)), ("1e9", Some(diff_list::MAX)), ("\"tall\"", None), ("null", None)] {
+            std::fs::write(UiState::path(dir.path()), format!(r#"{{"diff_list": {stored}}}"#)).unwrap();
+            assert_eq!(UiState::load(dir.path()).diff_list, read, "{stored}");
+        }
     }
 
     #[test]

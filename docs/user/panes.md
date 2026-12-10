@@ -21,6 +21,10 @@ editor**. In the **Working tree** and **This thread** scopes, **Revert file** pu
 **Working tree**: to HEAD, staged changes too, and a new file is deleted, which cannot be undone;
 in **This thread**: to how it was before the thread's first edit). Athena asks first.
 
+The list of files sits over the diffs. Drag the border between them up or down to give either
+more room (the list keeps at least two rows, the diffs at least a few lines); Athena remembers the
+height. Double-click the border to make the list as tall as its files again (seven rows at most).
+
 A file-edit card in the conversation has **Open diff**, which opens this tab on that file.
 
 ## Files: browse the folder

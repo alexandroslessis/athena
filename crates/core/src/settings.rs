@@ -353,11 +353,12 @@ impl Core {
         self.auto_archive(days);
     }
 
-    /// The `approvals.mode` on the runtime's policy: manual asks, smart has a reviewer model
-    /// judge first, off runs flagged commands (hardline ones never run).
+    /// The `approvals.mode` on the runtime's policy: the mode of a thread with none of its own
+    /// (`ApprovalStore::settings_mode`): manual → Accept edits, smart (the default) → Auto, off →
+    /// YOLO. A thread the user put in a mode follows that mode instead.
     fn apply_approvals_mode(&self, mode: &Value) {
         let approvals = self.runtime.approvals();
-        let mode = mode.as_str().unwrap_or("manual");
+        let mode = mode.as_str().unwrap_or("smart");
         approvals.set_ask(mode != "off");
         approvals.set_smart(mode == "smart");
     }

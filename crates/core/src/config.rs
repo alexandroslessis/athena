@@ -18,7 +18,11 @@ use serde_json::{Value, json};
 pub fn defaults() -> Value {
     json!({
         "agent": {"reasoning_effort": ""},
-        "approvals": {"mode": "manual"},
+        // The mode a thread starts in (`athena_tools::SessionTools::mode`): "smart" is Auto (a
+        // reviewer model judges flagged commands, file edits go through), the default since
+        // v0.5.2; "manual" is Accept edits (flagged commands ask), "off" YOLO. A value the user saved
+        // in `desktop-config.json` wins.
+        "approvals": {"mode": "smart"},
         // The providers a request moves to when the main one cannot serve it (daily quota used
         // up, server down, unknown model): `[{provider, model}, ...]`, in order, at most three
         // (`fallback.rs`). Empty: no fallback.
@@ -203,7 +207,7 @@ mod tests {
         // Untouched defaults stay; the model is `config.json`'s and is neither stored nor shown.
         assert_eq!(config["memory"]["memory_char_limit"], 2200);
         assert!(config.get("model").is_none());
-        assert_eq!(record.value("approvals.mode"), "manual");
+        assert_eq!(record.value("approvals.mode"), "smart", "Auto by default");
         // Without defaults: only what was saved.
         assert!(record.merged(false).unwrap().get("approvals").is_none());
         // It survives a restart.

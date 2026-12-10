@@ -57,7 +57,9 @@ The editor agent (`crates/acp`, `athena-acp.exe`, [docs/acp/](acp/README.md)):
   the hub's `choices`): those modes ask every time, so "for session" / "always" meant nothing.
 - **Modes are `athena_tools::ApprovalMode`, per session** (`SessionTools::mode`; none picked →
   follows Settings' `approvals.mode`). `check_command` asks for every command in Manual/Plan;
-  `check_edit` (write_file/patch) asks in Manual and refuses in Plan.
+  `check_edit` (write_file/patch) asks in Manual and refuses in Plan. The guards read only
+  `SessionTools::mode()`, never the store's `asks()` / `smart()`: those are Settings' default, and
+  reading them let "off" (or "smart") override a thread the user put in Accept edits.
 - **Terminal output needs Zed's terminal card.** When the client announces
   `clientCapabilities._meta.terminal_output`, a `terminal` call is a terminal card
   (`_meta.terminal_info` on the call, `terminal_output` + `terminal_exit` on the result), else a
@@ -264,9 +266,11 @@ The editor agent (`crates/acp`, `athena-acp.exe`, [docs/acp/](acp/README.md)):
   The core publishes `Idle` *before* `between_turns`, and nothing after it: a read in between sees neither the pending
   pick (taken) nor the new model (not stored yet). `CoreBackend` keeps the pick until its hooks have applied it, so
   `controls` never shows the old model (no timed re-read).
-- **`Runtime::approval_mode` says Accept edits for a session that is not loaded**, whatever Settings say. The composer
-  reads `Runtime::loaded_approval_mode` and, for an unloaded session, the mode it will start from (the approvals store:
-  smart = Auto, off = YOLO, else Accept edits); a pick is forgotten when the runtime unloads the session (a move).
+- **A session that is not loaded has no mode of its own.** `Runtime::approval_mode` gives the mode it will start from,
+  Settings' (`ApprovalStore::settings_mode`: smart = Auto, the default since v0.5.2; off = YOLO; else Accept edits;
+  until v0.5.2 it said Accept edits whatever Settings said, so Zed showed the wrong mode). The composer reads
+  `Runtime::loaded_approval_mode` first; a pick is forgotten when the runtime unloads the session (a move). A runtime
+  built without `Core::start` (the runtime's own tests) never had Settings applied: its store says Accept edits.
 - **Chips are Kit's inline tokens** (`InputContent` / `InlineToken`): the token's text IS the reference (`@file:src/a.rs`), so
   drafts, copy and the prompt need no other format. Tokens do not survive a paste by themselves: `ComposerView` sets a `pasting`
   flag in a capture-phase `Paste` handler and re-reads the references (`content_of`) when that paste's `Change` lands (the flag is
@@ -352,7 +356,9 @@ The editor agent (`crates/acp`, `athena-acp.exe`, [docs/acp/](acp/README.md)):
   The same goes for anything drawn *over* a drag zone (a resize handle, an overlay): a control area
   under it still wins, because elements without `.occlude()` do not hide it from the hit test. That
   is why the sidebar's resize handle starts below the 40 px top row (the sidebar header is a drag
-  zone), and why a click on the palette's backdrop over the title bar moves the window.
+  zone). The palette, the finder and the dialogs occlude (since v0.5.2, for the wheel: see "The wheel
+  goes to every scroll area under the pointer" below), so a click on their backdrop over the title
+  bar closes them, as the settings modal's does (GAPS D7), instead of moving the window.
 - **Focus rings are `focus-visible`.** A clicked button takes the focus too; drawing the ring on
   `is_focused` alone leaves a blue ring on every title-bar toggle after a click. `design::Button`
   draws it only when `window.last_input_was_keyboard()`. A test or story that wants the ring must
@@ -365,6 +371,21 @@ The editor agent (`crates/acp`, `athena-acp.exe`, [docs/acp/](acp/README.md)):
   absolutely positioned 6 px `div` with `on_drag` and one `on_drag_move` on the root that sets
   *one* size (`Workspace::drag_border`), so no other pane can move. Sizes are decided by the pure
   `frame_layout` (the right panel hides when the window is too narrow, the sidebar gives way first).
+  The handle itself is `design::resize::handle` (the cursor, the drag, a double click to reset); the
+  diff tab's divider uses it too, with its `on_drag_move` on the part it splits (`DragMoveEvent::bounds`
+  is the listening element's, so the drag reads the list's top and the room from it).
+- **The wheel goes to every scroll area under the pointer** (found 2026-12-10, v0.5.1's report). In the GPUI we
+  pin, a scrolling `div`, a `uniform_list` and a `list` move by every wheel event over them and never stop it:
+  the palette's list and the conversation behind it, an open select's options and the settings page, all
+  moved together. Only `.occlude()` hides what is behind (GPUI's hit test stops there), which is why the
+  composer's menus never leaked. The rules (`design::scroll`): an overlay occludes (or
+  `block_mouse_except_scroll` for a small control over a list that should still scroll it, like **Scroll to
+  end**); a scroll area inside another is `.scroll_area(&handle)` (or `.on_scroll(scroll::keep_list_wheel(..))`
+  for a `uniform_list`), which keeps the wheel only while it has something to scroll. GPUI runs the
+  innermost element's listeners first and an element's own scroll before its `on_scroll` listeners, so the
+  stop comes after the area moved. GPUI Kit's text fields already do this themselves. A test dispatches a
+  `ScrollEvent` with `window.dispatch_event(event.to_platform_input(), cx)` (`gpui_kit::InputEvent` in
+  scope) and reads a `ScrollHandle`'s offset or the dump.
 - **`.probe()` before you assert.** A plain `div().id("x")` is not in the layout dump; only probed
   elements and Kit controls are. A "no element named" failure usually means a missing `.probe()`
   (or an indexed id: `div().id(("toast", 3usize))` is named `toast:3`).
@@ -434,9 +455,10 @@ The editor agent (`crates/acp`, `athena-acp.exe`, [docs/acp/](acp/README.md)):
   (`tools::Output::ensure`).
 - **`ElementId::NamedChild` is named by its child only in the dump** (`("a", 1)` nested in another id
   is just `1`): give repeated parts `ElementId::NamedInteger` (`cards::id2`) so a test can name them.
-- **A work group has no scroll position of its own to restore.** Opened, its list is a plain
-  scrolling div capped at 368 px that draws its last 150 calls; t3code virtualises it. A long list
-  that matters needs a real inner list (and its measuring) first.
+- **A work group's list is not virtual.** Opened, its list is a plain scrolling div capped at 368 px
+  that draws its last 150 calls; t3code virtualises it. Its scroll position (`WorkGroup::scroll`, kept
+  since v0.5.2 for the wheel rule) lasts while the group does, not across a reload. A long list that
+  matters needs a real inner list (and its measuring) first.
 - **A Kit context menu wraps the element** (`ContextMenuExt::context_menu` returns a `ContextMenu<E>`,
   not an element you can `.probe()`), and its id lands in every descendant's dump path
   (`context-menu-Name("row")/row/title`). The sidebar probes an outer element and gives each part an

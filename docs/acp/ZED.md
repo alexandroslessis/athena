@@ -137,7 +137,8 @@ relevant part of `dev: open acp logs`.
 2. The effort selector lists Off, Minimal, Low, Medium, High, Extra High, Max, Ultra (the same list for
    every model); a pick is sent as `reasoning_effort` (Off as `none`).
 3. The **Mode** selector (a config option, category `mode`: Zed shows config options and ignores the
-   legacy `modes`) → the modes are Auto, Manual, Accept edits (the start), Plan and YOLO:
+   legacy `modes`) → the modes are Auto (the start, unless `approvals.mode` in
+   `desktop-config.json` says otherwise), Manual, Accept edits, Plan and YOLO:
    - Manual: a file edit and a command each ask first (Deny → nothing is written).
    - Accept edits: an edit goes through; a flagged command (`rm -rf`) asks.
    - Plan: an edit is refused with a note to present a plan (a file under `.athena/plans/` is allowed);

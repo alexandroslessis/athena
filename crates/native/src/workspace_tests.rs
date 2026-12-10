@@ -610,6 +610,57 @@ fn ctrl_k_opens_the_palette_over_everything_and_escape_closes_it() {
     with(&mut cx, handle, |ws, _, _| assert!(!ws.palette_open()));
 }
 
+/// A turn of the wheel down at `at`.
+fn wheel(cx: &mut HeadlessAppContext, window: AnyWindowHandle, at: Point<Pixels>, dy: f32) {
+    use gpui_kit::InputEvent as _;
+    cx.update_window(window, |_, window, cx| {
+        window.dispatch_event(
+            gpui_kit::ScrollEvent {
+                position: at,
+                delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(dy))),
+                ..Default::default()
+            }
+            .to_platform_input(),
+            cx,
+        );
+    })
+    .unwrap();
+    cx.run_until_parked();
+    draw(cx, window);
+}
+
+/// The top of the first element drawn inside the sidebar's scrolling list.
+fn first_in_threads(layout: &Layout) -> f32 {
+    layout
+        .dump()
+        .entries
+        .iter()
+        .find(|e| e.path.iter().any(|p| p == "threads") && e.path.last().is_some_and(|p| p != "threads"))
+        .map(|e| e.bounds.origin.y.as_f32())
+        .expect("a row in the sidebar's list")
+}
+
+#[core::prelude::v1::test]
+fn the_wheel_over_the_palette_never_scrolls_what_is_behind_it() {
+    // The v0.5.1 report: the wheel in the palette scrolled the conversation behind it. The
+    // sidebar's list stands in for it here (the fixture's frame has no thread open).
+    let mut cx = headless_app();
+    let handle = open(&mut cx, SMALL, UiState::default());
+    let over = layout(&mut cx, handle).bounds("threads").center();
+    let top = first_in_threads(&layout(&mut cx, handle));
+    // Without the palette the list does scroll there (or the check below proves nothing).
+    wheel(&mut cx, handle, over, -60.);
+    assert!(first_in_threads(&layout(&mut cx, handle)) < top, "the list scrolls");
+    wheel(&mut cx, handle, over, 600.);
+    assert_eq!(first_in_threads(&layout(&mut cx, handle)), top, "back at the top");
+    press(&mut cx, handle, "ctrl-k");
+    let palette = layout(&mut cx, handle).bounds("palette").center();
+    for at in [over, palette] {
+        wheel(&mut cx, handle, at, -60.);
+        assert_eq!(first_in_threads(&layout(&mut cx, handle)), top, "at {at:?}");
+    }
+}
+
 #[core::prelude::v1::test]
 fn ctrl_shift_p_lists_only_actions() {
     let mut cx = headless_app();

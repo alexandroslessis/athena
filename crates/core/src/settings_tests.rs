@@ -63,14 +63,16 @@ fn session_on(f: &Fixture, provider: &str, model: &str) -> String {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_config_record_reaches_the_runtime_with_no_gateway() {
     let f = fixture(TWO_LOCAL);
-    // Manual approvals by default; the record's choice applies when the core applies Settings.
+    // Auto by default (smart approvals, since v0.5.2); the record's choice applies when the core
+    // applies Settings, and a saved choice wins over the default.
+    f.core.apply_settings();
+    assert!(f.core.runtime().approvals().asks());
+    assert!(f.core.runtime().approvals().smart());
+    f.core.config().set_value("approvals.mode", json!("manual"));
+    f.core.config().set_value("budget.profile", json!("tokens"));
     f.core.apply_settings();
     assert!(f.core.runtime().approvals().asks());
     assert!(!f.core.runtime().approvals().smart());
-    f.core.config().set_value("approvals.mode", json!("smart"));
-    f.core.config().set_value("budget.profile", json!("tokens"));
-    f.core.apply_settings();
-    assert!(f.core.runtime().approvals().smart());
     assert_eq!(
         f.core.runtime().budget().profile,
         athena_runtime::budget::BudgetProfile::Tokens
@@ -78,7 +80,7 @@ async fn the_config_record_reaches_the_runtime_with_no_gateway() {
     // It is the record the file holds: a second core on the folder reads the same.
     assert_eq!(
         crate::config::ConfigRecord::load(&f.data).value("approvals.mode"),
-        "smart"
+        "manual"
     );
 }
 

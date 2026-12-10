@@ -80,7 +80,7 @@ pub const MAIN_MIN_WIDTH: f32 = 320.;
 /// The main area never gets lower than this when the drawer is open.
 pub const MAIN_MIN_HEIGHT: f32 = 160.;
 /// How wide the invisible band that grabs a border is.
-pub const HANDLE: f32 = 6.;
+pub const HANDLE: f32 = crate::design::resize::BAND;
 /// How often the frame looks for a click on a notification.
 const CLICK_POLL: Duration = Duration::from_millis(250);
 /// The title bar's right-hand toggles: two 28 px buttons, a 4 px gap and 8 px of padding; with a
@@ -225,15 +225,6 @@ pub enum Pane {
 #[derive(Clone, Copy)]
 struct ResizeDrag(Pane);
 
-/// GPUI wants a view to show while dragging; the border itself is the feedback.
-struct NoGhost;
-
-impl Render for NoGhost {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().size_0()
-    }
-}
-
 /// The app frame view.
 pub struct Workspace {
     state: UiState,
@@ -349,6 +340,10 @@ impl Workspace {
         // The panel reads only while it is open: it is open from the start when it was left open.
         let open = state.right_panel.open;
         right_panel.update(cx, |panel, cx| panel.set_visible(open, cx));
+        let diff_list = state.diff_list;
+        right_panel.update(cx, |panel, cx| {
+            panel.diff().update(cx, |diff, cx| diff.set_list_height(diff_list, cx))
+        });
         let subscriptions = vec![
             cx.subscribe_in(&right_panel, window, Self::on_panel_event),
             cx.subscribe(&drawer_terminals, |this, _, event: &GroupEvent, cx| {
@@ -451,6 +446,10 @@ impl Workspace {
                 if let Some(thread) = self.model.read(cx).thread().cloned() {
                     thread.update(cx, |t, cx| t.refresh_header(cx));
                 }
+            }
+            RightPanelEvent::DiffListResized(height) => {
+                self.state.diff_list = *height;
+                self.changed(cx);
             }
         }
     }
@@ -1912,21 +1911,10 @@ impl Workspace {
         vertical: bool,
         cx: &mut Context<Self>,
     ) -> gpui_kit::Stateful<gpui_kit::Div> {
-        // a11y: a border dragged with the pointer; no keyboard resize (GAPS.md, 3.12).
-        div()
-            .id(id)
-            .absolute()
-            .when(vertical, |d| d.cursor_row_resize())
-            .when(!vertical, |d| d.cursor_col_resize())
-            // No hover highlight (CP8.2, finding 22): the cursor says it drags.
-            .on_drag(ResizeDrag(pane), |_, _, _, cx| cx.new(|_| NoGhost))
-            .on_click(
-                cx.listener(move |this, event: &gpui_kit::ClickEvent, _, cx| {
-                    if event.click_count() == 2 {
-                        this.reset_border(pane, cx);
-                    }
-                }),
-            )
+        let this = cx.weak_entity();
+        crate::design::resize::handle(id, ResizeDrag(pane), vertical, move |_, cx| {
+            let _ = this.update(cx, |this, cx| this.reset_border(pane, cx));
+        })
     }
 }
 
@@ -2096,6 +2084,10 @@ impl Render for Workspace {
             // a11y: the backdrop (Escape closes the palette) and the box that keeps its clicks.
             div()
                 .id("palette-layer")
+                // Nothing behind the palette is under the pointer: the wheel over it must not scroll
+                // the conversation, a click on the backdrop must not reach the title bar
+                // (`design::scroll`).
+                .occlude()
                 .absolute()
                 .inset_0()
                 .flex()
@@ -2132,6 +2124,7 @@ impl Render for Workspace {
             div()
                 .id("finder-layer")
                 .probe()
+                .occlude()
                 .absolute()
                 .inset_0()
                 .flex()
@@ -2168,6 +2161,7 @@ impl Render for Workspace {
             div()
                 .id("project-dialog-layer")
                 .probe()
+                .occlude()
                 .absolute()
                 .inset_0()
                 .flex()

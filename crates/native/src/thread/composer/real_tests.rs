@@ -123,6 +123,8 @@ fn world_with<R: Respond + 'static>(
     let core = runtime
         .block_on(async { Core::new(config, tokio::runtime::Handle::current()) })
         .unwrap();
+    // As every front end does before it serves anything (the approvals mode, Auto by default).
+    core.apply_settings();
     let project = core
         .create_project(
             "work",
@@ -244,7 +246,7 @@ fn the_composer_sends_queues_removes_and_a_queued_prompt_runs_after_the_turn_on_
         ("mock", "mock")
     );
     assert_eq!(controls.provider_name, "Mock endpoint");
-    assert_eq!(controls.mode, Mode::AcceptEdits);
+    assert_eq!(controls.mode, Mode::Auto, "Settings' default mode");
     assert!(!controls.running && controls.queue.is_empty());
 
     // First prompt: the turn starts (held by the mock) and its row shows.

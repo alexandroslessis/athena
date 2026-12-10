@@ -2114,11 +2114,10 @@ impl Runtime {
     }
 
     /// The session's approval mode (its own, else Settings'); see [`athena_tools::ApprovalMode`].
+    /// A session that is not loaded has no pick of its own yet: it starts from Settings'.
     pub fn approval_mode(&self, session_id: &str) -> athena_tools::ApprovalMode {
         self.loaded(session_id)
-            .map_or(athena_tools::ApprovalMode::AcceptEdits, |open| {
-                open.tools.mode()
-            })
+            .map_or_else(|| self.approvals.settings_mode(), |open| open.tools.mode())
     }
 
     /// The session's approval mode when it is loaded in this process; `None` when it is not (it

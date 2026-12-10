@@ -5194,6 +5194,30 @@ async fn a_trusted_mcp_server_does_not_taint_the_session() {
     assert!(!h.runtime.taint(&session).unwrap().is_tainted());
 }
 
+/// Settings' approvals "off" is only the mode of a thread with no pick of its own: a thread put in
+/// Accept edits still asks about a flagged command in a real turn.
+#[tokio::test]
+async fn a_thread_in_accept_edits_asks_even_with_settings_off() {
+    use athena_tools::ApprovalMode;
+    use athena_tools::approval::ApprovalChoice;
+    let (h, asked) = taint_harness(
+        vec![flagged_call(), text_reply("Done.")],
+        ApprovalChoice::Once,
+        false,
+    )
+    .await;
+    h.runtime.approvals().set_ask(false);
+    h.runtime.approvals().set_smart(false);
+    let session = session_in(&h);
+    assert_eq!(h.runtime.approval_mode(&session), ApprovalMode::Yolo, "no pick: off");
+    h.runtime
+        .set_approval_mode(&session, ApprovalMode::AcceptEdits)
+        .unwrap();
+    let events = run_turn(&h, &session, "clean up").await;
+    assert_eq!(finished_status(&events), TurnStatus::Completed);
+    assert_eq!(*asked.lock(), ["recursive delete"]);
+}
+
 #[tokio::test]
 async fn reading_a_file_outside_the_working_folder_taints_the_session() {
     use athena_tools::ApprovalMode;

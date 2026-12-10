@@ -1076,8 +1076,12 @@ pub struct CommandApproval {
     pub once_only: bool,
 }
 
-/// The approval policy every session shares: whether to ask at all (the `approvals.mode`
-/// manual vs off) and the patterns the user always allows (its permanent allowlist).
+/// The approval policy every session shares: Settings' `approvals.mode` (manual, smart or off)
+/// and the patterns the user always allows (its permanent allowlist).
+///
+/// The mode here is only the default: a session with no mode of its own runs in
+/// [`ApprovalStore::settings_mode`]; one the user put in a mode runs in that mode, whatever
+/// Settings says (the guards read `SessionTools::mode`, never [`ApprovalStore::asks`]).
 pub struct ApprovalStore {
     path: std::path::PathBuf,
     ask: std::sync::atomic::AtomicBool,
@@ -1106,8 +1110,8 @@ impl ApprovalStore {
         self.ask.load(std::sync::atomic::Ordering::Relaxed)
     }
 
-    /// Off = the `approvals.mode: off`: flagged commands run without asking (hardline ones
-    /// still never run).
+    /// Off = the `approvals.mode: off`: a session with no mode of its own runs in Yolo (flagged
+    /// commands run without asking; hardline ones still never run).
     pub fn set_ask(&self, ask: bool) {
         self.ask.store(ask, std::sync::atomic::Ordering::Relaxed);
     }
@@ -1119,6 +1123,19 @@ impl ApprovalStore {
 
     pub fn smart(&self) -> bool {
         self.smart.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// The mode a session with no mode of its own runs in: Settings' `approvals.mode` as this store
+    /// holds it (smart: Auto, the default since v0.5.2; off: YOLO; manual: Accept edits, the app
+    /// asks about flagged commands only).
+    pub fn settings_mode(&self) -> crate::ApprovalMode {
+        if self.smart() {
+            crate::ApprovalMode::Auto
+        } else if !self.asks() {
+            crate::ApprovalMode::Yolo
+        } else {
+            crate::ApprovalMode::AcceptEdits
+        }
     }
 
     pub fn always_allowed(&self) -> Vec<String> {
@@ -1168,10 +1185,16 @@ pub enum Gate {
     Ask(CommandApproval),
 }
 
-/// The `check_all_command_guards`: hardline commands never run; with asking off, or a
-/// pattern approved for the session or always, flagged commands run; otherwise the user decides.
+/// The `check_all_command_guards`: hardline commands never run; with `ask` off, or a pattern
+/// approved for the session or always, flagged commands run; otherwise the user decides.
+///
+/// `ask` comes from the session's own mode (not Yolo), never from the store's [`ApprovalStore::asks`]:
+/// Settings' `approvals.mode` only picks the mode of a thread with none of its own
+/// ([`ApprovalStore::settings_mode`]), so a thread the user put in Accept edits asks about flagged
+/// commands even when Settings says "off".
 pub fn gate(
     command: &str,
+    ask: bool,
     store: &ApprovalStore,
     session_approved: &std::collections::HashSet<String>,
 ) -> Gate {
@@ -1182,7 +1205,7 @@ pub fn gate(
         );
         return Gate::Blocked(hardline_message(description));
     }
-    if !store.asks() {
+    if !ask {
         return Gate::Run { approved: None };
     }
     match dangerous(command) {
@@ -1212,30 +1235,35 @@ mod tests {
         let store = ApprovalStore::new(dir.path());
         let mut session = std::collections::HashSet::new();
         assert!(
-            matches!(gate("rm -rf /", &store, &session), Gate::Blocked(m) if m.starts_with("BLOCKED (hardline)"))
+            matches!(gate("rm -rf /", true, &store, &session), Gate::Blocked(m) if m.starts_with("BLOCKED (hardline)"))
         );
-        assert_eq!(gate("ls", &store, &session), Gate::Run { approved: None });
-        let Gate::Ask(request) = gate("rm -rf build", &store, &session) else {
+        assert_eq!(gate("ls", true, &store, &session), Gate::Run { approved: None });
+        let Gate::Ask(request) = gate("rm -rf build", true, &store, &session) else {
             panic!("should ask");
         };
         assert_eq!(request.description, "recursive delete");
         session.insert(request.description.clone());
         assert_eq!(
-            gate("rm -rf dist", &store, &session),
+            gate("rm -rf dist", true, &store, &session),
             Gate::Run { approved: None }
         );
         store.allow_always("git force push (rewrites remote history)");
         let reopened = ApprovalStore::new(dir.path());
         assert!(reopened.is_always_allowed("git force push (rewrites remote history)"));
-        reopened.set_ask(false);
         assert_eq!(
-            gate("git reset --hard", &reopened, &Default::default()),
+            gate("git reset --hard", false, &reopened, &Default::default()),
             Gate::Run { approved: None }
         );
-        // Off never lifts the hardline floor.
+        // Not asking never lifts the hardline floor.
         assert!(matches!(
-            gate("rm -rf ~", &reopened, &Default::default()),
+            gate("rm -rf ~", false, &reopened, &Default::default()),
             Gate::Blocked(_)
+        ));
+        // The store's own switch (Settings' "off") does not decide: the caller's `ask` does.
+        reopened.set_ask(false);
+        assert!(matches!(
+            gate("git reset --hard", true, &reopened, &Default::default()),
+            Gate::Ask(_)
         ));
     }
 

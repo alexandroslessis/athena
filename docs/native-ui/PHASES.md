@@ -19,7 +19,7 @@ checkpoint history is in the git log (`native p<N> cp<x>: ...`), and the phase's
 | 6 | Right panel: diff, files, terminal | done 2026-11-25 |
 | 7 | Athena screens: settings, memory, skills, staging, usage | done 2026-12-01 |
 | 8 | First run, polish, accessibility, the user's trial | done 2026-12-09 (trial ended: "these are fine, leave as is") |
-| 9 | Athena: rename, one app, docs, user guide, installer | done 2026-12-10 (CP9.1 to CP9.5 built and reviewed; not merged, not released: v0.5.0 proposed) |
+| 9 | Athena: rename, one app, docs, user guide, installer | done 2026-12-10 (CP9.1 to CP9.5 built and reviewed; released as v0.5.0) |
 
 The finished app ships as **v0.5**.
 

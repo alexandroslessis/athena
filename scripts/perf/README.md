@@ -27,7 +27,8 @@ The CP8.5 review (same method, its own seeded folder and `mock_llm.py` with the 
 running command (ring and dots) 10.7 to 11.0 as first built (each animation had its own GPUI timer) and 6.7 to 7.2 with
 the shared clock at 12 frames a second; the dots alone 12.3 before the fix and 7.1 to 7.9 after; minimized 0.6; idle
 (`--fixture`) 0.4 to 0.6; `first-frame-ms` 272. A redraw of the whole window costs about 6 ms of CPU: caching the views
-that do not move (sidebar, composer) is the next step if this is too much.
+that do not move (sidebar, composer) is the next step if this is too much. These numbers predate v0.5.1, which
+draws the ring and the dots at up to 90 frames a second (docs/PITFALLS.md, the shared clock); they were not measured again.
 
 The native diff tab's open time (native CP8.8) is a test, not a script: `crates/native/src/panel/perf_tests.rs`, ignored by
 default, `cargo test -p athena --lib panel::perf_tests -- --ignored --nocapture --test-threads 1` (add `--release`

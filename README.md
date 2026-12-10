@@ -47,8 +47,8 @@ source (see "Install").
 - **Editors.** `athena-acp.exe` lets Zed or t3code use Athena as their agent over the Agent
   Client Protocol, on the same data folder.
 - **Looks.** Light and dark themes (t3code's default, Zed's One and Ayu, and your own Zed theme
-  files), text size and density, keyboard shortcuts (the JetBrains keymap by default) and
-  accessible names for screen readers.
+  files), text sizes in pixels (`Ctrl+=`, `Ctrl+-`, `Ctrl+0`) and density, keyboard shortcuts
+  (the JetBrains keymap by default) and accessible names for screen readers.
 
 ## Install
 

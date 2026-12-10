@@ -926,12 +926,32 @@ fn the_curators_last_run_reads_in_words_with_the_exact_time_on_hover() {
     assert!(rig.has("note:maint.run"));
 }
 
-// --- CP8.9: text size and density -------------------------------------------------------------------------
+// --- CP8.9: text size and density (pixels since v0.5.1) ----------------------------------------------------
 
+/// v0.5.1: one stepper per kind of text, in pixels within the kind's bounds, then Reset and the
+/// density; the percentages are gone.
 #[test]
-fn the_step_list_of_the_page_is_the_scale_s() {
-    let shown: Vec<u32> = super::pages::STEP_OPTIONS.iter().map(|(v, _)| v.parse().unwrap()).collect();
-    assert_eq!(shown, crate::design::tokens::scale::STEPS);
+fn the_page_has_a_stepper_per_kind_of_text_and_a_reset() {
+    use crate::design::tokens::scale::Kind;
+    let mut rig = rig(MEDIUM);
+    rig.show(Section::Appearance);
+    let rows = rig.rows(Section::Appearance);
+    let ids: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();
+    for (id, kind, ..) in super::pages::TEXT_ROWS {
+        let row = rows.iter().find(|r| r.id == id).unwrap();
+        let b = kind.bounds();
+        assert_eq!(
+            row.control,
+            Control::Stepper { value: b.default, min: b.min, max: b.max, unit: "px".into() },
+            "{id}"
+        );
+        assert!(rig.has(&format!("step-down:{id}")) && rig.has(&format!("step-up:{id}")), "{id}");
+    }
+    assert_eq!(super::pages::TEXT_ROWS.map(|r| r.1), Kind::ALL);
+    assert!(ids.contains(&"text.reset") && ids.contains(&"text.density"));
+    // Reset is off while the sizes are the defaults.
+    let reset = rows.iter().find(|r| r.id == "text.reset").unwrap();
+    assert!(matches!(&reset.control, Control::Buttons(b) if b[0].disabled));
 }
 
 #[test]
@@ -940,15 +960,21 @@ fn the_text_size_and_density_apply_at_once_and_are_kept() {
     let mut rig = rig(MEDIUM);
     rig.show(Section::Appearance);
     let before = rig.layout().bounds("label:text.ui").size.height;
-    rig.press("text.ui", Press::Pick("125".into()));
-    rig.press("text.code", Press::Pick("90".into()));
+    for _ in 0..4 {
+        rig.press("text.ui", Press::Button("up".into()));
+    }
+    for _ in 0..2 {
+        rig.press("text.chat", Press::Button("up".into()));
+    }
+    rig.press("text.code", Press::Button("down".into()));
     rig.press("text.density", Press::Pick("compact".into()));
-    assert_eq!(rig.ws_state(|s| s.text.ui), 125);
-    assert_eq!(rig.ws_state(|s| s.text.code), 90);
-    assert_eq!(scale::percent(scale::Kind::Ui), 125);
+    assert_eq!(rig.ws_state(|s| (s.text.ui, s.text.chat, s.text.code)), (18, 16, 12));
+    assert_eq!(scale::size(scale::Kind::Ui), 18);
     assert_eq!(scale::density(), scale::Density::Compact);
-    assert_eq!(text::SM.size().as_f32(), 18.); // 14 x 1.25, rounded
-    assert_eq!(text::CODE.size().as_f32(), 12.); // 13 x 0.9, rounded
+    assert_eq!(text::SM.size().as_f32(), 18.);
+    assert_eq!(text::CHAT.size().as_f32(), 16.);
+    assert_eq!(text::COMPOSER.size().as_f32(), 17.);
+    assert_eq!(text::CODE.size().as_f32(), 12.);
     let after = rig.layout().bounds("label:text.ui").size.height;
     assert!(after > before, "the label is taller: {before:?} -> {after:?}");
     // Kit's own sizes follow (inputs, markdown): the theme was applied again.
@@ -957,28 +983,53 @@ fn the_text_size_and_density_apply_at_once_and_are_kept() {
         cx.theme().font_size.as_f32()
     });
     assert_eq!(kit, 18.);
-    // The choice shown is the one in force.
+    // The value shown is the one in force; Reset is on.
     let rows = rig.rows(Section::Appearance);
     let ui = rows.iter().find(|r| r.id == "text.ui").unwrap();
-    assert!(matches!(&ui.control, Control::Choice { value, .. } if value == "125"));
-    // Back to the default.
-    rig.press("text.ui", Press::Pick("100".into()));
-    rig.press("text.code", Press::Pick("100".into()));
-    rig.press("text.density", Press::Pick("comfortable".into()));
+    assert!(matches!(&ui.control, Control::Stepper { value: 18, .. }));
+    let reset = rows.iter().find(|r| r.id == "text.reset").unwrap();
+    assert!(matches!(&reset.control, Control::Buttons(b) if !b[0].disabled));
+    // Reset puts the default sizes back and keeps the density.
+    rig.press("text.reset", Press::Button("reset".into()));
+    assert_eq!(rig.ws_state(|s| (s.text.ui, s.text.chat, s.text.code)), (14, 14, 13));
+    assert_eq!(scale::density(), scale::Density::Compact);
     assert_eq!(text::SM.size().as_f32(), 14.);
+    rig.press("text.density", Press::Pick("comfortable".into()));
 }
 
-/// Every page fits its panel, and nothing is cut, at the smallest and the largest text size, in
+/// A stepper stops at its bounds: its button is disabled there and a press does nothing.
+#[test]
+fn a_text_size_stops_at_its_bounds() {
+    use crate::design::tokens::scale::Kind;
+    let mut rig = rig(MEDIUM);
+    rig.show(Section::Appearance);
+    for _ in 0..30 {
+        rig.press("text.code", Press::Button("up".into()));
+    }
+    assert_eq!(rig.ws_state(|s| s.text.code), Kind::Code.bounds().max);
+    let rows = rig.rows(Section::Appearance);
+    let code = rows.iter().find(|r| r.id == "text.code").unwrap();
+    assert!(matches!(&code.control, Control::Stepper { value, max, .. } if value == max));
+    for _ in 0..30 {
+        rig.press("text.code", Press::Button("down".into()));
+    }
+    assert_eq!(rig.ws_state(|s| s.text.code), Kind::Code.bounds().min);
+    // The others did not move.
+    assert_eq!(rig.ws_state(|s| (s.text.ui, s.text.chat)), (14, 14));
+}
+
+/// Every page fits its panel, and nothing is cut, at the smallest and the largest text sizes, in
 /// both densities.
 #[test]
 fn every_page_fits_at_the_smallest_and_the_largest_text_size() {
-    let steps = crate::design::tokens::scale::STEPS;
-    let (smallest, largest) = (steps[0], steps[steps.len() - 1]);
-    for (step, window) in [(smallest, MEDIUM), (largest, MEDIUM), (largest, SMALL), (largest, LARGE)] {
+    for (delta, window) in [(-1, MEDIUM), (1, MEDIUM), (1, SMALL), (1, LARGE)] {
         let mut rig = rig(window);
         rig.show(Section::Appearance);
-        rig.press("text.ui", Press::Pick(step.to_string()));
-        rig.press("text.code", Press::Pick(step.to_string()));
+        for _ in 0..15 {
+            for (id, ..) in super::pages::TEXT_ROWS {
+                rig.press(id, Press::Button(if delta < 0 { "down" } else { "up" }.into()));
+            }
+        }
         for density in ["comfortable", "compact"] {
             rig.press("text.density", Press::Pick(density.into()));
             for section in Section::ALL {

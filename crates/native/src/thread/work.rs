@@ -165,23 +165,14 @@ impl Usage {
         }
     }
 
-    /// What the label means, for its tooltip.
+    /// What the label means, for its tooltip: which requests are counted (several requests each
+    /// send the whole conversation, so their inputs add up past the context's size), in a few
+    /// words (v0.5.1).
     pub fn tooltip(&self) -> String {
-        let spell = |n: i64| super::diff::compact_count(n.clamp(0, i64::from(u32::MAX)) as u32);
-        let what = match self.calls {
+        match self.calls {
             0 | 1 => "This turn's one request".to_string(),
-            n => format!("All {n} requests of this turn added up"),
-        };
-        let resend = if self.calls > 1 {
-            " Each request sends the whole conversation again, so the input counts it once per request. How full the context is now is in the thread details."
-        } else {
-            ""
-        };
-        format!(
-            "{what}: {} input tokens (cached ones included), {} output tokens.{resend}",
-            spell(self.input),
-            spell(self.output)
-        )
+            n => format!("All {n} requests, added up"),
+        }
     }
 }
 
@@ -374,7 +365,7 @@ mod tests {
         };
         assert_eq!(ten.label(), "243k in, 7.8k out over 10 requests");
         assert!(ten.tooltip().contains("All 10 requests"), "{}", ten.tooltip());
-        assert!(ten.tooltip().contains("once per request"));
+        assert!(ten.tooltip().contains("added up"));
         assert!(one.tooltip().starts_with("This turn's one request"));
     }
 }

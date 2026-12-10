@@ -26,6 +26,9 @@ The same list is always in the app: **Settings ▸ Keybindings**, and **Show all
 | Show changes | `Alt+0` | `Ctrl+Shift+G` |
 | Toggle thread details | Not bound | |
 | Open in editor | `Ctrl+O` | |
+| Increase text size | `Ctrl+=` | `Ctrl++` |
+| Decrease text size | `Ctrl+-` | |
+| Reset text size | `Ctrl+0` | |
 
 The command palette (`Ctrl+K`) finds threads, projects and actions by name. **Show project files**
 and **Show changes** open the right panel on the Files or the Diff tab; pressed again while that
@@ -71,7 +74,8 @@ With the sidebar focused (click it, or `F6` until it is):
 ## In the terminal
 
 While a terminal has the focus, most keys go to the shell (so `Ctrl+P`, `Ctrl+E` and the like
-reach the program running there).
+reach the program running there). The drawer's and panels' keys, `F6`, and the text size keys
+(`Ctrl+=`, `Ctrl+-`, `Ctrl+0`, as in Windows Terminal) stay the app's.
 
 | Key | What it does |
 |---|---|

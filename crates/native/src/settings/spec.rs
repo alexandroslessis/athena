@@ -138,6 +138,9 @@ pub enum Control {
     Keys(String),
     /// A switch (pressed as a toggle) after some buttons.
     SwitchAndButtons { on: bool, buttons: Vec<ButtonSpec> },
+    /// A number with a minus and a plus button beside it (pressed as the buttons `down` and
+    /// `up`; v0.5.1, the text sizes): `value` and `unit` shown, each button disabled at its bound.
+    Stepper { value: u32, min: u32, max: u32, unit: String },
 }
 
 /// Something drawn full width under a row's title line.
@@ -328,6 +331,16 @@ impl RowSpec {
 
     pub fn buttons(self, buttons: Vec<ButtonSpec>) -> Self {
         self.control(Control::Buttons(buttons))
+    }
+
+    /// A stepper over `min..=max` at `value`, shown with `unit` (`14 px`).
+    pub fn stepper(self, value: u32, min: u32, max: u32, unit: &str) -> Self {
+        self.control(Control::Stepper {
+            value,
+            min,
+            max,
+            unit: unit.to_string(),
+        })
     }
 
     pub fn text(self, text: impl Into<String>, mono: bool) -> Self {

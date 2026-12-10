@@ -27,7 +27,7 @@ A file-edit card in the conversation has **Open diff**, which opens this tab on 
 
 **Files** (`Alt+1`) is the thread's folder as a tree (files your `.gitignore` hides are left out).
 Click a file to read it with its syntax colours; pictures show as pictures. From a file you can
-**Copy contents**, **Copy the path** or **Open in editor**; a file with uncommitted changes offers
+**Copy contents**, **Copy path** or **Open in editor**; a file with uncommitted changes offers
 its diff.
 
 **Go to file** (`Ctrl+Shift+N`, `Ctrl+E` or `Ctrl+P`) finds a file by name: type part of the name,

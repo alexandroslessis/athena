@@ -376,9 +376,12 @@ The editor agent (`crates/acp`, `athena-acp.exe`, [docs/acp/](acp/README.md)):
   label in a 16 px row overflows it by 3 px in the dump: set `.line_height(text::XS.line_height())`
   together with `.text_size(..)`.
 - **Text sizes are read at render, and follow the user.** `text::SM.size()` and
-  `.line_height()` scale with Settings ▸ Appearance's text size (90 to 140 %), held in a
-  `thread_local` (`design/tokens.rs`, `scale`) that the workspace sets at start, on a change and
-  on each render; a test sets it through `UiState::text` (each test is its own thread). Read them
+  `.line_height()` scale with Settings ▸ Appearance's text sizes (since v0.5.1 three sizes in
+  pixels, one per `scale::Kind`: interface, conversation, code; `Ctrl+=` / `Ctrl+-` / `Ctrl+0`),
+  held in a `thread_local` (`design/tokens.rs`, `scale`) that the workspace sets at start, on a
+  change and on each render; a test sets it through `UiState::text` (each test is its own thread).
+  A Kit text field ignores the inherited size (it sets Kit's `text_sm`): give the `Textarea`
+  `.text_size(..)` itself, as the composer does. Read them
   in `render`, never in a `const` or on a background thread (it reads 100 % there). A fixed row
   height that holds text must grow with it (`thread/cards.rs` `line_h()`: a fixed 18 px row cut
   the 140 % step's 17 px text); a layout test at the largest step finds the rest.
@@ -523,7 +526,8 @@ The editor agent (`crates/acp`, `athena-acp.exe`, [docs/acp/](acp/README.md)):
   directly: ours are still, and ask for no frame, when the window is hidden or minimized (GPUI keeps drawing those), when
   Windows' "Show animations" is off (neither GPUI nor Kit reads it; `follow_system` copies it into `reduce_motion`) and in
   snapshots (`motion::freeze`). Every tick redraws the whole window (about 6 ms of CPU in release), so they
-  share one clock (one timer at the fastest pace drawn, 12 a second); GPUI's `with_animation(..).with_max_fps(..)` gives each
+  share one clock (one timer at the fastest pace drawn: the rings and dots 90 a second since
+  v0.5.1, painted by the thread view's layer so a tick redraws only that view; the shine 12); GPUI's `with_animation(..).with_max_fps(..)` gives each
   element its own unsynchronised timer (a quiet command measured 11 % of a core that way, 7 % shared). Draw them only while
   their work is in progress. A repeating timer must end itself when there is nothing to count
   (`ThreadView::tick`).

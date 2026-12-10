@@ -590,11 +590,19 @@ pub mod control {
     pub const LG: Pixels = px(36.);
 }
 
-/// The user's text size and density (CP8.9, Settings ▸ Appearance), read at render by
-/// [`TextSize::size`], [`TextSize::line_height`] and [`scale::space`]. The values live in
-/// `native-ui.json` (`UiState::text`) and the workspace puts them here when they change and at
-/// start. They are per thread of execution (a `thread_local`): the app draws on one thread, and
-/// each test, which draws on its own, sets what it needs without touching the others.
+/// The user's text sizes and density (Settings ▸ Appearance; real sizes in pixels since v0.5.1,
+/// percentages in CP8.9), read at render by [`TextSize::size`], [`TextSize::line_height`] and
+/// [`scale::space`]. The values live in `native-ui.json` (`UiState::text`) and the workspace puts
+/// them here when they change and at start. They are per thread of execution (a `thread_local`):
+/// the app draws on one thread, and each test, which draws on its own, sets what it needs without
+/// touching the others.
+///
+/// **Three sizes, one per kind of text** ([`Kind`]): the interface (sidebar, title bar, headers,
+/// buttons, menus, settings), the conversation (messages and the composer) and code (code blocks,
+/// paths, commands, the terminal, the diff and file views). Each is the size of its body text in
+/// pixels; every other size of that kind (a 12 px caption at the default 14) scales with it.
+/// `Ctrl+=` / `Ctrl+-` move all three by one pixel at once, within each one's [`Bounds`], as Zed's
+/// font size keys do; `Ctrl+0` puts the defaults back.
 pub mod scale {
     use std::cell::Cell;
 
@@ -603,14 +611,43 @@ pub mod scale {
     pub enum Kind {
         /// The interface's text.
         Ui,
+        /// The conversation: messages and the composer.
+        Chat,
         /// Code, paths and the terminal.
         Code,
     }
 
-    /// The text sizes the user can pick, in percent of the default (14 px body text).
-    pub const STEPS: [u32; 5] = [90, 100, 110, 125, 140];
-    /// The default step.
-    pub const DEFAULT_STEP: u32 = 100;
+    /// The sizes a setting can take, in pixels of its body text.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct Bounds {
+        /// The smallest.
+        pub min: u32,
+        /// t3code's size (the interface's and the messages' `text-sm`, 14 px; code 13 px).
+        pub default: u32,
+        /// The largest: the frame and every settings page still fit a maximised 1920 x 1080
+        /// window at the interface's largest (`scale_tests`); the old 140 % step was 19.6 px.
+        pub max: u32,
+    }
+
+    impl Kind {
+        /// Every kind, in the order the settings list them.
+        pub const ALL: [Kind; 3] = [Kind::Ui, Kind::Chat, Kind::Code];
+
+        /// What sizes this kind can take.
+        pub const fn bounds(self) -> Bounds {
+            match self {
+                Kind::Ui => Bounds { min: 11, default: 14, max: 20 },
+                Kind::Chat => Bounds { min: 11, default: 14, max: 24 },
+                Kind::Code => Bounds { min: 10, default: 13, max: 20 },
+            }
+        }
+
+        /// `size` within this kind's bounds.
+        pub fn clamp(self, size: u32) -> u32 {
+            let b = self.bounds();
+            size.clamp(b.min, b.max)
+        }
+    }
 
     /// How tightly rows and gaps are spaced.
     #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -624,37 +661,32 @@ pub mod scale {
     }
 
     thread_local! {
-        static UI: Cell<u32> = const { Cell::new(DEFAULT_STEP) };
-        static CODE: Cell<u32> = const { Cell::new(DEFAULT_STEP) };
+        static UI: Cell<u32> = const { Cell::new(Kind::Ui.bounds().default) };
+        static CHAT: Cell<u32> = const { Cell::new(Kind::Chat.bounds().default) };
+        static CODE: Cell<u32> = const { Cell::new(Kind::Code.bounds().default) };
         static DENSITY: Cell<Density> = const { Cell::new(Density::Comfortable) };
     }
 
-    /// The nearest step to `percent`.
-    pub fn nearest(percent: u32) -> u32 {
-        *STEPS
-            .iter()
-            .min_by_key(|s| s.abs_diff(percent))
-            .unwrap_or(&DEFAULT_STEP)
-    }
-
-    /// Sets the text sizes (percent, the nearest step) and density in use.
-    pub fn set(ui: u32, code: u32, density: Density) {
-        UI.with(|c| c.set(nearest(ui)));
-        CODE.with(|c| c.set(nearest(code)));
+    /// Sets the text sizes (pixels, each kept within its bounds) and the density in use.
+    pub fn set(ui: u32, chat: u32, code: u32, density: Density) {
+        UI.with(|c| c.set(Kind::Ui.clamp(ui)));
+        CHAT.with(|c| c.set(Kind::Chat.clamp(chat)));
+        CODE.with(|c| c.set(Kind::Code.clamp(code)));
         DENSITY.with(|c| c.set(density));
     }
 
-    /// The step in use for `kind`, in percent.
-    pub fn percent(kind: Kind) -> u32 {
+    /// The size in use for `kind`, in pixels of its body text.
+    pub fn size(kind: Kind) -> u32 {
         match kind {
             Kind::Ui => UI.with(Cell::get),
+            Kind::Chat => CHAT.with(Cell::get),
             Kind::Code => CODE.with(Cell::get),
         }
     }
 
-    /// The factor sizes are multiplied by.
+    /// The factor sizes of `kind` are multiplied by (1 at the default).
     pub fn factor(kind: Kind) -> f32 {
-        percent(kind) as f32 / 100.
+        size(kind) as f32 / kind.bounds().default as f32
     }
 
     /// The density in use.
@@ -671,14 +703,14 @@ pub mod scale {
     }
 }
 
-/// A font size and the line height t3code pairs with it, at the user's text size (CP8.9: the
-/// numbers below are the default step; [`scale`] holds the step in use). Read them with
+/// A font size and the line height t3code pairs with it, at the user's text size (the numbers
+/// below are at the default sizes; [`scale`] holds the sizes in use). Read them with
 /// [`TextSize::size`] and [`TextSize::line_height`], at render time.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TextSize {
-    /// Font size in logical pixels, at the default step.
+    /// Font size in logical pixels, at the default size.
     pub(crate) base: Pixels,
-    /// Line height in logical pixels, at the default step.
+    /// Line height in logical pixels, at the default size.
     pub(crate) base_line: Pixels,
     /// Which text size setting scales it.
     pub(crate) kind: scale::Kind,
@@ -687,6 +719,10 @@ pub struct TextSize {
 impl TextSize {
     const fn ui(size: Pixels, line_height: Pixels) -> Self {
         Self { base: size, base_line: line_height, kind: scale::Kind::Ui }
+    }
+
+    const fn chat(size: Pixels, line_height: Pixels) -> Self {
+        Self { base: size, base_line: line_height, kind: scale::Kind::Chat }
     }
 
     const fn code(size: Pixels, line_height: Pixels) -> Self {
@@ -731,6 +767,12 @@ pub mod text {
     pub const XL4: TextSize = TextSize::ui(px(36.), px(40.));
     /// The interface's body text.
     pub const BODY: TextSize = SM;
+    /// The conversation's text (messages, markdown, queued prompts): t3code's chat `text-sm`,
+    /// 14 px, line 20, at the conversation's size.
+    pub const CHAT: TextSize = TextSize::chat(px(14.), px(20.));
+    /// What the user types in the composer: a pixel larger than the messages (15 px, line 22 at
+    /// the default; v0.5.1, the user's request), at the conversation's size.
+    pub const COMPOSER: TextSize = TextSize::chat(px(15.), px(22.));
     /// Code and paths: 13 px, line 20.
     pub const CODE: TextSize = TextSize::code(px(13.), px(20.));
 }
@@ -909,5 +951,47 @@ mod tests {
         for size in [text::XXS3, text::XXS2, text::XS, text::SM, text::BASE] {
             assert!(size.line_height() > size.size());
         }
+    }
+
+    /// v0.5.1: three sizes in pixels, each kept within its bounds; every size of a kind follows
+    /// its setting, the other kinds stay.
+    #[core::prelude::v1::test]
+    fn text_sizes_are_pixels_per_kind_within_bounds() {
+        use scale::{Density, Kind};
+        scale::set(14, 14, 13, Density::Comfortable);
+        for kind in Kind::ALL {
+            assert_eq!(scale::size(kind), kind.bounds().default);
+            assert_eq!(scale::factor(kind), 1.);
+        }
+        assert_eq!(text::BODY.size(), px(14.));
+        assert_eq!(text::CHAT.size(), px(14.));
+        // The composer is a pixel larger than the messages.
+        assert_eq!(text::COMPOSER.size(), px(15.));
+        assert_eq!(text::CODE.size(), px(13.));
+        // The conversation alone grows: the interface and code stay.
+        scale::set(14, 18, 13, Density::Comfortable);
+        assert_eq!(text::CHAT.size(), px(18.));
+        assert_eq!(text::COMPOSER.size(), px(19.));
+        assert_eq!(text::SM.size(), px(14.));
+        assert_eq!(text::CODE.size(), px(13.));
+        // A caption scales with its kind's body text (12 of 14 at 16: 13.7, rounded).
+        scale::set(16, 14, 13, Density::Comfortable);
+        assert_eq!(text::XS.size(), px(14.));
+        // Out of bounds is held at the bounds.
+        scale::set(1, 1, 1, Density::Compact);
+        assert_eq!(
+            Kind::ALL.map(scale::size),
+            Kind::ALL.map(|k| k.bounds().min)
+        );
+        scale::set(99, 99, 99, Density::Comfortable);
+        assert_eq!(
+            Kind::ALL.map(scale::size),
+            Kind::ALL.map(|k| k.bounds().max)
+        );
+        for kind in Kind::ALL {
+            let b = kind.bounds();
+            assert!(b.min < b.default && b.default < b.max, "{kind:?}");
+        }
+        scale::set(14, 14, 13, Density::Comfortable);
     }
 }

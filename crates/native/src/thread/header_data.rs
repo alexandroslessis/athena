@@ -202,13 +202,15 @@ impl PushState {
     /// The row's tooltip: what a click does, or why it does nothing.
     pub fn tooltip(&self) -> String {
         match self {
+            // Short (v0.5.1): the row says the rest; a click arms it, a second click pushes
+            // (never forced, no tags).
             Self::Ready { commits, upstream } => format!(
-                "Push {} to {upstream} (git push; never forced, no tags). Click, then click again to confirm.",
+                "Push {} to {upstream} (click twice)",
                 if *commits == 1 { "1 commit".to_string() } else { format!("{commits} commits") }
             ),
-            Self::UpToDate => "Nothing to push: the branch is level with its upstream (as of the last fetch).".to_string(),
-            Self::NoUpstream => "This branch has no upstream yet. Publish it once from a terminal (git push -u <remote> <branch>); after that Push works here.".to_string(),
-            Self::NoBranch => "HEAD is detached (not on a branch): there is nothing to push.".to_string(),
+            Self::UpToDate => "Nothing to push".to_string(),
+            Self::NoUpstream => "No upstream (push -u once in a terminal)".to_string(),
+            Self::NoBranch => "Detached HEAD: nothing to push".to_string(),
         }
     }
 }
@@ -239,7 +241,7 @@ impl ChangesRow {
     /// sentence.
     pub fn tooltip(&self) -> String {
         let (added, removed) = self.counts();
-        format!("{added} {removed} lines changed, not yet committed. Click to open the diff.")
+        format!("{added} {removed} uncommitted lines")
     }
 
     /// Whether the tooltip has a table: only when lines changed and the files were sorted.

@@ -148,27 +148,13 @@ pub const EDITOR_ICONS: &[(&str, &str)] = &[
 pub const MARK_PATH: &str = "icons/athena-mark.svg";
 const MARK_SVG: &str = include_str!("../../assets/athena/mark.svg");
 
-/// The mark at `size` px in `color`: the in-app logo (the brand in the title bar and the sidebar,
-/// the welcome page).
+/// The mark at `size` px in `color`: the in-app logo of the welcome page. (The title bar and the
+/// sidebar show the name alone since v0.5.1: the user found the icon at the top left redundant.)
 pub fn brand_mark(size: f32, color: Hsla) -> AnyElement {
     div()
         .flex_shrink_0()
         .text_color(color)
         .child(Icon::empty().path(MARK_PATH).with_size(KitSize::Size(px(size))))
-        .into_any_element()
-}
-
-/// The mark beside the word "Athena" in a row centred on its items (the title bar, the sidebar).
-/// The α is a lowercase glyph centred in its square, so centred on the line its foot stood 2 px
-/// above the text's baseline (measured in the CP9.5 snapshots: its foot at 72, the letters' at 76
-/// device px, scale 2). It is drawn `size / 8` lower (2 px at 16), which puts its foot on the
-/// baseline without moving anything else in the row.
-pub fn brand_mark_in_text(size: f32, color: Hsla) -> AnyElement {
-    div()
-        .flex_shrink_0()
-        .relative()
-        .top(px(size / 8.))
-        .child(brand_mark(size, color))
         .into_any_element()
 }
 

@@ -549,7 +549,7 @@ impl ThreadHeader {
             GitState::NoFolder => Some(
                 chip("header-git", palette)
                     .text_color(palette.warning_foreground.hsla())
-                    .tooltip(tip(format!("The folder {} is not on disk.", info.cwd)))
+                    .tooltip(tip(format!("Folder not found: {}", info.cwd)))
                     .child(Icon::new(IconName::TriangleAlert).with_size(KitSize::Size(px(12.))))
                     .child(div().id("label").child("folder missing").probe())
                     .probe()

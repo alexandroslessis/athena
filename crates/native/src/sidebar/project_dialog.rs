@@ -614,7 +614,7 @@ impl ProjectDialog {
                     icon_button(
                         format!("remove-{ix}"),
                         IconName::Close,
-                        "Remove from the project (the folder stays on disk)",
+                        "Remove folder",
                     )
                     .variant(Variant::GhostMuted)
                     .size(button::Size::Xs)

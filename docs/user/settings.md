@@ -17,8 +17,15 @@ says when it takes effect ("Applies from the next turn").
 - **Your themes folder:** Athena reads Zed theme files (`.json`) from `%APPDATA%\athena\themes`.
   **Open folder** opens it; drop a theme file in and it shows in the list, and Athena re-reads a
   file when it changes. A file that cannot be read is skipped.
-- **Interface text size** and **Code text size:** 90% to 140%, applied at once. **Code text size**
-  covers code, paths, commands and the terminal.
+- **Interface text**, **Conversation text** and **Code text:** the size of each kind of text in
+  pixels, set with **-** and **+** and applied at once. **Interface text** (14 px by default, 11 to
+  20) is the sidebar, the title bar, menus, buttons and the settings; **Conversation text** (14 px,
+  11 to 24) is the messages and the message box, whose text is a pixel larger; **Code text** (13 px,
+  10 to 20) is code blocks, paths, commands, the terminal and the diff. **Reset** puts the three
+  defaults back.
+- **`Ctrl+=`** (or `Ctrl++`) and **`Ctrl+-`** make every text a pixel larger or smaller at once,
+  each within its range, as in Zed; **`Ctrl+0`** resets them. They work everywhere, the terminal
+  included, and are remembered like the settings.
 - **Density:** **Comfortable** (the default) or **Compact**, for how close rows and messages sit.
 
 The fonts are fixed: Inter for the interface, Consolas for code.

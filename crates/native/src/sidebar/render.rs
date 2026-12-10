@@ -1051,7 +1051,6 @@ impl Sidebar {
     // --- regions ------------------------------------------------------------------------------
 
     fn header(&self, cx: &mut Context<Self>) -> AnyElement {
-        let palette = cx.design_theme().palette;
         div()
             .id("sidebar-header")
             .flex()
@@ -1072,13 +1071,12 @@ impl Sidebar {
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(SidebarEvent::ToggleSidebar))),
             )
             .child(
+                // The name alone: the app's icon is in the taskbar, not here (v0.5.1).
                 div()
                     .id("brand")
                     .flex()
                     .items_center()
-                    .gap(px(6.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(crate::design::icons::brand_mark_in_text(16., palette.foreground.hsla()))
                     .child("Athena"),
             )
             .child(

@@ -580,6 +580,43 @@ impl SettingsView {
                 .child(KbdGroup::new(chord))
                 .probe()
                 .into_any_element(),
+            Control::Stepper { value, min, max, unit } => {
+                // Minus, the value, plus: a number the user nudges a pixel at a time (Zed's font
+                // size settings do the same with a number field and its arrows).
+                let step = |name: &'static str, icon: IconName, enabled: bool, cx: &mut Context<Self>| {
+                    let key = key.clone();
+                    let label = format!("{} {}", if name == "down" { "Smaller" } else { "Larger" }, row.title.to_lowercase());
+                    icon_button(id(format!("step-{name}:{}", row.id)), icon, label)
+                        .variant(Variant::Outline)
+                        .size(button::Size::Sm)
+                        .disabled(!enabled)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.press(&key, Press::Button(name.to_string()), window, cx)
+                        }))
+                };
+                let shown = format!("{value} {unit}");
+                div()
+                    .id(id(format!("stepper:{}", row.id)))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .flex_shrink_0()
+                    .child(step("down", IconName::Minus, value > min, cx))
+                    .child(
+                        div()
+                            .id(id(format!("step-value:{}", row.id)))
+                            .min_w(px(48.))
+                            .flex()
+                            .justify_center()
+                            .text_size(text::SM.size())
+                            .line_height(text::SM.line_height())
+                            .child(shown.clone())
+                            .probe_text(shown),
+                    )
+                    .child(step("up", IconName::Plus, value < max, cx))
+                    .probe()
+                    .into_any_element()
+            }
         })
     }
 
@@ -1280,7 +1317,7 @@ impl SettingsView {
             )
             .when(section == Section::Usage, |d| {
                 d.child(div().flex_1()).child(
-                    icon_button("usage-refresh", IconName::RefreshCw, "Read the usage again")
+                    icon_button("usage-refresh", IconName::RefreshCw, "Refresh")
                         .variant(Variant::GhostMuted)
                         .size(button::Size::Sm)
                         .on_click(cx.listener(|this, _, _, cx| this.load_usage(cx))),

@@ -37,6 +37,28 @@ fn open(cx: &mut HeadlessAppContext, window: (f32, f32), state: UiState) -> AnyW
     any
 }
 
+/// [`open`] with a data folder, so the frame writes `native-ui.json` there.
+fn open_in(
+    cx: &mut HeadlessAppContext,
+    window: (f32, f32),
+    state: UiState,
+    data: &std::path::Path,
+) -> AnyWindowHandle {
+    let data = data.to_path_buf();
+    cx.update(|cx| {
+        crate::theme::apply_theme(ThemeChoice::T3Dark, cx);
+        keymap::bind(cx);
+        palette::bind(cx);
+    });
+    let handle = open_window(cx, win(window), move |window, cx| {
+        cx.new(|cx| Workspace::new(state, Some(data), window, cx))
+    });
+    let any: AnyWindowHandle = handle.into();
+    with(cx, any, |ws, window, cx| ws.focus(window, cx));
+    draw(cx, any);
+    any
+}
+
 fn with<R>(
     cx: &mut HeadlessAppContext,
     window: AnyWindowHandle,
@@ -341,7 +363,8 @@ fn the_sidebar_collapses_and_its_toggle_moves_to_the_title_bar() {
             .same_row("toggle-sidebar", "drag/title");
         check.assert();
         assert!(l.bounds("toggle-sidebar").right() <= l.bounds("drag/title").left());
-        // The left block (toggle, mark, "Athena") fits the width the header's room reserves.
+        // The left block (toggle, "Athena"; no icon since v0.5.1) fits the width the header's room
+        // reserves.
         let brand = width(&l, "topbar-left");
         assert!(
             brand <= BRAND_BLOCK && brand > BRAND_BLOCK - 4.,
@@ -856,19 +879,21 @@ fn the_sidebar_footer_has_no_theme_button() {
 }
 
 /// CP8.9, finding 8: the frame with a thread, the right panel and the drawer open fits at the
-/// smallest and the largest text size, in both densities, and the text really is that size.
+/// smallest and the largest text sizes (v0.5.1: each kind's bounds), in both densities, and the
+/// text really is that size.
 #[core::prelude::v1::test]
 fn the_frame_fits_at_the_smallest_and_the_largest_text_size() {
-    use crate::design::tokens::scale;
-    let steps = scale::STEPS;
-    for step in [steps[0], steps[steps.len() - 1]] {
+    use crate::design::tokens::scale::{self, Kind};
+    let smallest = ui_state::TextPrefs::default().stepped(-40);
+    let largest = ui_state::TextPrefs::default().stepped(40);
+    for sizes in [smallest, largest] {
         for density in [scale::Density::Comfortable, scale::Density::Compact] {
             for window in [MEDIUM, LARGE] {
                 let mut cx = headless_app();
                 let mut state = UiState::default();
                 state.right_panel.open = true;
                 state.drawer.open = true;
-                state.text = ui_state::TextPrefs { ui: step, code: step, density };
+                state.text = ui_state::TextPrefs { density, ..sizes };
                 let handle = open(&mut cx, window, state);
                 with(&mut cx, handle, |ws, _, cx| {
                     let id = ws.model().read(cx).snapshot().threads[0].id.clone();
@@ -877,7 +902,9 @@ fn the_frame_fits_at_the_smallest_and_the_largest_text_size() {
                 cx.run_until_parked();
                 draw(&mut cx, handle);
                 draw(&mut cx, handle);
-                assert_eq!(scale::percent(scale::Kind::Ui), step, "the workspace put the size in force");
+                for kind in Kind::ALL {
+                    assert_eq!(scale::size(kind), sizes.get(kind), "the workspace put {kind:?} in force");
+                }
                 let l = layout(&mut cx, handle);
                 let mut check = l.check();
                 check.inside("sidebar", "workspace");
@@ -892,26 +919,79 @@ fn the_frame_fits_at_the_smallest_and_the_largest_text_size() {
     }
 }
 
-/// The text size and the remembered section come back from `native-ui.json`.
+/// The text sizes and the remembered section come back from `native-ui.json`; a file from
+/// before v0.5.1 (percentages) comes back as the sizes it drew with.
 #[core::prelude::v1::test]
 fn the_text_size_and_settings_section_survive_a_restart() {
     let dir = tempdir().unwrap();
     let mut state = UiState::default();
-    state.text = ui_state::TextPrefs { ui: 125, code: 90, density: crate::design::tokens::scale::Density::Compact };
+    state.text = ui_state::TextPrefs {
+        ui: 17,
+        chat: 18,
+        code: 12,
+        density: crate::design::tokens::scale::Density::Compact,
+    };
     state.settings_section = Some("usage".into());
     state.save(dir.path()).unwrap();
     let loaded = UiState::load(dir.path());
     assert_eq!(loaded.text, state.text);
     assert_eq!(loaded.settings_section.as_deref(), Some("usage"));
-    // A hand-edited size lands on a step; a bad one on the default.
     std::fs::write(
         UiState::path(dir.path()),
-        r#"{"text":{"ui":128,"code":95,"density":"compact"}}"#,
+        r#"{"text":{"ui":125,"code":90,"density":"compact"}}"#,
     )
     .unwrap();
     let loaded = UiState::load(dir.path());
-    assert_eq!((loaded.text.ui, loaded.text.code), (125, 90));
-    std::fs::write(UiState::path(dir.path()), r#"{"text":{"ui":"big"}}"#).unwrap();
+    assert_eq!((loaded.text.ui, loaded.text.chat, loaded.text.code), (18, 18, 12));
+    std::fs::write(UiState::path(dir.path()), r#"{"text":{"ui_px":"big"}}"#).unwrap();
     let loaded = UiState::load(dir.path());
-    assert_eq!(loaded.text, ui_state::TextPrefs::default().sanitized());
+    assert_eq!(loaded.text, ui_state::TextPrefs::default());
+}
+
+/// v0.5.1: `Ctrl+=` (and `Ctrl++`) and `Ctrl+-` move every text size by a pixel, `Ctrl+0` puts
+/// the defaults back, as Zed's keys do; the sizes are in force at once, kept in `native-ui.json`
+/// and shown by an open Settings > Appearance.
+#[core::prelude::v1::test]
+fn the_text_size_keys_change_every_size_and_are_kept() {
+    use crate::design::tokens::scale::{self, Kind};
+    let dir = tempdir().unwrap();
+    let mut cx = headless_app();
+    let handle = open_in(&mut cx, MEDIUM, UiState::default(), dir.path());
+    let sizes = |cx: &mut HeadlessAppContext| {
+        let mut text = ui_state::TextPrefs::default();
+        with(cx, handle, |ws, _, _| text = ws.state().text);
+        (text.ui, text.chat, text.code)
+    };
+    press(&mut cx, handle, "ctrl-=");
+    assert_eq!(sizes(&mut cx), (15, 15, 14));
+    press(&mut cx, handle, "ctrl-+");
+    assert_eq!(sizes(&mut cx), (16, 16, 15));
+    draw(&mut cx, handle);
+    assert_eq!(Kind::ALL.map(scale::size), [16, 16, 15], "in force at once");
+    press(&mut cx, handle, "ctrl--");
+    assert_eq!(sizes(&mut cx), (15, 15, 14));
+    // Held at the bounds: the interface stops at its largest, the conversation goes on.
+    for _ in 0..20 {
+        press(&mut cx, handle, "ctrl-=");
+    }
+    assert_eq!(
+        sizes(&mut cx),
+        (Kind::Ui.bounds().max, Kind::Chat.bounds().max, Kind::Code.bounds().max)
+    );
+    // An open settings screen shows the sizes the keys set.
+    press(&mut cx, handle, "ctrl-0");
+    assert_eq!(sizes(&mut cx), (14, 14, 13));
+    with(&mut cx, handle, |ws, window, cx| {
+        ws.open_settings(Some(crate::settings::Section::Appearance), window, cx)
+    });
+    press(&mut cx, handle, "ctrl-=");
+    with(&mut cx, handle, |ws, _, cx| {
+        let shown = ws.settings().expect("open").read(cx).native().text;
+        assert_eq!((shown.ui, shown.chat, shown.code), (15, 15, 14));
+    });
+    // Kept: the debounced write lands, and a restart reads it.
+    cx.advance_clock(ui_state::SAVE_AFTER * 2);
+    cx.run_until_parked();
+    let text = UiState::load(dir.path()).text;
+    assert_eq!((text.ui, text.chat, text.code), (15, 15, 14));
 }

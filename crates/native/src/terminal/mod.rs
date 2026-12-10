@@ -23,7 +23,8 @@
 //! `Ctrl+Shift+P` and `Ctrl+Shift+A` (all actions; Windows Terminal's palette key) and the other
 //! JetBrains tool-window keys (`Alt+1`, `Alt+0`, `Ctrl+Shift+E/G/N`, `Ctrl+Alt+S`), as the IDE's
 //! own terminal does; the cost is that `Alt+1` and `Alt+0` (readline's and PSReadLine's digit
-//! argument) do not reach the shell (`Alt+2` to `Alt+9` do). So
+//! argument) do not reach the shell (`Alt+2` to `Alt+9` do). The text size keys (`Ctrl+=`,
+//! `Ctrl+-`, `Ctrl+0`) stay the app's too, as they are Windows Terminal's. So
 //! `Ctrl+K`, `Ctrl+P`, `Ctrl+E`, `Ctrl+B`, `Ctrl+N`, `Ctrl+,`, `Tab` and `Shift+Tab` reach the
 //! shell (readline, PSReadLine, vim, tmux use them). The terminal's own keys follow Windows Terminal:
 //! `Ctrl+Shift+C` / `Ctrl+Shift+V` copy and paste, `Ctrl+C` copies only when something is
@@ -85,6 +86,11 @@ pub const RESERVED_IN_TERMINAL: &[&str] = &[
     "ctrl-alt-s",
     "alt-1",
     "alt-0",
+    // The text size keys (v0.5.1), which Windows Terminal also keeps for its own font size.
+    "ctrl-=",
+    "ctrl-+",
+    "ctrl--",
+    "ctrl-0",
 ];
 
 /// Keys bound outside the app's command table that the terminal takes back for the shell: GPUI

@@ -1169,15 +1169,30 @@ impl SettingsView {
                 cx.emit(SettingsEvent::Notifications(on));
                 self.saved(row, "", cx);
             }
-            ("text.ui" | "text.code", Press::Pick(step)) => {
-                if let Ok(step) = step.parse::<u32>() {
-                    if row == "text.ui" {
-                        self.native.text.ui = step;
-                    } else {
-                        self.native.text.code = step;
-                    }
-                    self.native.text = self.native.text.sanitized();
-                    cx.emit(SettingsEvent::Text(self.native.text));
+            ("text.ui" | "text.chat" | "text.code", Press::Button(step)) => {
+                // A pixel smaller or larger, held at the size's bounds (the button is disabled
+                // there too).
+                let Some(&(_, kind, ..)) = pages::TEXT_ROWS.iter().find(|r| r.0 == row) else {
+                    return;
+                };
+                let now = self.native.text.get(kind);
+                let size = match step.as_str() {
+                    "down" => now.saturating_sub(1),
+                    "up" => now + 1,
+                    _ => return,
+                };
+                let text = self.native.text.with(kind, size);
+                if text != self.native.text {
+                    self.native.text = text;
+                    cx.emit(SettingsEvent::Text(text));
+                    self.saved(row, "", cx);
+                }
+            }
+            ("text.reset", Press::Button(_)) => {
+                let text = self.native.text.reset_sizes();
+                if text != self.native.text {
+                    self.native.text = text;
+                    cx.emit(SettingsEvent::Text(text));
                     self.saved(row, "", cx);
                 }
             }

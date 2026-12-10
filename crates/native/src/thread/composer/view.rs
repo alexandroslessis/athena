@@ -1004,6 +1004,10 @@ impl Render for ComposerView {
                             .field_menu(&self.input)
                             .child(
                                 Textarea::new(&self.input)
+                                    // The conversation's size, a pixel larger than the messages
+                                    // (v0.5.1): Kit's own `text_sm` would hold it at 14 px.
+                                    .text_size(text::COMPOSER.size())
+                                    .line_height(text::COMPOSER.line_height())
                                     .aria_label("Message")
                                     .token(strip::chip_element)
                                     .appearance(false)
@@ -1138,7 +1142,7 @@ impl ComposerView {
         icon_button(
             "attach-button",
             IconName::Paperclip,
-            "Attach files or images",
+            "Attach files",
         )
         .variant(Variant::GhostMuted)
         .size(Size::Sm)
@@ -1265,8 +1269,8 @@ impl ComposerView {
                 .border_color(palette.border.hsla())
                 .bg(palette.message_surface.hsla())
                 .text_color(palette.message_foreground.hsla())
-                .text_size(text::SM.size())
-                .line_height(text::SM.line_height())
+                .text_size(text::CHAT.size())
+                .line_height(text::CHAT.line_height())
                 .line_clamp(2)
                 .child(SharedString::from(item.text.clone()))
                 .probe();
@@ -1307,7 +1311,7 @@ impl ComposerView {
                         .icon(IconName::ArrowUp)
                         .variant(Variant::GhostMuted)
                         .size(Size::Xs)
-                        .tooltip("Send into the current turn")
+                        .tooltip("Steer the turn")
                         .on_click(move |_, _, cx| {
                             m1.update(cx, |m, cx| m.steer_queued(&send_id, cx))
                         }),
@@ -1316,7 +1320,7 @@ impl ComposerView {
                         icon_button(
                             ElementId::Name(format!("queued-edit-{ix}").into()),
                             IconName::Pencil,
-                            "Edit in the composer",
+                            "Edit",
                         )
                         .variant(Variant::GhostMuted)
                         .size(Size::Xs)

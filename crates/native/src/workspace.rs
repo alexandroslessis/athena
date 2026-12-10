@@ -89,10 +89,11 @@ const TOGGLES_WIDTH: f32 = 68.;
 const DETAILS_TOGGLE_WIDTH: f32 = 32.;
 /// The details toggle's tooltip (and accessible name) while there is no room for the card.
 pub const DETAILS_NO_ROOM: &str =
-    "Thread details: no room beside the text. Widen the window or narrow the sidebar or the right panel.";
-/// The title bar's left block while the sidebar is collapsed: padding, toggle, gap, the mark, a
-/// 6 px gap, "Athena": 114 px measured (the collapse test in `workspace_tests` pins it).
-const BRAND_BLOCK: f32 = 114.;
+    "Details: no room";
+/// The title bar's left block while the sidebar is collapsed: padding, toggle, gap, "Athena" (no
+/// icon since v0.5.1): 92 px measured at the default text size (the collapse test in
+/// `workspace_tests` pins it).
+const BRAND_BLOCK: f32 = 92.;
 
 /// The sizes of the regions for one window size.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -900,16 +901,37 @@ impl Workspace {
         }
     }
 
-    /// Puts the text sizes and density in use, at once, and keeps them.
+    /// Puts the text sizes and density in use, at once, and keeps them. An open settings screen
+    /// shows them (they may come from the keys, not from the screen).
     pub fn set_text(&mut self, prefs: crate::ui_state::TextPrefs, window: &mut Window, cx: &mut Context<Self>) {
         let prefs = prefs.sanitized();
+        if prefs == self.state.text {
+            return;
+        }
         self.state.text = prefs;
         prefs.apply();
         // Kit's own sizes (inputs, markdown, code) come from the theme: apply it again.
         let def = cx.design_theme().clone();
         theme::apply(&def, cx);
+        if let Some(view) = self.settings.clone() {
+            let native = self.native_prefs(cx);
+            view.update(cx, |v, cx| v.set_native(native, cx));
+        }
         self.changed(cx);
         window.refresh();
+    }
+
+    /// `Ctrl+=` / `Ctrl+-` (Zed's keys): every text size `delta` pixels larger, each held at its
+    /// bounds (`TextPrefs::stepped`).
+    pub fn step_text(&mut self, delta: i32, window: &mut Window, cx: &mut Context<Self>) {
+        let prefs = self.state.text.stepped(delta);
+        self.set_text(prefs, window, cx);
+    }
+
+    /// `Ctrl+0`: the default text sizes (the density stays).
+    pub fn reset_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let prefs = self.state.text.reset_sizes();
+        self.set_text(prefs, window, cx);
     }
 
     /// Lays the frame out for `size` instead of the window's (stories only).
@@ -1650,6 +1672,9 @@ impl Workspace {
             "files.show" => self.toggle_panel_tab(crate::panel::Tab::Files, cx),
             "changes.show" => self.toggle_panel_tab(crate::panel::Tab::Diff, cx),
             "details.toggle" => self.toggle_details(cx),
+            "textSize.increase" => self.step_text(1, window, cx),
+            "textSize.decrease" => self.step_text(-1, window, cx),
+            "textSize.reset" => self.reset_text(window, cx),
             other => tracing::warn!("no handler for command {other}"),
         }
     }
@@ -1940,9 +1965,7 @@ impl Render for Workspace {
                         .id("brand")
                         .flex()
                         .items_center()
-                        .gap(px(6.))
                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                        .child(crate::design::icons::brand_mark_in_text(16., palette.foreground.hsla()))
                         .child("Athena"),
                 )
                 .probe()
@@ -2217,6 +2240,13 @@ impl Render for Workspace {
             }))
             .on_action(cx.listener(|this, _: &ToggleDetails, _, cx| this.toggle_details(cx)))
             .on_action(cx.listener(|this, _: &OpenInEditor, _, cx| this.open_in_editor(cx)))
+            .on_action(cx.listener(|this, _: &IncreaseTextSize, window, cx| {
+                this.step_text(1, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &DecreaseTextSize, window, cx| {
+                this.step_text(-1, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ResetTextSize, window, cx| this.reset_text(window, cx)))
             .on_action(
                 cx.listener(|this, file: &OpenFileInPanel, window, cx| {
                     this.open_file_in_panel(file, window, cx)

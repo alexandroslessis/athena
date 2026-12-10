@@ -716,7 +716,7 @@ impl ComposerView {
                     .size(Size::Sm)
                     .hint("Esc")
                     .disabled(responding)
-                    .tooltip("Answer nothing; the agent is told you skipped it")
+                    .tooltip("Skip the question")
                     .on_click(move |_, window, cx| {
                         let (view, id) = (skip_view.clone(), skip_id.clone());
                         view.update(cx, |this, cx| {
@@ -731,9 +731,9 @@ impl ComposerView {
                     .hint("\u{21b5}")
                     .disabled(!sendable_now)
                     .tooltip(if multi {
-                        "Send the picked choices, or your own answer"
+                        "Send answer"
                     } else {
-                        "Send your own answer"
+                        "Send answer"
                     })
                     .on_click(move |_, window, cx| {
                         let (view, id) = (send_view.clone(), send_id.clone());

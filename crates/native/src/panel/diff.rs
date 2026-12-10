@@ -1077,12 +1077,12 @@ impl DiffPanel {
             return Err("Nothing is shown");
         };
         match shown.revert {
-            Revert::None => Err("Revert works in the working tree and this thread's changes"),
+            Revert::None => Err("Not in this view"),
             kind => {
                 if kind == Revert::ToHead
                     && matches!(entry.status, Status::Renamed | Status::Copied)
                 {
-                    Err("A renamed file cannot be reverted from here")
+                    Err("Renamed: no revert")
                 } else if kind == Revert::ToHead && entry.status == Status::Conflicted {
                     Err("Resolve the conflict first")
                 } else {
@@ -1443,7 +1443,7 @@ impl DiffPanel {
                 icon_button(
                     "diff-collapse",
                     IconName::ChevronsDownUp,
-                    "Collapse or open all files",
+                    "Collapse all",
                 )
                 .variant(Variant::GhostMuted)
                 .size(Size::Xs)
@@ -1853,7 +1853,7 @@ fn file_header(panel: &Entity<DiffPanel>, path: &SharedString, cx: &mut App) -> 
                 ElementId::Name(format!("diff-open:{}", entry.path).into()),
                 IconName::ExternalLink,
                 if deleted {
-                    "A deleted file cannot be opened".to_string()
+                    "File deleted".to_string()
                 } else {
                     "Open in editor".to_string()
                 },
@@ -1876,7 +1876,7 @@ fn file_header(panel: &Entity<DiffPanel>, path: &SharedString, cx: &mut App) -> 
                     ElementId::Name(format!("diff-revert:{}", entry.path).into()),
                     IconName::Undo2,
                     if revert_kind == Revert::ToHead && enabled {
-                        "Discard changes (cannot be undone)".to_string()
+                        "Discard changes (no undo)".to_string()
                     } else {
                         why
                     },

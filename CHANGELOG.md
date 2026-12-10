@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased (planned 0.5.1)
+
+- **Text sizes in pixels.** Settings > Appearance has a size for each kind of text instead of
+  the two percentages: **Interface text** (14 px), **Conversation text** (14 px; the message box
+  is a pixel larger, so it grew from 14 to 15 px) and **Code text** (13 px), each with **-** and
+  **+**, and **Reset**. A size you chose before is kept: the old percentage becomes the pixels it
+  drew with.
+- **`Ctrl+=` / `Ctrl+-` / `Ctrl+0`** make every text a pixel larger or smaller, or reset them,
+  as in Zed (`Ctrl++` works too); also in the command palette and from the terminal.
+- **A rounded app icon**, like Windows 11's own (taskbar, Start menu, Alt+Tab, the installer).
+- **No icon at the top left** of the window: the title bar and the sidebar show the name only.
+- **Shorter tooltips** on buttons ("Refresh", "Skip the question", "Nothing to push").
+- **Smoother running indicators:** the spinning ring and the three dots both draw at 90 frames a
+  second (60 and 30 before), where the display is that fast.
+
 ## 0.5.0 (2026-12-10): Athena
 
 The app has a new name, **Athena**, and is now one native app: a Rust window (GPUI) over the same

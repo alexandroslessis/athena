@@ -494,7 +494,7 @@ impl FilesPanel {
             .border_b_1()
             .border_color(palette.border.hsla())
             .child(
-                icon_button("files-refresh", IconName::RefreshCw, "Refresh the files")
+                icon_button("files-refresh", IconName::RefreshCw, "Refresh")
                     .variant(Variant::GhostMuted)
                     .size(Size::Xs)
                     .disabled(refreshing)
@@ -526,7 +526,7 @@ impl FilesPanel {
                 icon_button(
                     "files-collapse",
                     IconName::ChevronsDownUp,
-                    "Collapse all folders",
+                    "Collapse all",
                 )
                 .variant(Variant::GhostMuted)
                 .size(Size::Xs)

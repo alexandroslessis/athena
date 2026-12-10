@@ -535,9 +535,29 @@ fn the_reserved_and_passed_through_sets_cover_every_global_shortcut() {
         "ctrl-shift-a",
         "alt-1",
         "alt-0",
+        "ctrl-=",
+        "ctrl--",
+        "ctrl-0",
     ] {
         assert!(super::RESERVED_IN_TERMINAL.contains(&keys));
     }
+}
+
+/// v0.5.1: the text size keys work in the terminal too (as Windows Terminal's own do), and the
+/// shell gets nothing.
+#[test]
+fn the_text_size_keys_reach_the_app_from_the_terminal() {
+    let mut rig = rig(MEDIUM);
+    rig.focus_terminal();
+    rig.clear_written();
+    let ws = rig.workspace.clone();
+    rig.key("ctrl-=");
+    assert!(rig.written().is_empty());
+    let ui = rig.cx.update(|cx| ws.read(cx).state().text.ui);
+    assert_eq!(ui, 15);
+    rig.key("ctrl-0");
+    let ui = rig.cx.update(|cx| ws.read(cx).state().text.ui);
+    assert_eq!(ui, 14);
 }
 
 #[test]

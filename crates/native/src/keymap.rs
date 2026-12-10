@@ -28,6 +28,7 @@
 //! | Open settings | `Ctrl+Alt+S`, `Ctrl+,` | JetBrains "Settings"; Zed default |
 //! | Cycle theme | `Ctrl+Alt+Shift+A` | ours |
 //! | Focus next / previous region | `F6`, `Shift+F6` | t3code |
+//! | Increase / decrease / reset text size | `Ctrl+=` (`Ctrl++`), `Ctrl+-`, `Ctrl+0` | Zed default (v0.5.1) |
 //!
 //! JetBrains keys this app has no action for are not bound: Shift Shift (search everywhere; GPUI
 //! has no double tap of a modifier), `Ctrl+Shift+F12` (hide all tool windows), `Shift+Escape`
@@ -59,6 +60,9 @@ gpui_kit::actions!(
         ShowChangesTab,
         ToggleDetails,
         OpenInEditor,
+        IncreaseTextSize,
+        DecreaseTextSize,
+        ResetTextSize,
     ]
 );
 
@@ -199,6 +203,30 @@ pub const COMMANDS: &[CommandDef] = &[
         "Files",
         &["ctrl-o"],
         OpenInEditor
+    ),
+    // v0.5.1: Zed's font size keys (`zed::IncreaseBufferFontSize` and its kin in
+    // `default-windows.json`), which here move every text size of Settings > Appearance by a
+    // pixel at once. `Ctrl++` is the same key as `Ctrl+=` with Shift on a US keyboard.
+    command!(
+        "textSize.increase",
+        "Increase text size",
+        "View",
+        &["ctrl-=", "ctrl-+"],
+        IncreaseTextSize
+    ),
+    command!(
+        "textSize.decrease",
+        "Decrease text size",
+        "View",
+        &["ctrl--"],
+        DecreaseTextSize
+    ),
+    command!(
+        "textSize.reset",
+        "Reset text size",
+        "View",
+        &["ctrl-0"],
+        ResetTextSize
     ),
 ];
 
@@ -341,6 +369,10 @@ mod tests {
         assert_eq!(labels("workspace.focusNext"), ["F6"]);
         assert_eq!(labels("workspace.focusPrevious"), ["Shift+F6"]);
         assert_eq!(labels("appearance.cycle"), ["Ctrl+Alt+Shift+A"]);
+        // Zed's text size keys (v0.5.1).
+        assert_eq!(labels("textSize.increase"), ["Ctrl+=", "Ctrl++"]);
+        assert_eq!(labels("textSize.decrease"), ["Ctrl+-"]);
+        assert_eq!(labels("textSize.reset"), ["Ctrl+0"]);
         // The first key is the one shown.
         assert_eq!(
             shortcut_label(find("terminal.toggle").unwrap()).as_deref(),

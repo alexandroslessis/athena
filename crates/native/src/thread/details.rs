@@ -378,12 +378,10 @@ pub fn context_ratio(used: usize, max: usize) -> f32 {
     }
 }
 
-/// The context row's tooltip: what the numbers are, and what they are not.
+/// The context row's tooltip: what the numbers are (the last request's prompt against the
+/// model's window, not a sum of the turn's requests), in a few words (v0.5.1).
 pub fn context_tooltip(used: usize, max: usize) -> String {
-    format!(
-        "{}. The size of the last request's prompt against the model's window: what the next request starts from, not a sum of the turn's requests.",
-        context_label(used, max)
-    )
+    format!("Context: {} (last request)", context_label(used, max))
 }
 
 // --- drawing ---------------------------------------------------------------------------------

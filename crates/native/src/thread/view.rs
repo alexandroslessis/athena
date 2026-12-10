@@ -625,9 +625,9 @@ impl Render for ThreadView {
             .min_h_0()
             .bg(palette.background.hsla())
             .text_color(palette.foreground.hsla())
-            // t3code's chat text: `text-sm` (14 px).
-            .text_size(text::SM.size())
-            .line_height(text::SM.line_height())
+            // t3code's chat text: `text-sm` (14 px), at the conversation's size (v0.5.1).
+            .text_size(text::CHAT.size())
+            .line_height(text::CHAT.line_height())
             .child(timeline)
             .when_some(self.composer.clone(), |d, composer| d.child(composer))
             .probe()

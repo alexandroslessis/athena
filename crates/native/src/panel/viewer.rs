@@ -819,7 +819,7 @@ impl FileView {
             .border_b_1()
             .border_color(palette.border.hsla())
             .child(
-                icon_button("file-back", IconName::ArrowLeft, "Back to the files")
+                icon_button("file-back", IconName::ArrowLeft, "Back")
                     .variant(Variant::GhostMuted)
                     .size(Size::Xs)
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(ViewEvent::Back))),
@@ -845,7 +845,7 @@ impl FileView {
                         .icon(IconName::FileDiff)
                         .variant(Variant::Outline)
                         .size(Size::Xs)
-                        .tooltip("This file has changes: view its diff")
+                        .tooltip("View diff")
                         .on_click(cx.listener(move |_, _, _, cx| {
                             if let Some(rel) = rel.clone() {
                                 cx.emit(ViewEvent::ViewDiff(rel));
@@ -863,7 +863,7 @@ impl FileView {
             })
             .when(shown || failed, |d| {
                 d.child(
-                    icon_button("file-copy-path", IconName::Link, "Copy the path")
+                    icon_button("file-copy-path", IconName::Link, "Copy path")
                         .variant(Variant::GhostMuted)
                         .size(Size::Xs)
                         .on_click(cx.listener(|this, _, _, cx| this.copy_path(cx))),

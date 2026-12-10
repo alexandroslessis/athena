@@ -19,8 +19,10 @@ OpenAI-compatible endpoint (a local server such as Ollama, LM Studio or llama.cp
   extract, vision, checkpoints, `run_script`, and delegation.
 - **Interface (native, GPUI):** threads and projects in a sidebar, the thread view with tool cards,
   a composer with modes (Manual, Plan, Accept edits, Auto, YOLO), attachments and a queue, a right
-  panel with diff, files and terminal, a command palette, themes, and settings pages for providers,
-  models, budget, tools, sandbox, keybindings, memory, skills, staging, review results and usage.
+  panel with diff, files and terminal, a command palette, themes, text sizes in pixels for the
+  interface, the conversation and code (`Ctrl+=`, `Ctrl+-` and `Ctrl+0` change them all, as in
+  Zed), and settings pages for providers, models, budget, tools, sandbox, keybindings, memory,
+  skills, staging, review results and usage.
 - **Editor agent:** `athena-acp.exe` serves the Agent Client Protocol to Zed and t3code
   ([docs/acp/README.md](docs/acp/README.md)).
 

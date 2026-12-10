@@ -45,7 +45,7 @@ A thread is one conversation with the agent, in one folder.
 2. Type what you want in the message box ("Ask anything. @ files, / commands") and press `Enter`.
    - `@` mentions a file or folder of the project, so the agent reads it.
    - `/` lists commands (`/plan`, `/review`, `/init`, `/learn`, `/status` ...) and your skills.
-   - The paperclip (**Attach files or images**), pasting, or dropping a file anywhere on the
+   - The paperclip (**Attach files**), pasting, or dropping a file anywhere on the
      thread attaches it.
 3. The answer streams in. What the agent does shows as cards in the conversation: the commands it
    ran with their output, the files it changed with their diff. Click a card to open it.

@@ -59,10 +59,10 @@ impl Scope {
     /// What the choice means, for its tooltip.
     pub fn hint(self) -> &'static str {
         match self {
-            Scope::Turn => "Changes since the latest turn began",
-            Scope::Thread => "Changes made by this thread's edits",
-            Scope::WorkingTree => "All uncommitted changes against HEAD",
-            Scope::Branch => "Everything this branch changed since it left the default branch",
+            Scope::Turn => "Since the last turn began",
+            Scope::Thread => "This thread's edits",
+            Scope::WorkingTree => "Uncommitted changes",
+            Scope::Branch => "Branch vs. default branch",
         }
     }
 

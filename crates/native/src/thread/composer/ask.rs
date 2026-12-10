@@ -72,12 +72,12 @@ impl Choice {
     /// What it does, for the tooltip.
     pub fn hint(self) -> &'static str {
         match self {
-            Choice::Once => "Run it this once; ask again next time",
-            Choice::Session => "Run it, and do not ask again for this kind of command in this thread",
+            Choice::Once => "Just this once",
+            Choice::Session => "For this thread",
             Choice::Always => {
-                "Run it, and add this kind of command to the permanent allowlist (Settings)"
+                "For every thread, saved"
             }
-            Choice::Deny => "Do not run it; the agent is told it was denied",
+            Choice::Deny => "Do not run it",
         }
     }
 }

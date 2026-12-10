@@ -677,6 +677,12 @@ All headless, in `cargo test -p athena` unless said:
   look at (not baselines): `cargo test -p athena --features snapshots -- --ignored
   other_scales` writes `<target>/snapshots/scale-100/` and `scale-150/`.
 - `onboarding/tests.rs`: the first run on an empty temp data folder with a real core.
+- Text sizes (v0.5.1, pixels per kind): `design/tokens.rs` (`text_sizes_are_pixels_per_kind_within_bounds`),
+  `ui_state.rs` (the old percentages read as the pixels they drew with, the round trip, the bounds,
+  `Ctrl+=` / `Ctrl+-` stepping), `workspace_tests.rs` (`the_text_size_keys_change_every_size_and_are_kept`:
+  the keys, the open settings following, the debounced write; the frame at the smallest and largest
+  sizes), `settings/tests.rs` (the steppers, Reset, the bounds, every page at both ends) and
+  `terminal/view_tests.rs` (the keys reach the app from the terminal).
 - `scripts/native/a11y-check.ps1` (not in `check.ps1`: it opens a window of our own instance):
   starts `athena --fixture` from `target\claude` with its data in `target\native-test` and
   reads the tree Windows UI Automation gets from that process; fails on a nameless control.

@@ -21,6 +21,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::design::tokens::scale::Kind;
 use crate::thread::composer::data::Drafts;
 
 /// How long after the last change the file is written.
@@ -137,45 +138,143 @@ pub struct UiState {
     /// (shown when there is room beside the message lane, CP8.2.5; a card forced on over the
     /// text, which CP8.2 allowed, is gone, so an old `Some(true)` means the same as `None`).
     pub details: Option<bool>,
-    /// The text sizes and density (Settings > Appearance, CP8.9).
+    /// The text sizes and density (Settings > Appearance, CP8.9; pixels since v0.5.1).
     pub text: TextPrefs,
     /// The settings section the user left open (its slug): the settings open there again.
     pub settings_section: Option<String>,
 }
 
-/// The text sizes (percent of the default, one of [`crate::design::tokens::scale::STEPS`]) and
-/// the density the user chose.
+/// The text sizes (pixels of each kind's body text, [`crate::design::tokens::scale`]) and the
+/// density the user chose (Settings ▸ Appearance, `Ctrl+=` / `Ctrl+-` / `Ctrl+0`).
+///
+/// Stored as `{"ui_px": 14, "chat_px": 14, "code_px": 13, "density": "comfortable"}`. Until
+/// v0.5.1 the file held two percentages (`{"ui": 125, "code": 90}`); such a file is read as the
+/// sizes they gave ([`legacy_size`]): the interface's percentage of 14 px for the interface and the
+/// conversation (which it scaled then), the code's of 13 px for code. The next write stores pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(from = "StoredText")]
 pub struct TextPrefs {
     /// The interface's text.
+    #[serde(rename = "ui_px")]
     pub ui: u32,
+    /// The conversation: messages and the composer.
+    #[serde(rename = "chat_px")]
+    pub chat: u32,
     /// Code, paths and the terminal.
+    #[serde(rename = "code_px")]
     pub code: u32,
     pub density: crate::design::tokens::scale::Density,
+}
+
+/// `text` as the file may hold it: the pixel sizes, or the percentages of the builds before
+/// v0.5.1, or both (the sizes win).
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct StoredText {
+    ui_px: Option<u32>,
+    chat_px: Option<u32>,
+    code_px: Option<u32>,
+    /// Before v0.5.1: the interface's percentage (90, 100, 110, 125 or 140).
+    ui: Option<u32>,
+    /// Before v0.5.1: code's percentage.
+    code: Option<u32>,
+    density: crate::design::tokens::scale::Density,
+}
+
+/// The percentages the settings offered before v0.5.1.
+const LEGACY_STEPS: [u32; 5] = [90, 100, 110, 125, 140];
+
+/// The size in pixels an old percentage of `kind` drew with: its nearest step (the old reading
+/// did the same) of the kind's default, rounded, within the kind's bounds.
+pub fn legacy_size(kind: Kind, percent: u32) -> u32 {
+    let step = LEGACY_STEPS
+        .iter()
+        .copied()
+        .min_by_key(|s| s.abs_diff(percent))
+        .unwrap_or(100);
+    kind.clamp((kind.bounds().default as f32 * step as f32 / 100.).round() as u32)
+}
+
+impl From<StoredText> for TextPrefs {
+    fn from(stored: StoredText) -> Self {
+        let defaults = Self::default();
+        let legacy = |percent: Option<u32>, kind| percent.map(|p| legacy_size(kind, p));
+        Self {
+            ui: stored.ui_px.or(legacy(stored.ui, Kind::Ui)).unwrap_or(defaults.ui),
+            chat: stored
+                .chat_px
+                .or(legacy(stored.ui, Kind::Chat))
+                .unwrap_or(defaults.chat),
+            code: stored
+                .code_px
+                .or(legacy(stored.code, Kind::Code))
+                .unwrap_or(defaults.code),
+            density: stored.density,
+        }
+        .sanitized()
+    }
 }
 
 impl Default for TextPrefs {
     fn default() -> Self {
         Self {
-            ui: crate::design::tokens::scale::DEFAULT_STEP,
-            code: crate::design::tokens::scale::DEFAULT_STEP,
+            ui: Kind::Ui.bounds().default,
+            chat: Kind::Chat.bounds().default,
+            code: Kind::Code.bounds().default,
             density: Default::default(),
         }
     }
 }
 
 impl TextPrefs {
-    /// Puts the sizes on a step (a hand-edited file can hold anything).
+    /// Keeps each size within its bounds (a hand-edited file can hold anything).
     pub fn sanitized(mut self) -> Self {
-        self.ui = crate::design::tokens::scale::nearest(self.ui);
-        self.code = crate::design::tokens::scale::nearest(self.code);
+        self.ui = Kind::Ui.clamp(self.ui);
+        self.chat = Kind::Chat.clamp(self.chat);
+        self.code = Kind::Code.clamp(self.code);
         self
+    }
+
+    /// The size of `kind`.
+    pub fn get(&self, kind: Kind) -> u32 {
+        match kind {
+            Kind::Ui => self.ui,
+            Kind::Chat => self.chat,
+            Kind::Code => self.code,
+        }
+    }
+
+    /// These sizes with `kind` at `size` (kept within its bounds).
+    pub fn with(mut self, kind: Kind, size: u32) -> Self {
+        let size = kind.clamp(size);
+        match kind {
+            Kind::Ui => self.ui = size,
+            Kind::Chat => self.chat = size,
+            Kind::Code => self.code = size,
+        }
+        self
+    }
+
+    /// Every size `delta` pixels larger (or smaller), each held at its bounds (`Ctrl+=`,
+    /// `Ctrl+-`): a size at its bound stays while the others go on moving, as in Zed.
+    pub fn stepped(self, delta: i32) -> Self {
+        Kind::ALL.into_iter().fold(self, |prefs, kind| {
+            let size = (prefs.get(kind) as i32 + delta).max(0) as u32;
+            prefs.with(kind, size)
+        })
+    }
+
+    /// The default sizes, the density kept (`Ctrl+0`, the settings' Reset).
+    pub fn reset_sizes(self) -> Self {
+        Self {
+            density: self.density,
+            ..Self::default()
+        }
     }
 
     /// Makes these the sizes the design layer draws with.
     pub fn apply(&self) {
-        crate::design::tokens::scale::set(self.ui, self.code, self.density);
+        crate::design::tokens::scale::set(self.ui, self.chat, self.code, self.density);
     }
 }
 
@@ -326,10 +425,10 @@ impl UiState {
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false),
             details: part("details").and_then(|v| v.as_bool()),
+            // `TextPrefs` reads the percentages of the builds before v0.5.1 too.
             text: part("text")
                 .and_then(|v| serde_json::from_value::<TextPrefs>(v).ok())
-                .unwrap_or_default()
-                .sanitized(),
+                .unwrap_or_default(),
             settings_section: part("settings_section").and_then(|v| v.as_str().map(str::to_string)),
         }
         .sanitized()
@@ -485,5 +584,108 @@ mod tests {
                 size: 300.
             }
         );
+    }
+
+    /// v0.5.1: a file from before keeps the size the user saw. The old percentages become the
+    /// pixels they drew with: the interface's for the interface and the conversation (which it
+    /// scaled), code's for code; the density stays; the file is written back in pixels.
+    #[test]
+    fn old_percentages_become_the_sizes_they_drew_with() {
+        use crate::design::tokens::scale::Density;
+        let dir = tempdir().unwrap();
+        let cases = [
+            (r#"{"ui":100,"code":100,"density":"comfortable"}"#, (14, 14, 13), Density::Comfortable),
+            (r#"{"ui":90,"code":90}"#, (13, 13, 12), Density::Comfortable),
+            (r#"{"ui":110,"code":110,"density":"compact"}"#, (15, 15, 14), Density::Compact),
+            (r#"{"ui":125,"code":90}"#, (18, 18, 12), Density::Comfortable),
+            (r#"{"ui":140,"code":140}"#, (20, 20, 18), Density::Comfortable),
+            // A hand-edited percentage goes to its nearest step first, as the old reading did.
+            (r#"{"ui":131,"code":3}"#, (18, 18, 12), Density::Comfortable),
+        ];
+        for (text, (ui, chat, code), density) in cases {
+            std::fs::write(UiState::path(dir.path()), format!(r#"{{"text":{text}}}"#)).unwrap();
+            let loaded = UiState::load(dir.path());
+            let want = TextPrefs { ui, chat, code, density };
+            assert_eq!(loaded.text, want, "{text}");
+            // Written back as pixels, and read back the same.
+            loaded.save(dir.path()).unwrap();
+            let saved: Value =
+                serde_json::from_str(&std::fs::read_to_string(UiState::path(dir.path())).unwrap())
+                    .unwrap();
+            assert_eq!(saved["text"]["ui_px"], ui, "{text}");
+            assert_eq!(saved["text"]["chat_px"], chat, "{text}");
+            assert_eq!(saved["text"]["code_px"], code, "{text}");
+            assert!(saved["text"].get("ui").is_none(), "no percentage is written: {text}");
+            assert_eq!(UiState::load(dir.path()).text, want, "{text}");
+        }
+    }
+
+    #[test]
+    fn pixel_sizes_round_trip_and_are_kept_within_bounds() {
+        let dir = tempdir().unwrap();
+        let mut state = UiState::default();
+        state.text = TextPrefs {
+            ui: 16,
+            chat: 19,
+            code: 11,
+            density: crate::design::tokens::scale::Density::Compact,
+        };
+        state.save(dir.path()).unwrap();
+        assert_eq!(UiState::load(dir.path()).text, state.text);
+        // Pixels win over a percentage left beside them; out of range is held at the bounds; a
+        // missing size is its default.
+        std::fs::write(
+            UiState::path(dir.path()),
+            r#"{"text":{"ui_px":15,"ui":140,"chat_px":400,"code_px":0}}"#,
+        )
+        .unwrap();
+        let text = UiState::load(dir.path()).text;
+        assert_eq!((text.ui, text.chat, text.code), (15, 24, 10));
+        std::fs::write(UiState::path(dir.path()), r#"{"text":{"chat_px":17}}"#).unwrap();
+        let text = UiState::load(dir.path()).text;
+        assert_eq!((text.ui, text.chat, text.code), (14, 17, 13));
+        // A text part of the wrong shape gives the defaults, the rest of the file is kept.
+        std::fs::write(
+            UiState::path(dir.path()),
+            r#"{"text":{"ui_px":"big"},"sidebar":{"open":false,"size":300}}"#,
+        )
+        .unwrap();
+        let loaded = UiState::load(dir.path());
+        assert_eq!(loaded.text, TextPrefs::default());
+        assert!(!loaded.sidebar.open);
+    }
+
+    /// `Ctrl+=` / `Ctrl+-` move every size by a pixel, each held at its own bounds; `Ctrl+0`
+    /// puts the defaults back and keeps the density.
+    #[test]
+    fn stepping_moves_every_size_and_stops_at_each_bound() {
+        use crate::design::tokens::scale::{Density, Kind};
+        let start = TextPrefs::default();
+        let up = start.stepped(1);
+        assert_eq!((up.ui, up.chat, up.code), (15, 15, 14));
+        assert_eq!(up.stepped(-1), start);
+        let mut top = start;
+        for _ in 0..40 {
+            top = top.stepped(1);
+        }
+        assert_eq!(
+            (top.ui, top.chat, top.code),
+            (Kind::Ui.bounds().max, Kind::Chat.bounds().max, Kind::Code.bounds().max)
+        );
+        let mut bottom = start;
+        for _ in 0..40 {
+            bottom = bottom.stepped(-1);
+        }
+        assert_eq!(
+            (bottom.ui, bottom.chat, bottom.code),
+            (Kind::Ui.bounds().min, Kind::Chat.bounds().min, Kind::Code.bounds().min)
+        );
+        // At the code's maximum (20) the interface goes on growing.
+        let near = TextPrefs { ui: 15, chat: 15, code: 20, density: Density::Compact };
+        let grown = near.stepped(1);
+        assert_eq!((grown.ui, grown.chat, grown.code), (16, 16, 20));
+        let reset = grown.reset_sizes();
+        assert_eq!((reset.ui, reset.chat, reset.code), (14, 14, 13));
+        assert_eq!(reset.density, Density::Compact);
     }
 }

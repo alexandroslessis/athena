@@ -10,9 +10,10 @@
 //!
 //! **Smooth and cheap (CP8.10).** CP8.5 redrew the whole window on each tick (about 6.5 ms of CPU
 //! a frame in a release build), so the ring turned at 12 frames a second and the dots at 6, which
-//! the user found choppy. Now the rings and the dots of the thread's timeline are not drawn by
-//! the rows but by a **layer** over them ([`layer`], [`painter`]): a row draws an empty box of the
-//! same size and records where it is ([`Slot`]: bounds, clip, colour) as it is laid out; the
+//! the user found choppy (and since v0.5.1 both run at 90 frames a second, where the display
+//! allows it: CP8.10 had the rings at 60 and the dots at 30). Now the rings and the dots of the
+//! thread's timeline are not drawn by the rows but by a **layer** over them ([`layer`],
+//! [`painter`]): a row draws an empty box of the same size and records where it is ([`Slot`]: bounds, clip, colour) as it is laid out; the
 //! thread view paints the rings and dots there, at the current phase, over the timeline and under
 //! everything drawn after it (the navigator's card, the scroll button, the composer and its
 //! menus, the details card, the dialogs). A tick then redraws only the thread view's own few
@@ -54,15 +55,17 @@ use gpui_kit::{
 
 use super::icons::icon;
 
-/// One turn of the ring (Tailwind's `animate-spin`), and its frames a second: 6° a step, smooth.
+/// One turn of the ring (Tailwind's `animate-spin`), and its frames a second: 4° a step, smooth.
 /// A tick redraws only the thread view's own elements and the frame (the layer, CP8.10), so this
-/// costs a few percent of one core, measured in the native Phase 8 note, CP8.10 (12 a second, 30°
-/// a step, redrawing the whole window, was CP8.5's compromise).
-pub const SPIN: (Duration, f32) = (Duration::from_secs(1), 60.);
+/// costs a few percent of one core, measured in the native Phase 8 note, CP8.10 at 60 a second (12
+/// a second, 30° a step, redrawing the whole window, was CP8.5's compromise). 90 since v0.5.1, the
+/// user's request; a display slower than that shows one step per frame.
+pub const SPIN: (Duration, f32) = (Duration::from_secs(1), 90.);
 /// One sweep of the shine, and its frames a second (in its row: each tick redraws the timeline).
 pub const SHINE: (Duration, f32) = (Duration::from_millis(2200), 12.);
-/// One pulse of the dots, and its frames a second.
-pub const PULSE: (Duration, f32) = (Duration::from_millis(1400), 30.);
+/// One pulse of the dots, and its frames a second: the ring's pace (v0.5.1; 30 before), painted
+/// by the same layer, so the two share each redraw.
+pub const PULSE: (Duration, f32) = (Duration::from_millis(1400), 90.);
 /// Half the width of the shine, in characters (t3code's 2.25rem at 14 px text).
 const BAND: f32 = 5.;
 
@@ -435,6 +438,12 @@ struct Clock {
     frame_pending: Option<Instant>,
     /// Something was drawn moving until about then ([`embed`]).
     moving_until: Option<Instant>,
+    /// When each view the clock redrew was due: its next redraw is due one interval after that,
+    /// not one interval after it was drawn, so a redraw that came a little late (the next display
+    /// frame, the timer's grid) does not slow the pace, and one that came a little early does not
+    /// speed it up (v0.5.1: at 90 a second, counting from the draw gave 60 on a 144 Hz display
+    /// and 50 under the tests' 10 ms clock).
+    redrawn: Vec<(gpui_kit::EntityId, Instant)>,
 }
 
 impl Global for Clock {}
@@ -455,8 +464,16 @@ impl Clock {
         let now = cx.background_executor().now();
         let view = window.current_view();
         let interval = Duration::from_secs_f32(1. / fps.max(1.));
-        let want = now + interval;
         let clock = cx.default_global::<Clock>();
+        // From when this view was last due, if that was within an interval; else from now.
+        let base = clock
+            .redrawn
+            .iter()
+            .find(|(v, _)| *v == view)
+            .map(|(_, at)| *at)
+            .filter(|at| now.saturating_duration_since(*at) < interval)
+            .unwrap_or(now);
+        let want = base + interval;
         let epoch = *clock.epoch.get_or_insert(now);
         clock.moving_until = Some(want + MOVING_SLACK);
         match clock.views.iter_mut().find(|(v, _)| *v == view) {
@@ -499,8 +516,19 @@ impl Clock {
             clock.frame_pending = Some(now);
             window.on_next_frame(Self::frame);
         }
+        clock.note_redrawn(&due);
         for (view, _) in due {
             cx.notify(view);
+        }
+    }
+
+    /// Remembers when each of `due` was due (the base of its next redraw, [`Clock::redrawn`]).
+    fn note_redrawn(&mut self, due: &[(gpui_kit::EntityId, Instant)]) {
+        for &(view, at) in due {
+            match self.redrawn.iter_mut().find(|(v, _)| *v == view) {
+                Some((_, when)) => *when = at,
+                None => self.redrawn.push((view, at)),
+            }
         }
     }
 
@@ -528,6 +556,7 @@ impl Clock {
                     .partition(|(_, at)| *at <= now + TICK_SLACK);
                 let next = later.iter().map(|(_, at)| *at).min();
                 clock.views = later;
+                clock.note_redrawn(&due);
                 if let Some(next) = next {
                     Self::arm(next, cx);
                 }

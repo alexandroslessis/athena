@@ -155,7 +155,7 @@ const MODAL_STATES: [State; 3] = [at_rest("appearance"), at_rest("small-text"), 
 /// the smallest and the largest text size and compact density. `Workspace` reads the window's
 /// size, so the story's window is the frame's size exactly.
 fn modal_cell(state: &State, window: &mut Window, cx: &mut App, width: f32, height: f32) -> AnyElement {
-    use crate::design::tokens::scale::{Density, STEPS};
+    use crate::design::tokens::scale::{Density, Kind};
     let name = state.name;
     let frame = window.use_keyed_state(
         gpui_kit::ElementId::Name(format!("settings-modal-{name}-{width}").into()),
@@ -164,13 +164,15 @@ fn modal_cell(state: &State, window: &mut Window, cx: &mut App, width: f32, heig
             let mut ui = UiState::default();
             ui.text = match name {
                 "small-text" => crate::ui_state::TextPrefs {
-                    ui: STEPS[0],
-                    code: STEPS[0],
+                    ui: Kind::Ui.bounds().min,
+                    chat: Kind::Chat.bounds().min,
+                    code: Kind::Code.bounds().min,
                     density: Density::Compact,
                 },
                 "large-text" => crate::ui_state::TextPrefs {
-                    ui: STEPS[STEPS.len() - 1],
-                    code: STEPS[STEPS.len() - 1],
+                    ui: Kind::Ui.bounds().max,
+                    chat: Kind::Chat.bounds().max,
+                    code: Kind::Code.bounds().max,
                     density: Density::Comfortable,
                 },
                 _ => Default::default(),

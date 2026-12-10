@@ -33,7 +33,7 @@ pub struct Native {
     pub theme: Option<String>,
     /// The theme in use is dark.
     pub dark: bool,
-    /// The text sizes (percent) and density (CP8.9).
+    /// The text sizes (pixels, v0.5.1) and density (CP8.9).
     pub text: crate::ui_state::TextPrefs,
 }
 
@@ -235,9 +235,34 @@ pub const DARK_THEME: &str = "Default Dark";
 
 // --- Appearance ---------------------------------------------------------------------------------
 
-/// The text size steps, as the choice shows them.
-pub(crate) const STEP_OPTIONS: [(&str, &str); 5] =
-    [("90", "90%"), ("100", "100%"), ("110", "110%"), ("125", "125%"), ("140", "140%")];
+/// The three text size rows (v0.5.1; before, two percentages): the row's id, its kind, title,
+/// description and search words.
+pub(crate) const TEXT_ROWS: [(&str, crate::design::tokens::scale::Kind, &str, &str, &str); 3] = {
+    use crate::design::tokens::scale::Kind;
+    [
+        (
+            "text.ui",
+            Kind::Ui,
+            "Interface text",
+            "The sidebar, title bar, menus, buttons and these settings.",
+            "font size scale zoom bigger smaller ui",
+        ),
+        (
+            "text.chat",
+            Kind::Chat,
+            "Conversation text",
+            "Messages and the composer (which is a pixel larger).",
+            "font size scale zoom bigger smaller messages chat composer",
+        ),
+        (
+            "text.code",
+            Kind::Code,
+            "Code text",
+            "Code blocks, paths, commands, the terminal and the diff.",
+            "font size scale zoom bigger smaller monospace terminal diff",
+        ),
+    ]
+};
 
 fn appearance(ctx: &Ctx) -> Vec<GroupSpec> {
     let native = ctx.native;
@@ -279,15 +304,22 @@ fn appearance(ctx: &Ctx) -> Vec<GroupSpec> {
         GroupSpec::new(
             "text",
             "Text size and spacing",
-            vec![
-                RowSpec::new("text.ui", "Interface text size")
-                    .describe("The size of the interface's text, as a percentage of the default. Applied at once.")
-                    .keywords("font size scale zoom bigger smaller")
-                    .choice(&STEP_OPTIONS, &native.text.ui.to_string()),
-                RowSpec::new("text.code", "Code text size")
-                    .describe("The size of code, paths, commands and the terminal.")
-                    .keywords("font size scale zoom bigger smaller monospace")
-                    .choice(&STEP_OPTIONS, &native.text.code.to_string()),
+            TEXT_ROWS
+                .iter()
+                .map(|&(id, kind, title, describe, keywords)| {
+                    let bounds = kind.bounds();
+                    RowSpec::new(id, title)
+                        .describe(format!("{describe} {} px by default.", bounds.default))
+                        .keywords(keywords)
+                        .stepper(native.text.get(kind), bounds.min, bounds.max, "px")
+                })
+                .chain([
+                RowSpec::new("text.reset", "Reset text sizes")
+                    .describe("Ctrl+= and Ctrl+- change every size by a pixel; Ctrl+0 resets them.")
+                    .keywords("font size default zoom shortcut")
+                    .buttons(vec![ButtonSpec::new("reset", "Reset", Look::Outline).disabled(
+                        native.text.reset_sizes() == native.text,
+                    )]),
                 RowSpec::new("text.density", "Density")
                     .describe("How close together rows and messages sit: Comfortable is the default.")
                     .keywords("compact spacing padding rows")
@@ -298,7 +330,8 @@ fn appearance(ctx: &Ctx) -> Vec<GroupSpec> {
                             crate::design::tokens::scale::Density::Compact => "compact",
                         },
                     ),
-            ],
+                ])
+                .collect(),
         ),
         GroupSpec::new(
             "fonts",

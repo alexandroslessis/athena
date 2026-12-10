@@ -1018,6 +1018,35 @@ fn a_text_size_stops_at_its_bounds() {
     assert_eq!(rig.ws_state(|s| (s.text.ui, s.text.chat)), (14, 14));
 }
 
+/// The stepper's buttons stay where they are as its number changes, at the default and at the
+/// largest interface size, so repeated clicks land on the same button.
+#[test]
+fn a_steppers_buttons_do_not_move_as_its_number_changes() {
+    for ui_presses in [0, 20] {
+        let mut rig = rig(LARGE);
+        rig.show(Section::Appearance);
+        for _ in 0..ui_presses {
+            rig.press("text.ui", Press::Button("up".into()));
+        }
+        let mut places = Vec::new();
+        for (presses, dir) in [(0, "up"), (1, "down"), (10, "up")] {
+            for _ in 0..presses {
+                rig.press("text.chat", Press::Button(dir.into()));
+            }
+            let l = rig.layout();
+            places.push((
+                l.bounds("step-down:text.chat").left(),
+                l.bounds("step-up:text.chat").left(),
+            ));
+        }
+        let ui = rig.ws_state(|s| s.text.ui);
+        assert!(
+            places.windows(2).all(|w| w[0] == w[1]),
+            "interface at {ui} px: the buttons moved: {places:?}"
+        );
+    }
+}
+
 /// Every page fits its panel, and nothing is cut, at the smallest and the largest text sizes, in
 /// both densities.
 #[test]
@@ -1085,13 +1114,22 @@ fn keys_for_the_window_behind_do_nothing_while_the_modal_is_open() {
 /// The close button is level with the page title at the default and the largest text size.
 #[test]
 fn the_close_button_is_level_with_the_title_at_every_text_size() {
-    for step in ["100", "140"] {
+    use crate::design::tokens::scale::Kind;
+    // The default, then the largest (v0.5.1: pixels; the old `Press::Pick("140")` of the
+    // percentage rows no longer did anything, so this measured the default twice).
+    for presses in [0, 20] {
         let mut rig = rig(LARGE);
         rig.show(Section::Appearance);
-        rig.press("text.ui", Press::Pick(step.into()));
+        for _ in 0..presses {
+            rig.press("text.ui", Press::Button("up".into()));
+        }
+        let size = rig.ws_state(|s| s.text.ui);
+        if presses > 0 {
+            assert_eq!(size, Kind::Ui.bounds().max, "the presses reached the largest size");
+        }
         let l = rig.layout();
         let (close, title) = (l.bounds("settings-close"), l.bounds("page-title"));
         let off = (close.center().y.as_f32() - title.center().y.as_f32()).abs();
-        assert!(off <= 1., "{step}%: the close button is {off} px off the title's centre");
+        assert!(off <= 1., "{size} px: the close button is {off} px off the title's centre");
     }
 }

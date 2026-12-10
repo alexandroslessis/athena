@@ -454,6 +454,10 @@ const TICK_SLACK: Duration = Duration::from_millis(4);
 /// Paces faster than this follow the display's frames ([`Clock::frame`]), not only the timer.
 const FRAME_PACED: Duration = Duration::from_millis(40);
 
+/// How long [`Clock::redrawn`] keeps a view's last due time: longer than the slowest interval
+/// (the shine's, 1/12 s), after which [`Clock::tick`] no longer reads it.
+const REDRAWN_KEPT: Duration = Duration::from_secs(1);
+
 /// A view due within this of a display frame is redrawn at that frame (half a 60 Hz frame).
 const FRAME_SLACK: Duration = Duration::from_millis(8);
 
@@ -524,6 +528,13 @@ impl Clock {
 
     /// Remembers when each of `due` was due (the base of its next redraw, [`Clock::redrawn`]).
     fn note_redrawn(&mut self, due: &[(gpui_kit::EntityId, Instant)]) {
+        // An entry older than any interval is never read again ([`Clock::tick`] uses it only
+        // within one interval): drop it, so views that stopped moving or were closed do not pile
+        // up over a long session.
+        if let Some(latest) = due.iter().map(|(_, at)| *at).max() {
+            self.redrawn
+                .retain(|(_, at)| latest.saturating_duration_since(*at) < REDRAWN_KEPT);
+        }
         for &(view, at) in due {
             match self.redrawn.iter_mut().find(|(v, _)| *v == view) {
                 Some((_, when)) => *when = at,
@@ -721,6 +732,24 @@ pub fn follow_system<T: 'static>(window: &mut Window, cx: &mut Context<T>) {
 mod tests {
     use super::*;
     use gpui_kit::{AppContext as _, Context, Render, TestAppContext, WindowVisibility, hsla};
+
+    /// The clock remembers when each view was due only as long as it can use it: a view that
+    /// stopped moving (or was closed) leaves the list instead of staying in it for the session.
+    #[test]
+    fn the_clock_forgets_views_that_stopped_moving() {
+        let start = Instant::now();
+        let (a, b) = (EntityId::from(1u64), EntityId::from(2u64));
+        let mut clock = Clock::default();
+        clock.note_redrawn(&[(a, start), (b, start)]);
+        assert_eq!(clock.redrawn.len(), 2);
+        // `a` goes on; `b` stopped.
+        let soon = start + Duration::from_millis(11);
+        clock.note_redrawn(&[(a, soon)]);
+        assert_eq!(clock.redrawn, vec![(a, soon), (b, start)]);
+        let later = start + REDRAWN_KEPT + Duration::from_millis(1);
+        clock.note_redrawn(&[(a, later)]);
+        assert_eq!(clock.redrawn, vec![(a, later)]);
+    }
 
     /// One of each moving thing.
     struct Moving;

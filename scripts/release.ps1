@@ -34,8 +34,10 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
-if (-not $TargetDir) { $TargetDir = Join-Path $root 'target\release-build' }
-$TargetDir = [System.IO.Path]::GetFullPath((Join-Path $root $TargetDir))
+if (-not $TargetDir) { $TargetDir = 'target\release-build' }
+# A relative -TargetDir is taken from the repository root; an absolute one is used as it is.
+if (-not [System.IO.Path]::IsPathRooted($TargetDir)) { $TargetDir = Join-Path $root $TargetDir }
+$TargetDir = [System.IO.Path]::GetFullPath($TargetDir)
 
 $script:problems = 0
 # A failed check: stops the release; in a dry run it is reported and the next check runs.

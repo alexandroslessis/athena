@@ -2,7 +2,7 @@
 //! data, in both themes (`crates/native/src/gallery/`). Polishing happens here, not in the app.
 //!
 //! Flags:
-//! - `--theme <dark|light|one-dark|one-light|t3-dark|t3-light>`: the theme to start with (default `light`).
+//! - `--theme <dark|light|one-dark|one-light|t3-dark|t3-light|delta>`: the theme to start with (default `light`).
 //! - `--quit-after <seconds>`: quit on its own after that long.
 //! - `--dump <file>` (with `--features dev`): write the element dump once the window has drawn.
 //!   With `--features dev`, F12 writes it to `layout-dump.txt` in `ATHENA_HOME`.
@@ -30,6 +30,7 @@ fn main() {
         Some("t3-dark") => ThemeChoice::T3Dark,
         Some("t3-light") => ThemeChoice::T3Light,
         Some("one-light") => ThemeChoice::OneLight,
+        Some("delta") => ThemeChoice::Delta,
         _ => ThemeChoice::DefaultLight,
     };
     // `from_secs_f64` panics on a negative, NaN or huge value; such a flag is ignored.

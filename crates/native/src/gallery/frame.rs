@@ -130,7 +130,7 @@ pub static APP_FRAME: Story = Story {
     name: "app-frame",
     title: "App frame",
     size: (1024., 624.),
-    themes: Themes::T3,
+    themes: Themes::T3AndDelta,
     states: &FRAME_STATES,
     render: |state, window, cx| {
         let mut ui = UiState::default();

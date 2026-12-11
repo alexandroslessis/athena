@@ -534,7 +534,7 @@ mod tests {
         let names: Vec<_> = crate::gallery::all().iter().map(|s| s.name).collect();
         let own: Vec<_> = crate::gallery::all()
             .iter()
-            .filter(|s| s.themes == Themes::T3)
+            .filter(|s| s.themes != Themes::Kit)
             .collect();
         assert!(
             own.len() >= 18,

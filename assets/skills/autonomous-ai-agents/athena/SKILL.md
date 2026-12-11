@@ -128,7 +128,7 @@ Where a change goes:
 - **A bundled skill:** a folder under `assets/skills/<category>/`, embedded into the app by
   `crates/tools/src/skills.rs` and copied into the user's skills folder on every start.
 - **A bundled theme:** `crates/native/assets/themes/` and the list in
-  `crates/native/src/theme/mod.rs`.
+  `crates/native/src/theme/mod.rs` (`DEFAULT_DARK` and `DEFAULT_LIGHT` there name the defaults).
 - **A keyboard shortcut:** the one table in `crates/native/src/keymap.rs` (and the user guide's
   `docs/user/shortcuts.md`, which a test compares with it).
 

@@ -255,9 +255,10 @@ fn general(ctx: &Ctx) -> Vec<GroupSpec> {
     ]
 }
 
-/// The names of t3code's two built-in themes.
-pub const LIGHT_THEME: &str = "Default Light";
-pub const DARK_THEME: &str = "Default Dark";
+/// The themes the colour mode's Light and Dark pin: the ones a light or dark system wears while
+/// no theme is picked (t3code's Default Light, and Delta since 2026-12-11).
+pub const LIGHT_THEME: &str = crate::theme::DEFAULT_LIGHT;
+pub const DARK_THEME: &str = crate::theme::DEFAULT_DARK;
 
 // --- Appearance ---------------------------------------------------------------------------------
 
@@ -309,7 +310,7 @@ fn appearance(ctx: &Ctx) -> Vec<GroupSpec> {
             "Theme",
             vec![
                 RowSpec::new("theme.mode", "Colour mode")
-                    .describe("Follow Windows' light or dark setting, or always use t3code's light or dark theme.")
+                    .describe("Follow Windows' light or dark setting, or always use the light theme (Default Light) or the dark one (Delta).")
                     .choice(&modes, mode),
                 RowSpec::new("theme.pick", "Theme")
                     .describe("t3code's themes, the bundled ones and the theme files in your themes folder.")

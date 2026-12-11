@@ -66,9 +66,15 @@ impl GalleryView {
                 ThemeChoice::T3Light.with_dark(theme.is_dark()),
             ))
             .child(switch(
+                "theme-delta",
+                "Delta",
+                theme == ThemeChoice::Delta,
+                ThemeChoice::Delta,
+            ))
+            .child(switch(
                 "theme-kit",
                 "GPUI Kit",
-                !theme.is_zed() && !theme.is_t3(),
+                !theme.is_zed() && !theme.is_t3() && theme != ThemeChoice::Delta,
                 ThemeChoice::DefaultLight.with_dark(theme.is_dark()),
             ))
             .child(switch(

@@ -132,7 +132,7 @@ pub static THREAD: Story = Story {
     name: "thread",
     title: "Thread: messages",
     size: (760., 600.),
-    themes: Themes::T3,
+    themes: Themes::T3AndDelta,
     states: &MESSAGE_STATES,
     render: cell,
 };
@@ -888,7 +888,7 @@ pub static ACTIVITY: Story = Story {
     name: "thread-activity",
     title: "Thread: a turn that is still running",
     size: (620., 300.),
-    themes: Themes::T3,
+    themes: Themes::T3AndDelta,
     states: &[
         at_rest("thinking"),
         at_rest("producing"),

@@ -75,6 +75,19 @@ accepts it. Upgrade on purpose.
   `assets/themes/` (filled from the vendored Zed by `scripts/vendor_zed.py`, both deleted in
   Phase 9 CP9.1). Gruvbox is not
   bundled: its licence file in Zed's tree still has the `<YEAR> <COPYRIGHT HOLDER>` placeholders.
+- `assets/themes/delta/delta.json` (2026-12-11, v0.5.2; the dark default): a Zed theme file
+  (schema v0.2.0, one dark theme "Delta") that the user supplied, copied unchanged. Its `author`
+  field reads "Sampled from Zed Industries' Delta": the interface colours (surfaces, borders,
+  text, icons, title and tab bars, editor chrome) were sampled from the look of Delta, and the
+  code, terminal, status and player colours are One Dark's (88 of its keys are byte-for-byte One
+  Dark's, from `assets/themes/one/one.json`, MIT, copyright 2014 GitHub Inc.). **Licence not
+  confirmed** (checked 2026-12-11): Delta is not a published theme but Zed Industries' code
+  forge for agents (https://delta.dev, announced at https://zed.dev/blog/introducing-delta);
+  Zed's `assets/themes/` has only `ayu`, `gruvbox`, `one` and `LICENSES`, no Delta, and no theme
+  or extension named Delta was found on zed.dev/extensions or GitHub. So there is no upstream file
+  or `LICENSE` to put beside it: the colour values were sampled by the user from Delta's
+  interface, and the name is Zed Industries' product name. Ask the user before a public release
+  whether to keep the name.
 - `assets/fonts/inter/`: Inter 4.001, static Regular, Bold, Italic and Bold Italic (SIL OFL 1.1,
   `OFL.txt`; copyright The Inter Project Authors), unmodified, taken from t3code's client bundle.
   Decision record: `crates/native/src/theme/fonts.rs`.

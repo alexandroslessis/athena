@@ -291,9 +291,11 @@ the_dump -- --nocapture` prints this one.
 
 **2. Snapshots (images, no tokens unless something changed).** Each story registered in
 `crates/native/src/gallery/mod.rs` (`register_stories!`) is rendered off-screen in each of its
-states, in two themes (`Story::themes`: the CP0.2 and CP2.1 stories keep GPUI Kit's light and dark,
+states, in two or three themes (`Story::themes`: the CP0.2 and CP2.1 stories keep GPUI Kit's light and dark,
 `-light.png` / `-dark.png`; every design-layer and frame story is rendered under t3code's own
-themes, `-t3-light.png` / `-t3-dark.png`), cropped to the story's element, states side by side, and
+themes, `-t3-light.png` / `-t3-dark.png`; the frame, the sidebar, the thread and a running turn
+also under Delta, the app's dark default since v0.5.2, `-delta.png`: `Themes::T3AndDelta`),
+cropped to the story's element, states side by side, and
 compared with `crates/native/snapshots/<story>-<theme>.png` (a pixel counts as changed when a
 channel moves by more than 8). On a difference the test writes `<name>.actual.png` and
 `<name>.diff.png` (changed pixels red over the faded baseline) to `target/claude/snapshots/` and

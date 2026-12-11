@@ -21,7 +21,8 @@ OpenAI-compatible endpoint (a local server such as Ollama, LM Studio or llama.cp
 - **Interface (native, GPUI):** threads and projects in a sidebar, the thread view with tool cards,
   a composer with modes (Manual, Plan, Accept edits, Auto, YOLO; a thread starts in Auto since
   v0.5.2), attachments and a queue, a right panel with diff (its file list and diffs split by a
-  border you drag, remembered since v0.5.2), files and terminal, a command palette, themes, text
+  border you drag, remembered since v0.5.2), files and terminal, a command palette, themes (Delta is the dark default since v0.5.2; the "Thinking" shine
+  is drawn with its own contrast so it shows in every theme), text
   sizes in pixels for the interface, the conversation and code (`Ctrl+=`, `Ctrl+-` and `Ctrl+0`
   change them all, as in Zed), and settings pages for providers, models, budget, tools, sandbox,
   keybindings, memory, skills, staging, review results and usage. The mouse wheel scrolls only the

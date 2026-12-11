@@ -1158,6 +1158,11 @@ fn reasoning_row(
     let key = row.key;
     let toggle = model.clone();
     let muted = palette.muted_foreground.hsla();
+    // While the model thinks, the row wears the shine's base, so the brain and the chevron match
+    // the label the shine sweeps (the base can be dimmer than muted text, where a theme's muted
+    // text is too close to its text for the band to show: `motion::shine_colors`).
+    let (shine_base, shine) = motion::shine_colors(&palette);
+    let ink = if live { shine_base.hsla() } else { muted };
     div()
         .id(("reasoning", key as usize))
         .flex()
@@ -1178,7 +1183,7 @@ fn reasoning_row(
                 .cursor_pointer()
                 .text_size(text::SM.size())
                 .line_height(text::SM.line_height())
-                .text_color(muted)
+                .text_color(ink)
                 .hover(|s| s.text_color(palette.foreground.hsla()))
                 .child(icon(IconName::Brain).with_size(KitSize::Size(px(14.))))
                 .child(if live {
@@ -1186,8 +1191,8 @@ fn reasoning_row(
                     motion::shimmer(
                         ("reasoning-shine", key as usize),
                         reasoning_label(live, duration_ms),
-                        muted,
-                        palette.foreground.hsla(),
+                        shine_base.hsla(),
+                        shine.hsla(),
                     )
                     .into_any_element()
                 } else {

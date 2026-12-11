@@ -230,6 +230,22 @@ pub fn map_style(appearance: Appearance, style: &Style) -> Palette {
             palette.set(token, color);
         }
     }
+    // A theme whose muted text is its text (Delta writes `#cfd1d3` for both) would draw every
+    // secondary label, timestamp and hint as bright as the body: the muted roles take the theme's
+    // muted icon colour instead, when it has one that differs (Delta's `#94989a`), the nearest
+    // "secondary" grey the theme itself names.
+    let text = style.color("text").and_then(Color::parse);
+    let muted = style.color("text.muted").and_then(Color::parse);
+    let icon_muted = style.color("icon.muted").and_then(Color::parse);
+    if let (Some(text), Some(muted), Some(icon_muted)) = (text, muted, icon_muted) {
+        if muted == text && icon_muted != text {
+            for (token, key) in MAPPING {
+                if *key == "text.muted" {
+                    palette.set(token, icon_muted);
+                }
+            }
+        }
+    }
     // The terminal's caret and selection come from the first player, like the editor's.
     if let Some(player) = style.players.first() {
         if let Some(color) = player.cursor.as_deref().and_then(Color::parse) {
@@ -349,6 +365,7 @@ mod tests {
 
     const ONE: &str = include_str!("../../assets/themes/one/one.json");
     const AYU: &str = include_str!("../../assets/themes/ayu/ayu.json");
+    const DELTA: &str = include_str!("../../assets/themes/delta/delta.json");
 
     fn theme<'a>(family: &'a Family, name: &str) -> &'a ZedTheme {
         family
@@ -383,7 +400,7 @@ mod tests {
 
     #[test]
     fn every_bundled_family_parses_with_both_appearances_mapped() {
-        for (name, json) in [("one", ONE), ("ayu", AYU)] {
+        for (name, json) in [("one", ONE), ("ayu", AYU), ("delta", DELTA)] {
             let family = parse_family(json).unwrap_or_else(|e| panic!("{name}: {e:#}"));
             assert!(!family.themes.is_empty(), "{name}");
             for theme in &family.themes {
@@ -491,6 +508,33 @@ mod tests {
         // A theme with no `style` at all is its appearance's defaults (the hover is derived).
         let bare = theme(&family, "Bare Light");
         assert_eq!(bare.palette.background, Palette::light().background);
+    }
+
+    #[test]
+    fn muted_text_equal_to_text_falls_back_to_the_muted_icon_colour() {
+        let family = parse_family(DELTA)
+            .expect("parses");
+        let delta = theme(&family, "Delta");
+        assert_eq!(delta.palette.foreground.hex(), "#cfd1d3");
+        for muted in [
+            delta.palette.muted_foreground,
+            delta.palette.secondary_label,
+            delta.palette.sidebar_muted_foreground,
+            delta.palette.sidebar_secondary_label,
+        ] {
+            assert_eq!(muted.hex(), "#94989a");
+        }
+        // A theme whose muted text differs from its text keeps it (One Dark: `#a9afbc`).
+        let one = parse_family(ONE).expect("parses");
+        assert_eq!(
+            theme(&one, "One Dark").palette.muted_foreground.hex(),
+            "#a9afbc"
+        );
+        // Equal, but no muted icon colour to fall back on: left as the theme wrote it.
+        let json = r##"{"name": "Flat", "themes": [{"name": "Flat", "appearance": "dark",
+            "style": {"text": "#ddddddff", "text.muted": "#ddddddff"}}]}"##;
+        let flat = parse_family(json).expect("parses");
+        assert_eq!(theme(&flat, "Flat").palette.muted_foreground.hex(), "#dddddd");
     }
 
     #[test]

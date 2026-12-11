@@ -334,6 +334,12 @@ The editor agent (`crates/acp`, `athena-acp.exe`, [docs/acp/](acp/README.md)):
   `highlight` section without `syntax` makes the whole config fail ("missing field `syntax`"),
   so `kit::config` adds an empty one; and a theme without a `highlight` keeps the *previous*
   theme's code colours unless `theme::apply` copies Kit's default for the mode in.
+- **Two theme tokens are not guaranteed to differ.** Delta (the dark default since v0.5.2) writes
+  `#cfd1d3` for both `text` and `text.muted`, so `muted_foreground` is `foreground` and a sweep or
+  hover from one to the other shows nothing (the "Thinking" shine vanished). Derive colours that
+  must contrast from a target contrast, as `motion::shine_colors` does, rather than picking two
+  tokens. The loader (`theme/zed.rs`, `map_style`) also gives the muted roles a theme's
+  `icon.muted` when its `text.muted` equals its `text`, so Delta's secondary labels are `#94989a`.
 - **Fonts: name only installed families.** `Fonts::install` adds the bundled Inter and picks the
   first installed family of each stack (`theme/fonts.rs`); Windows draws weight 500 of a family
   that has no Medium as the next heavier face (Segoe: SemiBold), Inter's static files draw 500

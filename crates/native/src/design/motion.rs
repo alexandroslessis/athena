@@ -54,6 +54,7 @@ use gpui_kit::{
 };
 
 use super::icons::icon;
+use super::tokens::{Color, Palette};
 
 /// One turn of the ring (Tailwind's `animate-spin`), and its frames a second: 4° a step, smooth.
 /// A tick redraws only the thread view's own elements and the frame (the layer, CP8.10), so this
@@ -598,7 +599,43 @@ pub fn shine_at(at: usize, len: usize, phase: f32) -> f32 {
     (1. - (at as f32 + 0.5 - centre).abs() / BAND).max(0.)
 }
 
-/// `text` in `base` with a band of `shine` sweeping over it; plain `base` when still.
+/// How far towards the accent ([`Palette::primary`]) the shine's highlight is tinted: a touch of
+/// colour (the user asked for the shine "more vibrant, just a touch", 2026-12-11). More makes the
+/// band read as blue text rather than light, and in a dark theme any tint also dims it a little.
+pub const SHINE_TINT: f32 = 0.15;
+/// The least WCAG contrast between the shine's highlight and the text it sweeps. t3code's dark
+/// had 2.4 before the tint (muted `#a1a1a1` under `#f5f5f5`), Zed's One Dark 1.7 and Delta 1.0
+/// (invisible); 2.0 keeps the band plain in every bundled theme without the resting label
+/// looking disabled.
+pub const SHINE_CONTRAST: f32 = 2.0;
+
+/// The shine's two colours for `palette`: the text it sweeps (`base`) and the band's highlight,
+/// as painted over the canvas, `(base, highlight)`.
+///
+/// t3code sweeps muted text with the foreground; a theme can make the two the same (Zed's Delta
+/// writes `#cfd1d3` for both `text` and `text.muted`), and then the band cannot be seen. So the
+/// colours are derived with a guaranteed contrast instead of trusting two tokens to differ: the
+/// highlight is the foreground tinted [`SHINE_TINT`] towards the accent, and the base is the
+/// muted text, moved towards the canvas in steps of 5% until it is [`SHINE_CONTRAST`] away from
+/// the highlight (it stays as the theme wrote it where it already is, as in t3code's light).
+pub fn shine_colors(palette: &Palette) -> (Color, Color) {
+    use super::button::contrast;
+    let canvas = palette.background;
+    let highlight = palette
+        .foreground
+        .over(canvas)
+        .mix(palette.primary.over(canvas), SHINE_TINT);
+    let muted = palette.muted_foreground.over(canvas);
+    let base = (0..=20)
+        .map(|step| muted.mix(canvas, step as f32 * 0.05))
+        .find(|base| contrast(*base, highlight) >= SHINE_CONTRAST)
+        // A theme whose text is its canvas has no contrast to find: the canvas is the farthest.
+        .unwrap_or(canvas);
+    (base, highlight)
+}
+
+/// `text` in `base` with a band of `shine` sweeping over it; plain `base` when still. Take the
+/// colours from [`shine_colors`].
 pub fn shimmer(
     id: impl Into<ElementId>,
     text: impl Into<SharedString>,
@@ -927,6 +964,81 @@ mod tests {
         };
         assert!(brightest(0.35) < brightest(0.5));
         assert!(brightest(0.5) < brightest(0.65));
+    }
+
+    #[test]
+    fn the_shine_can_be_seen_in_every_theme_athena_ships() {
+        use super::super::button::contrast;
+        use crate::theme::Themes;
+        for theme in Themes::new(Vec::new()).all() {
+            let (base, highlight) = shine_colors(&theme.palette);
+            let seen = contrast(base, highlight);
+            eprintln!(
+                "{:<14} base {} highlight {} contrast {seen:.2}",
+                theme.name,
+                base.hex(),
+                highlight.hex()
+            );
+            assert!(seen >= SHINE_CONTRAST, "{}: {seen:.2}", theme.name);
+            // The base still reads as text: it is not the canvas.
+            assert!(
+                contrast(base, theme.palette.background) > 2.,
+                "{}: base {} on {}",
+                theme.name,
+                base.hex(),
+                theme.palette.background.hex()
+            );
+        }
+    }
+
+    #[test]
+    fn muted_text_as_bright_as_text_gets_a_dimmer_base_and_t3codes_keep_theirs() {
+        use crate::theme::Themes;
+        let themes = Themes::new(Vec::new());
+        // Delta as its file writes it, muted text equal to text (the loader now maps Delta's
+        // muted roles to its muted icon colour, `theme::zed`, but a user's theme may not have one).
+        let mut flat = themes.find("Delta").expect("bundled").palette.clone();
+        flat.muted_foreground = flat.foreground;
+        let (base, highlight) = shine_colors(&flat);
+        assert_ne!(base, flat.muted_foreground);
+        assert!(contrast_of(base, highlight) >= SHINE_CONTRAST);
+        // Delta's text #cfd1d3 with 15% of its accent #70a1ea.
+        assert_eq!(highlight.hex(), "#c1cad6");
+        // Delta as loaded: the base is its muted grey, dimmed until the band shows.
+        let delta = &themes.find("Delta").expect("bundled").palette;
+        let (base, _) = shine_colors(delta);
+        eprintln!("delta base {}", base.hex());
+        assert!(
+            (0..=20).any(|s| base == delta.muted_foreground.mix(delta.background, s as f32 * 0.05)),
+            "{}",
+            base.hex()
+        );
+        // t3code's light keeps its muted text; its dark moves it a step at most.
+        let light = Palette::light();
+        assert_eq!(shine_colors(&light).0, light.muted_foreground);
+        let dark = Palette::dark();
+        let (base, _) = shine_colors(&dark);
+        assert!(
+            [0., 0.05, 0.1]
+                .iter()
+                .any(|t| base == dark.muted_foreground.mix(dark.background, *t)),
+            "{}",
+            base.hex()
+        );
+    }
+
+    fn contrast_of(a: Color, b: Color) -> f32 {
+        super::super::button::contrast(a, b)
+    }
+
+    #[test]
+    fn a_theme_with_no_contrast_at_all_still_gets_a_base() {
+        let mut palette = Palette::dark();
+        palette.foreground = palette.background;
+        palette.muted_foreground = palette.background;
+        palette.primary = palette.background;
+        let (base, _) = shine_colors(&palette);
+        assert_eq!(base, palette.background);
     }
 
     #[test]

@@ -147,6 +147,19 @@ impl Color {
         }
     }
 
+    /// `self` moved `t` (0 to 1) of the way towards `other`, channel by channel, alpha included:
+    /// `mix(other, 0.)` is `self`, `mix(other, 1.)` is `other`.
+    pub fn mix(self, other: Color, t: f32) -> Color {
+        let t = t.clamp(0., 1.);
+        let mix = |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * t).round() as u8;
+        Color {
+            r: mix(self.r, other.r),
+            g: mix(self.g, other.g),
+            b: mix(self.b, other.b),
+            a: mix(self.a, other.a),
+        }
+    }
+
     /// The GPUI colour.
     pub fn gpui_rgba(self) -> Rgba {
         rgba(u32::from_be_bytes([self.r, self.g, self.b, self.a]))

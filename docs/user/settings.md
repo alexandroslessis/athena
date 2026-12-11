@@ -9,14 +9,18 @@ says when it takes effect ("Applies from the next turn").
 
 **Settings ▸ Appearance**:
 
-- **Colour mode:** **System** follows Windows' light or dark setting; **Light** and **Dark** always
-  use that one.
+- **Colour mode:** **System** (the default) follows Windows' light or dark setting: **Delta** when
+  Windows is dark, **Default Light** when it is light. **Light** always uses Default Light and
+  **Dark** always uses Delta. Delta has no light version, so a light Windows keeps Default Light.
+  A theme you picked yourself stays picked.
 - **Theme:** any theme Athena knows: its own **Default Light** and **Default Dark**, the bundled
-  **One** (One Dark, One Light) and **Ayu** (Ayu Dark, Ayu Light, Ayu Mirage), and your own.
+  **Delta** (dark), **One** (One Dark, One Light) and **Ayu** (Ayu Dark, Ayu Light, Ayu Mirage),
+  and your own. A theme file of yours named "Delta" replaces the bundled one.
   `Ctrl+Alt+Shift+A` (**Cycle theme**) steps through them.
 - **Your themes folder:** Athena reads Zed theme files (`.json`) from `%APPDATA%\athena\themes`.
   **Open folder** opens it; drop a theme file in and it shows in the list, and Athena re-reads a
-  file when it changes. A file that cannot be read is skipped.
+  file when it changes. A file that cannot be read is skipped. A theme whose `text.muted` is the
+  same colour as its `text` gets its `icon.muted` colour for secondary text instead.
 - **Interface text**, **Conversation text** and **Code text:** the size of each kind of text in
   pixels, set with **-** and **+** and applied at once. **Interface text** (14 px by default, 11 to
   20) is the sidebar, the title bar, menus, buttons and the settings; **Conversation text** (14 px,

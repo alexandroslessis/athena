@@ -4,8 +4,8 @@
 //! throwaway window of CP0.1 is still there with `--spike`.
 //!
 //! Flags of the app:
-//! - `--theme <name>`: wear that theme (`"Default Dark"`, `"One Light"`, a user file's) instead of
-//!   the remembered one.
+//! - `--theme <name>`: wear that theme (`"Delta"`, `"Default Dark"`, `"One Light"`, a user
+//!   file's) instead of the remembered one.
 //! - `--fixture`: fake projects and threads, no core and no app lock (for looking and testing).
 //! - `--dev` (DEV ONLY): with `--fixture`, a prompt sent from the composer replays the recorded
 //!   turn; `--dev-send` needs it. `--dev-provider <url>` sends the prompts (the composer's too) to
@@ -22,7 +22,7 @@
 //! Flags of `--spike` (for measuring, CP0.1 step 4):
 //! - `--no-stream`: don't start the timer that streams text into the last message (idle memory).
 //! - `--quit-after <seconds>`: quit on its own after that long.
-//! - `--theme <dark|light|one-dark|one-light|t3-dark|t3-light>`: the theme to start with (default `dark`).
+//! - `--theme <dark|light|one-dark|one-light|t3-dark|t3-light|delta>`: the theme to start with (default `dark`).
 //! - `--dump <file>` (with `--features dev`): write the element dump once the window has drawn
 //!   (`docs/TESTING.md`, *Native UI*). With `--features dev`, F12 writes it to `layout-dump.txt`
 //!   in `ATHENA_HOME`.
@@ -65,6 +65,7 @@ fn main() {
         Some("t3-dark") => ThemeChoice::T3Dark,
         Some("t3-light") => ThemeChoice::T3Light,
         Some("one-light") => ThemeChoice::OneLight,
+        Some("delta") => ThemeChoice::Delta,
         _ => ThemeChoice::DefaultDark,
     };
     let dump = athena_native::dev::dump_flag(&args);

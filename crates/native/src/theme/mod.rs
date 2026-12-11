@@ -9,6 +9,13 @@
 //! from [`DesignTheme::palette`] (our tokens) or, for Kit's own components, from Kit's `Theme`,
 //! which [`apply`] keeps in step.
 //!
+//! **Defaults** ([`Themes::default_for`], used while the user has picked no theme, so the window
+//! follows Windows' light or dark): Delta ([`DEFAULT_DARK`]) on a dark system, t3code's Default
+//! Light on a light one. Delta has no light variant, and a dark theme on a light system would
+//! ignore the system setting the user asked Athena to follow, so light keeps t3code's. (Delta is the
+//! dark default since 2026-12-11, the user's request; before, both defaults were t3code's.) A
+//! saved theme always wins.
+//!
 //! The user's folder is read at start ([`Themes::load`]) and watched ([`watch_user_themes`]); a
 //! theme that disappears while it is in use keeps being worn until another is picked.
 //!
@@ -32,13 +39,24 @@ pub use fonts::Fonts;
 
 use crate::design::tokens::{Appearance, Palette};
 
-/// The bundled Zed theme families, as Zed ships them: One (`One Dark`, `One Light`; Zed's port of
-/// Atom's One, MIT, copyright GitHub Inc., `assets/themes/one/LICENSE`) and Ayu (MIT, copyright
-/// Ike Ku, `assets/themes/ayu/LICENSE`).
+/// The bundled Zed theme families: One (`One Dark`, `One Light`; Zed's port of Atom's One, MIT,
+/// copyright GitHub Inc., `assets/themes/one/LICENSE`) and Ayu (MIT, copyright Ike Ku,
+/// `assets/themes/ayu/LICENSE`), as Zed ships them, and Delta (one dark theme; the file the user
+/// supplied, its interface colours sampled from Zed's Delta, the rest One Dark's; provenance in
+/// `vendor/SOURCES.md`).
 const BUNDLED: &[(&str, &str)] = &[
     ("one", include_str!("../../assets/themes/one/one.json")),
     ("ayu", include_str!("../../assets/themes/ayu/ayu.json")),
+    (
+        "delta",
+        include_str!("../../assets/themes/delta/delta.json"),
+    ),
 ];
+
+/// The theme worn on a dark system while no theme is picked (bundled, [`BUNDLED`]).
+pub const DEFAULT_DARK: &str = "Delta";
+/// The theme worn on a light system while no theme is picked (t3code's, built in).
+pub const DEFAULT_LIGHT: &str = "Default Light";
 
 /// Where a theme comes from.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -142,14 +160,18 @@ impl Themes {
         self.list.iter().find(|t| t.name == name)
     }
 
-    /// t3code's theme for `appearance`.
+    /// The theme worn for `appearance` while none is picked: [`DEFAULT_DARK`] or
+    /// [`DEFAULT_LIGHT`] (see the module header for why light stays t3code's).
     pub fn default_for(&self, appearance: Appearance) -> &ThemeDef {
-        let name = match appearance {
-            Appearance::Light => "Default Light",
-            Appearance::Dark => "Default Dark",
+        let (name, builtin) = match appearance {
+            Appearance::Light => (DEFAULT_LIGHT, "Default Light"),
+            Appearance::Dark => (DEFAULT_DARK, "Default Dark"),
         };
-        // The built-in names can be overridden by a user file but never removed.
-        self.find(name).unwrap_or(&self.list[0])
+        // A bundled theme that failed to parse is skipped (a bug the tests catch); t3code's
+        // built-in names can be overridden by a user file but never removed.
+        self.find(name)
+            .or_else(|| self.find(builtin))
+            .unwrap_or(&self.list[0])
     }
 }
 
@@ -345,7 +367,8 @@ pub fn watch_user_themes(dir: PathBuf, seen: folder::Fingerprint, cx: &mut App) 
     cx.set_global(UserThemeWatch(task));
 }
 
-/// A theme to switch to in the spike and the gallery: GPUI Kit's own, Zed's One, or t3code's.
+/// A theme to switch to in the spike and the gallery: GPUI Kit's own, Zed's One, t3code's, or
+/// Delta (the app's dark default).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ThemeChoice {
     /// GPUI Kit's default dark theme.
@@ -360,17 +383,21 @@ pub enum ThemeChoice {
     T3Dark,
     /// t3code's light theme.
     T3Light,
+    /// Delta, the bundled dark theme a dark system wears by default ([`DEFAULT_DARK`]). It has no
+    /// light variant: its light is t3code's, as in the app.
+    Delta,
 }
 
 impl ThemeChoice {
     /// Every theme, in the order the spike lists them.
-    pub const ALL: [ThemeChoice; 6] = [
+    pub const ALL: [ThemeChoice; 7] = [
         Self::DefaultDark,
         Self::DefaultLight,
         Self::OneDark,
         Self::OneLight,
         Self::T3Dark,
         Self::T3Light,
+        Self::Delta,
     ];
 
     /// The name shown on the theme's button.
@@ -382,6 +409,7 @@ impl ThemeChoice {
             Self::OneLight => "One Light",
             Self::T3Dark => "Default Dark",
             Self::T3Light => "Default Light",
+            Self::Delta => "Delta",
         }
     }
 
@@ -395,12 +423,16 @@ impl ThemeChoice {
             Self::OneLight => "one-light",
             Self::T3Dark => "t3-dark",
             Self::T3Light => "t3-light",
+            Self::Delta => "delta",
         }
     }
 
     /// Whether it is a dark theme.
     pub fn is_dark(self) -> bool {
-        matches!(self, Self::DefaultDark | Self::OneDark | Self::T3Dark)
+        matches!(
+            self,
+            Self::DefaultDark | Self::OneDark | Self::T3Dark | Self::Delta
+        )
     }
 
     /// Whether it is one of Zed's (One).
@@ -413,9 +445,17 @@ impl ThemeChoice {
         matches!(self, Self::T3Dark | Self::T3Light)
     }
 
-    /// The same family (GPUI Kit, Zed One or t3code) in light or dark.
+    /// The same family (GPUI Kit, Zed One or t3code) in light or dark; Delta's light is t3code's
+    /// (what a light system wears instead of it).
     pub fn with_dark(self, dark: bool) -> Self {
         match (self.is_zed(), self.is_t3(), dark) {
+            _ if self == Self::Delta => {
+                if dark {
+                    Self::Delta
+                } else {
+                    Self::T3Light
+                }
+            }
             (true, _, false) => Self::OneLight,
             (true, _, true) => Self::OneDark,
             (_, true, false) => Self::T3Light,
@@ -432,6 +472,7 @@ impl ThemeChoice {
             Self::OneLight => Some("One Light"),
             Self::T3Dark => Some("Default Dark"),
             Self::T3Light => Some("Default Light"),
+            Self::Delta => Some(DEFAULT_DARK),
             _ => None,
         }
     }
@@ -473,10 +514,7 @@ mod tests {
         assert_eq!(&names[..2], ["Default Light", "Default Dark"]);
         assert!(names.contains(&"One Dark") && names.contains(&"One Light"));
         assert!(names.contains(&"Ayu Dark"), "{names:?}");
-        assert_eq!(
-            themes.default_for(Appearance::Dark).palette,
-            Palette::dark()
-        );
+        assert!(names.contains(&"Delta"), "{names:?}");
         assert_eq!(
             themes.default_for(Appearance::Light).source,
             Source::Builtin
@@ -489,6 +527,38 @@ mod tests {
     }
 
     #[test]
+    fn with_no_theme_picked_a_dark_system_wears_delta_and_a_light_one_t3codes_light() {
+        let themes = Themes::new(Vec::new());
+        let dark = themes.default_for(Appearance::Dark);
+        assert_eq!(dark.name, "Delta");
+        assert_eq!(dark.source, Source::Bundled);
+        assert!(dark.appearance.is_dark());
+        // Delta's own canvas and text, mapped from its file.
+        assert_eq!(dark.palette.background.hex(), "#101315");
+        assert_eq!(dark.palette.foreground.hex(), "#cfd1d3");
+        let light = themes.default_for(Appearance::Light);
+        assert_eq!(light.name, "Default Light");
+        assert_eq!(light.palette, Palette::light());
+        // t3code's dark is still offered by name.
+        assert_eq!(
+            themes.find("Default Dark").map(|t| &t.palette),
+            Some(&Palette::dark())
+        );
+    }
+
+    #[test]
+    fn a_user_file_named_delta_replaces_the_bundled_default() {
+        let mut mine = ThemeDef::default_dark();
+        mine.name = "Delta".into();
+        mine.source = Source::User("delta.json".into());
+        let themes = Themes::new(vec![mine]);
+        assert_eq!(
+            themes.default_for(Appearance::Dark).source,
+            Source::User("delta.json".into())
+        );
+    }
+
+    #[test]
     fn a_user_theme_with_a_known_name_replaces_it_and_a_new_one_is_added() {
         let mut mine = ThemeDef::default_dark();
         mine.palette.background = crate::design::tokens::Color::rgb(0x101010);
@@ -498,7 +568,8 @@ mod tests {
         let themes = Themes::new(vec![mine, other]);
         assert_eq!(
             themes
-                .default_for(Appearance::Dark)
+                .find("Default Dark")
+                .expect("built in")
                 .palette
                 .background
                 .hex(),
@@ -531,6 +602,7 @@ mod tests {
             assert_eq!(choice.with_dark(true).is_zed(), choice.is_zed());
             assert_eq!(choice.with_dark(true).is_t3(), choice.is_t3());
         }
+        assert_eq!(ThemeChoice::Delta.with_dark(false), ThemeChoice::T3Light);
         let slugs: std::collections::HashSet<_> = ThemeChoice::ALL.map(ThemeChoice::slug).into();
         assert_eq!(slugs.len(), ThemeChoice::ALL.len());
     }

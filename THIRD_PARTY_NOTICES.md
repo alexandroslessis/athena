@@ -34,6 +34,7 @@ folder.
 | The Zed logo path (`crates/native/assets/icons/editor-zed.svg`), from t3code's `Icons.tsx`, © T3 Tools Inc. The Zed name and logo belong to Zed Industries, Inc. | The "Open in Zed" icon of the thread details card | MIT (t3code's file) | `licenses/MIT-t3code.txt` |
 | One theme, © 2014 GitHub Inc. (Zed's port of Atom's One) | A color theme | MIT | `crates/native/assets/themes/one/LICENSE` |
 | Ayu theme, © 2016 Ike Ku | A color theme | MIT | `crates/native/assets/themes/ayu/LICENSE` |
+| Delta theme (`crates/native/assets/themes/delta/delta.json`): interface colours sampled from Zed Industries' Delta; code and terminal colours from the One theme above | A color theme | None published: Delta is Zed Industries' product (delta.dev), not a released theme; the colours were sampled from its interface (`vendor/SOURCES.md`); the One colours are MIT | `crates/native/assets/themes/one/LICENSE` (the One colours) |
 
 The layout of the native app follows t3code (MIT, © T3 Tools Inc.) as structure, sizes and colour
 values; no code of it is included, except the short pieces of data named above and the rule that sorts

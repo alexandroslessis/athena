@@ -99,7 +99,7 @@ pub static SIDEBAR: Story = Story {
     name: "sidebar",
     title: "Sidebar",
     size: (1400., 640.),
-    themes: Themes::T3,
+    themes: Themes::T3AndDelta,
     states: &ROW_STATES,
     render: cell,
 };

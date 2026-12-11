@@ -56,23 +56,33 @@ pub struct Story {
 
 /// Which light and dark theme a story's snapshots are taken in. The CP0.2 and CP2.1 stories
 /// (the Kit button, the token swatches) keep GPUI Kit's own themes, which their baselines were
-/// made under; every story of the design layer is checked under t3code's two themes, the ones the
-/// app wears (`-t3-light.png`, `-t3-dark.png`).
+/// made under; every story of the design layer is checked under t3code's two themes
+/// (`-t3-light.png`, `-t3-dark.png`). Delta became the app's dark default after those baselines
+/// were made (2026-12-11); rather than re-take every dark baseline, a few stories that show the
+/// whole look (the frame, the sidebar, the thread, a running turn's shine) are also checked
+/// under Delta (`-delta.png`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Themes {
     /// GPUI Kit's default light and dark (`-light.png`, `-dark.png`).
     Kit,
     /// t3code's default light and dark (`-t3-light.png`, `-t3-dark.png`).
     T3,
+    /// t3code's two, then Delta, the dark default (`-delta.png`).
+    T3AndDelta,
 }
 
 impl Themes {
-    /// The light and the dark theme.
-    pub fn pair(self) -> [crate::theme::ThemeChoice; 2] {
+    /// The themes, light first.
+    pub fn choices(self) -> &'static [crate::theme::ThemeChoice] {
         use crate::theme::ThemeChoice;
         match self {
-            Themes::Kit => [ThemeChoice::DefaultLight, ThemeChoice::DefaultDark],
-            Themes::T3 => [ThemeChoice::T3Light, ThemeChoice::T3Dark],
+            Themes::Kit => &[ThemeChoice::DefaultLight, ThemeChoice::DefaultDark],
+            Themes::T3 => &[ThemeChoice::T3Light, ThemeChoice::T3Dark],
+            Themes::T3AndDelta => &[
+                ThemeChoice::T3Light,
+                ThemeChoice::T3Dark,
+                ThemeChoice::Delta,
+            ],
         }
     }
 }

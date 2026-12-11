@@ -186,7 +186,7 @@ fn every_story_matches_its_snapshot() {
     // `SNAPSHOT_ONLY=<substring>` renders only the stories whose name holds it (a change in work).
     let only = std::env::var("SNAPSHOT_ONLY").unwrap_or_default();
     for story in all().iter().filter(|s| s.name.contains(&only)) {
-        for theme in story.themes.pair() {
+        for &theme in story.themes.choices() {
             let name = format!("{}-{}", story.name, theme.slug());
             progress(&name);
             let actual = render_story(&mut cx, story, theme);
@@ -249,7 +249,7 @@ fn other_scales_are_rendered_for_review() {
         let out = output_dir().join(format!("scale-{}", (scale * 100.) as u32));
         std::fs::create_dir_all(&out).expect("create the output folder");
         for story in all() {
-            for theme in story.themes.pair() {
+            for &theme in story.themes.choices() {
                 let name = format!("{}-{}", story.name, theme.slug());
                 progress(&format!("{name} at {scale}"));
                 render_story_at(&mut cx, story, theme, Some(scale))

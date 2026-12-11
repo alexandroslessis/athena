@@ -7,8 +7,9 @@
 //! hover shapes of CP8.2.5, as in t3code's `details-*` screenshots: `hover-label` (the pointer on
 //! the "Open in Zed" part: the whole rectangle lit a little, the part under it more), `hover-chevron`
 //! (the same on the chevron), `hover-branch` and `hover-changes` (rows with one part), `menu` (the
-//! chevron clicked: the editor menu open, the chevron kept lit), and `changes-tip` (the Changes
-//! tooltip, drawn beside the card). t3code's two themes.
+//! chevron clicked: the editor menu open, the chevron kept lit), `menu-editors` (the same menu on a
+//! machine with many editors, the default one, Cursor, chosen in Settings), and `changes-tip` (the
+//! Changes tooltip, drawn beside the card). t3code's two themes.
 //!
 //! Each card lives in the story window's element state (`use_keyed_state`), so its model reads
 //! survive the frames the harness draws.
@@ -17,7 +18,7 @@ use std::sync::Arc;
 
 use gpui_kit::{
     AnyElement, App, AppContext as _, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Styled as _, Window, div, px,
+    ParentElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 
 use super::{Interaction, State, Story, Themes};
@@ -33,6 +34,7 @@ use crate::{
         details_tip,
         header_data::{ChangesRow, GitState, GitSummary, HeaderInfo},
     },
+    settings::editor::{Editor, EditorChoice},
 };
 
 const fn at_rest(name: &'static str) -> State {
@@ -46,7 +48,7 @@ const fn on(name: &'static str, interaction: Interaction) -> State {
     State { name, interaction }
 }
 
-const STATES: [State; 9] = [
+const STATES: [State; 10] = [
     at_rest("default"),
     at_rest("edge"),
     on("hover-label", Interaction::Hover("details-open")),
@@ -54,6 +56,7 @@ const STATES: [State; 9] = [
     on("hover-branch", Interaction::Hover("details-branch")),
     on("hover-changes", Interaction::Hover("details-changes")),
     on("menu", Interaction::Click("details-open-menu")),
+    on("menu-editors", Interaction::Click("details-open-menu")),
     at_rest("changes-tip"),
     at_rest("changes-tip-small"),
 ];
@@ -156,10 +159,21 @@ fn cards(state: &str) -> Vec<Card> {
     }
 }
 
+/// A machine with many editors (`menu-editors`), as `athena_core::editors` lists them.
+pub fn many_editors() -> Vec<EditorChoice> {
+    ["zed", "vscode", "cursor", "windsurf", "vscode-insiders", "sublime", "idea", "visualstudio"]
+        .into_iter()
+        .map(EditorChoice::known)
+        .collect()
+}
+
 /// The card of one description, over the fixture thread `t1`.
-fn make(card: &Card, cx: &mut App) -> Entity<ThreadDetails> {
+fn make(card: &Card, many: bool, cx: &mut App) -> Entity<ThreadDetails> {
     let snapshot = fixture::snapshot();
     let backend = FixtureBackend::new(snapshot.clone());
+    if many {
+        backend.set_editors(many_editors());
+    }
     backend.set_header("t1", card.info.clone());
     let mut controls = FixtureBackend::default_controls();
     controls.context = card.context;
@@ -167,6 +181,9 @@ fn make(card: &Card, cx: &mut App) -> Entity<ThreadDetails> {
     let app = cx.new(|cx| {
         AppModel::with_snapshot(Arc::clone(&backend) as _, snapshot, cx).with_clock(|| NOW_MS)
     });
+    if many {
+        app.update(cx, |app, _| app.set_editor(Editor::app("cursor")));
+    }
     app.update(cx, |app, cx| app.open("t1", cx));
     let thread = app
         .read(cx)
@@ -214,7 +231,7 @@ fn cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
             crate::keymap::bind(cx);
             cards(name)
                 .iter()
-                .map(|card| make(card, cx))
+                .map(|card| make(card, name == "menu-editors", cx))
                 .collect::<Vec<_>>()
         },
     );
@@ -235,6 +252,8 @@ fn cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
         .flex()
         .flex_col()
         .gap(px(12.))
+        // Room under the card for the long menu (the story is as tall as what it draws).
+        .when(name == "menu-editors", |d| d.min_h(px(380.)))
         .children(rows)
         .probe()
         .into_any_element()
@@ -323,6 +342,35 @@ mod tests {
             assert!(l.bounds("story").contains(&explorer.center()));
             assert!(alpha(&l, "details-open-chevron") > 0, "the chevron stays lit");
         }
+    }
+
+    /// Many editors found: every one in the menu, in the order found, then File Explorer, each
+    /// row the menu's height; Cursor, chosen in Settings, is the default (the button names it).
+    #[core::prelude::v1::test]
+    fn the_menu_lists_every_editor_found() {
+        let mut cx = headless_app();
+        let l = open(&mut cx, "menu-editors", ThemeChoice::T3Dark);
+        let rows: Vec<_> = l
+            .dump()
+            .entries
+            .iter()
+            .filter(|e| e.role.as_deref() == Some("MenuItem"))
+            .map(|e| (e.label.clone().unwrap_or_default(), e.bounds))
+            .collect();
+        let names: Vec<&str> = rows.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "Zed", "VS Code", "Cursor", "Windsurf", "VS Code Insiders", "Sublime Text",
+                "IntelliJ IDEA", "Visual Studio", "File Explorer"
+            ]
+        );
+        let row = crate::design::menu::row_height().as_f32();
+        for (name, bounds) in &rows {
+            assert_eq!(bounds.size.height.as_f32(), row, "{name}");
+            assert!(l.bounds("story").contains(&bounds.center()), "{name} inside the story");
+        }
+        assert_eq!(l.get("details-open").unwrap().label.as_deref(), Some("Open in Cursor"));
     }
 
     /// The Changes tooltip: the label, then the table with the kinds that have changes in the

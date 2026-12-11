@@ -34,6 +34,7 @@
 //! the branch is in the header), the stash menu. The context meter is not here: it moved to the
 //! thread details card, as in t3code (CP8.2, [`crate::thread::details`]).
 
+use crate::design::menu;
 use crate::menu::FieldMenu as _;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -1643,7 +1644,7 @@ impl ComposerView {
                     .h(px(32.))
                     .px(px(12.))
                     .flex_shrink_0()
-                    .rounded(radius::MD)
+                    .rounded(menu::LIST.row_radius())
                     .cursor_pointer()
                     .text_size(text::SM.size())
                     .text_color(palette.foreground.hsla())
@@ -1689,7 +1690,7 @@ impl ComposerView {
                 .justify_between()
                 .h(px(32.))
                 .px(px(12.))
-                .rounded(radius::MD)
+                .rounded(menu::LIST.row_radius())
                 .cursor_pointer()
                 .text_size(text::SM.size())
                 .text_color(palette.foreground.hsla())
@@ -1718,7 +1719,7 @@ impl ComposerView {
             .w(px(PICKER_WIDTH))
             .h(px(PICKER_HEIGHT))
             .overflow_hidden()
-            .rounded(radius::XL)
+            .rounded(menu::LIST.radius)
             .border_1()
             // t3code's popovers are `dropdown-glass` (the panel tokens), not `--border`.
             .border_color(palette.panel_edge.hsla())
@@ -1751,7 +1752,7 @@ impl ComposerView {
                             .flex_col()
                             .flex_1()
                             .min_h_0()
-                            .p(px(4.))
+                            .p(menu::LIST.inset)
                             .overflow_y_scroll()
                             .children(rows)
                             .when_some(status, |d, status| {
@@ -1775,7 +1776,7 @@ impl ComposerView {
                     .flex_col()
                     .w(px(180.))
                     .flex_shrink_0()
-                    .p(px(4.))
+                    .p(menu::LIST.inset)
                     .border_l_1()
                     .border_color(palette.border.hsla())
                     .child(

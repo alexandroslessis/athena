@@ -1683,7 +1683,7 @@ mod details {
         // Another editor, once (the menu's entries): the setting stays.
         let details = card_entity(&mut rig);
         rig.cx.update(|cx| {
-            details.update(cx, |d, cx| d.open_with(Some(Editor::VsCode), cx))
+            details.update(cx, |d, cx| d.open_with(Some(Editor::app("vscode")), cx))
         });
         rig.settle();
         assert_eq!(rig.backend.folder_ops(), ["open t1 auto", "open t1 vscode"]);
@@ -1695,9 +1695,11 @@ mod details {
         assert_eq!(EditorChoice::zed().icon, EditorIcon::Zed);
         let app = rig.app.clone();
         for (setting, name) in [
-            (Editor::VsCode, "Open in VS Code"),
+            (Editor::app("vscode"), "Open in VS Code"),
             (Editor::System, "Open in File Explorer"),
-            (Editor::Zed, "Open in Zed"),
+            (Editor::app("zed"), "Open in Zed"),
+            // Chosen but not found on this machine: what Automatic opens, named.
+            (Editor::app("cursor"), "Open in Zed"),
         ] {
             rig.cx.update(|cx| app.update(cx, |m, _| m.set_editor(setting)));
             let ws = rig.workspace.clone();
@@ -1708,6 +1710,24 @@ mod details {
                 Some(name)
             );
         }
+    }
+
+    /// Opening the editor menu looks for the editors again: one installed meanwhile is in the
+    /// menu from then on.
+    #[core::prelude::v1::test]
+    fn opening_the_editor_menu_looks_for_the_editors_again() {
+        use crate::settings::editor::EditorChoice;
+        let mut rig = rig_card(LARGE, None);
+        let before = rig.backend.editor_refreshes();
+        rig.backend.set_editors(vec![EditorChoice::known("cursor")]);
+        rig.click("details-open-menu");
+        assert_eq!(rig.backend.editor_refreshes(), before + 1);
+        // The button names the editor found now.
+        card_notify(&mut rig);
+        assert_eq!(
+            rig.layout().get("details-open").unwrap().label.as_deref(),
+            Some("Open in Cursor")
+        );
     }
 
     fn card_notify(rig: &mut Rig) {

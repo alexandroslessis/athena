@@ -89,6 +89,8 @@ pub enum ModelEvent {
     Waiting { session: String },
     /// A thread waits no more (its last request was answered or settled).
     Resumed { session: String },
+    /// The editors found on this machine changed (an open Settings screen lists them again).
+    EditorsFound,
 }
 
 /// What a toast's action opens.
@@ -172,9 +174,12 @@ pub struct AppModel {
     first_prompt: Option<FirstPrompt>,
     /// The editor "open in editor" starts (Settings ▸ General), handed to every backend.
     editor: Editor,
-    /// The editors found on this machine (read once when the backend is attached): the details
-    /// card's "Open in" button and its menu.
+    /// The editors found on this machine (read when the backend is attached, again when the
+    /// "Open in" menu or Settings opens): the details card's "Open in" button and its menu, and
+    /// Settings' editor list.
     editors: Vec<EditorChoice>,
+    /// A look for the editors is under way.
+    editors_reading: bool,
     /// The skills curator's run, from the core's `CuratorStarted` and `CuratorFinished` events
     /// (Settings ▸ Maintenance shows it).
     curator: CuratorRun,
@@ -235,6 +240,7 @@ impl AppModel {
             open_when_listed: None,
             editor: Editor::default(),
             editors: Vec::new(),
+            editors_reading: false,
             curator: CuratorRun::default(),
             reviews: Vec::new(),
             learning_revision: 0,
@@ -324,8 +330,42 @@ impl AppModel {
             }));
         }
         backend.set_editor(self.editor.clone());
-        self.editors = backend.editors();
+        let known = backend.editors_known();
         self.backend = Some(backend);
+        match known {
+            Some(editors) => self.editors = editors,
+            None => self.read_editors(false, cx),
+        }
+    }
+
+    /// Looks for the editors on this machine again, in the background (the "Open in" menu
+    /// opening, Settings opening): one installed meanwhile shows up, one removed goes.
+    pub fn refresh_editors(&mut self, cx: &mut Context<Self>) {
+        self.read_editors(true, cx);
+    }
+
+    fn read_editors(&mut self, refresh: bool, cx: &mut Context<Self>) {
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        if self.editors_reading {
+            return;
+        }
+        self.editors_reading = true;
+        cx.spawn(async move |this, cx| {
+            let found = cx
+                .background_spawn(async move { backend.editors(refresh) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.editors_reading = false;
+                if this.editors != found {
+                    this.editors = found;
+                    cx.emit(ModelEvent::EditorsFound);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// The editor "open in editor" starts; given to the backend now and to any later one.
@@ -341,7 +381,7 @@ impl AppModel {
         &self.editor
     }
 
-    /// The editors found on this machine (Zed, VS Code), as the backend reported them.
+    /// The editors found on this machine, in the order Automatic picks them.
     pub fn editors(&self) -> &[EditorChoice] {
         &self.editors
     }

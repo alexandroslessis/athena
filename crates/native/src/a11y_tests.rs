@@ -196,8 +196,10 @@ fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
             .unwrap_or_default()
             .to_string();
         if path.is_dir() {
-            // Not views of the app: the stories and the developer tools.
-            if !matches!(name.as_str(), "gallery" | "dev" | "tests") {
+            // Not views of the app: the stories and the developer tools; and GPUI Kit's menu as
+            // copied (`design/kit_menu`: its rows take their role and name in
+            // `MenuItemElement::render`, apart from the handlers this scan reads).
+            if !matches!(name.as_str(), "gallery" | "dev" | "tests" | "kit_menu") {
                 sources(&path, out);
             }
         } else if name.ends_with(".rs")

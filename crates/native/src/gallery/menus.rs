@@ -6,12 +6,13 @@
 //!
 //! The menus are drawn in place (the app shows them in its menu layer, at the pointer).
 
+use crate::design::kit_menu::PopupMenu;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::{
     AnyElement, App, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    Styled as _, Window, component::ActiveTheme as _, component::menu::PopupMenu, div, px,
+    Styled as _, Window, component::ActiveTheme as _, div, px,
 };
 
 use super::{Interaction, State, Story, Themes};

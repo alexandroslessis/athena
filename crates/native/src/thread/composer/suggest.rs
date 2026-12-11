@@ -21,6 +21,7 @@
 //! none of the menu is in `docs/native-ui/reference/t3code/` (see the README there for the
 //! crops made for CP5.2); the card is `app-thread-dark.png`.
 
+use crate::design::menu;
 use std::ops::Range;
 
 use crate::design::a11y::AccessibleExt as _;
@@ -41,7 +42,7 @@ use super::view::ComposerView;
 use crate::design::{
     Badge, badge,
     icons::icon,
-    tokens::{Palette, radius, text},
+    tokens::{Palette, text},
 };
 use crate::dev::ProbeExt as _;
 
@@ -367,7 +368,7 @@ impl ComposerView {
                 .mb(px(6.))
                 .flex()
                 .flex_col()
-                .rounded(radius::XL)
+                .rounded(menu::LIST.radius)
                 .border_1()
                 // t3code's popovers are `dropdown-glass` (the panel tokens).
                 .border_color(palette.panel_edge.hsla())
@@ -402,7 +403,7 @@ impl ComposerView {
                 .gap(px(8.))
                 .h(px(ROW_HEIGHT))
                 .px(px(10.))
-                .rounded(radius::LG)
+                .rounded(menu::LIST.row_radius())
                 .cursor_pointer()
                 .when(active, |d| d.bg(palette.accent.hsla()))
                 .on_hover(move |hovered, _, cx| {
@@ -462,7 +463,7 @@ impl ComposerView {
             .flex()
             .flex_col()
             .gap(px(2.))
-            .p(px(4.))
+            .p(menu::LIST.inset)
             .max_h(px(max_height))
             .overflow_y_scroll()
             .track_scroll(&self.list_scroll)

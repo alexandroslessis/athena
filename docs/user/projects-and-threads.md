@@ -65,7 +65,9 @@ The menu at the thread's title (above the conversation) has **Rename thread**, *
   click to jump to it.
 - **Thread details:** the first button of the title bar (**Toggle thread details**) shows a card
   with the thread's folder, branch, model, how full the context is, and **Open in** to open the
-  folder in your editor (`Ctrl+O`).
+  folder in your editor (`Ctrl+O`). The arrow beside it lists every editor found on this PC and
+  File Explorer, to open the folder in another one this once (see
+  [Your editor](panes.md#your-editor)).
 
 ## Project instructions
 

@@ -2,11 +2,13 @@
 //! trial finding 4; CP8.2.5 made it as t3code has it). What t3code's card has that this app can do:
 //!
 //! - **Open in <editor>**: the thread's folder in the editor Settings ▸ General chose, or, with
-//!   Automatic, the first one found on this machine (Zed, then VS Code, else File Explorer); the
-//!   button names it and shows its logo. Its chevron ("Choose editor") opens a menu of the editors
-//!   found and File Explorer, each with its logo and, for the default, `Ctrl+O`, which opens the
-//!   folder in it from anywhere (`editor.openFavorite`). A choice in the menu opens the folder in
-//!   that editor this once; the default is the one in Settings.
+//!   Automatic (or a chosen editor that is not found right now: the tooltip says so), the first one
+//!   found on this machine (`athena_core::editors`: Zed, VS Code, Cursor, Windsurf, Sublime Text,
+//!   JetBrains IDEs, Visual Studio..., else File Explorer); the button names it and shows its logo.
+//!   Its chevron ("Choose editor") opens a menu of the editors found and File Explorer, each with
+//!   its logo and, for the default, `Ctrl+O`, which opens the folder in it from anywhere
+//!   (`editor.openFavorite`). A choice in the menu opens the folder in that editor this once; the
+//!   default is the one in Settings. Opening the menu looks for the editors again.
 //! - **The branch** (name, commits ahead and behind), **Push** and **Changes** ("Uncommitted",
 //!   +N -M, the working tree's lines against `HEAD`), which opens the diff tab; hovering it shows
 //!   the lines by kind of file ([`super::details_tip`]). Push (`athena_core::git_review::push_upstream`) runs only
@@ -49,6 +51,7 @@
 //! with its shortcut). References: `thread-details-card-dark.jpg`,
 //! `app-thread-details_open-maximized-dark.jpg`, `details-*`. Gallery story: `thread-details`.
 
+use crate::design::kit_menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::{
     Anchor, AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FontWeight, Hsla,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
@@ -57,7 +60,6 @@ use gpui_kit::{
     component::{
         ActiveTheme as _, Icon, Sizable as _, Size as KitSize,
         button::{Button as KitButton, ButtonCustomVariant, ButtonRounded, ButtonVariants as _},
-        menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
     },
     div, hsla,
     prelude::FluentBuilder as _,
@@ -74,7 +76,7 @@ use crate::design::{
 };
 use crate::dev::ProbeExt as _;
 use crate::model::AppModel;
-use crate::settings::editor::{Editor, EditorChoice, EditorIcon, default_choice};
+use crate::settings::editor::{Editor, EditorChoice, EditorIcon, default_choice, unavailable};
 use crate::theme::DesignTheme as _;
 
 /// The card's width (`THREAD_DETAILS_CARD_WIDTH`).
@@ -308,6 +310,8 @@ impl ThreadDetails {
 /// VS Code's blue and File Explorer's folder yellow: the glyphs are single-colour masks, tinted.
 const EDITOR_BLUE: Hsla = Hsla { h: 0.57, s: 0.9, l: 0.55, a: 1. };
 const FOLDER_YELLOW: Hsla = Hsla { h: 0.12, s: 0.9, l: 0.6, a: 1. };
+/// VS Code Insiders' green.
+const INSIDERS_GREEN: Hsla = Hsla { h: 0.42, s: 0.7, l: 0.45, a: 1. };
 
 /// One entry of the editor menu.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -341,26 +345,38 @@ pub fn menu_entries(installed: &[EditorChoice], default: &EditorChoice) -> Vec<M
         .collect()
 }
 
-/// The logo as a Kit icon, for a menu item (the item sizes it).
-fn editor_menu_icon(icon: EditorIcon, palette: &Palette) -> Icon {
-    let (path, color) = match icon {
+/// A logo's glyph and tint; `None` for the editors drawn with a Lucide glyph instead.
+fn logo(icon: EditorIcon, palette: &Palette) -> Option<(&'static str, Hsla)> {
+    Some(match icon {
         EditorIcon::Zed => ("icons/editor-zed.svg", palette.foreground.hsla()),
         EditorIcon::VsCode => ("icons/editor-vscode.svg", EDITOR_BLUE),
+        EditorIcon::VsCodeInsiders => ("icons/editor-vscode.svg", INSIDERS_GREEN),
         EditorIcon::FileExplorer => ("icons/editor-file-explorer.svg", FOLDER_YELLOW),
-        EditorIcon::Generic => return Icon::new(IconName::ExternalLink),
-    };
-    Icon::empty().path(path).text_color(color)
+        EditorIcon::Code | EditorIcon::Generic => return None,
+    })
+}
+
+/// The glyph of an editor without a logo here: a code glyph for one found on this machine, the
+/// "external" arrow for a custom command.
+fn glyph(icon: EditorIcon) -> IconName {
+    match icon {
+        EditorIcon::Generic => IconName::ExternalLink,
+        _ => IconName::Code,
+    }
+}
+
+/// The logo as a Kit icon, for a menu item (the item sizes it).
+fn editor_menu_icon(icon: EditorIcon, palette: &Palette) -> Icon {
+    match logo(icon, palette) {
+        Some((path, color)) => Icon::empty().path(path).text_color(color),
+        None => Icon::new(glyph(icon)).text_color(palette.muted_foreground.hsla()),
+    }
 }
 
 /// A logo, tinted: Zed's and the others' glyphs are single-colour masks.
 fn editor_icon(icon: EditorIcon, palette: &Palette) -> AnyElement {
-    let (path, color) = match icon {
-        EditorIcon::Zed => ("icons/editor-zed.svg", palette.foreground.hsla()),
-        EditorIcon::VsCode => ("icons/editor-vscode.svg", EDITOR_BLUE),
-        EditorIcon::FileExplorer => ("icons/editor-file-explorer.svg", FOLDER_YELLOW),
-        EditorIcon::Generic => {
-            return row_icon(IconName::ExternalLink, palette);
-        }
+    let Some((path, color)) = logo(icon, palette) else {
+        return row_icon(glyph(icon), palette);
     };
     div()
         .flex_shrink_0()
@@ -432,6 +448,7 @@ impl ThreadDetails {
         &self,
         choice: &EditorChoice,
         installed: &[EditorChoice],
+        missing: Option<String>,
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -450,7 +467,10 @@ impl ThreadDetails {
             .rounded_r_none()
             .cursor_pointer()
             .hover(move |s| s.bg(fill))
-            .tooltip(tip(label.clone()))
+            .tooltip(tip(match &missing {
+                Some(missing) => format!("{label} ({missing} was not found)"),
+                None => label.clone(),
+            }))
             .on_click(move |_, _, cx| {
                 open_this.update(cx, |this, cx| this.open_with(None, cx));
             })
@@ -482,6 +502,11 @@ impl ThreadDetails {
                 let open = *open;
                 change_this.update(cx, |this, cx| {
                     this.menu_open = open;
+                    // Looked for again as the menu opens: an editor installed meanwhile is in
+                    // the menu from its next opening (Kit builds an open menu once).
+                    if open {
+                        this.app.update(cx, |app, cx| app.refresh_editors(cx));
+                    }
                     cx.notify();
                 });
             });
@@ -829,10 +854,14 @@ impl Render for ThreadDetails {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = cx.design_theme().palette;
         let info: Option<HeaderInfo> = self.thread.read(cx).header().cloned();
-        let (choice, installed) = {
+        let (choice, missing, installed) = {
             let app = self.app.read(cx);
             let installed = app.editors().to_vec();
-            (default_choice(app.editor(), &installed), installed)
+            (
+                default_choice(app.editor(), &installed),
+                unavailable(app.editor(), &installed),
+                installed,
+            )
         };
         let context = self
             .app
@@ -846,7 +875,7 @@ impl Render for ThreadDetails {
             if folder_here {
                 sections.push(section(
                     "details-workspace",
-                    vec![self.open_row(&choice, &installed, &palette, cx)],
+                    vec![self.open_row(&choice, &installed, missing, &palette, cx)],
                     &palette,
                     sections.is_empty(),
                 ));

@@ -10,6 +10,7 @@ from crates.io, below.)
 |---|---|---|---|
 | [goose](https://github.com/aaif-goose/goose), © Block, Inc. and AAIF contributors | Agent steps, provider types, OpenAI-compatible provider (`crates/agent`, `crates/llm`) | Apache-2.0 | `licenses/Apache-2.0.txt` |
 | [models.dev](https://github.com/sst/models.dev), © 2025 models.dev; data as bundled in goose's model catalog | A trimmed copy of the model metadata (context limits, prices, capabilities) for the providers we look up: `crates/llm/src/canonical/data/canonical_models.json` (made by `scripts/trim-model-registry.py`) | MIT | `licenses/MIT-models.dev.txt` |
+| [GPUI Kit](https://github.com/longbridge/gpui-kit) (`gpui-component` 0.10.0), © Longbridge | Its menu (`PopupMenu`, the drop-down and right-click triggers), with the app's row height and radius: `crates/native/src/design/kit_menu/` | Apache-2.0 | `licenses/Apache-2.0.txt` |
 | [Hermes Agent](https://github.com/NousResearch/hermes-agent), © 2025 Nous Research | Prompt text (`prompts/`), bundled skills (`assets/skills/`), tool descriptions, approval patterns | MIT | `licenses/MIT-hermes-agent.txt` |
 
 Files copied from these projects keep any copyright headers they had. Modified files are noted in

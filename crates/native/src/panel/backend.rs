@@ -450,10 +450,10 @@ pub fn revert(
     }
 }
 
-/// Opens `path` (as the diff names it) at `line`: in Zed or VS Code when one is on the `PATH`,
-/// else with the system's default program (`athena_core::open_file`, which shows an executable
-/// in Explorer instead of running it). `editor` is the user's choice (Settings ▸ General). The
-/// name of what opened it.
+/// Opens `path` (as the diff names it) at `line`: in the user's editor (Settings ▸ General) or,
+/// with Automatic, the first editor found on this machine (`athena_core::editors`), else with the
+/// system's default program (`athena_core::open_file`, which shows an executable in Explorer
+/// instead of running it). The name of what opened it.
 pub fn open_in_editor(
     core: &Core,
     session: &str,
@@ -476,17 +476,17 @@ pub fn open_in_editor(
     if !file.is_file() {
         return Err(format!("{} does not exist.", file.display()));
     }
-    launch_editor(&file, line, editor)
+    launch_editor(core, &file, line, editor)
 }
 
-/// Opens the thread's folder in the editor (the details card's "Open in": Zed and VS Code take
-/// the folder as a project, the system's default shows it in Explorer); the name of what opened it.
+/// Opens the thread's folder in the editor (the details card's "Open in": an editor takes the
+/// folder as a project, the system's default shows it in Explorer); the name of what opened it.
 pub fn open_folder(core: &Core, session: &str, editor: &Editor) -> Result<String, String> {
     let cwd = session_cwd(core, session)?;
     if cwd.as_os_str().is_empty() || !cwd.is_dir() {
         return Err(format!("The folder {} is not on disk.", cwd.display()));
     }
-    launch_editor(&cwd, None, editor)
+    launch_editor(core, &cwd, None, editor)
 }
 
 /// Pushes the thread's branch to the upstream it has (`athena_core::git_review::push_upstream`:
@@ -500,11 +500,18 @@ pub fn push(core: &Core, session: &str) -> Result<String, String> {
     git_review::push_upstream(&cwd)
 }
 
-/// Starts the editor on `file` (see [`open_in_editor`]); the name of what opened it.
-fn launch_editor(file: &Path, line: Option<u32>, editor: &Editor) -> Result<String, String> {
+/// Starts the editor on `file` (see [`open_in_editor`]); the name of what opened it. The editors
+/// found are the core's list of this session (looked for once, again when the menu opens).
+fn launch_editor(
+    core: &Core,
+    file: &Path,
+    line: Option<u32>,
+    editor: &Editor,
+) -> Result<String, String> {
     let path_var = std::env::var_os("PATH").unwrap_or_default();
     let find = |name: &str| find_program(&path_var, name);
-    if let Plan::Run(command) = plan(editor, &find, file, line)? {
+    let installed = core.editors(false);
+    if let Plan::Run(command) = plan(editor, &installed, &find, file, line)? {
         use std::os::windows::process::CommandExt as _;
         Command::new(&command.program)
             .args(&command.args)
@@ -576,5 +583,5 @@ pub fn project_open(
 ) -> Result<String, String> {
     let root = project_root(core, session).map_err(|r| r.message())?;
     let at = fs::locate_file(&root, path).map_err(|r| r.message())?;
-    launch_editor(&fs::plain(&at.abs), line, editor)
+    launch_editor(core, &fs::plain(&at.abs), line, editor)
 }

@@ -38,7 +38,7 @@ uuid = { workspace = true, features = ["v4"] }
 
 # Ending a terminal's process tree (`terminal.rs`, `kill_descendants`): the workspace's `windows`.
 [target.'cfg(windows)'.dependencies]
-windows = { workspace = true, features = ["Win32_System_Diagnostics_ToolHelp"] }
+windows = { workspace = true, features = ["Win32_System_Diagnostics_ToolHelp", "Win32_System_Registry"] }
 
 [dev-dependencies]
 athena_testdir.workspace = true

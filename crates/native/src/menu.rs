@@ -29,6 +29,7 @@
 //! t3code: `apps/web/src/components/ui/menu.tsx` (the look, through Kit's theme); its message
 //! menu is the browser's.
 
+use crate::design::kit_menu::{PopupMenu, PopupMenuItem};
 use std::rc::Rc;
 
 use gpui_kit::{
@@ -41,7 +42,6 @@ use gpui_kit::{
     component::{
         Icon,
         input::{Copy, Cut, Paste, SelectAll},
-        menu::{PopupMenu, PopupMenuItem},
     },
     deferred, div,
     prelude::FluentBuilder as _,

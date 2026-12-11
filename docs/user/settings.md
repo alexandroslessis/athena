@@ -34,7 +34,7 @@ The fonts are fixed: Inter for the interface, Consolas for code.
 
 | Page | What you set there |
 |---|---|
-| **General** | **Notifications**, **Editor** (what **Open in editor** starts), **Reasoning effort** for new turns, **Images** (see [Providers and models](providers-and-models.md#images-and-vision)), **File checkpoints** (a copy of a file before the agent first changes it) |
+| **General** | **Notifications**, **Editor** (what **Open in** and **Open in editor** start: the editors found on this PC, see [Your editor](panes.md#your-editor)), **Reasoning effort** for new turns, **Images** (see [Providers and models](providers-and-models.md#images-and-vision)), **File checkpoints** (a copy of a file before the agent first changes it) |
 | **Providers** | Your endpoints and API keys ([Providers and models](providers-and-models.md)) |
 | **Models** | **Default model**, **Image input**, **Side jobs**, **Fallbacks**, **Context window** (one model's, see [Providers and models](providers-and-models.md#context-window-per-model)) |
 | **Budget and limits** | **Profile** (**Requests**: the fewest model requests per task; **Balanced**; **Tokens**: the smallest context), **Background review**, the limits per turn, **Daily request limits** |

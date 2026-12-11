@@ -93,7 +93,9 @@ athena.exe
   kbd, tooltips, toasts, empty states, tokens (`tokens.rs`: colours, radius, the control sizes
   20/24/28/32 px, text size and density), accessibility names and focus rings (`a11y.rs`), motion
   (`motion.rs`: use it for any animation; things stay still when hidden, with Windows' "Show
-  animations" off, and in snapshots), the mouse wheel's rules (`scroll.rs`: an overlay occludes, a
+  animations" off, and in snapshots), the shape every menu and list shares (`menu.rs`: 28 px rows,
+  corners concentric with the menu's; GPUI Kit's menu is copied in `kit_menu/` so its rows follow
+  it), the mouse wheel's rules (`scroll.rs`: an overlay occludes, a
   scroll area inside another uses `scroll_area`) and the drag handle between two parts
   (`resize.rs`). Views use these components with the token scale, so most misalignment cannot
   happen.
@@ -126,7 +128,7 @@ header (`//! t3code: \`apps/web/src/components/Sidebar.tsx\` (...)`). Paths belo
 | Thread details card | `components/chat/ThreadDetailsCard.tsx`, `components/chat/ThreadDetailsPanel.tsx`, `components/chat/ThreadDetailsUsage.tsx`, `components/chat/OpenInPicker.tsx` | `thread/details.rs`, `thread/details_tip.rs`, `thread/change_kinds.rs` |
 | Timeline, markdown, tool cards | `components/ChatView.tsx`, `components/chat/ChatCanvas.tsx`, `components/ChatMarkdown.tsx`, `components/CommandBlock.tsx`, `components/chat/WorkLog.tsx`, `components/chat/TimelineWorkGroupRows.tsx`, `components/chat/ChangedFilesTree.tsx` | `thread/` (`view.rs`, `model.rs`, `markdown.rs`, `tools.rs`, `work.rs`, `cards.rs`, `ansi.rs`, `diff.rs`, `scroller.rs`) |
 | Message navigator | `components/chat/TimelineMinimap.tsx`, `components/chat/MessagesTimeline.logic.ts`, `components/chat/timelineMinimapItems.ts` | `thread/navigator.rs` |
-| Right-click menus, selection | `components/ui/menu.tsx` | `menu.rs`, `select.rs` |
+| Right-click menus, selection | `components/ui/menu.tsx` | `menu.rs`, `select.rs`, `design/menu.rs` (the shape of every menu), `design/kit_menu/` |
 | Moving things (ring, shine, dots) | `index.css`, `lib/visibleAnimation.ts` | `design/motion.rs` |
 | Composer | `components/chat/ChatComposer.tsx`, `components/chat/ComposerCommandMenu.tsx`, `components/chat/ComposerBanner.tsx`, `components/chat/ComposerAttachmentStrip.tsx`, `components/chat/ComposerPendingUserInputPanel.tsx`, `components/ContextChip.tsx` | `thread/composer/` (`view.rs`, `model.rs`, `mention.rs`, `suggest.rs`, `attach.rs`, `strip.rs`, `drop.rs`, `branch.rs`, `ask.rs`, `panel.rs`), `notify.rs` |
 | Right panel, diff, files | `components/RightPanelTabs.tsx`, `rightPanelStore.ts`, `components/DiffPanel.tsx`, `components/diffs/DiffFileTree.tsx`, `components/files/FilePreviewPanel.tsx`, `components/files/ProjectFilePicker.tsx` | `panel/` (`mod.rs`, `diff.rs`, `files.rs`, `tree.rs`, `viewer.rs`, `finder.rs`, `fs.rs`) |

@@ -45,6 +45,7 @@ mod config_file;
 #[cfg(test)]
 mod context_tests;
 pub mod delegation;
+pub mod editors;
 pub mod endpoints;
 pub mod events;
 pub mod export;
@@ -182,6 +183,17 @@ impl Core {
     /// The data folder (`%APPDATA%\athena`, or `ATHENA_HOME`).
     pub fn data_dir(&self) -> &Path {
         &self.data_dir
+    }
+
+    /// The editors installed on this machine ([`editors`]), looked for once per session; with
+    /// `refresh`, looked for again. File checks and registry reads: blocks, call it off the
+    /// interface thread.
+    pub fn editors(&self, refresh: bool) -> Arc<Vec<editors::EditorApp>> {
+        if refresh {
+            editors::refresh()
+        } else {
+            editors::installed()
+        }
     }
 
     /// The config record (`desktop-config.json`): Settings' keys, read and written one dotted

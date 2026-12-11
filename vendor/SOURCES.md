@@ -38,6 +38,22 @@ snapshot tests use on Windows (`gpui-pre-platform` wires it on Linux only; docs/
 *Native UI*). Its `wgpu-hal` needs `gpu-allocator` built against `windows` 0.62; that entry in
 `Cargo.lock` was set by hand (CP0.2).
 
+### Copied from GPUI Kit: its menu (v0.5.2)
+
+`gpui-component` 0.10.0 (the crate GPUI Kit re-exports as `component`), Apache-2.0, copied on
+2026-12-11 because a menu row's height (26 px) and radius (the theme's 8 px, not concentric with
+the 8 px menu around it at 4 px of inset) are set inside `PopupMenu::render` and cannot be changed
+through Kit's API. Every menu of the app uses the copy; Kit's own `PopupMenu` is no longer used.
+
+| GPUI Kit source | athena location | Changes |
+|---|---|---|
+| `src/menu/popup_menu.rs` | `crates/native/src/design/kit_menu/popup_menu.rs` | Row height and radius from `crate::design::menu::SMALL` (28 px, growing with the text size; 4 px, concentric); the menu's radius and inset named from the same shape; `init` (key bindings: Kit's own apply, the key context is the same), `set_action_context` and `with_menu_items` (Kit's app menu bar's) and the tests left out. |
+| `src/menu/menu_item.rs` | `crates/native/src/design/kit_menu/menu_item.rs` | `SmallVec` children as a `Vec`; tests left out. |
+| `src/menu/dropdown_menu.rs` | `crates/native/src/design/kit_menu/dropdown_menu.rs` | Builds the copied `PopupMenu`; tests left out. |
+| `src/menu/context_menu.rs` | `crates/native/src/design/kit_menu/context_menu.rs` | Builds the copied `PopupMenu`; no longer keeps a focused text field's selection while its menu is open (Kit's private window state); tests left out. |
+
+An upgrade of GPUI Kit compares these with the new version's `src/menu/`.
+
 ## alacritty_terminal (CP6.3)
 
 `alacritty_terminal` **0.26.0** from crates.io (https://github.com/alacritty/alacritty,

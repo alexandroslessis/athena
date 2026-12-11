@@ -2,7 +2,9 @@
 //! ([`tokens`]) and the components built on them, which views use instead of building controls
 //! from bare `div`s: [`Button`] and its icon form, [`ListRow`] and [`ThreadRow`], [`SectionHeader`],
 //! [`Panel`], [`Badge`], [`Kbd`], [`Tooltip`], [`Toast`], [`EmptyState`] and [`MiddleTruncate`];
-//! [`scroll`] keeps the mouse wheel in the scroll area under the pointer.
+//! [`scroll`] keeps the mouse wheel in the scroll area under the pointer; [`menu`] is the shape
+//! every menu and list shares (row height, concentric corners) and [`kit_menu`] GPUI Kit's menu,
+//! copied so its rows take that shape.
 //! Each wraps GPUI Kit's component where Kit has one that fits (the button's activation, focus and
 //! accessibility are Kit's `Button`; icons are Kit's `Icon` over the Lucide set), takes every colour
 //! from the active palette (`cx.design_theme().palette`, [`crate::theme::DesignTheme`]) and is a
@@ -15,7 +17,9 @@ pub mod button;
 pub mod empty_state;
 pub mod icons;
 pub mod kbd;
+pub mod kit_menu;
 pub mod list_row;
+pub mod menu;
 pub mod middle_truncate;
 pub mod motion;
 pub mod panel;

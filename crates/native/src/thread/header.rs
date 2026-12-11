@@ -48,6 +48,7 @@
 //! "Find in thread", "Settle", "Snooze", "Regenerate title", "Mark unread", "Project settings" and
 //! "Delete" (the sidebar's confirmed flow is the way to delete).
 
+use crate::design::kit_menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
 use crate::menu::FieldMenu as _;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -62,7 +63,6 @@ use gpui_kit::{
         Icon, Sizable as _, Size as KitSize,
         button::{Button as KitButton, ButtonVariants as _},
         input::{Input, InputEvent, InputState},
-        menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem},
     },
     div,
     prelude::FluentBuilder as _,

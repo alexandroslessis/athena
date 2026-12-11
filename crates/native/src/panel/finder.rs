@@ -24,6 +24,7 @@
 //!
 //! Not copied: the preview pane and the "Back" footer.
 
+use crate::design::menu;
 use crate::menu::FieldMenu as _;
 use std::ops::Range;
 use std::sync::Arc;
@@ -44,7 +45,7 @@ use gpui_kit::{
 };
 
 use super::fs::{IndexSummary, Refused};
-use crate::design::tokens::{radius, text};
+use crate::design::tokens::text;
 use crate::dev::ProbeExt as _;
 use crate::model::AppModel;
 use crate::palette::{Confirm, Dismiss, SelectNext, SelectPrevious, fuzzy, highlighted};
@@ -511,7 +512,7 @@ impl FileFinder {
             .gap(px(8.))
             .h(px(ROW_HEIGHT))
             .px(px(10.))
-            .rounded(radius::LG)
+            .rounded(menu::LIST.row_radius())
             .text_size(text::SM.size())
             .line_height(text::SM.line_height())
             .when(selected, |d| d.bg(palette.accent.hsla()))
@@ -624,7 +625,7 @@ impl Render for FileFinder {
             .flex_col()
             .w(px(WIDTH))
             .max_w_full()
-            .rounded(radius::XL)
+            .rounded(menu::LIST.radius)
             .border_1()
             .border_color(palette.panel_edge.hsla())
             .bg(palette.panel_surface.over(palette.background).hsla())
@@ -666,7 +667,7 @@ impl Render for FileFinder {
                     .into_any_element(),
                 None => div()
                     .id("finder-results")
-                    .p(px(6.))
+                    .p(menu::LIST.inset)
                     .child(
                         uniform_list("finder-list", count, move |range: Range<usize>, _, cx| {
                             this.update(cx, |this, cx| {

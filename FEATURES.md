@@ -25,7 +25,11 @@ OpenAI-compatible endpoint (a local server such as Ollama, LM Studio or llama.cp
   sizes in pixels for the interface, the conversation and code (`Ctrl+=`, `Ctrl+-` and `Ctrl+0`
   change them all, as in Zed), and settings pages for providers, models, budget, tools, sandbox,
   keybindings, memory, skills, staging, review results and usage. The mouse wheel scrolls only the
-  list or page under the pointer, never what lies behind a menu or a dialog (v0.5.2).
+  list or page under the pointer, never what lies behind a menu or a dialog (v0.5.2). **Open in** (the
+  thread details card, `Ctrl+O`, "Open in editor" in the diff and file views) lists the editors found
+  on the machine (Zed, the VS Code family, Cursor, Windsurf, Sublime Text, Notepad++, JetBrains IDEs,
+  Visual Studio; v0.5.2), and every menu shares one shape (`design::menu`: 28 px rows, corners
+  concentric with the menu's).
 - **Editor agent:** `athena-acp.exe` serves the Agent Client Protocol to Zed and t3code
   ([docs/acp/README.md](docs/acp/README.md)).
 

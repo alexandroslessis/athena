@@ -8,6 +8,7 @@
 //! t3code: `components/settings/SettingsSidebarNav.tsx`, `settingsLayout.tsx` (`SettingsRow`,
 //! `SettingsSection`), `SettingsGroup.tsx`, `ui/switch.tsx`, `ui/select.tsx`.
 
+use crate::design::menu::{self, MenuStyle as _};
 use crate::menu::FieldMenu as _;
 use crate::design::a11y::AccessibleExt as _;
 use gpui_kit::{
@@ -346,10 +347,9 @@ impl SettingsView {
             .flex()
             .flex_col()
             .mt(px(8.))
-            .p(px(4.))
+            .menu_box(menu::SMALL)
             .max_h(px(240.))
             .scroll_area(&scroll)
-            .rounded(radius::LG)
             .border_1()
             .border_color(palette.border.hsla())
             .bg(palette.popover.hsla())
@@ -364,10 +364,9 @@ impl SettingsView {
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .h(px(28.))
+                    .menu_row(menu::SMALL)
                     .px(px(8.))
                     .flex_shrink_0()
-                    .rounded(radius::MD)
                     .cursor_pointer()
                     .text_size(text::SM.size())
                     .hover(move |s| s.bg(hover))

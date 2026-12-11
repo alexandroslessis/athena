@@ -426,6 +426,13 @@ The editor agent (`crates/acp`, `athena-acp.exe`, [docs/acp/](acp/README.md)):
   (`block.text` / `block.row`) or it cannot be selected.
 - **`gpui_kit::test`'s `pointer_down` always sends `click_count: 1`**: a double click is two
   `MouseDownEvent`/`MouseUpEvent` pairs dispatched by hand with `click_count` 1 then 2 (`header_tests.rs`).
+- **GPUI Kit's menu rows cannot be shaped through its API**: `PopupMenu::render` draws every row 26 px
+  high with the theme's radius (8 px, the same as the menu around them at 4 px of inset, so a lit
+  row's corners bulged against the menu's). The app uses a copy (`design/kit_menu/`, rows from
+  `design::menu::SMALL`); import `PopupMenu`, `PopupMenuItem`, `DropdownMenu` and `ContextMenuExt`
+  from there, never from `gpui_kit::component::menu` (a Kit menu would look different). Kit's
+  `init` still binds the menu's keys (same `PopupMenu` key context). A menu drawn by hand takes its
+  radius, inset and row height from `design::menu` (`MenuStyle::menu_box` / `menu_row`).
 - **A Kit `dropdown_menu` needs Kit's own `Button`** (`DropdownMenu` is implemented for it only), so the header's
   chevron is Kit-styled, not our design `Button`. A click-opened menu on our `Button` would need a `Popover`
   trigger adapter (`Selectable`).

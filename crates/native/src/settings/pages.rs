@@ -18,7 +18,7 @@ use serde_json::Value;
 
 use super::Section;
 use super::api::{Data, EndpointForm, Tested};
-use super::editor::Editor;
+use super::editor::{self, Editor, EditorChoice};
 use super::spec::{
     ButtonSpec, Control, FieldKind, FieldSpec, GroupSpec, Look, Opt, RowSpec, Tone,
 };
@@ -29,6 +29,8 @@ use crate::model::CuratorRun;
 pub struct Native {
     pub notifications: bool,
     pub editor: Editor,
+    /// The editors found on this machine (the app model's list), in the order Automatic picks them.
+    pub editors: Vec<EditorChoice>,
     /// The theme the user picked; `None` follows the system.
     pub theme: Option<String>,
     /// The theme in use is dark.
@@ -42,6 +44,7 @@ impl Default for Native {
         Self {
             notifications: true,
             editor: Editor::Auto,
+            editors: Vec::new(),
             theme: None,
             dark: true,
             text: Default::default(),
@@ -151,19 +154,39 @@ fn count(ctx: &Ctx, key: &str, title: &str, description: &str, unit: &str) -> Ro
 
 // --- General ------------------------------------------------------------------------------------
 
+/// The editor select's options: Automatic (naming what it picks), every editor found, the chosen
+/// one when it is not found right now ("not found": kept, not dropped), the system's default and a
+/// custom command.
+fn editor_options(native: &Native) -> Vec<Opt> {
+    let automatic = match native.editors.first() {
+        Some(first) => format!("Automatic ({})", first.name),
+        None => "Automatic".to_string(),
+    };
+    let mut options = vec![Opt::new("auto", automatic)];
+    options.extend(
+        native
+            .editors
+            .iter()
+            .map(|choice| Opt::new(choice.editor.key(), choice.name.clone())),
+    );
+    if let Some(missing) = editor::unavailable(&native.editor, &native.editors) {
+        options.push(Opt::new(native.editor.key(), format!("{missing} (not found)")));
+    }
+    options.push(Opt::new("system", "System default"));
+    options.push(Opt::new("custom", "Custom command"));
+    options
+}
+
 fn general(ctx: &Ctx) -> Vec<GroupSpec> {
     let native = ctx.native;
     let mut editor = RowSpec::new("native.editor", "Editor")
-        .describe("What \"Open in editor\" starts, from the diff and the file views.")
-        .select(
-            Editor::CHOICES
-                .iter()
-                .map(|(v, l)| Opt::new(*v, *l))
-                .collect(),
-            native.editor.key(),
-            "",
-        )
-        .keywords("zed vs code vscode default program open file");
+        .describe("What \"Open in\" and \"Open in editor\" start: the thread's folder from its details card, a file from the diff and the file views.")
+        .select(editor_options(native), native.editor.key(), "")
+        .keywords("zed vs code vscode cursor windsurf sublime notepad++ jetbrains intellij pycharm visual studio default program open file");
+    if let Some(missing) = editor::unavailable(&native.editor, &native.editors) {
+        let used = editor::default_choice(&native.editor, &native.editors).name;
+        editor = editor.note(format!("{missing} was not found on this machine; {used} opens until it is back."));
+    }
     if let Editor::Custom(command) = &native.editor {
         editor = editor.children(vec![
             RowSpec::new("native.editor.command", "Command")

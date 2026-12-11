@@ -15,7 +15,7 @@ use athena_core::CoreEvent;
 use serde_json::json;
 
 use super::api::Op;
-use super::editor::Editor;
+use super::editor::{Editor, EditorChoice};
 use super::pages;
 use super::spec::{Control, Press, RowState};
 use super::{Load, Section, SettingsView};
@@ -746,6 +746,50 @@ fn about_shows_the_version_and_the_notices_ship_inside() {
 
 // --- the app's own preferences ----------------------------------------------------------------------
 
+/// Settings ▸ General's editor list is the editors found on this machine (looked for again as
+/// the screen opens), Automatic naming what it picks; a default that is not found right now stays
+/// chosen, listed as "not found", with a note on what opens instead.
+#[test]
+fn the_editor_list_is_the_editors_found_and_keeps_a_default_that_is_not_found() {
+    let mut rig = rig(MEDIUM);
+    let before = rig.backend.editor_refreshes();
+    rig.show(Section::General);
+    assert!(rig.backend.editor_refreshes() > before, "opening Settings looks for the editors again");
+    let options = |rig: &mut Rig| {
+        let l = rig.layout();
+        (0..)
+            .map_while(|at| l.get(&format!("option:native.editor:{at}")).ok().and_then(|e| e.label.clone()))
+            .collect::<Vec<_>>()
+    };
+    rig.click("trigger:native.editor");
+    assert_eq!(options(&mut rig), ["Automatic (Zed)", "Zed", "VS Code", "System default", "Custom command"]);
+    // The list's rows are the menus' rows (`design::menu::SMALL`), inset in the list.
+    let l = rig.layout();
+    let (list, row) = (l.bounds("options:native.editor"), l.bounds("option:native.editor:0"));
+    assert_eq!(row.size.height, crate::design::menu::row_height());
+    assert_eq!(row.left() - list.left(), crate::design::menu::SMALL.inset + px(1.), "the inset and the border");
+    // A machine where Cursor was found too: the list follows when the editors are looked for again.
+    rig.backend.set_editors(vec![EditorChoice::zed(), EditorChoice::vs_code(), EditorChoice::known("cursor")]);
+    let app = rig.app.clone();
+    rig.cx.update(|cx| app.update(cx, |m, cx| m.refresh_editors(cx)));
+    rig.settle();
+    assert_eq!(options(&mut rig), ["Automatic (Zed)", "Zed", "VS Code", "Cursor", "System default", "Custom command"]);
+    rig.press("native.editor", Press::Pick("cursor".into()));
+    assert_eq!(rig.backend.editor(), Editor::app("cursor"));
+    assert!(!rig.has("note:native.editor"));
+    // Cursor gone: still the choice, listed as not found, and the note says what opens.
+    rig.backend.set_editors(vec![EditorChoice::zed(), EditorChoice::vs_code()]);
+    rig.cx.update(|cx| app.update(cx, |m, cx| m.refresh_editors(cx)));
+    rig.settle();
+    assert_eq!(rig.ws_state(|s| s.editor.clone()), Editor::app("cursor"));
+    rig.click("trigger:native.editor");
+    assert_eq!(
+        options(&mut rig),
+        ["Automatic (Zed)", "Zed", "VS Code", "Cursor (not found)", "System default", "Custom command"]
+    );
+    assert!(rig.has("note:native.editor"), "the row says what opens instead");
+}
+
 #[test]
 fn notifications_and_the_editor_are_kept_by_the_workspace_and_the_editor_reaches_the_backend() {
     use crate::model::Backend as _;
@@ -754,19 +798,19 @@ fn notifications_and_the_editor_are_kept_by_the_workspace_and_the_editor_reaches
     rig.press("native.notifications", Press::Toggle(false));
     assert!(!rig.ws_state(|s| s.notifications));
     rig.press("native.editor", Press::Pick("zed".into()));
-    assert_eq!(rig.ws_state(|s| s.editor.clone()), Editor::Zed);
-    assert_eq!(rig.backend.editor(), Editor::Zed);
+    assert_eq!(rig.ws_state(|s| s.editor.clone()), Editor::app("zed"));
+    assert_eq!(rig.backend.editor(), Editor::app("zed"));
     // The panel's "open in editor" uses it.
     let backend = rig.backend.clone();
     backend.open_in_editor("t1", "src/main.rs", None).unwrap();
-    assert_eq!(rig.backend.editors_used(), vec![Editor::Zed]);
+    assert_eq!(rig.backend.editors_used(), vec![Editor::app("zed")]);
     // A custom editor waits for a valid command and says what is wrong with a bad one.
     rig.press("native.editor", Press::Pick("custom".into()));
-    assert_eq!(rig.ws_state(|s| s.editor.clone()), Editor::Zed, "nothing changes until a command is valid");
+    assert_eq!(rig.ws_state(|s| s.editor.clone()), Editor::app("zed"), "nothing changes until a command is valid");
     assert!(rig.has("row:native.editor.command"));
     rig.press("native.editor.command", Press::Text(r"C:\no\such\editor.exe {file}".into()));
     assert!(matches!(rig.state_of("native.editor.command"), Some(RowState::Failed(w)) if w.contains("does not exist")));
-    assert_eq!(rig.backend.editor(), Editor::Zed);
+    assert_eq!(rig.backend.editor(), Editor::app("zed"));
     let me = std::env::current_exe().unwrap().display().to_string();
     rig.press("native.editor.command", Press::Text(format!("\"{me}\" --goto {{file}}:{{line}}")));
     assert!(matches!(rig.backend.editor(), Editor::Custom(_)));

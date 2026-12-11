@@ -114,10 +114,17 @@ pub trait Backend: Send + Sync + 'static {
     fn open_folder(&self, _session: &str, _editor: Option<Editor>) -> Result<String, String> {
         Err("Opening the folder is not available here.".to_string())
     }
-    /// The editors installed on this machine, in the order Automatic picks them; read when the
-    /// model attaches the backend (CP8.2.5: the details card names the one it opens).
-    fn editors(&self) -> Vec<EditorChoice> {
+    /// The editors installed on this machine, in the order Automatic picks them
+    /// (`athena_core::editors`, kept for the session); with `refresh`, looked for again. File
+    /// checks: blocking. The details card names the one it opens (CP8.2.5), its menu and Settings
+    /// list them.
+    fn editors(&self, _refresh: bool) -> Vec<EditorChoice> {
         Vec::new()
+    }
+    /// The editors already found, without looking (`None` when nobody has looked yet this
+    /// session): what the model shows at once when it attaches the backend.
+    fn editors_known(&self) -> Option<Vec<EditorChoice>> {
+        Some(Vec::new())
     }
     /// Pushes the thread's branch to the upstream it already has (that branch only, never forced,
     /// no tags; see `athena_core::git_review::push_upstream`); what happened, or why it failed. The thread details' "Push" row (CP8.2). Talks to the network:
@@ -1616,11 +1623,12 @@ impl Backend for CoreBackend {
         panel_backend::push(&self.core, session)
     }
 
-    fn editors(&self) -> Vec<EditorChoice> {
-        let path_var = std::env::var_os("PATH").unwrap_or_default();
-        crate::settings::editor::installed(&|name: &str| {
-            crate::panel::data::find_program(&path_var, name)
-        })
+    fn editors(&self, refresh: bool) -> Vec<EditorChoice> {
+        crate::settings::editor::choices(&self.core.editors(refresh))
+    }
+
+    fn editors_known(&self) -> Option<Vec<EditorChoice>> {
+        athena_core::editors::cached().map(|apps| crate::settings::editor::choices(&apps))
     }
 
     fn set_editor(&self, editor: Editor) {
@@ -1733,6 +1741,9 @@ pub struct FixtureBackend {
     /// and `push <session>`, and a failure the next push answers with.
     folder_ops: Mutex<Vec<String>>,
     push_failure: Mutex<Option<String>>,
+    /// The editors "found on this machine" (Zed and VS Code unless a test or story sets others)
+    /// and how many times they were looked for again.
+    found_editors: Mutex<(Vec<EditorChoice>, usize)>,
     /// The settings screens' fake data and what was asked of it.
     settings: Arc<crate::settings::fixture::FixtureSettings>,
 }
@@ -1827,6 +1838,7 @@ impl FixtureBackend {
             editors_used: Mutex::default(),
             folder_ops: Mutex::default(),
             push_failure: Mutex::default(),
+            found_editors: Mutex::new((vec![EditorChoice::zed(), EditorChoice::vs_code()], 0)),
             settings: Arc::new(crate::settings::fixture::FixtureSettings::sample()),
         })
     }
@@ -1845,6 +1857,16 @@ impl FixtureBackend {
     /// `push t1`).
     pub fn folder_ops(&self) -> Vec<String> {
         self.folder_ops.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// The editors the fixture "finds" from now on.
+    pub fn set_editors(&self, editors: Vec<EditorChoice>) {
+        self.found_editors.lock().unwrap_or_else(|e| e.into_inner()).0 = editors;
+    }
+
+    /// How many times the editors were looked for again (the menu opening, Settings opening).
+    pub fn editor_refreshes(&self) -> usize {
+        self.found_editors.lock().unwrap_or_else(|e| e.into_inner()).1
     }
 
     /// The next push fails with `why`.
@@ -2773,8 +2795,14 @@ impl Backend for FixtureBackend {
         Ok("the fixture editor".to_string())
     }
 
-    fn editors(&self) -> Vec<EditorChoice> {
-        vec![EditorChoice::zed(), EditorChoice::vs_code()]
+    fn editors(&self, refresh: bool) -> Vec<EditorChoice> {
+        let mut found = self.found_editors.lock().unwrap_or_else(|e| e.into_inner());
+        found.1 += usize::from(refresh);
+        found.0.clone()
+    }
+
+    fn editors_known(&self) -> Option<Vec<EditorChoice>> {
+        Some(self.found_editors.lock().unwrap_or_else(|e| e.into_inner()).0.clone())
     }
 
     fn git_push(&self, session: &str) -> Result<String, String> {

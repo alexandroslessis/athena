@@ -17,6 +17,7 @@
 //! run to take one (progress note); gallery story: `palette`. Not copied: the thread preview
 //! pane, the theme and add-project sub-pages (later phases).
 
+use crate::design::menu;
 use crate::menu::FieldMenu as _;
 use crate::design::a11y::AccessibleExt as _;
 use gpui_kit::{
@@ -35,7 +36,7 @@ use gpui_kit::{
 
 use crate::design::{
     KbdGroup,
-    tokens::{radius, text},
+    tokens::text,
 };
 use crate::dev::ProbeExt as _;
 use crate::keymap;
@@ -369,7 +370,7 @@ impl Palette {
             .gap(px(8.))
             .h(px(ROW_HEIGHT))
             .px(px(10.))
-            .rounded(radius::LG)
+            .rounded(menu::LIST.row_radius())
             .text_size(text::SM.size())
             .line_height(text::SM.line_height())
             .when(selected, |d| d.bg(palette.accent.hsla()))
@@ -480,7 +481,7 @@ impl Render for Palette {
             .flex_col()
             .w(px(WIDTH))
             .max_w_full()
-            .rounded(radius::XL)
+            .rounded(menu::LIST.radius)
             .border_1()
             .border_color(palette.panel_edge.hsla())
             .bg(palette.panel_surface.over(palette.background).hsla())
@@ -515,7 +516,7 @@ impl Render for Palette {
                     .id("results")
                     .flex()
                     .flex_col()
-                    .p(px(6.))
+                    .p(menu::LIST.inset)
                     .max_h(px(LIST_HEIGHT))
                     .overflow_y_scroll()
                     .when(empty, |d| {

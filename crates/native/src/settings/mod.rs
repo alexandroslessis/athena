@@ -571,6 +571,15 @@ impl SettingsView {
         }
     }
 
+    /// The editors found on this machine changed (looked for again as the screen opened): only
+    /// the list, so a choice being made (a custom command not typed yet) stays.
+    pub fn set_editors(&mut self, editors: Vec<editor::EditorChoice>, cx: &mut Context<Self>) {
+        if self.native.editors != editors {
+            self.native.editors = editors;
+            cx.notify();
+        }
+    }
+
     pub fn focus_handle_root(&self) -> FocusHandle {
         self.focus.clone()
     }

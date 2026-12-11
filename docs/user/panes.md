@@ -55,7 +55,13 @@ they show as cards in the conversation.
 ## Your editor
 
 **Open in editor** (here, and `Ctrl+O` for the thread's folder) starts the editor chosen in
-**Settings ▸ General ▸ Editor**: **Automatic** (Zed if installed, else VS Code, else the program
-Windows opens the file with), **Zed**, **VS Code**, **System default**, or **Custom command** (a
-program and its arguments; `{file}` and `{line}` are filled in, for example
-`code -g {file}:{line}`).
+**Settings ▸ General ▸ Editor**. The list there holds **Automatic** (the first editor found, named
+in brackets, else the program Windows opens the file with), every editor Athena finds on this PC
+(Zed, VS Code, Cursor, Windsurf, VS Code Insiders, VSCodium, Sublime Text, Notepad++, IntelliJ IDEA,
+PyCharm, WebStorm, RustRover, CLion, GoLand, Rider, PhpStorm, Visual Studio), **System default**,
+and **Custom command** (a program and its arguments; `{file}` and `{line}` are filled in, for
+example `code -g {file}:{line}`). Athena finds editors where their installers put them, on the
+`PATH` and in the registry, and looks again when you open Settings or the **Open in** menu. An
+editor you chose that is no longer found stays chosen (listed as "not found", with a note under the
+row); until it is back, Athena opens what **Automatic** would. Files open at their line, except in
+Visual Studio, which opens the file.

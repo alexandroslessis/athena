@@ -19,6 +19,7 @@
 //!
 //! Gallery stories: `sidebar`, `sidebar-more`, `empty-states`.
 
+use crate::design::kit_menu::{ContextMenuExt as _, PopupMenuItem};
 use crate::menu::FieldMenu as _;
 use crate::design::a11y::AccessibleExt as _;
 use gpui_kit::component::FocusTrapElement as _;
@@ -27,7 +28,7 @@ use gpui_kit::{
     IntoElement, MouseButton, ParentElement as _, Render, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, Window, assets::IconName, component::Icon,
     component::Sizable as _, component::Size as KitSize, component::input::Input,
-    component::menu::ContextMenuExt as _, component::menu::PopupMenuItem, div,
+    div,
     prelude::FluentBuilder as _, px,
 };
 

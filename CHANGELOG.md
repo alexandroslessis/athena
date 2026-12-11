@@ -22,6 +22,20 @@
   there too). Likewise with `approvals.mode` "off": it only starts threads in **YOLO**; a thread you
   put in **Accept edits** asks about a risky command again, and one in **Auto** has the reviewer
   judge it (both used to run it without asking).
+- **"Open in" finds every editor you have.** The thread details' **Open in** button and its menu
+  list the editors installed on this PC: Zed, VS Code, VS Code Insiders, Cursor, Windsurf, VSCodium,
+  Sublime Text, Notepad++, the JetBrains IDEs (IntelliJ IDEA, PyCharm, WebStorm, RustRover, CLion,
+  GoLand, Rider, PhpStorm) and Visual Studio, then File Explorer. Athena looks where their
+  installers put them, on the `PATH` and in the registry, without starting any of them, and looks
+  again when you open the menu or Settings. **Settings ▸ General ▸ Editor** lists the same editors
+  (**Automatic** says which one it picks). An editor you chose that is not found right now stays
+  chosen, marked "not found", and the button opens what Automatic would until it is back (it used
+  to refuse). Files open at their line in each editor that can (Visual Studio opens the file only).
+- **Taller menu rows with matching corners.** Every menu, drop-down and list (right-click menus,
+  the **Open in** menu, the title's menu, Settings' lists, the command palette, the file finder, the
+  composer's `@` and `/` menu and the model picker) has rows at least 28 px tall (32 in the palette,
+  finder and composer lists), and the highlighted row's corners follow the menu's own (a row's radius
+  is the menu's minus the gap around it).
 
 ## 0.5.1 (2026-12-10)
 

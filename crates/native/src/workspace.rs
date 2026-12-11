@@ -703,6 +703,7 @@ impl Workspace {
         Native {
             notifications: self.state.notifications,
             editor: self.state.editor.clone(),
+            editors: self.model.read(cx).editors().to_vec(),
             theme: self.state.theme.clone(),
             dark: cx.design_theme().appearance.is_dark(),
             text: self.state.text,
@@ -803,6 +804,8 @@ impl Workspace {
         }
         self.settings_return = window.focused(cx);
         self.settings_selection = self.model.read(cx).selected().clone();
+        // The editor list of Settings ▸ General: looked for again, shown when found.
+        self.model.update(cx, |m, cx| m.refresh_editors(cx));
         let (app, native) = (self.model.clone(), self.native_prefs(cx));
         // Where the user left them, unless the opener names a page.
         let section = section
@@ -988,6 +991,12 @@ impl Workspace {
                 // thread's next wait is a new one.
                 self.holding.remove(session);
                 self.notify_policy.resumed(session);
+            }
+            ModelEvent::EditorsFound => {
+                if let Some(view) = self.settings.clone() {
+                    let editors = self.model.read(cx).editors().to_vec();
+                    view.update(cx, |v, cx| v.set_editors(editors, cx));
+                }
             }
         }
     }

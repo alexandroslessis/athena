@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.2 (unreleased)
+## 0.5.2 (2026-12-11)
 
 - **The mouse wheel scrolls only what is under the pointer.** The wheel in the command palette
   no longer scrolls the conversation behind it, and the wheel over an open list in Settings (the
@@ -48,6 +48,17 @@
   composer's `@` and `/` menu and the model picker) has rows at least 28 px tall (32 in the palette,
   finder and composer lists), and the highlighted row's corners follow the menu's own (a row's radius
   is the menu's minus the gap around it).
+- **Delta is the dark theme.** With **Settings ▸ Appearance ▸ Colour mode** on **System** (the
+  default) and Windows dark, Athena wears the bundled **Delta** theme instead of Default Dark;
+  **Dark** picks Delta too. A light Windows keeps **Default Light** (Delta has no light version).
+  A theme you picked yourself, Default Dark included, stays picked. If you had pressed **Dark** before,
+  you keep Default Dark and Colour mode now shows **Custom**; press **Dark** again for Delta.
+- **The "Thinking" shine shows in every theme.** The band that sweeps "Thinking" could not be seen
+  in a theme whose muted text is as bright as its text (Delta). Its colours now keep a set
+  contrast with each other in any theme, and the band carries a touch of the theme's accent colour.
+- **Muted text is muted in themes that make it as bright as text.** A Zed theme whose `text.muted`
+  equals its `text` (Delta does) draws secondary labels, timestamps and hints in its muted icon
+  colour instead.
 
 ## 0.5.1 (2026-12-10)
 

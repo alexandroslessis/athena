@@ -11,10 +11,12 @@ interface of Athena: one Rust process, GPUI on Windows, over the application lay
 | [PHASES.md](PHASES.md) | What each phase built, and Phase 9 (Athena: rename, one app, docs, user guide, installer) |
 | [reference/t3code/README.md](reference/t3code/README.md) | The t3code screenshots the look was measured against |
 
-Read [AGENTS.md](../../AGENTS.md) first; its ground rules apply here. Status (2026-12-10): Phases 0
+Read [AGENTS.md](../../AGENTS.md) first; its ground rules apply here. Status (2026-12-11): Phases 0
 to 9 are built (the user's trial of Phase 8 ended: "these are fine, leave as is"; Phase 9 made it
 Athena), and the app shipped as **v0.5.0** on 2026-12-10, followed by **v0.5.1** the same day (text sizes,
-a context window per model; see [CHANGELOG.md](../../CHANGELOG.md)).
+a context window per model) and **v0.5.2** on 2026-12-11 (scrolling, the diff divider, Auto by
+default, editor detection, menus, turn notifications, the Delta theme; see
+[CHANGELOG.md](../../CHANGELOG.md)).
 
 ## The goal
 
@@ -48,7 +50,8 @@ Other choices that hold across the app: the terminal emulator is `alacritty_term
 our own renderer; fuzzy matching is a crates.io matcher; logging is `tracing`; Inter is bundled and
 Consolas is used for code (`theme/fonts.rs`); themes are Zed theme JSON files read by our own
 code (`theme/zed.rs`) and mapped onto t3code's tokens (`design/tokens.rs`), with t3code's light and
-dark as the defaults and the user's folder `<data>/themes/` watched while the app runs.
+the bundled Delta as the light and dark defaults (t3code's dark until v0.5.2) and the user's folder
+`<data>/themes/` watched while the app runs.
 
 ## Architecture
 

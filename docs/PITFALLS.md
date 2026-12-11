@@ -537,7 +537,11 @@ The editor agent (`crates/acp`, `athena-acp.exe`, [docs/acp/](acp/README.md)):
   only `hello`). Put the quotes inside the string (`'"hello from x"'`); `dev-send: sending to <id>: "<prompt>"` prints what
   arrived, and the live checks assert it.
 - **`Win32 FlashWindowEx` + `tauri-winrt-notification`** (the toast crate) are in `Cargo.lock`
-  already; a toast needs an application id, ours is PowerShell's until the installer registers one.
+  already; a toast needs an application id, ours is PowerShell's until the installer registers one
+  (so a build run from `target/` shows its toasts under "Windows PowerShell", and a focus-assist /
+  Do Not Disturb setting or PowerShell's notifications being switched off in Windows Settings hides
+  them; nothing fails, the toast is just not shown). Both kinds of notice (a thread that waits, a
+  turn that ended) go through the same `Notifier::toast`.
   `OsNotifier` is built only in the real app (not with `--fixture` or `--dev-answer`); tests use a
   recording `Notifier` and `Workspace::force_window_active`, because a headless window has no focus
   to ask. Never construct an `OsNotifier` in a test or a check: it would flash the user's taskbar.

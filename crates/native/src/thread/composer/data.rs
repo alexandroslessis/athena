@@ -327,6 +327,29 @@ impl Controls {
             &self.effort
         })
     }
+
+    /// The model chip's text: the model, a middle dot, then the effort (the way the app separates
+    /// meta items, as in the thread header's `main · 2 changed files`). No dot when there is no
+    /// effort to show.
+    pub fn chip_label(&self) -> String {
+        let effort = self.effort_text();
+        if effort.trim().is_empty() {
+            self.model_label()
+        } else {
+            format!("{} \u{b7} {effort}", self.model_label())
+        }
+    }
+
+    /// The model chip's name for screen readers and its tooltip: a comma, not the dot, so it is
+    /// read as a pause rather than as "middle dot".
+    pub fn chip_name(&self) -> String {
+        let effort = self.effort_text();
+        if effort.trim().is_empty() {
+            self.model_label()
+        } else {
+            format!("{}, {effort}", self.model_label())
+        }
+    }
 }
 
 /// `18k`, `200k`, `1.2M`: a token count as t3code's context meter writes it.
@@ -590,6 +613,31 @@ mod tests {
         };
         assert_eq!(controls.effort_text(), "Minimal");
         assert_eq!(Controls::default().model_label(), "Choose a model");
+    }
+
+    #[test]
+    fn the_model_chip_puts_a_dot_between_the_model_and_the_effort() {
+        let controls = Controls {
+            model: "gpt-oss:20b".into(),
+            effort: "high".into(),
+            ..Controls::default()
+        };
+        assert_eq!(controls.chip_label(), "gpt-oss:20b \u{b7} High");
+        assert_eq!(controls.chip_name(), "gpt-oss:20b, High");
+        // No effort chosen: the default one is shown, after the dot.
+        let default = Controls {
+            model: "m".into(),
+            ..Controls::default()
+        };
+        assert_eq!(default.chip_label(), "m \u{b7} Medium");
+        // An effort with nothing to show: no dot.
+        let blank = Controls {
+            model: "m".into(),
+            effort: " ".into(),
+            ..Controls::default()
+        };
+        assert_eq!(blank.chip_label(), "m");
+        assert_eq!(blank.chip_name(), "m");
     }
 
     fn entry(provider: &str, model: &str) -> ModelEntry {

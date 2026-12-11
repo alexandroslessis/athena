@@ -31,6 +31,18 @@
   (**Automatic** says which one it picks). An editor you chose that is not found right now stays
   chosen, marked "not found", and the button opens what Automatic would until it is back (it used
   to refuse). Files open at their line in each editor that can (Visual Studio opens the file only).
+- **A notification when a turn ends.** When a turn finishes or fails while the Athena window is not
+  in front, Windows shows a notification headed with the thread's title ("The turn finished." or
+  "The turn failed."; never the reply itself, since notifications show on the lock screen).
+  Clicking it brings Athena to the front with that thread open. Prompts queued behind a turn give
+  one notification, when the last of them is done. A turn you stopped says nothing,
+  and nothing is shown while you are in the window. **Settings ▸ General ▸ Notifications** turns
+  these off with the ones for a thread that waits for you.
+- **A dot between the model and the effort.** The model button in the message box reads
+  "gpt-oss:20b · High" instead of "gpt-oss:20b High".
+- **The sidebar's dot stays clear of the project buttons.** A closed project's dot (working,
+  waiting, failed, unread) now follows its name and never lies under the gear or the new-thread
+  button that appear on hover; a long name is cut before the buttons instead.
 - **Taller menu rows with matching corners.** Every menu, drop-down and list (right-click menus,
   the **Open in** menu, the title's menu, Settings' lists, the command palette, the file finder, the
   composer's `@` and `/` menu and the model picker) has rows at least 28 px tall (32 in the palette,

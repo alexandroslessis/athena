@@ -1572,11 +1572,11 @@ impl ComposerView {
     ) -> AnyElement {
         let open = self.menu == Some(Menu::Model);
         let view = cx.entity();
-        let label = format!("{} {}", controls.model_label(), controls.effort_text());
+        let label = controls.chip_name();
         let chip = chip(
             "model-chip",
             IconName::Brain,
-            label.clone().into(),
+            controls.chip_label().into(),
             open,
             if controls.provider_name.is_empty() {
                 format!("{label}: model and reasoning effort")

@@ -293,6 +293,53 @@ fn a_long_title_is_cut_before_the_slot_and_never_pushes_it() {
     assert!(title.origin.x + title.size.width <= slot.origin.x + gpui_kit::px(0.6));
 }
 
+/// A closed folder whose thread works, in a sidebar `width` wide, the pointer on its header when
+/// `hover`: the rig and the folder's id.
+fn working_closed_folder(name: &str, width: f32, hover: bool) -> Rig {
+    let mut snapshot = fixture::snapshot();
+    snapshot.threads[3].working = true; // t4, in athena
+    if let Some(project) = snapshot.projects.iter_mut().find(|p| p.id == "prj_athena") {
+        project.name = name.into();
+    }
+    let mut rig = rig_with(snapshot, (width, 720.), ThemeChoice::T3Dark);
+    rig.with(|s, _, cx| s.toggle_folder("prj_athena", cx));
+    if hover {
+        rig.hover("folder-prj_athena");
+    }
+    rig
+}
+
+#[core::prelude::v1::test]
+fn a_closed_folders_dot_never_lies_under_its_gear_or_new_thread_button() {
+    let long = "a project name far too long to fit in the sidebar beside its buttons";
+    for (name, width) in [
+        ("athena", 256.),
+        (long, 256.),
+        (long, 200.),
+        ("athena", 200.),
+    ] {
+        for hover in [false, true] {
+            let mut rig = working_closed_folder(name, width, hover);
+            let layout = rig.layout();
+            let mut check = layout.check();
+            check
+                .inside("dot-prj_athena", "folder-prj_athena")
+                .same_row("dot-prj_athena", "name-prj_athena")
+                .apart("dot-prj_athena", "new-thread-slot-prj_athena/edit-project")
+                .apart("dot-prj_athena", "new-thread-slot-prj_athena/new-thread")
+                .apart("dot-prj_athena", "name-prj_athena")
+                .apart("dot-prj_athena", "chevron-prj_athena");
+            if check.failures().is_empty() {
+                continue;
+            }
+            panic!(
+                "{name:?} at {width} px, hover {hover}: {:?}",
+                check.failures()
+            );
+        }
+    }
+}
+
 #[core::prelude::v1::test]
 fn pinned_threads_are_listed_first_with_their_project_tile() {
     let mut snapshot = fixture::snapshot();

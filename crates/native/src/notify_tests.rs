@@ -1,8 +1,10 @@
 //! The frame's notices for a thread that waits (CP5.3), headless with a recording [`Notifier`]:
 //! nothing is announced while the user looks at the thread, one notice per wait when they do not,
 //! a request answered inside the hold makes none, two together are one, `notifications: false`
-//! makes none, and a click on the notice opens the thread. The rules themselves are
-//! `notify::tests`; this is the wiring (the model's events, the hold's timer, the window).
+//! makes none, and a click on the notice opens the thread; a turn that ends with the window behind
+//! makes one notice (none for a stopped turn, with the window in front, or switched off). The
+//! rules themselves are `notify::tests`; this is the wiring (the model's events, the hold's timer,
+//! the window).
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -269,4 +271,109 @@ fn a_click_on_the_notice_opens_the_thread() {
         rig.settle();
     }
     assert_eq!(rig.open_thread().as_deref(), Some("t2"));
+}
+
+// --- a turn that ends (0.5.2) -----------------------------------------------------------------
+
+impl Rig {
+    /// `session`'s turn ends and the thread goes idle: `outcome` is "complete", "error" or
+    /// "interrupted".
+    fn end(&mut self, session: &str, outcome: &str) {
+        self.turn_ends(session, outcome);
+        self.backend
+            .emit(crate::thread::recording::Recorded::Idle.to_core(session));
+        self.settle();
+    }
+
+    /// `session`'s turn ends with prompts still queued behind it (no idle yet).
+    fn turn_ends(&mut self, session: &str, outcome: &str) {
+        let error = (outcome == "error").then(|| "the endpoint refused".to_string());
+        self.backend.emit(
+            crate::thread::recording::Recorded::TurnEnded {
+                outcome: outcome.into(),
+                error,
+                text: "Here is the secret path C:\\private\\key.txt".into(),
+                user_row: None,
+                last_row: None,
+            }
+            .to_core(session),
+        );
+        self.settle();
+    }
+}
+
+#[core::prelude::v1::test]
+fn a_turn_that_ends_with_the_window_behind_shows_a_notice_that_opens_its_thread() {
+    let mut rig = rig(true);
+    rig.open("t1");
+    rig.active(false);
+    rig.end("t2", "complete");
+    let toasts = rig.toasts();
+    assert_eq!(toasts.len(), 1, "no hold for a turn's end");
+    assert_eq!(toasts[0].session, "t2");
+    assert_eq!(toasts[0].kind, crate::notify::Notice::Finished);
+    assert!(toasts[0].heading().starts_with("Athena: "));
+    assert!(
+        !toasts[0].text().contains("secret"),
+        "the reply never goes in a toast"
+    );
+    // Only a waiting thread flashes the taskbar.
+    assert_eq!(rig.flashes(), 0);
+    // The open thread's turn too: the user is not looking at the window.
+    rig.end("t1", "complete");
+    assert_eq!(rig.toasts().len(), 2);
+    // A click on it opens the thread.
+    rig.clicks.send("t2".into()).unwrap();
+    for _ in 0..3 {
+        rig.cx.advance_clock(Duration::from_millis(300));
+        rig.settle();
+    }
+    assert_eq!(rig.open_thread().as_deref(), Some("t2"));
+}
+
+#[core::prelude::v1::test]
+fn a_failed_turn_says_so_and_a_stopped_one_says_nothing() {
+    let mut rig = rig(true);
+    rig.open("t1");
+    rig.active(false);
+    rig.end("t2", "error");
+    let toasts = rig.toasts();
+    assert_eq!(toasts.len(), 1);
+    assert_eq!(toasts[0].kind, crate::notify::Notice::Failed);
+    assert!(
+        !toasts[0].text().contains("refused"),
+        "{}",
+        toasts[0].text()
+    );
+    rig.end("t3", "interrupted");
+    assert_eq!(rig.toasts().len(), 1, "the user stopped it");
+}
+
+#[core::prelude::v1::test]
+fn prompts_queued_behind_a_turn_give_one_notice_when_the_thread_goes_idle() {
+    let mut rig = rig(true);
+    rig.open("t1");
+    rig.active(false);
+    rig.turn_ends("t2", "complete");
+    rig.turn_ends("t2", "error");
+    assert!(rig.toasts().is_empty(), "prompts are still queued");
+    rig.turn_ends("t2", "complete");
+    rig.end("t2", "complete");
+    let toasts = rig.toasts();
+    assert_eq!(toasts.len(), 1, "one notice for the whole queue");
+    assert_eq!(toasts[0].kind, crate::notify::Notice::Failed, "one of them failed");
+}
+
+#[core::prelude::v1::test]
+fn a_turn_that_ends_with_the_window_in_front_or_notices_off_shows_none() {
+    let mut on = rig(true);
+    on.open("t1");
+    on.active(true);
+    on.end("t2", "complete");
+    on.end("t1", "error");
+    assert!(on.toasts().is_empty(), "the window is in front");
+    let mut off = rig(false);
+    off.active(false);
+    off.end("t2", "complete");
+    assert!(off.toasts().is_empty(), "switched off");
 }

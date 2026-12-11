@@ -6,7 +6,9 @@
 //!
 //! t3code: `apps/web/src/components/sidebar/SidebarProjectFolderHeader.tsx` (the folder header:
 //! `h-8 gap-2.5`, monogram, name, count and dot while closed, chevron, the new-thread button over
-//! the count on hover), `sidebar/SidebarThreadRow.tsx` (the `folder` variant: `h-9 gap-2.5 px-2.5
+//! the count on hover; here the dot follows the name and, with a dot, the count and chevron keep
+//! the buttons' width, because the gear beside the new-thread button reached over the dot (0.5.2)),
+//! `sidebar/SidebarThreadRow.tsx` (the `folder` variant: `h-9 gap-2.5 px-2.5
 //! ps-9`; title `text-sm`, `font-normal text-foreground/75` when the thread recedes
 //! (`Sidebar.logic.ts` `shouldRecedeSidebarThread`), `font-medium` otherwise, end-truncated
 //! (`truncate`); status or time `text-xs` in the right slot; the pin at the title's end), `sidebar/SidebarListMarkers.tsx`
@@ -46,7 +48,7 @@ use crate::{
         Button, Color, ListRow, Palette,
         button::{self, Variant, icon_button},
         list_row::{Status, row_fill},
-        tokens::{Appearance, radius, text},
+        tokens::{Appearance, control, radius, text},
     },
     dev::ProbeExt as _,
     model::Selection,
@@ -62,6 +64,11 @@ pub const ROW_HEIGHT: f32 = 36.;
 pub const ROW_INSET: f32 = 36.;
 /// The side padding of a row (`px-2.5`).
 pub const ROW_PAD: f32 = 10.;
+/// How far a folder header's button slot (the gear and the new-thread button) sits from the
+/// header's right edge: clear of the chevron.
+const SLOT_RIGHT: f32 = 24.;
+/// The gap between a folder header's parts (`gap-2.5`).
+const HEADER_GAP: f32 = 10.;
 /// For a rename field's menu: the name is kept when the menu is left for somewhere else.
 fn commit_rename(sidebar: gpui_kit::Entity<Sidebar>) -> impl Fn(&mut Window, &mut App) {
     move |window, cx| sidebar.update(cx, |s, cx| s.commit_rename(window, cx))
@@ -105,6 +112,16 @@ impl Render for DragGhost {
 
 fn dom_id(prefix: &str, id: &str) -> SharedString {
     SharedString::from(format!("{prefix}-{id}"))
+}
+
+/// The least width of a folder header's right part (count and chevron) when the header shows a
+/// dot: the button slot's reach from the content's right edge, less the gap before the part, so
+/// whatever is left of the part ends where the slot begins. `user`: a project of the user's has
+/// the gear besides the new-thread button.
+fn slot_clearance(user: bool) -> f32 {
+    let buttons = if user { 2. } else { 1. };
+    let slot = buttons * control::XS.as_f32() + (buttons - 1.) * 2.;
+    SLOT_RIGHT + slot - ROW_PAD - HEADER_GAP
 }
 
 /// The monogram tile of a project: its first two letters on its colour.
@@ -682,7 +699,8 @@ impl Sidebar {
                 .into_any_element(),
             None => div()
                 .id(dom_id("name", &id))
-                .flex_1()
+                // Its own width, cut short when the row has no room: the dot follows the text.
+                .flex_shrink(1.)
                 .min_w_0()
                 .overflow_hidden()
                 .whitespace_nowrap()
@@ -704,6 +722,7 @@ impl Sidebar {
                 .child(group.total.to_string())
                 .probe()
         });
+        let has_dot = group.dot.is_some();
         let dot = group.dot.map(|dot| {
             div()
                 .id(dom_id("dot", &id))
@@ -725,7 +744,7 @@ impl Sidebar {
             .absolute()
             .top_0()
             .bottom_0()
-            .right(px(24.))
+            .right(px(SLOT_RIGHT))
             .flex()
             .items_center()
             .gap(px(2.))
@@ -797,7 +816,7 @@ impl Sidebar {
             .flex()
             .items_center()
             .flex_shrink_0()
-            .gap(px(10.))
+            .gap(px(HEADER_GAP))
             .h(px(crate::design::tokens::scale::space(FOLDER_HEIGHT)))
             .px(px(ROW_PAD))
             .rounded(radius::MD)
@@ -860,15 +879,36 @@ impl Sidebar {
                 )
                 .probe(),
             })
-            .child(name)
-            .children(dot)
-            .children(count)
+            .child(
+                // The name and, right after its text, the closed folder's dot. The pair takes
+                // the room left; with a dot, the part after it keeps at least the button slot's
+                // width, so the dot (and a name cut short) never goes under the gear or the
+                // new-thread button, shown or not.
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(name)
+                    .children(dot),
+            )
             .child(
                 div()
-                    .id(dom_id("chevron", &id))
                     .flex_shrink_0()
-                    .child(chevron)
-                    .probe(),
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap(px(HEADER_GAP))
+                    .when(has_dot, |d| d.min_w(px(slot_clearance(user))))
+                    .children(count)
+                    .child(
+                        div()
+                            .id(dom_id("chevron", &id))
+                            .flex_shrink_0()
+                            .child(chevron)
+                            .probe(),
+                    ),
             )
             .child(new_thread)
             .when(cursor, |d| d.child(Self::cursor_ring(palette)));

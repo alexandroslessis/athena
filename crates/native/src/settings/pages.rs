@@ -203,9 +203,9 @@ fn general(ctx: &Ctx) -> Vec<GroupSpec> {
             "This app",
             vec![
                 RowSpec::new("native.notifications", "Notifications")
-                    .describe("Flash the taskbar and show a Windows notification when a thread waits for you while this window is not where you look.")
+                    .describe("Show a Windows notification when a turn finishes or fails, or a thread waits for you, while this window is not where you look (a waiting thread also flashes the taskbar).")
                     .toggle(native.notifications)
-                    .keywords("alerts taskbar toast approval question"),
+                    .keywords("alerts taskbar toast approval question finished done turn"),
                 editor,
             ],
         ),

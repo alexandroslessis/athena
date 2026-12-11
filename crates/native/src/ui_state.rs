@@ -137,7 +137,8 @@ pub struct UiState {
     /// The composer's unsent text per thread (Phase 5): bounded, see [`Drafts`].
     pub drafts: Drafts,
     /// Flash the taskbar and show a Windows notification when a thread waits for an answer while
-    /// the window is not where the user looks (CP5.3; the settings screen is Phase 7).
+    /// the window is not where the user looks (CP5.3), and a notification when a turn finishes or
+    /// fails while the window is not in front (0.5.2). Settings ▸ General ▸ Notifications.
     pub notifications: bool,
     /// The editor "open in editor" starts (Settings ▸ General, CP7.1).
     pub editor: crate::settings::editor::Editor,

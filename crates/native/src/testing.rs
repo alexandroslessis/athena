@@ -158,6 +158,26 @@ impl Checks<'_> {
         self
     }
 
+    /// `a` and `b` do not overlap (touching edges is fine): for marks that must never cover a
+    /// button, whether or not the button is showing.
+    pub fn apart(&mut self, a: &str, b: &str) -> &mut Self {
+        if let (Some(ea), Some(eb)) = (self.entry(a), self.entry(b)) {
+            let (ra, rb) = (&ea.bounds, &eb.bounds);
+            let overlap_x = (ra.origin.x + ra.size.width).min(rb.origin.x + rb.size.width)
+                - ra.origin.x.max(rb.origin.x);
+            let overlap_y = (ra.origin.y + ra.size.height).min(rb.origin.y + rb.size.height)
+                - ra.origin.y.max(rb.origin.y);
+            if overlap_x > px(SLACK) && overlap_y > px(SLACK) {
+                self.fail(format!(
+                    "apart({a}, {b}): {} overlaps {}",
+                    show(ra),
+                    show(rb)
+                ));
+            }
+        }
+        self
+    }
+
     /// Nothing of `name` is cut off: it lies within the window, every named element inside its
     /// path lies within it, and for `.probe_text(..)` its text fits its width.
     pub fn no_overflow(&mut self, name: &str) -> &mut Self {

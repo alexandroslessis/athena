@@ -29,7 +29,8 @@ OpenAI-compatible endpoint (a local server such as Ollama, LM Studio or llama.cp
   thread details card, `Ctrl+O`, "Open in editor" in the diff and file views) lists the editors found
   on the machine (Zed, the VS Code family, Cursor, Windsurf, Sublime Text, Notepad++, JetBrains IDEs,
   Visual Studio; v0.5.2), and every menu shares one shape (`design::menu`: 28 px rows, corners
-  concentric with the menu's).
+  concentric with the menu's). Windows notifications when a thread waits for the user and (v0.5.2)
+  when a turn finishes or fails while the window is not in front; a click opens the thread.
 - **Editor agent:** `athena-acp.exe` serves the Agent Client Protocol to Zed and t3code
   ([docs/acp/README.md](docs/acp/README.md)).
 

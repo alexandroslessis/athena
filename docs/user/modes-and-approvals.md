@@ -42,8 +42,8 @@ the panel shows "1 of 2" and takes them in turn. You can keep typing in the mess
 what you send is queued behind the waiting turn.
 
 When the window is not in front, Athena flashes its taskbar button and shows a Windows
-notification while a thread waits for you (switch it off in **Settings ▸ General ▸
-Notifications**).
+notification while a thread waits for you, and shows one when a turn finishes or fails (switch
+them off in **Settings ▸ General ▸ Notifications**).
 
 ## Questions
 

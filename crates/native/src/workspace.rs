@@ -992,6 +992,9 @@ impl Workspace {
                 self.holding.remove(session);
                 self.notify_policy.resumed(session);
             }
+            ModelEvent::TurnFinished { session, failed } => {
+                self.announce_end(session, *failed, window, cx);
+            }
             ModelEvent::EditorsFound => {
                 if let Some(view) = self.settings.clone() {
                     let editors = self.model.read(cx).editors().to_vec();
@@ -1093,6 +1096,28 @@ impl Workspace {
             notifier.flash(window);
         }
         notifier.toast(&attention);
+    }
+
+    /// Shows a notification that `session`'s turn ended, if the window is not the one in front
+    /// ([`Policy::should_announce_end`]). No taskbar flash: that is for a thread that waits.
+    fn announce_end(
+        &mut self,
+        session: &str,
+        failed: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(notifier) = self.notifier.clone() else {
+            return;
+        };
+        let active = self
+            .active_override
+            .unwrap_or_else(|| window.is_window_active());
+        if !self.notify_policy.should_announce_end(active) {
+            return;
+        }
+        let title = self.model.read(cx).thread_title(session);
+        notifier.toast(&Attention::ended(session, &title, failed));
     }
 
     /// The remembered state (what the next save writes).

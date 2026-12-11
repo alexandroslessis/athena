@@ -57,6 +57,35 @@ impl Respond for Replies {
     }
 }
 
+/// How long one of these tests may take, end to end (the world's teardown included), before it
+/// fails instead of hanging the run: a real core, a mock server and a tokio runtime have more
+/// than one way to wait for good (a runtime's drop waits for its blocking tasks with no limit,
+/// the mock server's drop blocks on its state), and a run of `scripts/native/check.ps1` once sat
+/// for 70 minutes in `stopping_a_turn_that_waits_closes_its_panel_at_once`.
+const DEADLINE: Duration = Duration::from_secs(240);
+
+/// Runs `body` on a thread of its own and fails the test when it panics or outlives
+/// [`DEADLINE`] (the stuck thread is left behind; the harness exits without it).
+fn bounded(name: &str, body: fn()) {
+    let (done, finished) = std::sync::mpsc::channel();
+    let worker = std::thread::Builder::new()
+        .name(name.to_string())
+        .spawn(move || {
+            let outcome = std::panic::catch_unwind(body);
+            let _ = done.send(());
+            outcome
+        })
+        .expect("start the test's thread");
+    match finished.recv_timeout(DEADLINE) {
+        Ok(()) => {
+            if let Err(panic) = worker.join().expect("the test's thread") {
+                std::panic::resume_unwind(panic);
+            }
+        }
+        Err(_) => panic!("{name} did not finish within {DEADLINE:?}: it hangs"),
+    }
+}
+
 struct World {
     cx: HeadlessAppContext,
     core: Arc<Core>,
@@ -237,6 +266,10 @@ fn reply_rows(
 
 #[core::prelude::v1::test]
 fn the_composer_sends_queues_removes_and_a_queued_prompt_runs_after_the_turn_on_a_real_core() {
+    bounded("the_composer_sends_queues_removes_and_a_queued_prompt_runs_after_the_turn_on_a_real_core", the_composer_sends_queues_removes_and_a_queued_prompt_runs_after_the_turn_on_a_real_core_body);
+}
+
+fn the_composer_sends_queues_removes_and_a_queued_prompt_runs_after_the_turn_on_a_real_core_body() {
     let mut w = world();
     let (composer, thread) = w.open();
     // The footer reads the real thread: its model, Settings' mode, nothing queued.
@@ -317,6 +350,10 @@ fn the_composer_sends_queues_removes_and_a_queued_prompt_runs_after_the_turn_on_
 
 #[core::prelude::v1::test]
 fn stop_cancels_the_running_turn_on_a_real_core() {
+    bounded("stop_cancels_the_running_turn_on_a_real_core", stop_cancels_the_running_turn_on_a_real_core_body);
+}
+
+fn stop_cancels_the_running_turn_on_a_real_core_body() {
     let mut w = world();
     let (composer, _thread) = w.open();
     w.cx.update(|cx| composer.update(cx, |c, cx| c.send("never answered", false, cx)));
@@ -335,6 +372,10 @@ fn stop_cancels_the_running_turn_on_a_real_core() {
 
 #[core::prelude::v1::test]
 fn a_model_and_a_mode_picked_during_a_turn_apply_from_the_next_turn_on_a_real_core() {
+    bounded("a_model_and_a_mode_picked_during_a_turn_apply_from_the_next_turn_on_a_real_core", a_model_and_a_mode_picked_during_a_turn_apply_from_the_next_turn_on_a_real_core_body);
+}
+
+fn a_model_and_a_mode_picked_during_a_turn_apply_from_the_next_turn_on_a_real_core_body() {
     let mut w = world();
     let (composer, _thread) = w.open();
     // The picker lists the endpoint's models (the read-only list).
@@ -425,6 +466,10 @@ fn a_model_and_a_mode_picked_during_a_turn_apply_from_the_next_turn_on_a_real_co
 /// folder.
 #[core::prelude::v1::test]
 fn the_branch_is_read_in_the_threads_folder_and_never_for_a_scratch_one() {
+    bounded("the_branch_is_read_in_the_threads_folder_and_never_for_a_scratch_one", the_branch_is_read_in_the_threads_folder_and_never_for_a_scratch_one_body);
+}
+
+fn the_branch_is_read_in_the_threads_folder_and_never_for_a_scratch_one_body() {
     use crate::model::Backend as _;
     use crate::model::backend::CompletionScope;
     use athena_core::git::{Head, git};
@@ -457,6 +502,10 @@ fn the_branch_is_read_in_the_threads_folder_and_never_for_a_scratch_one() {
 
 #[core::prelude::v1::test]
 fn a_new_thread_from_the_new_thread_screen_is_made_opened_and_answered_on_a_real_core() {
+    bounded("a_new_thread_from_the_new_thread_screen_is_made_opened_and_answered_on_a_real_core", a_new_thread_from_the_new_thread_screen_is_made_opened_and_answered_on_a_real_core_body);
+}
+
+fn a_new_thread_from_the_new_thread_screen_is_made_opened_and_answered_on_a_real_core_body() {
     let mut w = world();
     let (model, project) = (w.model.clone(), w.project.clone());
     let m = model.clone();
@@ -514,6 +563,10 @@ fn a_new_thread_from_the_new_thread_screen_is_made_opened_and_answered_on_a_real
 
 #[core::prelude::v1::test]
 fn a_prompt_with_a_mention_an_image_and_a_file_reaches_the_provider_and_the_store_on_a_real_core() {
+    bounded("a_prompt_with_a_mention_an_image_and_a_file_reaches_the_provider_and_the_store_on_a_real_core", a_prompt_with_a_mention_an_image_and_a_file_reaches_the_provider_and_the_store_on_a_real_core_body);
+}
+
+fn a_prompt_with_a_mention_an_image_and_a_file_reaches_the_provider_and_the_store_on_a_real_core_body() {
     let mut w = world();
     // A file of the thread's folder, mentioned by its reference.
     std::fs::write(w._work.path().join("notes.txt"), "NOTES-CONTENT-42\n").unwrap();
@@ -659,6 +712,10 @@ fn a_prompt_with_a_mention_an_image_and_a_file_reaches_the_provider_and_the_stor
 
 #[core::prelude::v1::test]
 fn a_file_over_the_limit_or_a_stopped_copy_leaves_nothing_on_a_real_core() {
+    bounded("a_file_over_the_limit_or_a_stopped_copy_leaves_nothing_on_a_real_core", a_file_over_the_limit_or_a_stopped_copy_leaves_nothing_on_a_real_core_body);
+}
+
+fn a_file_over_the_limit_or_a_stopped_copy_leaves_nothing_on_a_real_core_body() {
     use crate::model::Backend as _;
     let w = world();
     let backend = CoreBackend::new(w.core.clone());
@@ -709,6 +766,10 @@ fn a_file_over_the_limit_or_a_stopped_copy_leaves_nothing_on_a_real_core() {
 
 #[core::prelude::v1::test]
 fn the_core_refuses_an_image_that_is_not_one_and_nothing_is_sent_on_a_real_core() {
+    bounded("the_core_refuses_an_image_that_is_not_one_and_nothing_is_sent_on_a_real_core", the_core_refuses_an_image_that_is_not_one_and_nothing_is_sent_on_a_real_core_body);
+}
+
+fn the_core_refuses_an_image_that_is_not_one_and_nothing_is_sent_on_a_real_core_body() {
     let mut w = world();
     let (composer, thread) = w.open();
     w.release.take();
@@ -745,6 +806,10 @@ fn the_core_refuses_an_image_that_is_not_one_and_nothing_is_sent_on_a_real_core(
 
 #[core::prelude::v1::test]
 fn a_send_the_core_refuses_leaves_no_copies_behind_on_a_real_core() {
+    bounded("a_send_the_core_refuses_leaves_no_copies_behind_on_a_real_core", a_send_the_core_refuses_leaves_no_copies_behind_on_a_real_core_body);
+}
+
+fn a_send_the_core_refuses_leaves_no_copies_behind_on_a_real_core_body() {
     let mut w = world();
     let (composer, thread) = w.open();
     w.release.take();
@@ -942,6 +1007,10 @@ fn run_an_asking_turn(approval: ask::Answer) -> String {
 
 #[core::prelude::v1::test]
 fn a_turn_that_asks_a_question_and_an_approval_continues_with_the_answers_when_allowed() {
+    bounded("a_turn_that_asks_a_question_and_an_approval_continues_with_the_answers_when_allowed", a_turn_that_asks_a_question_and_an_approval_continues_with_the_answers_when_allowed_body);
+}
+
+fn a_turn_that_asks_a_question_and_an_approval_continues_with_the_answers_when_allowed_body() {
     let reply = run_an_asking_turn(ask::Answer::Approval(ask::Choice::Once));
     assert!(reply.contains("blue"), "the question's answer reached the model: {reply}");
     assert!(!reply.contains("green"), "the second answer to it was nothing: {reply}");
@@ -950,6 +1019,10 @@ fn a_turn_that_asks_a_question_and_an_approval_continues_with_the_answers_when_a
 
 #[core::prelude::v1::test]
 fn a_turn_that_asks_a_question_and_an_approval_continues_with_the_denial_when_denied() {
+    bounded("a_turn_that_asks_a_question_and_an_approval_continues_with_the_denial_when_denied", a_turn_that_asks_a_question_and_an_approval_continues_with_the_denial_when_denied_body);
+}
+
+fn a_turn_that_asks_a_question_and_an_approval_continues_with_the_denial_when_denied_body() {
     let reply = run_an_asking_turn(ask::Answer::Approval(ask::Choice::Deny));
     assert!(reply.contains("blue"), "{reply}");
     assert!(reply.contains("BLOCKED: User denied"), "the model was told: {reply}");
@@ -957,6 +1030,10 @@ fn a_turn_that_asks_a_question_and_an_approval_continues_with_the_denial_when_de
 
 #[core::prelude::v1::test]
 fn stopping_a_turn_that_waits_closes_its_panel_at_once() {
+    bounded("stopping_a_turn_that_waits_closes_its_panel_at_once", stopping_a_turn_that_waits_closes_its_panel_at_once_body);
+}
+
+fn stopping_a_turn_that_waits_closes_its_panel_at_once_body() {
     let mut w = world_with(|_hold| Asks {
         count: AtomicUsize::new(0),
     });

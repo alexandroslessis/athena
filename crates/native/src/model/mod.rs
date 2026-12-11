@@ -32,7 +32,7 @@
 //! before the model looks at them itself. One thread model at a time: a thread that is not open
 //! keeps streaming in the core and shows what it stored when it is opened.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use gpui_kit::{AppContext as _, Context, Entity, EventEmitter, Subscription, Task};
@@ -89,6 +89,11 @@ pub enum ModelEvent {
     Waiting { session: String },
     /// A thread waits no more (its last request was answered or settled).
     Resumed { session: String },
+    /// A thread's work ended, done or (`failed`: any of its turns failed) not: sent once the
+    /// thread goes idle, so prompts queued behind a turn give one notice, not one each; a last
+    /// turn the user stopped says nothing. The frame decides whether to show a notification
+    /// (`crate::notify`).
+    TurnFinished { session: String, failed: bool },
     /// The editors found on this machine changed (an open Settings screen lists them again).
     EditorsFound,
 }
@@ -142,6 +147,9 @@ pub struct AppModel {
     selected: Selection,
     unread: HashSet<String>,
     failed: HashSet<String>,
+    /// Threads whose turn ended and that have not gone idle yet (prompts queued), and whether
+    /// any of those turns failed: announced once, on `Idle`.
+    ended: HashMap<String, bool>,
     /// Threads the events say are working or waiting: they stay so across a re-read that ran
     /// before the core caught up, until their end event.
     working: HashSet<String>,
@@ -221,6 +229,7 @@ impl AppModel {
             selected: Selection::None,
             unread: HashSet::new(),
             failed: HashSet::new(),
+            ended: HashMap::new(),
             working: HashSet::new(),
             waiting: HashSet::new(),
             asks: Asks::default(),
@@ -909,10 +918,21 @@ impl AppModel {
                 {
                     self.unread.insert(session_id.clone());
                 }
+                if status == TurnStatus::Cancelled {
+                    self.ended.remove(&session_id);
+                } else {
+                    *self.ended.entry(session_id.clone()).or_default() |= failed;
+                }
                 self.refresh(cx);
                 cx.notify();
             }
             CoreEvent::Idle { session_id } => {
+                if let Some(failed) = self.ended.remove(&session_id) {
+                    cx.emit(ModelEvent::TurnFinished {
+                        session: session_id.clone(),
+                        failed,
+                    });
+                }
                 self.set_flags(&session_id, Some(false), None);
                 self.refresh(cx);
                 cx.notify();

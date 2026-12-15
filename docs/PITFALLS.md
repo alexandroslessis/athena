@@ -638,8 +638,13 @@ The editor agent (`crates/acp`, `athena-acp.exe`, [docs/acp/](acp/README.md)):
   prompt sent meanwhile queues; `Core::stop` cancels it), and its end names no rows
   (`PersistedTurn` empty: the rewritten conversation holds no prompt or reply of its own). Its
   status lines are `TurnStream::for_compaction`'s: the automatic ones say "continuing turn".
-  Refused with `SubmitError::Busy` while a turn runs; the runtime's "Nothing to compress yet."
-  ends it as an error.
+  Refused with `SubmitError::Busy` while a turn runs (matched on the runtime's typed `TurnBusy`
+  error, not on `is_running`, which a finished turn can clear first); the runtime's "Nothing to
+  compress yet." ends it as an error. `TurnEnd.compaction` marks it: the stored rows were renumbered
+  (a handoff and stubs replace the old ones), so the thread model reads the store again at its end
+  (a `compacted` status sets `LiveTurn.rewritten`) and draws no footer; without that reload Retry
+  would name a stale row. The context meter takes the summary's size from `Compacted { tokens }`
+  (`note_context`), since no model call follows to report it.
 
 ## Path policy and the shell environment
 

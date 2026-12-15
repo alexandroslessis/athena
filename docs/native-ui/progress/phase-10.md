@@ -1130,3 +1130,178 @@ minutes; no Athena install existed before; registry and Start menu clean after).
 differences were the two new stories, accepted as `settings-updates-t3-light.png` and
 `settings-updates-t3-dark.png` (copied from the `.actual.png` after the heading fix; no other
 baseline touched).
+
+## CP10.7 — Find in the thread (Ctrl+F)
+Model: Opus 5.5 (subagent)
+
+### What was built
+
+1. **The search, in the core** (`crates/core/src/find.rs`, `Core::find_in_thread(id, query,
+   case_sensitive)`, blocking; the app calls it on the background executor, rule 5). It reads the
+   whole transcript from the store (loaded pages or not) and searches what the thread shows as
+   text: each typed message as shown (the same `typed_text` / `sent_prompt` / `typed_command`
+   steps as the view) and each reply's text. Not searched: reasoning, tool calls and their output,
+   the compaction summary, the failed-turn notice. A hit names its message as `(turn_row, reply)`
+   (the stored row of the turn's typed message, and the reply's place in the turn, since replies
+   have no stored row the view knows) plus `occurrence` (its place among the message's matches),
+   with a cut line around it. `matches(text, query, case)` is public so the app highlights with the
+   very same rules. At most 10,000 hits (`truncated`, the bar says `10,000+`).
+2. **Matching rules (decided, in the module header):** a match never crosses from one message
+   into the next (the thread is one text only in order: hits come in reading order); within a
+   message any run of white space, line breaks included, counts as one space, so a phrase across a
+   soft line break is found; case-insensitive (Unicode lowercase) unless **Match case** is on;
+   matches do not overlap. The Markdown source is searched as stored (`**parser**` is found by
+   `parser`; a phrase spanning markup like `the **parser**` is not).
+3. **The seam:** `Backend::find_in_thread` (core and fixture twins, the fixture builds the same
+   `Shown` list from its history and calls `athena_core::find::search`).
+4. **The bar** (`crates/native/src/thread/find.rs`): over the timeline's top, its right edge on
+   the text column's (never over the details card), 400 x 40, in the file finder's look (search
+   icon, bare input, glass surface and edge, shadow); then the count ("Searching...", "No results",
+   "3 of 17", "17 matches"), **Match case** (`Aa`, selected when on), previous, next, close. Keys:
+   `Ctrl+F` (keymap command `thread.find`, "Find in thread"), `Enter`/`F3` next, `Shift+Enter`/
+   `Shift+F3` previous (round past the ends), `Esc` closes and gives the keyboard back to the thread,
+   which stays where it was. The query is kept for the next `Ctrl+F` (selected, so typing replaces
+   it); `F3` with the bar closed opens it.
+5. **The model** (`ThreadModel`: `open_find`, `close_find`, `set_find_query`, `find_step`,
+   `run_find`, `land_find`, `locate`, `paint_find`): one search at a time; a keystroke meanwhile
+   asks again when it ends and an answer for an older query (or the other case) is dropped. The
+   first answer chooses the first match at or below the top of the screen (else the last one
+   above), gone to at once when it is loaded; one not loaded waits for `Enter`, so typing never
+   reads pages. Going to a match not loaded uses CP10.4's `jump_to_message(turn_row)` and lands on
+   the match when the turn is in (the navigator's own jump cancels it; a failed or impossible jump
+   stops it). A folded prompt holding the current match opens. After a turn ends or the thread is
+   read again, an open bar searches again and keeps the match it was on.
+
+### The highlight finding
+
+**GPUI Kit's markdown does take highlight ranges**, so no fallback was needed:
+`TextViewState::set_range_highlights(Vec<RangeHighlight>)` (ranges over its rendered text, painted
+behind the glyphs, no layout change), `rendered_text().range_for_source(source_range)` converts a
+Markdown-source range to the rendered one, and `reveal_range` scrolls the enclosing list to a range
+(gpui-base 0.10.0, `src/text/state.rs`). Each drawn message row is searched again locally with
+`athena_core::find::matches` on its rendered source and gets every match in a soft fill (the
+warning accent at 25%) and the current one stronger (60%); a cache per row (find generation,
+current occurrence, Kit's rendered-text snapshot) keeps it from being set every frame. Closing the
+bar or emptying the query clears them. Inline code and bold are highlighted too (the story shows
+`**parser**` and `crates/parser`).
+
+### Tests
+
+- `athena_core` `find::tests` (6): case, white space and no match across messages, no overlap and
+  empty query, a long line cut around its match, the 10,000 cut, only typed messages and replies
+  (reasoning, tool request and response, a compaction marker excluded); and in
+  `turns::tests::compact_summarizes_the_conversation_as_a_turn_of_its_own` the real store: the
+  prompt found by its row, the compaction summary not found.
+- `athena` `thread::find::tests` (the count label) and `thread::tests::find` (7, headless, real
+  keys through `keymap::bind_all`): Ctrl+F opens and focuses, typing, Enter / Shift+Enter / F3 /
+  Shift+F3, Esc closes and refocuses the thread, F3 reopens; Ctrl+F inside a Kit text field;
+  case toggle and the highlights Kit accepted per row (2 in a reply with `**parser**` and a code
+  span, the current one marked); a match in an unloaded page (typing reads no page, Enter loads and
+  shows it); a stale answer dropped; layout of the bar at 1400 and 520 px wide (top inset, right
+  edge on the text column, width, height, every part inside, the count's accessible name).
+- Keymap tests: `thread.find` defaults to `Ctrl+F`, the user-guide table row; the palette order
+  test gained "Find in thread".
+- Runs (CARGO_TARGET_DIR=target/claude): `cargo build --workspace --locked` ok; `athena --lib` 997
+  passed, 3 ignored; `athena_core` 254 passed; `athena_runtime --test turns` 260 passed, 7
+  ignored; `athena-acp` 90 + 68 passed.
+
+### Snapshot differences (none accepted)
+
+`scripts/native/check.ps1` (before the palette-test fix: build ok, names and docs checks ok, one
+failing unit test, the palette order, fixed since): exactly **2 differences, both the new story,
+no baseline** (no existing baseline changed):
+
+- `C:\Users\alexandros\repos\athena-n10\target\claude\snapshots\thread-find-t3-light.actual.png`
+- `C:\Users\alexandros\repos\athena-n10\target\claude\snapshots\thread-find-t3-dark.actual.png`
+
+I looked at both: three cells (`parser`, "1 of 6", every match highlighted; `PARSER` with
+**Match case** on, "1 of 1", the current match strong; `lexer`, "No results"). Readable in both
+themes.
+
+### Docs
+
+`docs/user/shortcuts.md` (Everywhere row, which part of the window `Ctrl+F` goes to, a "Finding in
+a thread" table), `docs/user/projects-and-threads.md` (Find in thread), `FEATURES.md`, the module
+table in `docs/native-ui/README.md` and in `crates/core/src/lib.rs`, the `keymap.rs` header. No
+CHANGELOG and no window checklist (the reviewer's). No `sessions.db` change. `GAPS.md` had no item
+for find.
+
+### For the reviewer
+
+1. **The bar covers the top ~60 px of the timeline.** In the story's first cell the chosen match
+   (1 of 6) is in the first prompt, which sits under the bar, so the current highlight is not
+   seen. `reveal_range` / `scroll_to_item` put a row at the top edge. A fix would be to scroll the
+   current match below the bar (an offset in `land_find`), or a top inset on the list while the
+   bar is open. Not done; say which you want.
+2. **Hit placement for replies is by count** (`reply` = the n-th reply with text in the turn). If
+   the live rows of a turn ever split a reply differently from the store (a streamed reply cut by
+   a tool call is two rows and two stored messages, so it matches today), `land_find` falls back
+   to the turn's prompt. Rows before the first typed message are only placed when the first page
+   is loaded.
+3. **Markup splits phrases:** the core searches the Markdown source, so `the parser` does not find
+   `the **parser**`; the highlights come from the rendered text's source with the same rules, so
+   they agree with the count. Searching rendered text instead would need the parse in the core.
+4. **`Ctrl+F` in a Kit text field** arrives as Kit's `input::Search` action (Kit binds it in the
+   `Input` context for its code editor search); the thread view answers that too, and the keymap
+   test's allowed list names it. In the terminal `Ctrl+F` still goes to the shell; in the sidebar
+   and Settings their own filter/search comes first (documented in the shortcuts page).
+5. Typing searches the whole transcript per keystroke (one at a time, from the store); fine for
+   long threads here, not measured (no perf work asked).
+6. The highlight colours are the theme's warning accent at 25% / 60%; check them on other themes.
+
+### Visual check (Haiku 5.5)
+
+- thread-find-t3-light: unexpected — the bar sits top right of the first cell (x 365 to 823, y 28 to 72), with the search icon, "parser", "1 of 6", Aa, up, down and close all legible and aligned, in the file finder's look. Soft peach fill on every visible match, dark text readable. The second cell's current match ("PARSER", "1 of 1", Aa on as a grey pill) is a strong orange, clearly distinct. Unexpected: in the first cell the current match (1 of 6) is not visible; no strong fill appears, the bar covers the top band and only soft fills show below y 72.
+- thread-find-t3-dark: unexpected — same layout and positions in the dark set; soft brown fill and strong orange are legible, counter grey but readable. Unexpected for the same reason: the current match of "1 of 6" is hidden under the bar in the first cell.
+
+Count: 0 expected, 2 unexpected (both: current match hidden under the bar; the rest matches the finder look, no clipping or overlap).
+
+### Review (Opus 5.5)
+
+Verdict: **accepted after fixes.** Main had not moved. Read the whole diff and Kit's highlight and
+reveal code (gpui-base 0.10.0 `text/state.rs`, `inline.rs`; gpui-fast 0.1.17 `elements/list.rs`).
+
+Findings and fixes:
+
+1. **The current match under the bar (the visual check's 2 unexpected): fixed in the product, not
+   the story.** Cause: GPUI's list scrolls a row, or a line Kit reveals, to its very top edge, and
+   the bar covers the top 52 px. Now, while the bar is open, (a) the timeline's top inset grows to
+   `find::CLEARANCE` (bar + 8 px), so the first row starts below the bar (row 0 is measured again
+   on open and close); (b) `land_find` calls `TimelineScroller::scroll_below(ix, CLEARANCE)`: a
+   row on screen below the band, or a tall row read in its middle, stays; otherwise its top goes
+   below the band; (c) every row is wrapped in the list's `Clearance` element, which raises any
+   autoscroll request a row makes (Kit's `reveal_range` of the match's line) by the band, so the
+   line stops below the bar. The row's own pull in (b) goes through the same request (once),
+   because `ListState::scroll_by` counts unmeasured rows as 0 px and landed rows away (the jump
+   test caught it). Applies to the jump to an unloaded page too. Test
+   `the_current_match_is_never_under_the_bar`: the first message at the thread's top, a prompt and a
+   reply in the middle while the reader is at the end (and `Enter` again does not move them), and a
+   message read in by the jump: the match's text line is below the bar and inside the timeline;
+   closed, the first row goes back up. Re-judged images: "1 of 6" now shows its strong fill on
+   the first prompt, below the bar, in both themes; baselines accepted for thread-find-t3-light and
+   -dark only.
+2. **An answer arriving after the bar closed scrolled the thread** (the take-answer path landed on
+   the nearest match regardless). Now it is kept for the count but moves nothing. Test
+   `an_answer_after_the_bar_closed_moves_nothing`.
+3. **Docs:** the shortcuts page said `Ctrl+F` finds in the thread "anywhere else"; in a terminal
+   it goes to the shell (the terminal passes app keys through), now said. The threads page says
+   the current match is shown below the bar and that a phrase with formatting inside it is not
+   found as one phrase (the Markdown-source limitation, accepted: searching the rendered text
+   would need the parse in the core).
+
+Checked and left as is: the core searches exactly what the timeline shows (`shown_messages` and
+the app's `items_from_entries` both skip compaction markers, failed-turn notices, text-less
+replies and empty prompts, and apply the same `typed_text` / `sent_prompt` / `typed_command`);
+Unicode folding maps every folded char back to its source char, so no slicing off a boundary
+('İ' lowercases to two chars, both mapped to its bytes; 'ß' does not match "ss", no full case
+folding: fine); the 10,000 cap; the search reads the store only (no session wake) on the
+background executor; one search at a time with stale answers dropped is the debounce. `Ctrl+F` in
+the composer opening thread find (Kit's `input::Search`) is the sensible choice; in the file
+finder's input the unhandled `input::Search` falls to the global command, also the thread's find.
+Reply placement by count matches the stored split today (left, documented). `sent_prompt` may
+look at files for every prompt on each keystroke: not measured (no perf work asked).
+
+Runs (CARGO_TARGET_DIR=target/claude): `athena --lib` 999 passed, 3 ignored; `athena_core` 254;
+`athena_runtime --test turns` 260 passed, 7 ignored; `athena-acp` 90 + 68; `scripts/native/check.ps1`:
+build and tests ok, snapshots only the two new find images (accepted, the snapshot step run again
+after), names and docs checks ok.

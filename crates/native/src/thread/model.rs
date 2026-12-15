@@ -50,6 +50,7 @@ use athena_core::{CoreEvent, Outcome};
 use serde_json::Value;
 
 use super::data::{Attachment, FileChip, HistoryItem, HistoryPage, PAGE};
+use super::find::{FindState, Painted};
 use super::header_data::{Exported, HeaderInfo};
 use super::tools::{ChangedFile, Detail, Status, SubTool, ToolCard, ToolKind, changed_files};
 use super::work::{Footer, ToolEntry, Usage, WorkGroup};
@@ -384,6 +385,8 @@ pub struct ThreadModel {
     index_generation: u64,
     /// A jump to a message not loaded yet: older pages are read until it is.
     jump: Option<Jump>,
+    /// Find in the thread (CP10.7, `find.rs`): the query, the core's matches, the one shown.
+    find: FindState,
     /// The commit `HEAD` was at when the newest live turn started (what its diff is taken
     /// against), read in the background; `turn_generation` drops a read that arrives late.
     turn_base: Option<String>,
@@ -497,6 +500,7 @@ impl ThreadModel {
             index: Vec::new(),
             index_generation: 0,
             jump: None,
+            find: FindState::default(),
         };
         model.load_page(None, Load::First, cx);
         model.read_index(cx);
@@ -772,6 +776,7 @@ impl ThreadModel {
                         this.loading_older = false;
                         // A jump that cannot read its page stops there.
                         this.jump = None;
+                        this.find.pending = false;
                         if load == Load::First {
                             this.phase = ThreadPhase::Failed(why);
                         }
@@ -851,6 +856,7 @@ impl ThreadModel {
                 self.phase = ThreadPhase::Ready;
                 // The store changed under the turn (a compaction renumbers rows): the index too.
                 self.read_index(cx);
+                self.refresh_find(cx);
                 self.continue_jump(cx);
                 cx.notify();
                 return;
@@ -1592,6 +1598,8 @@ impl ThreadModel {
     /// Goes to `mark`: a loaded row is brought to the top; a message not loaded yet is loaded
     /// first ([`Self::jump_to_message`]).
     pub fn jump_to(&mut self, mark: &Mark, cx: &mut Context<Self>) {
+        // The navigator's jump replaces one find was waiting for.
+        self.find.pending = false;
         match mark {
             Mark::Loaded { key, .. } => {
                 self.jump = None;
@@ -1637,6 +1645,10 @@ impl ThreadModel {
         if let Some(key) = self.user_key(jump.row) {
             self.jump = None;
             self.scroll_to_row(key, cx);
+            // Find was going to a match in this turn: now its message is in.
+            if self.find.pending {
+                self.land_find(cx);
+            }
             return;
         }
         if self.loading_older {
@@ -1650,6 +1662,7 @@ impl ThreadModel {
         });
         if !self.has_older() || first_loaded.is_some_and(|first| jump.row >= first) {
             self.jump = None;
+            self.find.pending = false;
             return;
         }
         let limit = self.page_size << jump.pages.min(JUMP_PAGES_MAX);
@@ -1686,6 +1699,396 @@ impl ThreadModel {
             });
         })
         .detach();
+    }
+
+    // --- find in the thread (CP10.7, `find.rs`) -----------------------------------------------
+
+    /// The find bar's state.
+    pub fn find_state(&self) -> &FindState {
+        &self.find
+    }
+
+    /// Opens the find bar (`Ctrl+F`); a query kept from before is searched again (the thread
+    /// may have grown since).
+    pub fn open_find(&mut self, cx: &mut Context<Self>) {
+        if self.find.open {
+            return;
+        }
+        self.find.open = true;
+        self.find.generation += 1;
+        // The first row starts below the bar while it is open (the timeline's top inset).
+        if !self.rows.is_empty() {
+            self.remeasure(0, cx);
+        }
+        if !self.find.query.trim().is_empty() {
+            self.find.current = None;
+            self.find.landed = false;
+            self.run_find(cx);
+        }
+        cx.notify();
+    }
+
+    /// Closes the find bar: the highlights go, the view stays where it is. The query is kept for
+    /// the next `Ctrl+F`.
+    pub fn close_find(&mut self, cx: &mut Context<Self>) {
+        if !self.find.open {
+            return;
+        }
+        self.find.open = false;
+        if !self.rows.is_empty() {
+            self.remeasure(0, cx);
+        }
+        self.find.pending = false;
+        self.find.target = None;
+        self.find.reveal = false;
+        self.find.generation += 1;
+        let painted: Vec<u64> = self.find.painted.drain().map(|(key, _)| key).collect();
+        for key in painted {
+            if let Some(state) = self.index_of(key).and_then(|ix| self.text_state(ix)) {
+                state.update(cx, |state, cx| {
+                    let _ = state.set_range_highlights(Vec::new(), cx);
+                });
+            }
+        }
+        cx.notify();
+    }
+
+    /// The query (or the case) changed: searched again; the matches shown so far stay until
+    /// the answer, which is dropped if the query has moved on by then.
+    pub fn set_find_query(&mut self, query: &str, case_sensitive: bool, cx: &mut Context<Self>) {
+        if self.find.query == query && self.find.case_sensitive == case_sensitive {
+            return;
+        }
+        self.find.query = query.to_string();
+        self.find.case_sensitive = case_sensitive;
+        self.find.generation += 1;
+        self.find.current = None;
+        self.find.landed = false;
+        self.find.pending = false;
+        self.find.target = None;
+        self.find.keep_place = false;
+        self.run_find(cx);
+        cx.notify();
+    }
+
+    /// The next match (`forward`) or the previous one, round past the ends; the first press
+    /// after an answer goes to the match it chose without moving on.
+    pub fn find_step(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let n = self.find.found.hits.len();
+        if n == 0 || !self.find.open {
+            return;
+        }
+        if !(self.find.current.is_some() && !self.find.landed) {
+            self.find.current = Some(match self.find.current {
+                None if forward => 0,
+                None => n - 1,
+                Some(i) if forward => (i + 1) % n,
+                Some(i) => (i + n - 1) % n,
+            });
+        }
+        self.land_find(cx);
+        cx.notify();
+    }
+
+    /// A turn ended or the thread was read again while the bar is open: the same query over the
+    /// grown text, keeping the match the view is on.
+    fn refresh_find(&mut self, cx: &mut Context<Self>) {
+        if !self.find.active() {
+            return;
+        }
+        self.find.keep_place = true;
+        self.run_find(cx);
+    }
+
+    /// Asks the backend for the matches on the background executor, one search at a time: a
+    /// change meanwhile asks again when it ends, and an answer for an older query is dropped.
+    fn run_find(&mut self, cx: &mut Context<Self>) {
+        if self.find.searching {
+            self.find.dirty = true;
+            return;
+        }
+        let (query, case) = (self.find.query.clone(), self.find.case_sensitive);
+        if query.trim().is_empty() {
+            self.find.found = Default::default();
+            self.find.error = None;
+            self.find.answered = Some((query, case));
+            return;
+        }
+        self.find.searching = true;
+        self.find.dirty = false;
+        self.find.searches += 1;
+        let (backend, session, asked) = (self.backend.clone(), self.session.clone(), query.clone());
+        cx.spawn(async move |this, cx| {
+            let answer = cx
+                .background_spawn(async move { backend.find_in_thread(&session, &asked, case) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.find.searching = false;
+                let stale = this.find.dirty
+                    || this.find.query != query
+                    || this.find.case_sensitive != case;
+                if stale {
+                    this.run_find(cx);
+                    return;
+                }
+                this.take_find_answer(query, case, answer, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// The core's answer for what is typed now: the match nearest the reading place is chosen
+    /// (and gone to when it is loaded), or, after a turn, the one the view was on kept.
+    fn take_find_answer(
+        &mut self,
+        query: String,
+        case: bool,
+        answer: Result<athena_core::find::Found, String>,
+        cx: &mut Context<Self>,
+    ) {
+        let before = self.find.current_hit().cloned();
+        match answer {
+            Ok(found) => {
+                self.find.found = found;
+                self.find.error = None;
+            }
+            Err(why) => {
+                tracing::warn!("find in thread {}: {why}", self.session);
+                self.find.found = Default::default();
+                self.find.error = Some(why);
+            }
+        }
+        self.find.answered = Some((query, case));
+        // The bar was closed while it searched: the answer is kept for the count, but the
+        // thread stays where the reader left it.
+        if !self.find.open {
+            self.find.current = None;
+            self.find.keep_place = false;
+            cx.notify();
+            return;
+        }
+        let hits = &self.find.found.hits;
+        if std::mem::take(&mut self.find.keep_place) {
+            // The same match again if it is still there (a turn only adds text after it).
+            self.find.current = before.and_then(|b| {
+                hits.iter().position(|h| {
+                    (h.turn_row, h.reply, h.occurrence) == (b.turn_row, b.reply, b.occurrence)
+                })
+            });
+            cx.notify();
+            return;
+        }
+        self.find.current = self.nearest_hit(cx);
+        self.find.landed = false;
+        // Gone to at once when it is loaded (typing shows the match, as in an editor); one not
+        // loaded waits for Enter, so typing never starts reading older pages.
+        if let Some(hit) = self.find.current_hit()
+            && self.locate().contains_key(&(hit.turn_row, hit.reply))
+        {
+            self.land_find(cx);
+        }
+        cx.notify();
+    }
+
+    /// The match to start from: the first in a loaded row at or below the top of the screen,
+    /// else the last one above it (loaded or not: the loaded rows are the newest).
+    fn nearest_hit(&self, cx: &App) -> Option<usize> {
+        let hits = &self.find.found.hits;
+        if hits.is_empty() {
+            return None;
+        }
+        let located = self.locate();
+        let top = self.scroller.read(cx).logical_scroll_top().item_ix;
+        let place = |hit: &athena_core::find::Hit| located.get(&(hit.turn_row, hit.reply)).copied();
+        hits.iter()
+            .position(|hit| place(hit).is_some_and(|ix| ix >= top))
+            .or(Some(hits.len() - 1))
+    }
+
+    /// The loaded rows a match can name, by `(turn_row, reply)` (as `athena_core::find::Hit`
+    /// places it): a typed message by its stored row, a reply by its turn's typed message and its
+    /// place among the turn's replies. Rows of a turn whose start is not loaded, or whose prompt
+    /// has no stored row yet (a turn running), are not named.
+    fn locate(&self) -> HashMap<(Option<usize>, Option<usize>), usize> {
+        let mut found = HashMap::new();
+        // The turn of the rows being read: known (`Some`, its prompt's row or `None` before the
+        // first prompt of the whole history) or not.
+        let mut turn: Option<Option<usize>> = (self.start == 0).then_some(None);
+        let mut reply = 0;
+        for (ix, row) in self.rows.iter().enumerate() {
+            match &row.kind {
+                RowKind::User { row: stored, .. } => {
+                    turn = stored.map(Some);
+                    reply = 0;
+                    if let Some(stored) = stored {
+                        found.insert((Some(*stored), None), ix);
+                    }
+                }
+                RowKind::Assistant { .. } => {
+                    if let Some(turn) = turn {
+                        found.insert((turn, Some(reply)), ix);
+                    }
+                    reply += 1;
+                }
+                _ => {}
+            }
+        }
+        found
+    }
+
+    /// Goes to the current match: brings its row into view (opening a folded prompt) and asks
+    /// its text to scroll the match into view when drawn; a match not loaded is loaded first
+    /// with the navigator's jump, and gone to when its turn is in.
+    fn land_find(&mut self, cx: &mut Context<Self>) {
+        let Some(hit) = self.find.current_hit().cloned() else {
+            return;
+        };
+        self.find.landed = true;
+        if let Some(&ix) = self.locate().get(&(hit.turn_row, hit.reply)) {
+            self.find.pending = false;
+            self.find.target = Some(self.rows[ix].key);
+            self.find.reveal = true;
+            self.unfold_for_find(ix, cx);
+            // Its row below the bar, not under it; the match's own line is then scrolled into
+            // view below the bar too (`paint_find`'s reveal, through the list's `Clearance`).
+            self.scroller
+                .update(cx, |list, cx| list.scroll_below(ix, super::find::CLEARANCE, cx));
+            cx.notify();
+            return;
+        }
+        self.find.target = None;
+        let Some(turn_row) = hit.turn_row else {
+            self.find.pending = false;
+            return;
+        };
+        // Its turn is in but the reply is not where the core counted it (a turn that streamed
+        // differently from the store): its prompt is as near as it gets.
+        if let Some(ix) = self.user_key(turn_row).and_then(|key| self.index_of(key)) {
+            self.find.pending = false;
+            self.scroller
+                .update(cx, |list, cx| list.scroll_below(ix, super::find::CLEARANCE, cx));
+            return;
+        }
+        self.find.pending = true;
+        self.jump_to_message(turn_row, cx);
+    }
+
+    /// A folded prompt holding the current match opens, so the match can be seen.
+    fn unfold_for_find(&mut self, ix: usize, cx: &mut Context<Self>) {
+        if let RowKind::User {
+            text,
+            expanded,
+            row,
+            ..
+        } = &mut self.rows[ix].kind
+            && !*expanded
+            && folds(text)
+        {
+            *expanded = true;
+            if let Some(row) = *row {
+                self.expanded_rows.insert(row);
+            }
+            self.remeasure(ix, cx);
+        }
+    }
+
+    /// The markdown state row `ix` draws its message with, when it is a message (a prompt or a
+    /// reply) and has one yet.
+    fn text_state(&self, ix: usize) -> Option<Entity<TextViewState>> {
+        let row = self.rows.get(ix)?;
+        match &row.kind {
+            RowKind::Assistant {
+                body: Body::Live(state),
+            } => Some(state.clone()),
+            RowKind::User { .. } | RowKind::Assistant { .. } => row.held.clone(),
+            _ => None,
+        }
+    }
+
+    /// The find highlights of row `ix`, set on its markdown when the query, the current match or
+    /// the text it renders changed since they were last set (the view calls it as it draws the
+    /// row): every match in `soft`, the current one in `strong`, scrolled into view once.
+    pub fn paint_find(
+        &mut self,
+        ix: usize,
+        soft: gpui_kit::Hsla,
+        strong: gpui_kit::Hsla,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(state) = self.text_state(ix) else {
+            return;
+        };
+        let key = self.rows[ix].key;
+        if !self.find.active() {
+            // The query was emptied: the highlights set for the last one go.
+            if self.find.painted.remove(&key).is_some() {
+                state.update(cx, |state, cx| {
+                    let _ = state.set_range_highlights(Vec::new(), cx);
+                });
+            }
+            return;
+        }
+        let current = (self.find.target == Some(key))
+            .then(|| self.find.current_hit().map(|hit| hit.occurrence))
+            .flatten();
+        let stamp = (self.find.generation, current);
+        let rendered = state.read(cx).rendered_text();
+        let reveal = self.find.reveal && current.is_some();
+        if !reveal
+            && self
+                .find
+                .painted
+                .get(&key)
+                .is_some_and(|p| p.stamp == stamp && p.text == rendered)
+        {
+            return;
+        }
+        let matches =
+            athena_core::find::matches(rendered.source(), &self.find.query, self.find.case_sensitive);
+        let mut current_range = None;
+        let highlights: Vec<_> = matches
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, source)| {
+                let range = rendered.range_for_source(source)?;
+                let mine = current == Some(i);
+                if mine {
+                    current_range = Some(range.clone());
+                }
+                Some(gpui_kit::base::text::RangeHighlight::new(
+                    range,
+                    if mine { strong } else { soft },
+                ))
+            })
+            .collect();
+        let revealed = reveal && current_range.is_some();
+        let count = highlights.len();
+        let shown = state.update(cx, |state, cx| {
+            let shown = match state.set_range_highlights(highlights, cx) {
+                Ok(()) => count,
+                Err(why) => {
+                    tracing::debug!("find highlights not set: {why:?}");
+                    0
+                }
+            };
+            if let Some(range) = current_range.filter(|_| revealed) {
+                let _ = state.reveal_range(range, cx);
+            }
+            shown
+        });
+        // Revealed, or the parsed text has no such match (it differs from the stored text the
+        // core searched): either way, no more asking on every frame.
+        if reveal && (revealed || !rendered.source().is_empty()) {
+            self.find.reveal = false;
+        }
+        self.find.painted.insert(
+            key,
+            Painted {
+                stamp,
+                text: rendered,
+                shown,
+            },
+        );
     }
 
     /// Branch from here: a new thread with the conversation up to the footer's last reply
@@ -2198,6 +2601,7 @@ impl ThreadModel {
                 if !self.replaying {
                     self.refresh_header(cx);
                     self.read_index(cx);
+                    self.refresh_find(cx);
                     cx.emit(ThreadEvent::TurnEnded);
                 }
                 cx.notify();

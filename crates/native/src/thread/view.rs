@@ -16,13 +16,18 @@
 //! CP8.4 (the trial's findings): the list is our own [`Timeline`] (`scroller.rs`: why); a user's
 //! message longer than ten lines folds with "Show more" / "Show less" (`folding_text` and
 //! `fold_toggle`, which the composer's queued prompts use too, v0.5.3; copy still copies all of
-//! it; selection works on the lines shown; the app has no find in the thread); each user message
+//! it; selection works on the lines shown; find in the thread opens a folded message holding the
+//! match, CP10.7); each user message
 //! has Retry among its hover actions (asks first when later turns would go too); the message
 //! navigator sits at the left (`navigator.rs`); "Scroll to end" is an opaque pill with a pointer.
 //!
 //! CP10.4: a context compaction is a divider row ("Context compacted: 231k to 40k tokens", the
 //! time) read from the store's marker, so it stays; its live status lines carry the fold icon
 //! ([`COMPACTION_ICON`]) instead of the emoji the core's words used to have.
+//!
+//! CP10.7: find in the thread. `Ctrl+F` opens the find bar ([`super::find`]) over the timeline's
+//! top, its right edge on the text column's; each message row drawn while it is open gets its
+//! matches highlighted (`ThreadModel::paint_find`, [`find_colors`]).
 //!
 //! t3code: `apps/web/src/components/ChatView.tsx` and `chat/ChatCanvas.tsx` (the main area),
 //! `chat/MessagesTimeline.tsx` (the rows, older history), `chat/TimelineOverlays.tsx`
@@ -53,6 +58,7 @@ use super::cards;
 use super::composer::ComposerView;
 use super::composer::attach::format_size;
 use super::data::{FileChip, reasoning_label};
+use super::find::{self, FindBar, FindBarEvent};
 use super::markdown;
 use super::model::{Body, FOLD_LINES, Row, RowKind, ThreadModel, ThreadPhase, Thumb, folds};
 use super::navigator as nav;
@@ -71,6 +77,8 @@ use crate::theme::DesignTheme as _;
 pub const LANE: f32 = 736.;
 /// The space left and right of a row of the timeline (and so of the lane when the area is narrow).
 pub const ROW_PAD: f32 = 16.;
+/// The space above the first row of the timeline.
+pub const TOP_INSET: f32 = 20.;
 /// An older page loads when the list's top row is this close to the first loaded row.
 pub const LOAD_MARGIN: usize = 8;
 /// The space between two rows.
@@ -113,11 +121,19 @@ impl Render for TimelinePane {
         let scroller = model.scroller().clone();
         let rows = self.model.clone();
         let shift = self.shift;
+        // While the find bar is open (CP10.7) it covers the timeline's top: the first row starts
+        // below it and a match scrolled into view stops below it.
+        let clearance = if model.find_state().is_open() {
+            find::CLEARANCE
+        } else {
+            0.
+        };
         Timeline::new("timeline-list", scroller, move |ix, window, cx| {
             render_row(&rows, ix, shift, window, cx)
         })
         .rows(ROW_PAD, crate::design::tokens::scale::space(ROW_GAP))
-        .insets(20., 24.)
+        .insets(TOP_INSET.max(clearance), 24.)
+        .clearance(clearance)
     }
 }
 
@@ -141,6 +157,8 @@ pub struct ThreadView {
     /// How far the text column (and the composer) sits left of the centre, to make room for the
     /// details card while the sidebar is hidden (CP8.10, the workspace's `details::lane_shift`).
     lane_shift: f32,
+    /// The find bar (`Ctrl+F`, CP10.7), made the first time it opens and kept (its query stays).
+    find_bar: Option<Entity<FindBar>>,
 }
 
 impl Focusable for ThreadView {
@@ -198,8 +216,52 @@ impl ThreadView {
             _subscriptions: subscriptions,
             ticker: None,
             lane_shift: 0.,
+            find_bar: None,
         }
         .ticking_from_the_start(cx)
+    }
+
+    /// `Ctrl+F`: opens the find bar over the timeline (or, open already, selects its query) and
+    /// puts the keyboard in it.
+    pub fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let bar = match &self.find_bar {
+            Some(bar) => bar.clone(),
+            None => {
+                let model = self.model.clone();
+                let bar =
+                    gpui_kit::AppContext::new(cx, |cx| FindBar::new(model, window, cx));
+                let subscription =
+                    cx.subscribe_in(&bar, window, |this, _, event: &FindBarEvent, window, cx| {
+                        match event {
+                            // The keyboard comes back to the thread, which stays where it is.
+                            FindBarEvent::Closed => {
+                                window.focus(&this.focus, cx);
+                                cx.notify();
+                            }
+                        }
+                    });
+                self._subscriptions.push(subscription);
+                self.find_bar = Some(bar.clone());
+                bar
+            }
+        };
+        self.model.update(cx, |m, cx| m.open_find(cx));
+        bar.update(cx, |bar, cx| bar.focus_input(window, cx));
+        cx.notify();
+    }
+
+    /// The find bar, when it has been opened (tests).
+    pub fn find_bar(&self) -> Option<&Entity<FindBar>> {
+        self.find_bar.as_ref()
+    }
+
+    /// `F3` / `Shift+F3`: the next or previous match; with the bar closed, `F3` opens it.
+    fn find_step(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.model.read(cx).find_state().is_open() {
+            self.open_find(window, cx);
+            return;
+        }
+        self.model.update(cx, |m, cx| m.find_step(forward, cx));
     }
 
     fn ticking_from_the_start(mut self, cx: &mut Context<Self>) -> Self {
@@ -351,6 +413,36 @@ impl ThreadView {
                     .probe(),
             )
             .into_any_element()
+    }
+
+    /// The find bar over the timeline's top, its right edge on the text column's (so it never
+    /// covers the details card beside the column), while it is open.
+    fn find_overlay(&self, cx: &App) -> Option<AnyElement> {
+        let bar = self.find_bar.clone()?;
+        if !self.model.read(cx).find_state().is_open() {
+            return None;
+        }
+        let width = self.area.size.width.as_f32();
+        let right = if width > 0. {
+            let room = (width - 2. * self.lane_shift).max(0.);
+            let lane = LANE.min((room - 2. * ROW_PAD).max(0.));
+            (width - (room + lane) / 2.).max(find::INSET)
+        } else {
+            find::INSET
+        };
+        Some(
+            div()
+                .id("find-overlay")
+                .absolute()
+                .top(px(find::INSET))
+                .right(px(right))
+                .left(px(find::INSET))
+                .flex()
+                .justify_end()
+                // The pointer reaches the rows beside the bar, not under it.
+                .child(div().id("find-bar-box").occlude().child(bar).probe())
+                .into_any_element(),
+        )
     }
 
     /// The message navigator at the left of the timeline ([`nav`]), when it has two marks or more
@@ -617,6 +709,7 @@ impl Render for ThreadView {
                     .child(motion::painter(pane_id))
                     .children(navigator)
                     .when(scrolled_up, |d| d.child(self.scroll_to_end_button(cx)))
+                    .when_some(self.find_overlay(cx), |d, bar| d.child(bar))
                     .probe()
                     .into_any_element()
             }
@@ -624,7 +717,25 @@ impl Render for ThreadView {
 
         div()
             .id("thread")
+            .key_context(find::THREAD_CONTEXT)
             .track_focus(&self.focus)
+            // `Ctrl+F` with the focus anywhere in the thread (the workspace answers it elsewhere).
+            .on_action(cx.listener(|this, _: &crate::keymap::FindInThread, window, cx| {
+                this.open_find(window, cx)
+            }))
+            // The same key in a text field (the message box, the find bar's own input): GPUI
+            // Kit's fields send it on as their search action, which ours do not handle.
+            .on_action(
+                cx.listener(|this, _: &gpui_kit::component::input::Search, window, cx| {
+                    this.open_find(window, cx)
+                }),
+            )
+            .on_action(cx.listener(|this, _: &find::FindNext, window, cx| {
+                this.find_step(true, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &find::FindPrevious, window, cx| {
+                this.find_step(false, window, cx)
+            }))
             // a11y: a right click, which only opens our menu (its entries have buttons or keys of their own).
             .on_mouse_down(MouseButton::Right, crate::menu::on_selection)
             .flex()
@@ -640,6 +751,13 @@ impl Render for ThreadView {
             .when_some(self.composer.clone(), |d, composer| d.child(composer))
             .probe()
     }
+}
+
+/// The find highlights' fills: every match, and the current one (the warning accent, as an
+/// editor's find marks matches in amber; the text stays readable over both in either theme).
+pub fn find_colors(cx: &App) -> (gpui_kit::Hsla, gpui_kit::Hsla) {
+    let warning = cx.design_theme().palette.warning.hsla();
+    (warning.opacity(0.25), warning.opacity(0.6))
 }
 
 /// The time a message was written, as t3code's hover shows it (`6:25 PM`, local time).
@@ -685,6 +803,12 @@ fn render_row(
     } else {
         None
     };
+    // Find in the thread (CP10.7): the row's matches highlighted in its text, when the bar is
+    // open (a no-op otherwise, and when nothing changed since the last frame).
+    if model.read(cx).find_state().is_open() {
+        let (soft, strong) = find_colors(cx);
+        model.update(cx, |m, cx| m.paint_find(ix, soft, strong, cx));
+    }
     // Shows the row's hover actions while one of them has the keyboard (t3code's
     // `focus-within:opacity-100`): kept per row while it is drawn.
     let key_now = model.read(cx).rows().get(ix).map(|r| r.key as usize);

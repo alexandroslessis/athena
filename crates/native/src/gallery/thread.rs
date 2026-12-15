@@ -1093,6 +1093,81 @@ fn compaction_cell(state: &State, window: &mut Window, cx: &mut App) -> AnyEleme
         .into_any_element()
 }
 
+/// A conversation for the find bar: "parser" in prompts and replies, in bold, in code and in
+/// other cases.
+fn find_history() -> Vec<crate::thread::data::HistoryItem> {
+    use crate::thread::data::HistoryItem;
+    let user = |text: &str, ago: i64, row: usize| HistoryItem::User {
+        text: text.into(),
+        images: Vec::new(),
+        files: Vec::new(),
+        at_ms: NOW_MS - ago,
+        row: Some(row),
+    };
+    let reply = |text: &str, ago: i64| HistoryItem::Assistant {
+        text: text.into(),
+        at_ms: NOW_MS - ago,
+    };
+    vec![
+        user("Move the parser to its own crate.", 900_000, 1),
+        reply(
+            "Done: the **parser** lives in `crates/parser` now, and the workspace lists it.",
+            880_000,
+        ),
+        user("Does the Parser keep its errors?", 700_000, 3),
+        reply(
+            "Yes. The PARSER returns them whole, and a parser error names its line and column.",
+            680_000,
+        ),
+    ]
+}
+
+fn find_cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
+    let name = state.name;
+    let view = window.use_keyed_state(
+        gpui_kit::ElementId::Name(format!("find-story-{name}").into()),
+        cx,
+        |window, cx| {
+            let backend = FixtureBackend::new(fixture::snapshot());
+            backend.set_history("history", find_history());
+            let model = cx.new(|cx| {
+                let mut model =
+                    ThreadModel::new("history", backend as _, cx).with_clock(|| NOW_MS);
+                let (query, case) = match name {
+                    "case" => ("PARSER", true),
+                    "none" => ("lexer", false),
+                    _ => ("parser", false),
+                };
+                model.set_find_query(query, case, cx);
+                model
+            });
+            ThreadView::new(model, None, window, cx)
+        },
+    );
+    if view.read(cx).find_bar().is_none() {
+        view.update(cx, |view, cx| view.open_find(window, cx));
+    }
+    div()
+        .id("thread-frame")
+        .w(px(720.))
+        .h(px(360.))
+        .flex()
+        .child(view)
+        .probe()
+        .into_any_element()
+}
+
+/// Find in the thread (CP10.7): the bar over the timeline with "1 of 6" and every match
+/// highlighted (the current one stronger), the case toggle on, and no results.
+pub static THREAD_FIND: Story = Story {
+    name: "thread-find",
+    title: "Thread: find",
+    size: (760., 400.),
+    themes: Themes::T3,
+    states: &[at_rest("found"), at_rest("case"), at_rest("none")],
+    render: find_cell,
+};
+
 /// A compaction: the divider it leaves in the history, and the live status lines with the fold
 /// icon (CP10.4).
 pub static THREAD_COMPACTION: Story = Story {

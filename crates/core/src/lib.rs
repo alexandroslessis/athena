@@ -14,6 +14,7 @@
 //! | `sessions.rs` | list, create, rename, delete, archive, branch, move to a folder, stop |
 //! | `stream.rs` | a running turn's agent events as `CoreEvent`s |
 //! | `transcript.rs` | a stored conversation as the user sees it, its rows, a failed turn's error |
+//! | `find.rs` | find in the thread (`Ctrl+F`): every message's shown text searched, matches in order |
 //! | `projects.rs` | the sidebar's project tree |
 //! | `branch.rs`, `archive.rs`, `workspace.rs` | the side files |
 //! | `turns.rs` | a prompt and its turn: submit, the queue, the turn's loop, titles |
@@ -52,6 +53,7 @@ pub mod events;
 pub mod export;
 pub mod fallback;
 pub mod files;
+pub mod find;
 pub mod git;
 pub mod git_review;
 pub mod learning;

@@ -10,7 +10,8 @@
 //! ([`header`], CP4.3: title, project, git, model, the actions menu) is the title bar's middle.
 //! CP8.4: the virtual list of our own ([`scroller`]: rows measured once parsed, the reading
 //! position kept across width changes), the message navigator ([`navigator`]), long prompts
-//! folded and Retry on each prompt ([`view`], [`model`]).
+//! folded and Retry on each prompt ([`view`], [`model`]). CP10.7: find in the thread ([`find`]:
+//! `Ctrl+F`, the core's search over the whole conversation, the matches highlighted).
 
 use gpui_kit::Action;
 use serde::Deserialize;
@@ -23,6 +24,7 @@ pub mod data;
 pub mod details;
 pub mod details_tip;
 pub mod diff;
+pub mod find;
 pub mod header;
 pub mod header_data;
 #[cfg(test)]

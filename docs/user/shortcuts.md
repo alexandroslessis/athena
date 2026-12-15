@@ -29,10 +29,23 @@ The same list is always in the app: **Settings ▸ Keybindings**, and **Show all
 | Increase text size | `Ctrl+=` | `Ctrl++` |
 | Decrease text size | `Ctrl+-` | |
 | Reset text size | `Ctrl+0` | |
+| Find in thread | `Ctrl+F` | |
 
 The command palette (`Ctrl+K`) finds threads, projects and actions by name. **Show project files**
 and **Show changes** open the right panel on the Files or the Diff tab; pressed again while that
-tab shows, they close it.
+tab shows, they close it. `Ctrl+F` finds in the part of the window you are in: in the sidebar it
+filters the threads, in **Settings** it searches the settings, in a terminal it goes to the shell,
+anywhere else it finds in the open thread.
+
+## Finding in a thread
+
+With the find bar open (`Ctrl+F`):
+
+| Key | What it does |
+|---|---|
+| `Enter`, `F3` | The next match |
+| `Shift+Enter`, `Shift+F3` | The previous match |
+| `Esc` | Close the find bar (the thread stays where you are) |
 
 ## In the message box
 

@@ -27,7 +27,9 @@ OpenAI-compatible endpoint (a local server such as Ollama, LM Studio or llama.cp
 - **Interface (native, GPUI):** threads and projects in a sidebar (a thread stays in the project it was started in, even when two projects share a folder), the thread view with tool cards
   (its message navigator has a mark for every message of the thread from the start and loads the
   older part a jump needs; a context compaction leaves a lasting "Context compacted: 231k to 40k
-  tokens" line where it happened, CP10.4),
+  tokens" line where it happened, CP10.4; `Ctrl+F` finds in the whole thread, typed messages
+  and replies, with "3 of 17", a case toggle, `Enter`/`F3` and the matches highlighted in the
+  text, CP10.7),
   a composer with modes (Manual, Plan, Accept edits, Auto, YOLO; a thread starts in Auto since
   v0.5.2), attachments and a queue (a long queued prompt folds at ten lines with "Show more" /
   "Show less", as a sent one does, v0.5.3), a right panel with diff (its file list and diffs split by a

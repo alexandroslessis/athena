@@ -709,6 +709,7 @@ mod tests {
                 "Increase text size",
                 "Decrease text size",
                 "Reset text size",
+                "Find in thread",
             ]
         );
         let first_five: Vec<Item> = items.into_iter().take(5).collect();

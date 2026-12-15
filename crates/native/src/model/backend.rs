@@ -27,6 +27,9 @@
 //! ([`Backend::user_messages`]: `Core::user_messages`, a store read) so it has a mark for every
 //! message, loaded or not.
 //!
+//! Find in the thread (CP10.7, `Ctrl+F`) asks for every match in the whole conversation
+//! ([`Backend::find_in_thread`]: `Core::find_in_thread`, a store read).
+//!
 //! The composer's `/compact` ([`Backend::compact`]: `Core::compact_session`) runs the runtime's
 //! compression as a turn of its own; its status lines reach the timeline as any turn's do.
 //!
@@ -101,6 +104,17 @@ pub trait Backend: Send + Sync + 'static {
         _session: &str,
     ) -> Result<Vec<athena_core::transcript::UserMessage>, String> {
         Ok(Vec::new())
+    }
+    /// Every match of `query` in a thread's whole conversation, loaded or not (find in the
+    /// thread, CP10.7, `Core::find_in_thread`: typed messages and replies, not reasoning or tool
+    /// calls). A store read and a pass over the text: blocking.
+    fn find_in_thread(
+        &self,
+        _session: &str,
+        _query: &str,
+        _case_sensitive: bool,
+    ) -> Result<athena_core::find::Found, String> {
+        Ok(athena_core::find::Found::default())
     }
     /// Sends a prompt in a thread (the dev-only input until Phase 5's composer). The turn's
     /// events arrive through [`Backend::events`].
@@ -1108,6 +1122,17 @@ impl Backend for CoreBackend {
     ) -> Result<Vec<athena_core::transcript::UserMessage>, String> {
         self.core
             .user_messages(session)
+            .map_err(|e| format!("{e:#}"))
+    }
+
+    fn find_in_thread(
+        &self,
+        session: &str,
+        query: &str,
+        case_sensitive: bool,
+    ) -> Result<athena_core::find::Found, String> {
+        self.core
+            .find_in_thread(session, query, case_sensitive)
             .map_err(|e| format!("{e:#}"))
     }
 
@@ -2341,6 +2366,50 @@ impl Backend for FixtureBackend {
                 _ => None,
             })
             .collect())
+    }
+
+    /// The core's search over the fixture history's messages, placed as the core places them
+    /// (a reply by its turn's typed message and its place among the turn's replies).
+    fn find_in_thread(
+        &self,
+        session: &str,
+        query: &str,
+        case_sensitive: bool,
+    ) -> Result<athena_core::find::Found, String> {
+        use athena_core::{find::Shown, transcript::Speaker};
+        let items = self
+            .histories
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(session)
+            .cloned()
+            .unwrap_or_else(|| Arc::new(super::fixture::history(session)));
+        let (mut turn, mut reply) = (None, 0);
+        let mut shown = Vec::new();
+        for item in super::fixture::with_rows(items.to_vec()) {
+            match item {
+                HistoryItem::User { text, row, .. } => {
+                    (turn, reply) = (row, 0);
+                    shown.push(Shown {
+                        speaker: Speaker::User,
+                        text,
+                        turn_row: turn,
+                        reply: None,
+                    });
+                }
+                HistoryItem::Assistant { text, .. } if !text.trim().is_empty() => {
+                    shown.push(Shown {
+                        speaker: Speaker::Assistant,
+                        text,
+                        turn_row: turn,
+                        reply: Some(reply),
+                    });
+                    reply += 1;
+                }
+                _ => {}
+            }
+        }
+        Ok(athena_core::find::search(&shown, query, case_sensitive))
     }
 
     /// Records the retry and, as the core does, keeps the history up to the retried prompt (the

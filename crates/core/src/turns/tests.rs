@@ -636,6 +636,25 @@ async fn compact_summarizes_the_conversation_as_a_turn_of_its_own() {
         })
         .collect();
     assert_eq!(index.iter().map(|m| m.row).collect::<Vec<_>>(), shown);
+    // Find in the thread (CP10.7) reads the whole store: the prompts before the compaction are
+    // found where the history shows them, the summary (shown as the divider, no text) is not.
+    let found = f.core.find_in_thread(&f.session, "FOURTH", false).unwrap();
+    assert_eq!(found.hits.len(), 1, "{found:?}");
+    assert_eq!(found.hits[0].turn_row, Some(shown[3]));
+    assert_eq!(found.hits[0].reply, None);
+    let summary = entries
+        .iter()
+        .find_map(|e| match e {
+            transcript::Entry::Message(m) if m.compaction.is_some() => Some(m.text.clone()),
+            _ => None,
+        })
+        .unwrap();
+    let words: String = summary.split_whitespace().take(4).collect::<Vec<_>>().join(" ");
+    assert!(!words.is_empty());
+    assert!(
+        f.core.find_in_thread(&f.session, &words, true).unwrap().hits.is_empty(),
+        "the summary {words:?} is not searched"
+    );
     assert!(!f.core.is_live(&f.session));
     assert!(!f.core.runtime().is_running(&f.session));
     // The next prompt runs as usual.

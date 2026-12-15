@@ -70,6 +70,18 @@ The menu at the thread's title (above the conversation) has **Rename thread**, *
   at a mark to see that turn, click to jump to it: a message further back than what is shown yet
   is read in first (its card shows only your words until then), then scrolled to the top. The
   keys work too: `Tab` to the column, the arrow keys, `Home` and `End`, `Enter`.
+- **Find in thread:** `Ctrl+F` opens a find bar over the top right of the thread. It searches
+  the whole thread, including the parts not shown yet, but only what you wrote and the replies'
+  text: not the reasoning, the tool calls or their output. The bar counts the matches ("3 of
+  17") and every match is marked in the text, the current one more strongly, and always shown
+  below the bar, never under it. `Enter` or `F3`
+  goes to the next one, `Shift+Enter` or `Shift+F3` to the previous one; a match further back is
+  read in first. The **Match case** button makes `Parser` and `parser` different. A match stays
+  inside one message (a word at the end of one message and the start of the next is not found),
+  and line breaks and runs of spaces within a message count as one space. A phrase with
+  formatting inside it (`the parser` where only "parser" is bold) is not found as one phrase;
+  each word is. `Esc` closes the bar
+  and leaves the thread where you are; the next `Ctrl+F` brings back the same words.
 - **When the context was compacted:** when Athena summarizes a long conversation to free up
   context (on its own near the window, or with `/compact`), the thread shows "Compacting context"
   with a fold icon while it works, then leaves a thin line across the thread where it happened:

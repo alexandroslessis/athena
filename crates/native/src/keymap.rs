@@ -29,6 +29,12 @@
 //! | Cycle theme | `Ctrl+Alt+Shift+A` | ours |
 //! | Focus next / previous region | `F6`, `Shift+F6` | t3code |
 //! | Increase / decrease / reset text size | `Ctrl+=` (`Ctrl++`), `Ctrl+-`, `Ctrl+0` | Zed default (v0.5.1) |
+//! | Find in thread | `Ctrl+F` | JetBrains "Find"; Zed and every browser (CP10.7) |
+//!
+//! `Ctrl+F` finds in the part of the window that has the focus: the sidebar's and Settings' own
+//! `Ctrl+F` (their filter and search boxes) take it while the focus is in them, as JetBrains'
+//! tool windows do; everywhere else it opens the thread's find bar (`thread/find.rs`, whose
+//! `Enter`, `Shift+Enter`, `F3`, `Shift+F3` and `Esc` are bound in its own context).
 //!
 //! JetBrains keys this app has no action for are not bound: Shift Shift (search everywhere; GPUI
 //! has no double tap of a modifier), `Ctrl+Shift+F12` (hide all tool windows), `Shift+Escape`
@@ -63,6 +69,7 @@ gpui_kit::actions!(
         IncreaseTextSize,
         DecreaseTextSize,
         ResetTextSize,
+        FindInThread,
     ]
 );
 
@@ -228,6 +235,15 @@ pub const COMMANDS: &[CommandDef] = &[
         &["ctrl-0"],
         ResetTextSize
     ),
+    // CP10.7: the find bar over the open thread's timeline. Last in the table, so the palette's
+    // first rows stay as they were.
+    command!(
+        "thread.find",
+        "Find in thread",
+        "Threads",
+        &["ctrl-f"],
+        FindInThread
+    ),
 ];
 
 /// Keys Windows or the text widgets already use: no command may bind them (`Alt+F4` closes the
@@ -267,6 +283,7 @@ pub fn bind_all(cx: &mut App) {
     crate::sidebar::keys::bind(cx);
     crate::settings::bind(cx);
     crate::thread::header::bind(cx);
+    crate::thread::find::bind(cx);
     crate::thread::composer::view::bind(cx);
     // After the global bindings: the terminal takes some of them back for the shell.
     crate::terminal::bind(cx);
@@ -373,6 +390,8 @@ mod tests {
         assert_eq!(labels("textSize.increase"), ["Ctrl+=", "Ctrl++"]);
         assert_eq!(labels("textSize.decrease"), ["Ctrl+-"]);
         assert_eq!(labels("textSize.reset"), ["Ctrl+0"]);
+        // JetBrains' "Find" (CP10.7).
+        assert_eq!(labels("thread.find"), ["Ctrl+F"]);
         // The first key is the one shown.
         assert_eq!(
             shortcut_label(find("terminal.toggle").unwrap()).as_deref(),
@@ -455,12 +474,19 @@ mod tests {
         });
         // The palette's and the finder's list keys (next and previous row while the list is open,
         // as in Zed and VS Code). Text fields take none: `Ctrl+E`, `Ctrl+P`, `Alt+1` typed in the
-        // composer run their command (none of them edits text on Windows).
+        // composer run their command (none of them edits text on Windows). `Ctrl+F` finds in the
+        // region that has the focus (CP10.7): the sidebar filters its threads, Settings searches
+        // its pages, elsewhere the thread's find bar opens. GPUI Kit's text fields bind it to
+        // their own search, which only its code editors have: in ours it goes on up as
+        // `input::Search`, and the thread view answers that with its find bar too.
         let allowed = [
+            r#"Ctrl+F in Identifier("Input"): input::Search"#,
             r#"Ctrl+N in Identifier("CommandPalette"): command_palette::SelectNext"#,
             r#"Ctrl+P in Identifier("CommandPalette"): command_palette::SelectPrevious"#,
             r#"Ctrl+N in Identifier("FileFinder"): command_palette::SelectNext"#,
             r#"Ctrl+P in Identifier("FileFinder"): command_palette::SelectPrevious"#,
+            r#"Ctrl+F in Identifier("Sidebar"): athena_sidebar::FocusFilter"#,
+            r#"Ctrl+F in Identifier("Settings"): settings::FocusSearch"#,
         ];
         let unexpected: Vec<&String> = shadowed
             .iter()

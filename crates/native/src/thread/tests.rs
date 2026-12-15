@@ -1236,6 +1236,7 @@ fn the_core_backend_reads_a_stored_thread_a_page_at_a_time() {
 }
 
 mod activity;
+mod find;
 mod timeline;
 mod tools;
 

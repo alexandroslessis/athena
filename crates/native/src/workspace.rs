@@ -1268,6 +1268,18 @@ impl Workspace {
         }
     }
 
+    /// `Ctrl+F` with the focus outside the thread (the panel, the title bar): the open thread's
+    /// find bar (CP10.7). Nothing without an open thread. (Inside the thread view the view answers
+    /// it itself; in the sidebar and Settings their own `Ctrl+F` comes first.)
+    pub fn find_in_thread(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !matches!(self.model.read(cx).selected(), Selection::Thread(_)) {
+            return;
+        }
+        if let Some(view) = self.thread_view.clone() {
+            view.update(cx, |view, cx| view.open_find(window, cx));
+        }
+    }
+
     /// JetBrains' tool windows (`Alt+1`, `Alt+0`): the right panel on `tab`; when it already shows
     /// that tab, the panel closes. The files tab gets the keyboard.
     pub fn toggle_panel_tab(&mut self, tab: crate::panel::Tab, cx: &mut Context<Self>) {
@@ -1519,6 +1531,7 @@ impl Workspace {
                     .on_action(|_: &ShowChangesTab, _, _| {})
                     .on_action(|_: &ToggleDetails, _, _| {})
                     .on_action(|_: &OpenInEditor, _, _| {})
+                    .on_action(|_: &FindInThread, _, _| {})
                     .named(gpui_kit::Role::Dialog, "Settings")
                     .child(view)
                     .focus_trap("settings-box", &self.settings_trap),
@@ -1710,6 +1723,7 @@ impl Workspace {
             "textSize.increase" => self.step_text(1, window, cx),
             "textSize.decrease" => self.step_text(-1, window, cx),
             "textSize.reset" => self.reset_text(window, cx),
+            "thread.find" => self.find_in_thread(window, cx),
             other => tracing::warn!("no handler for command {other}"),
         }
     }
@@ -2270,6 +2284,9 @@ impl Render for Workspace {
             }))
             .on_action(cx.listener(|this, _: &ToggleDetails, _, cx| this.toggle_details(cx)))
             .on_action(cx.listener(|this, _: &OpenInEditor, _, cx| this.open_in_editor(cx)))
+            .on_action(cx.listener(|this, _: &FindInThread, window, cx| {
+                this.find_in_thread(window, cx)
+            }))
             .on_action(cx.listener(|this, _: &IncreaseTextSize, window, cx| {
                 this.step_text(1, window, cx)
             }))

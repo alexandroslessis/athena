@@ -76,7 +76,7 @@ fn turn_error_copy(code: &str) -> Option<(&'static str, &'static str)> {
         )),
         "context_overflow" => Some((
             "The conversation is too long for this model",
-            "Run /compress, then retry.",
+            "Run /compact in the app, then retry.",
         )),
         _ => None,
     }

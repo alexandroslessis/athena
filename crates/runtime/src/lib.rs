@@ -527,6 +527,22 @@ impl Drop for Runtime {
     }
 }
 
+/// [`Runtime::compress`] refused because a turn holds the session; a caller tells it from other
+/// failures with `downcast_ref::<TurnBusy>()`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TurnBusy;
+
+impl std::fmt::Display for TurnBusy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "a turn is running in this session; compress it when it ends"
+        )
+    }
+}
+
+impl std::error::Error for TurnBusy {}
+
 impl Runtime {
     pub fn new(config: RuntimeConfig, bridge: Arc<dyn UserBridge>) -> Result<Self> {
         let store = Store::open(&config.data_dir.join("sessions.db"))?;
@@ -1971,11 +1987,8 @@ impl Runtime {
         let handle = self.handle(session_id)?;
         let cancel = CancellationToken::new();
         // Runs like a turn: the run slot and the cross-process lock, freed when `run` drops.
-        let mut run = session::RunGuard::claim(&handle, cancel.clone(), None)?.map_err(
-            |session_actor::Busy| {
-                anyhow::anyhow!("a turn is running in this session; compress it when it ends")
-            },
-        )?;
+        let mut run = session::RunGuard::claim(&handle, cancel.clone(), None)?
+            .map_err(|session_actor::Busy| anyhow::Error::new(TurnBusy))?;
         run.hold(turnlock::TurnLock::acquire(&self.config.data_dir, session_id)?);
         self.reload_if_stale(&open, session_id);
         // The budget knobs, read once for this compression.

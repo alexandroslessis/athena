@@ -23,6 +23,9 @@
 //! thread does not wake its session in the runtime) and, in a `--dev` build of the app only, sends
 //! a prompt ([`Backend::submit`]: `Core::submit`; the composer is Phase 5).
 //!
+//! The composer's `/compact` ([`Backend::compact`]: `Core::compact_session`) runs the runtime's
+//! compression as a turn of its own; its status lines reach the timeline as any turn's do.
+//!
 //! The thread header (CP4.3) asks for what it shows ([`Backend::header_info`]: the thread's folder,
 //! model and the git state of the folder) and for the file a save dialog writes
 //! ([`Backend::export`]: `athena_core::export::document` over the stored messages).
@@ -178,6 +181,13 @@ pub trait Backend: Send + Sync + 'static {
     /// Stops the thread's running turn.
     fn stop(&self, _session: &str) -> Result<(), String> {
         Err("Stopping is not available here.".to_string())
+    }
+    /// `/compact [focus]`: summarizes the thread's conversation now, to free up context
+    /// (`Core::compact_session`). It runs as a turn of its own: its events (the `compacting` and
+    /// `compacted` status lines, its end) arrive through [`Backend::events`]. Refused while a turn
+    /// runs in the thread.
+    fn compact(&self, _session: &str, _focus: &str) -> Result<(), String> {
+        Err("Compacting is not available here.".to_string())
     }
     /// The `@` menu's entries for `word` (`@src/ma`): the core's path completion in the folder of
     /// the thread (or, on the new-thread screen, of the project). Walks folders: it blocks.
@@ -1462,6 +1472,21 @@ impl Backend for CoreBackend {
         Ok(())
     }
 
+    fn compact(&self, session: &str, focus: &str) -> Result<(), String> {
+        let core = &self.core;
+        // The compaction runs on the core's runtime: this is a GPUI background thread, not one
+        // of its workers.
+        let _runtime = core.handle().enter();
+        core.compact_session(session, Some(focus.to_string()), self.hooks())
+            .map(|_| ())
+            .map_err(|e| match e {
+                SubmitError::Busy => {
+                    "A turn is running in this thread: compact it when it finishes.".to_string()
+                }
+                other => other.message().to_string(),
+            })
+    }
+
     fn queue_op(&self, session: &str, op: &QueueOp) -> Result<(), String> {
         let core = &self.core;
         let hooks = self.hooks();
@@ -1758,6 +1783,11 @@ pub enum ComposerOp {
         picks: Picks,
     },
     Stop(String),
+    /// `/compact`, with what the summary should keep.
+    Compact {
+        session: String,
+        focus: String,
+    },
     Queue {
         session: String,
         op: QueueOp,
@@ -2618,6 +2648,62 @@ impl Backend for FixtureBackend {
         if let Some(message) = self.scripted_failure() {
             return Err(message);
         }
+        Ok(())
+    }
+
+    /// Records the compaction and, as the core does when it works, plays its turn: started, the
+    /// two status lines, ended, idle.
+    fn compact(&self, session: &str, focus: &str) -> Result<(), String> {
+        self.log_composer(ComposerOp::Compact {
+            session: session.to_string(),
+            focus: focus.to_string(),
+        });
+        if let Some(message) = self.scripted_failure() {
+            return Err(message);
+        }
+        if self.is_running(session) {
+            return Err("A turn is running in this thread: compact it when it finishes.".into());
+        }
+        let session_id = session.to_string();
+        let admission_id = "fixture-compact".to_string();
+        self.emit(CoreEvent::TurnStarted {
+            session_id: session_id.clone(),
+            admission_id: admission_id.clone(),
+        });
+        for (kind, text) in [
+            ("compacting", athena_core::stream::COMPACTING_ASKED_TEXT.to_string()),
+            ("compacted", athena_core::stream::compacted_asked_text(1200)),
+        ] {
+            self.emit(CoreEvent::Status {
+                session_id: session_id.clone(),
+                kind: kind.into(),
+                text,
+            });
+        }
+        let status = athena_runtime::TurnStatus::Completed;
+        self.emit(CoreEvent::TurnEnded {
+            session_id: session_id.clone(),
+            status: status.clone(),
+            end: Box::new(athena_core::TurnEnd {
+                session_id: session_id.clone(),
+                admission_id,
+                status,
+                outcome: athena_core::Outcome::Complete,
+                error: None,
+                failure: None,
+                failed_provider: String::new(),
+                failed_model: String::new(),
+                text: String::new(),
+                partial: false,
+                persisted: athena_core::transcript::PersistedTurn {
+                    row_ids: Vec::new(),
+                    user_row_ids: Vec::new(),
+                    final_assistant_row_id: None,
+                },
+                compaction: true,
+            }),
+        });
+        self.emit(CoreEvent::Idle { session_id });
         Ok(())
     }
 

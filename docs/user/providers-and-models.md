@@ -142,6 +142,19 @@ of it, and nothing changes.
 If the file itself does not parse (a missing comma, say), Athena reads it as having no endpoints and
 refuses to save an endpoint or model setting over it until you fix it; the log says why.
 
+## Summarize a thread now: `/compact`
+
+Athena summarizes a long thread on its own when it nears the context window. To do it yourself,
+pick `/compact` in the message box's `/` menu ("Summarize the conversation so far to free up
+context"), optionally type what the summary should keep in full (`/compact the parser changes`),
+and press `Enter`. The thread shows "Compacting context", then how many tokens the conversation
+takes now. Meanwhile the thread counts as working: **Stop generating** cancels it, and a message
+you send waits behind it. Nothing you see in the thread is removed: older messages are replaced by
+their summary only in what the model reads. The summary is written by the **Compression** side job's
+model ([below](#side-jobs-and-fallbacks)), else by the thread's own. `/compact` is refused while a
+turn runs, and ends with "Nothing to compress yet." when the thread is too short to summarize. It
+is not available from Zed or t3code yet.
+
 ## Side jobs and fallbacks
 
 **Settings ▸ Models** also has:

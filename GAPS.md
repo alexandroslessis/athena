@@ -48,6 +48,7 @@ These came out of the Phase 8 trial. Each has a default that is in place now; sa
 | 3.10 | Settings do not offer git worktrees for a thread | | M |
 | 3.11 | The native app has no log file (it logs to stderr; only the editor agent writes `logs\acp.log`) | A rolling file in the data folder | S |
 | 3.12 | **Accessibility gaps** (found in Phase 8): message text, tool output and the terminal's contents have no accessibility text (a screen reader finds the controls, not the conversation: GPUI exposes text only for its `text!` elements and GPUI Kit's markdown makes none); GPUI Kit's folding arrows in the file viewer and the diff view's body cannot be named; borders resize with the pointer only; the rows' active descendant is not verified with Narrator; no high-contrast theme | The largest is the message text: work in GPUI Kit or a text node per message | M-L |
+| 3.13 | **`/compact` is not in the editor agent.** The app's message box has it since v0.5.3 (`Core::compact_session`); `athena-acp.exe` (Zed, t3code) does not offer it: its turns run through the gateway's `prompt.submit` and `message.complete`, and a compaction would need a gateway method and its own end of turn. | Comes with F1, when the ACP server calls the core directly | S |
 
 ## 4. Out of scope
 

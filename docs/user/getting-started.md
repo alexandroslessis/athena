@@ -44,7 +44,8 @@ A thread is one conversation with the agent, in one folder.
    project when you point at it).
 2. Type what you want in the message box ("Ask anything. @ files, / commands") and press `Enter`.
    - `@` mentions a file or folder of the project, so the agent reads it.
-   - `/` lists commands (`/plan`, `/review`, `/init`, `/learn`, `/status` ...) and your skills.
+   - `/` lists commands (`/plan`, `/review`, `/init`, `/learn`, `/status`, `/compact` ...) and
+     your skills.
    - The paperclip (**Attach files**), pasting, or dropping a file anywhere on the
      thread attaches it.
 3. The answer streams in. What the agent does shows as cards in the conversation: the commands it
@@ -54,6 +55,9 @@ A thread is one conversation with the agent, in one folder.
 5. While it works you can type the next message: `Enter` queues it for after the turn, and
    `Ctrl+Enter` sends it into the running turn at once. The square button (**Stop generating**)
    stops the turn.
+   A queued message waits above the message box with **Send now**, **Edit** and **Remove from
+   queue**; a long one is folded at ten lines like a sent message, and **Show more** shows it
+   whole (**Show less** folds it again).
 
 ## Find your way around
 

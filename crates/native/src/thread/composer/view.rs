@@ -3,8 +3,12 @@
 //! a running turn), a footer with the permission mode, how full the context is, the model and
 //! effort, and the round send button (Stop while a turn runs and there is nothing to send), and,
 //! above the card, the prompts queued behind a running turn, each removable (and "Send now",
-//! "Edit"). The draft is kept per thread: this view tells the workspace what was typed
-//! ([`ComposerViewEvent::Draft`]) and starts from what was kept.
+//! "Edit"). A queued prompt shows whole, and a long one folds with "Show more" / "Show less"
+//! exactly as it will in the timeline once sent (`thread::view::folding_text`, the rule of
+//! `thread::model::folds`); t3code clamps it to two lines, which left a long prompt unreadable
+//! until it ran. Which ones are open is the model's, by queued id. The draft is kept per thread:
+//! this view tells the workspace what was typed ([`ComposerViewEvent::Draft`]) and starts from
+//! what was kept.
 //!
 //! The view reads its [`ComposerModel`] and asks it to do things; it never calls the core. A send
 //! that fails leaves the text in the input and shows a toast; the input is cleared only when the
@@ -65,7 +69,7 @@ use super::ask::Nav;
 use super::data::{
     EFFORTS, MODELS_SHOWN, Mode, effort_label, sendable, visible_queue,
 };
-use super::mention::{self, Trigger};
+use super::mention::{self, AppCommand, Trigger};
 use super::model::{Choices, ComposerEvent, ComposerModel};
 use super::strip;
 use super::suggest::{self, Key};
@@ -79,6 +83,10 @@ use crate::design::{
 use crate::dev::ProbeExt as _;
 use crate::model::backend::AttachmentSource;
 use crate::theme::DesignTheme as _;
+use crate::thread::markdown;
+use crate::thread::model::folds;
+use crate::thread::view::{fold_toggle, folding_text};
+use gpui_kit::component::text::TextView;
 
 /// The most rows the input shows before it scrolls (t3code's `max-h-52`, 208 px, at 14 px text
 /// with a 1.625 line height).
@@ -619,11 +627,13 @@ impl ComposerView {
             ComposerEvent::App(command) => match command.workspace_id() {
                 Some(id) => cx.emit(ComposerViewEvent::App(id)),
                 // The model picker is this composer's own.
-                None => {
+                None if *command == AppCommand::Model => {
                     if self.menu != Some(Menu::Model) {
                         self.toggle_menu(Menu::Model, window, cx);
                     }
                 }
+                // `/compact` is run by the composer's model; it never comes here.
+                None => {}
             },
             ComposerEvent::Created { .. } => {
                 // The text moves to the new thread's first send: this draft is done.
@@ -1259,21 +1269,50 @@ impl ComposerView {
             let (model, view) = (self.model.clone(), cx.entity());
             let id = item.id.clone();
             let is_editing = editing == Some(item.id.as_str());
+            // A long prompt folds as it will once sent (the timeline's rule and look), so it can
+            // be read whole before it runs.
+            let long = folds(&item.text);
+            let expanded = long && self.model.read(cx).queued_expanded(&item.id);
+            let body = markdown::message(
+                TextView::markdown(
+                    ElementId::Name(format!("queued-body-{}", item.id).into()),
+                    SharedString::from(item.text.clone()),
+                ),
+                cx,
+            );
+            let surface = palette.message_surface.hsla();
+            let fold_id = item.id.clone();
+            let fold_model = self.model.clone();
             let bubble = div()
                 .id(ElementId::Name(format!("queued-text-{ix}").into()))
                 .max_w(relative(0.8))
+                .min_w_0()
                 .px(px(12.))
                 .py(px(8.))
                 .rounded(radius::XL2)
                 .border_1()
                 .border_dashed()
                 .border_color(palette.border.hsla())
-                .bg(palette.message_surface.hsla())
+                .bg(surface)
                 .text_color(palette.message_foreground.hsla())
                 .text_size(text::CHAT.size())
                 .line_height(text::CHAT.line_height())
-                .line_clamp(2)
-                .child(SharedString::from(item.text.clone()))
+                .child(folding_text(
+                    ElementId::Name(format!("queued-text-box-{ix}").into()),
+                    body,
+                    long && !expanded,
+                    surface,
+                ))
+                .when(long, |d| {
+                    d.child(fold_toggle(
+                        ElementId::Name(format!("queued-fold-row-{ix}").into()),
+                        ElementId::Name(format!("queued-fold-{ix}").into()),
+                        expanded,
+                        move |_, _, cx| {
+                            fold_model.update(cx, |m, cx| m.toggle_queued_fold(&fold_id, cx))
+                        },
+                    ))
+                })
                 .probe();
             let controls: AnyElement = if is_editing {
                 div()

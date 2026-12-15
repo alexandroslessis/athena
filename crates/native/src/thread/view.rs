@@ -14,7 +14,8 @@
 //! Phase 5), when the workspace gives it one.
 //!
 //! CP8.4 (the trial's findings): the list is our own [`Timeline`] (`scroller.rs`: why); a user's
-//! message longer than ten lines folds with "Show more" / "Show less" (copy still copies all of
+//! message longer than ten lines folds with "Show more" / "Show less" (`folding_text` and
+//! `fold_toggle`, which the composer's queued prompts use too, v0.5.3; copy still copies all of
 //! it; selection works on the lines shown; the app has no find in the thread); each user message
 //! has Retry among its hover actions (asks first when later turns would go too); the message
 //! navigator sits at the left (`navigator.rs`); "Scroll to end" is an opaque pill with a pointer.
@@ -1035,55 +1036,17 @@ fn user_row(
                     };
                     let view = markdown::message(view, cx);
                     let surface = palette.message_surface.hsla();
-                    // Folded: the first lines, fading into the bubble at the bottom (t3code's
-                    // `max-h-44` with a 1.75rem fade mask), then "Show more".
-                    d.child(
-                        div()
-                            .id(("user-text-box", key))
-                            .relative()
-                            .child(if folded {
-                                view.max_lines(FOLD_LINES)
-                            } else {
-                                view
-                            })
-                            .when(folded, |d| {
-                                d.child(
-                                    div()
-                                        .absolute()
-                                        .left_0()
-                                        .right_0()
-                                        .bottom_0()
-                                        .h(px(28.))
-                                        .bg(linear_gradient(
-                                            180.,
-                                            linear_color_stop(surface.opacity(0.), 0.),
-                                            linear_color_stop(surface, 1.),
-                                        )),
-                                )
-                            })
-                            .probe(),
-                    )
+                    d.child(folding_text(("user-text-box", key), view, folded, surface))
                 })
                 .when(long, |d| {
-                    d.child(
-                        div()
-                            .id(("fold-row", key))
-                            .mt(px(6.))
-                            .flex()
-                            .justify_end()
-                            .child(
-                                Button::new(
-                                    ("fold", key),
-                                    if expanded { "Show less" } else { "Show more" },
-                                )
-                                .variant(Variant::GhostMuted)
-                                .size(button::Size::Xs)
-                                .on_click(move |_, _, cx| {
-                                    toggle.update(cx, |m, cx| m.toggle_fold(key as u64, cx));
-                                }),
-                            )
-                            .probe(),
-                    )
+                    d.child(fold_toggle(
+                        ("fold-row", key),
+                        ("fold", key),
+                        expanded,
+                        move |_, _, cx| {
+                            toggle.update(cx, |m, cx| m.toggle_fold(key as u64, cx));
+                        },
+                    ))
                 })
                 .probe(),
         )
@@ -1091,6 +1054,64 @@ fn user_row(
         .child(message_actions(model, row, "user-row", true, actions, cx))
         .probe()
         .into_any_element()
+}
+
+/// A user message's text in its bubble: whole, or `folded` to its first [`FOLD_LINES`] lines,
+/// fading into the bubble (`surface`) at the bottom (t3code's `max-h-44` with a 1.75rem fade
+/// mask). Whether a message folds is [`folds`]: the timeline's user rows and the composer's
+/// queued prompts both draw through here, so a prompt folds the same before and after it is sent.
+pub(crate) fn folding_text(
+    id: impl Into<gpui_kit::ElementId>,
+    view: TextView,
+    folded: bool,
+    surface: gpui_kit::Hsla,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .relative()
+        .child(if folded {
+            view.max_lines(FOLD_LINES)
+        } else {
+            view
+        })
+        .when(folded, |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
+                    .h(px(28.))
+                    .bg(linear_gradient(
+                        180.,
+                        linear_color_stop(surface.opacity(0.), 0.),
+                        linear_color_stop(surface, 1.),
+                    )),
+            )
+        })
+        .probe()
+}
+
+/// The "Show more" / "Show less" button under a long message ([`folding_text`]), at the right of
+/// its own row `row_id`.
+pub(crate) fn fold_toggle(
+    row_id: impl Into<gpui_kit::ElementId>,
+    button_id: impl Into<gpui_kit::ElementId>,
+    expanded: bool,
+    on_click: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    div()
+        .id(row_id)
+        .mt(px(6.))
+        .flex()
+        .justify_end()
+        .child(
+            Button::new(button_id, if expanded { "Show less" } else { "Show more" })
+                .variant(Variant::GhostMuted)
+                .size(button::Size::Xs)
+                .on_click(on_click),
+        )
+        .probe()
 }
 
 fn assistant_row(

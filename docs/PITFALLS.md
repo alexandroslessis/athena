@@ -632,6 +632,14 @@ The editor agent (`crates/acp`, `athena-acp.exe`, [docs/acp/](acp/README.md)):
 - **Compression must be visible.** A turn that compresses first emits a status event (`compacting`,
   then `compacted`: `athena_core::stream`) that a front end should show as a "Summarizing thread"
   indicator; without it a long compression on a local model looks like a hung turn.
+- **`/compact` is a turn to the front end** (`Core::compact_session`, v0.5.3): `Runtime::compress`
+  runs through the core's turn loop (`TurnRun` with `compaction: true`), so `TurnStarted`, the
+  status lines, `TurnEnded` and `Idle` arrive as for a prompt, the session is live and running (a
+  prompt sent meanwhile queues; `Core::stop` cancels it), and its end names no rows
+  (`PersistedTurn` empty: the rewritten conversation holds no prompt or reply of its own). Its
+  status lines are `TurnStream::for_compaction`'s: the automatic ones say "continuing turn".
+  Refused with `SubmitError::Busy` while a turn runs; the runtime's "Nothing to compress yet."
+  ends it as an error.
 
 ## Path policy and the shell environment
 

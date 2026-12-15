@@ -11,7 +11,8 @@ OpenAI-compatible endpoint (a local server such as Ollama, LM Studio or llama.cp
 
 - **Agent core:** a tool-calling loop with an iteration budget, interrupts, a queue behind a running
   turn, steering, retry and undo, context compression (at a context window the server reports, or
-  one the user sets per endpoint or per model), a stable system prompt for prompt caching,
+  one the user sets per endpoint or per model; and on demand with `/compact [what to keep]` in the
+  app's message box, v0.5.3), a stable system prompt for prompt caching,
   reasoning effort, a provider fallback chain, subagents, a request ledger and budget profiles.
 - **Learning loop:** persistent memory (`MEMORY.md`, `USER.md`, tiers and notes in `memory.db`),
   skills (bundled, learned, project skills), a background review, the curator, staging of proposed
@@ -20,7 +21,8 @@ OpenAI-compatible endpoint (a local server such as Ollama, LM Studio or llama.cp
   extract, vision, checkpoints, `run_script`, and delegation.
 - **Interface (native, GPUI):** threads and projects in a sidebar, the thread view with tool cards,
   a composer with modes (Manual, Plan, Accept edits, Auto, YOLO; a thread starts in Auto since
-  v0.5.2), attachments and a queue, a right panel with diff (its file list and diffs split by a
+  v0.5.2), attachments and a queue (a long queued prompt folds at ten lines with "Show more" /
+  "Show less", as a sent one does, v0.5.3), a right panel with diff (its file list and diffs split by a
   border you drag, remembered since v0.5.2), files and terminal, a command palette, themes (Delta is the dark default since v0.5.2; the "Thinking" shine
   is drawn with its own contrast so it shows in every theme), text
   sizes in pixels for the interface, the conversation and code (`Ctrl+=`, `Ctrl+-` and `Ctrl+0`

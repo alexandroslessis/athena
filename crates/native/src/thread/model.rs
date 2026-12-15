@@ -238,6 +238,10 @@ struct LiveTurn {
     /// by before this model existed), or it started before the history was read (the history may
     /// hold part of it). Its streamed rows are then replaced by the store's when it ends.
     partial: bool,
+    /// A compaction rewrote the stored conversation during the turn (a `compacted` status): the
+    /// stored rows were renumbered, so the rows shown are read again from the store when it ends
+    /// (Retry names a stored row), though the turn was seen whole.
+    rewritten: bool,
     /// The reasoning row being streamed into and when it started.
     reasoning: Option<(u64, i64)>,
     /// The reply row being streamed into.
@@ -1820,8 +1824,13 @@ impl ThreadModel {
                     usage.calls += 1;
                 }
             }
-            CoreEvent::Status { text, .. } => {
+            CoreEvent::Status { kind, text, .. } => {
                 self.end_reasoning(now_ms, cx);
+                if kind == "compacted"
+                    && let Some(live) = &mut self.live
+                {
+                    live.rewritten = true;
+                }
                 self.push(
                     RowKind::Notice {
                         error: false,
@@ -1843,6 +1852,7 @@ impl ThreadModel {
                 // A turn not seen whole (or not seen at all: its end alone) is read back from
                 // the store; the notice pushed below stays after it.
                 let partial = self.live.as_ref().is_none_or(|live| live.partial);
+                let rewritten = self.live.as_ref().is_some_and(|live| live.rewritten);
                 let keep_from = self.rows.len();
                 match end.outcome {
                     Outcome::Error => {
@@ -1890,8 +1900,9 @@ impl ThreadModel {
                         self.remeasure(ix, cx);
                     }
                 }
-                // The turn's footer (a turn read back from the store has its own).
-                if !partial {
+                // The turn's footer (a turn read back from the store has its own; a `/compact`
+                // has nothing to report: no reply, no files).
+                if !partial && !end.compaction {
                     let footer = self.footer_of(end, now_ms);
                     let key = self.push(RowKind::Footer(footer), None, cx);
                     if !self.replaying {
@@ -1913,7 +1924,7 @@ impl ThreadModel {
                 }
                 // The streamed rows stay as they are: no copy, no parse.
                 self.live = None;
-                if partial && !self.replaying {
+                if (partial || rewritten) && !self.replaying {
                     self.reload(keep_from, cx);
                 }
                 // The turn may have changed files and commits: the header's git state is read

@@ -530,6 +530,108 @@ fn the_apps_commands_go_to_the_frame_and_the_model_picker_opens() {
     assert!(rig.sends().is_empty());
 }
 
+impl Rig {
+    fn compactions(&self) -> Vec<(String, String)> {
+        self.ops()
+            .into_iter()
+            .filter_map(|op| match op {
+                ComposerOp::Compact { session, focus } => Some((session, focus)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn notice_rows(&mut self) -> Vec<(bool, String)> {
+        let thread = self.thread.clone().unwrap();
+        self.read(|cx| {
+            thread
+                .read(cx)
+                .rows()
+                .iter()
+                .filter_map(|r| match &r.kind {
+                    RowKind::Notice { error, text } => Some((*error, text.to_string())),
+                    _ => None,
+                })
+                .collect()
+        })
+    }
+}
+
+#[core::prelude::v1::test]
+fn compact_is_listed_with_its_hint_and_runs_through_the_backend() {
+    let mut rig = rig();
+    rig.type_text("/comp");
+    assert_eq!(rig.entries(), ["compact"]);
+    rig.press("enter");
+    // Picked from the menu: the name and a space, nothing run yet.
+    assert_eq!(rig.text(), "/compact ");
+    assert!(rig.compactions().is_empty());
+    let usage = rig.view_read(|v, cx| v.argument_usage(cx));
+    assert_eq!(usage.as_deref(), Some("/compact [what to keep]"));
+    rig.type_text("the parser");
+    rig.press("enter");
+    assert_eq!(
+        rig.compactions(),
+        [("t1".to_string(), "the parser".to_string())]
+    );
+    // Nothing went to the model as a prompt, nor to the core's commands, nor to the frame.
+    assert!(rig.sends().is_empty());
+    assert!(rig.commands_run().is_empty());
+    assert!(rig.app_ids().is_empty());
+    assert_eq!(rig.text(), "");
+    // The core's status lines show in the timeline, as an automatic compaction's do.
+    for (kind, text) in [
+        ("compacting", athena_core::stream::COMPACTING_ASKED_TEXT.to_string()),
+        ("compacted", athena_core::stream::compacted_asked_text(900)),
+    ] {
+        rig.emit(CoreEvent::Status {
+            session_id: "t1".into(),
+            kind: kind.into(),
+            text,
+        });
+    }
+    let notices = rig.notice_rows();
+    assert_eq!(notices.len(), 2, "{notices:?}");
+    assert!(notices.iter().all(|(error, _)| !error));
+    assert!(notices[1].1.contains("about 900 tokens"), "{notices:?}");
+}
+
+#[core::prelude::v1::test]
+fn compact_while_a_turn_runs_is_refused_and_keeps_the_text() {
+    let mut rig = running_rig(Vec::new());
+    rig.type_text("/compact");
+    rig.press("enter");
+    rig.press("enter");
+    assert_eq!(rig.compactions().len(), 1, "the backend was asked");
+    assert!(
+        rig.notices()
+            .iter()
+            .any(|(kind, title)| *kind == Kind2::Error && title == "/compact did not run"),
+        "{:?}",
+        rig.notices()
+    );
+    assert_eq!(rig.text(), "/compact ");
+    // It was not queued behind the turn as a prompt either.
+    assert!(rig.sends().is_empty());
+}
+
+#[core::prelude::v1::test]
+fn compact_on_the_new_thread_screen_says_there_is_nothing_yet() {
+    let mut rig = draft_rig();
+    rig.type_text("/compact");
+    rig.press("enter");
+    rig.press("enter");
+    assert!(rig.compactions().is_empty());
+    assert!(
+        rig.notices()
+            .iter()
+            .any(|(kind, title)| *kind == Kind2::Info && title == "Nothing to compact yet"),
+        "{:?}",
+        rig.notices()
+    );
+    assert!(rig.sends().is_empty());
+}
+
 #[core::prelude::v1::test]
 fn a_slash_that_is_no_command_is_an_ordinary_prompt() {
     let mut rig = rig();

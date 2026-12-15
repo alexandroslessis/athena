@@ -1056,3 +1056,81 @@ fn retry_of_a_prompt_whose_turn_changed_files_asks_first() {
     rig.model(|m, cx| m.confirm_retry(cx));
     assert_eq!(rig.backend.thread_ops().len(), 1);
 }
+
+/// `/compact` rewrites the stored conversation, so a stored prompt's row moves: when it ends the
+/// thread reads the store again, and Retry names the prompt's new row (not the one it had), with
+/// no footer drawn for the compaction.
+#[core::prelude::v1::test]
+fn retry_after_a_compaction_names_the_prompts_new_row() {
+    let user = |text: &str, row: usize| HistoryItem::User {
+        text: text.into(),
+        images: Vec::new(),
+        files: Vec::new(),
+        at_ms: NOW_MS,
+        row: Some(row),
+    };
+    let mut rig = rig("s", Some(vec![user("one", 1), user("two", 7)]), PAGE);
+    let last_row = |rig: &mut Rig| {
+        rig.read(|m, _| {
+            m.rows().iter().rev().find_map(|r| match r.kind {
+                RowKind::User { row, .. } => row.map(|row| (r.key, row)),
+                _ => None,
+            })
+        })
+        .expect("a stored prompt")
+    };
+    assert_eq!(last_row(&mut rig).1, 7);
+    let rows_before = rig.read(|m, _| m.rows().len());
+
+    // The compaction: the store now holds a handoff and the prompt under a lower row.
+    rig.backend
+        .set_history("s", vec![user("one", 1), user("two", 3)]);
+    rig.emit(started());
+    for (kind, text) in [("compacting", "Compacting..."), ("compacted", "Compacted.")] {
+        rig.emit(CoreEvent::Status {
+            session_id: "s".into(),
+            kind: kind.into(),
+            text: text.into(),
+        });
+    }
+    let CoreEvent::TurnEnded {
+        session_id,
+        status,
+        mut end,
+    } = ended()
+    else {
+        unreachable!()
+    };
+    end.compaction = true;
+    rig.emit(CoreEvent::TurnEnded {
+        session_id,
+        status,
+        end,
+    });
+    rig.emit(CoreEvent::Idle {
+        session_id: "s".into(),
+    });
+    rig.settle();
+
+    let (key, row) = last_row(&mut rig);
+    assert_eq!(row, 3, "the rows were read again from the store");
+    assert!(
+        rig.read(|m, _| !m.rows().iter().any(|r| matches!(r.kind, RowKind::Footer { .. }))),
+        "a compaction has no footer"
+    );
+    let notices = rig.read(|m, _| {
+        m.rows()
+            .iter()
+            .filter(|r| matches!(r.kind, RowKind::Notice { .. }))
+            .count()
+    });
+    assert!(rows_before <= 2 && notices <= 2);
+    rig.model(|m, cx| m.retry_prompt(key, cx));
+    assert_eq!(
+        rig.backend.thread_ops(),
+        [ThreadOp::Retry {
+            session: "s".into(),
+            user_row: 3
+        }]
+    );
+}

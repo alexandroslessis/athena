@@ -385,14 +385,17 @@ drafts per thread in `native-ui.json` (restored, saved, emptied = removed, stale
 the card out with the sidebar open or collapsed and the right panel open. `real_tests.rs`: a real `Core` on a
 `athena_testdir` folder with a wiremock provider whose first reply is held: send, queue two, remove one, the queued
 one runs and shows its row when its turn starts, Stop, a model/effort/mode picked mid-turn (the model applies after the
-turn), a new thread started from the new-thread screen. Snapshots `composer`, `composer-menus`, `composer-new`. Hand-only:
+turn), a new thread started from the new-thread screen. A long queued prompt (v0.5.3) folds like a sent one: "Show more"
+at ten lines, whole after it, "Show less" back, the controls on its row, the fold forgotten once the prompt leaves the queue.
+Snapshots `composer`, `composer-menus`, `composer-new`, `composer-queue` (a long queued prompt folded and opened). Hand-only:
 IME with a real IME, Win+. emoji, paste, the feel of the menus.
 
 **Mentions, commands, attachments.** `thread/composer/tests/input.rs` (same rig, a child of `tests.rs`): the `@` drawer
 (opens on `@`, filters with the word, arrows wrap, Enter/Tab/Escape/click, chips deleted as a unit, copy/paste and drafts bring the
 chips back, an old plain draft loads as it was), the `/` drawer (catalog + reports + app commands, argument hint, a local answer is a
 `RowKind::Command` row and sends nothing, a skill is sent shown as what was typed, `/new` `/settings` `/terminal` reach the frame,
-`/model` opens the picker), attachments (picked/pasted/dropped through the real `FileDrop` events and the clipboard, the paperclip
+`/model` opens the picker, `/compact [focus]` goes to `Backend::compact` and its status lines show as notices, refused while a turn
+runs, nothing to compact on the new-thread screen), attachments (picked/pasted/dropped through the real `FileDrop` events and the clipboard, the paperclip
 through a fake `FilePicker`, duplicates, the count limit, the core's size and type sentences as toasts, sent with the prompt, kept when
 the send is refused, handed back when the first send of a new thread fails) and the layout of the drawer (on the card, inside the
 window, at most 288 px, scrolling the highlighted row into view), the chip (one line high, on the text's row) and the strip

@@ -15,7 +15,8 @@
 //! model's, shown when the turn with this prompt's admission id starts ([`ThreadModel::expect_prompt`]),
 //! so a queued prompt appears when it runs and a refused send shows nothing. A refused send keeps
 //! the text in the input (the view clears it only on [`ComposerEvent::Sent`]); a queued prompt the
-//! core could not start comes back as [`ComposerEvent::Restore`].
+//! core could not start comes back as [`ComposerEvent::Restore`]. `/compact` is ours too
+//! (`Backend::compact`): the core runs it as a turn, so it shows like one and needs no row here.
 //!
 //! The newest read wins: events bump a generation and a read that started before the newest
 //! event is read again, so a slow read cannot show a turn as idle after it started.
@@ -144,6 +145,9 @@ pub struct ComposerModel {
     /// Queued prompts this composer sent: the text, to give back if one cannot start.
     queued_texts: HashMap<String, String>,
     show_all_queued: bool,
+    /// The queued prompts shown whole ("Show more"), by id; a long one folds as a sent message
+    /// does (`thread::model::folds`).
+    unfolded_queue: HashSet<String>,
     /// The files and images that go with the next prompt.
     attachments: Vec<Attachment>,
     /// Their thumbnails, made once (an image is decoded once, whatever the frame count).
@@ -221,6 +225,7 @@ impl ComposerModel {
             editing: None,
             queued_texts: HashMap::new(),
             show_all_queued: false,
+            unfolded_queue: HashSet::new(),
             attachments: Vec::new(),
             thumbs: HashMap::new(),
             preparing: 0,
@@ -293,6 +298,19 @@ impl ComposerModel {
 
     pub fn toggle_show_all_queued(&mut self, cx: &mut Context<Self>) {
         self.show_all_queued = !self.show_all_queued;
+        cx.notify();
+    }
+
+    /// Whether the long queued prompt `id` is shown whole ("Show more" was pressed).
+    pub fn queued_expanded(&self, id: &str) -> bool {
+        self.unfolded_queue.contains(id)
+    }
+
+    /// "Show more" / "Show less" on a long queued prompt.
+    pub fn toggle_queued_fold(&mut self, id: &str, cx: &mut Context<Self>) {
+        if !self.unfolded_queue.remove(id) {
+            self.unfolded_queue.insert(id.to_string());
+        }
         cx.notify();
     }
 
@@ -563,6 +581,10 @@ impl ComposerModel {
         self.loaded = true;
         if self.controls != controls {
             self.controls = controls;
+            // A prompt that left the queue (it ran, was removed or replaced) takes its fold with it.
+            let queue = &self.controls.queue;
+            self.unfolded_queue
+                .retain(|id| queue.iter().any(|q| &q.id == id));
             cx.notify();
         }
     }
@@ -833,6 +855,10 @@ impl ComposerModel {
         cx: &mut Context<Self>,
     ) -> bool {
         if let Some(app) = AppCommand::named(name) {
+            if app == AppCommand::Compact {
+                self.compact(argument, original, cx);
+                return true;
+            }
             cx.emit(ComposerEvent::App(app));
             cx.emit(ComposerEvent::Sent { text: original });
             return true;
@@ -877,6 +903,43 @@ impl ComposerModel {
         })
         .detach();
         true
+    }
+
+    /// `/compact [what to keep]`: the backend summarizes the thread's conversation as a turn of
+    /// its own (`Core::compact_session`), so the timeline shows its status lines and the footer
+    /// shows it running. On the new-thread screen there is nothing to compact yet; a refusal (a
+    /// turn is running) is a toast and the text stays in the input.
+    fn compact(&mut self, focus: &str, original: String, cx: &mut Context<Self>) {
+        let Some(session) = self.session().map(str::to_string) else {
+            cx.emit(ComposerEvent::Notice {
+                title: "Nothing to compact yet".to_string(),
+                why: "Send a message first: /compact summarizes a thread's conversation."
+                    .to_string(),
+            });
+            return;
+        };
+        self.sending = true;
+        cx.notify();
+        let (backend, focus) = (self.backend.clone(), focus.to_string());
+        cx.spawn(async move |this, cx| {
+            let done = cx
+                .background_spawn(async move { backend.compact(&session, &focus) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.sending = false;
+                match done {
+                    Ok(()) => cx.emit(ComposerEvent::Sent { text: original }),
+                    Err(why) => cx.emit(ComposerEvent::Problem {
+                        title: "/compact did not run".to_string(),
+                        why,
+                    }),
+                }
+                // The footer shows the thread running.
+                this.refresh(cx);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Shows what a command answered: in the timeline of the thread, or, with no thread yet, as

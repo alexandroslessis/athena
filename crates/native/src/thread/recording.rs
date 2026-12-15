@@ -317,6 +317,7 @@ impl Recorded {
                         failed_model: String::new(),
                         text: text.clone(),
                         partial: false,
+                        compaction: false,
                         persisted: PersistedTurn {
                             row_ids: Vec::new(),
                             user_row_ids: user_row.iter().copied().collect(),

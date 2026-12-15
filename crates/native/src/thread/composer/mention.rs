@@ -13,7 +13,7 @@
 //! The command catalog is the core's (`Core::commands`: the coding commands and the skills and
 //! bundles). The core's reports (`/usage`, `/diff`, ...) run through `Core::run_command` but are
 //! not listed in that catalog (the Tauri page knows them itself), and the app's own commands
-//! (`/new`, `/settings`, ...) are no business of the core: both lists are here, with the
+//! (`/new`, `/settings`, `/compact`, ...) are no business of the core: both lists are here, with the
 //! argument hints the core has no field for.
 //!
 //! t3code: `apps/web/src/composer-logic.ts` (`detectComposerTrigger`: a trigger is the word before
@@ -420,6 +420,9 @@ pub enum AppCommand {
     Settings,
     /// Shows or hides the terminal drawer.
     Terminal,
+    /// Summarizes the thread's conversation now (`/compact [what to keep]`): the composer's model
+    /// runs it through the backend, as a turn of its own.
+    Compact,
 }
 
 impl AppCommand {
@@ -430,20 +433,27 @@ impl AppCommand {
             "model" => Self::Model,
             "settings" => Self::Settings,
             "terminal" => Self::Terminal,
+            "compact" => Self::Compact,
             _ => return None,
         })
     }
 
-    /// The workspace command it runs (`keymap::COMMANDS`); the model picker is the composer's.
+    /// The workspace command it runs (`keymap::COMMANDS`); the model picker and `/compact` are
+    /// the composer's.
     pub fn workspace_id(self) -> Option<&'static str> {
         match self {
             Self::New => Some("chat.new"),
             Self::Settings => Some("settings.open"),
             Self::Terminal => Some("terminal.toggle"),
-            Self::Model => None,
+            Self::Model | Self::Compact => None,
         }
     }
 }
+
+/// What `/compact` says it does in the `/` menu.
+pub const COMPACT_DESCRIPTION: &str = "Summarize the conversation so far to free up context";
+/// What may follow `/compact`: what the summary should keep in full.
+pub const COMPACT_HINT: &str = "[what to keep]";
 
 /// The app's own commands.
 pub fn app_commands() -> Vec<CommandSpec> {
@@ -458,6 +468,10 @@ pub fn app_commands() -> Vec<CommandSpec> {
         app("model", "Pick the model and the reasoning effort"),
         app("settings", "Open the settings"),
         app("terminal", "Show or hide the terminal"),
+        CommandSpec {
+            hint: Some(COMPACT_HINT.to_string()),
+            ..app("compact", COMPACT_DESCRIPTION)
+        },
     ]
 }
 
@@ -680,6 +694,12 @@ mod tests {
         assert_eq!(AppCommand::named("new"), Some(AppCommand::New));
         assert_eq!(AppCommand::named("plan"), None);
         assert_eq!(AppCommand::Settings.workspace_id(), Some("settings.open"));
+        // `/compact` is listed with its hint and run by the composer, not the frame.
+        let compact = all.iter().find(|c| c.name == "compact").unwrap();
+        assert_eq!(compact.usage(), "/compact [what to keep]");
+        assert_eq!(compact.description, COMPACT_DESCRIPTION);
+        assert_eq!(AppCommand::named("compact"), Some(AppCommand::Compact));
+        assert_eq!(AppCommand::Compact.workspace_id(), None);
     }
 
     #[test]

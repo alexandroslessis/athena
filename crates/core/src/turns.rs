@@ -1,7 +1,9 @@
 //! A prompt and the turn it starts: [`Core::submit`] runs the prompt now, or queues it behind the
 //! session's running turn; the turn's loop streams its events ([`CoreEvent`]s), its end, its title
 //! and the next queued prompt. The queue panel's operations (list, remove, steer into the running
-//! turn, replace, redirect) are here too.
+//! turn, replace, redirect) are here too, and `/compact` ([`Core::compact_session`]): the
+//! runtime's compression run through the same loop, so a front end shows it as a turn without
+//! knowing anything new.
 //!
 //! How a front end takes part: the events (the reply, tool calls, `TurnStarted`, `TurnEnded`,
 //! `QueueChanged`, `Idle`) reach every listener. What a front end needs beyond an event (the
@@ -140,6 +142,9 @@ pub struct TurnEnd {
     pub partial: bool,
     /// The rows the turn wrote.
     pub persisted: PersistedTurn,
+    /// The end of a `/compact` ([`Core::compact_session`]), not of a prompt's turn: it has no reply
+    /// and names no rows, and the stored conversation was rewritten.
+    pub compaction: bool,
 }
 
 /// The settings a turn of a session runs with (the front end's Settings).
@@ -338,9 +343,79 @@ impl Core {
             model: record.model,
             first_row,
             titling,
+            compaction: false,
         };
         self.handle.spawn(run.run(running, gate));
         Ok(Submitted::Started { admission_id })
+    }
+
+    /// `/compact [focus]`: summarizes the session's conversation now, between turns, to free up
+    /// context (`Runtime::compress`; `focus` names what the summary should keep). It runs through
+    /// the turn's own loop, so a front end sees it as a turn: `TurnStarted`, the `compacting` and
+    /// `compacted` status lines, `TurnEnded`, `Idle`, and the session counts as running (a prompt
+    /// sent meanwhile queues behind it, Stop cancels it). The summary goes to the model the
+    /// runtime already picks for compression: Settings ▸ Models ▸ Side jobs ▸ Compression (the
+    /// turn options' `aux`), else the session's own. Nothing to summarize ends it as failed with
+    /// the runtime's "Nothing to compress yet.".
+    ///
+    /// Refused with [`SubmitError::Busy`] while a turn runs on the session (compressing under a
+    /// running turn would replace the conversation it is writing), and with
+    /// [`SubmitError::Failed`] when no provider is configured. Returns the admission id its
+    /// `TurnStarted` and `TurnEnded` carry. Blocking (store reads): call it off the async workers.
+    pub fn compact_session(
+        self: &Arc<Self>,
+        session_id: &str,
+        focus: Option<String>,
+        hooks: Arc<dyn TurnHooks>,
+    ) -> Result<String, SubmitError> {
+        let id = session_id.to_string();
+        if self.runtime.is_running(&id) {
+            return Err(SubmitError::Busy);
+        }
+        let record = self
+            .runtime
+            .store()
+            .session(&id)
+            .ok()
+            .flatten()
+            .ok_or_else(|| SubmitError::Invalid(format!("Unknown session {id}")))?;
+        self.reopened(&id);
+        let provider = hooks
+            .settings(&record)
+            .provider
+            .ok_or_else(|| SubmitError::Failed("No provider is configured".into()))?;
+        self.ensure_model_facts(&record.provider, &record.model);
+        let options = hooks.options(&id);
+        let focus = focus
+            .map(|f| f.trim().to_string())
+            .filter(|f| !f.is_empty());
+        let running = self
+            .runtime
+            .compress(&id, &provider, options, focus)
+            .map_err(|e| {
+                // The run slot was taken between the check and the claim.
+                if e.downcast_ref::<athena_runtime::TurnBusy>().is_some() {
+                    SubmitError::Busy
+                } else {
+                    SubmitError::Failed(format!("{e:#}"))
+                }
+            })?;
+        hooks.follow(&id);
+        self.set_live(&id, true);
+        let admission_id = uuid::Uuid::new_v4().to_string();
+        let run = TurnRun {
+            core: self.clone(),
+            hooks,
+            session_id: id,
+            admission_id: admission_id.clone(),
+            provider: record.provider,
+            model: record.model,
+            first_row: 0,
+            titling: None,
+            compaction: true,
+        };
+        self.handle.spawn(run.run(running, None));
+        Ok(admission_id)
     }
 
     /// Retry from a prompt (the native app's Retry on a user message, CP8.4): every message after
@@ -793,6 +868,9 @@ struct TurnRun {
     model: String,
     first_row: usize,
     titling: Option<Titling>,
+    /// A `/compact` ([`Core::compact_session`]), not a prompt: its status lines say so, and it
+    /// names no rows (the conversation it rewrote holds no prompt or reply of its own).
+    compaction: bool,
 }
 
 impl TurnRun {
@@ -824,7 +902,11 @@ impl TurnRun {
             let _ = gate.await;
         }
         let id = self.session_id.clone();
-        let mut stream = TurnStream::new(&id);
+        let mut stream = if self.compaction {
+            TurnStream::for_compaction(&id)
+        } else {
+            TurnStream::new(&id)
+        };
         // TurnStarted first: for a queued prompt it names the admission (the page turns that
         // queue card into the user's bubble), before the hook's session state (whose queue no
         // longer lists the prompt).
@@ -886,6 +968,15 @@ impl TurnRun {
                         input_tokens: usage.usage.input_tokens.map(i64::from),
                         output_tokens: usage.usage.output_tokens.map(i64::from),
                     });
+                }
+                // A compaction the user asked for has no model call to report the new size: the
+                // context meter reads the summary's size, not the conversation it replaced.
+                RuntimeEvent::Agent(AgentEvent::Compacted { tokens }) if self.compaction => {
+                    last_input = Some(tokens);
+                    self.core.note_context(&id, tokens);
+                    for event in stream.agent_event(AgentEvent::Compacted { tokens }) {
+                        self.core.publish(event);
+                    }
                 }
                 // A subagent's activity.
                 RuntimeEvent::Agent(AgentEvent::Subagent { kind, payload }) => {
@@ -1012,7 +1103,12 @@ impl TurnRun {
             failed_model,
             text,
             partial,
-            persisted: transcript::persisted_turn(&stored, self.first_row),
+            compaction: self.compaction,
+            persisted: if self.compaction {
+                transcript::persisted_turn(&stored, stored.len())
+            } else {
+                transcript::persisted_turn(&stored, self.first_row)
+            },
         }
     }
 

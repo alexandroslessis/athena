@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.5.3 (unreleased)
+
+- **Queued messages can be read whole.** A message queued behind a running turn was cut at two
+  lines. It now shows whole, and a long one folds at ten lines with **Show more** / **Show less**,
+  exactly as it will in the conversation once sent. **Send now**, **Edit**, **Remove from queue**
+  and **Show all N queued** are as before.
+- **`/compact` summarizes a thread now.** Pick `/compact` in the message box's `/` menu
+  ("Summarize the conversation so far to free up context"), optionally followed by what the summary
+  should keep (`/compact the parser changes`). It runs like a turn: the thread shows "Compacting
+  context" and then how many tokens the conversation takes now, **Stop generating** cancels it, and
+  a message sent meanwhile waits behind it. The summary is written by the **Compression** side job's
+  model, else the thread's own; nothing you see in the thread is removed. It is refused while a
+  turn runs. Not in Zed or t3code yet. The context report (`/context`) and the "conversation is
+  too long" error now name `/compact` (they named a `/compress` that did not exist).
+
 ## 0.5.2 (2026-12-11)
 
 - **The mouse wheel scrolls only what is under the pointer.** The wheel in the command palette

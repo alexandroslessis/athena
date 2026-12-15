@@ -325,6 +325,11 @@ impl Rig {
         self.read(|cx| model.read(cx).controls().clone())
     }
 
+    fn read_model<R>(&mut self, f: impl FnOnce(&ComposerModel) -> R) -> R {
+        let model = self.model.clone();
+        self.read(|cx| f(model.read(cx)))
+    }
+
     fn open_menu(&mut self) -> Option<Menu> {
         let view = self.view.clone();
         self.read(|cx| view.read(cx).open_menu())
@@ -570,6 +575,69 @@ fn a_long_queue_shows_two_and_all_when_asked() {
     assert!(rig.present("queued-3"));
     rig.click("queue-toggle");
     assert!(!rig.present("queued-2"));
+}
+
+/// One paragraph of about 25 lines at the widest bubble: past the timeline's ten-line fold
+/// (`thread::model::FOLD_LINES`) as it counts and as it draws (a single line break is no break
+/// in markdown, so a prompt of many short lines can draw shorter than it counts).
+fn long_prompt() -> String {
+    "words ".repeat(340).trim_end().to_string()
+}
+
+#[core::prelude::v1::test]
+fn a_long_queued_prompt_folds_like_a_sent_message_and_opens_whole() {
+    let items = vec![queued("short", "Then run the tests"), queued("long", &long_prompt())];
+    let mut rig = running_rig(items);
+    // The short one shows whole with no button; the long one is folded under "Show more".
+    assert!(!rig.present("queued-fold-0"));
+    assert!(rig.present("queued-fold-1"));
+    let label = |rig: &mut Rig| {
+        rig.layout()
+            .get("queued-fold-1")
+            .map(|e| e.label.clone().unwrap_or_default())
+            .unwrap_or_default()
+    };
+    assert_eq!(label(&mut rig), "Show more");
+    let layout = rig.layout();
+    let short = layout.bounds("queued-text-box-0").size.height.as_f32();
+    let folded = layout.bounds("queued-text-box-1").size.height.as_f32();
+    // Folded at ten lines: about ten times a one-line prompt, not twenty.
+    assert!(folded > short * 8. && folded < short * 12., "{folded} vs {short}");
+    let mut check = layout.check();
+    check
+        .inside("queued-fold-1", "queued-text-1")
+        .inside("queued-text-box-1", "queued-text-1")
+        .same_row("queued-send-1", "queued-remove-1")
+        .inside("queued-text-1", "composer-queue");
+    check.assert();
+    // "Show more": the whole prompt, and the button says "Show less".
+    rig.click("queued-fold-1");
+    assert!(rig.read_model(|m| m.queued_expanded("long")));
+    assert_eq!(label(&mut rig), "Show less");
+    let whole = rig.layout().bounds("queued-text-box-1").size.height.as_f32();
+    assert!(whole > folded * 1.7, "{whole} vs {folded}");
+    // The controls are still there, beside it.
+    assert!(rig.present("queued-send-1") && rig.present("queued-edit-1"));
+    // "Show less" folds it again.
+    rig.click("queued-fold-1");
+    assert!(!rig.read_model(|m| m.queued_expanded("long")));
+    let again = rig.layout().bounds("queued-text-box-1").size.height.as_f32();
+    assert!((again - folded).abs() < 1., "{again} vs {folded}");
+}
+
+#[core::prelude::v1::test]
+fn an_opened_queued_prompt_forgets_its_fold_when_it_leaves_the_queue() {
+    let mut rig = running_rig(vec![queued("long", &long_prompt())]);
+    rig.click("queued-fold-0");
+    assert!(rig.read_model(|m| m.queued_expanded("long")));
+    // It ran: the core's queue no longer lists it.
+    rig.backend
+        .set_controls("t1", controls(|c| c.running = true));
+    rig.emit(CoreEvent::QueueChanged {
+        session_id: "t1".into(),
+    });
+    assert!(!rig.present("queued-0"));
+    assert!(!rig.read_model(|m| m.queued_expanded("long")));
 }
 
 #[core::prelude::v1::test]
@@ -1247,10 +1315,11 @@ fn the_queue_sits_above_the_card_and_each_item_has_its_buttons_on_its_row() {
         .inside("queued-text-1", "composer-queue")
         .no_overflow("queued-send-0/label");
     check.assert();
-    // A long prompt is cut at two lines, not grown without end.
+    // A prompt of a few lines shows whole, with no fold (it is under ten lines).
     let long = layout.bounds("queued-text-1").size.height.as_f32();
     let short = layout.bounds("queued-text-0").size.height.as_f32();
-    assert!(long < short * 3., "{long} vs {short}");
+    assert!(long > short * 2., "{long} vs {short}");
+    assert!(!rig.present("queued-fold-1") && !rig.present("queued-fold-0"));
     // The bubbles are right-aligned like the user's own messages.
     assert!((layout.bounds("queued-0").right() - card.right()).abs() < px(1.));
 }

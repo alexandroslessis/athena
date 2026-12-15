@@ -20,13 +20,15 @@ use crate::NewSession;
 /// nothing else to answer until the first reply goes out.)
 struct Replies {
     count: AtomicUsize,
+    /// The request (0-based) that waits for the release.
+    hold_at: usize,
     hold: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
 }
 
 impl Respond for Replies {
     fn respond(&self, _request: &Request) -> ResponseTemplate {
         let n = self.count.fetch_add(1, Ordering::SeqCst);
-        if n == 0
+        if n == self.hold_at
             && let Some(hold) = self.hold.lock().unwrap().take()
         {
             let _ = hold.recv_timeout(Duration::from_secs(60));
@@ -63,12 +65,19 @@ struct Fixture {
 }
 
 async fn fixture() -> Fixture {
+    fixture_holding(0).await
+}
+
+/// A fixture whose `hold_at`-th request waits for the test to release it (a compaction's summary
+/// request is the fifth after four turns: `hold_at` 4).
+async fn fixture_holding(hold_at: usize) -> Fixture {
     let server = MockServer::start().await;
     let (release, hold) = std::sync::mpsc::channel();
     Mock::given(method("POST"))
         .and(path("/v1/chat/completions"))
         .respond_with(Replies {
             count: AtomicUsize::new(0),
+            hold_at,
             hold: Mutex::new(Some(hold)),
         })
         .mount(&server)
@@ -507,4 +516,222 @@ async fn a_retry_of_a_row_that_holds_another_prompt_deletes_nothing() {
     ));
     f.until(|e| matches!(e, CoreEvent::Idle { .. })).await;
     assert_eq!(f.stored().len(), 4);
+}
+
+impl Fixture {
+    /// `/compact` on a blocking thread, as a front end must.
+    async fn compact(&self, focus: Option<&str>) -> Result<String, SubmitError> {
+        let (core, id, hooks) = (self.core.clone(), self.session.clone(), self.hooks.clone());
+        let focus = focus.map(str::to_string);
+        tokio::task::spawn_blocking(move || core.compact_session(&id, focus, hooks))
+            .await
+            .unwrap()
+    }
+}
+
+fn statuses(events: &[CoreEvent]) -> Vec<(String, String)> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            CoreEvent::Status { kind, text, .. } => Some((kind.clone(), text.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// `/compact` runs as a turn of its own: started and ended under its admission, its status lines,
+/// the conversation summarized in the store, the session settled after it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn compact_summarizes_the_conversation_as_a_turn_of_its_own() {
+    let mut f = fixture().await;
+    f.release.take();
+    // A prompt too long for the kept tail (and past the protected opening) is summarized.
+    let long = format!("third {}", "x".repeat(40_000));
+    for text in ["first", "second", long.as_str(), "fourth"] {
+        f.submit(prompt(text)).await.unwrap();
+        f.until(|e| matches!(e, CoreEvent::Idle { .. })).await;
+    }
+    let shown_before = transcript::entries(&f.stored()).len();
+    let admission = f.compact(Some("the parser")).await.unwrap();
+    let events = f.until(|e| matches!(e, CoreEvent::Idle { .. })).await;
+    let started: Vec<&str> = events
+        .iter()
+        .filter_map(|e| match e {
+            CoreEvent::TurnStarted { admission_id, .. } => Some(admission_id.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(started, [admission.as_str()]);
+    assert_eq!(
+        ended(&events),
+        [(Outcome::Complete, admission.clone())],
+        "{events:?}"
+    );
+    let kinds: Vec<String> = statuses(&events).into_iter().map(|(k, _)| k).collect();
+    assert_eq!(kinds, ["compacting", "compacted"], "{events:?}");
+    let (_, done) = statuses(&events).pop().unwrap();
+    assert!(!done.contains("continuing"), "{done}");
+    // The context meter reads the size the summary left, not the request before it (the mock
+    // reports 100 input tokens for every call).
+    let after: usize = done
+        .split("about ")
+        .nth(1)
+        .and_then(|rest| rest.split(' ').next())
+        .and_then(|n| n.parse().ok())
+        .expect("the status line names the size");
+    let context = f.core.usage_snapshot(&f.session, None).context.unwrap();
+    assert_eq!(context.used, after.min(context.max), "{context:?}");
+    assert_ne!(context.used, 100);
+    // It names no rows: nothing in it is a prompt or a reply.
+    let end = events
+        .iter()
+        .find_map(|e| match e {
+            CoreEvent::TurnEnded { end, .. } => Some(end),
+            _ => None,
+        })
+        .unwrap();
+    assert!(end.persisted.row_ids.is_empty());
+    assert!(end.persisted.final_assistant_row_id.is_none());
+    // The store holds the summary, and the chat the user sees is all still there.
+    let stored = f.stored();
+    assert!(
+        stored.iter().any(athena_runtime::compress::is_handoff),
+        "no summary stored"
+    );
+    assert!(transcript::entries(&stored).len() >= shown_before);
+    assert!(!f.core.is_live(&f.session));
+    assert!(!f.core.runtime().is_running(&f.session));
+    // The next prompt runs as usual.
+    f.submit(prompt("fifth")).await.unwrap();
+    let events = f.until(|e| matches!(e, CoreEvent::Idle { .. })).await;
+    assert_eq!(ended(&events).len(), 1);
+    assert_eq!(ended(&events)[0].0, Outcome::Complete);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn compact_is_refused_while_a_turn_runs_and_changes_nothing() {
+    // The first reply is held: the turn runs until it is stopped.
+    let mut f = fixture().await;
+    f.submit(prompt("first")).await.unwrap();
+    assert_eq!(f.compact(None).await, Err(SubmitError::Busy));
+    assert!(f.core.queue(&f.session).is_empty(), "nothing was queued");
+    assert!(f.core.stop(&f.session));
+    let events = f.until(|e| matches!(e, CoreEvent::Idle { .. })).await;
+    // Only the turn ended; no compaction ran.
+    assert_eq!(ended(&events).len(), 1);
+    assert!(statuses(&events).is_empty(), "{events:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn compact_with_nothing_to_summarize_ends_failed_and_settles() {
+    let mut f = fixture().await;
+    f.release.take();
+    f.submit(prompt("only")).await.unwrap();
+    f.until(|e| matches!(e, CoreEvent::Idle { .. })).await;
+    let before = f.stored().len();
+    let admission = f.compact(None).await.unwrap();
+    let events = f.until(|e| matches!(e, CoreEvent::Idle { .. })).await;
+    assert_eq!(ended(&events), [(Outcome::Error, admission)]);
+    let error = events.iter().find_map(|e| match e {
+        CoreEvent::TurnEnded { end, .. } => end.error.clone(),
+        _ => None,
+    });
+    assert_eq!(error.as_deref(), Some("Nothing to compress yet."));
+    assert_eq!(f.stored().len(), before, "nothing changed");
+    assert!(!f.core.is_live(&f.session));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn compact_without_a_provider_is_refused() {
+    let f = fixture().await;
+    let (core, id) = (f.core.clone(), f.session.clone());
+    let hooks = Arc::new(NoHooks {
+        provider: None,
+        options: Default::default(),
+    });
+    let refused = tokio::task::spawn_blocking(move || core.compact_session(&id, None, hooks))
+        .await
+        .unwrap();
+    assert!(
+        matches!(refused, Err(SubmitError::Failed(_))),
+        "{refused:?}"
+    );
+    assert!(!f.core.is_live(&f.session));
+    // An unknown session is refused too.
+    let (core, hooks) = (f.core.clone(), f.hooks.clone());
+    let unknown = tokio::task::spawn_blocking(move || core.compact_session("nope", None, hooks))
+        .await
+        .unwrap();
+    assert!(
+        matches!(unknown, Err(SubmitError::Invalid(_))),
+        "{unknown:?}"
+    );
+}
+
+/// Four turns, so the next model request is a compaction's summary (the fixture holds it).
+async fn four_turns(f: &mut Fixture) {
+    let long = format!("third {}", "x".repeat(40_000));
+    for text in ["first", "second", long.as_str(), "fourth"] {
+        f.submit(prompt(text)).await.unwrap();
+        f.until(|e| matches!(e, CoreEvent::Idle { .. })).await;
+    }
+}
+
+/// Stop during a compaction: it ends interrupted, the stored conversation is as it was, and the
+/// session is settled.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stopping_a_compaction_leaves_the_conversation_as_it_was() {
+    let mut f = fixture_holding(4).await;
+    four_turns(&mut f).await;
+    let before: Vec<Option<String>> = f.stored().iter().map(|m| m.id.clone()).collect();
+    let admission = f.compact(None).await.unwrap();
+    f.until(|e| matches!(e, CoreEvent::Status { kind, .. } if kind == "compacting"))
+        .await;
+    assert!(f.core.is_live(&f.session) && f.core.runtime().is_running(&f.session));
+    assert!(f.core.stop(&f.session));
+    let events = f.until(|e| matches!(e, CoreEvent::Idle { .. })).await;
+    assert_eq!(ended(&events), [(Outcome::Interrupted, admission)]);
+    let after: Vec<Option<String>> = f.stored().iter().map(|m| m.id.clone()).collect();
+    assert_eq!(before, after, "the store is unchanged");
+    assert!(!f.stored().iter().any(athena_runtime::compress::is_handoff));
+    assert!(!f.core.is_live(&f.session));
+    assert!(!f.core.runtime().is_running(&f.session));
+}
+
+/// A prompt sent while a compaction runs waits behind it and runs after it; one `Idle` ends both.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_prompt_sent_during_a_compaction_queues_and_runs_after_it() {
+    let mut f = fixture_holding(4).await;
+    four_turns(&mut f).await;
+    let compaction = f.compact(None).await.unwrap();
+    f.until(|e| matches!(e, CoreEvent::Status { kind, .. } if kind == "compacting"))
+        .await;
+    let Submitted::Queued { admission_id } = f.submit(prompt("fifth")).await.unwrap() else {
+        panic!("not queued behind the compaction");
+    };
+    // The summary request goes now.
+    f.release.take();
+    let events = f.until(|e| matches!(e, CoreEvent::Idle { .. })).await;
+    let started: Vec<&str> = events
+        .iter()
+        .filter_map(|e| match e {
+            CoreEvent::TurnStarted { admission_id, .. } => Some(admission_id.as_str()),
+            _ => None,
+        })
+        .collect();
+    // The compaction's own start went by before the prompt was sent.
+    assert_eq!(started, [admission_id.as_str()]);
+    assert_eq!(
+        ended(&events),
+        [
+            (Outcome::Complete, compaction),
+            (Outcome::Complete, admission_id)
+        ]
+    );
+    // The prompt ran on the summarized conversation and the thread settled once.
+    assert!(f.stored().iter().any(athena_runtime::compress::is_handoff));
+    assert_eq!(f.stored().last().unwrap().as_concat_text(), "reply-5");
+    let more = tokio::time::timeout(Duration::from_millis(300), f.events.recv()).await;
+    assert!(more.is_err(), "a second Idle or event: {more:?}");
+    assert!(!f.core.is_live(&f.session));
 }

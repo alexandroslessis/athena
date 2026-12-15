@@ -16,6 +16,14 @@ use crate::transcript::{tool_result_is_error, tool_result_text, without_think_ta
 pub const COMPACTING_TEXT: &str =
     "🗜️ Compacting context — summarizing earlier conversation so I can continue...";
 pub const COMPACTED_TEXT: &str = "✓ Context compaction complete — continuing turn...";
+/// The status lines of a compaction the user asked for (`/compact`): no turn continues after it.
+pub const COMPACTING_ASKED_TEXT: &str =
+    "🗜️ Compacting context — summarizing the conversation so far...";
+
+/// The last status line of a compaction the user asked for, with the size it left.
+pub fn compacted_asked_text(tokens: usize) -> String {
+    format!("✓ Context compacted — the conversation is now about {tokens} tokens.")
+}
 
 /// One turn's stream: what it has said so far and which tool each call id is.
 pub struct TurnStream {
@@ -23,6 +31,8 @@ pub struct TurnStream {
     text: String,
     /// Tool call id → tool name, for the completion events.
     tools: HashMap<String, String>,
+    /// The stream of a `/compact`, not of a turn: its status lines say no turn continues.
+    asked_compaction: bool,
 }
 
 impl TurnStream {
@@ -31,6 +41,15 @@ impl TurnStream {
             session_id: session_id.to_string(),
             text: String::new(),
             tools: HashMap::new(),
+            asked_compaction: false,
+        }
+    }
+
+    /// The stream of a compaction the user asked for (`Core::compact_session`).
+    pub fn for_compaction(session_id: &str) -> Self {
+        Self {
+            asked_compaction: true,
+            ..Self::new(session_id)
         }
     }
 
@@ -73,7 +92,13 @@ impl TurnStream {
             }],
             // Compression before a model call can take minutes on a local model: without a line
             // the turn looks hung.
+            AgentEvent::Compacting if self.asked_compaction => {
+                vec![self.status("compacting", COMPACTING_ASKED_TEXT.into())]
+            }
             AgentEvent::Compacting => vec![self.status("compacting", COMPACTING_TEXT.into())],
+            AgentEvent::Compacted { tokens } if self.asked_compaction => {
+                vec![self.status("compacted", compacted_asked_text(tokens))]
+            }
             AgentEvent::Compacted { .. } => vec![self.status("compacted", COMPACTED_TEXT.into())],
             AgentEvent::CompactionFailed(error) => {
                 let text = match error {
@@ -229,5 +254,24 @@ mod tests {
             })
             .collect();
         assert_eq!(kinds, ["compacting", "compacted", "compacted"]);
+    }
+
+    #[test]
+    fn an_asked_compaction_says_no_turn_continues_and_the_size_it_left() {
+        let mut stream = TurnStream::for_compaction("s1");
+        let texts: Vec<String> = [
+            AgentEvent::Compacting,
+            AgentEvent::Compacted { tokens: 1234 },
+        ]
+        .into_iter()
+        .flat_map(|e| stream.agent_event(e))
+        .map(|e| match e {
+            CoreEvent::Status { text, .. } => text,
+            _ => String::new(),
+        })
+        .collect();
+        assert_eq!(texts[0], COMPACTING_ASKED_TEXT);
+        assert!(texts[1].contains("about 1234 tokens"), "{texts:?}");
+        assert!(!texts.iter().any(|t| t.contains("continuing")), "{texts:?}");
     }
 }

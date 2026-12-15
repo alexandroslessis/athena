@@ -9,6 +9,9 @@
 //! strip: images, files, many, a narrow card); t3code's `ComposerCommandMenu.tsx` and
 //! `ComposerAttachmentStrip.tsx` (no capture of them is in `reference/t3code/`).
 //!
+//! v0.5.3 adds `composer-queue`: a long queued prompt folded under "Show more" and opened whole,
+//! as the timeline folds a sent one.
+//!
 //! The views live in the story window's element state (`use_keyed_state`), so the controls read
 //! and the model list survive the frames the harness draws.
 
@@ -52,6 +55,9 @@ const MENU_STATES: [State; 3] = [
 
 const NEW_STATES: [State; 1] = [at_rest("new-thread")];
 
+/// A long queued prompt, folded and opened (v0.5.3: it was clamped to two lines).
+const QUEUE_STATES: [State; 2] = [at_rest("queued-long"), at_rest("queued-open")];
+
 /// The line under the card (CP8.7).
 const BRANCH_STATES: [State; 3] = [
     at_rest("branch"),
@@ -75,6 +81,17 @@ fn long_text() -> String {
         .join("\n")
 }
 
+/// A queued prompt longer than the timeline's ten-line fold.
+fn long_queued_text() -> String {
+    let steps: Vec<String> = (1..=14)
+        .map(|n| format!("- Step {n}: check the footer's retry button in this case"))
+        .collect();
+    format!(
+        "Before the release, go through these:\n\n{}",
+        steps.join("\n")
+    )
+}
+
 fn queued(text: &str, n: usize) -> QueuedItem {
     QueuedItem {
         id: format!("q{n}"),
@@ -88,6 +105,8 @@ fn frame_size(name: &str) -> (f32, f32) {
     match name {
         "grown" => (720., 330.),
         "queued" => (720., 300.),
+        "queued-long" => (720., 520.),
+        "queued-open" => (720., 680.),
         "model-picker" => (720., 480.),
         "mode-menu" => (720., 280.),
         "narrow" => (352., 150.),
@@ -146,6 +165,16 @@ fn cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
                         ];
                     }),
                 ),
+                "queued-long" | "queued-open" => backend.set_controls(
+                    "t1",
+                    controls(&|c| {
+                        c.running = true;
+                        c.queue = vec![
+                            queued("Then run the tests", 1),
+                            queued(&long_queued_text(), 2),
+                        ];
+                    }),
+                ),
                 "model-picker" => backend.set_controls(
                     "t1",
                     controls(&|c| {
@@ -183,6 +212,10 @@ fn cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
                 "model-picker" => {
                     let model = view.model().clone();
                     model.update(cx, |m, cx| m.load_choices(cx));
+                }
+                "queued-open" => {
+                    let model = view.model().clone();
+                    model.update(cx, |m, cx| m.toggle_queued_fold("q2", cx));
                 }
                 _ => {}
             }
@@ -262,6 +295,16 @@ pub static COMPOSER_BRANCH: Story = Story {
     size: (760., 600.),
     themes: Themes::T3,
     states: &BRANCH_STATES,
+    render: cell,
+};
+
+/// A long queued prompt folds like a sent message: "Show more", then whole with "Show less".
+pub static COMPOSER_QUEUE: Story = Story {
+    name: "composer-queue",
+    title: "Composer: a long queued prompt",
+    size: (760., 720.),
+    themes: Themes::T3,
+    states: &QUEUE_STATES,
     render: cell,
 };
 

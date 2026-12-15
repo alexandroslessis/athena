@@ -23,6 +23,10 @@ questions). Each of its threads gets its own working folder inside Athena's data
 (`scratch\<thread>` in `%APPDATA%\athena`), where the agent's files, the terminal and the Files tab
 work. Deleting such a thread deletes its scratch folder with it.
 
+A folder can be in more than one project. A thread stays in the project it was started in, even
+when another project covers the same folder, and its agent is told about the folders of that project.
+Threads made before this release stay where their folder put them.
+
 Threads whose folder no project covers are grouped by repository automatically; threads with no
 folder at all sit under **No project**.
 

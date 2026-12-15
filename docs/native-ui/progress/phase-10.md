@@ -177,3 +177,122 @@ Left, and why:
 
 Snapshots: the six differences accepted (`check.ps1 -Update`) after reading the actual images; the
 footer values in the stories (1.2k, 120) spell the same either way, so fix 1 changes no image.
+
+## CP10.2 — A thread stays in the project it was started in
+Model: Sonnet 5.5 (subagent)
+
+### Root cause, as planned (confirmed in the code)
+
+A thread of a project with a folder was placed by folder alone (`project_for_path`: longest
+matching folder, ties to whichever `max_by_key` keeps), and membership in `projects.json` was
+written only for scratch threads and branches. The runtime's prompt did the same.
+
+### What changed
+
+- `Core::create_session_in(new, project)` (`crates/core/src/sessions.rs`): creates the thread and
+  records `ProjectData::set_member` for it. `create_session` is `create_session_in(.., None)`.
+  The native Backend's `create_thread` uses it for every project with a folder
+  (`model/backend.rs`). No `sessions.db` change.
+- `Runtime::create_session_in(.., project)` builds the frozen prompt with that project's
+  folders. For rebuilds (model switch, compaction, subagent base prompt) the runtime asks a lookup
+  the core installs once (`Runtime::set_project_lookup`, session id to project id, reading
+  `projects.json`), so a rebuilt prompt keeps naming the same project's folders.
+  `PromptSource::build` uses the recorded project, else `project_for_path`.
+- A branch working in its parent's folder takes the parent's project, now also for its prompt.
+- Move to a project with a folder: `move_session` still clears the membership (its own
+  contract), and the Backend records the chosen project again afterwards, so a project sharing
+  the folder does not take the thread.
+- Threads made before this (no entry) keep today's placement; nothing is migrated.
+- Docs: user guide `projects-and-threads.md`, FEATURES.md line. GAPS.md has no item for this.
+
+### Tests
+
+- `sessions/tests.rs::a_thread_stays_in_the_project_it_was_started_in`: two projects, one folder;
+  threads made in each plus one made the old way; the prompts name the right folders; membership
+  survives a restart (new `Core`), the old-style thread has none; a model switch keeps the
+  second's folders in the rebuilt prompt.
+- `projects.rs::two_projects_with_one_folder_place_a_thread_by_its_record`: the sidebar tree
+  places each thread in its recorded project.
+- `cargo test -p athena_core`: 230 passed (once `settings_tests::usage_counts_generation_speed_and_the_quota`
+  failed at `quota.unwrap()` in the first full run and passed on the rerun and on the next full
+  run; not touched by this change, looks like a flake on the ledger's day or timing).
+- `cargo test -p athena_runtime --test turns`: 260 passed. `cargo test -p athena --lib`: 963
+  passed. `cargo build --workspace --locked`: ok.
+
+### For the reviewer
+
+1. Moving a thread to a project with a folder: I record membership after `move_session`, but the
+   thread's frozen prompt still names the folders of the project it came from (as before this
+   change; moving does not rebuild the prompt). Plan said "moving updates it" only for membership.
+2. Two writes of `projects.json` per move (clear, then set). Harmless, not atomic as a pair.
+3. The runtime reads `projects.json` on every prompt build through the lookup (a small file; builds
+   are rare: session creation, model switch, compaction, subagent).
+4. A thread whose project is later edited to drop the shared folder stays a member (by choice),
+   which is the intent; delete of a project prunes it (existing).
+5. The create path for "No project" and for projects without folders is unchanged.
+6. The settings_tests flake above: please rerun once.
+
+### Snapshots and checks
+
+`scripts/native/check.ps1`: all ok (build, layout tests, snapshots, check-names, check-docs).
+Snapshot differences: **0** (no `.diff.png` / `.actual.png`); no UI is drawn differently. No baselines accepted.
+
+### Review (Opus 5.5)
+
+Verdict: the change does what CP10.2 asks; three things fixed, nothing left open in scope.
+
+Steps, checked in the code:
+
+1. Membership: `create_thread` records it for every project of the user's (with a folder through
+   `create_session_in`, without one through `create_scratch_session`, as before); a move records
+   it; `delete_project` prunes it (`forget_project`, unchanged); a branch in its parent's folder
+   takes the parent's.
+2. Prompt: `PromptSource::build` takes the recorded project, else `project_for_path`. The frozen
+   prompt is built once at creation with the chosen project; rebuilds happen only where they
+   already did (model switch, compaction, a subagent's base prompt) and name the same project, so
+   nothing changes mid-session beyond what those points already rewrite (rule 6). A folderless
+   project yields no project block (the builder drops one with no folders), so scratch threads'
+   prompts are unchanged.
+3. No migration: a thread with no entry is placed and prompted by folder (the test's
+   `old_style`). No `sessions.db` change. The lookup reads `projects.json` only from blocking code
+   (`start_turn`, `compress`, `set_session_route`, `create_session_in`, all sync and reached from
+   blocking contexts already doing store work), so rule 5 holds.
+
+Findings and fixes:
+
+- **Junk membership for automatic groups.** `create_thread` and Move passed any sidebar id as the
+  project, and an automatic repository group's id is its folder path: every thread started in or
+  moved to one got a `sessions` entry naming a path. Harmless to placement (an unknown id is
+  ignored) but it grows `projects.json` and is not what the plan meant. Now only an id among
+  `core.projects()` is recorded (`model/backend.rs`).
+- **Two writes and a window on move.** `move_session` cleared the membership, then the Backend
+  set it again: between them a snapshot could place the thread by folder (in the other project),
+  and a failure left it there silently. Now `Core::move_session_in(id, folder, project)` writes
+  once (the old `move_session` is it with `None`), and a failed write is logged. Test added to
+  `a_thread_stays_in_the_project_it_was_started_in` (move into the second, then a plain move
+  clears it).
+- **File read under the session record's lock.** `prompt_rebuild` and `child_base_prompt`
+  called the lookup (a `projects.json` read) while holding `open.record`; now the id is copied
+  out and the lookup runs after the lock is dropped.
+- Docs: `project_data.rs`'s header and `members()` said membership was for folderless projects
+  only; corrected.
+
+Left, by choice:
+
+- A moved thread's frozen prompt still names the project it came from until its next rebuild (as
+  before this change: a move never rebuilt the prompt; rule 6).
+- A thread put in a folderless project while working in another project's folder gets no
+  project block on a rebuild (it used to name the folder's project). It follows the sidebar; the
+  agent still has its working folder.
+- `settings_tests::usage_counts_generation_speed_and_the_quota`: passed 8 of 8 reruns here. It is
+  pre-existing and not from this change: `Ledger::configure` hands the limits to the ledger thread
+  over a channel and the test reads `ledger().usage()` at once, so a slow thread loses the race.
+  Cheap to make deterministic (await `ledger().snapshot()`, a round trip through the same channel,
+  before reading); not done here (outside CP10.2).
+- `/code-review high` ran against the main checkout's last commits (the Phase 10 plan), not this
+  diff; its findings are about later checkpoints' plans (CP10.1, 10.4, 10.6, 10.9 to 10.11) and
+  were not acted on here.
+
+After the fixes: `cargo test -p athena_core` 230 passed; `-p athena_runtime --test turns` 260
+passed (7 ignored); `-p athena-acp` all passed; `-p athena --lib` 963 passed; `scripts/native/check.ps1`
+all ok (snapshots unchanged, none accepted; check-names and check-docs ok).

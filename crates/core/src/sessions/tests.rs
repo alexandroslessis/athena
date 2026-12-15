@@ -424,3 +424,86 @@ async fn a_scratch_folder_stays_while_a_branch_works_in_it() {
     );
     f.core.runtime().store().shutdown().unwrap();
 }
+
+/// CP10.2: two projects hold the same folder. A thread started in the second stays in it, across
+/// a reload and after the first message, and its prompt names the second's folders (not the
+/// first's). A thread made without a project keeps the old placement by folder.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_thread_stays_in_the_project_it_was_started_in() {
+    let f = fixture();
+    let shared = f.work.path().join("shared");
+    let extra = f.work.path().join("extra-of-second");
+    std::fs::create_dir_all(&shared).unwrap();
+    std::fs::create_dir_all(&extra).unwrap();
+    let shared_dir = shared.display().to_string();
+    let first = f
+        .core
+        .create_project("First", vec![shared_dir.clone()], None)
+        .unwrap();
+    let second = f
+        .core
+        .create_project(
+            "Second",
+            vec![shared_dir.clone(), extra.display().to_string()],
+            None,
+        )
+        .unwrap();
+    let new = || NewSession {
+        provider: provider(),
+        model: "mock".into(),
+        cwd: shared.clone(),
+        title: Some("Thread".into()),
+        seeded: vec![],
+        parent: None,
+    };
+    let (in_second, _) = f.core.create_session_in(new(), Some(&second.id)).unwrap();
+    let (in_first, _) = f.core.create_session_in(new(), Some(&first.id)).unwrap();
+    let (old_style, _) = f.core.create_session(new()).unwrap();
+
+    // The prompt names the second's own folders; the first has just the one.
+    let prompt_of = |core: &Core, id: &str| {
+        core.runtime()
+            .store()
+            .session(id)
+            .unwrap()
+            .unwrap()
+            .system_prompt
+    };
+    let extra_name = "extra-of-second";
+    assert!(prompt_of(&f.core, &in_second.id).contains("Project: Second"));
+    assert!(prompt_of(&f.core, &in_second.id).contains(extra_name));
+    assert!(prompt_of(&f.core, &in_first.id).contains("Project: First"));
+    assert!(!prompt_of(&f.core, &in_first.id).contains(extra_name));
+
+    // A restart: the membership is read back, and the sidebar places each where it was made.
+    f.core.runtime().store().shutdown().unwrap();
+    let again = Core::new(
+        RuntimeConfig {
+            data_dir: f._data.path().to_path_buf(),
+            ..RuntimeConfig::for_current_user().unwrap()
+        },
+        tokio::runtime::Handle::current(),
+    )
+    .unwrap();
+    let members = again.project_members();
+    assert_eq!(members[&in_second.id], second.id);
+    assert_eq!(members[&in_first.id], first.id);
+    assert!(!members.contains_key(&old_style.id), "nothing is migrated");
+    // A rebuilt prompt (a model switch) keeps naming the second's folders.
+    again
+        .runtime()
+        .set_session_model(&in_second.id, "other-model", None)
+        .unwrap();
+    assert!(prompt_of(&again, &in_second.id).contains(extra_name));
+
+    // Moving to the other project that holds the same folder: it goes there, in one write; a
+    // move with no project chosen leaves it to its folder.
+    again
+        .move_session_in(&in_first.id, shared.clone(), Some(&second.id))
+        .await
+        .unwrap();
+    assert_eq!(again.project_members()[&in_first.id], second.id);
+    again.move_session(&in_first.id, shared.clone()).await.unwrap();
+    assert!(!again.project_members().contains_key(&in_first.id));
+    again.runtime().store().shutdown().unwrap();
+}

@@ -474,6 +474,9 @@ pub struct Background {
     pub done: tokio::task::JoinHandle<String>,
 }
 
+/// Session id to the id of the project it was put in by choice, if any.
+pub type ProjectLookup = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
+
 pub struct Runtime {
     store: Arc<Store>,
     memory: Arc<MemoryStore>,
@@ -511,6 +514,9 @@ pub struct Runtime {
     /// The knobs now (the config's `budget`): each turn and each new session takes them as it
     /// starts.
     budget: Arc<Mutex<budget::BudgetKnobs>>,
+    /// Which project a session was put in by choice (`projects.json`, set by the core): the
+    /// prompt names that project's folders before it guesses from the session's folder.
+    project_of: Mutex<Option<ProjectLookup>>,
     curator_running: AtomicBool,
     /// `curator.auto_apply`: the curator's merge and repair proposals are applied at once (through
     /// the same validated paths) instead of waiting in the staging area.
@@ -622,10 +628,22 @@ impl Runtime {
             subagents: Arc::default(),
             disabled_tools: Mutex::new(Default::default()),
             budget,
+            project_of: Mutex::new(None),
             curator_running: AtomicBool::new(false),
             curator_auto_apply: AtomicBool::new(false),
             curator_gate: Mutex::new(Default::default()),
         })
+    }
+
+    /// Lets the prompt know which project a session was put in by choice (the core's
+    /// `projects.json`). Set once, right after [`Runtime::new`].
+    pub fn set_project_lookup(&self, lookup: ProjectLookup) {
+        *self.project_of.lock() = Some(lookup);
+    }
+
+    fn project_of(&self, session_id: &str) -> Option<String> {
+        let lookup = self.project_of.lock().clone()?;
+        lookup(session_id)
     }
 
     /// The budget knobs as they are now. A turn copies them once as it starts; a session's
@@ -731,7 +749,22 @@ impl Runtime {
         context_length: Option<usize>,
         cwd: &Path,
     ) -> Result<SessionRecord> {
-        let prompt = self.system_prompt(&provider.id, model, context_length, cwd)?;
+        self.create_session_in(provider, model, context_length, cwd, None)
+    }
+
+    /// [`Self::create_session`] for a session put in project `project` by choice: its prompt names
+    /// that project's folders, not those of another project that holds the same folder.
+    pub fn create_session_in(
+        &self,
+        provider: &ProviderConfig,
+        model: &str,
+        context_length: Option<usize>,
+        cwd: &Path,
+        project: Option<&str>,
+    ) -> Result<SessionRecord> {
+        let mut source = self.prompt_source(self.budget());
+        source.project_id = project.map(str::to_string);
+        let prompt = source.build(&provider.id, model, context_length, cwd, true)?;
         self.store.create_session(NewSession {
             cwd: cwd.display().to_string().replace('\\', "/"),
             provider: provider.id.clone(),
@@ -814,6 +847,7 @@ impl Runtime {
         let mode = PromptTools::of_session(&open.record.lock().system_prompt);
         let mut source = self.prompt_source(self.budget());
         source.tools = mode;
+        source.project_id = self.project_of(session_id);
         let prompt = source.build(&provider, model, context_length, &cwd, true)?;
         self.store
             .set_provider_model(session_id, &provider, model, &prompt)?;
@@ -878,6 +912,7 @@ impl Runtime {
     /// turn's rebuilds: the turn's own copy, so a turn never mixes two profiles).
     fn prompt_source(&self, budget: budget::BudgetKnobs) -> PromptSource {
         PromptSource {
+            project_id: None,
             data_dir: self.config.data_dir.clone(),
             shell: self.config.shell.clone(),
             windows_version: self.windows_version.clone(),
@@ -916,14 +951,17 @@ impl Runtime {
         } else {
             PromptTools::All
         };
-        let (provider, model, cwd) = {
+        let (id, provider, model, cwd) = {
             let record = open.record.lock();
             (
+                record.id.clone(),
                 record.provider.clone(),
                 record.model.clone(),
                 PathBuf::from(&record.cwd),
             )
         };
+        // Read outside the record's lock (it reads `projects.json`).
+        source.project_id = self.project_of(&id);
         Arc::new(move || source.build(&provider, &model, context_length, &cwd, false))
     }
 
@@ -967,18 +1005,21 @@ impl Runtime {
         budget: budget::BudgetKnobs,
     ) -> compress::PromptRebuild {
         let mut source = self.prompt_source(budget);
-        let (provider, model, cwd) = {
+        let (id, provider, model, cwd) = {
             let record = open.record.lock();
             // Phase 11: the session keeps its kind of tool list across a compaction (the budget
             // wording follows the profile, the deferred block does not: a session's tools never
             // flip between the full list and the deferred one).
             source.tools = PromptTools::of_session(&record.system_prompt);
             (
+                record.id.clone(),
                 record.provider.clone(),
                 record.model.clone(),
                 PathBuf::from(&record.cwd),
             )
         };
+        // Read outside the record's lock (it reads `projects.json`).
+        source.project_id = self.project_of(&id);
         Arc::new(move || source.build(&provider, &model, context_length, &cwd, true))
     }
 
@@ -2906,6 +2947,8 @@ struct PromptSource {
     /// The connected MCP servers, whose tools the deferred block names.
     mcp: Arc<mcp::McpManager>,
     tools: PromptTools,
+    /// The project the session was put in by choice, when it was.
+    project_id: Option<String>,
 }
 
 /// What the prompt says about the tool list (Phase 11, `deferred.rs`).
@@ -2990,7 +3033,14 @@ impl PromptSource {
         let scratch_root = self.data_dir.join("scratch");
         // The project this folder belongs to, so the agent knows its other folders.
         let projects = self.store.list_projects().unwrap_or_default();
-        let project = athena_store::project_for_path(&projects, &cwd.display().to_string());
+        // The project the session was put in by choice first (two projects may hold one folder),
+        // else the one holding its folder.
+        let chosen = self
+            .project_id
+            .as_deref()
+            .and_then(|id| projects.iter().find(|p| p.id == id));
+        let project =
+            chosen.or_else(|| athena_store::project_for_path(&projects, &cwd.display().to_string()));
         let budget_guidance: Option<String> = match self.budget.profile {
             // Balanced is the prompt from before profiles, byte for byte.
             budget::BudgetProfile::Balanced => None,

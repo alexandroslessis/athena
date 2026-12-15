@@ -140,6 +140,12 @@ impl Core {
         });
         let data_dir = config.data_dir.clone();
         let runtime = Arc::new(Runtime::new(config, bridge)?);
+        let project_data = Arc::new(project_data::ProjectData::new(&data_dir));
+        // The prompt names the project a thread was put in by choice (CP10.2).
+        let lookup_data = project_data.clone();
+        runtime.set_project_lookup(Arc::new(move |session| {
+            lookup_data.members().remove(session)
+        }));
         Ok(Arc::new(Self {
             runtime,
             handle,
@@ -147,7 +153,7 @@ impl Core {
             workspaces: Arc::new(workspace::Workspaces::load(&data_dir)),
             archive: archive::Archive::load(&data_dir),
             config: Arc::new(config::ConfigRecord::load(&data_dir)),
-            project_data: Arc::new(project_data::ProjectData::new(&data_dir)),
+            project_data,
             actions: Arc::default(),
             models: Default::default(),
             generation: usage::Generation::load(&data_dir),

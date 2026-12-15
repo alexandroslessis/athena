@@ -5,8 +5,11 @@
 //!
 //! - a project's **icon**: a glyph from a short list ([`GLYPHS`]) or a picture the user picked,
 //!   copied into `project-icons/` as a small PNG (never read again from where it came from);
-//! - **membership**: which sessions belong to a project with no folder (a session is otherwise a
-//!   project's when its folder lies in one of the project's folders, `project_for_path`).
+//! - **membership**: which sessions belong to a project by choice: a thread started in or moved to
+//!   a project (CP10.2: any project, so two projects that hold one folder keep their own threads),
+//!   a branch in its parent's. A session with no entry (one made before 0.5.4 included) is a
+//!   project's when its folder lies in one of the project's folders (`project_for_path`). The
+//!   runtime reads it too, when it builds a session's prompt (`Runtime::set_project_lookup`).
 //!
 //! ```json
 //! { "version": 1,
@@ -200,8 +203,8 @@ impl ProjectData {
         }
     }
 
-    /// Session id → project id, for sessions that belong to a project by choice (a project with
-    /// no folder, or a thread moved onto one).
+    /// Session id → project id, for sessions that belong to a project by choice (started in it,
+    /// moved to it, or a branch of one of its threads).
     pub fn members(&self) -> HashMap<String, String> {
         let doc = self.doc();
         let Some(sessions) = doc.get("sessions").and_then(Value::as_object) else {

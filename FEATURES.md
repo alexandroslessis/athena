@@ -19,7 +19,7 @@ OpenAI-compatible endpoint (a local server such as Ollama, LM Studio or llama.cp
   changes for the user's approval, taint tracking for untrusted content.
 - **Tools:** terminal with approvals (and an optional sandbox), file read, write and patch, search, web search and
   extract, vision, checkpoints, `run_script`, and delegation.
-- **Interface (native, GPUI):** threads and projects in a sidebar, the thread view with tool cards,
+- **Interface (native, GPUI):** threads and projects in a sidebar (a thread stays in the project it was started in, even when two projects share a folder), the thread view with tool cards,
   a composer with modes (Manual, Plan, Accept edits, Auto, YOLO; a thread starts in Auto since
   v0.5.2), attachments and a queue (a long queued prompt folds at ten lines with "Show more" /
   "Show less", as a sent one does, v0.5.3), a right panel with diff (its file list and diffs split by a

@@ -656,6 +656,42 @@ mod tests {
         );
     }
 
+    /// CP10.2: two projects with one folder: a thread recorded in either is placed in that one.
+    #[test]
+    fn two_projects_with_one_folder_place_a_thread_by_its_record() {
+        let two = Project {
+            id: "prj_2".into(),
+            name: "Two".into(),
+            folders: vec!["C:/work/mine".into()],
+            created_at: 2,
+        };
+        let rows = vec![
+            IdRow("in-two", "C:/work/mine/src".into()),
+            IdRow("in-one", "C:/work/mine".into()),
+        ];
+        let members: HashMap<String, String> = [("in-two", "prj_2"), ("in-one", "prj_1")]
+            .into_iter()
+            .map(|(s, p)| (s.to_string(), p.to_string()))
+            .collect();
+        let placement = Placement {
+            members: Some(&members),
+            scratch: None,
+        };
+        let built = tree_with(&[mine("C:/work/mine"), two], &rows, &placement);
+        let by_label: Vec<(&str, Vec<&str>)> = built
+            .nodes
+            .iter()
+            .map(|n| (n.label.as_str(), n.sessions.iter().map(|s| s.0).collect()))
+            .collect();
+        assert_eq!(
+            by_label,
+            [
+                ("Mine", vec!["in-one"]),
+                ("Two", vec!["in-two"]),
+            ]
+        );
+    }
+
     #[test]
     fn previews_are_the_newest_and_the_node_knows_its_last_activity() {
         let dir = athena_testdir::tempdir().unwrap();

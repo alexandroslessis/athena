@@ -246,9 +246,29 @@ impl Core {
     /// Creates a session (its system prompt is built and frozen now), with its title, its seeded
     /// messages and its parent. Blocking.
     pub fn create_session(&self, new: NewSession) -> Result<(SessionRecord, Vec<Message>)> {
-        let record = self
-            .runtime
-            .create_session(&new.provider, &new.model, None, &new.cwd)?;
+        self.create_session_in(new, None)
+    }
+
+    /// [`Self::create_session`] for a thread started in project `project` (CP10.2): the thread
+    /// stays in it (`projects.json`) whatever other project holds the same folder, and its
+    /// prompt names that project's folders. Blocking.
+    pub fn create_session_in(
+        &self,
+        new: NewSession,
+        project: Option<&str>,
+    ) -> Result<(SessionRecord, Vec<Message>)> {
+        let record = self.runtime.create_session_in(
+            &new.provider,
+            &new.model,
+            None,
+            &new.cwd,
+            project,
+        )?;
+        if let Some(project) = project
+            && let Err(e) = self.project_data.set_member(&record.id, Some(project))
+        {
+            tracing::warn!("recording {}'s project: {e:#}", record.id);
+        }
         self.finish_session(record, new)
     }
 
@@ -347,9 +367,21 @@ impl Core {
             .cwd
             .filter(|c| !c.is_empty())
             .unwrap_or_else(|| parent.cwd.clone());
+        // A branch working in the parent's folder stays in the parent's project (below), and its
+        // prompt names that project's folders.
+        let parent_project = (crate::projects::path_key(&cwd)
+            == crate::projects::path_key(&parent.cwd))
+        .then(|| self.project_data.members().get(&parent_id).cloned())
+        .flatten();
         let made = self
             .runtime
-            .create_session(&provider, &parent.model, None, std::path::Path::new(&cwd))
+            .create_session_in(
+                &provider,
+                &parent.model,
+                None,
+                std::path::Path::new(&cwd),
+                parent_project.as_deref(),
+            )
             .map_err(BranchError::Failed)?;
         store
             .replace_messages(&made.id, &kept)
@@ -372,8 +404,7 @@ impl Core {
         // folder: `projects.json`) when it works in the same folder; else it would fall to No
         // project. It keeps working in the parent's folder (a scratch one too: deleting the parent
         // then leaves that folder alone, `Runtime::delete_session`).
-        if crate::projects::path_key(&made.cwd) == crate::projects::path_key(&parent.cwd)
-            && let Some(project) = self.project_data.members().get(&parent_id)
+        if let Some(project) = &parent_project
             && let Err(e) = self.project_data.set_member(&made.id, Some(project))
         {
             tracing::warn!("recording branch {}'s project: {e:#}", made.id);
@@ -397,6 +428,18 @@ impl Core {
         id: &str,
         folder: PathBuf,
     ) -> std::result::Result<(String, Option<String>, Option<String>), MoveError> {
+        self.move_session_in(id, folder, None).await
+    }
+
+    /// [`Self::move_session`] into project `project` (CP10.2): the session is recorded as its
+    /// member in the same write that clears its old one, so a project sharing the folder does not
+    /// take it. `None`: it belongs where its new folder does.
+    pub async fn move_session_in(
+        &self,
+        id: &str,
+        folder: PathBuf,
+        project: Option<&str>,
+    ) -> std::result::Result<(String, Option<String>, Option<String>), MoveError> {
         if self.runtime.is_running(id) {
             return Err(MoveError::Busy);
         }
@@ -408,9 +451,15 @@ impl Core {
         })
         .await
         .map_err(|e| MoveError::Stopped(e.to_string()))??;
-        // Moved to a folder: it belongs where that folder does, not to a project chosen before.
+        // Moved to a folder: it belongs to the project it was moved into, else where that folder
+        // does (not to a project chosen before).
         let (data, moved) = (self.project_data.clone(), id.to_string());
-        let _ = tokio::task::spawn_blocking(move || data.set_member(&moved, None)).await;
+        let project = project.map(str::to_string);
+        let recorded =
+            tokio::task::spawn_blocking(move || data.set_member(&moved, project.as_deref())).await;
+        if let Ok(Err(e)) = recorded {
+            tracing::warn!("recording the moved session {id}'s project: {e:#}");
+        }
         if let Err(e) = self.runtime.evict(id).await {
             tracing::warn!("dropping the moved session's live state: {e:#}");
         }

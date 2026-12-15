@@ -984,8 +984,16 @@ impl Backend for CoreBackend {
                         .set_session_project(id, Some(project))
                         .map_err(failed);
                 };
+                // A project of the user's is recorded with the move (one write), so a project that
+                // shares the folder does not take the thread (CP10.2); an automatic repository
+                // group is no project: the thread is placed by its folder.
+                let chosen = core
+                    .projects()
+                    .iter()
+                    .any(|p| p.id == *project)
+                    .then_some(project.as_str());
                 core.handle()
-                    .block_on(core.move_session(id, folder))
+                    .block_on(core.move_session_in(id, folder, chosen))
                     .map(|_| ())
                     .map_err(|e| match e {
                         MoveError::InvalidFolder(folder) => {
@@ -1318,12 +1326,16 @@ impl Backend for CoreBackend {
         };
         // A project with a folder: its primary folder. Otherwise (a project with no folder, "No
         // project") the thread's own scratch folder: never the home folder, the app's or system32.
+        // A project of the user's records the thread as its member (CP10.2); an automatic
+        // repository group (its id is the folder) is no project and records nothing.
+        let member = core
+            .projects()
+            .iter()
+            .any(|p| p.id == project)
+            .then_some(project);
         let (record, _) = match self.folder_of(project) {
-            Some(cwd) => core.create_session(new(cwd)),
-            None => {
-                let member = core.projects().iter().any(|p| p.id == project);
-                core.create_scratch_session(new(PathBuf::new()), member.then_some(project))
-            }
+            Some(cwd) => core.create_session_in(new(cwd), member),
+            None => core.create_scratch_session(new(PathBuf::new()), member),
         }
         .map_err(|e| format!("{e:#}"))?;
         Ok(record.id)

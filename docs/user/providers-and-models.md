@@ -53,7 +53,8 @@ above:
   model only, use **Settings ▸ Models ▸ Context window** ([below](#context-window-per-model)).
 - **Daily request limit:** how many requests a day the provider allows. Athena holds the agent
   back as it gets near, and the **Usage** page shows how many were used. Also in **Settings ▸ Budget
-  and limits ▸ Daily request limits**.
+  and limits ▸ Daily request limits**. It says nothing about a model's context window: changing it
+  leaves the window the context meter shows as it was.
 
 ## To choose a model
 

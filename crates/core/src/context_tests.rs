@@ -4,6 +4,7 @@
 //! turn. Absent, everything is as before.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use athena_runtime::{ProviderConfig, RuntimeConfig, TurnOptions};
@@ -26,6 +27,8 @@ struct Fixture {
     session: String,
     data: std::path::PathBuf,
     base_url: String,
+    /// The prompt size the next replies report.
+    prompt: Arc<AtomicU64>,
     _server: MockServer,
     _work: athena_testdir::TestDir,
     // Last: the core holds files in it until it drops.
@@ -34,11 +37,12 @@ struct Fixture {
 
 /// Answers a compaction with a summary, anything else with a long reply that reports
 /// [`PROMPT_TOKENS`] of prompt.
-struct Replies;
+struct Replies(Arc<AtomicU64>);
 
 impl Respond for Replies {
     fn respond(&self, request: &Request) -> ResponseTemplate {
         let body = String::from_utf8_lossy(&request.body);
+        let prompt = self.0.load(Ordering::SeqCst);
         let text = if body.contains("TURNS TO SUMMARIZE") {
             "## Goal\nthe summary".to_string()
         } else {
@@ -48,8 +52,8 @@ impl Respond for Replies {
             "choices": [{"index": 0, "delta": {"role": "assistant", "content": text},
                          "finish_reason": "stop"}]});
         let usage = json!({"id": "r", "object": "chat.completion.chunk", "model": "big",
-            "choices": [], "usage": {"prompt_tokens": PROMPT_TOKENS, "completion_tokens": 10,
-                                      "total_tokens": PROMPT_TOKENS + 10}});
+            "choices": [], "usage": {"prompt_tokens": prompt, "completion_tokens": 10,
+                                      "total_tokens": prompt + 10}});
         ResponseTemplate::new(200).set_body_raw(
             format!("data: {chunk}\n\ndata: {usage}\n\ndata: [DONE]\n\n"),
             "text/event-stream",
@@ -66,9 +70,10 @@ async fn fixture() -> Fixture {
         ))
         .mount(&server)
         .await;
+    let prompt = Arc::new(AtomicU64::new(PROMPT_TOKENS));
     Mock::given(method("POST"))
         .and(path("/v1/chat/completions"))
-        .respond_with(Replies)
+        .respond_with(Replies(prompt.clone()))
         .mount(&server)
         .await;
     let data = athena_testdir::tempdir().unwrap();
@@ -98,6 +103,7 @@ async fn fixture() -> Fixture {
         session: record.id,
         data: data.path().to_path_buf(),
         base_url,
+        prompt,
         _server: server,
         _work: work,
         _data: data,
@@ -247,4 +253,132 @@ async fn the_meter_and_compression_use_the_model_s_window_from_the_next_turn() {
     assert_eq!(meter.max, 40_000);
     let kinds = f.turn("fourth").await;
     assert!(kinds.iter().any(|k| k == "compacting"), "{kinds:?}");
+}
+
+/// CP10.1, the 750k. A turn's window (1M here, as the user's `glm-5.3-flash` listed) is fixed in
+/// its options when it starts, so a prompt of 750k is nowhere near its compression threshold:
+/// the agent legitimately kept working with no compaction. What was wrong was the meter: Settings
+/// emptied the whole model cache after the user set a daily request limit, the meter's window
+/// fell back to the 256k guess and its `used.min(window)` showed 256k of 256k (full) for what was
+/// one request's real 750k prompt. Setting the window by hand brought the 1M back and with it the
+/// real number. The number was never anyone else's; it was hidden.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_daily_limit_keeps_the_known_window_and_the_real_prompt_shows() {
+    let f = fixture().await;
+    f.turn("first").await;
+    f.prompt.store(750_000, Ordering::SeqCst);
+    let kinds = f.turn("second").await;
+    assert!(!kinds.iter().any(|k| k == "compacting"), "{kinds:?}");
+    let meter = f.core.usage_snapshot(&f.session, None).context.unwrap();
+    assert_eq!((meter.used, meter.max), (750_000, LISTED));
+
+    // The user sets the provider's request limit to 800 in Settings.
+    let before = crate::providers::Settings::load(f.core.data_dir());
+    f.endpoint(json!({"daily_request_limit": 800}));
+    f.core.endpoints_changed(&before);
+    assert_eq!(f.core.known_context("mock", "big"), Some(LISTED));
+    let meter = f.core.usage_snapshot(&f.session, None).context.unwrap();
+    assert_eq!((meter.used, meter.max), (750_000, LISTED), "no 256k fallback");
+    assert!(!meter.over());
+    // The next turn's options carry the window, so compression is not a guess either.
+    assert_eq!(f.turn_window().await, Some(LISTED));
+}
+
+/// A window the meter knows that is smaller than the prompt is shown as "over", with the
+/// request's own number, not cut to the window.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_prompt_above_the_window_is_shown_as_it_is_and_says_over() {
+    let f = fixture().await;
+    f.turn("first").await;
+    f.core
+        .set_model_window("mock", "big", Some(256_000))
+        .unwrap();
+    let meter = f
+        .core
+        .usage_snapshot(&f.session, Some(750_000))
+        .context
+        .unwrap();
+    assert_eq!((meter.used, meter.max), (750_000, 256_000));
+    assert!(meter.over());
+    assert_eq!(meter.percent(), 100);
+}
+
+/// Saving an endpoint with a new address asks it again in the background; until it answers the
+/// last known window stays. Removing it forgets its models.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changed_address_is_asked_again_and_a_removed_endpoint_is_forgotten() {
+    let f = fixture().await;
+    f.turn("first").await;
+    assert_eq!(f.core.known_context("mock", "big"), Some(LISTED));
+    // The same models behind another address, with another window.
+    let other = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1/models"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            json!({"data": [{"id": "big", "context_length": 500_000}]}),
+        ))
+        .mount(&other)
+        .await;
+    let before = crate::providers::Settings::load(f.core.data_dir());
+    let mut entry = json!({"id": "mock", "name": "Mock", "base_url": format!("{}/v1", other.uri())});
+    entry["daily_request_limit"] = json!(800);
+    std::fs::write(
+        f.data.join("config.json"),
+        json!({"providers": [entry], "provider": "mock", "model": "big"}).to_string(),
+    )
+    .unwrap();
+    f.core.endpoints_changed(&before);
+    // Never empty while it is asked: the old window, then the new one.
+    let mut seen = Vec::new();
+    for _ in 0..100 {
+        let window = f.core.known_context("mock", "big");
+        assert!(window.is_some(), "the last known window stays: {seen:?}");
+        if seen.last() != Some(&window) {
+            seen.push(window);
+        }
+        if window == Some(500_000) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(seen.last(), Some(&Some(500_000)), "{seen:?}");
+
+    // Removed: its facts go (and `known_context` has nothing to say of it).
+    let before = crate::providers::Settings::load(f.core.data_dir());
+    std::fs::write(
+        f.data.join("config.json"),
+        json!({"providers": []}).to_string(),
+    )
+    .unwrap();
+    f.core.endpoints_changed(&before);
+    assert_eq!(f.core.known_context("mock", "big"), None);
+}
+
+/// CP10.1: each model call's usage event carries the seconds it took (the footer's tokens per
+/// second), and the store's totals count the thread's requests (the details card's Requests row).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_calls_usage_event_carries_its_seconds_and_the_thread_counts_its_requests() {
+    let f = fixture().await;
+    let mut events = f.core.subscribe();
+    f.turn("first").await;
+    f.turn("second").await;
+    let mut calls = Vec::new();
+    while let Ok(event) = events.try_recv() {
+        if let CoreEvent::Usage {
+            input_tokens,
+            output_tokens,
+            seconds,
+            ..
+        } = event
+        {
+            calls.push((input_tokens, output_tokens, seconds));
+        }
+    }
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    for (input, output, seconds) in calls {
+        assert_eq!((input, output), (Some(PROMPT_TOKENS as i64), Some(10)));
+        assert!(seconds.is_some_and(|s| s > 0.0), "{seconds:?}");
+    }
+    let totals = f.core.usage_snapshot(&f.session, None).totals;
+    assert_eq!(totals.calls, 2);
 }

@@ -32,7 +32,11 @@ OpenAI-compatible endpoint (a local server such as Ollama, LM Studio or llama.cp
   thread details card, `Ctrl+O`, "Open in editor" in the diff and file views) lists the editors found
   on the machine (Zed, the VS Code family, Cursor, Windsurf, Sublime Text, Notepad++, JetBrains IDEs,
   Visual Studio; v0.5.2), and every menu shares one shape (`design::menu`: 28 px rows, corners
-  concentric with the menu's). Windows notifications when a thread waits for the user and (v0.5.2)
+  concentric with the menu's). The thread details card counts the thread: **Context** (the last
+  request's prompt against the model's window, "over the window" when it is larger, never cut; a
+  daily request limit no longer empties what Athena knows of the windows) and **Requests** (the
+  thread's model requests); a turn's footer reads "6.3M sent in total over 37 requests, 76k out"
+  with its tokens per second (Phase 10, CP10.1). Windows notifications when a thread waits for the user and (v0.5.2)
   when a turn finishes or fails while the window is not in front; a click opens the thread.
 - **Editor agent:** `athena-acp.exe` serves the Agent Client Protocol to Zed and t3code
   ([docs/acp/README.md](docs/acp/README.md)).

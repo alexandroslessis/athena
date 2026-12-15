@@ -9,7 +9,9 @@
 //! (the same on the chevron), `hover-branch` and `hover-changes` (rows with one part), `menu` (the
 //! chevron clicked: the editor menu open, the chevron kept lit), `menu-editors` (the same menu on a
 //! machine with many editors, the default one, Cursor, chosen in Settings), and `changes-tip` (the
-//! Changes tooltip, drawn beside the card). t3code's two themes.
+//! Changes tooltip, drawn beside the card). `usage` (CP10.1): the Requests row under the context
+//! row, a prompt above the window ("over the window") and requests with no context yet. t3code's
+//! two themes.
 //!
 //! Each card lives in the story window's element state (`use_keyed_state`), so its model reads
 //! survive the frames the harness draws.
@@ -48,9 +50,10 @@ const fn on(name: &'static str, interaction: Interaction) -> State {
     State { name, interaction }
 }
 
-const STATES: [State; 10] = [
+const STATES: [State; 11] = [
     at_rest("default"),
     at_rest("edge"),
+    at_rest("usage"),
     on("hover-label", Interaction::Hover("details-open")),
     on("hover-chevron", Interaction::Hover("details-open-chevron")),
     on("hover-branch", Interaction::Hover("details-branch")),
@@ -65,6 +68,7 @@ const STATES: [State; 10] = [
 struct Card {
     info: HeaderInfo,
     context: Option<(usize, usize)>,
+    requests: Option<u64>,
 }
 
 fn info(cwd: &str, git: GitState) -> HeaderInfo {
@@ -115,6 +119,7 @@ fn cards(state: &str) -> Vec<Card> {
                     ),
                 ),
                 context: Some((190_000, 200_000)),
+                requests: None,
             },
             Card {
                 info: info(
@@ -125,14 +130,17 @@ fn cards(state: &str) -> Vec<Card> {
                     }),
                 ),
                 context: Some((1_200, 128_000)),
+                requests: None,
             },
             Card {
                 info: info("C:\\work\\no-git-here", GitState::NoRepo),
                 context: Some((18_000, 200_000)),
+                requests: None,
             },
             Card {
                 info: info("", GitState::NoRepo),
                 context: None,
+                requests: None,
             },
         ],
         "default" => vec![
@@ -142,6 +150,7 @@ fn cards(state: &str) -> Vec<Card> {
                     repo("main", 2, 4, (233, 2), Breakdown::of([("src/a.rs", 233, 2)])),
                 ),
                 context: Some((27_000, 200_000)),
+                requests: None,
             },
             Card {
                 info: info(
@@ -149,12 +158,33 @@ fn cards(state: &str) -> Vec<Card> {
                     repo("native/p8-trial", 0, 0, (0, 0), Breakdown::default()),
                 ),
                 context: Some((182_000, 200_000)),
+                requests: None,
+            },
+        ],
+        // CP10.1: the Requests row under the context row; a prompt above the window ("over the
+        // window": a full warning bar and the request's own number); requests with no context yet.
+        "usage" => vec![
+            Card {
+                info: info("C:\\work\\athena", repo("main", 0, 0, (0, 0), Breakdown::default())),
+                context: Some((27_000, 200_000)),
+                requests: Some(100),
+            },
+            Card {
+                info: info("C:\\work\\athena", repo("main", 0, 0, (0, 0), Breakdown::default())),
+                context: Some((750_000, 256_000)),
+                requests: Some(37),
+            },
+            Card {
+                info: info("C:\\work\\no-git-here", GitState::NoRepo),
+                context: None,
+                requests: Some(1),
             },
         ],
         // The hover and menu states: one card, so the element a state points at is the only one.
         _ => vec![Card {
             info: info("C:\\work\\athena", repo("master", 2, 4, (6_770, 0), kinds())),
             context: Some((16_000, 200_000)),
+            requests: None,
         }],
     }
 }
@@ -177,6 +207,7 @@ fn make(card: &Card, many: bool, cx: &mut App) -> Entity<ThreadDetails> {
     backend.set_header("t1", card.info.clone());
     let mut controls = FixtureBackend::default_controls();
     controls.context = card.context;
+    controls.requests = card.requests;
     backend.set_controls("t1", controls);
     let app = cx.new(|cx| {
         AppModel::with_snapshot(Arc::clone(&backend) as _, snapshot, cx).with_clock(|| NOW_MS)
@@ -277,6 +308,7 @@ mod tests {
     use crate::gallery::open_story;
     use crate::testing::{Layout, headless_app, layout};
     use crate::theme::ThemeChoice;
+    use crate::thread::details::ROW;
 
     fn state_of(name: &str) -> usize {
         STATES.iter().position(|s| s.name == name).expect("a state")
@@ -416,6 +448,47 @@ mod tests {
             // A clean tree: the label only.
             let small = open(&mut cx, "changes-tip-small", theme);
             assert!(small.get("changes-table").is_err(), "no table without changes");
+        }
+    }
+
+    /// CP10.1: the Requests row sits under the context row, the card's row height, its number at
+    /// the right edge, and says "N requests"; a prompt above the window is drawn as it is, a full
+    /// bar and "over the window" in its name; with no context yet the row is alone in the section.
+    #[core::prelude::v1::test]
+    fn the_requests_row_is_under_the_context_and_an_over_the_window_prompt_is_said() {
+        let mut cx = headless_app();
+        for theme in [ThemeChoice::T3Dark, ThemeChoice::T3Light] {
+            let l = open(&mut cx, "usage", theme);
+            let requests = l.dump().named("details-requests");
+            let contexts = l.dump().named("details-context");
+            assert_eq!(requests.len(), 3, "{}", l.dump().to_text());
+            assert_eq!(contexts.len(), 2);
+            let labels: Vec<_> = requests.iter().map(|e| e.label.clone().unwrap_or_default()).collect();
+            assert_eq!(labels, ["100 requests", "37 requests", "1 request"]);
+            for (request, context) in requests.iter().zip(&contexts) {
+                assert_eq!(request.bounds.size.height.as_f32(), ROW);
+                assert_eq!(request.bounds.top(), context.bounds.bottom(), "under the context row");
+                assert_eq!(request.bounds.left(), context.bounds.left());
+            }
+            for number in l.dump().named("requests-number") {
+                let row = requests
+                    .iter()
+                    .find(|r| r.bounds.contains(&number.bounds.center()))
+                    .expect("a number inside its row");
+                assert!(
+                    (row.bounds.right().as_f32() - 16. - number.bounds.right().as_f32()).abs() < 0.5,
+                    "the number is at the row's right padding"
+                );
+            }
+            // The over card: 750k of 256k, named so, the bar full.
+            let names: Vec<_> = contexts.iter().map(|e| e.label.clone().unwrap_or_default()).collect();
+            assert_eq!(names[0], "Context 27k / 200k (13%)");
+            assert_eq!(names[1], "Context 750k / 256k (over the window)");
+            let (fills, bars) = (l.dump().named("context-fill"), l.dump().named("context-bar"));
+            assert!((fills[1].bounds.size.width.as_f32() - bars[1].bounds.size.width.as_f32()).abs() < 0.5);
+            // No context yet: the Requests row alone, as wide as a context row.
+            let alone = requests[2];
+            assert!((alone.bounds.size.width.as_f32() - contexts[0].bounds.size.width.as_f32()).abs() < 0.5);
         }
     }
 }

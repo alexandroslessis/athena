@@ -52,7 +52,8 @@ The fonts are fixed: Inter for the interface, Consolas for code.
 | **Memory**, **Skills**, **Staging**, **Review results** | [Memory](memory.md), [Skills](skills.md) |
 | **Usage** | Tokens, cost and requests: per day, per model, by purpose, and each provider's daily quota |
 
-The **Usage** page also opens from the chart button at the bottom of the sidebar.
+The **Usage** page also opens from the chart button at the bottom of the sidebar. A thread's own
+count is the **Requests** row of its details card ([Projects and threads](projects-and-threads.md)).
 
 ## Where the settings are kept
 

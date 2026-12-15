@@ -79,11 +79,14 @@ pub enum CoreEvent {
         kind: String,
         text: String,
     },
-    /// A model call's token counts.
+    /// A model call's token counts and how long it took to generate (the provider's own timing
+    /// when it reports one, else the call's wall time; `None` when neither is known). A front end
+    /// adds the seconds of a turn's calls to say its tokens per second.
     Usage {
         session_id: String,
         input_tokens: Option<i64>,
         output_tokens: Option<i64>,
+        seconds: Option<f64>,
     },
     /// A turn started (`admission_id`: the front end's id for the prompt that started it).
     TurnStarted {

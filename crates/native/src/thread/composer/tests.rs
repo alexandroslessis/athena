@@ -1371,6 +1371,7 @@ fn a_request_reporting_its_usage_reads_the_context_again() {
         session_id: "t1".into(),
         input_tokens: Some(25_100),
         output_tokens: Some(780),
+        seconds: Some(7.8),
     });
     rig.settle();
     assert!(rig.backend.control_reads("t1") > before);

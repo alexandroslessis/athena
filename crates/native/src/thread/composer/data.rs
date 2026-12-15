@@ -290,8 +290,12 @@ pub struct Controls {
     /// The effort picked for the session or set in Settings; empty when neither.
     pub effort: String,
     pub mode: Mode,
-    /// How full the context is: tokens used and the window.
+    /// How full the context is: tokens used and the window. Used can be above the window (the
+    /// card then says so); it is the last request's prompt, never cut to fit.
     pub context: Option<(usize, usize)>,
+    /// The model requests this thread made so far (the store's usage rows; subagents and the
+    /// background review included). `None` before the first one.
+    pub requests: Option<u64>,
 }
 
 impl Default for Controls {
@@ -305,6 +309,7 @@ impl Default for Controls {
             effort: String::new(),
             mode: Mode::Auto,
             context: None,
+            requests: None,
         }
     }
 }
@@ -365,8 +370,16 @@ pub fn format_tokens(tokens: usize) -> String {
     }
 }
 
-/// `18k / 200k` and the percent, for the context chip's tooltip.
+/// `18k / 200k` and the percent, for the context row's name and tooltip. A prompt larger than
+/// the window says so instead of a percent that would have to be cut at 100.
 pub fn context_label(used: usize, max: usize) -> String {
+    if max > 0 && used > max {
+        return format!(
+            "Context {} / {} (over the window)",
+            format_tokens(used),
+            format_tokens(max)
+        );
+    }
     let percent = (used * 100).checked_div(max).map_or(0, |p| p.min(100));
     format!(
         "Context {} / {} ({percent}%)",
@@ -588,6 +601,11 @@ mod tests {
         assert_eq!(format_tokens(1_200_000), "1.2M");
         assert_eq!(context_label(18_000, 200_000), "Context 18k / 200k (9%)");
         assert_eq!(context_label(5, 0), "Context 5 / 0 (0%)");
+        assert_eq!(
+            context_label(750_000, 256_000),
+            "Context 750k / 256k (over the window)"
+        );
+        assert_eq!(context_label(256_000, 256_000), "Context 256k / 256k (100%)");
     }
 
     #[test]

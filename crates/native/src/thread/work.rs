@@ -22,6 +22,7 @@ use std::sync::Arc;
 
 use gpui_kit::{ScrollHandle, UniformListScrollHandle};
 
+use super::composer::data::format_tokens;
 use super::data::duration_label;
 use super::tools::{ChangedFile, Node, Status, ToolCard, build_tree, dir_paths};
 
@@ -151,25 +152,63 @@ impl WorkGroup {
 /// What a turn used: the totals over **every model request of the turn** (CP8.2, finding 17).
 ///
 /// Each request sends the whole conversation again, so `input` adds the same prompt once per
-/// request: a turn of ten requests over a 25k conversation reads "250k in". That is what the turn
-/// cost in tokens, not how full the context is (the header's meter is the last request's prompt).
+/// request: a turn of ten requests over a 25k conversation reads "250k sent in total". That is what
+/// the turn cost in tokens, not how full the context is (the details card's meter is the last
+/// request's prompt). The words say which it is (CP10.1): a one-request turn reads "12.3k in, 480
+/// out" (its prompt is the meter's number, spelled as the meter spells it), several read "6.3M
+/// sent in total over 37 requests, 76k out", and the turn's speed follows when its requests
+/// were timed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Usage {
     pub input: i64,
     pub output: i64,
     /// How many requests reported usage.
     pub calls: u32,
+    /// The output tokens of the requests that came with a generation time, and that time: their
+    /// ratio is the turn's tokens per second. Untimed requests count in neither.
+    pub timed_output: i64,
+    pub generation_ms: u64,
 }
 
 impl Usage {
-    /// "12.3k in, 480 out"; over several requests "243k in, 7.8k out over 10 requests".
+    /// Adds one request's usage; `seconds` is its generation time when it is known.
+    pub fn add(&mut self, input: Option<i64>, output: Option<i64>, seconds: Option<f64>) {
+        let output = output.unwrap_or(0).max(0);
+        self.input += input.unwrap_or(0).max(0);
+        self.output += output;
+        self.calls += 1;
+        if let Some(seconds) = seconds.filter(|s| s.is_finite() && *s > 0.0)
+            && output > 0
+        {
+            self.timed_output += output;
+            self.generation_ms += (seconds * 1000.0).round() as u64;
+        }
+    }
+
+    /// The turn's output tokens per second, when any request was timed.
+    pub fn tokens_per_second(&self) -> Option<f64> {
+        (self.generation_ms > 0 && self.timed_output > 0)
+            .then(|| self.timed_output as f64 / (self.generation_ms as f64 / 1000.0))
+    }
+
+    /// "12.3k in, 480 out"; over several requests "243k sent in total over 10 requests, 7.8k out";
+    /// then, with a timing, " · 100 tok/s". Tokens are spelled as the details card's meter spells
+    /// them ([`format_tokens`]), so a one-request turn's "in" is the meter's number to the letter.
     pub fn label(&self) -> String {
-        let spell = |n: i64| super::diff::compact_count(n.clamp(0, i64::from(u32::MAX)) as u32);
-        let base = format!("{} in, {} out", spell(self.input), spell(self.output));
-        if self.calls > 1 {
-            format!("{base} over {} requests", self.calls)
+        let spell = |n: i64| format_tokens(n.max(0) as usize);
+        let base = if self.calls > 1 {
+            format!(
+                "{} sent in total over {} requests, {} out",
+                spell(self.input),
+                self.calls,
+                spell(self.output)
+            )
         } else {
-            base
+            format!("{} in, {} out", spell(self.input), spell(self.output))
+        };
+        match self.tokens_per_second() {
+            Some(speed) => format!("{base} \u{b7} {} tok/s", speed_label(speed)),
+            None => base,
         }
     }
 
@@ -181,6 +220,15 @@ impl Usage {
             0 | 1 => "This turn's one request".to_string(),
             n => format!("All {n} requests, added up"),
         }
+    }
+}
+
+/// Tokens per second: a whole number from ten up, one decimal below.
+fn speed_label(speed: f64) -> String {
+    if speed >= 10.0 {
+        format!("{}", speed.round() as u64)
+    } else {
+        format!("{speed:.1}")
     }
 }
 
@@ -359,21 +407,53 @@ mod tests {
             None,
         );
         assert!(!flat.has_dirs());
-        let one = Usage {
-            input: 12_345,
-            output: 480,
-            calls: 1,
-        };
-        assert_eq!(one.label(), "12k in, 480 out");
+        let mut one = Usage::default();
+        one.add(Some(12_345), Some(480), None);
+        assert_eq!(one.label(), "12.3k in, 480 out");
         // Finding 17: a turn of ten requests says so, and its tooltip says what is added up.
-        let ten = Usage {
-            input: 243_000,
-            output: 7_800,
-            calls: 10,
-        };
-        assert_eq!(ten.label(), "243k in, 7.8k out over 10 requests");
+        let mut ten = Usage::default();
+        for _ in 0..10 {
+            ten.add(Some(24_300), Some(780), None);
+        }
+        assert_eq!(ten.label(), "243k sent in total over 10 requests, 7.8k out");
         assert!(ten.tooltip().contains("All 10 requests"), "{}", ten.tooltip());
         assert!(ten.tooltip().contains("added up"));
         assert!(one.tooltip().starts_with("This turn's one request"));
+    }
+
+    /// CP10.1: millions are written `6.3M`, the words say what is added up, and the speed is the
+    /// turn's output over its timed generation, shown only when a request was timed.
+    #[test]
+    fn a_long_turn_says_what_it_adds_up_and_how_fast_it_wrote() {
+        let mut long = Usage::default();
+        for _ in 0..37 {
+            long.add(Some(170_000), Some(2_054), None);
+        }
+        assert_eq!(long.label(), "6.3M sent in total over 37 requests, 76k out");
+        assert_eq!(long.tokens_per_second(), None, "no timing, no speed");
+        // 100 tokens in 4 s and 300 in 4 s: 400 tokens over 8 s. An untimed request and one with
+        // no output count in neither.
+        let mut timed = Usage::default();
+        timed.add(Some(1_000), Some(100), Some(4.0));
+        timed.add(Some(1_100), Some(300), Some(4.0));
+        timed.add(Some(1_200), Some(500), None);
+        timed.add(Some(1_300), Some(0), Some(2.0));
+        assert_eq!(timed.tokens_per_second(), Some(50.0));
+        assert_eq!(
+            timed.label(),
+            "4.6k sent in total over 4 requests, 900 out \u{b7} 50 tok/s"
+        );
+        // One request: its prompt is the meter's number; a slow one keeps a decimal.
+        let mut one = Usage::default();
+        one.add(Some(25_100), Some(31), Some(4.0));
+        assert_eq!(one.label(), "25.1k in, 31 out \u{b7} 7.8 tok/s");
+        // The review focus: on a one-request turn the footer and the meter say the same number.
+        let meter = crate::thread::composer::data::context_label(25_100, 200_000);
+        assert!(meter.starts_with("Context 25.1k /"), "{meter}");
+        // A provider's nonsense (negative, not a number) is not a speed.
+        let mut odd = Usage::default();
+        odd.add(Some(-5), Some(10), Some(f64::NAN));
+        odd.add(None, None, Some(-1.0));
+        assert_eq!((odd.input, odd.tokens_per_second()), (0, None));
     }
 }

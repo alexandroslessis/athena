@@ -67,6 +67,9 @@ pub enum Recorded {
     Usage {
         input: Option<i64>,
         output: Option<i64>,
+        /// The call's generation seconds (older recordings have none).
+        #[serde(default)]
+        seconds: Option<f64>,
     },
     /// `outcome`: `complete`, `interrupted` or `error`. `user_row` / `last_row`: the stored rows
     /// of the turn's typed prompt and last reply (what Retry and Branch name).
@@ -200,10 +203,12 @@ impl Recorded {
             CoreEvent::Usage {
                 input_tokens,
                 output_tokens,
+                seconds,
                 ..
             } => Recorded::Usage {
                 input: *input_tokens,
                 output: *output_tokens,
+                seconds: *seconds,
             },
             CoreEvent::TurnEnded { end, .. } => Recorded::TurnEnded {
                 outcome: match end.outcome {
@@ -283,10 +288,15 @@ impl Recorded {
                 },
                 payload: payload.clone(),
             },
-            Recorded::Usage { input, output } => CoreEvent::Usage {
+            Recorded::Usage {
+                input,
+                output,
+                seconds,
+            } => CoreEvent::Usage {
                 session_id,
                 input_tokens: *input,
                 output_tokens: *output,
+                seconds: *seconds,
             },
             Recorded::TurnEnded {
                 outcome,
@@ -651,6 +661,9 @@ mod tests {
                                         .unwrap();
                             }
                             Recorded::Subagent { payload, .. } => scrub(payload),
+                            // How long a call took differs from run to run; that it was timed
+                            // is what the recording keeps.
+                            Recorded::Usage { seconds, .. } => *seconds = seconds.map(|_| 1.0),
                             _ => {}
                         }
                         recorded.push(one);

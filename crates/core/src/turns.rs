@@ -967,6 +967,7 @@ impl TurnRun {
                         session_id: id.clone(),
                         input_tokens: usage.usage.input_tokens.map(i64::from),
                         output_tokens: usage.usage.output_tokens.map(i64::from),
+                        seconds: (seconds > 0.0).then_some(seconds),
                     });
                 }
                 // A compaction the user asked for has no model call to report the new size: the

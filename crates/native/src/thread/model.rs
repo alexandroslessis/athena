@@ -1815,13 +1815,15 @@ impl ThreadModel {
             CoreEvent::Usage {
                 input_tokens,
                 output_tokens,
+                seconds,
                 ..
             } => {
                 if let Some(live) = &mut self.live {
-                    let usage = live.usage.get_or_insert_with(Usage::default);
-                    usage.input += input_tokens.unwrap_or(0).max(0);
-                    usage.output += output_tokens.unwrap_or(0).max(0);
-                    usage.calls += 1;
+                    live.usage.get_or_insert_with(Usage::default).add(
+                        *input_tokens,
+                        *output_tokens,
+                        *seconds,
+                    );
                 }
             }
             CoreEvent::Status { kind, text, .. } => {

@@ -1236,6 +1236,7 @@ impl Backend for CoreBackend {
             effort: core.effort(session),
             mode: self.mode_of(Some(session)),
             context: usage.context.map(|c| (c.used, c.max)),
+            requests: u64::try_from(usage.totals.calls).ok().filter(|n| *n > 0),
         })
     }
 

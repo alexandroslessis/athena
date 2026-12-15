@@ -64,10 +64,26 @@ The menu at the thread's title (above the conversation) has **Rename thread**, *
   a thin column of marks shows one mark per message you wrote. Point at a mark to see that turn,
   click to jump to it.
 - **Thread details:** the first button of the title bar (**Toggle thread details**) shows a card
-  with the thread's folder, branch, model, how full the context is, and **Open in** to open the
+  with the thread's folder, branch, model, and **Open in** to open the
   folder in your editor (`Ctrl+O`). The arrow beside it lists every editor found on this PC and
   File Explorer, to open the folder in another one this once (see
-  [Your editor](panes.md#your-editor)).
+  [Your editor](panes.md#your-editor)). Two rows at the bottom of the card count the thread:
+  - **Context** is how full the model's window is: the size of the **last request's** prompt
+    (`27k / 200k`), not a sum. If that prompt is bigger than the window Athena knows, the bar is
+    full in the warning colour and the row says **over the window** in its tooltip; the number is
+    the real one, never cut to the window. Set the right window in **Settings ▸ Models ▸ Context
+    window** (see [Providers and models](providers-and-models.md#context-window-per-model)).
+  - **Requests** is how many model requests the thread has made (`100`). The tooltip says what is
+    counted: the thread's own requests, its subagents' and the background review's included.
+    There is no maximum; the provider's daily limit is on the **Usage** page.
+- **What a turn used:** under the last reply of a turn Athena writes the turn's tokens. A turn of
+  one request reads `12.3k in, 480 out` (the same number as **Context**); a longer one reads
+  `6.3M sent in total over 37 requests, 76k out`, because every request sends the whole
+  conversation again, so the prompts add up far past the window (hover it: "All 37 requests,
+  added up"). That is what the turn cost in tokens,
+  not how full the context is: **Context** in the card is that. When the provider's replies could
+  be timed the line ends with the turn's speed, such as `· 100 tok/s` (the turn's output tokens
+  over the time spent generating them, not waiting for tools).
 
 ## Project instructions
 

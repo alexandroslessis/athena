@@ -2055,6 +2055,7 @@ mod details {
             session_id: "t1".into(),
             input_tokens: Some(25_100),
             output_tokens: Some(780),
+            seconds: None,
         });
         rig.settle();
         let l = rig.layout();
@@ -2062,12 +2063,11 @@ mod details {
         let bar = l.bounds("context-bar").size.width.as_f32();
         assert!((fill / bar - 0.1255).abs() < 0.02, "fill {fill} of {bar}");
         // Ten requests of 24.3k each are "243k in" in the footer, never the context.
-        let turn = Usage {
-            input: 243_000,
-            output: 7_800,
-            calls: 10,
-        };
-        assert_eq!(turn.label(), "243k in, 7.8k out over 10 requests");
+        let mut turn = Usage::default();
+        for _ in 0..10 {
+            turn.add(Some(24_300), Some(780), None);
+        }
+        assert_eq!(turn.label(), "243k sent in total over 10 requests, 7.8k out");
         assert!(crate::thread::details::context_tooltip(25_100, 200_000).contains("last request"));
     }
 

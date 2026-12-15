@@ -188,14 +188,20 @@ impl SettingsApi for CoreSettings {
     }
 
     fn apply(&self, op: &Op) -> Result<Done, String> {
-        let done = self.apply_op(op)?;
-        // As the Tauri page's endpoint routes do (`gateway/rest.rs`): a changed endpoint may have
-        // a new context window, models or daily limit.
-        if matches!(
+        let endpoint_op = matches!(
             op,
             Op::SaveEndpoint(_) | Op::EndpointLimit { .. } | Op::DeleteEndpoint(_) | Op::ActivateEndpoint(_)
-        ) {
-            self.core.forget_model_facts();
+        );
+        // Only an endpoint op reads `config.json` first (what it held before the change).
+        let before = endpoint_op.then(|| providers::Settings::load(self.data_dir()));
+        let done = self.apply_op(op)?;
+        // A changed endpoint may have a new daily limit, models or context window. The core is
+        // told what was there before: it forgets only what the change makes untrue (a removed
+        // endpoint's models) and asks an endpoint whose address or window changed again in the
+        // background, keeping what it knew meanwhile. A daily limit forgets nothing: it says
+        // nothing about a model's window (CP10.1).
+        if let Some(before) = before {
+            self.core.endpoints_changed(&before);
             self.core.apply_settings();
         }
         Ok(done)

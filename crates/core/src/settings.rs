@@ -107,6 +107,25 @@ impl ModelCache {
             silent.clear();
         }
     }
+
+    /// Forgets one provider's facts (it was removed): the keys are `provider\n...`.
+    fn drop_provider(&self, provider: &str) {
+        let prefix = format!("{provider}\n");
+        if let Ok(mut facts) = self.facts.lock() {
+            facts.retain(|key, _| !key.starts_with(&prefix));
+        }
+        if let Ok(mut silent) = self.silent.lock() {
+            silent.retain(|key, _| !key.starts_with(&prefix));
+        }
+    }
+
+    /// Lets the next turn ask a provider that was left alone for a while.
+    fn clear_silent(&self, provider: &str) {
+        let prefix = format!("{provider}\n");
+        if let Ok(mut silent) = self.silent.lock() {
+            silent.retain(|key, _| !key.starts_with(&prefix));
+        }
+    }
 }
 
 /// Whether the default provider is usable (`setup.status`, `setup.runtime_check`).
@@ -729,9 +748,57 @@ impl Core {
         let _ = wait.recv_timeout(FACTS_TIMEOUT + Duration::from_secs(1));
     }
 
-    /// Forgets what the providers said about their models (an endpoint changed).
+    /// Forgets everything the providers said about their models. Settings does not use it any
+    /// more (see [`Self::endpoints_changed`]): with the cache empty the context meter has no
+    /// window until a provider answers again.
     pub fn forget_model_facts(&self) {
         self.models.clear();
+    }
+
+    /// Settings changed endpoints: `before` is what `config.json` held before the change. A
+    /// removed endpoint's facts go; an endpoint whose address or window changed is asked again in
+    /// the background ([`Self::refresh_model_facts`]) and keeps its last known facts meanwhile,
+    /// so the context meter never falls back to the 256k guess for a model whose window was
+    /// known. Anything else (a daily request limit, the default endpoint, a key) forgets nothing:
+    /// a daily limit says nothing about a model's window. It does lift the "did not answer" mark
+    /// of every endpoint that stays, as the old forget-all did: a key lives in the keyring, not in
+    /// `config.json`, so a new key is invisible here, and an endpoint that could not be asked
+    /// without one must be asked by the next turn rather than a minute later.
+    pub fn endpoints_changed(self: &Arc<Self>, before: &Settings) {
+        let after = Settings::load(&self.data_dir);
+        for old in &before.providers {
+            match after.provider(&old.id) {
+                None => self.models.drop_provider(&old.id),
+                Some(new)
+                    if new.base_url != old.base_url
+                        || new.context_length != old.context_length =>
+                {
+                    self.refresh_model_facts(&old.id);
+                }
+                Some(_) => self.models.clear_silent(&old.id),
+            }
+        }
+    }
+
+    /// Asks a provider's endpoint again, in the background, what its models are. What it said
+    /// before stays until the answer comes; an endpoint that does not answer changes nothing.
+    /// Blocking only for reading `config.json` and the key (the caller's thread, not a worker:
+    /// rule 5); the asking itself is spawned.
+    pub fn refresh_model_facts(self: &Arc<Self>, provider: &str) {
+        self.models.clear_silent(provider);
+        let settings = Settings::load(&self.data_dir);
+        let Some(entry) = settings.provider(provider).cloned() else {
+            return;
+        };
+        if !(entry.ready() || athena_llm::discovery::is_local_network(&entry.base_url)) {
+            return;
+        }
+        let (core, provider) = (self.clone(), provider.to_string());
+        self.handle.spawn(async move {
+            if let Ok(models) = entry.runtime().list_models().await {
+                core.remember_models(&provider, &entry.base_url, &models);
+            }
+        });
     }
 
     /// Whether attached images go to the model as images (the `agent.image_input_mode`:
@@ -813,6 +880,28 @@ mod tests {
             .iter()
             .find(|l| l.provider == id)
             .map(|l| (l.daily_limit, l.reset_offset_minutes))
+    }
+
+    /// CP10.1: one provider's facts and "did not answer" mark go without touching another's
+    /// (`a\n` is not a prefix of `ab\n`).
+    #[test]
+    fn the_model_cache_forgets_one_provider_at_a_time() {
+        let cache = ModelCache::default();
+        let facts = ModelFacts {
+            context_length: Some(1_000_000),
+            vision: None,
+        };
+        cache.insert("a", "m", "http://a", facts);
+        cache.insert("ab", "m", "http://ab", facts);
+        cache.fell_silent("a", "http://a");
+        cache.fell_silent("ab", "http://ab");
+        cache.clear_silent("a");
+        assert!(!cache.silent("a", "http://a"));
+        assert!(cache.silent("ab", "http://ab"));
+        assert!(cache.get("a", "m").is_some(), "a cleared mark keeps the facts");
+        cache.drop_provider("a");
+        assert!(cache.get("a", "m").is_none());
+        assert_eq!(cache.get("ab", "m").and_then(|f| f.context_length), Some(1_000_000));
     }
 
     #[test]

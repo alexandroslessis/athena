@@ -23,8 +23,11 @@
 //!   turn ends and when the window comes to the front): this view reads it, never git.
 //! - **Context**, a bar and `27k / 200k`: the last model request's prompt against the model's
 //!   window, from the composer model's controls. It moved here from the composer's footer.
-//!   (Not the turn footer's "243k in": that adds every request of the turn, see
-//!   [`super::work::Usage`] and the native Phase 8 note.)
+//!   (Not the turn footer's "243k sent in total": that adds every request of the turn, see
+//!   [`super::work::Usage`] and the native Phase 8 note.) A prompt above the window is shown as
+//!   it is, with a full warning bar and "over the window" in its name and tooltip (CP10.1).
+//! - **Requests**, under it: how many model requests the thread has made (`100`), from the
+//!   same controls, so it refreshes with the meter (CP10.1). No maximum and no bar.
 //!
 //! **Hover shapes** (t3code's `threadDetailsPanelStyles.ts`): a row is one rounded rectangle; with
 //! two parts (the "Open in" label and its chevron) the whole rectangle takes a soft fill when the
@@ -84,7 +87,7 @@ pub const WIDTH: f32 = 280.;
 /// Its distance from the thread area's top and right edges (`THREAD_DETAILS_CARD_GAP`).
 pub const GAP: f32 = 12.;
 /// A row's height (`h-8`).
-const ROW: f32 = 32.;
+pub(crate) const ROW: f32 = 32.;
 /// A row's text: `text-[13px]` (between the scale's 12 and 14).
 const ROW_TEXT: f32 = 13.;
 
@@ -398,6 +401,21 @@ pub fn context_ratio(used: usize, max: usize) -> f32 {
 /// model's window, not a sum of the turn's requests), in a few words (v0.5.1).
 pub fn context_tooltip(used: usize, max: usize) -> String {
     format!("Context: {} (last request)", context_label(used, max))
+}
+
+/// The requests row's words: "100 requests", "1 request".
+pub fn requests_label(requests: u64) -> String {
+    format!("{requests} {}", if requests == 1 { "request" } else { "requests" })
+}
+
+/// What the requests row counts, in a few words: the thread's model requests so far, the
+/// subagents' and the background review's included (they are recorded under the thread), not a
+/// compaction's summary or a title. No maximum: the bar above is the limit that matters.
+pub fn requests_tooltip(requests: u64) -> String {
+    format!(
+        "{}, this thread so far, including its subagents' and the background review's",
+        requests_label(requests)
+    )
 }
 
 // --- drawing ---------------------------------------------------------------------------------
@@ -746,6 +764,36 @@ impl ThreadDetails {
             .into_any_element()
     }
 
+    /// The requests row: a label and the count; no bar, there is no limit to show.
+    fn requests_row(&self, requests: u64, palette: &Palette) -> AnyElement {
+        let number = format!("{requests}");
+        div()
+            .id("details-requests")
+            .named(gpui_kit::Role::Label, requests_label(requests))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(12.))
+            .h(px(ROW))
+            .px(px(16.))
+            .text_size(text::XS.size())
+            .line_height(text::XS.line_height())
+            .text_color(palette.muted_foreground.hsla())
+            .tooltip(tip(requests_tooltip(requests)))
+            .child(div().id("requests-title").flex_shrink_0().child("Requests").probe())
+            .child(
+                div()
+                    .id("requests-number")
+                    .flex_shrink_0()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(palette.foreground.hsla())
+                    .child(number.clone())
+                    .probe_text(number),
+            )
+            .probe()
+            .into_any_element()
+    }
+
     /// The context row: a label, a bar and `27k / 200k`.
     fn context_row(&self, used: usize, max: usize, palette: &Palette, cx: &App) -> AnyElement {
         let ratio = context_ratio(used, max);
@@ -863,11 +911,15 @@ impl Render for ThreadDetails {
                 installed,
             )
         };
-        let context = self
+        let (context, requests) = self
             .app
             .read(cx)
             .composer()
-            .and_then(|composer| composer.read(cx).controls().context);
+            .map(|composer| {
+                let controls = composer.read(cx).controls();
+                (controls.context, controls.requests)
+            })
+            .unwrap_or_default();
 
         let mut sections: Vec<AnyElement> = Vec::new();
         if let Some(info) = &info {
@@ -885,14 +937,17 @@ impl Render for ThreadDetails {
                 sections.push(section("details-git", rows, &palette, sections.is_empty()));
             }
         }
-        if let Some((used, max)) = context {
+        if context.is_some() || requests.is_some() {
             let first = sections.is_empty();
             sections.push(
                 div()
                     .id("details-usage")
                     .when(!first, |d| d.border_t_1().border_color(palette.border.hsla()))
                     .py(px(6.))
-                    .child(self.context_row(used, max, &palette, cx))
+                    .when_some(context, |d, (used, max)| {
+                        d.child(self.context_row(used, max, &palette, cx))
+                    })
+                    .when_some(requests, |d, n| d.child(self.requests_row(n, &palette)))
                     .probe()
                     .into_any_element(),
             );

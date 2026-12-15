@@ -233,9 +233,16 @@ pub struct ContextUse {
 }
 
 impl ContextUse {
-    /// Percent full, at most 100.
+    /// Percent full, at most 100 (see [`Self::over`] for a prompt past the window).
     pub fn percent(&self) -> usize {
         (self.used * 100 / self.max).min(100)
+    }
+
+    /// The last request's prompt is larger than the window the meter knows: either the window
+    /// is smaller than the model's real one or compression is late. `used` is never cut to
+    /// `max`, so the number shown is the request's own.
+    pub fn over(&self) -> bool {
+        self.used > self.max
     }
 }
 
@@ -298,7 +305,8 @@ impl Core {
 
     /// The status bar's usage: the session's token totals, how full the context is (the turn
     /// loop's last request's input tokens, `last_input` or what [`Core::note_context`] kept,
-    /// against the model's window; else the store's last row) and the average generation speed.
+    /// against the model's window; else the store's last row, for a thread no turn has run in
+    /// since the app started) and the average generation speed.
     ///
     /// `totals.input_tokens` is *not* the context: it adds up every request's whole prompt, so a
     /// turn of ten requests counts the conversation ten times.
@@ -315,11 +323,9 @@ impl Core {
         let used = last_input
             .or_else(|| self.context.get(id))
             .unwrap_or(totals.last_input_tokens.max(0) as usize);
-        let used = if context_max > 0 {
-            used.min(context_max)
-        } else {
-            used
-        };
+        // Not cut to the window: a prompt above it is the request's own size, and the meter says
+        // "over the window" instead of drawing a full bar of a smaller number (CP10.1: a 750k
+        // prompt showed as 256k of 256k while the window was a guess).
         let avg_tps = self
             .generation
             .0
@@ -628,5 +634,12 @@ mod tests {
             .percent(),
             100
         );
+        // The number is not cut, and the meter can say it is over.
+        let over = ContextUse {
+            used: 500,
+            max: 200,
+        };
+        assert!(over.over() && over.used == 500);
+        assert!(!ContextUse { used: 200, max: 200 }.over());
     }
 }

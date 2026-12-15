@@ -137,7 +137,7 @@ header (`//! t3code: \`apps/web/src/components/Sidebar.tsx\` (...)`). Paths belo
 | Right panel, diff, files | `components/RightPanelTabs.tsx`, `rightPanelStore.ts`, `components/DiffPanel.tsx`, `components/diffs/DiffFileTree.tsx`, `components/files/FilePreviewPanel.tsx`, `components/files/ProjectFilePicker.tsx` | `panel/` (`mod.rs`, `diff.rs`, `files.rs`, `tree.rs`, `viewer.rs`, `finder.rs`, `fs.rs`) |
 | Terminal drawer | `components/ThreadTerminalDrawer.tsx` | `terminal/` (`emulator.rs` over `alacritty_terminal`, `session.rs`, `view.rs`, `group.rs`) |
 | Command palette | `components/CommandPalette.tsx` | `palette.rs` |
-| Settings, usage | `components/AppRouteModal.tsx`, `routes/_chat.settings.tsx`, `components/settings/SettingsSidebarNav.tsx`, `components/settings/settingsLayout.tsx`, `components/usage/` | `settings/` (`mod.rs`, `pages.rs`, `spec.rs`, `render.rs`; `settings/usage/`) |
+| Settings, usage | `components/AppRouteModal.tsx`, `routes/_chat.settings.tsx`, `components/settings/SettingsSidebarNav.tsx`, `components/settings/settingsLayout.tsx`, `components/usage/` | `settings/` (`mod.rs`, `pages.rs`, `spec.rs`, `render.rs`; `settings/usage/`; About's update row: `updates.rs`, its state in `model/update.rs`) |
 | Empty and first-run states | `components/NoProjectsHero.tsx`, `components/NoActiveThreadState.tsx`, `components/onboarding/` | `onboarding.rs`, `sidebar/empty.rs` |
 | Tokens | `index.css`, `components/ui/button.tsx` | `design/tokens.rs` |
 

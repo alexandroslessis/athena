@@ -1001,6 +1001,8 @@ impl Workspace {
                     view.update(cx, |v, cx| v.set_editors(editors, cx));
                 }
             }
+            // An update's installer is running and waits for this process to exit (CP10.6).
+            ModelEvent::InstallStarted { .. } => cx.quit(),
         }
     }
 

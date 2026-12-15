@@ -21,6 +21,8 @@ futures.workspace = true
 image = { version = "0.25.1", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
 keyring = { version = "3.6.3", features = ["windows-native"] }
 sha2 = "0.10"
+# The update check and download (`update.rs`): GitHub's API over HTTPS. The workspace's reqwest.
+reqwest.workspace = true
 portable-pty = "0.9"
 athena_agent.workspace = true
 athena_llm.workspace = true

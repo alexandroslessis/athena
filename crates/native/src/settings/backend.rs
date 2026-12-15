@@ -23,9 +23,11 @@ use athena_core::{
 };
 use serde_json::{Value, json};
 
+use std::path::{Path, PathBuf};
+
 use super::api::{
     ArchivedRow, ContextRow, Data, Done, EndpointForm, FallbackRow, Folder, Op, SettingsApi,
-    Tested, VisionRow,
+    Tested, UpdateCheck, UpdateProgress, UpdateRelease, VisionRow,
 };
 use super::athena::data::{EntryRef, Learned, Overview, SkillDetail, SkillsData, Staged};
 use super::schema;
@@ -250,6 +252,27 @@ impl SettingsApi for CoreSettings {
 
     fn usage(&self) -> Result<UsageReport, String> {
         self.core.usage_report(crate::model::system_now_ms())
+    }
+
+    fn check_update(&self) -> Result<UpdateCheck, String> {
+        let current = env!("CARGO_PKG_VERSION");
+        self.core
+            .handle()
+            .block_on(athena_core::update::Updater::new().check(current))
+            .map_err(text)
+    }
+
+    fn download_update(&self, release: &UpdateRelease, progress: &UpdateProgress) -> Result<PathBuf, String> {
+        let done = self.core.handle().block_on(athena_core::update::Updater::new().download(
+            release,
+            self.data_dir(),
+            &|done, total| progress.set(done, total),
+        ));
+        done.map(|d| d.path).map_err(text)
+    }
+
+    fn install_update(&self, installer: &Path) -> Result<(), String> {
+        athena_core::update::install(installer, self.data_dir()).map_err(text)
     }
 }
 

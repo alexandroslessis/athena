@@ -10,6 +10,7 @@ own data folder; your app, its data and its settings are never touched.
 | `mock_llm.py` | A mock OpenAI-compatible model that streams at a fixed rate (`--port`, `--tps`, `--tokens`), so no real model or GPU is in the numbers: `uv run --no-project python scripts/perf/mock_llm.py --tps 80 --tokens 1500` |
 | `native-thread-check.ps1` | The native UI's live turn (Phase 4) |
 | `native-approval-check.ps1` | The native UI's question and approval panels in a live turn (Phase 5) |
+| `installer-update-check.ps1` | The installer against a running Athena, on a scratch install in `target/claude/install-test` (Phase 10, CP10.6) |
 | `native-live-output-check.ps1` | A counting command's live output in its card, through `terminal` and `run_script` (Phase 10, CP10.3) |
 
 `native-thread-check.ps1` is the native UI's live turn (Phase 4): our `athena --dev --dev-send` on a
@@ -53,3 +54,5 @@ Opening one file: 13 to 62 ms in release.
 
 The ACP agent's checks are its integration tests (`cargo test -p athena-acp`) and the hand probe
 `scripts/acp/acp-probe.mjs` (docs/acp/TESTING.md).
+
+`installer-update-check.ps1` is Phase 10's (CP10.6): it builds two installers (0.5.8 and 0.5.9) with makensis from the debug exes in `target/claude/debug` (`cargo build -p athena -p athena-acp` first), installs 0.5.8 silently into `target/claude/install-test/Athena`, starts that `athena.exe` (data under the scratch folder), and starts the 0.5.9 installer with `/S /UPDATE`: it must still be waiting after five seconds with nothing replaced, finish by itself with exit code 0 once the scratch Athena is stopped (the app closes itself after starting the installer), and leave 0.5.9 installed; then, with Athena kept open, a `/S` installer must give up after its 20-second wait with exit code 2 and change nothing (`-SkipNegative` omits this). It uninstalls and checks the registry keys and the Start menu are clean. It refuses to run when an Athena uninstall entry, Start menu shortcut or application-id key exists (a real install), and stops only processes whose path is under the scratch folder. Takes about a minute.

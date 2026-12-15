@@ -53,6 +53,7 @@ when it is set. In PowerShell: `if ($env:ATHENA_HOME) { $env:ATHENA_HOME } else 
 | `SOUL.md` | Optional: replaces the agent's default identity text for new threads | the user |
 | `scratch\<thread>\` | The working folder of a thread with no project folder | the agent |
 | `staging\` | Memory and skill writes waiting for the user's yes | the app |
+| `updates\` | A downloaded installer and its `.sha256` record (only after the user pressed Download) | Settings ▸ About ▸ Check for updates |
 | `logs\acp.log` | The editor agent's log | `athena-acp.exe` |
 
 API keys are never in a file: Windows Credential Manager, service name `athena`, one entry per

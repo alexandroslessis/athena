@@ -69,13 +69,17 @@ What the installer does (the script's header says the same):
   entry); if the user picks another folder, the old install is uninstalled first. A desktop
   shortcut that exists is kept. An older installer over a newer install asks first (Yes/No); a
   silent run goes ahead, so a script can roll back on purpose.
-- It will not replace or remove a running `athena.exe` or `athena-acp.exe` (an open editor counts):
-  Retry/Cancel; a silent run fails with exit code 2 and changes nothing.
+- A running `athena.exe` or `athena-acp.exe` (an open editor counts) is waited for, 20 seconds,
+  then the installer asks Retry/Cancel; a silent run fails with exit code 2 and changes nothing.
+  The wait is what lets Settings' **Install and restart** work: Athena starts the downloaded
+  installer with `/UPDATE` and closes itself, and the installer replaces the files once it is gone.
+  `/UPDATE` also skips the welcome, components and folder pages (an update goes over the last
+  install's folder) and ends on the finish page with **Start Athena** ticked.
 - Installing, updating and uninstalling never touch the data folder (`%APPDATA%\athena`) or the
   keys in Credential Manager. The uninstaller removes only the files it installed (never the whole
   folder, which may be one the user chose), the shortcuts that start this install's `athena.exe`
   (an `Athena.lnk` the user made for another copy stays) and both registry keys.
-- Silent: `Athena_<version>_x64-setup.exe /S [/DESKTOP] [/D=C:\folder]` (`/D=` last, unquoted);
+- Silent: `Athena_<version>_x64-setup.exe /S [/DESKTOP] [/UPDATE] [/D=C:\folder]` (`/D=` last, unquoted);
   `uninstall.exe /S` (it copies itself to `%TEMP%` and returns at once; the removal finishes a
   moment later).
 
@@ -100,6 +104,10 @@ You can't run the installer against the user's data, nor leave anything behind o
    installed `athena.exe` once with `ATHENA_HOME` pointing under `target\claude` and stop that
    process by its id; run `uninstall.exe /S`, wait, and check that the files, shortcuts and both
    registry keys are gone.
+   `scripts/perf/installer-update-check.ps1` does the running-Athena part of this on its own
+   scratch install (it builds two installers from the debug exes, 0.5.8 and 0.5.9: the second
+   waits for a running Athena, installs once it is gone, and gives up with exit code 2 when it
+   never closes).
 3. Give the user a checklist for installing on another computer (install, start from the Start
    menu, set up the endpoint, send a prompt, point an editor at `athena-acp.exe`, uninstall).
 
@@ -128,12 +136,23 @@ builds nothing, prints the `gh` command, and exits 1 if a check failed (from a b
 main" is then expected). `-SkipBuild` publishes an installer already in `-TargetDir` (a rerun after
 a failed upload). `-Draft` creates the release unpublished for a last look on github.com.
 
+**What Settings' "Check for updates" relies on** (`crates/core/src/update.rs`; do not change these
+without changing it): the release is the repository's `releases/latest` (a published release, not a
+draft or pre-release) on `alexandroslessis/athena`, tagged `v<x.y.z>` with the version of
+`crates/native/Cargo.toml`; and it carries exactly two assets named
+`Athena_<version>_x64-setup.exe` and `Athena_<version>_x64-setup.exe.sha256` (the latter one line,
+`<64 hex>  Athena_<version>_x64-setup.exe`, as `release.ps1` writes it). A newer release without
+both is reported as an error, not as "up to date". The check compares tags as numbers and
+downloads only from `github.com/alexandroslessis/athena/releases/download/`. Try the button on a
+real release once (the checklist of the window that ships it does).
+
 Notes:
 
 - A release is made from a pushed `main`, so "built from" is always a commit anyone can check out.
 - Versions are used once: a mistaken release is edited or deleted on GitHub (delete its tag too:
   `git push origin --delete v<version>`), then the next one gets a new number.
 - Binaries live in the release's assets, not in git.
-- Not done: building the release in GitHub Actions on a tag push, code signing, and an in-app
-  updater.
+- Not done: building the release in GitHub Actions on a tag push, and code signing (the in-app
+  update checks the installer's SHA-256 against the release's file, which proves it is the
+  published file, not who built it; the user accepts unsigned installers, Phase 10 decision Q7).
 - The release scripts do not depend on the repository's name.

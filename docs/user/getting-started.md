@@ -16,6 +16,25 @@ place; **Settings > Apps > Installed apps > Athena > Uninstall** removes it. Nei
 threads and settings (`%APPDATA%\athena`). Or build it from source as the
 [README](../../README.md#install) explains.
 
+### Updating
+
+Athena never looks for updates by itself: no check at start, no timer. When you want to know,
+open **Settings > About > Updates** and press **Check for updates**. It asks GitHub, once, for the
+latest release of Athena's own repository (nothing about you is sent). The row then says either
+**Athena is up to date** or **<version> is available**, with that release's notes.
+
+- **Download** fetches the installer into `%APPDATA%\athena\updates`, with a progress bar, and
+  checks it against the SHA-256 file published with the release. If the two do not match the
+  download is deleted, and so is anything left of a download that failed. The check shows the file
+  is the one the release published; it does not show who built it (the installers are not signed).
+- **Install and restart** asks once more, then starts the installer and closes Athena. The
+  installer waits for Athena to exit, installs over the same folder, skips its questions and ends on
+  a last page with **Start Athena** ticked. Your threads, settings and keys are not touched. Anything
+  a thread is running when you press it stops, so wait for the turns you care about.
+- You can close Settings while a download runs; it goes on. A downloaded installer stays in
+  `updates` until the next download replaces it; **Check for updates** again offers **Download**
+  if you restart Athena first.
+
 You get `athena.exe` (the app) and `athena-acp.exe` (the agent for code editors, see
 [Using Athena from an editor](editors.md)).
 

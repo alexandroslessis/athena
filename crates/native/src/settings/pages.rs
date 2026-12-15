@@ -104,6 +104,8 @@ pub struct Ctx<'a> {
     /// row to type one into (the screen keeps them until it closes).
     pub context_added: &'a [(String, String)],
     pub curator: &'a CuratorRun,
+    /// Where the update check is (About).
+    pub update: &'a crate::model::update::UpdateState,
     /// The app's version, for About.
     pub version: &'a str,
     /// The time the ages are told from.
@@ -1140,6 +1142,7 @@ fn about(ctx: &Ctx) -> Vec<GroupSpec> {
                     .text("GPL-3.0-or-later", false),
             ],
         ),
+        super::updates::group(ctx.update, ctx.version),
         GroupSpec::new(
             "notices",
             "Third-party notices",
@@ -1174,6 +1177,7 @@ mod tests {
             draft: None,
             context_added: &[],
             curator,
+            update: &crate::model::update::UpdateState::Idle,
             version: "0.0.0-test",
             now_ms: 0,
         }

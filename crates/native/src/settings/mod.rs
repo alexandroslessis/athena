@@ -35,6 +35,7 @@ pub mod redact;
 pub mod render;
 pub mod schema;
 pub mod spec;
+pub mod updates;
 pub mod usage;
 
 #[cfg(test)]
@@ -762,6 +763,7 @@ impl SettingsView {
         };
         let themes = Self::theme_list(cx);
         let curator = self.app.read(cx).curator().clone();
+        let update = self.app.read(cx).update().clone();
         let ctx = Ctx {
             data,
             native: &self.native,
@@ -773,6 +775,7 @@ impl SettingsView {
             context_added: &self.context_added,
             curator: &curator,
             version: env!("CARGO_PKG_VERSION"),
+            update: &update,
             now_ms: self.now_ms,
         };
         pages::page(section, &ctx)
@@ -1334,6 +1337,8 @@ impl SettingsView {
                 self.write(row, Op::CuratorPaused(!on), Then::Nothing, cx)
             }
             ("maint.run", Press::Button(_)) => self.write(row, Op::RunCurator, Then::Nothing, cx),
+            // CP10.6: every step is a press; the model does the work (it outlives this screen).
+            ("about.update", Press::Button(button)) => self.update_press(&button, row, cx),
             ("data.open", Press::Button(button)) => match button.as_str() {
                 "open" => self.open_folder(Folder::Data, cx),
                 _ => {
@@ -1597,6 +1602,9 @@ impl SettingsView {
                 };
                 self.write(&c.row, op, then, cx);
             }
+            None if c.row == "about.update" => {
+                self.app.update(cx, |app, cx| app.install_update(cx));
+            }
             None => {
                 self.close_form();
                 self.close_editor();
@@ -1608,6 +1616,30 @@ impl SettingsView {
     pub fn cancel_confirm(&mut self, cx: &mut Context<Self>) {
         self.confirm = None;
         cx.notify();
+    }
+
+    /// A press in About's Updates row: check, download, or (after a second question) install.
+    fn update_press(&mut self, button: &str, row: &str, cx: &mut Context<Self>) {
+        match button {
+            "check" => self.app.update(cx, |app, cx| app.check_for_updates(cx)),
+            "download" => self.app.update(cx, |app, cx| app.download_update(cx)),
+            "install" => {
+                let version = match self.app.read(cx).update() {
+                    crate::model::update::UpdateState::Ready { release, .. } => release.version.clone(),
+                    _ => return,
+                };
+                self.confirm = Some(Confirm {
+                    title: format!("Install {version} and restart?"),
+                    detail: "Athena closes, the installer replaces its files, and you start it again from the last page of the installer. Your threads, settings and keys are not touched. Anything running in a thread stops; save what you are doing first.".into(),
+                    accept: "Install and restart".into(),
+                    danger: false,
+                    row: row.to_string(),
+                    op: None,
+                });
+                cx.notify();
+            }
+            _ => {}
+        }
     }
 
     fn open_folder(&mut self, which: Folder, cx: &mut Context<Self>) {

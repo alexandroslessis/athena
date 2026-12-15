@@ -150,3 +150,85 @@ pub static SETTINGS: Story = Story {
     states: &STATES,
     render: cell,
 };
+
+// --- Settings ▸ About ▸ Updates (CP10.6) ------------------------------------------------------------
+
+const UPDATE_STATES: [State; 6] = [
+    at_rest("idle"),
+    at_rest("up-to-date"),
+    at_rest("available"),
+    at_rest("downloading"),
+    at_rest("ready"),
+    at_rest("failed"),
+];
+
+const UPDATE_HEIGHT: f32 = 560.;
+
+fn update_state(name: &str) -> crate::model::update::UpdateState {
+    use crate::model::update::{UpdateProgress, UpdateState};
+    use crate::settings::fixture::FixtureUpdate;
+    let release = FixtureUpdate::sample_release();
+    match name {
+        "up-to-date" => UpdateState::UpToDate { latest: env!("CARGO_PKG_VERSION").into(), ahead: false },
+        "available" => UpdateState::Available(release),
+        "downloading" => {
+            let progress = Arc::new(UpdateProgress::default());
+            progress.set(12_400_000, Some(34_000_000));
+            UpdateState::Downloading { release, progress }
+        }
+        "ready" => UpdateState::Ready {
+            release,
+            path: r"C:\fixture\updates\Athena_0.9.0_x64-setup.exe".into(),
+        },
+        "failed" => UpdateState::Failed {
+            error: "The downloaded installer does not match the release's SHA-256 file, so it was deleted.".into(),
+            release: Some(release),
+        },
+        _ => UpdateState::Idle,
+    }
+}
+
+fn make_update(name: &str, window: &mut Window, cx: &mut App) -> Entity<SettingsView> {
+    let snapshot = fixture::snapshot();
+    let backend = FixtureBackend::new(snapshot.clone());
+    let data = backend.settings_fixture().data();
+    let state = update_state(name);
+    let app = cx.new(|cx| {
+        let mut app = AppModel::with_snapshot(Arc::clone(&backend) as _, snapshot, cx).with_clock(|| NOW_MS);
+        app.set_update(state, cx);
+        app
+    });
+    cx.new(|cx| {
+        let mut view = SettingsView::new(app, Section::About, Native::default(), window, cx);
+        view.set_now(NOW_MS);
+        view.set_width(WIDTH);
+        view.show_data(data, models(), cx);
+        view
+    })
+}
+
+fn update_cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
+    let name = state.name;
+    let view = window.use_keyed_state(
+        gpui_kit::ElementId::Name(format!("settings-update-story-{name}").into()),
+        cx,
+        |window, cx| make_update(name, window, cx),
+    );
+    div()
+        .id("settings-update-frame")
+        .w(px(WIDTH))
+        .h(px(UPDATE_HEIGHT))
+        .child(view.read(cx).clone())
+        .probe()
+        .into_any_element()
+}
+
+/// Settings ▸ About ▸ Updates in its six states.
+pub static SETTINGS_UPDATES: Story = Story {
+    name: "settings-updates",
+    title: "Settings: check for updates",
+    size: (WIDTH + 24., UPDATE_HEIGHT + 24.),
+    themes: Themes::T3,
+    states: &UPDATE_STATES,
+    render: update_cell,
+};

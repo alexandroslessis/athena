@@ -19,15 +19,20 @@
 ;   notifications are headed "Athena";
 ; - the "Installed apps" entry (HKCU ...\Uninstall\Athena) and uninstall.exe beside the app (the
 ;   app treats itself as installed when uninstall.exe is there: app_id.rs is_installed).
-; - It refuses to replace or remove a running athena.exe or athena-acp.exe (Retry/Cancel; a silent
-;   run fails instead). Neither installing nor uninstalling touches the data folder
-;   (%APPDATA%\athena).
+; - A running athena.exe or athena-acp.exe is waited for: for up to 20 seconds the installer just
+;   waits for it to exit (this is how "Install and restart" in Settings works: Athena starts the
+;   installer with /UPDATE and closes itself, and the installer replaces the files once it is
+;   gone), then it asks (Retry/Cancel; a silent run fails with exit code 2 and changes nothing).
+;   Neither installing nor uninstalling touches the data folder (%APPDATA%\athena).
+; - /UPDATE (what Settings > About starts the downloaded installer with) skips the welcome,
+;   components and folder pages: an update goes over the folder of the last install, keeps a
+;   desktop shortcut that exists, and ends on the finish page ("Start Athena").
 ; - Installing an older version over a newer one asks first (Yes/No); a silent run goes ahead, so
 ;   a script can roll back on purpose.
 ; - The uninstaller removes a shortcut named Athena.lnk only when it starts this install's
 ;   athena.exe (one the user made for another copy is left alone).
 ;
-; Silent use: `Athena_x.y.z_x64-setup.exe /S [/DESKTOP] [/D=C:\folder]` (/D= last, unquoted);
+; Silent use: `Athena_x.y.z_x64-setup.exe /S [/DESKTOP] [/UPDATE] [/D=C:\folder]` (/D= last, unquoted);
 ; `uninstall.exe /S`.
 ;
 ; Adapted from the Tauri NSIS template the Tauri app used (git show 1e1ba8f:crates/desktop/nsis/
@@ -84,6 +89,14 @@ VIAddVersionKey "CompanyName" "${PUBLISHER}"
 VIAddVersionKey "LegalCopyright" "GPL-3.0-or-later"
 
 Var OldInstDir
+Var Updating
+
+; An update started from Settings skips the pages that ask what the last install already answered.
+Function PreSkipIfUpdating
+  ${If} $Updating == "1"
+    Abort
+  ${EndIf}
+FunctionEnd
 
 ; --- pages ------------------------------------------------------------------------------------
 
@@ -92,8 +105,11 @@ Var OldInstDir
 !define MUI_ABORTWARNING
 
 !define MUI_WELCOMEPAGE_TEXT "This installs ${PRODUCTNAME} ${VERSION} for your Windows user (no administrator rights needed).$\r$\n$\r$\nYour threads, settings and keys live in %APPDATA%\athena and are not touched by installing, updating or uninstalling.$\r$\n$\r$\nClose ${PRODUCTNAME}, and any editor using it, before you continue."
+!define MUI_PAGE_CUSTOMFUNCTION_PRE PreSkipIfUpdating
 !insertmacro MUI_PAGE_WELCOME
+!define MUI_PAGE_CUSTOMFUNCTION_PRE PreSkipIfUpdating
 !insertmacro MUI_PAGE_COMPONENTS
+!define MUI_PAGE_CUSTOMFUNCTION_PRE PreSkipIfUpdating
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${MAINEXE}"
@@ -108,9 +124,12 @@ Var OldInstDir
 
 ; --- helpers ----------------------------------------------------------------------------------
 
-; Stops (Retry/Cancel; a silent run fails) while `path` is a running program: Windows does not let
-; a running exe be opened for writing, so a failed open means it is in use.
+; Waits (up to 20 seconds: 40 looks, half a second apart) while `path` is a running program, then
+; stops (Retry/Cancel; a silent run fails): Windows does not let a running exe be opened for
+; writing, so a failed open means it is in use. The wait is what lets Athena start this installer
+; and close itself a moment later (Settings > About > Install and restart).
 !macro EnsureNotRunning path what
+  StrCpy $R9 0
   ${Do}
     ${IfNot} ${FileExists} "${path}"
       ${Break}
@@ -120,6 +139,14 @@ Var OldInstDir
     ${IfNot} ${Errors}
       FileClose $0
       ${Break}
+    ${EndIf}
+    ${If} $R9 < 40
+      ${If} $R9 = 0
+        DetailPrint "Waiting for ${what} to close..."
+      ${EndIf}
+      IntOp $R9 $R9 + 1
+      Sleep 500
+      ${Continue}
     ${EndIf}
     ${If} ${Cmd} `MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "${what} is running ($\"${path}$\"). Close it, then click Retry." /SD IDCANCEL IDCANCEL`
       SetErrorLevel 2
@@ -271,6 +298,13 @@ Function .onInit
   ; A desktop shortcut: asked for on the command line, or there already (an update keeps it).
   ClearErrors
   ${GetParameters} $R0
+  StrCpy $Updating "0"
+  ClearErrors
+  ${GetOptions} $R0 "/UPDATE" $R1
+  ${IfNot} ${Errors}
+    StrCpy $Updating "1"
+  ${EndIf}
+  ClearErrors
   ${GetOptions} $R0 "/DESKTOP" $R1
   ${IfNot} ${Errors}
   ${OrIf} ${FileExists} "${DESKTOPLNK}"

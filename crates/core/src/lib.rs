@@ -28,6 +28,7 @@
 //! | `toolsets.rs`, `skills.rs` | Settings ▸ Tools and Skills |
 //! | `maintenance.rs` | the skills curator (run, schedule, pause), the built-in memory files, background actions |
 //! | `staging.rs`, `learning.rs` | the writes waiting for review, the Star map |
+//! | `update.rs` | Settings, About: check GitHub for a newer release, download and verify its installer, start it |
 //! | `git.rs` | running `git` quietly |
 //!
 //! Threads (README "Architecture"): `Core` holds the tokio runtime's `Handle`; a front end on
@@ -75,6 +76,7 @@ pub mod terminal;
 pub mod toolsets;
 pub mod transcript;
 pub mod turns;
+pub mod update;
 pub mod usage;
 #[cfg(test)]
 mod vision_tests;

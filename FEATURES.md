@@ -44,7 +44,12 @@ OpenAI-compatible endpoint (a local server such as Ollama, LM Studio or llama.cp
   request's prompt against the model's window, "over the window" when it is larger, never cut; a
   daily request limit no longer empties what Athena knows of the windows) and **Requests** (the
   thread's model requests); a turn's footer reads "6.3M sent in total over 37 requests, 76k out"
-  with its tokens per second (Phase 10, CP10.1). Windows notifications when a thread waits for the user and (v0.5.2)
+  with its tokens per second (Phase 10, CP10.1). **Check for updates** (Settings > About; nothing
+  runs by itself): asks GitHub's latest release of the repository, shows its notes, downloads the
+  installer into the data folder's `updates/` with a progress bar, checks it against the release's
+  SHA-256 file (a mismatch or a failed download leaves nothing behind), and on a second question
+  starts it and closes the app; the installer waits for the running Athena to exit (Phase 10,
+  CP10.6). Windows notifications when a thread waits for the user and (v0.5.2)
   when a turn finishes or fails while the window is not in front; a click opens the thread.
 - **Editor agent:** `athena-acp.exe` serves the Agent Client Protocol to Zed and t3code
   ([docs/acp/README.md](docs/acp/README.md)).

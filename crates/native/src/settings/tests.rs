@@ -1362,3 +1362,143 @@ fn the_wheel_over_an_open_select_moves_its_list_or_the_page_never_both() {
     rig.wheel_over("options:native.editor");
     assert!(rig.page_offset() > before, "the page moves under a list that fits");
 }
+
+// --- Settings ▸ About ▸ Check for updates (CP10.6) ----------------------------------------------------
+
+fn update_state(rig: &mut Rig) -> String {
+    let app = rig.app.clone();
+    rig.cx.update(|cx| format!("{:?}", app.read(cx).update()))
+}
+
+fn row_title(rig: &mut Rig, id: &str) -> String {
+    rig.rows(Section::About).into_iter().find(|r| r.id == id).map(|r| r.title).unwrap_or_default()
+}
+
+/// Nothing runs on its own: opening Settings, About included, asks GitHub nothing.
+#[test]
+fn nothing_checks_for_updates_until_the_button_is_pressed() {
+    let mut rig = rig(MEDIUM);
+    rig.show(Section::About);
+    assert!(rig.has("btn:about.update.check"));
+    assert_eq!(row_title(&mut rig, "about.update"), "Check for updates");
+    assert!(rig.fixture().github().calls.is_empty());
+    assert_eq!(update_state(&mut rig), "Idle");
+}
+
+/// Check, "<version> is available" with its notes, Download, "Install and restart" with its own
+/// question first (Cancel installs nothing).
+#[test]
+fn the_update_row_walks_from_the_check_to_the_install_question() {
+    let mut rig = rig(MEDIUM);
+    rig.show(Section::About);
+    rig.click("btn:about.update.check");
+    assert_eq!(rig.fixture().github().calls, ["check"]);
+    assert_eq!(row_title(&mut rig, "about.update"), "0.9.0 is available");
+    assert!(rig.has("btn:about.update.download"));
+    // The notes are shown, inside the page.
+    let l = rig.layout();
+    l.check().inside("row:about.update", "settings-page").assert();
+    assert!(rig.rows(Section::About).iter().any(|r| r.id == "about.update"
+        && r.blocks.iter().any(|b| matches!(b, super::spec::Block::Markdown(t) if t.contains("The update button")))));
+
+    rig.click("btn:about.update.download");
+    assert_eq!(rig.fixture().github().calls, ["check", "download"]);
+    assert_eq!(row_title(&mut rig, "about.update"), "0.9.0 is ready to install");
+    assert!(!rig.has("btn:about.update.download"));
+
+    // Install and restart asks once more; Cancel leaves everything as it was.
+    rig.click("btn:about.update.install");
+    assert!(rig.has("confirm"));
+    rig.click("confirm-cancel");
+    assert!(!rig.has("confirm"));
+    assert_eq!(rig.fixture().github().calls, ["check", "download"]);
+    assert!(rig.has("btn:about.update.install"));
+}
+
+/// Accepting the question starts the installer, and the frame closes the app.
+#[test]
+fn install_and_restart_starts_the_installer_once_the_question_is_accepted() {
+    let mut rig = rig(MEDIUM);
+    let model = rig.app.clone();
+    let seen = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counter = seen.clone();
+    rig.cx.update(|cx| {
+        cx.subscribe(&model, move |_, event: &crate::model::ModelEvent, _| {
+            if matches!(event, crate::model::ModelEvent::InstallStarted { version } if version == "0.9.0") {
+                counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+        })
+        .detach();
+    });
+    rig.show(Section::About);
+    rig.click("btn:about.update.check");
+    rig.click("btn:about.update.download");
+    rig.click("btn:about.update.install");
+    rig.click("confirm-accept");
+    assert_eq!(rig.fixture().github().calls, ["check", "download", "install"]);
+    assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+#[test]
+fn the_latest_version_and_a_newer_build_say_up_to_date() {
+    use athena_core::update::Check;
+    for (check, text) in [
+        (Check::Same("0.5.6".into()), "You have the latest release (0.5.6)."),
+        (Check::Older { latest: "0.5.0".into() }, "newer than the latest release (0.5.0)"),
+    ] {
+        let mut rig = rig(MEDIUM);
+        rig.fixture().github().check = Ok(check);
+        rig.show(Section::About);
+        rig.click("btn:about.update.check");
+        assert_eq!(row_title(&mut rig, "about.update"), "Athena is up to date");
+        let row = rig.rows(Section::About).into_iter().find(|r| r.id == "about.update").unwrap();
+        assert!(row.description.contains(text), "{}", row.description);
+        assert!(rig.has("btn:about.update.check"), "it can be asked again");
+    }
+}
+
+#[test]
+fn a_failed_check_or_download_says_why_and_can_be_tried_again() {
+    let mut rig = rig(MEDIUM);
+    rig.fixture().github().check = Err("Could not reach GitHub: timed out".into());
+    rig.show(Section::About);
+    rig.click("btn:about.update.check");
+    assert_eq!(row_title(&mut rig, "about.update"), "Could not update");
+    let row = rig.rows(Section::About).into_iter().find(|r| r.id == "about.update").unwrap();
+    assert_eq!(row.description, "Could not reach GitHub: timed out");
+    // Try again asks again, and now it finds a release; its download fails, and Try again downloads.
+    rig.fixture().github().check = Ok(athena_core::update::Check::Newer(
+        crate::settings::fixture::FixtureUpdate::sample_release(),
+    ));
+    rig.fixture().github().download = Err("The downloaded installer does not match".into());
+    rig.click("btn:about.update.check");
+    rig.click("btn:about.update.download");
+    assert_eq!(row_title(&mut rig, "about.update"), "Could not update");
+    rig.fixture().github().download = Ok(r"C:\fixture\updates\Athena_0.9.0_x64-setup.exe".into());
+    rig.click("btn:about.update.download");
+    assert_eq!(row_title(&mut rig, "about.update"), "0.9.0 is ready to install");
+    assert_eq!(rig.fixture().github().calls, ["check", "check", "download", "download"]);
+}
+
+/// A download in progress shows its numbers and a bar, and survives closing Settings (it is the
+/// app model's, not the screen's).
+#[test]
+fn a_download_shows_progress_and_belongs_to_the_app_not_the_screen() {
+    use crate::model::update::{UpdateProgress, UpdateState};
+    let mut rig = rig(MEDIUM);
+    let progress = Arc::new(UpdateProgress::default());
+    progress.set(12_400_000, Some(34_000_000));
+    let state = UpdateState::Downloading {
+        release: crate::settings::fixture::FixtureUpdate::sample_release(),
+        progress,
+    };
+    let app = rig.app.clone();
+    rig.cx.update(|cx| app.update(cx, |m, cx| m.set_update(state, cx)));
+    rig.show(Section::About);
+    let row = rig.rows(Section::About).into_iter().find(|r| r.id == "about.update").unwrap();
+    assert_eq!(row.description, "Downloading 0.9.0: 12.4 MB of 34.0 MB (36%)");
+    assert!(rig.has("fill:block:about.update:0"), "the bar");
+    assert!(rig.layout().get("btn:about.update.download").is_ok());
+    rig.keys("escape");
+    assert!(update_state(&mut rig).starts_with("Downloading"));
+}

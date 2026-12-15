@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use super::api::{
     ArchivedRow, ContextRow, Data, Done, EndpointForm, FallbackRow, Folder, Op, SettingsApi,
-    Tested, VisionRow,
+    Tested, UpdateCheck, UpdateProgress, UpdateRelease, VisionRow,
 };
 use super::athena::data::{EntryRef, Learned, Overview, SkillDetail, SkillsData, Staged};
 use super::athena::fixture::FixtureAthena;
@@ -39,6 +39,45 @@ pub struct FixtureSettings {
     athena: Mutex<FixtureAthena>,
     /// Test results by base URL; a URL without one is reached with three models.
     unreachable: Mutex<Vec<String>>,
+    /// What the update calls answer (CP10.6) and which were made, as `check`, `download`, `install`.
+    update: Mutex<FixtureUpdate>,
+}
+
+/// The fake GitHub: the answers [`FixtureSettings`] gives the update calls.
+pub struct FixtureUpdate {
+    pub check: Result<UpdateCheck, String>,
+    pub download: Result<std::path::PathBuf, String>,
+    pub install: Result<(), String>,
+    pub calls: Vec<String>,
+}
+
+impl FixtureUpdate {
+    /// A release newer than the running app, with notes.
+    pub fn sample_release() -> UpdateRelease {
+        let asset = |name: &str| athena_core::update::Asset {
+            name: name.into(),
+            url: format!("https://github.com/alexandroslessis/athena/releases/download/v0.9.0/{name}"),
+            size: Some(34_000_000),
+        };
+        UpdateRelease {
+            version: "0.9.0".into(),
+            notes: "## What's new\n\n- The update button.\n- Faster thread details.\n\n## Fixed\n\n- A long approval no longer pushes the buttons off screen.".into(),
+            page: "https://github.com/alexandroslessis/athena/releases/tag/v0.9.0".into(),
+            installer: asset("Athena_0.9.0_x64-setup.exe"),
+            checksum: asset("Athena_0.9.0_x64-setup.exe.sha256"),
+        }
+    }
+}
+
+impl Default for FixtureUpdate {
+    fn default() -> Self {
+        Self {
+            check: Ok(UpdateCheck::Newer(Self::sample_release())),
+            download: Ok(std::path::PathBuf::from(r"C:\fixture\updates\Athena_0.9.0_x64-setup.exe")),
+            install: Ok(()),
+            calls: Vec::new(),
+        }
+    }
 }
 
 impl FixtureSettings {
@@ -169,6 +208,7 @@ impl FixtureSettings {
             folders: Mutex::default(),
             reads: Mutex::default(),
             unreachable: Mutex::default(),
+            update: Mutex::default(),
             athena: Mutex::new(FixtureAthena::sample()),
         }
     }
@@ -188,6 +228,11 @@ impl FixtureSettings {
     /// The tests of an endpoint: `(id, base URL, a key was typed)`.
     pub fn tests(&self) -> Vec<(String, String, bool)> {
         self.tests.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// The fake GitHub's answers, to set before an update call and read after (CP10.6).
+    pub fn github(&self) -> std::sync::MutexGuard<'_, FixtureUpdate> {
+        self.update.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// How many times everything was read.
@@ -538,6 +583,25 @@ impl SettingsApi for FixtureSettings {
 
     fn usage(&self) -> Result<UsageReport, String> {
         Ok(super::usage::sample())
+    }
+
+    fn check_update(&self) -> Result<UpdateCheck, String> {
+        let mut update = self.update.lock().unwrap_or_else(|e| e.into_inner());
+        update.calls.push("check".into());
+        update.check.clone()
+    }
+
+    fn download_update(&self, _release: &UpdateRelease, progress: &UpdateProgress) -> Result<std::path::PathBuf, String> {
+        let mut update = self.update.lock().unwrap_or_else(|e| e.into_inner());
+        update.calls.push("download".into());
+        progress.set(34_000_000, Some(34_000_000));
+        update.download.clone()
+    }
+
+    fn install_update(&self, _installer: &std::path::Path) -> Result<(), String> {
+        let mut update = self.update.lock().unwrap_or_else(|e| e.into_inner());
+        update.calls.push("install".into());
+        update.install.clone()
     }
 }
 

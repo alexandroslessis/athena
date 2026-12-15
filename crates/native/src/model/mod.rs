@@ -50,6 +50,7 @@ use crate::thread::{ThreadEvent, ThreadModel};
 pub mod backend;
 pub mod fixture;
 pub mod models;
+pub mod update;
 
 pub use backend::{Backend, CoreBackend, FixtureBackend};
 
@@ -96,6 +97,9 @@ pub enum ModelEvent {
     TurnFinished { session: String, failed: bool },
     /// The editors found on this machine changed (an open Settings screen lists them again).
     EditorsFound,
+    /// The installer of an update was started: the frame closes the app so it can replace the
+    /// files (CP10.6).
+    InstallStarted { version: String },
 }
 
 /// What a toast's action opens.
@@ -195,6 +199,8 @@ pub struct AppModel {
     reviews: Vec<ReviewNote>,
     /// Counts what changed memory or skills behind the screens' back (a review, a curator run).
     learning_revision: u64,
+    /// Finding, downloading and installing a newer Athena (Settings, About; CP10.6).
+    update: update::UpdateState,
 }
 
 /// What the app knows of the curator's latest run in this session.
@@ -253,6 +259,7 @@ impl AppModel {
             curator: CuratorRun::default(),
             reviews: Vec::new(),
             learning_revision: 0,
+            update: update::UpdateState::default(),
         }
     }
 

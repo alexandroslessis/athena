@@ -48,7 +48,7 @@ The fonts are fixed: Inter for the interface, Consolas for code.
 | **Archived threads** | **Archive idle threads**, and the archived threads to **Restore** or **Delete** |
 | **Maintenance** | The **Skills curator** and the **Memory** switches and sizes |
 | **Data** | The **Data folder** (**Open folder**, **Copy path**) and **Export all…** |
-| **About** | Version, build, licence, **Copy the notices** |
+| **About** | Version, build, licence, **Check for updates** ([Updating](getting-started.md#updating)), **Copy the notices** |
 | **Memory**, **Skills**, **Staging**, **Review results** | [Memory](memory.md), [Skills](skills.md) |
 | **Usage** | Tokens, cost and requests: per day, per model, by purpose, and each provider's daily quota |
 

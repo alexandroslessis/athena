@@ -31,6 +31,9 @@ use serde_json::Value;
 
 use super::athena::data::{EntryRef, Learned, Overview, Queue, SkillDetail, SkillsData, Staged};
 
+pub use crate::model::update::UpdateProgress;
+pub use athena_core::update::{Check as UpdateCheck, Release as UpdateRelease};
+
 /// Everything the settings pages show, read at once.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Data {
@@ -298,4 +301,12 @@ pub trait SettingsApi: Send + Sync + 'static {
     fn learned(&self) -> Result<Learned, String>;
     /// The usage page: the last 30 days of model calls and the request ledger (CP7.3).
     fn usage(&self) -> Result<UsageReport, String>;
+    /// Asks GitHub for the latest release and compares it with the running version (CP10.6).
+    /// Only on the user's "Check for updates".
+    fn check_update(&self) -> Result<UpdateCheck, String>;
+    /// Downloads the release's installer into the data folder's `updates/` and checks its hash;
+    /// `progress` is told how much has arrived. A failure leaves nothing behind.
+    fn download_update(&self, release: &UpdateRelease, progress: &UpdateProgress) -> Result<PathBuf, String>;
+    /// Starts a downloaded installer (after the user said yes twice); the caller then closes the app.
+    fn install_update(&self, installer: &std::path::Path) -> Result<(), String>;
 }

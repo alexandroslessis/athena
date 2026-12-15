@@ -668,7 +668,7 @@ fn live_output_replaces_the_tail_and_touches_only_its_own_card() {
     rig.emit(started());
     rig.emit(tool_started("a", "terminal", json!({"command": "make"})));
     let (_, entries) = group_of(&mut rig);
-    rig.click(&format!("entry-head:{}", entries[0]));
+    // A running command is open on its output by itself.
     for i in 1..=30 {
         rig.emit(progress("a", &"line\n".repeat(i)));
     }
@@ -685,7 +685,7 @@ fn live_output_replaces_the_tail_and_touches_only_its_own_card() {
         },
         _ => panic!(),
     });
-    // The running card follows its output: 30 lines, 16 shown, the list scrolled to the end.
+    // The running card follows its output: 30 lines, 12 shown, the list scrolled to the end.
     let layout = rig.layout();
     assert!(layout.get(&format!("output:{}", entries[0])).is_ok());
 }
@@ -697,8 +697,7 @@ fn streaming_progress_into_a_two_thousand_row_thread_stays_cheap_per_frame() {
         let mut rig = rig("s", Some(fixture::long_history(rows)), PAGE);
         rig.emit(started());
         rig.emit(tool_started("a", "terminal", json!({"command": "make"})));
-        let (_, entries) = group_of(&mut rig);
-        rig.click(&format!("entry-head:{}", entries[0]));
+        let (_, _entries) = group_of(&mut rig);
         let mut times = Vec::new();
         for i in 1..=100 {
             let start = Instant::now();

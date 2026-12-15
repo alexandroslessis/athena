@@ -296,3 +296,214 @@ Left, by choice:
 After the fixes: `cargo test -p athena_core` 230 passed; `-p athena_runtime --test turns` 260
 passed (7 ignored); `-p athena-acp` all passed; `-p athena --lib` 963 passed; `scripts/native/check.ps1`
 all ok (snapshots unchanged, none accepted; check-names and check-docs ok).
+
+## CP10.3 — Live output of running commands
+Model: Sonnet 5.5 (subagent)
+
+### Reproduction (step 1)
+
+Done at the tools level with real children and an `Emitter` (`crates/tools/src/live_tests.rs`,
+`the_reproduction_table`, run with `-- --ignored --nocapture`), before any change: each call prints
+a line a second for about four seconds; "live" = the first line is relayed at least 1.5 s before the
+call ends. Third column after the change in brackets.
+
+| Call | Live before | Events before | First line shown before (of 4.1 s) | After |
+|---|---|---|---|---|
+| `terminal`, Git Bash, a counting loop | yes | 5 | 0.1 s | yes |
+| `terminal`, Git Bash, a Python child (no `-u`) | **no** | 1 | 4.1 s (buffered by the child) | yes (0.1 s) |
+| `terminal`, PowerShell host, a counting pipeline | yes | 4 | 0.4 s | yes |
+| `run_script` bash | **no** | 0 | never | yes (0.1 s) |
+| `run_script` powershell | **no** | 0 | never | yes (0.2 s) |
+| `run_script` python | **no** | 0 | never | yes (0.1 s) |
+| `terminal` background=true (the start call) | n/a | 0 | returns at once | unchanged |
+| `process_manage wait` on a background process | **no** | 0 | never | unchanged (see reviewer 3) |
+
+So the plan's two suspicions were right: `run_script` had no relay at all, and a Python child
+buffers into a pipe. The PowerShell host needed no per-line flush: it already flushes per line in
+both paths (measured), so no driver change was made there.
+
+### What changed
+
+1. **Tools.** `shell::LiveRelay` (new, wraps the existing `Relay` throttle and the emitter) is used
+   by `terminal` and `run_script`. `run_script` reads its pipes through `read_capped(.., relay)`:
+   whole lines, masked with the script's own rule (`redact_output`), a line left unfinished 300 ms
+   is relayed as it is (never cutting a character), a timer flushes the throttled tail while the
+   script is quiet. PowerShell's stderr is not relayed (CLIXML); python/bash stderr is.
+   `PYTHONUNBUFFERED=1` is in `shell_env`, so every process the agent starts has it.
+2. **Native.** `run_script` is a `ToolKind::Command` card (title the first line of the code,
+   language as subtitle, stderr shown after the output). A running command's card is open by itself
+   (`ToolEntry::shown_open`: user-opened, or running and not `closed_live`): 12 rows
+   (`LIVE_LINES`), ANSI colours as before, the list follows the end until a wheel up inside it
+   clears `ToolEntry::pinned` (set again when the wheel comes back to the bottom), "Waiting for
+   output..." before the first line. A click while it runs closes it (stays closed while it
+   runs); at the end it closes unless the user had opened it. The old closed-card 5-line preview
+   (`live_preview`, `PREVIEW_LINES`) is gone. A progress event measures its row again only when
+   the number of rows shown changed (`ToolCard::progress` returns that), so with 12+ lines a
+   progress event costs one repaint and no measuring.
+3. **Live check** `scripts/perf/native-live-output-check.ps1` (listed in `scripts/perf/README.md`),
+   with `mock_llm.py` "please count terminal|script" and `dev_send.rs` printing what the command
+   cards show. Ran: **ok** (lines grew 1..6 while running, open=true, finished card Done, 6 lines,
+   closed, for both tools).
+4. Docs: `docs/user/getting-started.md`, FEATURES.md, GAPS.md (3.14), PITFALLS.md, TESTING.md,
+   `scripts/perf/README.md`. No `sessions.db` change.
+
+### Tests
+
+- `cargo test -p athena_tools`: 393 passed, 2 ignored (new `live_tests.rs`: 10 tests: every row of
+  the table asserted, a secret masked in the relay for `run_script` and `terminal`, the throttle
+  with output as fast as Python prints it, an unfinished line and whole characters).
+- `cargo test -p athena_core`: 230 passed. `-p athena_runtime --test turns`: 260 passed (7 ignored).
+  `-p athena-acp`: all passed. `cargo build --workspace --locked`: ok.
+- `cargo test -p athena --lib`: all passed after fixing `menu_tests`'s selection test (the card is
+  open by itself now: it asserts the body is there and holds the lines in `output-held`); thread
+  tests: 399 passed. New in `thread/tests/activity.rs`: open by itself, 12 rows then scroll, closed
+  at the end; follow the end / wheel up / wheel back; user closes and reopens; progress measures
+  only on a height change; script card. Old preview tests replaced; `tools.rs` live tests no longer
+  click to open.
+- `scripts/native/check.ps1`: build, tests, names, docs ok; snapshots failed as expected (below).
+
+### Snapshot differences (none accepted), in `C:\Users\alexandros\repos\athena-n10\target\claude\snapshots\`
+
+Changed (expected: the running command's card is open on its output now, and its old 5-line
+preview is gone):
+- `thread-tools-group-t3-light.diff.png` / `.actual.png`, `thread-tools-group-t3-dark.diff.png` / `.actual.png` (the "group-running" state)
+- `thread-activity-t3-light`, `thread-activity-t3-dark`, `thread-activity-delta` (each `.diff.png` and `.actual.png`): the "running" and "folded" states
+
+New story `thread-live-output` (no baseline; states long, waiting, script):
+- `thread-live-output-t3-light.actual.png`, `thread-live-output-t3-dark.actual.png`, `thread-live-output-delta.actual.png`
+
+Total: 5 changed, 3 new. (`thread-tools-command` did not change: its running state was already open.)
+
+### Deviations
+
+- No PowerShell flush code (measured not needed).
+- `process_manage wait` is not streamed (GAPS 3.14).
+- The closed 5-line preview was removed instead of kept for a user-closed card.
+- The reproduction is at the tools level (real children); the full-app confirmation is the live check run after the change.
+
+### For the reviewer
+
+1. Confirm removing the closed preview: a card the user closed while running shows only its head.
+2. A click on the auto-open card closes it; to keep it open at the end the user closes and opens it again. Alternative: treat a click as "pin open". Your call.
+3. `process_manage wait` (and a card for it) is the same shape of gap, left in GAPS 3.14; the user's "after a minute the whole output" could also have been that.
+4. `PYTHONUNBUFFERED=1` applies to every child, also user commands in the agent's shell (harmless; Python only).
+5. Secrets: the relay masks per line/chunk; a secret split over two lines can flash (as before, the result is masked whole). Tests cover `sk-proj-` keys for both tools.
+6. Follow/pin is decided in the list's wheel listener only (scrollbar drags and keys do not clear it).
+7. A folded group shows up to 3 running cards, each now 12 rows tall.
+8. rustfmt: the tools crate is not rustfmt-clean at baseline (309 hunks); only `live_tests.rs` was formatted.
+9. The Windows `ping`-based waits and the 30 s of the live tests: `live_tests.rs` takes about 60 s serially (the table test is ignored).
+
+### Visual check (Sonnet 5.5)
+- thread-tools-group-t3-light: expected | the group-running state (3rd panel) shows the printf card open: spinner row, bordered body with copy icon top right, command line, 12-row window ending "running 1 more...", green "pass"; the card sits above Read/Searched/Edited rows with no overlap; the other panels are unchanged.
+- thread-tools-group-t3-dark: expected | same as light; ANSI green and the dark code surface are legible.
+- thread-activity-t3-light: expected | the running panels (3rd, 4th) show "$ cargo build/test --workspace" open: head row with spinner and chevron, bordered body, command echo, 6 lines, green "Finished", brown "warning", dots below; the old 5-line preview is gone; the first two panels are unchanged.
+- thread-activity-t3-dark: expected | same as light; yellow warning and green Finished are legible on the dark surface.
+- thread-activity-delta: expected | same as the others on the delta palette (blue-grey surface); colours legible, spacing identical.
+- thread-live-output-t3-light: expected | long: tick 40 to 51 (12 rows, brown "slow" ticks, scrollbar at the end); waiting: "Waiting for output..." in the open card; script: python card with code lines, subtitle "python", steps 49 to 59 plus a red "warning:" line (12 rows).
+- thread-live-output-t3-dark: expected | same states; yellow and red ANSI colours are legible; the card border and surface are consistent with the tool cards.
+- thread-live-output-delta: expected | same states on the delta palette, legible.
+- thread-details-t3-light (baseline): expected | the Requests row under Context ("Requests" left, number right-aligned, same size and rhythm as Context); 750k / 256k shows a full orange bar.
+- thread-details-t3-dark (baseline): expected | same; the orange bar and the right-aligned numbers are legible.
+- thread-live-t3-light (baseline): expected | the footer reads "1.2k sent in total over 12 requests, 120 out · 10 tok/s · 6.4s" on one line, aligned with Retry and Branch from here.
+- thread-live-t3-dark (baseline): expected | same as light.
+(The module header names t3code's TimelineWorkEntryRow only for what a row says, not for the live card layout.)
+
+### Review (Opus 5.5)
+
+Verdict: sound; the card and both relays do what CP10.3 asks. Two fixes in `run_script`'s relay,
+nothing added beyond the checkpoint. `main` had not moved, nothing to merge.
+
+Review focus, with evidence:
+- **Secrets in the relay.** `terminal` masks each chunk with the command's rule, and its chunks are
+  whole lines (`run_bash`/`run_powershell` call `on_chunk` per line); `run_script` masks whole lines
+  with the script's own rule. A secret is one token, never split by a newline, so a line-wise relay
+  masks it; it can only be split where an unfinished line is relayed (a 300 ms pause, or the new
+  16 KB cap below, in the middle of a key), and then only the relay can show it: the result is masked
+  whole. Tests: `a_secret_a_script_prints_...` and `a_secret_the_terminal_prints_...` (both tools).
+- **Throttle.** One `Relay` per call behind a mutex; `due()` sets `last` under the lock, so the
+  two pipe tasks and the timer cannot send two events inside 500 ms or out of order.
+  `a_script_printing_as_fast_as_it_can_is_throttled` asserts at most one event per 500 ms (+3).
+- **Re-measuring.** A progress event re-measures its one row only when the rows shown changed
+  (`ToolCard::progress`'s return), so past twelve lines it is a repaint. GPUI's list lays out the
+  visible rows every frame anyway (`gpui-pre` `list.rs`, `layout_items`); the re-measure is for the
+  scroll anchor (PITFALLS). It never re-measured every row, before or after.
+- **Process exit while a flush is pending:** the read tasks are awaited (5 s, then aborted) before
+  the result; what the throttle still holds is not sent, the result replaces it. No event can
+  follow the result except from an aborted task, which sends nothing more.
+- **Panics on user data:** none found (`whole_chars` indexes inside `len`, lossy decoding).
+- The card: open by itself, twelve rows, ANSI, follows until a wheel up, closes at the end unless
+  opened by the user; tests in `thread/tests/activity.rs` and the live check. A folded group shows up
+  to three running cards of twelve rows: tall but bounded; kept.
+- Rules: no blocking work on a worker (the relays are pipe reads and a regex per line); no
+  `sessions.db` change; nothing copied in; views read the model only.
+
+Fixes:
+1. **An unfinished line was held forever under steady output.** `read_capped` relays a partial line
+   only after 300 ms of quiet; a progress bar redrawn with `\r` and no newline, printing without a
+   pause, was never relayed and grew `pending` without bound until it ended. Now a partial line over
+   16 KB (`PARTIAL_LINE_MAX`) goes out at once. Test `a_long_line_without_a_pause_is_relayed_before_its_end`.
+2. **A byte that is not UTF-8 held everything after it.** The partial cut used `valid_up_to()`: a
+   code-page byte (`é` as 0xE9) in an unfinished line stopped the relay at it until a newline came.
+   `whole_chars` now holds back only an unfinished character at the very end; other bytes go out
+   (replaced when shown). Test `an_unfinished_character_is_held_and_bytes_that_are_not_utf8_go_out`.
+3. Small: the relay decided its masking rule (lower-casing the whole script) on every piece; it is
+   decided once now (`output_source`).
+
+Accepted as built (the implementer's questions):
+1. The closed 5-line preview is gone: a card the user closed shows its head only. That is what
+   closing means; the running group header still says it runs.
+2. A click on the auto-open card closes it, a second click opens it for good (open at the end).
+   Kept: a click that did nothing visible ("pin") would read as broken.
+3. `process_manage wait` not streamed: acceptable, it is a different tool shape (a wait over a
+   process started earlier) and it is in GAPS 3.14 and the changelog.
+4. `PYTHONUNBUFFERED=1` for every child: harmless, documented in PITFALLS.
+
+Left, and why:
+- A selection held in a live card adds the "New output is waiting" note without a re-measure when
+  the row count is already twelve; the row is laid out again on the next frame (GPUI's list does),
+  so at worst the scroll anchor moves by one line once. Not worth model access to the selection.
+- `sandbox::tests::msys_programs_do_not_start_at_low` fails here **and on `main`**: MSYS `echo.exe`
+  now runs at Low integrity on this machine (a Git for Windows or Windows change). It pins outside
+  behaviour, not this checkpoint's; left for the user (update the pin or the sandbox note).
+
+After the fixes: `cargo test -p athena_tools` 393 passed, 1 failed (the MSYS pin above), 3 ignored;
+`-p athena_core` 230; `-p athena_runtime --test turns` 260 (7 ignored); `-p athena-acp` all;
+`-p athena --lib` 967 (3 ignored). `scripts/native/check.ps1 -Update` accepted the 5 changed and 3
+new images the visual check called expected; it also rewrote `thread-navigator-t3-dark` and
+`thread-t3-dark`, which were restored (a plain `check.ps1` then passed with them: all ok, names and
+docs ok). `scripts/perf/native-live-output-check.ps1`: ok (both tools, lines 1 to 6 while running,
+open; closed with six lines at the end). Docs for the window: CHANGELOG 0.5.4 (unreleased), the
+checklist below, PHASES status; FEATURES, GAPS (3.14) and the user guide were already true; the
+`athena` skill names no path or command this window changed.
+
+## Window 1 (v0.5.4): the user's checklist
+
+In the app built from this branch (after the merge, your usual build).
+
+1. **Context meter after a limit change.** In a thread whose model has a large window (e.g. 1M),
+   send a message, open the thread details (the context meter), then **Settings ▸ Budget and limits
+   ▸ Daily request limits** (or **Settings ▸ Providers ▸ Edit**), change the endpoint's daily request
+   limit, close Settings. The meter keeps the same window (not 256k)
+   and the same used number.
+2. **Over the window.** If a thread's last request is larger than the window, the details read
+   "Context ... / ... (over the window)" with a full orange bar, not a clamped full bar.
+3. **Footer words.** After a turn with several model requests, the line under the last reply reads
+   "X sent in total over N requests, Y out · Z tok/s · time"; a one-request turn reads "X in, Y out".
+   The meter's number and the footer of a one-request turn spell the same figure.
+4. **Requests row.** The thread details show **Requests** under **Context** with a number; its
+   tooltip says what is counted.
+5. **Two projects, one folder.** Make a second project on the same folder as an existing one, start
+   a thread in the second and send a message: it stays under the second project (also after a
+   restart). Move it to the first (right-click ▸ **Move to project**): it shows there.
+6. **Live output, terminal.** Ask the agent: "run a PowerShell command that counts to 20 with a
+   one-second sleep". The card opens by itself, shows "Waiting for output..." then the lines as they
+   come, at most twelve with a scroll; when it ends the card closes to its usual one-line head.
+7. **Scroll up while it runs.** In a long run, wheel up inside the output: it stops following; wheel
+   back to the bottom: it follows again.
+8. **Close / keep open.** Click the running card's head: it closes and stays closed while it runs.
+   Click it again: it opens and stays open when the command ends.
+9. **A script.** Ask for "a Python script (run_script) that prints a line a second for ten seconds":
+   its card is a command card (first code line as title, "python" beside it) with live output; a
+   script that writes to stderr shows it after the output when done.
+10. **A Python program from the terminal** (`python -c "..."` printing with sleeps) shows its lines
+    live too, not only at the end.

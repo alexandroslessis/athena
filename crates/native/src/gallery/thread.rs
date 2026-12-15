@@ -917,3 +917,96 @@ tool_story!(
         "footer-busy"
     ]
 );
+
+/// A running command's live output (CP10.3): the card open on its output from the first moment,
+/// twelve lines with the end followed and a scroll inside, a script's with its language, and
+/// the wait before anything is printed.
+fn live_output_recording(name: &str) -> Recording {
+    let started = |tool: &str, name: &str, args: serde_json::Value| Recorded::ToolStarted {
+        tool: tool.into(),
+        name: name.into(),
+        args,
+    };
+    let progress = |tool: &str, name: &str, message: String| Recorded::ToolProgress {
+        tool: tool.into(),
+        name: name.into(),
+        message,
+    };
+    let mut events = vec![Recorded::TurnStarted];
+    match name {
+        "waiting" => events.push(started("a", "terminal", json!({"command": "make all"}))),
+        "script" => events.extend([
+            started(
+                "a",
+                "run_script",
+                json!({"language": "python", "code": "for i in range(60):\n    print(i)\n    time.sleep(1)"}),
+            ),
+            progress(
+                "a",
+                "run_script",
+                (46..60).map(|n| format!("step {n} of 60\n")).collect::<String>()
+                    + "\u{1b}[31mwarning\u{1b}[0m: step 59 was slow\n",
+            ),
+        ]),
+        _ => events.extend([
+            started(
+                "a",
+                "terminal",
+                json!({"command": "1..60 | ForEach-Object { \"tick $_\"; Start-Sleep 1 }"}),
+            ),
+            progress(
+                "a",
+                "terminal",
+                (28..52)
+                    .map(|n| {
+                        if n % 8 == 0 {
+                            format!("\u{1b}[33mtick {n}\u{1b}[0m (slow)\n")
+                        } else {
+                            format!("tick {n}\n")
+                        }
+                    })
+                    .collect(),
+            ),
+        ]),
+    }
+    Recording {
+        prompt: "Count to sixty".into(),
+        events,
+    }
+}
+
+fn live_output_cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
+    let name = state.name;
+    let view = window.use_keyed_state(
+        gpui_kit::ElementId::Name(format!("live-output-story-{name}").into()),
+        cx,
+        |window, cx| {
+            let backend = FixtureBackend::new(fixture::snapshot());
+            backend.set_history("rec", Vec::new());
+            let model = cx.new(|cx| {
+                let mut model =
+                    ThreadModel::new("rec", backend as _, cx).with_clock(|| NOW_MS);
+                model.replay(&live_output_recording(name), cx);
+                model
+            });
+            ThreadView::new(model, None, window, cx)
+        },
+    );
+    div()
+        .id("thread-frame")
+        .w(px(560.))
+        .h(px(380.))
+        .flex()
+        .child(view)
+        .probe()
+        .into_any_element()
+}
+
+pub static LIVE_OUTPUT: Story = Story {
+    name: "thread-live-output",
+    title: "Thread: a command's live output",
+    size: (620., 420.),
+    themes: Themes::T3AndDelta,
+    states: &[at_rest("long"), at_rest("waiting"), at_rest("script")],
+    render: live_output_cell,
+};

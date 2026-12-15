@@ -19,6 +19,7 @@
 
 use std::collections::HashSet;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use gpui_kit::{ScrollHandle, UniformListScrollHandle};
 
@@ -32,7 +33,14 @@ pub struct ToolEntry {
     pub key: u64,
     pub call_id: String,
     pub card: ToolCard,
+    /// The user opened the card (it stays open when the call ends).
     pub open: bool,
+    /// The user closed a running command's card, which opens by itself on its live output
+    /// (CP10.3): it stays closed while it runs. Read through [`Self::shown_open`].
+    pub closed_live: bool,
+    /// The live output follows its end. Cleared when the user wheels up inside it, set again
+    /// when they come back to the bottom; shared with the list's wheel listener.
+    pub pinned: Arc<AtomicBool>,
     pub started_ms: Option<i64>,
     pub ended_ms: Option<i64>,
     /// The scroll position of the card's output list (it follows the tail while the call runs).
@@ -44,12 +52,20 @@ pub struct ToolEntry {
 }
 
 impl ToolEntry {
+    /// Whether the card is drawn open: the user opened it, or it is a running command showing its
+    /// live output (until the user closes it). When the call ends the second reason goes.
+    pub fn shown_open(&self) -> bool {
+        self.open || (self.card.is_live() && !self.closed_live)
+    }
+
     pub fn new(key: u64, call_id: &str, card: ToolCard) -> Self {
         Self {
             key,
             call_id: call_id.to_string(),
             card,
             open: false,
+            closed_live: false,
+            pinned: Arc::new(AtomicBool::new(true)),
             started_ms: None,
             ended_ms: None,
             scroll: UniformListScrollHandle::new(),

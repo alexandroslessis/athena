@@ -203,6 +203,8 @@ never the user's) and read it as text, not as pictures:
 
 - `scripts/perf/native-thread-check.ps1`: a live turn against `scripts/perf/mock_llm.py`: the
   streamed reply and the stored one must hold the mock's text (section 6, "The thread view").
+- `scripts/perf/native-live-output-check.ps1` (CP10.3): a counting command through `terminal` and `run_script` against the
+  mock model; the card's lines must grow while the call runs, open by itself, and close at the end.
 - `scripts/perf/native-approval-check.ps1`: a question and a flagged command in a live turn,
   answered once with allow and once with deny (section 6, "Approvals and questions").
 - `scripts/native/a11y-check.ps1`: the names Windows UI Automation reads from the window.
@@ -651,8 +653,10 @@ light / dark switches, for a person to judge hover, press and focus by hand (the
 
 - `thread/tests/activity.rs`: every card kind with a very long command, token and path at 420 and 900 px: the head and its icon
   column stay put, the opened card shows the call wrapped inside the lane; a finished command without output still opens; a
-  running command's output under its closed card (capped at `PREVIEW_LINES`, gone when done, not doubled when opened) and under
-  a folded run; the activity dots and how many animations ask for frames in each state (none when idle, over, or with
+  running command's card open on its output by itself (twelve rows, then a scroll; closed again when done; closed by a
+  click while it runs; open at the end when the user opened it; following the end until a wheel up in it, again after the wheel
+  back down) and under a folded run; a script card (`run_script`); a progress event measures its row only when the height
+  changed; the activity dots and how many animations ask for frames in each state (none when idle, over, or with
   animations off); the once-a-second redraw only while a clock counts; the work clock standing while an approval or a question
   waits; room beside a code block's language tag; a thread opened during its turn.
 - `design/motion.rs`: a hidden window, "Show animations" off and a frozen phase draw still; the Windows setting is readable;
@@ -660,8 +664,13 @@ light / dark switches, for a person to judge hover, press and focus by hand (the
   review added `a_running_turn_redraws_at_the_pace_of_what_moves`, `a_long_diff_line_wraps_inside_the_card` and
   `a_stopped_call_of_an_older_turn_does_not_run_again_when_a_new_turn_starts` to `thread/tests/activity.rs`.
 - `athena_tools` `shell::tests`: the live relay's trailing event (output printed just before a command goes quiet arrives
-  while it runs) and its bounded, whole-line tail.
-- Stories `thread-activity` (thinking, producing, running, folded) and `thread-tools-long`. The snapshot harness holds every
+  while it runs) and its bounded, whole-line tail. `live_tests.rs` (CP10.3) runs real children that print a line a second
+  through `terminal` (Git Bash and PowerShell, a Python child that is not `-u`) and `run_script` (PowerShell, Python, bash) and
+  asserts the first line is relayed well before the call ends; secrets masked in the relay; the throttle with output as fast as
+  a script can print it; an unfinished line shown after 300 ms without cutting a character. `the_reproduction_table` prints
+  the table (`-- --nocapture`).
+- Stories `thread-activity` (thinking, producing, running, folded), `thread-live-output` (a command's live output: twelve
+  rows with colours, waiting, a script) and `thread-tools-long`. The snapshot harness holds every
   animation at phase 0.4 (`motion::freeze`).
 - One story alone while working on it: `SNAPSHOT_ONLY=<part of its name>` with the snapshot test (a Bash environment
   variable); the full run (`check.ps1`) must not have it set.

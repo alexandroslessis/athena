@@ -1042,8 +1042,13 @@ impl ThreadModel {
             && let RowKind::Work(group) = &mut row.kind
             && let Some(e) = group.entries.iter_mut().find(|e| e.key == entry)
         {
-            e.open = !e.open;
-            if e.open {
+            if e.shown_open() {
+                // Closing: a running command's card, open on its live output, stays closed
+                // while it runs.
+                e.open = false;
+                e.closed_live = true;
+            } else {
+                e.open = true;
                 e.card.prepare_open();
             }
             self.toggled(ix, cx);
@@ -1783,8 +1788,18 @@ impl ThreadModel {
                 tool_id, message, ..
             } => {
                 if let Some((ix, entry)) = self.entry_of(tool_id) {
-                    self.with_entry(ix, entry, |e| e.card.progress(message));
-                    self.remeasure(ix, cx);
+                    // A row is measured again only when the live card's height changed: at most
+                    // twelve lines show, so a command that has printed more only moves the
+                    // list inside the card (CP10.3).
+                    let taller = self
+                        .with_entry(ix, entry, |e| {
+                            let changed = e.card.progress(message);
+                            changed && e.shown_open()
+                        })
+                        .unwrap_or(false);
+                    if taller {
+                        self.remeasure(ix, cx);
+                    }
                     cx.notify();
                 }
             }

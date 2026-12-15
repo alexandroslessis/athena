@@ -5,14 +5,19 @@
 //!
 //! Costs: a card draws what its model holds. Output is parsed when it arrives (`tools::Output`),
 //! never here; a command's output is a `uniform_list` (only the visible lines are built, whatever
-//! the length; it follows the tail while the command runs); a diff shows its first 60 lines; an
+//! the length); a diff shows its first 60 lines; an
 //! opened group draws its last 150 calls. Nothing here reads the core: clicks call the thread
 //! model, and "open the diff" / "open the screen" are actions the workspace answers.
 //!
-//! **Selecting** (CP8.6): what an opened card and a running card's preview show can be selected
-//! and copied (`crate::select`: one block per card body, one per preview; the heads are the
-//! open/close buttons and are not selectable). While a selection is in a running output the lines
-//! it was made in are held, and the card says so.
+//! **Live output** (CP10.3): a running command's card (`terminal`, `run_script`) opens by itself on
+//! its output, the last [`LIVE_LINES`] lines and then a scroll inside; the list follows the end
+//! until the user wheels up in it (`ToolEntry::pinned`), and the card closes to the usual one when
+//! the call ends unless the user opened it (`ToolEntry::shown_open`). The user can close it while
+//! it runs.
+//!
+//! **Selecting** (CP8.6): what an opened card shows can be selected and copied (`crate::select`:
+//! one block per card body; the heads are the open/close buttons and are not selectable). While a
+//! selection is in a running output the lines it was made in are held, and the card says so.
 //!
 //! t3code: `apps/web/src/components/chat/WorkLog.tsx` (the row: a 24 px line, a 16 px icon in a
 //! 24 px box, `text-sm` in `--secondary-label`, a 12 px chevron, `ms-7` details),
@@ -25,11 +30,13 @@
 
 use std::ops::Range;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::design::a11y::AccessibleExt as _;
 use gpui_kit::{
     AnyElement, App, ClipboardItem, ElementId, Entity, FontStyle, FontWeight, HighlightStyle, Hsla,
-    InteractiveElement as _, IntoElement, ParentElement as _, ScrollHandle, ScrollStrategy,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, ScrollEvent, ScrollHandle,
+    ScrollStrategy, Window,
     SharedString,
     StatefulInteractiveElement as _, Styled as _, UnderlineStyle,
     UniformListScrollHandle,
@@ -44,7 +51,9 @@ use super::ansi;
 use super::data::duration_label;
 use super::diff::{Diff, Kind as DiffKind, compact_count};
 use super::model::{Row, ThreadModel};
-use super::tools::{Detail, Node, Output, Screen, Status, Subtask, ToolCard, ToolKind};
+use super::tools::{
+    Detail, LIVE_LINES, Node, Output, Screen, Status, Subtask, ToolCard, ToolKind,
+};
 use super::work::{Footer, ToolEntry, WorkGroup};
 use super::{OpenDiffTab, OpenScreen};
 use crate::design::{
@@ -70,8 +79,6 @@ pub const MAX_LINES: usize = 16;
 pub const MAX_DIFF: usize = 60;
 /// An opened group draws its last calls only.
 pub const MAX_ENTRIES: usize = 150;
-/// A closed card of a running command shows the last lines of its output.
-pub const PREVIEW_LINES: usize = 5;
 /// A folded group shows at most this many of its running calls under its header.
 const PREVIEW_CALLS: usize = 3;
 /// A subtitle this short keeps its room; the title gives way first.
@@ -315,6 +322,8 @@ pub fn entry_view(
     let running = card.status == Status::Running;
     let failed = card.status == Status::Failed;
     let expandable = card.expandable();
+    // Open by the user, or a running command on its live output.
+    let open = e.shown_open() && expandable;
     let toggle = model.clone();
     let entry_key = e.key;
     let mono = cx.theme().mono_font_family.clone();
@@ -357,7 +366,7 @@ pub fn entry_view(
         .when(expandable, |d| {
             d.cursor_pointer()
                 .control(gpui_kit::Role::Button, card.title.clone(), palette.ring.hsla())
-                .aria_expanded(e.open)
+                .aria_expanded(open)
                 .hover(|s| s.bg(palette.accent.hsla()))
                 .on_click(move |_, _, cx| {
                     toggle.update(cx, |m, cx| m.toggle_entry(row_key, entry_key, cx))
@@ -446,7 +455,7 @@ pub fn entry_view(
                     .justify_center()
                     .text_color(palette.icon_muted.hsla())
                     .child(sized(
-                        if e.open {
+                        if open {
                             IconName::ChevronDown
                         } else {
                             IconName::ChevronRight
@@ -464,12 +473,7 @@ pub fn entry_view(
         .text_size(text::SM.size())
         .line_height(text::SM.line_height())
         .child(head)
-        .when(e.open && expandable, |d| {
-            d.child(body(model, row_key, e, &palette, dark, cx))
-        })
-        .when(!(e.open && expandable), |d| {
-            d.children(live_preview(model, e, &palette, dark, &mono, cx))
-        })
+        .when(open, |d| d.child(body(model, row_key, e, &palette, dark, cx)))
         .probe()
         .into_any_element()
 }
@@ -482,63 +486,6 @@ fn card_block(model: &Entity<ThreadModel>, kind: &str, entry: u64, cx: &App) -> 
         .home(read.selection_home())
         .on_begin(move |_, cx| started.update(cx, |m, cx| m.selection_started(cx)))
         .build(cx)
-}
-
-/// The end of a running command's output under its closed card, so it is seen as it arrives
-/// (finding 13); opening the card shows the whole tail the core sends.
-fn live_preview(
-    model: &Entity<ThreadModel>,
-    e: &ToolEntry,
-    palette: &Palette,
-    dark: bool,
-    mono: &SharedString,
-    cx: &App,
-) -> Option<AnyElement> {
-    if e.card.status != Status::Running {
-        return None;
-    }
-    let Detail::Command { output, .. } = &e.card.detail else {
-        return None;
-    };
-    let block = card_block(model, "live", e.key, cx);
-    // With a selection here these are the lines it was made in, not the newest.
-    let (part, lines, held) = block.lines("output", output.lines()?.clone());
-    let end = lines.iter().rposition(|l| !l.text.trim().is_empty())? + 1;
-    let start = end.saturating_sub(PREVIEW_LINES);
-    let key = e.key as usize;
-    Some(
-        div()
-            .id(("entry-live", key))
-            .ml(px(INDENT))
-            .mt(px(2.))
-            .mb(px(4.))
-            .min_w_0()
-            .child(
-                surface(("live", key), palette)
-                    .gap(px(0.))
-                    .overflow_hidden()
-                    .font_family(mono.clone())
-                    .children(
-                        (start..end)
-                            .map(|ix| line_view(&lines[ix], palette, dark, &block, part, ix)),
-                    )
-                    .when(held, |d| d.child(held_note(("live-held", key), palette, cx)))
-                    .probe(),
-            )
-            .probe()
-            .into_any_element(),
-    )
-}
-
-/// Under an output that a selection holds still while the command goes on writing.
-fn held_note(id: (&'static str, usize), palette: &Palette, cx: &App) -> AnyElement {
-    div()
-        .id(id)
-        .font_family(cx.theme().font_family.clone())
-        .text_color(palette.muted_foreground.hsla())
-        .child("New output is waiting: it shows when the selection is gone.")
-        .probe()
-        .into_any_element()
 }
 
 /// A call's text in full, wrapped, in a box that scrolls when it is very tall (finding 12).
@@ -709,7 +656,7 @@ fn body_inner(
                         block,
                         output,
                         &e.scroll,
-                        running,
+                        running.then_some(&e.pinned),
                         palette,
                         dark,
                         &mono,
@@ -783,7 +730,7 @@ fn body_inner(
                         block,
                         output,
                         &e.scroll,
-                        false,
+                        None,
                         palette,
                         dark,
                         &mono,
@@ -872,7 +819,7 @@ fn body_inner(
                             block,
                             result,
                             &e.scroll,
-                            false,
+                            None,
                             palette,
                             dark,
                             &mono,
@@ -1079,18 +1026,27 @@ fn line_view(
         .into_any_element()
 }
 
-/// The lines of `output` in a virtual list at most [`MAX_LINES`] tall.
+/// The lines of `output` in a virtual list at most [`MAX_LINES`] tall. `follow` is a running
+/// command's live output ([`LIVE_LINES`] tall): the list stays at its end while `pinned` is set;
+/// a wheel up inside it clears that, coming back to the bottom sets it again.
 fn output_block(
     id: (&'static str, usize),
     block: &Block,
     output: &Output,
     scroll: &UniformListScrollHandle,
-    follow: bool,
+    follow: Option<&Arc<AtomicBool>>,
     palette: &Palette,
     dark: bool,
     mono: &SharedString,
 ) -> AnyElement {
     let Some(lines) = output.lines().cloned() else {
+        // A running command that has printed nothing yet.
+        if follow.is_some() && output.is_empty() {
+            return div()
+                .text_color(palette.muted_foreground.hsla())
+                .child("Waiting for output...")
+                .into_any_element();
+        }
         // Not parsed yet (it parses as the card opens): the text alone, clipped.
         return div()
             .h(px(line_h()))
@@ -1102,7 +1058,7 @@ fn output_block(
     if lines.is_empty() {
         return div()
             .text_color(palette.muted_foreground.hsla())
-            .child(if follow {
+            .child(if follow.is_some() {
                 "Waiting for output..."
             } else {
                 "No output."
@@ -1110,10 +1066,14 @@ fn output_block(
             .into_any_element();
     }
     let n = lines.len();
-    // Under a selection the list stays where the reader has it.
-    if follow && !block.is_selected() {
+    // Under a selection, or after the reader wheeled up, the list stays where they have it.
+    if let Some(pinned) = follow
+        && pinned.load(Ordering::Relaxed)
+        && !block.is_selected()
+    {
         scroll.scroll_to_item(n - 1, ScrollStrategy::Bottom);
     }
+    let shown = if follow.is_some() { LIVE_LINES } else { MAX_LINES };
     block.scrolls(part, scroll.clone());
     let palette = *palette;
     let rows: Arc<Vec<ansi::Line>> = lines;
@@ -1126,12 +1086,12 @@ fn output_block(
                     .collect::<Vec<_>>()
             })
             .track_scroll(scroll)
-            .on_scroll(scroll::keep_list_wheel(scroll))
-            .h(px(n.min(MAX_LINES) as f32 * line_h()))
+            .on_scroll(follow_wheel(scroll, follow.cloned()))
+            .h(px(n.min(shown) as f32 * line_h()))
             .font_family(mono.clone())
             .probe(),
         )
-        .when(held && follow, |d| {
+        .when(held && follow.is_some(), |d| {
             d.child(
                 div()
                     .id(("output-held", id.1))
@@ -1141,6 +1101,30 @@ fn output_block(
             )
         })
         .into_any_element()
+}
+
+/// The wheel listener of an output list: the list keeps the wheel (`scroll::keep_list_wheel`) and,
+/// for a running command's, `pinned` says whether the list is at its end after the wheel moved it
+/// (it runs after the list scrolled itself). Scrolled up, the output stops following; back at the
+/// bottom, it follows again.
+fn follow_wheel(
+    scroll: &UniformListScrollHandle,
+    pinned: Option<Arc<AtomicBool>>,
+) -> impl Fn(&ScrollEvent, &mut Window, &mut App) + 'static + use<> {
+    let keep = scroll::keep_list_wheel(scroll);
+    let base = scroll.0.borrow().base_handle.clone();
+    move |event, window, cx| {
+        if let Some(pinned) = &pinned {
+            pinned.store(at_bottom(base.offset().y, base.max_offset().y), Ordering::Relaxed);
+        }
+        keep(event, window, cx);
+    }
+}
+
+/// Whether a list scrolled to `offset` (zero at the top, negative below) of at most `max` is at
+/// its end, or has nothing to scroll.
+fn at_bottom(offset: Pixels, max: Pixels) -> bool {
+    max <= px(0.) || -offset >= max - px(2.)
 }
 
 // --- diff -------------------------------------------------------------------------------------

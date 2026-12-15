@@ -180,6 +180,7 @@ register_stories![
     thread::TOOLS_GROUP,
     thread::TOOLS_LONG,
     thread::ACTIVITY,
+    thread::LIVE_OUTPUT,
     thread::TOOLS_FOOTER,
     header::THREAD_HEADER,
     details::THREAD_DETAILS,

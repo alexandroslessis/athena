@@ -42,7 +42,7 @@ const MAX_OUTPUT_CHARS: usize = 30_000;
 
 /// One `tool.progress` event at most per this interval per call (the `tool.progress`
 /// `_MIN_INTERVAL_S = 0.5`); the first update always passes.
-const RELAY_INTERVAL: Duration = Duration::from_millis(500);
+pub(crate) const RELAY_INTERVAL: Duration = Duration::from_millis(500);
 /// The relayed message is the accumulated output's tail, this many chars, so the clicked-open
 /// row shows the output growing without flooding the socket on a chatty build.
 const RELAY_TAIL_CHARS: usize = 4_096;
@@ -104,6 +104,56 @@ impl Relay {
         Some((self.bytes, self.text.clone()))
     }
 }
+/// One call's live output as `tool.progress` events (CP10.3): what `terminal` and `run_script`
+/// share, so every tool that runs a process streams the same way. The caller masks each piece
+/// before it is pushed (the masking depends on the tool: the command, or the script's words);
+/// the relay throttles ([`RELAY_INTERVAL`]) and keeps the tail. `flush` is also called by a timer
+/// while the call runs, so the last lines of a call that went quiet still go out.
+pub(crate) struct LiveRelay {
+    state: std::sync::Mutex<Relay>,
+    tool_call_id: String,
+    name: &'static str,
+    emit: Emitter,
+}
+
+impl LiveRelay {
+    pub(crate) fn new(tool_call_id: &str, name: &'static str, emit: &Emitter) -> Self {
+        Self {
+            state: std::sync::Mutex::new(Relay::default()),
+            tool_call_id: tool_call_id.to_string(),
+            name,
+            emit: emit.clone(),
+        }
+    }
+
+    /// Adds a masked piece (`bytes`: its size before masking) and sends an event if one is due.
+    pub(crate) fn push(&self, masked: &str, bytes: usize) {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(masked, bytes);
+        self.flush();
+    }
+
+    /// Sends the event that is due, if any.
+    pub(crate) fn flush(&self) {
+        let due = self
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .due(Instant::now());
+        if let Some((bytes, message)) = due {
+            self.emit
+                .emit(athena_agent::events::AgentEvent::ToolProgress {
+                    tool_call_id: self.tool_call_id.clone(),
+                    name: self.name.to_string(),
+                    progress: bytes as f64,
+                    message,
+                });
+        }
+    }
+}
+
 const HEAD_CHARS: usize = 10_000;
 const TAIL_CHARS: usize = 18_000;
 /// Output kept in memory per command; anything beyond is counted but dropped.
@@ -207,6 +257,9 @@ pub(crate) fn shell_env(scratch_dir: &Path) -> Vec<(&'static str, String)> {
         ("TERM", "dumb".into()),
         ("PYTHONUTF8", "1".into()),
         ("PYTHONIOENCODING", "utf-8".into()),
+        // A Python child writing into a pipe buffers its output by default: the live view would
+        // show nothing until it ends (CP10.3).
+        ("PYTHONUNBUFFERED", "1".into()),
     ]
 }
 
@@ -1060,34 +1113,13 @@ pub async fn terminal(
     // shows the output growing. Throttled to one per 500 ms (the `tool.progress`
     // `_MIN_INTERVAL_S`); the finished result's masking still runs on the whole output, so
     // a secret split across chunk boundaries can only flash in the relay, never in the result.
-    let relay = std::sync::Mutex::new(Relay::default());
-    let flush = || {
-        let Some((tool_call_id, emit)) = live else {
+    let relay = live.map(|(id, emit)| LiveRelay::new(id, "terminal", emit));
+    let on_chunk = |chunk: &str| {
+        let Some(relay) = &relay else {
             return;
         };
-        let due = relay
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .due(Instant::now());
-        if let Some((bytes, message)) = due {
-            emit.emit(athena_agent::events::AgentEvent::ToolProgress {
-                tool_call_id: tool_call_id.to_string(),
-                name: "terminal".to_string(),
-                progress: bytes as f64,
-                message,
-            });
-        }
-    };
-    let on_chunk = |chunk: &str| {
-        if live.is_none() {
-            return;
-        }
         let masked = crate::redact::redact_terminal_output(chunk, &args.command);
-        relay
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push(&masked, chunk.len());
-        flush();
+        relay.push(&masked, chunk.len());
     };
     let run = tools.shell.run(
         &args.command,
@@ -1106,7 +1138,11 @@ pub async fn terminal(
             tokio::select! {
                 biased;
                 result = &mut run => break result,
-                _ = tick.tick(), if live.is_some() => flush(),
+                _ = tick.tick(), if relay.is_some() => {
+                    if let Some(relay) = &relay {
+                        relay.flush();
+                    }
+                }
             }
         }
     };

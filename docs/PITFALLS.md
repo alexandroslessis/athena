@@ -570,6 +570,14 @@ The editor agent (`crates/acp`, `athena-acp.exe`, [docs/acp/](acp/README.md)):
   element its own unsynchronised timer (a quiet command measured 11 % of a core that way, 7 % shared). Draw them only while
   their work is in progress. A repeating timer must end itself when there is nothing to count
   (`ThreadView::tick`).
+- **Every process the agent starts has `PYTHONUNBUFFERED=1`** (`shell_env`, CP10.3): a Python child writing into a
+  pipe buffers its output until it ends, so its card showed nothing while it ran (measured: first line at the end, 4.1 s
+  of 4.1 s; at 0.1 s with the variable). The PowerShell host and Git Bash flush per line already: no change there.
+  `process_manage wait` returns at the end with the new lines; it has no live relay and its card is a generic one.
+- **A running command's card opens by itself** (`ToolEntry::shown_open`, `closed_live`; `terminal` and `run_script`):
+  a click on it while it runs closes it (it does not "open" it), and it stays closed until the call ends. A test that
+  clicks `entry-head` of a running command to open it now closes it. The output list's `pinned` flag is set by the wheel
+  listener (after the list moved: at the bottom or not), not by comparing offsets while a `scroll_to_item` is pending.
 - **The live output relay needs a trailing event** (`tools/src/shell.rs`): a throttle that only fires on new output
   holds the last lines of a command that then goes quiet. A program that buffers its output into a pipe (Python without
   `-u` / `PYTHONUNBUFFERED`) still shows nothing until it flushes, and a progress bar redrawn with `\r` alone shows when a
@@ -1386,7 +1394,9 @@ The editor agent (`crates/acp`, `athena-acp.exe`, [docs/acp/](acp/README.md)):
   one behind under `<data>/scratch/<session>/scripts/`; nothing sweeps it yet.
 - **One call, one process tree.** Timeout default 60 s, at most 600 s; the tree is killed on timeout,
   on the turn being stopped, when the call future is dropped and when the script ends (a script
-  that starts a server loses it). There is no background mode and no live output relay.
+  that starts a server loses it). There is no background mode. Its output is relayed live like the
+  terminal's (CP10.3: `shell::LiveRelay`, whole lines, masked with the script's own rule, an unfinished line
+  after 300 ms of quiet or once it passes 16 KB, never half a character); PowerShell's stderr is not relayed (CLIXML), it is in the result.
 - **Checking cost.** The analysis (hundreds of regexes) runs on a blocking thread: about a second per
   10 KB of script plus a few milliseconds per distinct line in a debug build, several times less in
   release. A script at the 64 KB limit costs a few seconds in debug; it never blocks a worker.

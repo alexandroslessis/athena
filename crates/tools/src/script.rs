@@ -21,8 +21,10 @@
 //!
 //! **Limits.** `code` at most 64 KB; `timeout` defaults to 60 s, at most 600 s; stdout and stderr
 //! are read up to a fixed cap each and the result is trimmed like the terminal's (head and tail,
-//! the whole text saved to a file whose path is in the result). No live output relay, no
-//! background mode: a script that starts something long-running is killed when it ends.
+//! the whole text saved to a file whose path is in the result). The output is relayed live as
+//! `tool.progress` events, the terminal's way (CP10.3: whole lines, masked, at most one event per
+//! 500 ms; PowerShell's stderr is not relayed, it comes wrapped in CLIXML). No background mode: a
+//! script that starts something long-running is killed when it ends.
 //!
 //! **Approval is an aid, not a sandbox.** See [`crate::script_guard`] and `docs/PITFALLS.md`.
 
@@ -384,25 +386,119 @@ struct Capped {
     read: Arc<parking_lot::Mutex<(Vec<u8>, usize)>>,
 }
 
-/// Reads a pipe to its end, keeping the first `cap` bytes and counting the rest.
-fn read_capped(mut reader: impl AsyncRead + Unpin + Send + 'static, cap: usize) -> Capped {
+/// The script's live output (CP10.3): what its pipes print, masked as the result is, relayed
+/// through the shared throttle of the terminal tool ([`shell::LiveRelay`]).
+struct ScriptRelay {
+    live: shell::LiveRelay,
+    /// How strongly the output is masked, decided once by the script's words ([`output_source`]).
+    source: crate::redact::Source,
+}
+
+impl ScriptRelay {
+    fn push(&self, text: &str) {
+        self.live
+            .push(&crate::redact::redact(text, self.source), text.len());
+    }
+}
+
+/// How long a line may stay unfinished before it is relayed as it is (a prompt, a progress dot).
+const PARTIAL_LINE_WAIT: Duration = Duration::from_millis(300);
+/// An unfinished line longer than this is relayed as it is without waiting for a pause: a
+/// progress bar redrawn with `\r` alone, printing without a break, would else be held (and kept
+/// in memory) until its first newline.
+const PARTIAL_LINE_MAX: usize = 16 * 1024;
+
+/// Reads a pipe to its end, keeping the first `cap` bytes and counting the rest. With a `relay`
+/// the output is also passed on as it arrives: whole lines, and a line that stays unfinished for
+/// [`PARTIAL_LINE_WAIT`] as it is (never cutting a character in two).
+fn read_capped(
+    mut reader: impl AsyncRead + Unpin + Send + 'static,
+    cap: usize,
+    relay: Option<Arc<ScriptRelay>>,
+) -> Capped {
     let read = Arc::new(parking_lot::Mutex::new((Vec::new(), 0usize)));
     let shared = read.clone();
     let task = tokio::spawn(async move {
         let mut chunk = vec![0u8; 64 * 1024];
+        let mut pending: Vec<u8> = Vec::new();
         loop {
-            match reader.read(&mut chunk).await {
-                Ok(0) | Err(_) => break,
-                Ok(n) => {
-                    let mut read = shared.lock();
-                    let keep = n.min(cap.saturating_sub(read.0.len()));
-                    read.0.extend_from_slice(&chunk[..keep]);
-                    read.1 += n - keep;
+            let waited = match &relay {
+                Some(_) if !pending.is_empty() => {
+                    tokio::time::timeout(PARTIAL_LINE_WAIT, reader.read(&mut chunk)).await
                 }
+                _ => Ok(reader.read(&mut chunk).await),
+            };
+            let n = match waited {
+                Ok(Ok(0) | Err(_)) => break,
+                Ok(Ok(n)) => n,
+                Err(_) => {
+                    if let Some(relay) = &relay {
+                        relay_pending(relay, &mut pending, true);
+                    }
+                    continue;
+                }
+            };
+            {
+                let mut read = shared.lock();
+                let keep = n.min(cap.saturating_sub(read.0.len()));
+                read.0.extend_from_slice(&chunk[..keep]);
+                read.1 += n - keep;
             }
+            if let Some(relay) = &relay {
+                pending.extend_from_slice(&chunk[..n]);
+                let long = pending.len() > PARTIAL_LINE_MAX;
+                relay_pending(relay, &mut pending, long);
+            }
+        }
+        if let Some(relay) = &relay {
+            relay_pending(relay, &mut pending, true);
         }
     });
     Capped { task, read }
+}
+
+/// Passes the complete lines of `pending` to the relay, and with `partial` also the unfinished
+/// one (up to the last whole character).
+fn relay_pending(relay: &ScriptRelay, pending: &mut Vec<u8>, partial: bool) {
+    let end = match pending.iter().rposition(|&byte| byte == b'\n') {
+        Some(at) => at + 1,
+        None if partial => 0,
+        None => return,
+    };
+    let end = if partial {
+        end + whole_chars(&pending[end..])
+    } else {
+        end
+    };
+    if end == 0 {
+        return;
+    }
+    let piece: Vec<u8> = pending.drain(..end).collect();
+    let text = String::from_utf8_lossy(&piece);
+    // Windows line ends are not shown twice, and a leading byte-order mark is not text.
+    let text = text.trim_start_matches('\u{feff}').replace("\r\n", "\n");
+    relay.push(&text);
+}
+
+/// How much of `bytes` can go out without cutting a UTF-8 character in two: all of it but an
+/// unfinished character at its end. Bytes that are not UTF-8 at all (a console code page) go out
+/// too, replaced when shown, rather than holding everything after them back.
+fn whole_chars(bytes: &[u8]) -> usize {
+    let n = bytes.len();
+    for back in 1..=n.min(4) {
+        let byte = bytes[n - back];
+        if byte & 0xC0 == 0x80 {
+            continue; // a continuation byte: its lead is further back
+        }
+        let needs = match byte {
+            0xF0.. => 4,
+            0xE0.. => 3,
+            0xC0.. => 2,
+            _ => 1,
+        };
+        return if needs > back { n - back } else { n };
+    }
+    n
 }
 
 async fn finished(capped: Capped) -> (String, usize) {
@@ -439,6 +535,11 @@ fn clip_middle(text: &str, head: usize, tail: usize) -> String {
 /// Passes that mask secrets in the output: a script that dumps the environment or reads a secret
 /// file gets the stronger one (the terminal's rule, by the words in the script).
 fn redact_output(output: &str, code: &str) -> String {
+    crate::redact::redact(output, output_source(code))
+}
+
+/// [`redact_output`]'s choice of passes for a script's text.
+fn output_source(code: &str) -> crate::redact::Source {
     let lower = code.to_lowercase();
     let dumps = [
         "env:", "environ", "getenv", "printenv", ".env", "id_rsa", ".netrc", "credentials",
@@ -446,12 +547,11 @@ fn redact_output(output: &str, code: &str) -> String {
     ]
     .iter()
     .any(|word| lower.contains(word));
-    let source = if dumps {
+    if dumps {
         crate::redact::Source::Assignments
     } else {
         crate::redact::Source::Output
-    };
-    crate::redact::redact(output, source)
+    }
 }
 
 fn powershell_driver(script: &Path) -> String {
@@ -613,14 +713,44 @@ pub(crate) async fn run_script(
         }
     };
     let mut killer = KillOnDrop::new(tree.clone());
-    let stdout = read_capped(stdout, MAX_STDOUT_BYTES);
-    let stderr = read_capped(stderr, MAX_STDERR_BYTES);
+    // Live output: stdout, and stderr too except PowerShell's, which comes wrapped in CLIXML (its
+    // errors are in the result at the end). One relay, so the two streams interleave in arrival
+    // order.
+    let relay = live.map(|(id, emit)| {
+        Arc::new(ScriptRelay {
+            live: shell::LiveRelay::new(id, "run_script", emit),
+            source: output_source(&code),
+        })
+    });
+    let stderr_relay = relay.clone().filter(|_| language != Language::PowerShell);
+    let stdout = read_capped(stdout, MAX_STDOUT_BYTES, relay.clone());
+    let stderr = read_capped(stderr, MAX_STDERR_BYTES, stderr_relay);
     let cancel = live.map(|(_, emit)| emit.cancel_token());
-    let outcome = tokio::select! {
-        biased;
-        status = child.wait() => Outcome::Exited(status),
-        _ = shell::stopped(cancel) => Outcome::Interrupted,
-        _ = tokio::time::sleep(timeout) => Outcome::TimedOut,
+    let outcome = {
+        let wait = async {
+            tokio::select! {
+                biased;
+                status = child.wait() => Outcome::Exited(status),
+                _ = shell::stopped(cancel) => Outcome::Interrupted,
+                _ = tokio::time::sleep(timeout) => Outcome::TimedOut,
+            }
+        };
+        tokio::pin!(wait);
+        // The trailing flush, as the terminal's: what the throttle held back goes out while the
+        // script is quiet.
+        let mut tick = tokio::time::interval(shell::RELAY_INTERVAL);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tokio::select! {
+                biased;
+                outcome = &mut wait => break outcome,
+                _ = tick.tick(), if relay.is_some() => {
+                    if let Some(relay) = &relay {
+                        relay.live.flush();
+                    }
+                }
+            }
+        }
     };
     // Whatever the script started goes with it; then the pipes end and the output is complete.
     tree.kill();
@@ -894,6 +1024,53 @@ mod tests {
 
     use crate::approval::ApprovalStore;
     use crate::{SessionToolsConfig, UserBridge};
+
+    // -- The live relay's pieces (CP10.3 review)
+
+    #[test]
+    fn an_unfinished_character_is_held_and_bytes_that_are_not_utf8_go_out() {
+        assert_eq!(whole_chars(b"abc"), 3);
+        assert_eq!(whole_chars("ab\u{e9}".as_bytes()), 4);
+        // The first byte of an e-acute alone, and the first two of a euro sign: held.
+        assert_eq!(whole_chars(b"ab\xc3"), 2);
+        assert_eq!(whole_chars(b"ab\xe2\x82"), 2);
+        assert_eq!(whole_chars("ab\u{1f600}".as_bytes()), 6);
+        // A code-page byte in the middle does not hold back what follows it.
+        assert_eq!(whole_chars(b"caf\xe9 ok"), 7);
+        assert_eq!(whole_chars(b""), 0);
+    }
+
+    /// A progress bar redrawn with `\r` and never a newline, printed without a pause, still
+    /// reaches the card before the pipe ends (and is not all kept in memory until then).
+    #[tokio::test]
+    async fn a_long_line_without_a_pause_is_relayed_before_its_end() {
+        use tokio::io::AsyncWriteExt;
+        let (events, mut received) = tokio::sync::mpsc::unbounded_channel();
+        let emit = Emitter::new(events, tokio_util::sync::CancellationToken::new());
+        let relay = Arc::new(ScriptRelay {
+            live: shell::LiveRelay::new("call", "run_script", &emit),
+            source: crate::redact::Source::Output,
+        });
+        let (mut writer, reader) = tokio::io::duplex(4096);
+        let capped = read_capped(reader, 1024, Some(relay));
+        for step in 0..2_000 {
+            writer
+                .write_all(format!("\rprogress {step:05} of 2000").as_bytes())
+                .await
+                .unwrap();
+        }
+        // Still open: no newline, no pause, yet something went out.
+        let event = tokio::time::timeout(Duration::from_secs(5), received.recv())
+            .await
+            .expect("an event before the pipe ends")
+            .unwrap();
+        let athena_agent::events::AgentEvent::ToolProgress { message, .. } = event else {
+            panic!("{event:?}");
+        };
+        assert!(message.contains("progress"), "{message:?}");
+        drop(writer);
+        capped.task.await.unwrap();
+    }
 
     // -- Fixtures
 

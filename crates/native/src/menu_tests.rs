@@ -381,19 +381,19 @@ fn a_drag_in_an_opened_cards_output_selects_and_copies_without_closing_the_card(
 }
 
 #[gpui_kit::test]
-fn selected_live_output_is_held_and_a_preview_row_does_not_open_the_card(cx: &mut TestAppContext) {
+fn selected_live_output_is_held_in_the_card_that_is_open_by_itself(cx: &mut TestAppContext) {
     let (mut cx, model) = thread(cx, Vec::new());
     command_call(&mut cx, &model);
     output(&mut cx, &model, "line 01\nline 02\nline 03");
     let head = first(&mut cx, "entry-head:");
     let body = head.replace("entry-head", "entry-body");
-    let held = head.replace("entry-head", "live-held");
+    let held = head.replace("entry-head", "output-held");
 
     let from = at_row(&mut cx, "line 02", 0);
     let to = at_row(&mut cx, "line 03", 7);
     drag(&mut cx, from, to);
     assert_eq!(selected(&mut cx).as_deref(), Some("line 02\nline 03"));
-    assert!(!there(&mut cx, &body), "selecting in the preview opens nothing");
+    assert!(there(&mut cx, &body), "a running command is open on its output by itself");
     assert!(!there(&mut cx, &held), "nothing new has arrived");
 
     output(&mut cx, &model, &numbered(30));
@@ -417,7 +417,7 @@ fn a_selection_whose_text_is_gone_from_the_screen_is_dropped(cx: &mut TestAppCon
     let to = at_row(&mut cx, "line 02", 7);
     drag(&mut cx, from, to);
     assert_eq!(selected(&mut cx).as_deref(), Some("line 01\nline 02"));
-    // The command ends: its running preview (where the selection was) goes away. Ctrl+C must
+    // The command ends: its open card (where the selection was) closes. Ctrl+C must
     // not copy text nobody sees any more.
     finished(&mut cx, &model, "line 01\nline 02\nline 03");
     frame(&mut cx);

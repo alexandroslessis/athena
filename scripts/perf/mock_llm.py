@@ -114,6 +114,30 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(b"0\r\n\r\n")
             self.wfile.flush()
             return
+        # "please count terminal" / "please count script": a call that prints a line a second for
+        # six seconds (the CP10.3 live check: the card must show the lines before the call ends).
+        # `terminal` runs a bash loop (the check needs Git Bash); `script` is a PowerShell
+        # `run_script`, which every Windows machine has.
+        # The runtime may add context after the prompt, so the words after "please count" decide.
+        if asked and "please count" in asked:
+            kind = (asked.split("please count", 1)[1].split() or ["terminal"])[0]
+            if kind == "script":
+                name, arguments = "run_script", {
+                    "language": "powershell", "timeout": 60,
+                    "code": "1..6 | ForEach-Object { \"tick $_\"; Start-Sleep -Seconds 1 }"}
+            else:
+                name, arguments = "terminal", {
+                    "command": "for i in 1 2 3 4 5 6; do echo tick $i; sleep 1; done", "timeout": 60}
+            send({"id": "mock", "object": "chat.completion.chunk", "created": created, "model": "mock",
+                  "choices": [{"index": 0, "finish_reason": None, "delta": {"tool_calls": [{
+                      "index": 0, "id": f"call_{REQUESTS}", "type": "function",
+                      "function": {"name": name, "arguments": json.dumps(arguments)}}]}}]})
+            send({"id": "mock", "object": "chat.completion.chunk", "created": created, "model": "mock",
+                  "choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]})
+            send("[DONE]")
+            self.wfile.write(b"0\r\n\r\n")
+            self.wfile.flush()
+            return
         # "please run slow": a terminal call that takes ten minutes; "please run big": one that
         # prints two million lines (to exercise Stop and huge outputs).
         if asked and ("please run slow" in asked or "please run big" in asked):

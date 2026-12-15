@@ -39,6 +39,8 @@ pub mod web;
 
 #[cfg(test)]
 mod blocking_tests;
+#[cfg(test)]
+mod live_tests;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

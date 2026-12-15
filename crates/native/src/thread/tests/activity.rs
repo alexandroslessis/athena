@@ -8,9 +8,9 @@ use serde_json::json;
 
 use super::*;
 use crate::design::motion::probe;
-use crate::thread::cards::{line_h, PREVIEW_LINES};
+use crate::thread::cards::line_h;
 use crate::thread::model::ThreadModel;
-use crate::thread::tools::{Detail, Status};
+use crate::thread::tools::{Detail, LIVE_LINES, Status};
 
 fn tool(id: &str, name: &str, args: serde_json::Value) -> CoreEvent {
     CoreEvent::ToolStarted {
@@ -222,27 +222,70 @@ fn empty() -> Rig {
 
 // --- live output (finding 13) -----------------------------------------------------------------
 
+/// The scroll position of a card's output list: (offset, largest offset), in pixels.
+fn list_position(rig: &mut Rig, entry: u64) -> (f32, f32) {
+    rig.read(|m, _| {
+        let RowKind::Work(g) = &m.rows().last().unwrap().kind else {
+            panic!("a work row")
+        };
+        let e = g.entries.iter().find(|e| e.key == entry).unwrap();
+        let base = e.scroll.0.borrow().base_handle.clone();
+        (base.offset().y.as_f32(), base.max_offset().y.as_f32())
+    })
+}
+
+fn at_end(rig: &mut Rig, entry: u64) -> bool {
+    let (offset, max) = list_position(rig, entry);
+    max > 0. && (-offset - max).abs() < 3.
+}
+
+/// A wheel over the middle of `name`.
+fn wheel_over(rig: &mut Rig, name: &str, dy: f32) {
+    let at = rig.layout().bounds(name).center();
+    rig.with_window(|window, cx| {
+        window.pointer_move(at, None, cx);
+        window.dispatch_event(
+            ScrollEvent {
+                position: at,
+                delta: ScrollDelta::Pixels(point(px(0.), px(dy))),
+                ..Default::default()
+            }
+            .to_platform_input(),
+            cx,
+        );
+    });
+}
+
+fn lines(n: usize) -> String {
+    (0..n).map(|n| format!("line {n} {}\n", "x".repeat(40))).collect()
+}
+
 #[core::prelude::v1::test]
-fn a_running_commands_output_shows_under_its_closed_card_capped_and_goes_when_done() {
+fn a_running_command_opens_on_its_live_output_and_scrolls_after_twelve_lines() {
     let mut rig = empty();
     rig.emit(started());
     rig.emit(tool("a", "terminal", json!({"command": "make"})));
     let (row, entry) = calls(&mut rig)[0];
-    let live = format!("live:{entry}");
-    assert!(rig.layout().get(&live).is_err(), "nothing printed yet");
+    // Open from the start, waiting for output; no second copy of it under the head.
+    rig.layout()
+        .check()
+        .inside(&format!("command:{entry}"), &format!("lane:{row}"))
+        .assert();
+    assert!(rig.layout().get(&format!("output:{entry}")).is_err(), "nothing printed yet");
     rig.emit(progress("a", "one\ntwo\n"));
-    let two = rig.layout().bounds(&live).size.height.as_f32();
-    let text: String = (0..40).map(|n| format!("line {n} {}\n", "x".repeat(200))).collect();
-    rig.emit(progress("a", &text));
+    let two = rig.layout().bounds(&format!("output:{entry}")).size.height.as_f32();
+    assert!((two - 2. * line_h()).abs() < 1., "{two}");
+    // Forty long lines: twelve rows tall, and the list is at its end.
+    rig.emit(progress("a", &lines(40)));
     let layout = rig.layout();
     layout
         .check()
-        .inside(&live, &format!("lane:{row}"))
-        .inside(&format!("entry-live:{entry}"), &format!("entry:{entry}"))
+        .inside(&format!("output:{entry}"), &format!("command:{entry}"))
+        .inside(&format!("command:{entry}"), &format!("lane:{row}"))
         .assert();
-    let many = layout.bounds(&live).size.height.as_f32();
-    let more = (PREVIEW_LINES - 2) as f32 * line_h();
-    assert!((many - two - more).abs() < 1., "capped: {two} then {many}");
+    let many = layout.bounds(&format!("output:{entry}")).size.height.as_f32();
+    assert!((many - LIVE_LINES as f32 * line_h()).abs() < 1., "{many}");
+    assert!(at_end(&mut rig, entry), "{:?}", list_position(&mut rig, entry));
     rig.read(|m, _| {
         let RowKind::Work(g) = &m.rows()[0].kind else {
             panic!("a work row")
@@ -252,16 +295,79 @@ fn a_running_commands_output_shows_under_its_closed_card_capped_and_goes_when_do
         };
         assert!(output.lines().unwrap().last().unwrap().text.starts_with("line 39"));
     });
-    // Opened: the whole tail in the output list, no second copy under it.
-    rig.click(&format!("entry-head:{entry}"));
-    assert!(rig.layout().get(&live).is_err());
-    rig.layout()
-        .check()
-        .inside(&format!("output:{entry}"), &format!("lane:{row}"))
-        .assert();
-    rig.click(&format!("entry-head:{entry}"));
+    // Done: the usual closed card, unless the user opened it.
     rig.emit(done("a", "terminal", ok_command()));
-    assert!(rig.layout().get(&live).is_err(), "the call is done");
+    assert!(rig.layout().get(&format!("command:{entry}")).is_err(), "closed again");
+}
+
+#[core::prelude::v1::test]
+fn the_live_output_follows_the_end_until_the_user_wheels_up_and_again_when_they_come_back() {
+    let mut rig = empty();
+    rig.emit(started());
+    rig.emit(tool("a", "terminal", json!({"command": "make"})));
+    let (_, entry) = calls(&mut rig)[0];
+    rig.emit(progress("a", &lines(30)));
+    assert!(at_end(&mut rig, entry));
+    // Up: it stays where it is while more arrives.
+    let list = format!("output:{entry}");
+    wheel_over(&mut rig, &list, 40.);
+    let (kept, _) = list_position(&mut rig, entry);
+    assert!(!at_end(&mut rig, entry), "the wheel moved the list");
+    rig.emit(progress("a", &lines(34)));
+    let (after, _) = list_position(&mut rig, entry);
+    assert!((after - kept).abs() < 3., "followed anyway: {kept} then {after}");
+    // Back down to the end: it follows again.
+    wheel_over(&mut rig, &list, -4000.);
+    assert!(at_end(&mut rig, entry));
+    rig.emit(progress("a", &lines(50)));
+    assert!(at_end(&mut rig, entry), "{:?}", list_position(&mut rig, entry));
+}
+
+#[core::prelude::v1::test]
+fn the_user_can_close_the_live_card_and_one_they_opened_stays_open_when_the_call_ends() {
+    let mut rig = empty();
+    rig.emit(started());
+    rig.emit(tool("a", "terminal", json!({"command": "make"})));
+    rig.emit(tool("b", "terminal", json!({"command": "test"})));
+    let all = calls(&mut rig);
+    let (first, second) = (all[0].1, all[1].1);
+    rig.emit(progress("a", "compiling\n"));
+    rig.emit(progress("b", "testing\n"));
+    // Both show their output; closing one is the user's, and stays while it runs.
+    assert!(rig.layout().get(&format!("output:{first}")).is_ok());
+    rig.click(&format!("entry-head:{first}"));
+    assert!(rig.layout().get(&format!("command:{first}")).is_err(), "closed by the user");
+    rig.emit(progress("a", "compiling\nlinking\n"));
+    assert!(rig.layout().get(&format!("command:{first}")).is_err(), "still closed");
+    assert!(rig.layout().get(&format!("output:{second}")).is_ok(), "the other one is not touched");
+    // Opening it again, it stays open at the end; the other one closes.
+    rig.click(&format!("entry-head:{first}"));
+    assert!(rig.layout().get(&format!("output:{first}")).is_ok());
+    rig.emit(done("a", "terminal", ok_command()));
+    rig.emit(done("b", "terminal", ok_command()));
+    // (The two calls are a folded group now: read what each entry says.)
+    let shown = |rig: &mut Rig| -> Vec<bool> {
+        rig.read(|m, _| {
+            let RowKind::Work(g) = &m.rows()[0].kind else {
+                panic!("a work row")
+            };
+            g.entries.iter().map(|e| e.shown_open()).collect()
+        })
+    };
+    assert_eq!(shown(&mut rig), [true, false], "opened by the user; the other one ended");
+}
+
+#[core::prelude::v1::test]
+fn a_progress_event_measures_the_row_only_when_the_card_changes_its_height() {
+    let mut card = crate::thread::tools::ToolCard::started("terminal", &json!({"command": "make"}));
+    assert!(card.progress("one\n"), "no rows, one row");
+    assert!(card.progress("one\ntwo\n"));
+    assert!(!card.progress("one\ntwo\n"), "the same two rows");
+    assert!(card.progress(&lines(12)));
+    assert!(!card.progress(&lines(40)), "twelve rows show; the rest scrolls inside");
+    assert!(!card.progress(&lines(41)));
+    card.finish(&ok_command(), false);
+    assert!(!card.progress("late\n"), "a finished card takes no more");
 }
 
 #[core::prelude::v1::test]
@@ -277,10 +383,48 @@ fn a_folded_run_shows_the_call_that_is_running_and_its_output() {
     assert!(layout.get(&format!("entry:{}", all[0].1)).is_err(), "folded");
     layout
         .check()
-        .inside(&format!("live:{}", all[1].1), &format!("lane:{}", all[1].0))
+        .inside(&format!("output:{}", all[1].1), &format!("lane:{}", all[1].0))
         .assert();
     rig.emit(done("b", "terminal", ok_command()));
     assert!(rig.layout().get(&format!("entry:{}", all[1].1)).is_err());
+}
+
+#[core::prelude::v1::test]
+fn a_script_is_a_command_card_that_shows_its_output_live_and_its_stderr_after() {
+    let mut rig = empty();
+    rig.emit(started());
+    rig.emit(tool(
+        "a",
+        "run_script",
+        json!({"language": "python", "code": "print(1)\nprint(2)"}),
+    ));
+    let (_, entry) = calls(&mut rig)[0];
+    rig.emit(CoreEvent::ToolProgress {
+        session_id: "s".into(),
+        tool_id: "a".into(),
+        name: "run_script".into(),
+        progress: 0.,
+        message: "1\n".into(),
+    });
+    assert!(rig.layout().get(&format!("output:{entry}")).is_ok());
+    rig.emit(done(
+        "a",
+        "run_script",
+        json!({"output": "1\n2", "stderr": "warning: x", "exit_code": 0, "language": "python"})
+            .to_string(),
+    ));
+    rig.read(|m, _| {
+        let RowKind::Work(g) = &m.rows()[0].kind else {
+            panic!("a work row")
+        };
+        let card = &g.entries[0].card;
+        assert_eq!(card.title, "print(1) \u{2026}");
+        let Detail::Command { output, command, .. } = &card.detail else {
+            panic!("a command")
+        };
+        assert_eq!(command, "print(1)\nprint(2)");
+        assert_eq!(&*output.raw, "1\n2\nwarning: x");
+    });
 }
 
 // --- the dots and what moves (findings 9, 11, 36) ---------------------------------------------

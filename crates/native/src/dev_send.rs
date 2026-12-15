@@ -8,6 +8,11 @@
 //! does not finish prints `dev-send: failed: <why>` and quits. No pointer or keyboard is used: the
 //! user's input is never touched.
 //!
+//! While the turn runs it also prints what the running command cards show (CP10.3, the live check
+//! `scripts/perf/native-live-output-check.ps1`): `dev-send: live <tool> lines=<n> open=<bool>`
+//! whenever a running command's output grows, and `dev-send: card <tool> <status> lines=<n>
+//! open=<bool>` for every command card when the turn has ended.
+//!
 //! `--dev-answer <choice>` (CP5.3, the approval check `scripts/perf/native-approval-check.ps1`):
 //! while the turn runs, whatever it asks is answered through the open thread's composer model
 //! (the same call the panel's buttons and keys make): an approval with `<choice>`, a question
@@ -22,6 +27,7 @@ use crate::model::{AppModel, Phase, Selection};
 use crate::thread::composer::ask::{Answer, Ask, Choice};
 use crate::thread::ThreadModel;
 use crate::thread::model::{RowKind, ThreadPhase};
+use crate::thread::tools::{Detail, Status};
 
 /// How long the whole drive may take.
 const DEADLINE: Duration = Duration::from_secs(120);
@@ -37,6 +43,30 @@ fn last_reply(thread: &Entity<ThreadModel>, cx: &App) -> Option<String> {
         .find(|r| matches!(r.kind, RowKind::Assistant { .. }))?
         .key;
     thread.copy_text(key, cx)
+}
+
+/// What the thread's command cards show: (tool name, status, output lines, drawn open).
+fn command_cards(thread: &Entity<ThreadModel>, cx: &App) -> Vec<(String, Status, usize, bool)> {
+    thread
+        .read(cx)
+        .rows()
+        .iter()
+        .filter_map(|row| match &row.kind {
+            RowKind::Work(group) => Some(group.entries.iter()),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|entry| match &entry.card.detail {
+            Detail::Command { output, .. } => Some((
+                entry.card.name.clone(),
+                entry.card.status,
+                // The raw text: a finished card has not parsed its lines while it is closed.
+                output.raw.lines().count(),
+                entry.shown_open(),
+            )),
+            _ => None,
+        })
+        .collect()
 }
 
 fn head(text: &str) -> String {
@@ -115,7 +145,17 @@ pub fn start(
         // composer's model while the panel is on screen (the dump of each panel is written first).
         let mut seen_live = false;
         let mut asked = std::collections::HashSet::new();
+        let mut shown_lines = 0;
         loop {
+            // A running command's card: its lines as they grow.
+            let running = cx.update(|cx| command_cards(&thread, cx));
+            if let Some((name, _, lines, open)) =
+                running.iter().rev().find(|c| c.1 == Status::Running)
+                && *lines != shown_lines
+            {
+                shown_lines = *lines;
+                eprintln!("dev-send: live {name} lines={lines} open={open}");
+            }
             if cx.update(|cx| thread.read(cx).is_live()) {
                 seen_live = true;
             } else if seen_live {
@@ -174,6 +214,9 @@ pub fn start(
                 return quit(cx);
             }
             tick().await;
+        }
+        for (name, status, lines, open) in cx.update(|cx| command_cards(&thread, cx)) {
+            eprintln!("dev-send: card {name} {status:?} lines={lines} open={open}");
         }
         let shown = cx.update(|cx| last_reply(&thread, cx));
         match &shown {

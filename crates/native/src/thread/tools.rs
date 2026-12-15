@@ -34,6 +34,9 @@ use serde_json::Value;
 
 use super::{ansi, diff};
 
+/// A running command's card shows this many lines of its output, then it scrolls inside.
+pub const LIVE_LINES: usize = 12;
+
 /// A card's family: what it looks like and which actions it has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToolKind {
@@ -52,7 +55,7 @@ impl ToolKind {
     /// The family of tool `name`.
     pub fn of(name: &str) -> Self {
         match name {
-            "terminal" => ToolKind::Command,
+            "terminal" | "run_script" => ToolKind::Command,
             "patch" | "write_file" => ToolKind::Edit,
             "read_file" => ToolKind::Read,
             "search_files" | "session_search" => ToolKind::Search,
@@ -359,15 +362,35 @@ impl ToolCard {
     }
 
     /// The live output of a running command: the tail so far (each progress event carries the
-    /// whole tail, a few kilobytes, at most twice a second). It is parsed at once: the closed
-    /// card shows its end too.
-    pub fn progress(&mut self, tail: &str) {
+    /// whole tail, a few kilobytes, at most twice a second). It is parsed at once, as the card is
+    /// open on it.
+    ///
+    /// Returns whether the card's drawn height may have changed: the rows it shows (at most
+    /// [`LIVE_LINES`]) are not the same as before, so only that row is measured again.
+    pub fn progress(&mut self, tail: &str) -> bool {
         if self.status != Status::Running {
-            return;
+            return false;
         }
+        let before = self.live_rows();
         if let Detail::Command { output, .. } = &mut self.detail {
             *output = Output::new(tail);
             output.ensure();
+        }
+        self.live_rows() != before
+    }
+
+    /// Whether this is a running command: its card opens on the live output.
+    pub fn is_live(&self) -> bool {
+        self.status == Status::Running && matches!(self.detail, Detail::Command { .. })
+    }
+
+    /// The rows the live output shows: its lines, up to [`LIVE_LINES`] (then it scrolls).
+    pub fn live_rows(&self) -> usize {
+        match &self.detail {
+            Detail::Command { output, .. } => output
+                .lines()
+                .map_or(0, |lines| lines.len().min(LIVE_LINES)),
+            _ => 0,
         }
     }
 
@@ -423,7 +446,16 @@ impl ToolCard {
         let args = &self.args;
         match self.kind {
             ToolKind::Command => {
-                let command = str_of(args, "command").unwrap_or_default();
+                // A script's text is its command (`run_script`: `code`); its language is the
+                // subtitle.
+                let command = str_of(args, "command")
+                    .or_else(|| str_of(args, "code"))
+                    .unwrap_or_default();
+                if self.name == "run_script"
+                    && let Some(language) = str_of(args, "language")
+                {
+                    self.subtitle = language.to_string();
+                }
                 self.title = first_line(command);
                 if command.lines().filter(|l| !l.trim().is_empty()).count() > 1 {
                     self.title.push_str(" \u{2026}");
@@ -647,7 +679,13 @@ impl ToolCard {
         match json {
             Some(v) => {
                 let text = str_of(v, "output").unwrap_or_default();
-                *output = Output::new(text);
+                // A script's stderr comes apart from its output: shown after it.
+                let text = match str_of(v, "stderr").filter(|e| !e.is_empty()) {
+                    Some(stderr) if text.is_empty() => stderr.to_string(),
+                    Some(stderr) => format!("{text}\n{stderr}"),
+                    None => text.to_string(),
+                };
+                *output = Output::new(&text);
                 self.exit_code = v.get("exit_code").and_then(Value::as_i64);
                 self.duration_ms = v.get("duration_ms").and_then(Value::as_u64);
                 if let Some(dir) = str_of(v, "cwd") {

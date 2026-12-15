@@ -486,9 +486,10 @@ open; closed with six lines at the end). Docs for the window: CHANGELOG 0.5.4 (u
 checklist below, PHASES status; FEATURES, GAPS (3.14) and the user guide were already true; the
 `athena` skill names no path or command this window changed.
 
-## Window 1 (v0.5.4): the user's checklist
+## Windows 1 and 2 (v0.5.4): the user's checklist
 
-In the app built from this branch (after the merge, your usual build).
+In the app built from this branch (after the merge, your usual build). Items 1 to 10 are window 1
+(CP10.1 to CP10.3); 11 to 20 are window 2 (CP10.4 to CP10.6), which ships in the same v0.5.4.
 
 1. **Context meter after a limit change.** In a thread whose model has a large window (e.g. 1M),
    send a message, open the thread details (the context meter), then **Settings ▸ Budget and limits
@@ -517,6 +518,51 @@ In the app built from this branch (after the merge, your usual build).
    script that writes to stderr shows it after the output when done.
 10. **A Python program from the terminal** (`python -c "..."` printing with sleeps) shows its lines
     live too, not only at the end.
+11. **Navigator over a long thread.** Open your longest thread (more than a page of messages). The
+    marks at the right edge of the conversation start at the very first message you typed, not at
+    the first one loaded. Hover the topmost mark: a card shows that message's first words. Click
+    it: older messages load (a moment) and the view lands on that message.
+12. **Compaction divider.** In a thread with some history, type `/compact` and send. When it is
+    done, the conversation shows a thin line "Context compacted: X to Y tokens · <time>" where it
+    happened; reopen the thread later (or after a restart): the line is still there. While it
+    compacts, the status lines carry a fold icon and no emoji.
+13. **Approval in Auto mode, short.** Set the mode to **Auto** and ask: "delete the build folder
+    with rm -rf build" (in a scratch project). The question drawer shows the command, then
+    **Agent says:** (what the agent says it does, when it gave one) and **Flagged:** recursive delete,
+    each on one line. Deny it.
+14. **Details.** In a thread that read a web page first (ask it to fetch any page, then to run
+    `rm -rf build`), the Flagged line ends "(untrusted content read)" and a **Details** toggle
+    opens the whole reason with the pages read. **Always allow** names only "recursive delete".
+15. **Check for updates, nothing on its own.** Start Athena and open **Settings > About**: the
+    **Updates** card says "Check for updates" and nothing has been asked yet (no network until you
+    press). Press **Check for updates**: "Asking GitHub...", then, with v0.5.4 itself the newest
+    release or not yet published, "Athena is up to date" ("You have the latest release" or "This
+    build (0.5.4) is newer than the latest release"). Offline, it reads "Could not update" with a
+    reason and **Try again**.
+16. **Download and install: honestly, not before a newer release exists.** The Download and
+    **Install and restart** steps need a published release newer than the running build, so they
+    cannot be tried against GitHub until v0.5.4 is published (and then only from a build that is
+    older than it). What you can do now: the tests (wiremock GitHub: newer, same, older, missing
+    file, bad hash, failed download) and `scripts/perf/installer-update-check.ps1` (a scratch
+    install that the installer updates while Athena runs; it refuses to run if Athena is installed
+    on this machine). After publishing v0.5.4, optionally: build this branch with the version in
+    `crates/native/Cargo.toml` set to 0.5.3 (do not commit it), run it with
+    `ATHENA_HOME=<a scratch folder>`, press **Check for updates**: "0.5.4 is available" with the
+    release notes (headings in bold, not larger than the title) and **Download**.
+17. **Download.** Press **Download**: a bar and "Downloading 0.5.4: X MB of Y MB (N%)"; close
+    Settings and reopen it: still going. Then "0.5.4 is ready to install", and the scratch data
+    folder's `updates` holds `Athena_0.5.4_x64-setup.exe` and its `.sha256`, nothing else.
+18. **Install and restart.** Press it: a question "Install 0.5.4 and restart?"; **Cancel** changes
+    nothing. Press again and accept: Athena closes, the installer opens on its progress page (no
+    welcome, components or folder pages), waits for Athena to be gone, installs over your installed
+    folder and ends on a page with **Start Athena** ticked; finish, and Athena 0.5.4 starts with your
+    threads.
+19. **The installer waits.** With Athena open, run any Athena installer by hand: its progress page
+    says "Waiting for Athena to close..." for up to 20 seconds; close Athena within that time and it
+    goes on by itself; leave it open and it asks Retry/Cancel as before.
+20. **The real first update** is the next release after v0.5.4: from 0.5.4, **Check for updates**
+    should offer it, download it, and install it as in 17 and 18 (RELEASING.md lists the asset
+    names the button relies on).
 
 ## CP10.4 — The message navigator over the whole thread; compaction shown in the timeline
 Model: Opus 5.5 (subagent)
@@ -869,3 +915,218 @@ baselines). `scripts/perf/native-approval-check.ps1` (own instance, `target\nati
 
 Left: a Details key (not asked for); edits still have no note (`write_file`/`patch` have no
 `description` argument; their reason is short and fixed, so nothing to explain).
+
+## CP10.6 — Check for updates
+Model: Sonnet 5.5 (subagent)
+
+### What was built
+
+1. **The core call** (`crates/core/src/update.rs`, `athena_core::update`, new `reqwest` dependency of
+   `athena_core`, the workspace's own line, so `Cargo.lock` gained one edge and no new crate).
+   `Updater::check(current)` asks `GET <api>/repos/alexandroslessis/athena/releases/latest`,
+   parses the tag as `x.y.z` (a pre-release or odd tag is an error), and answers `Check::Newer(Release)`,
+   `Same(version)` or `Older { latest }` (a build ahead of the latest release). A newer release must
+   carry `Athena_<v>_x64-setup.exe` and `Athena_<v>_x64-setup.exe.sha256` or it is
+   `UpdateError::MissingAsset` (never "up to date"). `Updater::new()` is the real GitHub (`https://api.github.com`,
+   downloads under `https://github.com/alexandroslessis/athena/releases/download/`);
+   `Updater::with_test_server(base)` takes a loopback `http://` base only (anything else is refused),
+   so a test cannot be aimed at the network. Every asset address must be HTTPS and start with
+   `<downloads>/<repo>/releases/download/<tag>/<name>`; redirects (GitHub's CDN) must stay on HTTPS
+   (a custom reqwest policy, at most five).
+2. **Download** `Updater::download(release, data_dir, progress)`: reads the SHA-256 file first (one
+   line `<64 hex>  <name>`, name must match when given), streams the installer to
+   `<data>\updates\<name>.part` hashing as it arrives (cap 1 GiB, short reads are errors), compares,
+   and only then renames to the final name and writes `<name>.sha256` beside it. Any failure removes the
+   `.part` and, when the call made the `updates` folder, the folder too. An earlier download's files
+   (names this module makes, nothing else) are swept when a new one starts. All async (reqwest
+   stream, `tokio::fs`).
+3. **Install** `update::install(path, data_dir)` (blocking; the model calls it from the background
+   executor): the path must be `updates\Athena_<x.y.z>_x64-setup.exe` (canonicalised parent),
+   its `.sha256` record must exist and the file is hashed again (a mismatch deletes both), then it starts
+   the installer with `/UPDATE`, `DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP`.
+4. **The app side.** `model/update.rs`: `UpdateState` (Idle, Checking, UpToDate, Available,
+   Downloading with atomics, Ready, Installing, Failed) in `AppModel` (so closing Settings does not
+   lose a download), with `check_for_updates`, `download_update`, `install_update`; a 250 ms ticker
+   repaints while downloading. `ModelEvent::InstallStarted` makes the workspace `cx.quit()`.
+   `SettingsApi` got `check_update`, `download_update`, `install_update` (core-backed and fixture twin,
+   the fixture's answers settable through `FixtureSettings::github()`). `settings/updates.rs` is the
+   Updates group of About (one row in each state; notes as a Markdown block cut at 3000 characters;
+   a `Meter` block as the progress bar). **Install and restart** is a `Confirm` ("Install 0.9.0 and
+   restart?"), accepted through `accept_confirm`. Nothing runs at start or on a timer (a test pins it).
+5. **The installer** (`installer/athena.nsi`): `EnsureNotRunning` waits up to 20 seconds (40 looks,
+   500 ms apart, one `DetailPrint`) before it shows Retry/Cancel (a silent run fails with exit code 2
+   as before); `/UPDATE` skips the welcome, components and folder pages (`MUI_PAGE_CUSTOMFUNCTION_PRE`
+   with `Abort`). The script stays ASCII (makensis reads it as ANSI).
+
+### Decisions I made (reviewer: say if you want them otherwise)
+
+- **Interactive installer, not silent.** "Install and restart" starts the installer visibly (with
+  `/UPDATE` it only shows the progress page and the finish page with "Start Athena" ticked). A silent
+  install would have no restart without extra code that cannot be tried here. So the button's
+  "restart" is the finish page's checkbox, one click.
+- Update state is in `AppModel`, not the Settings view, so a download survives closing Settings.
+- A finished download is kept in `updates\` (with its `.sha256` record) until the next download
+  replaces it; the app does not look for it at start (no automatic work), so after a restart the
+  user checks and downloads again.
+- The wait applies to every install, not only `/UPDATE` (a manual run with Athena open now waits
+  20 s before asking instead of asking at once). `docs/RELEASING.md` says so.
+- Release notes are the release body as Markdown, cut at 3000 characters with a pointer to the release page.
+
+### Tests
+
+- `athena_core` `update::tests` (14, wiremock GitHub): versions as numbers, loopback-only test
+  server, newer with notes and assets, same, older, missing installer, missing hash file, HTTP errors /
+  junk tag / pre-release / nothing listening, an address outside the repository and plain-http
+  refused, a verified download with progress and the files it leaves, bad hash deletes everything
+  (even the folder), a 500 on the installer leaves nothing (a pre-existing folder and a user's file stay),
+  a SHA-256 file for another file, an earlier download swept, `install`'s refusals.
+- `athena --lib` (settings tests): nothing checks until pressed; check -> available with notes -> Download
+  -> ready -> Install and restart asks -> Cancel does nothing; accepting starts the installer
+  and emits `InstallStarted`; up to date / build ahead; failures and "Try again"; a download's
+  progress text, bar and that it belongs to the model. `settings/updates.rs` unit tests (sizes, notes cut).
+- Gallery story `settings-updates` (idle, up-to-date, available, downloading, ready, failed; new baselines).
+- `scripts/perf/installer-update-check.ps1` (listed in `scripts/perf/README.md`): see below.
+
+### How the installer behaviour was verified
+
+NSIS is present (`%LOCALAPPDATA%\tauri\NSIS`). The script builds a 0.5.8 and a 0.5.9 installer from the
+debug exes into `target/claude/install-test` (the 0.5.9 exes carry one trailing byte so a replacement
+shows in the hash), installs 0.5.8 silently there, starts that `athena.exe` (`ATHENA_HOME` under the
+scratch folder), then `/S /UPDATE` of 0.5.9: after 5 s still waiting and nothing replaced; stopping the
+scratch Athena (what the app's quit does) lets it finish by itself, exit 0, 0.5.9 on disk, `athena-acp.exe`
+and `uninstall.exe` there; with Athena kept open a `/S` installer gives up after its wait with exit 2 and
+changes nothing; uninstall leaves no registry key or shortcut. All 20 checks passed. Before it ran, no
+Athena uninstall entry, Start menu shortcut or application-id key existed (the script refuses to run
+otherwise). **Not tried:** the visible `/UPDATE` page skipping (the pages only show in a non-silent
+run; the `Abort` in a page's pre-function is NSIS's documented way, but I did not click through it)
+and the button against a real GitHub release (none newer than the running version exists).
+
+### Snapshot differences
+
+`scripts/native/check.ps1`: build, `athena` tests, names and docs checks all ok; the snapshot step
+reports exactly **2 differences, both new stories with no baseline** (no existing baseline changed;
+no `-Update` was run, nothing accepted):
+
+- `target/claude/snapshots/settings-updates-t3-light.actual.png` (no `.diff.png`: new)
+- `target/claude/snapshots/settings-updates-t3-dark.actual.png` (new)
+
+I looked at the light one: six About pages side by side (idle "Check for updates"; "Athena is up to
+date" with a badge; "0.9.0 is available" with notes, Download primary; "Downloading..." with a bar
+at 36%; "ready to install" with "Install and restart"; "Could not update" with Try again). Nothing
+clipped; the dark one was not looked at. Accept both with `-Update` after review.
+
+### Docs
+
+`docs/user/getting-started.md` (new "Updating"), `docs/user/settings.md` (About row),
+`docs/RELEASING.md` (the wait, `/UPDATE`, the assets the button relies on, the scratch check),
+`FEATURES.md`, `scripts/perf/README.md`, `docs/native-ui/README.md` (module table), the module
+table in `crates/core/src/lib.rs`. `GAPS.md` had no item for updating (nothing to remove). The bundled
+`athena` skill mentions no installer path or command that changed, so it is unchanged. No CHANGELOG
+entry and no window checklist (the reviewer's, as asked). No `sessions.db` change.
+
+### For the reviewer
+
+1. **Security surface of `update.rs`:** the HTTPS and path-prefix checks (`asset`, `download_into`),
+   the redirect policy, that `with_test_server` cannot be pointed off loopback, and that `install`
+   only starts a file in `updates\` that matches its recorded hash (a file replaced between the
+   download and the press is caught; one replaced *during* the few milliseconds before `spawn`
+   is not: a TOCTOU window an unprivileged local attacker could in theory use, but they could then
+   replace `athena.exe` too).
+2. **The installer on a real update.** I could not click through `/UPDATE` page skipping or see the
+   finish page. Please run the installer once non-silently with `/UPDATE` on a scratch install
+   (`scripts/perf/installer-update-check.ps1` has the build lines) and try the real button on the
+   window's release.
+3. **`/UPDATE` skipping the components page** also skips the desktop-shortcut choice: an existing
+   desktop shortcut is kept (`.onInit` selects it), a new one is never offered on an update.
+4. **Install and restart closes the app at once** with `cx.quit()` after the installer started;
+   running turns stop. The question says so; a turn in progress does not block the button.
+5. **New dependency edge** `athena_core -> reqwest` (rule 1: a crate already in the lock file).
+6. **Weakest test:** the download's progress ticker (a 250 ms repaint loop) is not exercised by a
+   test (the fixture finishes at once); the progress text and bar are, from a set state.
+7. Release notes can contain Markdown the app's renderer does not know; it is the same renderer as
+   a skill's text, not checked on a real release body.
+
+### Visual check (Sonnet 5.5)
+
+- settings-updates-t3-light: expected — six About states side by side; Updates card rows aligned with the Licence card above, badges (New, Downloaded, Failed) coloured by status, Download primary, Check again secondary, progress bar 36% with disabled "Downloading..." button, Install and restart primary, error row with Try again. Minor: the notes block's "What's new" / "Fixed" headings are larger than the row title and the long notes are cut at the story's bottom edge (the 3000-char cut is not shown), so the clipping is unverified.
+- settings-updates-t3-dark: expected — same layout as light; bar, badges and buttons readable on the dark tokens, Failed badge amber.
+- thread-details-t3-light / dark: expected — Requests row ("100", "37", "1") aligned right under Context, same weight as sibling rows; the Requests-only card is fine.
+- thread-live-t3-light / dark: expected — footer "1.2k sent in total over 12 requests, 120 out · 10 tok/s · 6.4s" sits on one line after Retry / Branch from here; error and scroll-to-end panels intact.
+- thread-tools-group-t3-light / dark: expected — rows, live card with ANSI colours (pass/fail) and "running 1 more..." tail, stopped row in red; consistent in both themes.
+- thread-activity-t3-light / dark: expected — Thinking, live command cards with warning/Finished colouring readable, scrollbar and dots placed correctly.
+- thread-live-output-t3-light / dark: expected — live card with spinner, copy icon, (slow) and warning highlights, "Waiting for output..." state.
+- thread-compaction-t3-light / dark: expected — divider with "Context compacted: 231.4k to 40.2k tokens · 8:50 AM" centred between rules; the two compaction notices are aligned with their icons.
+- composer-reason-t3-light / dark: expected — "Agent says" and "Flagged" lines, Details expanded and collapsed, buttons right-aligned; the drawer tucks behind the composer as designed.
+
+### Review (Opus 5.5)
+
+Main had not moved; no merge. Read `update.rs`, its tests, `model/update.rs`, `settings/updates.rs`,
+the settings wiring, the installer and the scratch check by hand (no `/code-review` run on this
+worktree's diff).
+
+Verdict: sound, no exploitable hole found; the trust model (HTTPS, one repository, the published
+SHA-256, unsigned installers per Q7) is as planned. Checked and holding: plain `http://` only
+through the test constructor; release JSON never unwrapped (serde into `Option`s, size caps on the
+answer, the SHA-256 file and the installer); the installer's file name is built from the parsed
+version, never taken from JSON, so no path traversal; redirects are followed only over HTTPS, and
+only after the first address passed the repository check (GitHub's CDN host is reached by GitHub's
+own redirect, not by an address in the JSON); a failed download removes its `.part` and a folder it
+made; only `updates\` of the data folder is written; the installer is started with one fixed
+argument, no shell, detached (`DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP`; Athena runs in no job
+object, so quitting does not kill it; `CREATE_NO_WINDOW` would be wrong for a GUI installer);
+nothing runs by itself (a test pins it); the model reaches core only through `SettingsApi`, all
+calls on the background executor (rule 5: the hashing runs on a GPUI pool thread, not a tokio
+worker); a second Download or Install press is a no-op while one runs; no `sessions.db` change;
+`Cargo.lock` gains one edge (`athena_core -> reqwest`, the workspace's version).
+
+Findings and fixes:
+
+1. **Hash-to-start window (TOCTOU).** `install` hashed the file, closed it, then started it.
+   Fixed: it opens the installer with share mode read-only (nobody may write, rename or delete it),
+   hashes through that handle and keeps it until the process has started (then the image is mapped
+   and cannot change). Test `install_holds_the_installer_so_it_cannot_be_swapped_and_still_starts_it`
+   (no writer and no delete while held; a copy of `whoami.exe` named as an installer really starts).
+2. **The tag segment of a download address was loose.** `<prefix>/%2e%2e/<name>` passed (a URL
+   parser turns it back into `..`, still on github.com, but not the release path), and
+   `download()` only checked the prefix of a hand-built `Release`. Fixed: one `release_address`
+   check (tag a plain word of letters, digits, `.`, `-`, `_`, not all dots; then exactly the name; no
+   query or fragment), used by `check` and again by `download`, which also requires a canonical
+   `x.y.z` version and the `.sha256` name. Test `a_release_address_must_be_a_plain_tag_and_the_name_only`.
+3. **`with_test_server` was a public constructor in release builds.** Now `#[cfg(test)]`: a release
+   build has no path to plain HTTP.
+4. **Errors read badly.** A 404 or a rate limit said "Could not reach GitHub: GitHub answered 403
+   Forbidden", and an offline machine only "error sending request". Now: 404 says no release has
+   been published; 403/429 say it is GitHub's hourly limit, try later; unreachable keeps reqwest's
+   causes (DNS, connect, TLS) without the address. Test `a_missing_release_or_a_rate_limit_reads_as_such`.
+5. **A stalled download showed "Downloading..." for ever** (only a connect timeout, no cancel
+   button). Fixed with a 60-second read timeout. The size cap is now checked before a chunk is
+   written.
+6. **Visual: headings in the notes larger than the row title.** Fixed in `updates.rs`:
+   `flat_headings` shows `#`..`######` lines as bold lines (code fences left alone), so the shared
+   settings text style is untouched. Test `headings_in_the_notes_read_as_bold_lines_not_large_titles`.
+   Baselines `settings-updates-t3-light/dark` accepted after the fix.
+7. Docs: RELEASING.md still listed "an in-app updater" under "Not done" (fixed); the `athena` skill's
+   data-folder table gained `updates\`.
+
+Judged and left:
+
+- **The 3000-character cut in the story.** Not cheap: the cut note sits under about 3000 characters of
+  notes, far below the 560 px frame; the unit test pins the cut instead.
+- **The installer's 20-second wait applies to every install,** not only `/UPDATE`: acceptable (a
+  manual run with Athena open waits before it asks; a silent run still ends with exit 2).
+- **A download in flight when the app quits leaves its `.part`;** the next download sweeps it.
+- **"Install and restart" from a build that is not the installed copy** (a `target\` build) installs
+  into the registered folder and leaves the running build alone; harmless, not guarded.
+- Release notes use the thread's Markdown renderer: links open only `http(s)`/`mailto`, the same
+  exposure as model text.
+- Not run: the visible `/UPDATE` page skipping (needs clicking through an installer) and the button
+  against a real newer release (none exists until v0.5.4 is out): checklist items 16 to 20.
+
+Tests (CARGO_TARGET_DIR=target/claude): `athena_core` 248 passed (`update::tests` 17);
+`athena_runtime --test turns` 260 passed, 7 ignored; `athena-acp` 90 + 68; `athena --lib` 989
+passed, 3 ignored. `scripts/perf/installer-update-check.ps1`: all 20 checks passed (about two
+minutes; no Athena install existed before; registry and Start menu clean after).
+`scripts/native/check.ps1`: build, tests, names and docs checks ok; the snapshot step's only
+differences were the two new stories, accepted as `settings-updates-t3-light.png` and
+`settings-updates-t3-dark.png` (copied from the `.actual.png` after the heading fix; no other
+baseline touched).

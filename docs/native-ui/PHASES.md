@@ -20,7 +20,7 @@ Checkpoint by checkpoint history is in the git log (`native p<N> cp<x>: ...`), a
 | 7 | Athena screens: settings, memory, skills, staging, usage | done 2026-12-01 |
 | 8 | First run, polish, accessibility, the user's trial | done 2026-12-09 (trial ended: "these are fine, leave as is") |
 | 9 | Athena: rename, one app, docs, user guide, installer | done 2026-12-10 (CP9.1 to CP9.5 built and reviewed; released as v0.5.0) |
-| 10 | The backlog from real use (after v0.5.3) | in progress: window 1 (CP10.1 to CP10.3, v0.5.4) built and reviewed 2026-12-15, not yet merged or released; CP10.4 to CP10.12 open; four releases, v0.5.4 to v0.5.7 |
+| 10 | The backlog from real use (after v0.5.3) | in progress: windows 1 and 2 (CP10.1 to CP10.6) built and reviewed 2026-12-15, to ship together as v0.5.4 (the user's decision; no separate v0.5.5), not yet merged or released; CP10.7 to CP10.12 open |
 
 The finished app ships as **v0.5**.
 
@@ -241,7 +241,7 @@ allowance; ship as features land). Each window is three checkpoints and ends in 
 | Window | Release | Checkpoints | Theme |
 |---|---|---|---|
 | 1 | v0.5.4 | CP10.1 to CP10.3 | The bugs from real use: context numbers, the project move, live output |
-| 2 | v0.5.5 | CP10.4 to CP10.6 | Long threads and approvals; the update button (later windows install through it) |
+| 2 | v0.5.4 (merged with window 1, the user's decision; no separate v0.5.5) | CP10.4 to CP10.6 | Long threads and approvals; the update button (later windows install through it) |
 | 3 | v0.5.6 | CP10.7 to CP10.9 | Find, thread details speed, sidebar polish |
 | 4 | v0.5.7 | CP10.10 to CP10.12 | Files and skills: `@` mentions, the file tree, skill folders |
 
@@ -264,9 +264,9 @@ installed with it, and its own install path is tried on a real release once.
 | 10.1 | 1 | Context window, token numbers, requests row, tokens per second (done, reviewed) | M | Sonnet / Opus |
 | 10.2 | 1 | A thread stays in the project it was started in (done, reviewed) | S-M | Sonnet / Opus |
 | 10.3 | 1 | Live output of running commands (done, reviewed) | M | Sonnet / Opus |
-| 10.4 | 2 | The message navigator over the whole thread; compaction shown in the timeline | M | Opus / Opus |
-| 10.5 | 2 | Approval explanations in Auto mode: short and templated | S | Sonnet / Opus |
-| 10.6 | 2 | Check for updates | M | Sonnet / Opus |
+| 10.4 | 2 | The message navigator over the whole thread; compaction shown in the timeline (done, reviewed) | M | Opus / Opus |
+| 10.5 | 2 | Approval explanations in Auto mode: short and templated (done, reviewed) | S | Sonnet / Opus |
+| 10.6 | 2 | Check for updates (done, reviewed) | M | Sonnet / Opus |
 | 10.7 | 3 | Ctrl+F: find in the thread | M | Opus / Opus |
 | 10.8 | 3 | Thread details: open faster; the editor logos (PyCharm) | M | Sonnet / Opus |
 | 10.9 | 3 | Sidebar and title bar polish: buttons, ages, row highlight, the alpha mark | S-M | Sonnet / Opus |
@@ -627,3 +627,6 @@ story. Docs: the user guide's skills page and the `athena` skill.
   standalone NSIS installer).
 - 2026-12-15: Phase 10 ships in four release windows, all 0.5.x (v0.5.4 to v0.5.7), three
   checkpoints each, rather than one v0.6.0 at the end; Q1 to Q8 answered (Phase 10's decisions).
+- 2026-12-15 (later): windows 1 and 2 ship together as v0.5.4 (CP10.1 to CP10.6); v0.5.5 is not
+  released on its own. The later windows keep their order; their release numbers move up by one
+  when they ship.

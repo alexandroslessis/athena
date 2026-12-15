@@ -25,6 +25,28 @@
   and a Python program run by a command showed its output only at the end (Python is now always
   unbuffered); a script's card is now a command card with its language and its errors after the
   output. A background process's output (`process_manage`) is still shown only when the wait ends.
+- **The message navigator covers the whole thread.** The marks at the right of a long thread now
+  stand for every message you typed, from the first, not only the ones loaded so far; hovering an
+  older one shows its first words, and a click reads the older pages in and scrolls to it.
+- **Compaction shows in the timeline.** Where the context was compacted (by itself or with
+  `/compact`), the conversation has a divider: "Context compacted: 231.4k to 40.2k tokens" with
+  its time (and date, when it was another day). The live lines while it compacts carry a fold icon
+  and no emoji (the editor agent shows the same plain words).
+- **Approval questions are short.** In Auto mode, a command that needs your yes is explained in two
+  lines: **Agent says:** what the agent says the command does (a new optional `description`
+  argument of `terminal` and `run_script`, at most 64 characters), and **Flagged:** why it was
+  stopped (at most 96). Everything else (which web pages or files the turn read, every flagged
+  pattern of a script) is behind **Details**. A flag found twice is named once, and **Always
+  allow** names only the kind of command. The editor agent's permission card uses the same text.
+- **Check for updates.** **Settings > About > Updates** has a **Check for updates** button; nothing
+  is checked by itself. It asks GitHub for the latest release of Athena and shows "Athena is up to
+  date" or "<version> is available" with the release notes. **Download** fetches the installer into
+  `%APPDATA%\athena\updates` with a progress bar and checks it against the SHA-256 file published
+  with the release (a mismatch, or a download that fails, leaves nothing behind). **Install and
+  restart** asks once more, checks the file again, starts the installer and closes Athena. The
+  installer now waits up to 20 seconds for a running Athena (or editor agent) to exit before it asks
+  you to close it, and with `/UPDATE` skips straight to installing over the last install. The
+  installers are not signed: the hash proves the file is the published one, not who built it.
 
 ## 0.5.3 (unreleased)
 

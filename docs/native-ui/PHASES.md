@@ -1,7 +1,7 @@
 # Athena's native interface, phase by phase
 
-What each phase of [README.md](README.md) built, the last being Phase 9. Checkpoint by
-checkpoint history is in the git log (`native p<N> cp<x>: ...`), and the phase's working note is
+What each phase of [README.md](README.md) built, up to Phase 9, and the plan of Phase 10.
+Checkpoint by checkpoint history is in the git log (`native p<N> cp<x>: ...`), and the phase's working note is
 `docs/native-ui/progress/phase-<N>.md` while the phase is open. Read README.md first, then
 [AGENTS.md](../../AGENTS.md), [docs/ARCHITECTURE.md](../ARCHITECTURE.md),
 [docs/TESTING.md](../TESTING.md) and [docs/PITFALLS.md](../PITFALLS.md).
@@ -20,6 +20,7 @@ checkpoint history is in the git log (`native p<N> cp<x>: ...`), and the phase's
 | 7 | Athena screens: settings, memory, skills, staging, usage | done 2026-12-01 |
 | 8 | First run, polish, accessibility, the user's trial | done 2026-12-09 (trial ended: "these are fine, leave as is") |
 | 9 | Athena: rename, one app, docs, user guide, installer | done 2026-12-10 (CP9.1 to CP9.5 built and reviewed; released as v0.5.0) |
+| 10 | The backlog from real use (after v0.5.3) | planned 2026-12-15; CP10.1 to CP10.12 open; target v0.6.0 (proposed) |
 
 The finished app ships as **v0.5**.
 
@@ -221,6 +222,384 @@ pass at the end of CP9.5 (since CP9.5 there are none).
 6. The phase's last checkpoint: a visual check looks at every screen that shows the name or the icon
    (both themes), the whole-phase user checklist is written, and the user decides about the
    release.
+
+## Phase 10: The backlog from real use (after v0.5.3)
+
+The user's list of fixes and features from daily use, collected 2026-12-15 and investigated
+(read-only) against the code at `76e8c66`. Worktree `athena-n10`, branch `native/p10-backlog`,
+progress note `phase-10.md` in `docs/native-ui/progress/` (made by the first checkpoint). Target
+release: **v0.6.0** (proposed: the update button and the new panes are more than a patch). No
+checkpoint changes the `sessions.db` schema
+(rule 4): new data goes to side files or is derived from what the store already holds; a
+checkpoint that finds it needs a schema change stops and asks.
+
+**Already done, not in this phase:** the queued message folding like a sent one, and `/compact` in
+the app's message box (both v0.5.3, `c341bb6`). `/compact` in the editor agent stays GAPS 3.13,
+with F1.
+
+**Order and lanes.** The checkpoints run in the order below, one at a time in the phase's worktree
+(the checkpoint skill). Data and correctness bugs come first. Dependencies: CP10.4 needs CP10.3
+(the find bar jumps to unloaded messages with CP10.3's jump); CP10.7 comes after CP10.1 (both edit
+`thread/details.rs`); CP10.8 after CP10.2 (both edit the sidebar). The rest only share
+`docs/user/`, FEATURES.md and GAPS.md. If the user wants two lanes, CP10.5, CP10.9 to CP10.12 are
+the ones that can run in a second worktree beside the others.
+
+| CP | What | Size | Implement / review |
+|---|---|---|---|
+| 10.1 | Context window, token numbers, requests row, tokens per second | M | Sonnet / Opus |
+| 10.2 | A thread stays in the project it was started in | S-M | Sonnet / Opus |
+| 10.3 | The message navigator over the whole thread; compaction shown in the timeline | M | Opus / Opus |
+| 10.4 | Ctrl+F: find in the thread | M | Opus / Opus |
+| 10.5 | Live output of running commands | M | Sonnet / Opus |
+| 10.6 | Approval explanations in Auto mode: short and templated | S | Sonnet / Opus |
+| 10.7 | Thread details: open faster; the editor logos (PyCharm) | M | Sonnet / Opus |
+| 10.8 | Sidebar and title bar polish: buttons, ages, row highlight, the alpha mark | S-M | Sonnet / Opus |
+| 10.9 | `@` mentions over every file of every project folder | S | Sonnet / Opus |
+| 10.10 | File tree: hidden files and the right-click menu | M | Sonnet / Opus |
+| 10.11 | Skills from other folders (`~/.agents/skills` and others) | S | Sonnet / Opus |
+| 10.12 | Check for updates | M | Sonnet / Opus |
+
+### CP10.1: Context window, token numbers, requests row, tokens per second (M)
+
+What the user saw: after about 220k tokens with `glm-5.3-flash` (1M window, found correctly), they
+set the provider's request limit to 800 in Settings; on closing Settings the context meter's window
+dropped to 256k and showed the context full, the agent kept working with no visible compaction, and
+setting the window to 1M by hand then showed 750k used, 15 seconds later. Separately, a turn's
+footer said "6.3m in, 76k out over 37 requests" while the thread details said "231.1k".
+
+Root causes found:
+
+- **The 256k:** `crates/native/src/settings/backend.rs` (`apply`) calls
+  `Core::forget_model_facts` after `Op::EndpointLimit` (and after saving, deleting or activating an
+  endpoint). That empties the whole model-facts cache (`crates/core/src/settings.rs`), so
+  `Core::known_context` returns `None` until something asks the provider again: the meter
+  (`usage_snapshot` in `crates/core/src/usage.rs`) falls back to `FALLBACK_CONTEXT` (256k), and
+  every later turn's `TurnOptions::context_length` is `None`, so the runtime compresses against its
+  own `DEFAULT_CONTEXT_LENGTH` of 128k (`crates/runtime/src/compress.rs`). A daily limit says
+  nothing about a model's window.
+- **The 750k:** not yet explained. The meter clamps `used` to the window (`used.min(context_max)`
+  in `usage_snapshot`), so the 256k display hid the real figure; with the window then 128k, the
+  runtime should have compacted. The implementer reproduces it in a core test first (a mock
+  provider whose prompt sizes grow, a limit change between turns) and finds where 750k came from
+  (`note_context` in `crates/core/src/turns.rs` takes every `AgentEvent::Usage`: check whether
+  compression's or another side request's usage reaches it, and whether compaction failed silently
+  under the 128k window) before fixing it.
+- **The two numbers** are different things by design (CP8.2 finding 17, v0.5.1): the footer adds up
+  every request's whole prompt (`thread/work.rs`, `Usage::label`), the meter is the last request's
+  prompt against the window (`thread/details.rs`, `context_tooltip`). The labels do not say so
+  plainly enough.
+
+Steps:
+
+1. Settings no longer empties the whole cache: `EndpointLimit` forgets nothing; saving an endpoint
+   forgets only that provider's facts, and only when its address or window changed; after a forget
+   the facts are asked again in the background (`model_facts`) and the meter shows the last known
+   window until the answer comes, never the 256k fallback for a model whose window was known.
+2. The 750k: reproduced, explained in the progress note, fixed. The meter never shows a number that
+   was not one request's prompt of this session's own loop, and does not clamp silently: above the
+   window it says so ("over the window") rather than showing a full bar of a smaller number.
+3. The footer's words say what is added up: "6.3M sent in total over 37 requests, 76k out" (the
+   exact words decided in the review against t3code's footer), its tooltip as today; the meter's
+   tooltip keeps "last request".
+4. A **Requests** row in the thread details, under the context row: "100 requests", the session's
+   model requests from the store's usage totals (`usage_totals(id).calls`; subagents and side jobs
+   counted or not, said in the tooltip), refreshed with the meter. No maximum, no bar.
+5. **Tokens per second** in the turn's footer ("… · 100 tok/s"): the turn's output tokens over its
+   generation time. `CoreEvent::Usage` gets the call's seconds (an additive field; the core already
+   computes them for `note_generation`); a turn with no timing shows none.
+
+Tests: core tests for each root cause (a limit change keeps the window; the 750k case); `work.rs`
+label tests with the new words and tok/s; a details layout assertion and story for the Requests
+row; `cargo test -p athena_core`, `cargo test -p athena_runtime --test turns`,
+`scripts/native/check.ps1`. Docs: the user guide's thread details and usage pages.
+
+Review focus: no turn's options change mid-turn (rule 6); nothing in the meter path blocks an async
+worker (rule 5); the footer and the meter agree on a one-request turn.
+
+### CP10.2: A thread stays in the project it was started in (S-M)
+
+What the user saw: two projects with the same primary folder; a thread started in one moved to the
+other once its first message was sent.
+
+Root cause: the sidebar places a session by `projects.json` membership first, else by folder
+(`project_for_path` in `crates/store/src/projects.rs`, the project with the longest folder holding
+the session's folder; with two equal folders, whichever `max_by_key` keeps). Membership is recorded
+only for scratch sessions and branches (`crates/core/src/sessions.rs`), so a thread of a project
+with a folder is placed by folder alone. The runtime does the same when it names the project's
+other folders in the system prompt (`project_for_path` in `crates/runtime/src/lib.rs`), so that
+thread's prompt can name the wrong project's folders too.
+
+Steps:
+
+1. Creating a session from a project's draft records its membership (`ProjectData::set_member`,
+   `crates/core/src/project_data.rs`) for every project, not only folderless ones; moving a thread
+   to another project updates it; deleting a project prunes it (already so).
+2. The runtime's prompt uses the session's recorded project when there is one, folder matching
+   otherwise. The prompt is built once per session, so this is not a rule 6 change.
+3. Threads made before this (no membership) keep today's placement; nothing is migrated.
+
+Tests: core tests (two projects with one folder; a thread made in the second stays there across a
+reload; the prompt names the second's folders); a sidebar test placing it. Docs: the user guide's
+projects page (a folder can be in two projects; a thread stays where it was started).
+
+### CP10.3: The message navigator over the whole thread; compaction shown in the timeline (M)
+
+What the user saw: in a long session (it had a compaction) the navigator's lines at the left
+disappeared; scrolling up brought them back a few at a time, all of them at the top. Also: is a
+compaction visible, and the icon beside "Compacting context" should change.
+
+Root cause: the navigator (`thread/navigator.rs`) draws one mark per user message among the rows
+loaded so far, and history loads in pages, newest first (`thread/model.rs`, `PAGE`,
+`load_older`). A compaction makes it worse: the `compacted` status sets `live.rewritten`, the thread
+reloads its newest page, and the older rows (and their marks) are gone until scrolled back. The
+compaction itself is shown, as a notice row from `CoreEvent::Status` (`crates/core/src/stream.rs`:
+"🗜️ Compacting context — …", then "✓ Context compaction complete"), but only live: it is not in the
+history, so it disappears with that reload or a reopen.
+
+Steps:
+
+1. A core call returns the thread's user messages as a light index (position and first words), read
+   blocking off the UI thread; the navigator draws from it, so every mark shows from the start.
+2. A jump to a message that is not loaded loads older pages until it is, then scrolls to it
+   (`ThreadModel::scroll_to_row` grows into a jump by message). CP10.4 uses this.
+3. A compaction leaves a lasting divider in the timeline ("Context compacted: 231k to 40k tokens",
+   with the time), derived from what the store already holds (the summary message compression
+   writes), not a new table. The live notice uses a Lucide icon of ours (e.g. `fold-vertical` or
+   `minimize-2`, decided with the visual check) instead of the emoji, which goes from the status
+   text (the ACP agent's text keeps a plain word).
+
+Tests: navigator tests over an index longer than the loaded rows; a model test that jumps to an
+unloaded message; a core test that a compacted thread's history shows the divider; stories and
+snapshots for the divider and the new notice, both themes. Docs: the user guide's thread page.
+
+### CP10.4: Ctrl+F, find in the thread (M)
+
+The user's ask: Ctrl+F in a thread searches it as one continuous text, reasoning and tool calls
+left out.
+
+Steps:
+
+1. A find bar over the timeline (Ctrl+F; Enter and Shift+Enter, F3 and Shift+F3 for next and
+   previous, Esc closes), with "3 of 17" and case sensitivity as a toggle, in the look of the
+   panel's finder; the key goes into `crates/native/src/keymap.rs` (the shortcuts page is checked
+   against it).
+2. The search runs in the core over the whole transcript (user and assistant text; not reasoning,
+   tool calls or tool output), off the UI thread, so unloaded pages are found too; a result jumps
+   with CP10.3's jump.
+3. The matches are highlighted in the message text. GPUI Kit's markdown may not take a highlight
+   range: the implementer checks first; if it does not, the fallback (the matched message
+   flashes and the match line is shown in the find bar) is written down and the review decides.
+
+Tests: core search tests (case, across messages, excluded kinds); find bar layout assertions and a
+story; a keyboard test; `scripts/native/check.ps1`. Docs: the user guide's shortcuts and thread
+pages.
+
+### CP10.5: Live output of running commands (M)
+
+What the user saw: a request to run a PowerShell script counting to 60 with a one-second sleep
+showed only the tool call's JSON, then after a minute the whole output at once. They want a live
+view of the terminal while a long script runs.
+
+What exists: the `terminal` tool streams (`crates/tools/src/shell.rs`: each chunk masked and sent as
+`AgentEvent::ToolProgress`, at most every 500 ms), the core passes it on as
+`CoreEvent::ToolProgress`, and the card takes it only for a command card
+(`ToolCard::progress` in `thread/tools.rs` fills `Detail::Command`). Likely causes, to confirm by
+reproducing first: the call went through another tool (`run_script`, `crates/tools/src/script.rs`,
+which has no live output, or a background process) whose card shows its arguments; and child
+processes that buffer when their output is a pipe (Python without `-u`, some PowerShell hosts).
+
+Steps:
+
+1. Reproduce with the mock model (`scripts/perf/mock_llm.py`) asking for each tool that runs
+   things (`terminal`, `run_script`, a background process), and write down which show output live.
+2. Every tool that runs a process streams the same way (`run_script` gets the shell's chunk relay);
+   children get `PYTHONUNBUFFERED=1` and the PowerShell host's output flushed per line.
+3. A running command's card opens on its live output by default: the last lines (about 12, then it
+   scrolls inside), ANSI colours (`thread/ansi.rs`), following the end unless the user scrolled up;
+   it closes to the usual card when the call ends, unless the user opened it.
+4. A live check: `scripts/perf/` gets a check that runs a counting command against the mock model
+   and asserts the card's output grows before the call ends (listed in `scripts/perf/README.md`).
+
+Review focus: secrets still masked in the relay; the throttle holds with fast output; the timeline
+does not re-measure every row on each progress event.
+
+### CP10.6: Approval explanations in Auto mode: short and templated (S)
+
+What the user saw: in Auto mode, the explanation in an approval request is too long and sometimes
+hard to understand.
+
+What exists: the approval drawer (`thread/composer/panel.rs`) shows `approval.reason`, from
+`CommandApproval`'s description (`crates/core/src/questions.rs`), built in the tools' approval
+policy (`crates/tools/src/approval.rs`: the flagged pattern's description, and in Auto the smart
+reviewer, whose prompt asks for one word, so it adds no text of its own). The implementer first
+finds exactly what goes into the shown text in Auto mode (flagged kinds joined, taint notes, the
+model's own words) and collects real examples, then:
+
+1. A template for what the user reads: one line saying what the command does ("Deletes the
+   `build` folder"), one line why it was stopped ("Flagged: recursive delete"), at most about 160
+   characters, the full detail behind a "Details" toggle.
+2. Where the model writes part of it (a tool argument), its schema in `prompts/tools/` gets the
+   template and a length limit. A schema change reaches only new sessions (rule 6).
+
+Tests: approval tests on the built text (length, template, nothing lost behind "Details"); the
+drawer's story with a long reason. Docs: the user guide's modes and permissions page.
+
+### CP10.7: Thread details, faster; the editor logos (M)
+
+What the user saw: opening an existing thread, the context meter shows at once and the "Open in"
+row and the git rows 1 to 2 seconds later. In "Open in", PyCharm has no logo (t3code shows it).
+
+Root causes found: the header's data (`header_info` in `crates/native/src/model/backend.rs`) is
+one read of the store record and `git_state`, which runs `git::repo_status` and, with changes,
+`git_review::review_list` (several git processes, slow on Windows); the card waits for all of it.
+The logos: `logo()` in `thread/details.rs` knows Zed, VS Code, VS Code Insiders and File
+Explorer; every other editor `crates/core/src/editors.rs` finds (PyCharm, the other JetBrains IDEs,
+Cursor...) falls back to a code glyph.
+
+Steps:
+
+1. Two stages: the folder, model and editor rows come from the record at once; git follows. The
+   last git state of each folder is kept for the app's run and shown, marked as refreshing, until
+   the new one arrives; the editor detection runs once per app run, not per thread.
+2. Logos for every editor `editors.rs` knows. Either (decision Q3) the installed program's own
+   icon, read from its `.exe` through the Windows shell and cached as a small PNG in the data
+   folder, which covers any editor found; or bundled logos (t3code's are SVG files in its web app:
+   copied under its licence and recorded in `vendor/SOURCES.md`), drawn in their own colours
+   (`img`, not the one-colour icon mask).
+
+Tests: a model test that the card's first frame has the folder and editor rows with git pending;
+editor logo tests for each known editor; stories, both themes. A timing check against the user's
+1 to 2 seconds is reported in the progress note (not a perf investigation).
+
+### CP10.8: Sidebar and title bar polish (S-M)
+
+1. **Settings and Usage** move from the sidebar's bottom bar (`sidebar/render.rs`) to the top
+   right, beside the thread details button (`thread/header.rs`), after a thin divider; the sidebar
+   bar keeps what else it has. Ctrl+, unchanged.
+2. **Ages** (`relative_time` in `sidebar/data.rs`): after 30 days months, after 12 months years.
+   "m" already means minutes, so the units are a decision (Q1; proposed `2mo`, `1y`).
+3. **The row highlight**: the selected and hovered row's left side is rounded and its right side
+   square, as if cut off. Find what clips it (the row's fill against the list's right padding or the
+   scrollbar's gutter, or a child drawn over it) and round both sides as t3code does.
+4. **The alpha mark** (`design/icons.rs`, `MARK_PATH`, from `crates/native/assets/athena/mark.svg`):
+   a gradient as Zed's icon has, the glyph a little smaller and optically centred. The mark is drawn
+   today as a one-colour icon mask, so a gradient means drawing it as an image (or a gradient fill
+   behind a mask). Whether the app icon (`athena.ico`, the taskbar and installer) changes too is
+   decision Q2.
+
+Tests: `relative_time` cases at 29, 30, 31 days, 11 and 12 months; layout assertions for the moved
+buttons and the row's corners; snapshots, both themes. Docs: the user guide's sidebar and settings
+pages and the `athena` skill where it names the buttons.
+
+### CP10.9: `@` mentions over every file of every project folder (S)
+
+What the user asked: `@` should not skip what `.gitignore` ignores, and should look across all the
+project's folders.
+
+What exists: `crates/core/src/paths.rs` (`complete`) searches only the session's own folder
+(`complete_path` in `crates/native/src/model/backend.rs`), lists files through `git ls-files`
+where it can, skips dot-folders and a fixed list of folders (`EXCLUDED`: `.git`, `node_modules`,
+`target`, `__pycache__`, `.venv` and others), and stops at 20,000 files.
+
+Steps:
+
+1. The search covers each of the thread's project's folders; with more than one, a result shows its
+   folder and its text is the reference the runtime expands (checked with the runtime's `@`
+   expansion in `crates/tools/src/references.rs`).
+2. Ignored files are found too, ranked after tracked ones. Folders that can hold hundreds of
+   thousands of files (`node_modules`, `target`, `.venv`) are entered only when the typed path goes
+   into them (decision Q5); `.git` never.
+3. The listing stays cached and bounded; a project of several large folders still answers within
+   the composer's debounce (reported, not tuned).
+
+Tests: path completion tests with an ignored file, a second folder, a typed path into an excluded
+folder. Docs: the user guide's composer page.
+
+### CP10.10: File tree, hidden files and the right-click menu (M)
+
+1. **Hidden files**, as Zed's project panel: by default the tree leaves out hidden entries (decision
+   Q4, proposed: dot-files and dot-folders, and what git ignores, e.g. `.ruff_cache`,
+   `__pycache__`), and a toolbar toggle "Show hidden files" brings them back (dimmed, as ignored
+   entries are today); the choice is kept in `native-ui.json`. The listing (`panel/fs.rs`,
+   `list_dir`) already marks ignored entries; the tree (`panel/tree.rs`, `panel/files.rs`) filters.
+2. **A right-click menu** on the tree, through the app's menu layer (`crates/native/src/menu.rs`),
+   with as many of Zed's project panel items as fit what Athena has: New File, New Folder; Reveal in
+   File Explorer; Open in Terminal (the panel's terminal at that folder); Open in editor; Copy Path,
+   Copy Relative Path; Cut, Copy, Paste, Duplicate; Rename; Delete (to the Recycle Bin, after a
+   question); Mention in the message (`@` reference); Collapse All. Not offered: Zed's items that
+   need what Athena lacks (Find in Folder until there is project search, Compare, git staging).
+3. The writes (new, rename, paste, duplicate, delete) are new typed `athena_core` calls through the
+   same path policy as the file viewer (inside the project's folders, no links followed out), and
+   the tree refreshes after each.
+
+Tests: core tests for each write and its refusals (outside the folder, a name taken, a link);
+tree filter tests; menu tests for which items show on a file, a folder, an ignored entry; stories
+and snapshots. Docs: the user guide's files page; FEATURES.md.
+
+### CP10.11: Skills from other folders (S)
+
+What exists: `SkillsConfig::external_dirs` (`crates/tools/src/skills.rs`), read-only skill folders
+the catalog already reads, with no way to set them in the app. Project skills (a repository's
+`.agents/skills`, `.athena/skills`, `.claude/skills`) are found already; folders in the home
+folder are not.
+
+Steps:
+
+1. Settings ▸ Skills gets a "Skill folders" list: add a folder (picker), remove one, each with its
+   skill count. Folders that exist on this machine and hold skills (`~/.agents/skills`,
+   `~/.claude/skills` and the like) are offered as one-click additions; whether some are on by
+   default is decision Q6.
+2. Skills from these folders show in the Skills page marked with their folder, are read-only (as
+   now), and lose to a skill of the same name in the user's own folder (the catalog's order).
+3. The skill index is in the system prompt: a change applies from the next session (rule 6), and
+   the page says so.
+
+Tests: core and skills tests (a folder added, a name clash, a folder that disappears); the page's
+story. Docs: the user guide's skills page and the `athena` skill.
+
+### CP10.12: Check for updates (M)
+
+The user's ask: no automatic checks; a "Check for updates" button that downloads the latest
+installer from GitHub and asks before installing it.
+
+Steps:
+
+1. A typed core call asks GitHub's API for the latest release of `alexandroslessis/athena`
+   (`releases/latest`, `reqwest`, already in the lock file), compares its tag with the running
+   version, and returns the release notes and the installer asset (`Athena_<version>_x64-setup.exe`,
+   the name `scripts/release.ps1` publishes) with its SHA-256 file.
+2. Settings (General or an About section) has "Check for updates": "Athena is up to date", or "0.6.1
+   is available" with its notes and "Download"; the download shows progress, goes into the data
+   folder (`updates/`), and is checked against the release's SHA-256 file (a mismatch deletes it).
+3. "Install and restart" asks once more, then starts the installer and closes Athena. The installer
+   (`installer/athena.nsi`) must cope with a running Athena: it waits for it to exit (or closes it)
+   before replacing the files; that is part of this checkpoint and tested with a scratch install
+   into `target/claude`.
+4. Nothing runs on its own: no check at start, no timer.
+
+Review focus: HTTPS only and only from that repository's release; the hash check (it proves the file
+is the published one, not who built it: the installers are not signed, decision Q7); a failed
+download leaves nothing behind; the user's data folder is never touched by the update. Tests:
+core tests against a wiremock GitHub (newer, same, older, missing asset, bad hash). Docs: the
+user guide (updating), `docs/RELEASING.md` (the asset names the button relies on), CHANGELOG.
+
+### Open questions for the user (Phase 10)
+
+- **Q1** (CP10.8) Ages past 30 days: `2mo` and `1y` (since `5m` already means five minutes)?
+- **Q2** (CP10.8) The gradient: only the in-app mark, or the app icon too (taskbar, Start menu,
+  installer)? Which colours (Zed's blue to violet, or others)?
+- **Q3** (CP10.7) Editor logos: read each installed editor's own icon from its program (covers every
+  editor, nothing bundled), or bundle logos copied from t3code?
+- **Q4** (CP10.10) What the file tree hides by default: dot-files and git-ignored entries (proposed),
+  or dot-files only?
+- **Q5** (CP10.9) `@` and the heavy folders (`node_modules`, `target`, `.venv`): only when the typed
+  path goes into them (proposed), or always searched?
+- **Q6** (CP10.11) Skill folders found in the home folder: offered with one click (proposed), or on
+  by default?
+- **Q7** (CP10.12) Is the GitHub repository public (an anonymous API call works), and are unsigned
+  installers acceptable for the update button?
+- **Q8** (CP10.6) An example of an approval explanation that was too long would help the template.
+- **Q9** Release as v0.6.0 at the end of the phase?
 
 ---
 

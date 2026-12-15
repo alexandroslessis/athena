@@ -23,6 +23,10 @@
 //! thread does not wake its session in the runtime) and, in a `--dev` build of the app only, sends
 //! a prompt ([`Backend::submit`]: `Core::submit`; the composer is Phase 5).
 //!
+//! The message navigator (CP10.4) asks for the light index of a thread's typed messages
+//! ([`Backend::user_messages`]: `Core::user_messages`, a store read) so it has a mark for every
+//! message, loaded or not.
+//!
 //! The composer's `/compact` ([`Backend::compact`]: `Core::compact_session`) runs the runtime's
 //! compression as a turn of its own; its status lines reach the timeline as any turn's do.
 //!
@@ -88,6 +92,15 @@ pub trait Backend: Send + Sync + 'static {
         _limit: usize,
     ) -> Result<HistoryPage, String> {
         Ok(HistoryPage::default())
+    }
+    /// The messages the user typed in a thread, oldest first, as a light index (stored row, first
+    /// words, time): the message navigator's marks for the whole thread (CP10.4,
+    /// `Core::user_messages`). A store read: blocking.
+    fn user_messages(
+        &self,
+        _session: &str,
+    ) -> Result<Vec<athena_core::transcript::UserMessage>, String> {
+        Ok(Vec::new())
     }
     /// Sends a prompt in a thread (the dev-only input until Phase 5's composer). The turn's
     /// events arrive through [`Backend::events`].
@@ -1087,6 +1100,15 @@ impl Backend for CoreBackend {
             .flatten()
             .map(|record| PathBuf::from(record.cwd));
         Ok(history_page(&messages, cwd.as_deref(), before, limit))
+    }
+
+    fn user_messages(
+        &self,
+        session: &str,
+    ) -> Result<Vec<athena_core::transcript::UserMessage>, String> {
+        self.core
+            .user_messages(session)
+            .map_err(|e| format!("{e:#}"))
     }
 
     /// One step, not "rewind, then submit": `Core::retry_prompt` checks everything that can refuse
@@ -2293,6 +2315,32 @@ impl Backend for FixtureBackend {
             before,
             limit,
         ))
+    }
+
+    /// The typed messages of the fixture history, as the core's index lists them.
+    fn user_messages(
+        &self,
+        session: &str,
+    ) -> Result<Vec<athena_core::transcript::UserMessage>, String> {
+        let items = self
+            .histories
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(session)
+            .cloned()
+            .unwrap_or_else(|| Arc::new(super::fixture::history(session)));
+        Ok(super::fixture::with_rows(items.to_vec())
+            .into_iter()
+            .filter_map(|item| match item {
+                HistoryItem::User {
+                    text,
+                    at_ms,
+                    row: Some(row),
+                    ..
+                } => Some(athena_core::transcript::UserMessage { row, text, at_ms }),
+                _ => None,
+            })
+            .collect())
     }
 
     /// Records the retry and, as the core does, keeps the history up to the retried prompt (the

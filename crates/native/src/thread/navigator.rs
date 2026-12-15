@@ -15,9 +15,15 @@
 //! highlight, Enter or Space jumps (t3code's strip is a `<button>` with the same keys). t3code's
 //! previous / next chevrons above and below the strip are not built (the arrow keys do it).
 //!
+//! Every message of the thread has its mark from the start, loaded or not (CP10.4): the marks
+//! come from `ThreadModel::marks` (the backend's index of the user's messages for those older
+//! than the loaded rows). A mark not loaded has no row: it is above everything on screen, never
+//! "in view", and its card shows the message's first words only. Choosing it loads the older
+//! pages it needs, then scrolls there.
+//!
 //! The rules (sizes, which mark is current, which is under the pointer) are plain functions with
 //! unit tests; the thread view draws them (`view.rs`, `ThreadView::navigator`). Views never call
-//! the core: a jump is `ThreadModel::scroll_to_row`.
+//! the core: a jump is `ThreadModel::jump_to`.
 //!
 //! t3code: `apps/web/src/components/chat/TimelineMinimap.tsx` (the strip, the marks and their
 //! `scale-x` by distance, the card `left-8 w-80 rounded-xl p-3`), `chat/MessagesTimeline.logic.ts`
@@ -126,10 +132,15 @@ pub fn index_at(items: usize, height: f32, y: f32) -> Option<usize> {
 }
 
 /// The message being read: the first user message on screen, else the one whose turn is on
-/// screen (the last before the top). `rows` are the user messages' row indexes, in order.
-pub fn current_index(visible: &Range<usize>, rows: &[usize]) -> Option<usize> {
+/// screen (the last before the top). `rows` are the user messages' row indexes, in order; `None`
+/// for a message not loaded (it comes before every loaded row).
+pub fn current_index(visible: &Range<usize>, rows: &[Option<usize>]) -> Option<usize> {
     let mut before = None;
     for (index, row) in rows.iter().enumerate() {
+        let Some(row) = row else {
+            before = Some(index);
+            continue;
+        };
         if *row >= visible.start {
             return if *row < visible.end {
                 Some(index)
@@ -142,10 +153,17 @@ pub fn current_index(visible: &Range<usize>, rows: &[usize]) -> Option<usize> {
     before
 }
 
-/// Whether the turn of user message `index` (its row up to the next message's) is on screen.
-pub fn turn_visible(index: usize, rows: &[usize], visible: &Range<usize>) -> bool {
-    let start = rows[index];
+/// Whether the turn of user message `index` (its row up to the next message's) is on screen. A
+/// message not loaded has rows on screen only when it is the last one not loaded: the loaded rows
+/// before the first loaded message are the end of its turn.
+pub fn turn_visible(index: usize, rows: &[Option<usize>], visible: &Range<usize>) -> bool {
     let next = rows.get(index + 1).copied();
+    let start = match rows[index] {
+        Some(row) => row,
+        None if next.is_none_or(|n| n.is_some()) => 0,
+        None => return false,
+    };
+    let next = next.flatten();
     start < visible.end && next.is_none_or(|next| next > visible.start)
 }
 
@@ -219,7 +237,7 @@ mod tests {
 
     #[test]
     fn the_current_message_is_the_first_on_screen_else_the_turn_being_read() {
-        let rows = [0, 4, 9, 15];
+        let rows = [Some(0), Some(4), Some(9), Some(15)];
         assert_eq!(current_index(&(3..8), &rows), Some(1), "row 4 is on screen");
         assert_eq!(
             current_index(&(10..14), &rows),
@@ -234,6 +252,37 @@ mod tests {
             turn_visible(3, &rows, &(20..25)),
             "the last turn runs to the end"
         );
+    }
+
+    /// Marks over an index longer than the loaded rows (CP10.4): 50 messages, the last 3 loaded
+    /// at rows 2, 6 and 11 (rows 0 and 1 end the turn of message 46).
+    #[test]
+    fn marks_not_loaded_come_before_the_loaded_rows() {
+        let mut rows: Vec<Option<usize>> = vec![None; 47];
+        rows.extend([Some(2), Some(6), Some(11)]);
+        assert_eq!(rows.len(), 50);
+        // The top of the loaded rows: the end of the last unloaded message's turn.
+        assert_eq!(current_index(&(0..2), &rows), Some(46));
+        assert!(turn_visible(46, &rows, &(0..2)));
+        assert!(
+            !turn_visible(45, &rows, &(0..2)),
+            "not loaded, not on screen"
+        );
+        assert!(!turn_visible(0, &rows, &(0..20)));
+        // A loaded message on screen is the current one.
+        assert_eq!(current_index(&(5..9), &rows), Some(48));
+        assert_eq!(current_index(&(12..15), &rows), Some(49));
+        assert!(turn_visible(49, &rows, &(12..15)));
+        // Every mark is on the strip, spread over it; the pointer finds the unloaded ones too.
+        let height = strip_height(rows.len(), 600.);
+        assert_eq!(height, (49. * SPACING).min(600. - HEIGHT_MARGIN));
+        assert_eq!(index_at(rows.len(), height, 0.), Some(0));
+        assert_eq!(mark_top(49, rows.len(), height), height);
+        // Nothing loaded but the turn's end: the whole screen is the last unloaded message's.
+        let none: Vec<Option<usize>> = vec![None; 4];
+        assert_eq!(current_index(&(0..3), &none), Some(3));
+        assert!(turn_visible(3, &none, &(0..3)));
+        assert!(!turn_visible(2, &none, &(0..3)));
     }
 
     #[test]

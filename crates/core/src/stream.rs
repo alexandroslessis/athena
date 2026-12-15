@@ -12,17 +12,19 @@ use serde_json::Value;
 use crate::events::CoreEvent;
 use crate::transcript::{tool_result_is_error, tool_result_text, without_think_tags};
 
-/// The compaction status lines (`COMPACTION_STATUS`, `COMPACTION_DONE_STATUS`).
+/// The compaction status lines (`COMPACTION_STATUS`, `COMPACTION_DONE_STATUS`). Plain words,
+/// no emoji or check mark (CP10.4): the app draws its own icon beside a `compacting` or
+/// `compacted` line, and the ACP agent shows the words as they are.
 pub const COMPACTING_TEXT: &str =
-    "🗜️ Compacting context — summarizing earlier conversation so I can continue...";
-pub const COMPACTED_TEXT: &str = "✓ Context compaction complete — continuing turn...";
+    "Compacting context — summarizing earlier conversation so I can continue...";
+pub const COMPACTED_TEXT: &str = "Context compaction complete — continuing turn...";
 /// The status lines of a compaction the user asked for (`/compact`): no turn continues after it.
 pub const COMPACTING_ASKED_TEXT: &str =
-    "🗜️ Compacting context — summarizing the conversation so far...";
+    "Compacting context — summarizing the conversation so far...";
 
 /// The last status line of a compaction the user asked for, with the size it left.
 pub fn compacted_asked_text(tokens: usize) -> String {
-    format!("✓ Context compacted — the conversation is now about {tokens} tokens.")
+    format!("Context compacted — the conversation is now about {tokens} tokens.")
 }
 
 /// One turn's stream: what it has said so far and which tool each call id is.
@@ -254,6 +256,13 @@ mod tests {
             })
             .collect();
         assert_eq!(kinds, ["compacting", "compacted", "compacted"]);
+        // Plain words: the app draws its icon, the editor agent shows the words (CP10.4).
+        for line in &lines {
+            if let CoreEvent::Status { text, .. } = line {
+                assert!(!text.contains(['\u{1F5DC}', '\u{2713}']), "{text}");
+                assert!(text.starts_with(char::is_alphabetic), "{text}");
+            }
+        }
     }
 
     #[test]

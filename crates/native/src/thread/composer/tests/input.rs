@@ -549,7 +549,7 @@ impl Rig {
                 .rows()
                 .iter()
                 .filter_map(|r| match &r.kind {
-                    RowKind::Notice { error, text } => Some((*error, text.to_string())),
+                    RowKind::Notice { error, text, .. } => Some((*error, text.to_string())),
                     _ => None,
                 })
                 .collect()

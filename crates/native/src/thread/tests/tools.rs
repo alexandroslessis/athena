@@ -846,7 +846,7 @@ fn a_failed_retry_or_branch_is_a_notice_and_the_buttons_come_back() {
     rig.backend.fail_with(Some("The core said no."));
     rig.click(&format!("branch:{key}"));
     let notice = rig.read(|m, _| match &m.rows().last().unwrap().kind {
-        RowKind::Notice { error, text } => Some((*error, text.to_string())),
+        RowKind::Notice { error, text, .. } => Some((*error, text.to_string())),
         _ => None,
     });
     assert_eq!(

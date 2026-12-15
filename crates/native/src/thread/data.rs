@@ -2,7 +2,7 @@
 //! ([`HistoryItem`], [`HistoryPage`]), how the core's stored transcript becomes those items
 //! ([`items_from_entries`]), and the small rules the view follows: which link is a file
 //! ([`file_target`]), how a duration reads ([`duration_label`]), what a generic tool card says
-//! ([`tool_summary`]).
+//! ([`tool_summary`]), what a compaction's divider says ([`compaction_label`]).
 //!
 //! A stored assistant message carries its reasoning; here they are two items (the reasoning first,
 //! collapsed), as t3code shows a reasoning work entry above the reply. A stored message does not
@@ -82,6 +82,13 @@ pub enum HistoryItem {
     },
     /// A failed turn's boundary ("Your request was not processed...").
     Failed { text: String },
+    /// Where a context compaction happened, with the sizes it went between (the marker the
+    /// compression stored, CP10.4): drawn as a divider. Its summary is the model's, not shown.
+    Compaction {
+        tokens_before: usize,
+        tokens_after: usize,
+        at_ms: i64,
+    },
 }
 
 /// A slice of a thread's history, oldest first: items `start..start + items.len()` of `total`.
@@ -162,6 +169,17 @@ pub fn items_from_entries(
             }
             Entry::Message(message) => {
                 let at_ms = (message.timestamp * 1000.) as i64;
+                if let Some(compaction) = message.compaction {
+                    // The marker sits before the prompt of the turn that compacted (or at the
+                    // end for `/compact`): the turn before it ends here, its footer above it.
+                    close(std::mem::take(&mut turn), &mut items);
+                    items.push(HistoryItem::Compaction {
+                        tokens_before: compaction.tokens_before,
+                        tokens_after: compaction.tokens_after,
+                        at_ms,
+                    });
+                    continue;
+                }
                 if message.failed_turn.is_some() {
                     items.push(HistoryItem::Failed {
                         text: message.text.clone(),
@@ -225,6 +243,16 @@ pub fn tool_summary(_name: &str, args: &Value) -> String {
         .find_map(|key| object.get(*key).and_then(Value::as_str))
         .map(|text| text.lines().next().unwrap_or_default().to_string())
         .unwrap_or_default()
+}
+
+/// What a compaction's divider says: `Context compacted: 231k to 40k tokens` (CP10.4).
+pub fn compaction_label(tokens_before: usize, tokens_after: usize) -> String {
+    use super::composer::data::format_tokens;
+    format!(
+        "Context compacted: {} to {} tokens",
+        format_tokens(tokens_before),
+        format_tokens(tokens_after)
+    )
 }
 
 /// How long something took, as t3code spells it: `0.4s`, `2.8s`, `12s`, `1m 12s`, `1h 3m`.
@@ -363,6 +391,7 @@ mod tests {
             timestamp: 1_700_000_000.,
             row_id,
             failed_turn: None,
+            compaction: None,
         })
     }
 
@@ -486,6 +515,45 @@ mod tests {
         );
     }
 
+    /// A compaction's marker is a divider, not a reply: the turn before it keeps its footer
+    /// above it and the summary is not shown (CP10.4).
+    #[test]
+    fn a_compaction_marker_is_a_divider_after_the_turn_before_it() {
+        let mut marker = message(Speaker::Assistant, "## Goal\nthe summary", 3);
+        if let Entry::Message(m) = &mut marker {
+            m.compaction = Some(athena_core::transcript::Compaction {
+                tokens_before: 231_000,
+                tokens_after: 40_000,
+            });
+        }
+        let entries = vec![
+            message(Speaker::User, "first", 1),
+            message(Speaker::Assistant, "one", 2),
+            marker,
+            message(Speaker::User, "second", 4),
+        ];
+        let items = items_from_entries(&entries, |_, _| Vec::new());
+        let kinds: Vec<&str> = items
+            .iter()
+            .map(|i| match i {
+                HistoryItem::User { .. } => "user",
+                HistoryItem::Assistant { .. } => "reply",
+                HistoryItem::TurnFooter { .. } => "footer",
+                HistoryItem::Compaction { .. } => "compaction",
+                _ => "other",
+            })
+            .collect();
+        assert_eq!(kinds, ["user", "reply", "footer", "compaction", "user"]);
+        assert_eq!(
+            items[3],
+            HistoryItem::Compaction {
+                tokens_before: 231_000,
+                tokens_after: 40_000,
+                at_ms: 1_700_000_000_000,
+            }
+        );
+    }
+
     #[test]
     fn pages_end_where_asked_and_say_whether_there_is_more() {
         let all: Vec<HistoryItem> = (0..150)
@@ -555,6 +623,18 @@ mod tests {
             }
             .label(),
             "a.rs:3"
+        );
+    }
+
+    #[test]
+    fn a_compaction_reads_as_the_sizes_it_went_between() {
+        assert_eq!(
+            compaction_label(231_400, 40_000),
+            "Context compacted: 231.4k to 40k tokens"
+        );
+        assert_eq!(
+            compaction_label(1_200_000, 900),
+            "Context compacted: 1.2M to 900 tokens"
         );
     }
 

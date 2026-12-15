@@ -10,7 +10,10 @@
 //! - **The fold** of long prompts: ten lines and "Show more", the whole message and "Show less",
 //!   the choice kept when the thread is read again, copy copies everything.
 //! - **The navigator** (finding 23): one mark per message, beside the text column and never on
-//!   it, gone with one message or no room, the card on hover, the click and the keys.
+//!   it, gone with one message or no room, the card on hover, the click and the keys; every
+//!   message's mark from the start, and a click that loads the message it names (CP10.4).
+//! - **Compaction** (CP10.4): the divider a compaction leaves in the history, and the live status
+//!   lines with their icon until the turn is read back with the divider in it.
 //! - **Retry** on a prompt (finding 37): the rows after it go, the backend is asked, the new turn
 //!   streams under it; the confirmation when later turns would go; refused while a turn runs; a
 //!   refusal puts the rows back.
@@ -505,6 +508,231 @@ fn the_navigator_is_reached_with_tab_and_moved_with_the_arrows() {
     assert_eq!(rig.cx.update(|cx| view.read(cx).nav_active()), Some(2));
     rig.press("enter");
     assert_eq!(rig.top().0, 4, "the third message (row 4) is at the top");
+}
+
+/// Every message has its mark from the start, however little is loaded (CP10.4: the marks used
+/// to be the loaded rows' only, and came back a few at a time while scrolling up); a click on a
+/// mark not loaded loads the pages it needs and brings that message to the top.
+#[core::prelude::v1::test]
+fn the_navigator_shows_every_message_from_the_start_and_a_click_loads_the_one_it_names() {
+    // 200 items in pages of 20: about a tenth of the 100 prompts are loaded.
+    let mut rig = rig_sized("s", Some(fixture::long_history(200)), 20, (1500., 700.), false);
+    let loaded = rig.read(|m, _| {
+        m.rows()
+            .iter()
+            .filter(|r| matches!(r.kind, RowKind::User { .. }))
+            .count()
+    });
+    assert!(loaded < 50, "{loaded} prompts loaded");
+    let count_marks = |rig: &mut Rig| {
+        rig.layout()
+            .dump()
+            .entries
+            .iter()
+            .filter(|e| e.path.last().is_some_and(|n| n.starts_with("nav-mark:")))
+            .count()
+    };
+    assert_eq!(count_marks(&mut rig), 100, "one mark per message, loaded or not");
+    // The first mark is the first message: its card has its words (the reply is not read yet).
+    let strip = rig.layout().bounds("navigator");
+    let at = point(strip.left() + px(6.), strip.top() + px(4.));
+    rig.with_window(|window, cx| window.pointer_move(at, None, cx));
+    let layout = rig.layout();
+    assert!(layout.get("nav-card-title").unwrap().visible);
+    assert!(layout.get("nav-card-reply").is_err(), "no reply for a message not loaded");
+    let entry = layout.get("navigator").unwrap();
+    assert_eq!(
+        entry.label.as_deref(),
+        Some("Jump to message: Question 0: what does step 0 change?")
+    );
+    let card = rig.read(|m, cx| m.mark_card(&m.marks()[0], cx));
+    assert_eq!(
+        card,
+        Some(("Question 0: what does step 0 change?".to_string(), None))
+    );
+
+    rig.click_at(at);
+    let first = rig.read(|m, _| {
+        m.rows()
+            .iter()
+            .position(|r| matches!(r.kind, RowKind::User { row: Some(1), .. }))
+    });
+    assert_eq!(first, Some(0), "the first message is loaded");
+    assert_eq!(rig.top().0, 0, "and at the top");
+    assert!(!rig.read(|m, _| m.jumping()));
+    assert_eq!(count_marks(&mut rig), 100, "the same marks, all loaded now");
+}
+
+// --- compaction (CP10.4) ------------------------------------------------------------------------
+
+fn compaction_item(before: usize, after: usize) -> HistoryItem {
+    HistoryItem::Compaction {
+        tokens_before: before,
+        tokens_after: after,
+        at_ms: NOW_MS,
+    }
+}
+
+fn compaction_kinds(rig: &mut Rig) -> Vec<String> {
+    rig.read(|m, _| {
+        m.rows()
+            .iter()
+            .map(|r| match &r.kind {
+                RowKind::User { text, .. } => format!("user:{text}"),
+                RowKind::Assistant { .. } => "reply".to_string(),
+                RowKind::Footer(_) => "footer".to_string(),
+                RowKind::Compaction { .. } => "compaction".to_string(),
+                RowKind::Notice { compaction, .. } => format!("notice:{compaction}"),
+                _ => "other".to_string(),
+            })
+            .collect()
+    })
+}
+
+/// A compaction in the history is a divider across the content lane: a rule each side of the
+/// fold icon, "Context compacted: 231.4k to 40k tokens" and the time, centred.
+#[core::prelude::v1::test]
+fn a_compaction_in_the_history_is_a_divider_across_the_lane() {
+    let items = vec![
+        user_item("one", 1),
+        reply_item("first reply"),
+        compaction_item(231_400, 40_000),
+        user_item("two", 4),
+        reply_item("second reply"),
+    ];
+    for (w, h) in [(800., 600.), (1400., 700.)] {
+        let mut rig = rig_sized("s", Some(items.clone()), PAGE, (w, h), false);
+        assert_eq!(compaction_kinds(&mut rig), ["user:one", "reply", "compaction", "user:two", "reply"]);
+        let key = rig.key_of(2);
+        let layout = rig.layout();
+        let divider = layout.bounds(&format!("compaction:{key}"));
+        let lane = layout.bounds(&format!("lane:{key}"));
+        assert!(
+            (divider.size.width - lane.size.width).abs() < px(1.)
+                && (divider.left() - lane.left()).abs() < px(1.),
+            "{divider:?} spans the lane {lane:?}"
+        );
+        let label = layout.bounds(&format!("compaction-label:{key}"));
+        assert!(
+            (label.center().x - lane.center().x).abs() < px(1.),
+            "{label:?} is centred in {lane:?}"
+        );
+        assert!(label.size.width < lane.size.width / 2.0, "{label:?}");
+        let entry = layout.get(&format!("compaction:{key}")).unwrap();
+        assert_eq!(
+            entry.label.as_deref(),
+            Some("Context compacted: 231.4k to 40k tokens")
+        );
+        assert!(divider.size.height < px(32.), "a thin row: {divider:?}");
+        // Copy gives its words; the time is the row's.
+        assert_eq!(
+            rig.read(|m, cx| m.copy_text(key, cx)).as_deref(),
+            Some("Context compacted: 231.4k to 40k tokens")
+        );
+        assert_eq!(rig.read(|m, _| m.rows()[2].at_ms), Some(NOW_MS));
+    }
+}
+
+/// The divider stays in the history, read days later without a hover: the time alone on the
+/// same day, the date before it on another (review of CP10.4).
+#[core::prelude::v1::test]
+fn a_compaction_from_another_day_carries_its_date() {
+    use crate::thread::view::{day_time_label, time_label};
+    let day = 24 * 3_600_000;
+    assert_eq!(day_time_label(NOW_MS, NOW_MS), time_label(NOW_MS));
+    let older = day_time_label(NOW_MS - 2 * day, NOW_MS);
+    assert!(older.ends_with(&time_label(NOW_MS - 2 * day)), "{older}");
+    assert!(older.contains(", "), "the date comes first: {older}");
+}
+
+/// A compaction during a turn: its status lines have the fold icon while it runs; when the turn
+/// ends the thread is read again and the divider the store holds sits above the turn's prompt,
+/// once, and stays there after the next turn.
+#[core::prelude::v1::test]
+fn a_live_compaction_shows_its_icon_then_leaves_the_divider_above_the_turn() {
+    let mut rig = rig("s", Some(vec![user_item("one", 1), reply_item("first reply")]), PAGE);
+    rig.model(|m, _| m.expect_prompt("a", "two"));
+    rig.emit(started_as("a"));
+    for (kind, text) in [
+        ("compacting", athena_core::stream::COMPACTING_TEXT),
+        ("compacted", athena_core::stream::COMPACTED_TEXT),
+    ] {
+        rig.emit(CoreEvent::Status {
+            session_id: "s".into(),
+            kind: kind.into(),
+            text: text.into(),
+        });
+    }
+    assert_eq!(
+        compaction_kinds(&mut rig),
+        ["user:one", "reply", "user:two", "notice:true", "notice:true"]
+    );
+    let notice = rig.key_of(3);
+    let layout = rig.layout();
+    let icon = layout.bounds(&format!("notice-icon:{notice}"));
+    let line = layout.bounds(&format!("notice:{notice}"));
+    assert!(icon.left() <= line.left() + px(1.) && icon.size.width > px(0.), "{icon:?}");
+    // Another status line has no icon.
+    rig.emit(CoreEvent::Status {
+        session_id: "s".into(),
+        kind: "fallback".into(),
+        text: "Switched to the fallback model.".into(),
+    });
+    let plain = rig.key_of(5);
+    assert!(rig.layout().get(&format!("notice-icon:{plain}")).is_err());
+
+    // The store after the turn: the divider above its prompt.
+    rig.backend.set_history(
+        "s",
+        vec![
+            user_item("one", 1),
+            reply_item("first reply"),
+            compaction_item(231_000, 40_000),
+            user_item("two", 4),
+            reply_item("second reply"),
+        ],
+    );
+    rig.emit(ended());
+    rig.settle();
+    assert_eq!(
+        compaction_kinds(&mut rig),
+        ["user:one", "reply", "compaction", "user:two", "reply", "footer"],
+        "the live lines gave way to the divider; the turn's footer stays"
+    );
+}
+
+/// After a `/compact` (its divider at the end), the next turn read back from the store does not
+/// bring the divider in a second time.
+#[core::prelude::v1::test]
+fn a_turn_after_a_compact_does_not_read_the_divider_in_twice() {
+    let compacted = vec![
+        user_item("one", 1),
+        reply_item("first reply"),
+        compaction_item(90_000, 12_000),
+    ];
+    let mut rig = rig("s", Some(compacted.clone()), PAGE);
+    rig.model(|m, _| m.expect_prompt("b", "two"));
+    rig.emit(started_as("b"));
+    rig.emit(text_delta("second reply"));
+    let mut stored = compacted;
+    stored.extend([user_item("two", 5), reply_item("second reply")]);
+    rig.backend.set_history("s", stored);
+    // The turn's end went by unseen: the thread is read again.
+    rig.emit(CoreEvent::Idle {
+        session_id: "s".into(),
+    });
+    rig.settle();
+    assert_eq!(
+        compaction_kinds(&mut rig),
+        ["user:one", "reply", "compaction", "user:two", "reply"]
+    );
+}
+
+fn started_as(admission: &str) -> CoreEvent {
+    CoreEvent::TurnStarted {
+        session_id: "s".into(),
+        admission_id: admission.into(),
+    }
 }
 
 // --- retry --------------------------------------------------------------------------------------

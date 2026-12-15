@@ -21,7 +21,10 @@ OpenAI-compatible endpoint (a local server such as Ollama, LM Studio or llama.cp
   extract, vision, checkpoints, `run_script`, and delegation. The terminal and `run_script` show their
   output while they run: the running card opens on its last twelve lines (colours kept) and follows the
   end until you scroll up; Python children run unbuffered (Phase 10, CP10.3).
-- **Interface (native, GPUI):** threads and projects in a sidebar (a thread stays in the project it was started in, even when two projects share a folder), the thread view with tool cards,
+- **Interface (native, GPUI):** threads and projects in a sidebar (a thread stays in the project it was started in, even when two projects share a folder), the thread view with tool cards
+  (its message navigator has a mark for every message of the thread from the start and loads the
+  older part a jump needs; a context compaction leaves a lasting "Context compacted: 231k to 40k
+  tokens" line where it happened, CP10.4),
   a composer with modes (Manual, Plan, Accept edits, Auto, YOLO; a thread starts in Auto since
   v0.5.2), attachments and a queue (a long queued prompt folds at ten lines with "Show more" /
   "Show less", as a sent one does, v0.5.3), a right panel with diff (its file list and diffs split by a

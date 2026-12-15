@@ -209,6 +209,7 @@ mod tests {
             timestamp: 0.0,
             row_id: 0,
             failed_turn: None,
+            compaction: None,
         })
     }
 

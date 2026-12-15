@@ -43,6 +43,8 @@ icon_assets!(
         FileImage,
         FilePen,
         FileSearch,
+        // A context compaction, live and in the history (CP10.4).
+        FoldVertical,
         FolderPlus,
         GitBranch,
         Lightbulb,
@@ -224,6 +226,7 @@ mod tests {
             IconName::Link,
             IconName::Scissors,
             IconName::TextCursor,
+            IconName::FoldVertical,
             // From GPUI Kit's own bundle.
             IconName::Settings,
             IconName::PanelLeft,

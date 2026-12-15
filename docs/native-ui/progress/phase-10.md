@@ -72,7 +72,17 @@ No `sessions.db` schema change.
 
 ### Snapshot differences (`scripts/native/check.ps1`)
 
-Result: `check.ps1` failed at the snapshots step only (names check ok, docs check ok). 6 images differ (3 stories x t3-light, t3-dark), not accepted (no UPDATE_SNAPSHOTS); the visual check and the reviewer decide. Directory `C:\Users\alexandros\repos\athena-n10\target\claude\snapshots\`:
+Result: `check.ps1` failed at the snapshots step only (names check ok, docs check ok). 6 images differ (3 stories x t3-light, t3-dark), not accepted (no UPDATE_Result: `check.ps1` failed at the snapshots step only (build and tests ok, names check ok, docs
+check ok). No existing story changed. 2 new images (no baseline), not accepted, in
+`C:\Users\alexandros\repos\athena-n10\target\claude\snapshots\`:
+
+- `thread-compaction-t3-light.actual.png` (new)
+- `thread-compaction-t3-dark.actual.png` (new)
+
+Two states each: `divider` (a history with the divider between two turns) and `live` (the two
+status lines with the fold icon, the turn still running). A glance at the dark one: the rule,
+icon, "Context compacted: 231.4k to 40.2k tokens · 8:50 AM" centred in the lane; the live lines
+carry the icon, no emoji. The visual check decides the icon (`fold-vertical`).); the visual check and the reviewer decide. Directory `C:\Users\alexandros\repos\athena-n10\target\claude\snapshots\`:
 
 - `thread-live-t3-light.diff.png` and `thread-live-t3-light.actual.png`
 - `thread-live-t3-dark.diff.png` and `thread-live-t3-dark.actual.png`
@@ -507,3 +517,165 @@ In the app built from this branch (after the merge, your usual build).
    script that writes to stderr shows it after the output when done.
 10. **A Python program from the terminal** (`python -c "..."` printing with sleeps) shows its lines
     live too, not only at the end.
+
+## CP10.4 — The message navigator over the whole thread; compaction shown in the timeline
+Model: Opus 5.5 (subagent)
+
+### What changed
+
+1. **The index (step 1).** `athena_core::transcript::user_messages(messages, cwd)` and
+   `Core::user_messages(id)` (`crates/core/src/sessions.rs`): every typed message as
+   `UserMessage { row, text, at_ms }`, oldest first, the text as the thread shows it (pre-injected
+   context left out, `@` attachments as their file names when there are no words, a skill as its
+   command), cut to 200 characters. A store read, not the runtime (the session is not woken).
+   The app reaches it through `Backend::user_messages` (Core and fixture backends); the model
+   reads it on the background executor when the thread opens, after a turn ends and after a
+   reload (`ThreadModel::read_index`, a generation drops a late answer).
+2. **The marks.** `ThreadModel::marks()` returns `Mark::Unloaded { row }` for every index entry
+   older than the first loaded user row that has a stored row (only when `start > 0`), then
+   `Mark::Loaded { key, ix }` for the loaded user rows (live prompts included). The navigator
+   (`view.rs`) draws from it; `navigator::current_index` and `turn_visible` take
+   `&[Option<usize>]` (an unloaded mark is above everything; the last unloaded one owns the loaded
+   rows before the first loaded prompt). An unloaded mark's card shows its first words only
+   (`mark_card`, no reply: it is not read).
+3. **The jump (step 2).** `ThreadModel::jump_to(&Mark)` / `jump_to_message(row)`: a loaded row
+   scrolls as before (`scroll_to_row`); otherwise older pages are read until the row is in, each
+   page twice the last (`page_size << pages`, at most `<< 4`, `JUMP_PAGES_MAX`), then it scrolls
+   there. A jump waits for an older page already being read; a failed read or the start of the
+   history ends it; a row that is not in the history reads nothing. CP10.7 can call
+   `jump_to_message`.
+4. **The divider (step 3).** `MessageEntry` gained `compaction: Option<Compaction>` (sizes from the
+   marker compression already stores, `athena_runtime::compress::notice`); no table, no schema
+   change. `items_from_entries` turns that entry into `HistoryItem::Compaction` (closing the turn
+   before it, so its footer stays above) instead of an assistant reply holding the summary;
+   `RowKind::Compaction` draws a rule, the fold icon, "Context compacted: 231.4k to 40.2k tokens"
+   and `· 6:25 PM` (`view::compaction_row`, `data::compaction_label`). After a turn that compacted,
+   the reload (`turn_in_place`) brings the divider in above the turn's prompt, unless the row above
+   is already one (a `/compact` followed by a turn).
+5. **The live notice.** The core's four compaction lines lose the emoji and the check mark
+   (`crates/core/src/stream.rs`: "Compacting context — ...", "Context compaction complete — ...",
+   "Context compacted — the conversation is now about N tokens."): the ACP agent shows those words
+   as they are. `RowKind::Notice` has `compaction: bool` (status kinds `compacting` / `compacted`)
+   and draws Lucide `fold-vertical` (`view::COMPACTION_ICON`, added to `design/icons.rs`).
+
+No `sessions.db` schema change.
+
+### Tests
+
+- `cargo test -p athena_core`: 231 passed. New: `transcript::tests::the_user_index_lists_typed_messages_with_their_rows_and_first_words`;
+  the `/compact` test now checks the history's compaction entry (sizes, at the end) and the index
+  (rows equal the history's user rows); `stream.rs` checks the lines carry no emoji.
+- `cargo test -p athena_runtime --test turns`: 260 passed, 7 ignored.
+- `cargo test -p athena-acp`: 89 + 68 passed.
+- `cargo build --workspace --locked`: ok.
+- `cargo test -p athena --lib`: 975 passed, 3 ignored. New: `navigator::tests::marks_not_loaded_come_before_the_loaded_rows`;
+  `data.rs` divider item and label; `tests.rs`
+  `a_jump_to_a_message_not_loaded_reads_older_pages_until_it_is_in` (200 items in pages of 10,
+  every mark known before loading, the jump in a few reads) and the Core backend's index;
+  `tests/timeline.rs` `the_navigator_shows_every_message_from_the_start_and_a_click_loads_the_one_it_names`
+  (100 marks with about a tenth loaded, the card of an unloaded mark, the click),
+  `a_compaction_in_the_history_is_a_divider_across_the_lane` (two widths),
+  `a_live_compaction_shows_its_icon_then_leaves_the_divider_above_the_turn`,
+  `a_turn_after_a_compact_does_not_read_the_divider_in_twice`.
+
+### Snapshot differences (`scripts/native/check.ps1`)
+
+Result: `check.ps1` failed at the snapshots step only (build and tests ok, names check ok, docs
+check ok). No existing story changed. 2 new images (no baseline), not accepted, in
+`C:\Users\alexandros\repos\athena-n10\target\claude\snapshots\`:
+
+- `thread-compaction-t3-light.actual.png` (new)
+- `thread-compaction-t3-dark.actual.png` (new)
+
+Two states each: `divider` (a history with the divider between two turns) and `live` (the two
+status lines with the fold icon, the turn still running). A glance at the dark one: the rule,
+icon, "Context compacted: 231.4k to 40.2k tokens · 8:50 AM" centred in the lane; the live lines
+carry the icon, no emoji. The visual check decides the icon (`fold-vertical`).
+
+### Docs
+
+`docs/user/projects-and-threads.md` (the navigator over the whole thread, the compaction line),
+`docs/user/providers-and-models.md` (`/compact` leaves the line), `FEATURES.md`. GAPS.md had no
+item for this. No module was added (the README's module table stands).
+
+### Visual check (Haiku 5.5)
+
+- `thread-compaction-t3-light.actual.png`: expected — divider (`divider` state) centred in the lane between "Done: crates/parser ..." and "Now run its tests.", rule at about y 308 from x 48 to 1237, fold icon and "Context compacted: 231.4k to 40.2k tokens · 8:50 AM" centred at x 392 to 903; live state in the right pane, two status lines at y 218 and 275 with a fold icon each, no emoji, dots below at y 321; no overlap or clipping.
+- `thread-compaction-t3-dark.actual.png`: expected — same layout in dark: divider rule faint at y 308, label in muted grey and readable, live lines in muted grey with the fold icon, no emoji; no overlap or clipping.
+
+Icon verdict: `fold-vertical` is fine. Its two arrows converge on a short bar, which reads as squeezing or compacting, and it stays legible at the row's size in both themes. `minimize-2` would also work, but it reads more as "close or shrink window".
+
+### Deviations
+
+- The summary the compaction stored is no longer shown in the app's history (it used to appear as
+  an assistant reply). The divider replaces it; the export (`athena_core::export`) and the ACP
+  transcript still show the summary as a reply (they read `Entry::Message` as before).
+- The label uses `format_tokens`: "231.4k", not "231k" as the plan wrote.
+- The time is `view::time_label` (`6:25 PM`, local), like a message's hover time; no date for an
+  older compaction.
+- The divider's accessible role is `Label` (GPUI has no `Separator` role).
+- The icon is `fold-vertical`; the plan left `fold-vertical` or `minimize-2` to the visual check.
+- `rustfmt`: `crates/core/src/transcript.rs` and `thread/navigator.rs` were formatted; the other
+  native files I touched were already not rustfmt-clean before this checkpoint, so they were not
+  run through it (it would rewrite unrelated code).
+
+### For the reviewer
+
+1. Whether hiding the summary text from the app's timeline is right (it is the model's handoff,
+   the user never saw it as "said"); an option is a tooltip or an opener on the divider.
+2. `marks()` runs on every navigator frame; it allocates one small `Mark` per message (no text),
+   as `user_rows()` did per loaded row. With thousands of messages it is a Vec of thousands per
+   frame; fine by me, but look.
+3. The index is refreshed after each turn and reload only. Between a compaction renumbering the
+   store and the reload, the loaded rows' stored ids are stale for a moment; `marks()` uses the
+   first loaded stored row as the cut, so a stale cut could hide or double a mark for that frame.
+4. A jump's larger pages (up to 16 x 60 items) are rendered as rows in one go; the list is virtual
+   so only the screen is drawn, but `rows_of` builds them all.
+5. The in-turn divider sits above the turn's prompt (where the runtime puts the marker); the live
+   notices are below the prompt and vanish with the reload. Check that order reads well.
+6. ACP: `crates/acp` passes the status text through; its words changed (no emoji, no check mark).
+
+### Review (Opus 5.5)
+
+Main had not moved; nothing to merge. Read the plan's steps against the code: step 1
+(`Core::user_messages`, a store read, the session not woken; the model reads it on the background
+executor, a generation drops a late answer: rule 5 holds), step 2 (`jump_to` / `jump_to_message`),
+step 3 (the marker's sizes from `compress::notice`, parse failure is `None`, no panic; no schema
+change; nothing the model sees changes, rule 6). The `/compact` divider is not read twice
+(`turn_in_place` checks the row above). ACP passes the plain words through (tests green). The old
+emoji appears only in PHASES.md's description of what the user saw.
+
+Findings and fixes:
+
+1. **A jump to a row that is in no older page read the whole history.** The note said "a row that
+   is not in the history reads nothing", but `continue_jump` only stopped at the start, and the
+   test checked it with everything already loaded. Fixed: a row at or after the first loaded
+   stored user row that is not loaded ends the jump with no read (older pages hold only earlier
+   rows). New test `a_jump_to_a_message_that_is_not_in_the_history_reads_nothing` (older history
+   still unread). Termination otherwise: each page moves `start` back; the doubling caps the page
+   at `page_size << 4`, not the number of reads.
+2. **The divider's time had no date.** It lasts and is read days later with no hover, so a bare
+   "6:25 PM" is ambiguous. Fixed: `view::day_time_label` (the time alone on the model clock's day,
+   `Dec 14, 6:25 PM` on another), test `a_compaction_from_another_day_carries_its_date`. The
+   snapshots' compaction is ten minutes before `NOW_MS`, so the images do not change.
+
+Judged and left:
+
+- The summary is not shown in the app: right as built. It is the model's handoff, every message
+  above the divider is still there, and the export and the ACP transcript keep it. A tooltip or
+  opener is a new interaction (and stories); left for a later checkpoint if the user asks.
+- "231.4k" (`format_tokens`, as the context meter writes it) over the plan's "231k": consistent with
+  the meter; kept. Role `Label`: fine (GPUI has no separator role).
+- `marks()` every navigator frame: one pass over the rows (as `user_rows()` was) plus one small
+  `Mark` per index entry, no text. Not cached: a cache would need invalidating on every row change
+  for a cost of microseconds.
+- Stale cut between a compaction and its reload (item 3): the marker is inserted at the turn's
+  prompt, so rows before it keep their numbers; the cut uses the oldest loaded row, unaffected.
+- `terminal::view_tests::the_bell_flashes_briefly` failed once in the full `-p athena --lib` run
+  (a timing test under load) and passed alone; untouched by this checkpoint.
+
+Tests: `-p athena_core` 231 passed; `-p athena_runtime --test turns` 260 passed, 7 ignored;
+`-p athena-acp` 89 + 68 passed; `-p athena --lib` 976 passed (the bell flake above, green alone).
+`scripts/native/check.ps1`: all ok after accepting only the two new baselines,
+`thread-compaction-t3-light.png` and `thread-compaction-t3-dark.png` (copied from the
+`.actual.png`; no other baseline touched); names and docs checks ok.

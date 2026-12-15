@@ -173,6 +173,7 @@ register_stories![
     thread::THREAD_TIMELINE,
     thread::THREAD_FILES,
     thread::THREAD_NAVIGATOR,
+    thread::THREAD_COMPACTION,
     thread::TOOLS_COMMAND,
     thread::TOOLS_EDIT,
     thread::TOOLS_LOOKUP,

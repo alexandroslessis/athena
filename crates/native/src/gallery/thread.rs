@@ -1010,3 +1010,96 @@ pub static LIVE_OUTPUT: Story = Story {
     states: &[at_rest("long"), at_rest("waiting"), at_rest("script")],
     render: live_output_cell,
 };
+
+// --- compaction (CP10.4) ------------------------------------------------------------------------
+
+/// A thread compacted before its second prompt: the divider the history keeps.
+fn compacted_history() -> Vec<crate::thread::data::HistoryItem> {
+    use crate::thread::data::HistoryItem;
+    let user = |text: &str, ago: i64, row: usize| HistoryItem::User {
+        text: text.into(),
+        images: Vec::new(),
+        files: Vec::new(),
+        at_ms: NOW_MS - ago,
+        row: Some(row),
+    };
+    let reply = |text: &str, ago: i64| HistoryItem::Assistant {
+        text: text.into(),
+        at_ms: NOW_MS - ago,
+    };
+    vec![
+        user("Move the parser to its own crate.", 900_000, 1),
+        reply(
+            "Done: `crates/parser` holds the tokenizer and the grammar; the app depends on it.",
+            880_000,
+        ),
+        HistoryItem::Compaction {
+            tokens_before: 231_400,
+            tokens_after: 40_200,
+            at_ms: NOW_MS - 600_000,
+        },
+        user("Now run its tests.", 600_000, 4),
+        reply("All 48 tests pass.", 580_000),
+    ]
+}
+
+/// A turn while its conversation is compacted: the two status lines with their icon.
+fn compacting_recording() -> Recording {
+    use athena_core::stream::{COMPACTED_TEXT, COMPACTING_TEXT};
+    Recording {
+        prompt: "Now run its tests.".into(),
+        events: vec![
+            Recorded::TurnStarted,
+            Recorded::Status {
+                status: "compacting".into(),
+                text: COMPACTING_TEXT.into(),
+            },
+            Recorded::Status {
+                status: "compacted".into(),
+                text: COMPACTED_TEXT.into(),
+            },
+        ],
+    }
+}
+
+fn compaction_cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
+    let name = state.name;
+    let view = window.use_keyed_state(
+        gpui_kit::ElementId::Name(format!("compaction-story-{name}").into()),
+        cx,
+        |window, cx| {
+            let backend = FixtureBackend::new(fixture::snapshot());
+            backend.set_history("history", compacted_history());
+            backend.set_history("rec", Vec::new());
+            let session = if name == "live" { "rec" } else { "history" };
+            let model = cx.new(|cx| {
+                let mut model =
+                    ThreadModel::new(session, backend as _, cx).with_clock(|| NOW_MS);
+                if name == "live" {
+                    model.replay(&compacting_recording(), cx);
+                }
+                model
+            });
+            ThreadView::new(model, None, window, cx)
+        },
+    );
+    div()
+        .id("thread-frame")
+        .w(px(720.))
+        .h(px(360.))
+        .flex()
+        .child(view)
+        .probe()
+        .into_any_element()
+}
+
+/// A compaction: the divider it leaves in the history, and the live status lines with the fold
+/// icon (CP10.4).
+pub static THREAD_COMPACTION: Story = Story {
+    name: "thread-compaction",
+    title: "Thread: compaction",
+    size: (760., 400.),
+    themes: Themes::T3,
+    states: &[at_rest("divider"), at_rest("live")],
+    render: compaction_cell,
+};

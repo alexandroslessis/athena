@@ -20,6 +20,14 @@
 //! time the list's top comes near ([`ThreadModel::load_older`]); a page is put in front of the
 //! rows and the list keeps its place (`MessageScrollerState::prepend`).
 //!
+//! The message navigator draws every message the user typed, not only the loaded ones (CP10.4):
+//! the backend's light index of them ([`Backend::user_messages`], read in the background when the
+//! thread opens and again after each turn) gives the marks older than the loaded rows
+//! ([`ThreadModel::marks`]). A jump to one of those loads older pages until its row is in, then
+//! scrolls to it ([`ThreadModel::jump_to`]); each page of a jump is twice the last, up to
+//! [`JUMP_PAGES_MAX`] pages at once, so a jump to the first message of a long thread reads the
+//! store a handful of times rather than once per page.
+//!
 //! A turn the model did not see whole (the thread was opened while it ran, or it started before
 //! the history was read) is read back from the store when it ends: its streamed rows began in the
 //! middle, or the history may hold part of it. A turn seen whole stays as it streamed.
@@ -170,9 +178,17 @@ pub enum RowKind {
     /// The end of a turn: changed files, usage, Retry and Branch.
     Footer(Footer),
     /// A line about the turn: a failure (`error`) or a status (compacting, stopped).
+    /// `compaction`: a compaction's status line (`compacting` / `compacted`), drawn with its icon.
     Notice {
         error: bool,
         text: SharedString,
+        compaction: bool,
+    },
+    /// Where a context compaction happened (CP10.4): a divider that stays in the history, with
+    /// the sizes it went between and the row's time.
+    Compaction {
+        tokens_before: usize,
+        tokens_after: usize,
     },
     /// What a `/command` answered (a report on the thread): the command and the text, shown on
     /// the screen only.
@@ -220,6 +236,37 @@ impl Row {
         }
     }
 }
+
+/// One mark of the message navigator: a user row that is loaded, or a message older than the
+/// loaded rows known from the index.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Mark {
+    /// A loaded user row: its key and index.
+    Loaded { key: u64, ix: usize },
+    /// A message not loaded yet: its stored row (its first words are in the index: the marks
+    /// are made on every frame the navigator draws, so they copy no text).
+    Unloaded { row: usize },
+}
+
+impl Mark {
+    /// The row's index, for a loaded mark.
+    pub fn ix(&self) -> Option<usize> {
+        match self {
+            Mark::Loaded { ix, .. } => Some(*ix),
+            Mark::Unloaded { .. } => None,
+        }
+    }
+}
+
+/// A jump to a message not loaded yet: the stored row it waits for and how many pages it read.
+#[derive(Clone, Copy, Debug)]
+struct Jump {
+    row: usize,
+    pages: u32,
+}
+
+/// The largest page a jump reads at once, in normal pages (`PAGE << 4`).
+pub const JUMP_PAGES_MAX: u32 = 4;
 
 /// Where the thread is in loading.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -331,6 +378,12 @@ pub struct ThreadModel {
     /// Prompts the composer sent, by the core's admission id: the user's row is shown when the
     /// turn with that id starts (a queued prompt appears when its turn begins).
     expected: Vec<ExpectedPrompt>,
+    /// The messages the user typed, from the backend's index (the navigator's marks older than
+    /// the loaded rows); `index_generation` drops a read that arrives after a newer one began.
+    index: Vec<athena_core::transcript::UserMessage>,
+    index_generation: u64,
+    /// A jump to a message not loaded yet: older pages are read until it is.
+    jump: Option<Jump>,
     /// The commit `HEAD` was at when the newest live turn started (what its diff is taken
     /// against), read in the background; `turn_generation` drops a read that arrives late.
     turn_base: Option<String>,
@@ -441,8 +494,12 @@ impl ThreadModel {
             turn_base: None,
             turn_generation: 0,
             refine_waiting: None,
+            index: Vec::new(),
+            index_generation: 0,
+            jump: None,
         };
         model.load_page(None, Load::First, cx);
+        model.read_index(cx);
         model.refresh_header(cx);
         model
     }
@@ -688,8 +745,18 @@ impl ThreadModel {
     // --- history ------------------------------------------------------------------------------
 
     fn load_page(&mut self, before: Option<usize>, load: Load, cx: &mut Context<Self>) {
-        let (backend, session, limit) =
-            (self.backend.clone(), self.session.clone(), self.page_size);
+        self.load_page_of(before, load, self.page_size, cx);
+    }
+
+    /// [`Self::load_page`] with pages of `limit` items (a jump reads larger ones).
+    fn load_page_of(
+        &mut self,
+        before: Option<usize>,
+        load: Load,
+        limit: usize,
+        cx: &mut Context<Self>,
+    ) {
+        let (backend, session) = (self.backend.clone(), self.session.clone());
         let generation = self.generation;
         cx.spawn(async move |this, cx| {
             let page = cx
@@ -703,6 +770,8 @@ impl ThreadModel {
                     Ok(page) => this.install(page, load, cx),
                     Err(why) => {
                         this.loading_older = false;
+                        // A jump that cannot read its page stops there.
+                        this.jump = None;
                         if load == Load::First {
                             this.phase = ThreadPhase::Failed(why);
                         }
@@ -780,6 +849,9 @@ impl ThreadModel {
                 }
                 self.loading_older = false;
                 self.phase = ThreadPhase::Ready;
+                // The store changed under the turn (a compaction renumbers rows): the index too.
+                self.read_index(cx);
+                self.continue_jump(cx);
                 cx.notify();
                 return;
             }
@@ -789,19 +861,28 @@ impl ThreadModel {
         if load == Load::First && !self.ended_seen && self.backend.is_running(&self.session) {
             self.resume_running(cx);
         }
+        self.continue_jump(cx);
         cx.notify();
     }
 
     /// Where a turn read back from the store goes: the last user row before `keep_from` (the
     /// turn's prompt) and the last user item of the newest page (the same prompt, stored). `None`
     /// when either is missing (a turn longer than a page): the page then replaces every row.
+    ///
+    /// A compaction during the turn stored its divider just above the turn's prompt: it comes in
+    /// with the turn (before the prompt), unless the rows already show one there.
     fn turn_in_place(&self, items: &[HistoryItem], keep_from: usize) -> Option<(usize, usize)> {
         let from = self.rows[..keep_from]
             .iter()
             .rposition(|r| matches!(r.kind, RowKind::User { .. }))?;
-        let at = items
+        let mut at = items
             .iter()
             .rposition(|i| matches!(i, HistoryItem::User { .. }))?;
+        let divider_above = at > 0 && matches!(items[at - 1], HistoryItem::Compaction { .. });
+        let shown = from > 0 && matches!(self.rows[from - 1].kind, RowKind::Compaction { .. });
+        if divider_above && !shown {
+            at -= 1;
+        }
         Some((from, at))
     }
 
@@ -910,8 +991,20 @@ impl ThreadModel {
                 RowKind::Notice {
                     error: true,
                     text: text.clone().into(),
+                    compaction: false,
                 },
                 None,
+            ),
+            HistoryItem::Compaction {
+                tokens_before,
+                tokens_after,
+                at_ms,
+            } => (
+                RowKind::Compaction {
+                    tokens_before: *tokens_before,
+                    tokens_after: *tokens_after,
+                },
+                Some(*at_ms),
             ),
         };
         Row::new(key, kind, at_ms)
@@ -1391,6 +1484,7 @@ impl ThreadModel {
                         RowKind::Notice {
                             error: true,
                             text: format!("Could not retry: {why}").into(),
+                            compaction: false,
                         },
                         None,
                         cx,
@@ -1440,12 +1534,158 @@ impl ThreadModel {
         Some((plain_preview(&text, 120), reply))
     }
 
-    /// Brings the row `key` to the top of the timeline (the navigator's click).
+    /// Brings the row `key` to the top of the timeline (the navigator's click on a loaded mark).
     pub fn scroll_to_row(&mut self, key: u64, cx: &mut Context<Self>) {
         if let Some(ix) = self.index_of(key) {
             self.scroller.update(cx, |list, cx| list.scroll_to_item(ix, cx));
             cx.notify();
         }
+    }
+
+    /// The message navigator's marks, oldest first: the messages older than the loaded rows
+    /// (from the index), then the loaded user rows. The loaded rows are the newest part of the
+    /// history (and the live turn's), so the index gives only what comes before the first loaded
+    /// row that has a stored row; with the whole history loaded it gives nothing.
+    pub fn marks(&self) -> Vec<Mark> {
+        let loaded: Vec<(u64, usize, Option<usize>)> = self
+            .rows
+            .iter()
+            .enumerate()
+            .filter_map(|(ix, r)| match r.kind {
+                RowKind::User { row, .. } => Some((r.key, ix, row)),
+                _ => None,
+            })
+            .collect();
+        let mut marks = Vec::with_capacity(self.index.len().max(loaded.len()));
+        if self.start > 0 {
+            let first = loaded
+                .iter()
+                .find_map(|(_, _, row)| *row)
+                .unwrap_or(usize::MAX);
+            marks.extend(
+                self.index
+                    .iter()
+                    .filter(|m| m.row < first)
+                    .map(|m| Mark::Unloaded { row: m.row }),
+            );
+        }
+        marks.extend(
+            loaded
+                .into_iter()
+                .map(|(key, ix, _)| Mark::Loaded { key, ix }),
+        );
+        marks
+    }
+
+    /// What the navigator's card says about `mark`: [`Self::mark_preview`] for a loaded row; the
+    /// index's first words (and no reply: it is not read yet) for one that is not.
+    pub fn mark_card(&self, mark: &Mark, cx: &App) -> Option<(String, Option<String>)> {
+        match mark {
+            Mark::Loaded { key, .. } => self.mark_preview(*key, cx),
+            Mark::Unloaded { row } => {
+                let at = self.index.binary_search_by_key(row, |m| m.row).ok()?;
+                Some((plain_preview(&self.index[at].text, 120), None))
+            }
+        }
+    }
+
+    /// Goes to `mark`: a loaded row is brought to the top; a message not loaded yet is loaded
+    /// first ([`Self::jump_to_message`]).
+    pub fn jump_to(&mut self, mark: &Mark, cx: &mut Context<Self>) {
+        match mark {
+            Mark::Loaded { key, .. } => {
+                self.jump = None;
+                self.scroll_to_row(*key, cx);
+            }
+            Mark::Unloaded { row } => self.jump_to_message(*row, cx),
+        }
+    }
+
+    /// Brings the user message stored as `row` to the top, loading older pages until it is in
+    /// (CP10.4; find in the thread, CP10.7, uses it too). Nothing happens when the history has no
+    /// such message.
+    pub fn jump_to_message(&mut self, row: usize, cx: &mut Context<Self>) {
+        self.jump = Some(Jump { row, pages: 0 });
+        if self.loading_older {
+            // The page being read continues the jump when it lands.
+            return;
+        }
+        self.continue_jump(cx);
+    }
+
+    /// Whether a jump is waiting for older pages (tests).
+    pub fn jumping(&self) -> bool {
+        self.jump.is_some()
+    }
+
+    /// The loaded user row stored as `row`.
+    fn user_key(&self, row: usize) -> Option<u64> {
+        self.rows.iter().find_map(|r| match r.kind {
+            RowKind::User { row: Some(at), .. } if at == row => Some(r.key),
+            _ => None,
+        })
+    }
+
+    /// One step of a jump: scrolls there when its row is loaded, else reads the next older page
+    /// (each twice the last, up to `page_size << JUMP_PAGES_MAX` items), else gives up: at the
+    /// start of the history, or when the row is not older than the loaded rows. Each page moves
+    /// `start` back, so a jump ends.
+    fn continue_jump(&mut self, cx: &mut Context<Self>) {
+        let Some(jump) = self.jump else {
+            return;
+        };
+        if let Some(key) = self.user_key(jump.row) {
+            self.jump = None;
+            self.scroll_to_row(key, cx);
+            return;
+        }
+        if self.loading_older {
+            return;
+        }
+        // Older pages hold only rows before the first loaded one: a row at or after it that is
+        // not loaded is in no older page (no such message), so nothing is read for it.
+        let first_loaded = self.rows.iter().find_map(|r| match r.kind {
+            RowKind::User { row: Some(at), .. } => Some(at),
+            _ => None,
+        });
+        if !self.has_older() || first_loaded.is_some_and(|first| jump.row >= first) {
+            self.jump = None;
+            return;
+        }
+        let limit = self.page_size << jump.pages.min(JUMP_PAGES_MAX);
+        self.jump = Some(Jump {
+            pages: jump.pages + 1,
+            ..jump
+        });
+        self.loading_older = true;
+        self.load_page_of(Some(self.start), Load::Older, limit, cx);
+    }
+
+    /// Reads the index of the user's messages in the background (the navigator's marks older than
+    /// the loaded rows). A read that started before a newer one is dropped.
+    fn read_index(&mut self, cx: &mut Context<Self>) {
+        if self.replaying {
+            return;
+        }
+        self.index_generation += 1;
+        let generation = self.index_generation;
+        let (backend, session) = (self.backend.clone(), self.session.clone());
+        cx.spawn(async move |this, cx| {
+            let index = cx
+                .background_spawn(async move { backend.user_messages(&session) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.index_generation != generation {
+                    return;
+                }
+                // A failed read keeps the last index: the loaded rows' marks show regardless.
+                if let Ok(index) = index {
+                    this.index = index;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// Branch from here: a new thread with the conversation up to the footer's last reply
@@ -1519,6 +1759,7 @@ impl ThreadModel {
             RowKind::Notice {
                 error: true,
                 text: format!("{what}: {why}").into(),
+                compaction: false,
             },
             None,
             cx,
@@ -1553,6 +1794,10 @@ impl ThreadModel {
                 Some(body.text(cx).to_string())
             }
             RowKind::Notice { text, .. } | RowKind::Command { text, .. } => Some(text.to_string()),
+            RowKind::Compaction {
+                tokens_before,
+                tokens_after,
+            } => Some(super::data::compaction_label(*tokens_before, *tokens_after)),
             RowKind::Work(_) | RowKind::Footer(_) => None,
         }
     }
@@ -1595,6 +1840,7 @@ impl ThreadModel {
                         RowKind::Notice {
                             error: true,
                             text: format!("Could not send: {why}").into(),
+                            compaction: false,
                         },
                         None,
                         cx,
@@ -1852,6 +2098,7 @@ impl ThreadModel {
                     RowKind::Notice {
                         error: false,
                         text: text.clone().into(),
+                        compaction: kind == "compacting" || kind == "compacted",
                     },
                     None,
                     cx,
@@ -1885,6 +2132,7 @@ impl ThreadModel {
                             RowKind::Notice {
                                 error: true,
                                 text: text.into(),
+                                compaction: false,
                             },
                             None,
                             cx,
@@ -1895,6 +2143,7 @@ impl ThreadModel {
                             RowKind::Notice {
                                 error: false,
                                 text: "Stopped.".into(),
+                                compaction: false,
                             },
                             None,
                             cx,
@@ -1948,6 +2197,7 @@ impl ThreadModel {
                 // again (a replay is in no folder).
                 if !self.replaying {
                     self.refresh_header(cx);
+                    self.read_index(cx);
                     cx.emit(ThreadEvent::TurnEnded);
                 }
                 cx.notify();

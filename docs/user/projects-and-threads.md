@@ -65,8 +65,17 @@ The menu at the thread's title (above the conversation) has **Rename thread**, *
   that reply. The original stays as it was.
 - **Copy message:** the button beside a message, or right-click it.
 - **The message navigator:** with two or more of your messages and room on the left of the text,
-  a thin column of marks shows one mark per message you wrote. Point at a mark to see that turn,
-  click to jump to it.
+  a thin column of marks shows one mark per message you wrote, in the whole thread, from the
+  moment it opens (a long thread is read a part at a time, but every message has its mark). Point
+  at a mark to see that turn, click to jump to it: a message further back than what is shown yet
+  is read in first (its card shows only your words until then), then scrolled to the top. The
+  keys work too: `Tab` to the column, the arrow keys, `Home` and `End`, `Enter`.
+- **When the context was compacted:** when Athena summarizes a long conversation to free up
+  context (on its own near the window, or with `/compact`), the thread shows "Compacting context"
+  with a fold icon while it works, then leaves a thin line across the thread where it happened:
+  **Context compacted: 231k to 40k tokens** with the time. The line stays when you open the
+  thread again. Everything above it is still there for you; only the model reads the summary
+  instead.
 - **Thread details:** the first button of the title bar (**Toggle thread details**) shows a card
   with the thread's folder, branch, model, and **Open in** to open the
   folder in your editor (`Ctrl+O`). The arrow beside it lists every editor found on this PC and

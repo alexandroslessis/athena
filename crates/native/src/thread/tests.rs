@@ -18,7 +18,7 @@ use gpui_kit::{
 use athena_core::CoreEvent;
 
 use super::data::{HistoryItem, PAGE};
-use super::model::{Body, RowKind};
+use super::model::{Body, Mark, RowKind};
 use super::recording::{Recorded, Recording};
 use super::*;
 use crate::model::{
@@ -343,6 +343,66 @@ fn an_older_page_does_not_move_the_rows_in_view() {
     );
 }
 
+/// A jump to a message that is not loaded (the navigator's mark, find in the thread) reads older
+/// pages until its row is in, each twice the last, then brings it to the top (CP10.4).
+#[core::prelude::v1::test]
+fn a_jump_to_a_message_not_loaded_reads_older_pages_until_it_is_in() {
+    // 200 items in pages of 10: 20 rows loaded, the first message 19 pages back.
+    let mut rig = rig("long", Some(fixture::long_history(200)), 10);
+    let stored = |m: &ThreadModel, row: usize| {
+        m.rows().iter().position(
+            |r| matches!(r.kind, RowKind::User { row: Some(at), .. } if at == row),
+        )
+    };
+    assert!(rig.read(|m, _| m.rows().len()) < 40);
+    assert_eq!(rig.read(|m, _| stored(m, 1)), None, "the first message is not loaded");
+    // The index already knows every message: the navigator's marks, oldest first.
+    let marks = rig.read(|m, _| m.marks());
+    assert_eq!(marks.len(), 100);
+    assert_eq!(marks[0], Mark::Unloaded { row: 1 });
+    assert_eq!(
+        rig.read(|m, cx| m.mark_card(&marks[0], cx)),
+        Some(("Question 0: what does step 0 change?".to_string(), None))
+    );
+    assert!(matches!(marks[99], Mark::Loaded { .. }));
+    assert!(marks.iter().filter(|m| m.ix().is_none()).count() >= 80);
+
+    let before = rig.backend.pages().len();
+    rig.model(|m, cx| m.jump_to_message(1, cx));
+    let ix = rig.read(|m, _| stored(m, 1)).expect("the first message is loaded");
+    assert!(!rig.read(|m, _| m.jumping()));
+    assert_eq!(ix, 0, "the whole history is in front of it");
+    assert_eq!(rig.read(|m, cx| m.scroller().read(cx).logical_scroll_top().item_ix), ix);
+    assert!(!rig.following());
+    // Pages of 10, 20, 40, 80, then what is left: about five reads, not seventeen or more (the
+    // view may ask for a page of its own while the top is near).
+    let reads = rig.backend.pages().len() - before;
+    assert!((3..=6).contains(&reads), "{reads} reads: {:?}", rig.backend.pages());
+    // Every mark is a loaded row now.
+    let marks = rig.read(|m, _| m.marks());
+    assert_eq!(marks.len(), 100);
+    assert!(marks.iter().all(|m| m.ix().is_some()));
+
+    // A message that is not in the history: nothing is read, nothing moves.
+    let before = rig.backend.pages().len();
+    rig.model(|m, cx| m.jump_to_message(9_999, cx));
+    assert!(!rig.read(|m, _| m.jumping()));
+    assert_eq!(rig.backend.pages().len(), before);
+}
+
+/// A jump to a row newer than the oldest loaded message that is not loaded (no such message)
+/// reads no older page, while older history is still unread (review of CP10.4).
+#[core::prelude::v1::test]
+fn a_jump_to_a_message_that_is_not_in_the_history_reads_nothing() {
+    let mut rig = rig("long", Some(fixture::long_history(200)), 10);
+    assert!(rig.read(|m, _| m.has_older()));
+    let before = rig.backend.pages().len();
+    rig.model(|m, cx| m.jump_to_message(9_999, cx));
+    assert!(!rig.read(|m, _| m.jumping()));
+    assert_eq!(rig.backend.pages().len(), before);
+    assert!(rig.read(|m, _| m.has_older()), "nothing older was read");
+}
+
 #[core::prelude::v1::test]
 fn the_list_follows_a_streaming_reply_and_jump_to_latest_brings_it_back() {
     let mut rig = rig("s", Some(fixture::long_history(120)), PAGE);
@@ -569,6 +629,7 @@ fn a_recorded_turn_replays_into_its_rows() {
                 RowKind::Footer(_) => "footer".to_string(),
                 RowKind::Notice { .. } => "notice".to_string(),
                 RowKind::Command { .. } => "command".to_string(),
+                RowKind::Compaction { .. } => "compaction".to_string(),
             })
             .collect()
     });
@@ -822,7 +883,7 @@ fn submit_sends_through_the_backend_and_shows_the_users_row() {
     rig.backend.fail_with(Some("no provider"));
     rig.model(|m, cx| m.submit("again", cx));
     let notice = rig.read(|m, _| match &m.rows().last().unwrap().kind {
-        RowKind::Notice { error, text } => (*error, text.to_string()),
+        RowKind::Notice { error, text, .. } => (*error, text.to_string()),
         _ => (false, String::new()),
     });
     assert_eq!(notice, (true, "Could not send: no provider".to_string()));
@@ -851,7 +912,7 @@ fn errors_and_statuses_become_notice_rows() {
         m.rows()
             .iter()
             .filter_map(|r| match &r.kind {
-                RowKind::Notice { error, text } => Some((*error, text.to_string())),
+                RowKind::Notice { error, text, .. } => Some((*error, text.to_string())),
                 _ => None,
             })
             .collect()
@@ -1125,6 +1186,16 @@ fn the_core_backend_reads_a_stored_thread_a_page_at_a_time() {
         other => panic!("unexpected first items: {other:?}"),
     }
     assert!(!core.is_live(&record.id), "reading opened the session");
+    // The navigator's index: every typed message with the row its history item has (CP10.4).
+    let index = backend.user_messages(&record.id).unwrap();
+    assert_eq!(index.len(), 71);
+    assert_eq!((index[0].row, index[0].text.as_str()), (1, "Look at this"));
+    assert_eq!(index[70].text, "q69");
+    assert!(matches!(
+        &last.items[57],
+        HistoryItem::User { row: Some(row), .. } if *row == index[70].row
+    ));
+    assert!(!core.is_live(&record.id), "reading the index opened the session");
 
     // Retry: a row that is not a typed prompt is refused and nothing is cut.
     let stored =

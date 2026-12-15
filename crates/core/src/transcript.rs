@@ -3,8 +3,17 @@
 //! left), the rows a cut or a rewind names, the turn a finished prompt wrote, and the error a turn
 //! ended on with the words that explain it. Typed; the ACP agent's transcript rows
 //! (`crates/acp/src/transcript.rs`) are built from these.
+//!
+//! A context compaction leaves a marker in the chat (`athena_runtime::compress::notice`: a
+//! user-only reply holding the summary and the sizes before and after). Its entry carries those
+//! sizes ([`MessageEntry::compaction`]) so the app draws it as a divider that lasts (CP10.4); it
+//! is derived from what compression already stores, no table of its own.
+//!
+//! [`user_messages`] is the light index of what the user typed (stored row, first words, time):
+//! the app's message navigator draws every mark from it, loaded or not (CP10.4).
 
 use std::collections::HashMap;
+use std::path::Path;
 
 use athena_llm::conversation::message::{Message, MessageContent, MessageErrorKind};
 use rmcp::model::Role;
@@ -155,7 +164,31 @@ pub struct MessageEntry {
     /// The stored row ([`row_id`]): what a restore, an edit or a branch names.
     pub row_id: usize,
     pub failed_turn: Option<FailedTurn>,
+    /// The marker a context compaction left (its text is the summary): the sizes it went
+    /// between. `None` for every other message.
+    pub compaction: Option<Compaction>,
 }
+
+/// What a context compaction did, read from the marker it stored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Compaction {
+    /// The request's estimated size before and after, in tokens.
+    pub tokens_before: usize,
+    pub tokens_after: usize,
+}
+
+/// One message the user typed, for the app's message navigator: its stored row ([`row_id`]),
+/// its first words as shown (the context the runtime attached left out) and when it was sent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UserMessage {
+    pub row: usize,
+    pub text: String,
+    /// Milliseconds since the epoch.
+    pub at_ms: i64,
+}
+
+/// How many characters of a message [`user_messages`] keeps: more than a navigator card shows.
+pub const FIRST_WORDS: usize = 200;
 
 /// One entry of the conversation as the user sees it.
 #[derive(Debug, Clone, PartialEq)]
@@ -259,6 +292,10 @@ pub fn entries(messages: &[Message]) -> Vec<Entry> {
             }
             Role::Assistant => Speaker::Assistant,
         };
+        let compaction = athena_runtime::compress::notice(message).map(|notice| Compaction {
+            tokens_before: notice.tokens_before,
+            tokens_after: notice.tokens_after,
+        });
         out.push(Entry::Message(MessageEntry {
             speaker,
             text,
@@ -266,7 +303,61 @@ pub fn entries(messages: &[Message]) -> Vec<Entry> {
             timestamp,
             row_id: row_id(index),
             failed_turn,
+            compaction,
         }));
+    }
+    out
+}
+
+/// The messages the user typed, oldest first, as the light index the app's message navigator
+/// draws from ([`UserMessage`]). The text is what the thread shows: the context the runtime put
+/// under a prompt is left out, a loaded skill reads as its command, and the files attached to a
+/// prompt (found in `cwd`) name it when it has no words of its own. Cut to [`FIRST_WORDS`].
+pub fn user_messages(messages: &[Message], cwd: Option<&Path>) -> Vec<UserMessage> {
+    messages
+        .iter()
+        .enumerate()
+        .filter(|(_, message)| is_typed(message))
+        .map(|(index, message)| {
+            let mut text = String::new();
+            for content in &message.content {
+                if let MessageContent::Text(t) = content {
+                    text.push_str(&without_think_tags(&t.text));
+                }
+            }
+            let mut text = athena_runtime::preinject::strip(message, text);
+            let mut files = Vec::new();
+            if let Some(typed) = athena_tools::references::typed_text(message) {
+                let (shown, sent) = crate::attachments::sent_prompt(cwd, typed);
+                text = shown;
+                files = sent.into_iter().map(|file| file.name).collect();
+            }
+            if let Some(command) = crate::commands::typed_command(&text) {
+                text = command;
+            }
+            if text.trim().is_empty() && !files.is_empty() {
+                text = files.join(", ");
+            }
+            UserMessage {
+                row: row_id(index),
+                text: first_words(&text, FIRST_WORDS),
+                at_ms: message.created.saturating_mul(1000),
+            }
+        })
+        .collect()
+}
+
+/// `text` on one line (runs of white space as one space), at most `max` characters.
+fn first_words(text: &str, max: usize) -> String {
+    let mut out = String::new();
+    for word in text.split_whitespace() {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(word);
+        if out.chars().count() >= max {
+            return out.chars().take(max).collect();
+        }
     }
     out
 }
@@ -621,6 +712,47 @@ mod tests {
                 final_assistant_row_id: Some(4),
             }
         );
+    }
+
+    #[test]
+    fn the_user_index_lists_typed_messages_with_their_rows_and_first_words() {
+        let call = Message::assistant().with_tool_request(
+            "c1",
+            Ok(rmcp::model::CallToolRequestParams::new("read_file")),
+        );
+        let result = Message::user().with_tool_response(
+            "c1",
+            Ok(rmcp::model::CallToolResult::success(vec![
+                rmcp::model::ContentBlock::text("the file"),
+            ])),
+        );
+        let long = format!("second\n\n   and {}", "word ".repeat(100));
+        let stored = vec![
+            Message::user().with_text("first"),
+            call,
+            result,
+            Message::assistant().with_text("done"),
+            Message::user().with_text(long),
+        ];
+        let index = user_messages(&stored, None);
+        let rows: Vec<usize> = index.iter().map(|m| m.row).collect();
+        assert_eq!(rows, [1, 5], "the tool result is not a typed message");
+        assert_eq!(index[0].text, "first");
+        assert!(
+            index[1].text.starts_with("second and word word"),
+            "{index:?}"
+        );
+        assert_eq!(index[1].text.chars().count(), FIRST_WORDS);
+        assert_eq!(index[0].at_ms, stored[0].created * 1000);
+        // The rows are the ones the thread's history names.
+        let shown: Vec<usize> = entries(&stored)
+            .iter()
+            .filter_map(|e| match e {
+                Entry::Message(m) if m.speaker == Speaker::User => Some(m.row_id),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(rows, shown);
     }
 
     #[test]

@@ -599,6 +599,43 @@ async fn compact_summarizes_the_conversation_as_a_turn_of_its_own() {
         "no summary stored"
     );
     assert!(transcript::entries(&stored).len() >= shown_before);
+    // The thread's history shows the compaction as a lasting divider (CP10.4): the marker the
+    // compression stored, with the sizes it went between, after the last turn (`/compact` puts it
+    // at the end). No table of its own: the store already holds it.
+    let entries = transcript::entries(&stored);
+    let markers: Vec<transcript::Compaction> = entries
+        .iter()
+        .filter_map(|e| match e {
+            transcript::Entry::Message(m) => m.compaction,
+            transcript::Entry::Tool(_) => None,
+        })
+        .collect();
+    assert_eq!(markers.len(), 1, "{entries:?}");
+    assert!(
+        markers[0].tokens_after > 0 && markers[0].tokens_after < markers[0].tokens_before,
+        "{markers:?}"
+    );
+    assert!(matches!(
+        entries.last(),
+        Some(transcript::Entry::Message(m)) if m.compaction.is_some()
+    ));
+    // The navigator's index still names every prompt, by the rows the history shows.
+    let index = f.core.user_messages(&f.session).unwrap();
+    let words: Vec<&str> = index
+        .iter()
+        .map(|m| m.text.split(' ').next().unwrap_or_default())
+        .collect();
+    assert_eq!(words, ["first", "second", "third", "fourth"]);
+    let shown: Vec<usize> = entries
+        .iter()
+        .filter_map(|e| match e {
+            transcript::Entry::Message(m) if m.speaker == transcript::Speaker::User => {
+                Some(m.row_id)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(index.iter().map(|m| m.row).collect::<Vec<_>>(), shown);
     assert!(!f.core.is_live(&f.session));
     assert!(!f.core.runtime().is_running(&f.session));
     // The next prompt runs as usual.

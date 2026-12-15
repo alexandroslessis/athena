@@ -1,7 +1,8 @@
 //! Sessions: the list (with what the sidebar shows beside each: running, waiting for the user,
 //! archived, its git identity, its parent), creating one, renaming, deleting, archiving and the
 //! idle sweep, branching, moving to another folder, stopping a turn, and rewinding to a typed
-//! message.
+//! message; and the light index of a session's typed messages the message navigator draws
+//! ([`Core::user_messages`]).
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -158,6 +159,24 @@ impl Core {
             .into_iter()
             .filter(|s| self.is_live(&s.id))
             .collect()
+    }
+
+    /// The messages the user typed in session `id`, oldest first, as a light index (stored row,
+    /// first words, time; [`transcript::user_messages`]): the message navigator's marks for the
+    /// whole thread, however much of it is loaded (CP10.4). Read from the store, not the runtime,
+    /// so the session is not woken. Blocking (a store read): call it off the UI thread and from
+    /// `spawn_blocking` in async code.
+    pub fn user_messages(&self, id: &str) -> Result<Vec<transcript::UserMessage>> {
+        let store = self.runtime.store();
+        let messages = store
+            .load_messages(id)
+            .with_context(|| format!("reading the messages of {id}"))?;
+        let cwd = store
+            .session(id)
+            .ok()
+            .flatten()
+            .map(|record| PathBuf::from(record.cwd));
+        Ok(transcript::user_messages(&messages, cwd.as_deref()))
     }
 
     /// Tells the front ends the session's title changed.

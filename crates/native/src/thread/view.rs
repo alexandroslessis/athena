@@ -20,6 +20,10 @@
 //! has Retry among its hover actions (asks first when later turns would go too); the message
 //! navigator sits at the left (`navigator.rs`); "Scroll to end" is an opaque pill with a pointer.
 //!
+//! CP10.4: a context compaction is a divider row ("Context compacted: 231k to 40k tokens", the
+//! time) read from the store's marker, so it stays; its live status lines carry the fold icon
+//! ([`COMPACTION_ICON`]) instead of the emoji the core's words used to have.
+//!
 //! t3code: `apps/web/src/components/ChatView.tsx` and `chat/ChatCanvas.tsx` (the main area),
 //! `chat/MessagesTimeline.tsx` (the rows, older history), `chat/TimelineOverlays.tsx`
 //! (`ScrollToEndButton`, its `glass` variant in `ui/button.tsx`), `chat/TimelineMinimap.tsx` (the
@@ -354,14 +358,15 @@ impl ThreadView {
     fn navigator(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let area = self.area;
         let model = self.model.read(cx);
-        let users = model.user_rows();
+        // Every message, loaded or not (CP10.4).
+        let users = model.marks();
         let count = users.len();
         let shift = self.lane_shift;
         if !nav::shows_shifted(count, area.size.width.as_f32(), shift) {
             self.nav_active = None;
             return None;
         }
-        let rows: Vec<usize> = users.iter().map(|(_, ix)| *ix).collect();
+        let rows: Vec<Option<usize>> = users.iter().map(|m| m.ix()).collect();
         let visible = model.scroller().read(cx).visible_range();
         let current = visible
             .as_ref()
@@ -383,14 +388,14 @@ impl ThreadView {
         let strip_top = area.origin.y.as_f32() + top;
         let named = active
             .or(current)
-            .and_then(|i| model.mark_preview(users[i].0, cx))
+            .and_then(|i| model.mark_card(&users[i], cx))
             .map(|(title, _)| title)
             .unwrap_or_else(|| "User message".to_string());
         // Always beside the marks, like t3code's, over the text column if need be (the user's
         // decision, 2026-12-02), kept inside the area (`nav::card_width`, `nav::card_centre`).
         let card_width = nav::card_width(area.size.width.as_f32());
         let card = active.and_then(|i| {
-            let (title, reply) = model.mark_preview(users[i].0, cx)?;
+            let (title, reply) = model.mark_card(&users[i], cx)?;
             let centre =
                 nav::card_centre(top + nav::mark_top(i, count, height), area.size.height.as_f32());
             Some((centre, card_width, title, reply))
@@ -422,7 +427,7 @@ impl ThreadView {
         let this = cx.weak_entity();
         let (on_move, on_hover, on_key, on_click) =
             (this.clone(), this.clone(), this.clone(), this.clone());
-        let click_keys: Vec<u64> = users.iter().map(|(key, _)| *key).collect();
+        let click_keys = users;
         let key_keys = click_keys.clone();
         let strip = div()
             .id("navigator")
@@ -470,8 +475,8 @@ impl ThreadView {
                         "home" => 0,
                         "end" => count - 1,
                         "enter" | "space" => {
-                            if let Some(key) = key_keys.get(now).copied() {
-                                view.model.update(cx, |m, cx| m.scroll_to_row(key, cx));
+                            if let Some(mark) = key_keys.get(now) {
+                                view.model.update(cx, |m, cx| m.jump_to(mark, cx));
                             }
                             now
                         }
@@ -486,8 +491,8 @@ impl ThreadView {
             .on_click(move |_, window, cx| {
                 let _ = on_click.update(cx, |view, cx| {
                     let chosen = view.nav_active.or(current);
-                    if let Some(key) = chosen.and_then(|i| click_keys.get(i).copied()) {
-                        view.model.update(cx, |m, cx| m.scroll_to_row(key, cx));
+                    if let Some(mark) = chosen.and_then(|i| click_keys.get(i)) {
+                        view.model.update(cx, |m, cx| m.jump_to(mark, cx));
                     }
                     if !window.last_input_was_keyboard() {
                         view.nav_active = None;
@@ -647,6 +652,20 @@ pub fn time_label(at_ms: i64) -> String {
         .unwrap_or_default()
 }
 
+/// [`time_label`] for a line that stays in the history (a compaction's divider): the time alone
+/// on the day of `now_ms`, with the date before it on another day (`Dec 14, 6:25 PM`), since the
+/// divider is read days later without a hover.
+pub fn day_time_label(at_ms: i64, now_ms: i64) -> String {
+    use chrono::TimeZone as _;
+    let local = |ms| chrono::Local.timestamp_millis_opt(ms).single();
+    match (local(at_ms), local(now_ms)) {
+        (Some(at), Some(now)) if at.date_naive() != now.date_naive() => {
+            at.format("%b %-d, %-I:%M %p").to_string()
+        }
+        _ => time_label(at_ms),
+    }
+}
+
 /// One row, in the content lane. The row is read in place (a card's output and diff are not
 /// copied per frame). The lane is centred in the row, or `shift` px left of the centre (CP8.10).
 fn render_row(
@@ -706,7 +725,18 @@ fn render_row(
         } => reasoning_row(model, row, body, held, *duration_ms, *open, *live, cx),
         RowKind::Work(group) => cards::work_row(model, row, group, cx),
         RowKind::Footer(footer) => cards::footer_row(model, row, footer, cx),
-        RowKind::Notice { error, text } => notice_row(row, *error, text, cx),
+        RowKind::Notice {
+            error,
+            text,
+            compaction,
+        } => notice_row(row, *error, *compaction, text, cx),
+        RowKind::Compaction {
+            tokens_before,
+            tokens_after,
+        } => {
+            let now_ms = model.read(cx).now_ms();
+            compaction_row(row, *tokens_before, *tokens_after, now_ms, cx)
+        }
         RowKind::Command { command, text } => command_row(row, command, text, cx),
     };
     div()
@@ -1314,12 +1344,27 @@ fn command_row(row: &Row, command: &SharedString, text_: &SharedString, cx: &App
         .into_any_element()
 }
 
-fn notice_row(row: &Row, error: bool, text_: &SharedString, cx: &App) -> AnyElement {
+/// A line about the turn. A failure has the alert icon; a compaction's status line (CP10.4) the
+/// fold icon ([`COMPACTION_ICON`]): the core's words carry no emoji.
+fn notice_row(
+    row: &Row,
+    error: bool,
+    compaction: bool,
+    text_: &SharedString,
+    cx: &App,
+) -> AnyElement {
     let palette = cx.design_theme().palette;
     let color = if error {
         palette.destructive
     } else {
         palette.muted_foreground
+    };
+    let glyph = if error {
+        Some(IconName::CircleAlert)
+    } else if compaction {
+        Some(COMPACTION_ICON)
+    } else {
+        None
     };
     div()
         .id(("notice", row.key as usize))
@@ -1329,16 +1374,80 @@ fn notice_row(row: &Row, error: bool, text_: &SharedString, cx: &App) -> AnyElem
         .text_size(text::SM.size())
         .line_height(text::SM.line_height())
         .text_color(color.hsla())
-        .when(error, |d| {
+        .when_some(glyph, |d, glyph| {
             d.child(
-                div().pt(px(3.)).child(
-                    icon(IconName::CircleAlert)
-                        .with_size(KitSize::Size(px(14.)))
-                        .text_color(color.hsla()),
-                ),
+                div()
+                    .id(("notice-icon", row.key as usize))
+                    .pt(px(3.))
+                    .child(
+                        icon(glyph)
+                            .with_size(KitSize::Size(px(14.)))
+                            .text_color(color.hsla()),
+                    )
+                    .probe(),
             )
         })
         .child(div().min_w_0().child(text_.clone()))
+        .probe()
+        .into_any_element()
+}
+
+/// The icon of a compaction, live and in the history (Lucide `fold-vertical`: the conversation
+/// folded to a summary).
+pub const COMPACTION_ICON: IconName = IconName::FoldVertical;
+
+/// Where a context compaction happened (CP10.4): a thin rule across the lane with the fold icon,
+/// "Context compacted: 231k to 40k tokens" and the time in the middle, in the muted colour. It
+/// comes from the marker the compaction stored, so it stays when the thread is read again.
+/// t3code: none (t3code shows no compaction; the rule is the timeline's own divider style, a
+/// `border` line).
+fn compaction_row(
+    row: &Row,
+    tokens_before: usize,
+    tokens_after: usize,
+    now_ms: i64,
+    cx: &App,
+) -> AnyElement {
+    let palette = cx.design_theme().palette;
+    let key = row.key as usize;
+    let muted = palette.muted_foreground.hsla();
+    let label = super::data::compaction_label(tokens_before, tokens_after);
+    let time = row
+        .at_ms
+        .map(|at| day_time_label(at, now_ms))
+        .filter(|t| !t.is_empty());
+    let rule = || div().flex_1().h(px(1.)).bg(palette.border.hsla());
+    div()
+        .id(("compaction", key))
+        .w_full()
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .py(px(4.))
+        .named(Role::Label, label.clone())
+        .child(rule())
+        .child(
+            div()
+                .id(("compaction-label", key))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .text_size(text::XS.size())
+                .line_height(text::XS.line_height())
+                .text_color(muted)
+                .child(
+                    icon(COMPACTION_ICON)
+                        .with_size(KitSize::Size(px(12.)))
+                        .text_color(muted),
+                )
+                .child(label)
+                .when_some(time, |d, time| {
+                    d.child(div().opacity(0.7).child(format!("\u{00B7} {time}")))
+                })
+                .probe(),
+        )
+        .child(rule())
         .probe()
         .into_any_element()
 }

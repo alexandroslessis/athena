@@ -925,7 +925,7 @@ fn a_failed_branch_is_a_notice_in_the_thread() {
     let thread = rig.thread();
     let notice = rig.cx.update(|cx| {
         thread.read(cx).rows().iter().any(|r| {
-            matches!(&r.kind, super::model::RowKind::Notice { error: true, text }
+            matches!(&r.kind, super::model::RowKind::Notice { error: true, text, .. }
                 if text.contains("no room"))
         })
     });

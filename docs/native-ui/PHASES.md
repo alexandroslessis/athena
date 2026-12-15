@@ -419,7 +419,9 @@ snapshots for the divider and the new notice, both themes. Docs: the user guide'
 ### CP10.5: Approval explanations in Auto mode: short and templated (S)
 
 What the user saw: in Auto mode, the explanation in an approval request is too long and sometimes
-hard to understand.
+hard to understand. There is no example at hand (Q8): the implementer makes its own with the mock
+model (`scripts/perf/mock_llm.py`), a few commands of each flagged kind in Auto mode, and puts the
+before and after texts in the progress note.
 
 What exists: the approval drawer (`thread/composer/panel.rs`) shows `approval.reason`, from
 `CommandApproval`'s description (`crates/core/src/questions.rs`), built in the tools' approval
@@ -458,7 +460,8 @@ Steps:
 4. Nothing runs on its own: no check at start, no timer.
 
 Review focus: HTTPS only and only from that repository's release; the hash check (it proves the file
-is the published one, not who built it: the installers are not signed, decision Q7); a failed
+is the published one, not who built it: the installers are not signed, which the user accepts,
+decision Q7; the repository is public, so the API call needs no sign-in); a failed
 download leaves nothing behind; the user's data folder is never touched by the update. Tests:
 core tests against a wiremock GitHub (newer, same, older, missing asset, bad hash). Docs: the
 user guide (updating), `docs/RELEASING.md` (the asset names the button relies on), CHANGELOG.
@@ -502,11 +505,12 @@ Steps:
 1. Two stages: the folder, model and editor rows come from the record at once; git follows. The
    last git state of each folder is kept for the app's run and shown, marked as refreshing, until
    the new one arrives; the editor detection runs once per app run, not per thread.
-2. Logos for every editor `editors.rs` knows. Either (decision Q3) the installed program's own
-   icon, read from its `.exe` through the Windows shell and cached as a small PNG in the data
-   folder, which covers any editor found; or bundled logos (t3code's are SVG files in its web app:
-   copied under its licence and recorded in `vendor/SOURCES.md`), drawn in their own colours
-   (`img`, not the one-colour icon mask).
+2. Logos for every editor `editors.rs` finds (decision Q3): the installed program's own icon,
+   read from its `.exe` through the Windows shell (a typed `athena_core` call, blocking work off
+   the async workers), cached as a small PNG in the data folder and keyed by the program's path and
+   modified time, drawn in its own colours (`img`, not the one-colour icon mask). Nothing is
+   bundled; an editor whose icon cannot be read keeps the code glyph. The bundled Zed, VS Code and
+   File Explorer logos stay as the fallback for those.
 
 Tests: a model test that the card's first frame has the folder and editor rows with git pending;
 editor logo tests for each known editor; stories, both themes. A timing check against the user's
@@ -518,15 +522,17 @@ editor logo tests for each known editor; stories, both themes. A timing check ag
    right, beside the thread details button (`thread/header.rs`), after a thin divider; the sidebar
    bar keeps what else it has. Ctrl+, unchanged.
 2. **Ages** (`relative_time` in `sidebar/data.rs`): after 30 days months, after 12 months years.
-   "m" already means minutes, so the units are a decision (Q1; proposed `2mo`, `1y`).
+   "m" already means minutes, so months are `2mo` and years `1y` (decision Q1).
 3. **The row highlight**: the selected and hovered row's left side is rounded and its right side
    square, as if cut off. Find what clips it (the row's fill against the list's right padding or the
    scrollbar's gutter, or a child drawn over it) and round both sides as t3code does.
-4. **The alpha mark** (`design/icons.rs`, `MARK_PATH`, from `crates/native/assets/athena/mark.svg`):
-   a gradient as Zed's icon has, the glyph a little smaller and optically centred. The mark is drawn
-   today as a one-colour icon mask, so a gradient means drawing it as an image (or a gradient fill
-   behind a mask). Whether the app icon (`athena.ico`, the taskbar and installer) changes too is
-   decision Q2.
+4. **The app icon** (decision Q2: the app icon only; the welcome page's one-colour mark,
+   `brand_mark` in `design/icons.rs`, stays as it is): the alpha glyph on a gradient background in
+   Zed's app icon colours (read from Zed's icon and written down as hex values in the script; the
+   colours only, none of Zed's artwork), the glyph a little smaller and optically centred.
+   `scripts/make-app-icon.py` makes it from the SVGs in `assets/athena/`; the result is
+   `crates/native/assets/athena/athena.ico` (the window, the taskbar, the Start menu and the
+   installer use it). The progress note shows the new icon at 16, 32 and 256 px for the user.
 
 Tests: `relative_time` cases at 29, 30, 31 days, 11 and 12 months; layout assertions for the moved
 buttons and the row's corners; snapshots, both themes. Docs: the user guide's sidebar and settings
@@ -558,11 +564,11 @@ folder. Docs: the user guide's composer page.
 
 ### CP10.11: File tree, hidden files and the right-click menu (M)
 
-1. **Hidden files**, as Zed's project panel: by default the tree leaves out hidden entries (decision
-   Q4, proposed: dot-files and dot-folders, and what git ignores, e.g. `.ruff_cache`,
-   `__pycache__`), and a toolbar toggle "Show hidden files" brings them back (dimmed, as ignored
-   entries are today); the choice is kept in `native-ui.json`. The listing (`panel/fs.rs`,
-   `list_dir`) already marks ignored entries; the tree (`panel/tree.rs`, `panel/files.rs`) filters.
+1. **Hidden files**, as Zed's project panel: by default the tree leaves out dot-files and
+   dot-folders (decision Q4: dot-files only; e.g. `.ruff_cache` goes, `__pycache__` stays and is
+   dimmed as git-ignored entries are today), and a toolbar toggle "Show hidden files" brings them
+   back; the choice is kept in `native-ui.json`. The listing (`panel/fs.rs`, `list_dir`) reads every
+   entry as now; the tree (`panel/tree.rs`, `panel/files.rs`) filters.
 2. **A right-click menu** on the tree, through the app's menu layer (`crates/native/src/menu.rs`),
    with as many of Zed's project panel items as fit what Athena has: New File, New Folder; Reveal in
    File Explorer; Open in Terminal (the panel's terminal at that folder); Open in editor; Copy Path,
@@ -587,9 +593,9 @@ folder are not.
 Steps:
 
 1. Settings ▸ Skills gets a "Skill folders" list: add a folder (picker), remove one, each with its
-   skill count. Folders that exist on this machine and hold skills (`~/.agents/skills`,
-   `~/.claude/skills` and the like) are offered as one-click additions; whether some are on by
-   default is decision Q6.
+   skill count. The well-known folders (`~/.agents/skills`, `~/.claude/skills` and the like) are
+   on by default when they exist (decision Q6): listed with the user's own additions, each can be
+   switched off. The list of well-known folders is one constant, named in the user guide.
 2. Skills from these folders show in the Skills page marked with their folder, are read-only (as
    now), and lose to a skill of the same name in the user's own folder (the catalog's order).
 3. The skill index is in the system prompt: a change applies from the next session (rule 6), and
@@ -598,22 +604,17 @@ Steps:
 Tests: core and skills tests (a folder added, a name clash, a folder that disappears); the page's
 story. Docs: the user guide's skills page and the `athena` skill.
 
-### Open questions for the user (Phase 10)
+### Decisions for Phase 10 (user, 2026-12-15)
 
-- **Q1** (CP10.9) Ages past 30 days: `2mo` and `1y` (since `5m` already means five minutes)?
-- **Q2** (CP10.9) The gradient: only the in-app mark, or the app icon too (taskbar, Start menu,
-  installer)? Which colours (Zed's blue to violet, or others)?
-- **Q3** (CP10.8) Editor logos: read each installed editor's own icon from its program (covers every
-  editor, nothing bundled), or bundle logos copied from t3code?
-- **Q4** (CP10.11) What the file tree hides by default: dot-files and git-ignored entries (proposed),
-  or dot-files only?
-- **Q5** (CP10.10) `@` and the heavy folders (`node_modules`, `target`, `.venv`): only when the typed
-  path goes into them (proposed), or always searched?
-- **Q6** (CP10.12) Skill folders found in the home folder: offered with one click (proposed), or on
-  by default?
-- **Q7** (CP10.6) Is the GitHub repository public (an anonymous API call works), and are unsigned
-  installers acceptable for the update button?
-- **Q8** (CP10.5) An example of an approval explanation that was too long would help the template.
+- **Q1** (CP10.9) Ages past 30 days are `2mo`, past 12 months `1y`.
+- **Q2** (CP10.9) The gradient is for the app icon only, in Zed's app icon colours.
+- **Q3** (CP10.8) Editor logos are read from each installed editor's program.
+- **Q4** (CP10.11) The file tree hides dot-files and dot-folders only.
+- **Q5** (CP10.10) `@` enters `node_modules`, `target` and `.venv` only when the typed path does.
+- **Q6** (CP10.12) Well-known skill folders in the home folder are on by default.
+- **Q7** (CP10.6) The repository is public; unsigned installers are acceptable for the update
+  button.
+- **Q8** (CP10.5) No example of a too-long approval explanation; the implementer makes its own.
 
 ---
 
@@ -625,4 +626,4 @@ story. Docs: the user guide's skills page and the `athena` skill.
 - 2026-12-09: the Phase 9 decisions above (Athena, clean break, one app, the ACP agent kept, a
   standalone NSIS installer).
 - 2026-12-15: Phase 10 ships in four release windows, all 0.5.x (v0.5.4 to v0.5.7), three
-  checkpoints each, rather than one v0.6.0 at the end.
+  checkpoints each, rather than one v0.6.0 at the end; Q1 to Q8 answered (Phase 10's decisions).

@@ -20,7 +20,7 @@ Checkpoint by checkpoint history is in the git log (`native p<N> cp<x>: ...`), a
 | 7 | Athena screens: settings, memory, skills, staging, usage | done 2026-12-01 |
 | 8 | First run, polish, accessibility, the user's trial | done 2026-12-09 (trial ended: "these are fine, leave as is") |
 | 9 | Athena: rename, one app, docs, user guide, installer | done 2026-12-10 (CP9.1 to CP9.5 built and reviewed; released as v0.5.0) |
-| 10 | The backlog from real use (after v0.5.3) | planned 2026-12-15; CP10.1 to CP10.12 open; four releases, v0.5.4 to v0.5.7 |
+| 10 | The backlog from real use (after v0.5.3) | in progress: window 1 (CP10.1 to CP10.3, v0.5.4) built and reviewed 2026-12-15, not yet merged or released; CP10.4 to CP10.12 open; four releases, v0.5.4 to v0.5.7 |
 
 The finished app ships as **v0.5**.
 
@@ -261,9 +261,9 @@ installed with it, and its own install path is tried on a real release once.
 
 | CP | Window | What | Size | Implement / review |
 |---|---|---|---|---|
-| 10.1 | 1 | Context window, token numbers, requests row, tokens per second | M | Sonnet / Opus |
-| 10.2 | 1 | A thread stays in the project it was started in | S-M | Sonnet / Opus |
-| 10.3 | 1 | Live output of running commands | M | Sonnet / Opus |
+| 10.1 | 1 | Context window, token numbers, requests row, tokens per second (done, reviewed) | M | Sonnet / Opus |
+| 10.2 | 1 | A thread stays in the project it was started in (done, reviewed) | S-M | Sonnet / Opus |
+| 10.3 | 1 | Live output of running commands (done, reviewed) | M | Sonnet / Opus |
 | 10.4 | 2 | The message navigator over the whole thread; compaction shown in the timeline | M | Opus / Opus |
 | 10.5 | 2 | Approval explanations in Auto mode: short and templated | S | Sonnet / Opus |
 | 10.6 | 2 | Check for updates | M | Sonnet / Opus |

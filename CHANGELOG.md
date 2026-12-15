@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.5.4 (unreleased)
+
+- **The context meter keeps the model's window.** Changing an endpoint's daily request limit in
+  Settings (or activating an endpoint) no longer drops the context meter to a 256k window and a
+  full bar. Only a removed endpoint forgets what it knew about its models; one whose address or
+  context window you changed is asked again in the background and keeps its last known window
+  until the answer comes. The meter shows the real number above the window instead of clamping it:
+  "Context 750k / 256k (over the window)" with a full warning bar.
+- **What a turn used, in plain words.** The footer under a turn's last reply says what is added
+  up: "6.3M sent in total over 37 requests, 76k out" (a one-request turn keeps "12.3k in, 480
+  out"), spelled like the meter, and adds the generation speed ("· 100 tok/s") when the provider
+  timed the requests. The thread details have a **Requests** row under **Context**: how many model
+  requests the thread has made (subagents and the background review included).
+- **A thread stays in the project it was started in.** With two projects on the same folder, a
+  thread started in the second no longer moves to the first once its first message is sent, and
+  its system prompt names the second project's folders. Moving a thread to a project records it
+  there. Threads made before this keep their place.
+- **Commands show their output while they run.** A running `terminal` command or `run_script`
+  script opens its card on its output: the last twelve lines, colours kept, a scroll inside, and
+  "Waiting for output..." until the first line. The list follows the end until you scroll up in it
+  (scroll back to the bottom and it follows again). The card closes when the command ends, unless
+  you opened it; a click while it runs closes it. Scripts used to show nothing until they ended,
+  and a Python program run by a command showed its output only at the end (Python is now always
+  unbuffered); a script's card is now a command card with its language and its errors after the
+  output. A background process's output (`process_manage`) is still shown only when the wait ends.
+
 ## 0.5.3 (unreleased)
 
 - **Queued messages can be read whole.** A message queued behind a running turn was cut at two

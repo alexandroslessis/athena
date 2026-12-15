@@ -17,7 +17,7 @@ seeded synthetic folder (`target/native-live`) against `mock_llm.py` on :47901; 
 read back from the store must hold the mock's text (docs/TESTING.md §6). It needs `cargo build -p athena --bins`
 in `target/claude`; no page, no DevTools port.
 
-`native-approval-check.ps1` is Phase 5's: our `athena --dev --dev-send --dev-answer` against `mock_llm.py` on :47902 ("please ask": a clarify question, then a flagged `chmod 777`), run twice (allowed, denied); both panels must show in the element dump and the reply must carry the outcome (docs/TESTING.md section 6). It builds `athena --features dev` itself.
+`native-approval-check.ps1` is Phase 5's (CP10.5: the mock's flagged `chmod 777` carries a `description` argument, and the approval panel's dump must show its note and reason lines): our `athena --dev --dev-send --dev-answer` against `mock_llm.py` on :47902 ("please ask": a clarify question, then a flagged `chmod 777`), run twice (allowed, denied); both panels must show in the element dump and the reply must carry the outcome (docs/TESTING.md section 6). It builds `athena --features dev` itself.
 
 `native-live-output-check.ps1` is Phase 10's (CP10.3): our `athena --dev --dev-send` against `mock_llm.py` on :47903 ("please count terminal" and "please count script": a call that prints a line a second for six seconds, a Git Bash loop and a PowerShell `run_script`). The app prints what the running command card shows (`dev-send: live <tool> lines=<n> open=<bool>`, and `dev-send: card ...` at the end); the check asserts the lines grew through at least three values while the call ran, with the card open, and that the finished card is closed with all six lines. The terminal turn is skipped on a machine without Git Bash. It builds `athena --features dev` itself.
 

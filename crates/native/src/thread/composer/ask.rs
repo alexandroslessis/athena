@@ -105,7 +105,8 @@ impl Approval {
     /// A command or an edit: the core asks an edit as `<tool> <path>` with a reason that starts
     /// `file edit` or `edit a file`; a command whose text starts the same is told apart by it.
     pub fn subject(&self) -> Subject {
-        let edit_reason = self.reason == "file edit" || self.reason.starts_with("edit a file");
+        let reason = self.explanation().reason;
+        let edit_reason = reason == "file edit" || reason.starts_with("edit a file");
         if edit_reason
             && let Some((tool, path)) = self.command.split_once(' ')
             && matches!(tool, "write_file" | "patch")
@@ -116,6 +117,18 @@ impl Approval {
             };
         }
         Subject::Command(self.command.clone())
+    }
+
+    /// What the drawer reads: the short reason, the agent's note and the details behind the
+    /// "Details" toggle (the template of `athena_tools::approval_text`; a plain reason is one
+    /// with neither).
+    pub fn explanation(&self) -> athena_tools::approval_text::Explanation {
+        athena_tools::approval_text::Explanation::parse(&self.reason)
+    }
+
+    /// The flagged kind of a request's text, the line "Always allow" names.
+    pub fn reason_line(text: &str) -> String {
+        athena_tools::approval_text::Explanation::parse(text).reason
     }
 
     /// The choice Enter takes: once, else the first offered.
@@ -408,6 +421,8 @@ pub struct Nav {
     pub picked: Vec<usize>,
     /// "Always allow" was chosen and waits for its confirmation.
     pub confirm_always: bool,
+    /// An approval's "Details" are open (what the reason line leaves out).
+    pub details_open: bool,
 }
 
 impl Nav {
@@ -420,6 +435,7 @@ impl Nav {
                     .and_then(|c| a.choices.iter().position(|x| *x == c)),
                 picked: Vec::new(),
                 confirm_always: false,
+                details_open: false,
             },
             Ask::Clarify(_) => Self::default(),
         }

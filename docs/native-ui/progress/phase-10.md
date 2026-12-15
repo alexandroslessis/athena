@@ -679,3 +679,193 @@ Tests: `-p athena_core` 231 passed; `-p athena_runtime --test turns` 260 passed,
 `scripts/native/check.ps1`: all ok after accepting only the two new baselines,
 `thread-compaction-t3-light.png` and `thread-compaction-t3-dark.png` (copied from the
 `.actual.png`; no other baseline touched); names and docs checks ok.
+
+## CP10.5 — Approval explanations in Auto mode: short and templated
+Model: Sonnet 5.5 (subagent)
+
+### What goes into the shown text (found first)
+
+The drawer showed `"Flagged: " + approval.reason`, and the reason was built in the tools: the flagged
+pattern's description (`approval::dangerous`, or a path-policy description), then, on a tainted
+session, ` (this turn read <up to 3 sources and N more>)` (`taint.rs`: up to eight sources of up to
+160 characters each, a file path included), and for `run_script` up to three reasons joined by `; `
+(`and N more`) before that. The Auto reviewer's prompt asks for one word, so it adds nothing; **the
+model's own words never entered the text** (so "where the model writes part of it" is empty today:
+CP10.5 adds the one place, an optional `description` argument). Two defects found: a script that
+trips two patterns with the same description named it twice, and "Always allow ..." quoted the whole
+text with the taint sentence.
+
+### Before (real texts, Auto mode, the reviewer unsure so the user is asked)
+
+Collected by driving `SessionTools::check_command` / `check_script` with an always-escalating
+reviewer and a recording bridge (a throwaway test, removed; the text depends on nothing a model
+says, so `mock_llm.py` would have given the same strings). Characters in brackets.
+
+- clean, `rm -rf build`: `recursive delete` (16); `git reset --hard HEAD~3`: `git reset --hard (destroys uncommitted changes)` (47)
+- `echo evil > .git/hooks/pre-commit`: `touches a place that runs code later (startup folder, shell profile, git hook, ssh)` (83)
+- one web page read, `rm -rf build`: `recursive delete (this turn read a web page)` (44); the persistence one: 111
+- five sources read, `rm -rf build`: `recursive delete (this turn read a web page https://example.com/some/very/long/path/to/a/page, the file C:\Users\someone\Documents\projects\old\vendor\README.md, results from MCP server notes and 2 more)` (203); persistence: 270
+- `run_script`, two Remove-Item patterns: `PowerShell destructive delete (Remove-Item); PowerShell destructive delete (Remove-Item -Recurse/-Force, any spelling)` (118, the same flag twice)
+- `run_script`, four findings, three web sources: `sets something to run later (autorun key, ...); runs a string as code (Invoke-Expression); changes system, ...; and 3 more (this turn read a web page https://..., results from MCP server notes, web search results and 1 more)` (348)
+
+### After
+
+The template, in the one `description` string (no new field on `CommandApproval`, the core's `Ask`,
+`CoreEvent::ApprovalRequested` or the ACP payload): line 1 the reason (at most 96 characters), line 2
+the agent's note (at most 64), an empty line, then the details. New module
+`crates/tools/src/approval_text.rs` (`explain`, `Explanation::parse`, `full_reason`). The drawer shows
+`Agent says: <note>` and `Flagged: <reason>` and a "Details" toggle when something was left out; the
+two lines together are at most 160 characters (a test). Plain reasons with no taint and no note are
+byte-for-byte what they were (`recursive delete`).
+
+- `rm -rf build`, five sources, note "Deletes the `build` folder": lines `Agent says: Deletes the \`build\` folder` / `Flagged: recursive delete (untrusted content read)`; Details: `Flagged: recursive delete (this turn read a web page https://..., the file C:\..., results from MCP server notes and 2 more)`.
+- the four-finding script: `Flagged: sets something to run later (autorun key, startup folder... and 3 more (untrusted content read)` (as in the snapshot `composer-reason`); Details holds the whole three reasons, "and 1 more" and the sentence.
+- the duplicate flag is named once.
+
+### What changed
+
+1. `approval_text.rs` (new, 8 unit tests: plain unchanged, length bound over flags x taint x note, the
+   template, nothing lost in Details, dedupe, a one-line note, a long foreign text cut with the whole
+   in Details, the schemas carry the limit).
+2. `lib.rs` `check_command_noted` (the old `check_command` stays for tests); the reviewer and the model
+   still get the whole old sentence (`request.description` before the bridge call; the remembered key is
+   unchanged); only the call to the user's bridge gets the template. `check_edit` builds it too.
+   `script.rs` `check_script(.., note)` the same, `description` from `full_reason` (deduped).
+3. `shell.rs` / `script.rs`: optional `description` argument. Schemas `prompts/tools/terminal.json`,
+   `run_script.json` gain `description` ("one plain sentence of at most 64 characters, e.g. Deletes the
+   build folder; shown to the user only if the call needs approval"). It is optional, and sessions that
+   started before keep their old tool list (rule 6): they get the Flagged line only. The tools-block
+   byte budget in `crates/prompts/src/tools.rs` rises 27_700 to 27_900 (the block is 27_809).
+4. ACP (`crates/acp/src/acp/permissions.rs`): title uses the short reason, body the note and whole reason.
+5. Drawer (`thread/composer/{ask,panel}.rs`): `Approval::explanation()`, `Nav::details_open`, rows
+   `approval-note`, `approval-reason`, `approval-details-toggle`, `approval-details` (selectable text,
+   scrolls past 96 px); "Always allow" names the flagged kind only. `subject()` reads the parsed reason.
+6. Gallery story `composer-reason` (long closed, long open, short with note). Live check: the mock's
+   `chmod 777` carries a `description` and `native-approval-check.ps1` expects the note and reason rows.
+7. Docs: user guide `modes-and-approvals.md`, FEATURES.md, TESTING.md, scripts/perf/README.md.
+No `sessions.db` change.
+
+### Tests
+
+- `cargo test -p athena_tools`: 406 passed, 3 ignored (new: the 8 in `approval_text`, Auto text per flagged
+  kind with and without taint, the `description` argument through `terminal`, a script's text).
+- `cargo test -p athena_core`: 231 passed. `cargo test -p athena_runtime --test turns`: 260 passed, 7 ignored
+  (five taint tests compared the old sentence: they now read `Explanation::flat()`; two size
+  budgets for the tools block 27_700 to 28_200 in `turns.rs`).
+- `cargo test -p athena-acp`: 90 + 68 passed (new: the template in the permission card).
+- `cargo test -p athena --lib`: 980 passed, 3 ignored (new: the drawer's note/reason/details and its toggle, plain reason, "Always allow" wording).
+- `cargo build --workspace --locked`: ok. `cargo test -p athena_prompts`: 37 passed.
+- `scripts/native/check.ps1`: everything ok except the two new snapshots with no baseline (below);
+  names and docs checks ok. The `turns` suite was run twice (the first full run showed the six
+  failures fixed above).
+
+### Snapshot differences (none accepted), in `C:\Users\alexandros\repos\athena-n10\target\claude\snapshots\`
+
+Two new, no baseline (the other snapshots, `composer-asks` included, are unchanged: the first run
+moved the reason row by 2 px and was fixed to keep the old spacing when there is no note):
+`composer-reason-t3-light.actual.png`, `composer-reason-t3-dark.actual.png`. Looked at the light one
+myself: note and flag lines, the Details toggle closed, then open with the whole reason; fits. Not
+reviewed by a subagent; the dark one not looked at. No `.diff.png` remains.
+
+### Deviations
+
+- The "before" texts come from the tool-level harness, not the mock model (see above); the mock now
+  also sends a `description`, for the live check.
+- The live check `native-approval-check.ps1` is edited but NOT run (about 6 minutes, needs the
+  mock server); run it.
+- No Details key; the toggle is a click only.
+
+### For the reviewer
+
+1. Is the note, which is the agent's claim, shown as "Agent says:" enough against a misleading
+   note? The command is above it in full; the note decides nothing.
+2. Wire format: the template rides in `description` (first line reason, second the note, `\n\n`
+   details). Old readers show the first lines; the ACP gets the whole reason. A new field would be cleaner but touches
+   about 14 constructors of the event.
+3. 96/64 split of the 160 characters: the 83-character persistence description plus the taint tail
+   is cut at a word with an ellipsis (details hold it).
+4. Edits (`file edit`, `edit a file ...`) have no note: `write_file` and `patch` got no argument.
+5. Please run the live check and look at the dark snapshot.
+
+### Visual check (Haiku 5.5)
+
+Both images in `target\claude\snapshots\`, judged against the approved `composer-asks-t3-light/dark`
+baselines (spacing, type, token colours, both themes). No snapshot accepted.
+
+- composer-reason-t3-light.actual.png: unexpected. Top-left drawer: the note, flag and "Details >" rows
+  stack cleanly and the long reason is cut with "..." without a ruined line, and the Details toggle is
+  small grey text with a chevron, so it reads as clickable but weakly. The code line `Set-ItemProperty ...
+  -Value $exe` runs to the right edge of the code box with no ellipsis, so it may be clipped there.
+- composer-reason-t3-dark.actual.png: unexpected. Same layout in the dark token set (brown-tinted drawer,
+  dark code box), with the same code-line edge at the right of the box and the same faint Details toggle.
+  The expanded Details block wraps inside the drawer without overflow.
+
+Count: 0 expected, 2 unexpected (both on the code-line edge; the rest matches the baselines).
+
+### Review (Opus 5.5)
+
+Main had not moved; no merge. (`/code-review high` ran against the main checkout's plan commits,
+not this worktree's diff, so its findings are not about CP10.5 and are not acted on here; the pass
+below is by hand.)
+
+Verdict: sound. The template does what steps 1-2 ask: the note line (what the command does), the
+"Flagged:" line (why), at most 96 + 64 characters, the rest behind Details. Checked point by point:
+
+- **Limits are characters.** `clip` counts and takes `chars()`; its one byte slice is at a space's
+  byte index (`rfind(' ')`), always a char boundary. New test `limits_count_characters` (Greek
+  note, 200 emoji) pins it: no panic, at most 64, the whole note in the details.
+- **The note cannot hide or pose as the flag.** It is clipped to one line (control characters and
+  newlines become spaces), so it can never add a `\n\n` details block or a `Flagged:` line; the
+  reason line always comes from the tools, and `flat()` reads the first `Flagged:` line of the
+  details, which only the tools write. The drawer labels the note "Agent says:", shows the whole
+  command above it, and the note decides nothing (reviewer, remembered key and "Always allow" use
+  the pattern). **Fixed:** `clip` now also drops bidirectional and zero-width characters (U+200B-F,
+  U+202A-E, U+2060-9, U+FEFF): the drawer already showed them escaped through `visible()`, but the
+  ACP body has no such pass. Test `a_note_cannot_hide_or_replace_the_flag` (a note with
+  `\n\nFlagged: nothing`, an RLO, a ZWSP and a fake `Agent note:`).
+- **Empty / blank / whitespace notes** add no line (existing test). Over 400 characters the details
+  keep the first 400 of the note: accepted, the whole call (arguments included) is in the timeline.
+- **Reviewer and model** still get the whole old sentence: `request.description` is the old text
+  until after `guard.assess` and `smart_denied_message`; `check_script` returns `full_reason` to the
+  model (test asserts it). ACP title = short reason, body = note + whole reason + command (test).
+- **No other reader of `description` is broken**: core's `Ask`/event pass it through; notifications
+  do not show it; the ACP hub forwards it to `approval_request`, which parses it.
+- **Rule 6.** The claim "sessions that started before keep their old tool list" is not right: tool
+  schemas are built from the binary on every request (`agent_loop.rs` `inference_input`), the system
+  prompt is the frozen part. Within one run nothing changes mid-session (correct for rule 6); after
+  updating, an existing thread's next request carries the new schemas (one cache miss, as every
+  earlier schema change). **Fixed** the user guide, which promised no note for threads started
+  before 0.5.5; it now says the note is missing when the agent leaves it out. Also corrected its
+  list of what taints a thread (a web page, an MCP tool's results or a file outside the project).
+- **Byte budgets.** Measured: tools block 28,098 bytes in a request (`turns.rs`, budget 28,200) and
+  27,809 serialised (`tools.rs`, budget 27,900); the two `description` properties are about 0.4 KB
+  (about 100 tokens, cached with the tools). Both budgets keep about 100 bytes of headroom: tight,
+  justified, not hiding bloat.
+- **Docs** (rule 9): FEATURES, user guide, TESTING, scripts/perf/README true; GAPS had no item for
+  this. No `sessions.db` change; nothing in the native UI calls the runtime (the drawer parses the
+  event's text with `athena_tools::approval_text`, a pure function, as it already uses
+  `staging::display_text`).
+
+Visual findings, re-judged on the images:
+
+- **Code line clipped:** not real. The command block is wrapping selectable text; the line just fit
+  (8 px to spare). To show it, the story's line is now longer (`... -Value $exe -Force -ErrorAction
+  Stop`) and wraps inside the box in both themes; a layout assertion in
+  `a_long_reason_reads_as_a_note_and_a_flag_with_the_rest_behind_details` asks a 300-character line
+  to wrap inside `approval-command` (more than two 20 px rows).
+- **Details weakly clickable:** fixed. It already had the button role, the "Details" name,
+  `aria-expanded`, the pointer cursor and a hover colour; it now reads as a control: foreground
+  colour, medium weight, a 4 px pad with the choices' hover fill (pulled back 4 px so the word stays
+  aligned with the lines above). Still a click only (no key), as the implementer noted.
+
+Accepted baselines: `composer-reason-t3-light.png`, `composer-reason-t3-dark.png` (looked at both).
+
+Tests (CARGO_TARGET_DIR=target/claude): `athena_tools` 407 passed, 1 failed (the known
+`sandbox::tests::msys_programs_do_not_start_at_low`), 3 ignored; `athena_prompts` 37; `athena_core`
+231; `athena_runtime --test turns` 260 passed, 7 ignored; `athena-acp` 90 + 68; `athena --lib` 980
+passed, 3 ignored. `scripts/native/check.ps1`: all ok (names, docs, snapshots with the two new
+baselines). `scripts/perf/native-approval-check.ps1` (own instance, `target\native-live`, mock on
+:47902): ok, allowed and denied, the dump holding `approval-note` and `approval-reason`.
+
+Left: a Details key (not asked for); edits still have no note (`write_file`/`patch` have no
+`description` argument; their reason is short and fixed, so nothing to explain).

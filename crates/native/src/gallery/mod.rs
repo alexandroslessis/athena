@@ -165,6 +165,7 @@ register_stories![
     composer::COMPOSER_COMMANDS,
     composer::COMPOSER_ATTACHMENTS,
     composer::COMPOSER_ASKS,
+    composer::COMPOSER_REASON,
     sidebar::SIDEBAR_WAITING,
     sidebar::SIDEBAR_CONTAINERS,
     sidebar::PROJECT_DIALOG,

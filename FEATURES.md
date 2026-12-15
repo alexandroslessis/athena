@@ -20,7 +20,10 @@ OpenAI-compatible endpoint (a local server such as Ollama, LM Studio or llama.cp
 - **Tools:** terminal with approvals (and an optional sandbox), file read, write and patch, search, web search and
   extract, vision, checkpoints, `run_script`, and delegation. The terminal and `run_script` show their
   output while they run: the running card opens on its last twelve lines (colours kept) and follows the
-  end until you scroll up; Python children run unbuffered (Phase 10, CP10.3).
+  end until you scroll up; Python children run unbuffered (Phase 10, CP10.3). An approval request
+  reads as two short lines (the agent's own note on what the command does, from the new optional
+  `description` argument of `terminal` and `run_script`, and "Flagged: ..." with the reason) and a
+  "Details" toggle for the rest, whatever the mode (CP10.5).
 - **Interface (native, GPUI):** threads and projects in a sidebar (a thread stays in the project it was started in, even when two projects share a folder), the thread view with tool cards
   (its message navigator has a mark for every message of the thread from the start and loads the
   older part a jump needs; a context compaction leaves a lasting "Context compacted: 231k to 40k

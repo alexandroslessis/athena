@@ -37,6 +37,14 @@ with the command (or the file and its diff) and why it was flagged. Choose:
   confirm first, because this adds the pattern to your permanent allow-list.
 - **Deny** (`Esc`): the agent is told no and carries on without it.
 
+Under the command the panel keeps to two short lines: **Agent says:** what the agent says the
+command does (one sentence of its own, like "Deletes the build folder"; it is the agent's claim, so
+read the command above it too), and **Flagged:** why Athena stopped it, like "recursive delete", with
+"(untrusted content read)" added when the thread read a web page, an MCP tool's results or a file
+outside the project earlier. A **Details** link under them opens the rest: the whole reason, every pattern a script
+tripped and every source the thread read. The note is missing when the agent leaves it out
+(a model may not write it); the **Flagged:** line is always there.
+
 In **Manual** and **Plan** only **Allow once** and **Deny** are offered. When several requests wait,
 the panel shows "1 of 2" and takes them in turn. You can keep typing in the message box meanwhile;
 what you send is queued behind the waiting turn.

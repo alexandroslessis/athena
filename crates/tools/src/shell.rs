@@ -1060,6 +1060,9 @@ struct TerminalArgs {
     workdir: Option<String>,
     #[serde(default)]
     notify: bool,
+    /// The agent's one line on what the command does, for the approval drawer.
+    #[serde(default)]
+    description: Option<String>,
 }
 
 pub async fn terminal(
@@ -1087,7 +1090,9 @@ pub async fn terminal(
         }
         None => None,
     };
-    let approved = match tools.check_command(&args.command).await {
+    let approved = match tools
+        .check_command_noted(&args.command, args.description.as_deref())
+        .await {
         Ok(approved) => approved,
         Err(blocked) => return blocked,
     };

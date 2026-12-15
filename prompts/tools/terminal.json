@@ -22,6 +22,10 @@
         "type": "string",
         "description": "Absolute working directory for this command only."
       },
+      "description": {
+        "type": "string",
+        "description": "What this command does, in one plain sentence of at most 64 characters, e.g. \"Deletes the build folder\". Shown to the user only if the call needs their approval."
+      },
       "notify": {
         "type": "boolean",
         "description": "With background=true: send one notification when the process exits. Use it for anything that ends (builds, tests, deploys); omit for servers/daemons."

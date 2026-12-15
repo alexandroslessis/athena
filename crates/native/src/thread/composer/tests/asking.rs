@@ -177,6 +177,84 @@ fn the_panel_says_the_command_and_why_it_was_flagged() {
     assert!(xs.windows(2).all(|w| w[0] < w[1]), "{xs:?}");
 }
 
+/// What the drawer reads for a tainted flagged command with a note and a long list of reasons
+/// (CP10.5): the template of `athena_tools::approval_text`, built as the tools build it.
+fn long_reason() -> String {
+    athena_tools::approval_text::explain(
+        &[
+            "sets something to run later (autorun key, startup folder, login script, git hook, scheduled task)",
+            "runs a string as code (Invoke-Expression)",
+            "changes system, security, registry or account settings",
+            "names a path outside the working folder (a script's reads and writes can't be told apart)",
+        ],
+        Some(
+            "this turn read a web page https://example.com/some/very/long/path/to/a/page, \
+             the file C:\\Users\\someone\\Documents\\projects\\old\\vendor\\README.md, \
+             results from MCP server notes and 2 more",
+        ),
+        Some("Cleans the old build folder and registers a startup entry"),
+    )
+}
+
+#[core::prelude::v1::test]
+fn a_long_reason_reads_as_a_note_and_a_flag_with_the_rest_behind_details() {
+    let mut rig = running_rig(Vec::new());
+    let long_line = format!("Set-ItemProperty {} -Value $exe -Force", "HKCU:\\Software\\Run".repeat(12));
+    rig.ask_approval(
+        "p1",
+        &format!("run_script (powershell)\n{long_line}"),
+        &long_reason(),
+        &["once", "deny"],
+    );
+    let layout = rig.layout();
+    // A code line wider than the card wraps inside the command block (review: nothing is cut at
+    // its right edge): two source lines take more than two rows of 20 px.
+    layout.check().inside("approval-command", "approval-panel").assert();
+    assert!(
+        layout.bounds("approval-command").size.height.as_f32() > 2.0 * 20.0 + 12.0 + 0.5,
+        "the long line wraps: {:?}",
+        layout.bounds("approval-command").size
+    );
+    assert!(layout.get("approval-note").is_ok() && layout.get("approval-reason").is_ok());
+    assert!(layout.get("approval-details-toggle").is_ok());
+    assert!(layout.get("approval-details").is_err(), "closed until asked for");
+    // The two lines are short: at most two lines of the card each, one above the other.
+    let (note, reason) = (layout.bounds("approval-note"), layout.bounds("approval-reason"));
+    assert!(note.bottom().as_f32() <= reason.top().as_f32() + 0.5, "the note, then the reason");
+    assert!(reason.size.height.as_f32() <= 2.0 * 16.5, "{:?}", reason.size);
+    let closed = layout.bounds("approval-panel").size.height.as_f32();
+    rig.click("approval-details-toggle");
+    let layout = rig.layout();
+    assert!(layout.get("approval-details").is_ok(), "the details open");
+    layout
+        .check()
+        .inside("approval-details", "approval-panel")
+        .apart("approval-details", "approval-details-toggle")
+        .assert();
+    assert!(
+        layout.bounds("approval-details").top().as_f32()
+            >= layout.bounds("approval-details-toggle").bottom().as_f32() - 0.5,
+        "the details are under the toggle"
+    );
+    assert!(layout.bounds("approval-panel").size.height.as_f32() > closed);
+    rig.click("approval-details-toggle");
+    assert!(!rig.present("approval-details"), "and close again");
+}
+
+#[core::prelude::v1::test]
+fn a_plain_reason_has_no_note_and_no_details_toggle() {
+    let mut rig = running_rig(Vec::new());
+    rig.ask_approval("p1", "rm -rf build", "recursive delete", &ALL);
+    assert!(!rig.present("approval-note") && !rig.present("approval-details-toggle"));
+}
+
+#[core::prelude::v1::test]
+fn always_allow_names_the_flagged_kind_only() {
+    let words = crate::thread::composer::panel::always_words(&long_reason());
+    assert!(!words.contains("https://"), "{words}");
+    assert!(words.contains("sets something to run later"), "{words}");
+}
+
 #[core::prelude::v1::test]
 fn a_mode_that_asks_every_time_offers_once_and_deny_only() {
     let mut rig = running_rig(Vec::new());

@@ -32,7 +32,6 @@
 //! `docs/native-ui/reference/t3code/README.md`).
 
 use crate::menu::FieldMenu as _;
-use crate::design::a11y::AccessibleExt as _;
 use gpui_kit::{
     AnyElement, Context, ElementId, Focusable as _, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
@@ -50,6 +49,7 @@ use super::ask::{
     Ask, Answer, Approval, Choice, Nav, Question, Reaction, Request, Subject, non_ascii, visible,
 };
 use super::view::ComposerView;
+use crate::design::a11y::AccessibleExt as _;
 use crate::design::{
     Button, MiddleTruncate,
     button::{Size, Variant},
@@ -65,6 +65,8 @@ pub const INSET: f32 = 12.;
 pub const OVERLAP: f32 = 16.;
 /// The command block's tallest (`max-h-40`).
 pub const COMMAND_MAX: f32 = 160.;
+/// The tallest the approval's open details grow before they scroll.
+pub const DETAILS_MAX: f32 = 96.;
 /// The mini diff shows this many lines.
 pub const DIFF_LINES: usize = 8;
 /// The most the whole drawer takes (`max-h-[min(24rem,40dvh)]`): a question with a long text
@@ -358,23 +360,85 @@ impl ComposerView {
                     .into_any_element()
             }
         };
-        let reason = div()
-            .id("approval-reason")
-            .mx(px(16.))
-            .mt(px(6.))
-            .flex()
-            .items_start()
-            .gap(px(4.))
-            .text_size(text::XS.size())
-            .line_height(text::XS.line_height())
-            .text_color(palette.muted_foreground.hsla())
-            .child(div().flex_shrink_0().child("Flagged:"))
-            .child(
+        // What the user reads (CP10.5): what the agent says the command does, why it was stopped,
+        // both short, and the rest behind "Details" (`athena_tools::approval_text`).
+        let explanation = approval.explanation();
+        let line = |id: &'static str, label: &'static str, key: &'static str, top: f32, words: &str| {
+            div()
+                .id(id)
+                .mx(px(16.))
+                .mt(px(top))
+                .flex()
+                .items_start()
+                .gap(px(4.))
+                .text_size(text::XS.size())
+                .line_height(text::XS.line_height())
+                .text_color(palette.muted_foreground.hsla())
+                .child(div().flex_shrink_0().child(label))
+                .child(div().min_w_0().child(block.text(key, visible(words).0)))
+                .probe()
+        };
+        let note = explanation
+            .note
+            .as_deref()
+            .map(|words| line("approval-note", "Agent says:", "note", 6., words));
+        // 6 px under whatever is above, as the reason always was; 2 px under a note.
+        let reason_top = if note.is_some() { 2. } else { 6. };
+        let reason = line("approval-reason", "Flagged:", "reason", reason_top, &explanation.reason);
+        let details = explanation.details.as_deref().map(|words| {
+            let open = self.nav.details_open;
+            let view = cx.entity();
+            // Reads as a control, not as more muted text (review): the foreground colour, medium
+            // weight, and a hover fill like the question's choices; the 4 px pad is pulled back so
+            // the word still lines up with the lines above.
+            let hover_fill = palette.muted.hsla().opacity(0.3);
+            let toggle = div()
+                .id("approval-details-toggle")
+                .control(gpui_kit::Role::Button, "Details", palette.ring.hsla())
+                .aria_expanded(open)
+                .flex()
+                .items_center()
+                .gap(px(2.))
+                .ml(px(-4.))
+                .px(px(4.))
+                .rounded(radius::SM)
+                .cursor_pointer()
+                .text_size(text::XS.size())
+                .line_height(text::XS.line_height())
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(palette.foreground.hsla())
+                .hover(move |s| s.bg(hover_fill))
+                .on_click(move |_, _, cx| {
+                    view.update(cx, |this, cx| {
+                        this.nav.details_open = !this.nav.details_open;
+                        cx.notify();
+                    })
+                })
+                .child("Details")
+                .child(
+                    icon(if open { IconName::ChevronDown } else { IconName::ChevronRight })
+                        .with_size(KitSize::Size(px(12.))),
+                )
+                .probe();
+            let body = open.then(|| {
                 div()
-                    .min_w_0()
-                    .child(block.text("reason", visible(&approval.reason).0)),
-            )
-            .probe();
+                    .id("approval-details")
+                    .mx(px(16.))
+                    .mt(px(2.))
+                    .max_h(px(DETAILS_MAX))
+                    .overflow_y_scroll()
+                    .text_size(text::XS.size())
+                    .line_height(text::XS.line_height())
+                    .text_color(palette.muted_foreground.hsla())
+                    .child(block.text("details", visible(words).0))
+                    .probe()
+            });
+            div()
+                .flex()
+                .flex_col()
+                .child(div().mx(px(16.)).mt(px(2.)).flex().child(toggle))
+                .children(body)
+        });
         let warning = warning.map(|words| {
             div()
                 .id("approval-warning")
@@ -482,7 +546,9 @@ impl ComposerView {
             ))
             .child(detail)
             .children(warning)
+            .children(note)
             .child(reason)
+            .children(details)
             .child(actions)
             .into_any_element()
     }
@@ -566,6 +632,13 @@ impl ComposerView {
         if let Some(id) = self.ask_for.clone() {
             self.pick_approval(&id, choice, window, cx);
         }
+    }
+
+    /// Opens an approval's details as a click on "Details" would (the stories).
+    pub fn open_details(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sync_ask(window, cx);
+        self.nav.details_open = true;
+        cx.notify();
     }
 
     /// A click on one of an approval's buttons: "Always allow" asks first.
@@ -967,7 +1040,7 @@ pub fn always_words(reason: &str) -> String {
         "Always allow commands flagged \u{201c}{}\u{201d}? This adds the pattern to your permanent \
          allowlist: Athena won\u{2019}t ask again for commands like this, in this thread or any \
          other, until you remove it.",
-        super::ask::one_line(&visible(reason).0, 120)
+        super::ask::one_line(&visible(&Approval::reason_line(reason)).0, 120)
     )
 }
 

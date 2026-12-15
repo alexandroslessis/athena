@@ -76,7 +76,7 @@ try {
     if (-not ($lines | Where-Object { $_ -like 'dev-send: asked question:*Which colour*' })) { Fail "[$choice] the question was not asked" }
     if (-not ($lines | Where-Object { $_ -like 'dev-send: asked approval:*chmod 777*' })) { Fail "[$choice] the approval was not asked" }
     if (-not ($lines | Where-Object { $_ -like 'dev-send: answering approval*' })) { Fail "[$choice] the approval was not answered" }
-    $panels = @{ 'question' = @('question-panel', 'ask-choice-0', 'ask-send'); 'approval' = @('approval-panel', 'approval-command', 'approval-once', 'approval-deny') }
+    $panels = @{ 'question' = @('question-panel', 'ask-choice-0', 'ask-send'); 'approval' = @('approval-panel', 'approval-command', 'approval-note', 'approval-reason', 'approval-once', 'approval-deny') }
     foreach ($kind in $panels.Keys) {
       $file = "$dump.$kind"
       if (-not (Test-Path $file)) { Fail "[$choice] no element dump of the $kind panel"; continue }

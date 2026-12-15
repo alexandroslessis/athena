@@ -184,7 +184,8 @@ class Handler(BaseHTTPRequestHandler):
                 tool_call("clarify", {"questions": [
                     {"question": "Which colour should the report be?", "choices": ["blue", "green"]}]})
             elif len(results) == 1:
-                tool_call("terminal", {"command": "chmod 777 live-check-note.txt"})
+                tool_call("terminal", {"command": "chmod 777 live-check-note.txt",
+                                       "description": "Makes the check note world-writable"})
             else:
                 try:
                     colour = json.loads(results[0])["responses"][0]["user_response"]

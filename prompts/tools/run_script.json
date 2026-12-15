@@ -13,6 +13,10 @@
         "type": "string",
         "description": "The script (at most 64 KB)."
       },
+      "description": {
+        "type": "string",
+        "description": "What this script does, in one plain sentence of at most 64 characters, e.g. \"Deletes the build folder\". Shown to the user only if the call needs their approval."
+      },
       "timeout": {
         "type": "integer",
         "description": "Max seconds (default 60, max 600).",

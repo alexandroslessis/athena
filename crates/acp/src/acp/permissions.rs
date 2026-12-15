@@ -38,19 +38,26 @@ pub fn approval_request(
     description: &str,
     choices: &[String],
 ) -> Value {
-    let title = if description.is_empty() {
+    // The description is the app's approval template (`athena_tools::approval_text`): the title
+    // gets the short reason, the body the agent's note and the whole reason.
+    let shown = athena_tools::approval_text::Explanation::parse(description);
+    let (reason, whole) = (shown.reason.as_str(), shown.flat());
+    let title = if reason.is_empty() {
         command.to_string()
     } else {
-        format!("{description}: {command}")
+        format!("{reason}: {command}")
     };
     // A file edit the mode asks about (`description` is the gateway's "file edit").
-    let edit = description == "file edit";
+    let edit = reason == "file edit";
     let body = if edit {
         command.to_string()
-    } else if description.is_empty() {
+    } else if reason.is_empty() {
         format!("$ {command}")
     } else {
-        format!("{description}\n$ {command}")
+        match &shown.note {
+            Some(note) => format!("{note}\n{whole}\n$ {command}"),
+            None => format!("{whole}\n$ {command}"),
+        }
     };
     let mut options: Vec<Value> = APPROVAL_OPTIONS
         .iter()
@@ -241,6 +248,24 @@ mod tests {
         let once_only = approval_request("s1", "p1", "x", "", &["once".into(), "deny".into()]);
         assert_eq!(once_only["options"].as_array().unwrap().len(), 2);
         assert_eq!(once_only["toolCall"]["title"], "x");
+    }
+
+    #[test]
+    fn a_templated_description_gives_a_short_title_and_the_whole_reason_in_the_body() {
+        let description = athena_tools::approval_text::explain(
+            &["recursive delete"],
+            Some("this turn read a web page"),
+            Some("Deletes the build folder"),
+        );
+        let request = approval_request("s1", "p1", "rm -rf build", &description, &all_choices());
+        assert_eq!(
+            request["toolCall"]["title"],
+            "recursive delete (untrusted content read): rm -rf build"
+        );
+        assert_eq!(
+            request["toolCall"]["content"][0]["content"]["text"],
+            "Deletes the build folder\nrecursive delete (this turn read a web page)\n$ rm -rf build"
+        );
     }
 
     #[test]

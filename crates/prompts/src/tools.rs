@@ -206,9 +206,11 @@ mod tests {
 
     #[test]
     fn the_whole_tool_block_stays_small() {
-        // Bytes as serialised into a request, all 18 tools (CP11.1: 27.4 KB, down from 30.5 KB).
+        // Bytes as serialised into a request, all 18 tools (CP11.1: 27.4 KB, down from 30.5 KB;
+        // CP10.5: 27.8 KB, the `description` argument of `terminal` and `run_script`, about 0.2 KB,
+        // which the approval drawer's one-line note comes from).
         let total: usize = tool_names().map(|name| serialised(name).len()).sum();
-        assert!(total <= 27_700, "the tools block is {total} bytes");
+        assert!(total <= 27_900, "the tools block is {total} bytes");
     }
 
     #[test]

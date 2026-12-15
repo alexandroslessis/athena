@@ -422,7 +422,7 @@ opens the thread). `real_tests.rs`: a real `Core` + a scripted wiremock provider
 `chmod 777` (a file that does not exist in the test's own temp folder); the composer's model answers both, for allow and
 for deny, and the turn's reply shows the outcome; stopping a waiting turn closes the panel. Snapshots `composer-asks`
 (approval of a command and of an edit, question with choices and with free text, a second request queued, a narrow card; since the review also "Always allow" asking for its confirmation, an edit whose diff is not in the timeline, a command with hidden characters shown escaped; review tests: an early key, a held Enter on the next request, focus not taken from outside the composer, escaped characters, the narrow two-pair wrap)
-and `sidebar-waiting`. **Live check** `scripts/perf/native-approval-check.ps1`: seeds
+`composer-reason` (CP10.5: a long reason as the agent's note and a flag line with "Details" closed and open, and a short one with a note), and `sidebar-waiting`. **Live check** `scripts/perf/native-approval-check.ps1`: seeds
 `target\native-live`, starts `mock_llm.py` on :47902 and our build (`--features dev`) with `--dev --dev-send "please ask ..."
 --dev-answer once|deny --dump <file>`; the app answers through the open thread's composer model, writes the element dump of
 each panel while it is on screen (`<file>.question`, `<file>.approval`) and the script checks the panels' names in the dumps,

@@ -69,6 +69,9 @@ struct ScriptArgs {
     /// zero or negative is the default.
     #[serde(default)]
     timeout: Option<Value>,
+    /// The agent's one line on what the script does, for the approval drawer.
+    #[serde(default)]
+    description: Option<String>,
 }
 
 /// The timeout a call asked for, within 1..=600 s.
@@ -627,7 +630,9 @@ pub(crate) async fn run_script(
             }
         }
     };
-    let approved = match tools.check_script(language, &code, &analysis).await {
+    let approved = match tools
+        .check_script(language, &code, &analysis, args.description.as_deref())
+        .await {
         Ok(approved) => approved,
         Err(blocked) => return blocked,
     };
@@ -854,6 +859,7 @@ impl SessionTools {
         language: Language,
         code: &str,
         analysis: &Analysis,
+        note: Option<&str>,
     ) -> Result<Option<String>, ToolOutput> {
         let blocked = |message: String| {
             ToolOutput::error_with(
@@ -906,18 +912,14 @@ impl SessionTools {
             return Ok(None);
         }
 
-        let mut description = if reasons.is_empty() {
-            "run a script".to_string()
+        let flags: Vec<&str> = if reasons.is_empty() {
+            vec!["run a script"]
         } else {
-            let shown: Vec<&str> = reasons.iter().take(3).map(String::as_str).collect();
-            match reasons.len() - shown.len() {
-                0 => shown.join("; "),
-                more => format!("{}; and {more} more", shown.join("; ")),
-            }
+            reasons.iter().map(String::as_str).collect()
         };
-        if let Some(reason) = &taint_reason {
-            description = format!("{description} ({reason})");
-        }
+        // The whole reason, as the reviewer and the model read it; the user's drawer gets the
+        // template built from the same parts (`approval_text`).
+        let description = crate::approval_text::full_reason(&flags, taint_reason.as_deref());
         // The user approves what they can see: the whole script, within a bound, with every
         // control, bidirectional and invisible character shown as an escape instead of acting
         // on the card (an RLO or ESC sequence could otherwise hide or reorder the script's tail).
@@ -930,7 +932,7 @@ impl SessionTools {
                  they approve. Split it into smaller scripts."
             )));
         }
-        let request = CommandApproval {
+        let mut request = CommandApproval {
             command: format!("run_script ({})\n{shown}", language.name()),
             description: description.clone(),
             once_only: true,
@@ -947,6 +949,8 @@ impl SessionTools {
                 approval::Verdict::Escalate => {}
             }
         }
+        // The reviewer read the whole reason above; the user gets the template.
+        request.description = crate::approval_text::explain(&flags, taint_reason.as_deref(), note);
         let answer = tokio::time::timeout(
             crate::APPROVAL_TIMEOUT,
             self.bridge.approve_command(&self.session_id, request),
@@ -1145,7 +1149,39 @@ mod tests {
 
     async fn check(tools: &SessionTools, language: Language, code: &str) -> Result<Option<String>, ToolOutput> {
         let analysis = script_guard::analyze(language, code);
-        tools.check_script(language, code, &analysis).await
+        tools.check_script(language, code, &analysis, None).await
+    }
+
+    #[tokio::test]
+    async fn a_scripts_approval_text_is_short_with_the_whole_reason_in_the_details() {
+        use crate::approval_text::{Explanation, HEADLINE_MAX};
+        let code = "iex $x; Remove-Item -Recurse -Force C:\\Users\\x\\old; \
+            Set-ItemProperty HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run -Name a -Value b; \
+            Get-Content C:\\other\\file.txt";
+        let bridge = AskBridge::new(ApprovalChoice::Once);
+        let (_dir, tools) = guarded(bridge.clone());
+        tools.set_mode(ApprovalMode::Auto);
+        for source in ["a web page", "web search results", "results from MCP server notes"] {
+            tools.mark_tainted(source.into()).await;
+        }
+        let analysis = script_guard::analyze(Language::PowerShell, code);
+        let note = "Cleans the old folder and registers a startup entry";
+        let result = tools
+            .check_script(Language::PowerShell, code, &analysis, Some(note))
+            .await;
+        assert!(result.is_ok());
+        let asked = bridge.asked.lock().clone();
+        let shown = Explanation::parse(&asked[0].1);
+        assert!(shown.headline_chars() <= HEADLINE_MAX, "{:?}", asked[0].1);
+        assert_eq!(shown.note.as_deref(), Some(note));
+        assert!(shown.reason.ends_with("(untrusted content read)"), "{}", shown.reason);
+        let whole = shown.flat();
+        assert!(whole.contains("this turn read "), "{whole}");
+        assert!(whole.contains("; and "), "more flags than the three named: {whole}");
+        // What the model is told it needed approval for is the whole reason, not the template.
+        assert_eq!(result.unwrap().as_deref(), Some(whole.as_str()));
+        // The same flag from two patterns is named once.
+        assert!(!whole.contains("PowerShell destructive delete (Remove-Item); PowerShell destructive delete"));
     }
 
     const DYNAMIC: &str = "iex $x";

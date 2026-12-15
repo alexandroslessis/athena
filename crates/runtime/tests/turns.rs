@@ -5114,9 +5114,11 @@ async fn a_flagged_command_after_untrusted_content_asks_in_auto_with_the_reason(
         .unwrap();
     let events = run_turn(&h, &session, "add 2 and 3, then clean up").await;
     assert_eq!(finished_status(&events), TurnStatus::Completed);
+    // The drawer's template (CP10.5); the whole old sentence is its details.
+    assert_eq!(asked.lock().len(), 1);
     assert_eq!(
-        *asked.lock(),
-        ["recursive delete (this turn read results from MCP server calc)"]
+        athena_tools::approval_text::Explanation::parse(&asked.lock()[0]).flat(),
+        "recursive delete (this turn read results from MCP server calc)"
     );
     assert!(h.work.path().join("build").exists(), "declined: not run");
     // The reviewer was not consulted: the turn made exactly its three requests.
@@ -5247,7 +5249,8 @@ async fn reading_a_file_outside_the_working_folder_taints_the_session() {
     let asked = asked.lock().clone();
     assert_eq!(asked.len(), 1);
     assert!(
-        asked[0]
+        athena_tools::approval_text::Explanation::parse(&asked[0])
+            .flat()
             .starts_with("recursive delete (this turn read a file outside the working folder ("),
         "{asked:?}"
     );
@@ -5329,9 +5332,10 @@ async fn taint_survives_the_next_turn_compression_and_a_reopened_session() {
 
     // And the next turn's flagged command asks, saying it was an earlier turn.
     run_turn(&h, &session, "clean up").await;
+    assert_eq!(asked.lock().len(), 1);
     assert_eq!(
-        *asked.lock(),
-        ["recursive delete (earlier in this session the agent read results from MCP server calc)"]
+        athena_tools::approval_text::Explanation::parse(&asked.lock()[0]).flat(),
+        "recursive delete (earlier in this session the agent read results from MCP server calc)"
     );
 }
 
@@ -5362,9 +5366,10 @@ async fn a_subagent_that_read_untrusted_content_taints_the_parent() {
     let events = run_turn(&h, &session, "delegate the sum, then clean up").await;
     assert_eq!(finished_status(&events), TurnStatus::Completed);
     // The parent never called the calculator itself, yet its command now asks and says why.
+    assert_eq!(asked.lock().len(), 1);
     assert_eq!(
-        *asked.lock(),
-        ["recursive delete (this turn read a subagent that read results from MCP server calc)"]
+        athena_tools::approval_text::Explanation::parse(&asked.lock()[0]).flat(),
+        "recursive delete (this turn read a subagent that read results from MCP server calc)"
     );
     assert!(h.work.path().join("build").exists());
     assert!(h.runtime.taint(&session).unwrap().turn);
@@ -8705,7 +8710,9 @@ async fn a_flagged_script_after_untrusted_content_asks_in_auto_and_warns_in_yolo
     let asked = asked.lock().clone();
     assert_eq!(asked.len(), 1, "{asked:?}");
     assert!(
-        asked[0].ends_with("(this turn read results from MCP server calc)"),
+        athena_tools::approval_text::Explanation::parse(&asked[0])
+            .flat()
+            .ends_with("(this turn read results from MCP server calc)"),
         "{asked:?}"
     );
     assert!(h.work.path().join("build").exists(), "declined: not run");
@@ -9179,7 +9186,8 @@ async fn the_long_tool_schemas_are_short_in_every_profile() {
         let all = requests[0]["tools"].to_string().len();
         println!("{profile:?}: four schemas {four} bytes, tools block {all} bytes");
         assert!(four <= 10_100, "{profile:?}: the four schemas are {four} bytes");
-        assert!(all <= 27_700, "{profile:?}: the tools block is {all} bytes");
+        // CP10.5: the `description` argument of terminal and run_script (+0.4 KB).
+        assert!(all <= 28_200, "{profile:?}: the tools block is {all} bytes");
     }
 }
 
@@ -9279,7 +9287,7 @@ async fn other_profiles_send_every_tool_unchanged() {
     }
     assert_eq!(sizes[0], sizes[1]);
     println!("requests and balanced: tools {} bytes", sizes[0]);
-    assert!((27_300..=27_700).contains(&sizes[0]), "{}", sizes[0]);
+    assert!((27_300..=28_200).contains(&sizes[0]), "{}", sizes[0]);
 }
 
 /// `tokens`: the list is the core tools and `tool_search`; the byte saving is at least what the

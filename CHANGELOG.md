@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.4 (unreleased)
+## 0.5.4 (2026-12-15)
 
 - **The context meter keeps the model's window.** Changing an endpoint's daily request limit in
   Settings (or activating an endpoint) no longer drops the context meter to a 256k window and a
@@ -47,8 +47,17 @@
   installer now waits up to 20 seconds for a running Athena (or editor agent) to exit before it asks
   you to close it, and with `/UPDATE` skips straight to installing over the last install. The
   installers are not signed: the hash proves the file is the published one, not who built it.
+- **Find in a thread (Ctrl+F).** A find bar opens over the conversation: type, and every match is
+  highlighted in the messages (the current one stronger), with "3 of 17" and a **Match case**
+  toggle. **Enter** or **F3** goes to the next match, **Shift+Enter** or **Shift+F3** to the
+  previous one, **Esc** closes the bar. It searches everything you typed and everything the agent
+  replied, including the older part of a long thread that is not loaded yet (it is read in and
+  scrolled to), and leaves out reasoning, tool calls and their output. A match never spans two
+  messages, and a phrase with formatting inside it (part of it bold) is not found as one phrase;
+  each word is. The current match always lands below the bar. In a terminal, **Ctrl+F** still goes
+  to the shell.
 
-## 0.5.3 (unreleased)
+## 0.5.3 (not released on its own; part of 0.5.4)
 
 - **Queued messages can be read whole.** A message queued behind a running turn was cut at two
   lines. It now shows whole, and a long one folds at ten lines with **Show more** / **Show less**,

@@ -1,6 +1,6 @@
 # Athena's native interface, phase by phase
 
-What each phase of [README.md](README.md) built, up to Phase 9, and the plan of Phase 10.
+What each phase of [README.md](README.md) built, up to Phase 10, and the draft plan of Phase 11.
 Checkpoint by checkpoint history is in the git log (`native p<N> cp<x>: ...`), and the phase's working note is
 `docs/native-ui/progress/phase-<N>.md` while the phase is open. Read README.md first, then
 [AGENTS.md](../../AGENTS.md), [docs/ARCHITECTURE.md](../ARCHITECTURE.md),
@@ -20,7 +20,8 @@ Checkpoint by checkpoint history is in the git log (`native p<N> cp<x>: ...`), a
 | 7 | Athena screens: settings, memory, skills, staging, usage | done 2026-12-01 |
 | 8 | First run, polish, accessibility, the user's trial | done 2026-12-09 (trial ended: "these are fine, leave as is") |
 | 9 | Athena: rename, one app, docs, user guide, installer | done 2026-12-10 (CP9.1 to CP9.5 built and reviewed; released as v0.5.0) |
-| 10 | The backlog from real use (after v0.5.3) | done 2026-12-16 (CP10.1 to CP10.12 built and reviewed; CP10.1 to CP10.7 released as v0.5.4, CP10.8 to CP10.12 to ship together as v0.5.5, not yet merged or released) |
+| 10 | The backlog from real use (after v0.5.3) | done 2026-12-16 (CP10.1 to CP10.12 built and reviewed; CP10.1 to CP10.7 released as v0.5.4, CP10.8 to CP10.12 as v0.5.5) |
+| 11 | The second backlog (after v0.5.5) | draft 2026-12-16 (CP11.1 to CP11.5 for v0.5.6, CP11.6 to CP11.10 for v0.5.7; Q1, Q2, Q5, Q8 decided; Q3, Q4, Q6, Q7 open) |
 
 The finished app ships as **v0.5**.
 
@@ -618,6 +619,402 @@ story. Docs: the user guide's skills page and the `athena` skill.
 
 ---
 
+## Phase 11: The second backlog (after v0.5.5) — draft
+
+The user's list of 2026-12-16, investigated (read-only) against the code at `2edda2b`, Zed at
+`dae18d9` and t3code at `b387e3a1` (the local clones beside this repository). Worktree `athena-n11`,
+branch `native/p11-backlog`, progress note `phase-11.md` in `docs/native-ui/progress/` (made by the
+first checkpoint). As in Phase 10, no checkpoint changes the `sessions.db` schema (rule 4): new data
+goes to side files in the data folder, and additive store methods are fine; a checkpoint that finds
+it needs a schema change stops and asks.
+
+**Status: draft, revised 2026-12-16.** The user answered Q1, Q2, Q5 and Q8 (decisions at the end)
+and asked for CP11.4 to replicate Zed's Python environments as closely as possible. Q3, Q4, Q6 and
+Q7 are still open; each has the answer the plan assumes until then.
+
+**Two release windows**, run as Phase 10's were (a window's last checkpoint is treated as a phase's
+last: the visual check of every screen it changed, both themes, the docs, the user checklist, the
+`CHANGELOG.md` entry; then merge and release on the user's yes):
+
+| Window | Release | Checkpoints | Theme |
+|---|---|---|---|
+| 1 | v0.5.6 | CP11.1 to CP11.5 | The interface: small fixes, icons, branch and Python env selectors, session tabs |
+| 2 | v0.5.7 | CP11.6 to CP11.10 | The agent: edit and resend, live subagents, their models, background tasks, agents from other folders |
+
+**Order.** Number order, one at a time. Dependencies within it: CP11.1 removes the branch line under
+the composer before CP11.3 moves the branch into the details card; CP11.4 reuses CP11.3's selector
+row; CP11.8, CP11.9 and CP11.10 build on CP11.7's subagent card and its `delegate_task` changes;
+CP11.10 uses CP11.8's per-task model. CP11.6 (edit and resend) stands alone and opens window 2
+because it is the riskiest change to the turn path.
+
+| CP | Window | What | Size | Implement / review |
+|---|---|---|---|---|
+| 11.1 | 1 | Small fixes: model picker, no branch line, no "This thread" diff, compact staging text, default mode in Settings | S-M | Sonnet / Opus |
+| 11.2 | 1 | Icons: the taskbar's gradient; t3code's editor logos | S-M | Sonnet / Opus |
+| 11.3 | 1 | The branch selector in the thread details | M | Sonnet / Opus |
+| 11.4 | 1 | The Python environment selector (uv and conda), replicating Zed's | L | Opus / Opus |
+| 11.5 | 1 | Session tabs at the top (Zed's tab bar; off by default) | M | Opus / Opus |
+| 11.6 | 2 | Edit a sent message and resend from there (Zed's way) | L | Opus / Opus |
+| 11.7 | 2 | Subagents live in the thread; their questions and approvals reach the user | L | Opus / Opus |
+| 11.8 | 2 | A subagent's model and effort, from any provider | S-M | Sonnet / Opus |
+| 11.9 | 2 | Background tasks: background subagents and processes, live, and their results back to the agent | M-L | Opus / Opus |
+| 11.10 | 2 | Agents from other folders (`build`, `plan`...), off by default | M | Sonnet / Opus |
+
+### CP11.1: Small fixes (S-M)
+
+1. **The model picker.** Today picking a model closes the popup and picking an effort keeps it open
+   (`pick_model` and `pick_effort` in `crates/native/src/thread/composer/view.rs`; the comment cites
+   t3code's effort list beside the models). Reversed, as the user asked: a model keeps the popup open
+   (so the effort can be chosen next), an effort closes it. Keyboard: Enter on a model behaves the
+   same as a click.
+2. **No branch under the composer.** The branch line (`branch_line` in `composer/view.rs`, its
+   reading and `HEAD` watch in `crates/native/src/thread/composer/branch.rs`) goes. The watch is
+   kept only if CP11.3's selector needs it to refresh (the implementer moves it to the thread model
+   then, else deletes it); the layout tests and stories that show the line change with it.
+3. **No "This thread" in the diff panel.** `Scope::Thread` (`crates/native/src/panel/data.rs`) goes
+   with everything that serves only it: its branch in `crates/native/src/panel/backend.rs` (the
+   `Runtime::changes` call and its revert), its empty text in `crates/native/src/panel/diff.rs`, its
+   tests, its stories and snapshots. In the runtime, `Runtime::changes` and `Runtime::revert_file`
+   (`crates/runtime/src/changes.rs`) go too if nothing else calls them (only the panel does at
+   `2edda2b`; the implementer checks the ACP agent and the curator again). A thread's saved
+   `native-ui.json` scope of "thread" falls back to Working tree. The user guide's diff page.
+4. **The staging text, compact.** A staged row (`staged_row` in
+   `crates/native/src/settings/athena/pages.rs`) says "Held because this turn read C:\...\a\b.md,
+   C:\...\c.md · thread "…" · 2h ago" and repeats the full paths in "Read in that turn". New form:
+   one line, "Read a web page · thread "…" · 2h", sources by file name or host only (the full path
+   or URL in the tooltip), at most three then "and 4 more"; the "Read in that turn" note goes; the
+   empty page's and "What applying does" texts shortened to one sentence each. The reason text comes
+   from `Taint::reason` (`crates/tools/src/taint.rs`), which approvals also use: a separate short
+   form for staging, the approval text unchanged.
+5. **The default mode in Settings.** `approvals.mode` exists (`crates/native/src/settings/schema.rs`:
+   manual, smart, off) but no Settings page shows it, and it covers three of the composer's five
+   modes (`Mode` in `crates/native/src/thread/composer/data.rs`). Settings ▸ General gets "Default
+   mode for new threads" with all five, in the composer's order and words; the key takes
+   `plan` and `accept-edits` as new values (the old three keep their meaning, so existing config
+   files read the same; `crates/tools/src/approval.rs` maps them). A thread's own mode still wins;
+   the setting applies to threads started afterwards. `docs/user/modes-and-approvals.md`.
+
+Tests: the picker's close behaviour (click and keyboard); a composer layout assertion with no branch
+line; the diff panel's scope list; the staged row's text (long paths, many sources); the schema and
+the approval policy for the two new values. Snapshots of each, both themes.
+
+### CP11.2: Icons (S-M)
+
+1. **The taskbar icon has no gradient.** CP10.9 made the gradient (`scripts/make-app-icon.py`,
+   seven sizes, 16 to 256) into `crates/native/assets/athena/athena.ico`, embedded as resource 1 by
+   `crates/native/build.rs`. Find which of these is the cause before changing anything, and write it
+   in the progress note: (a) the frame the taskbar uses (24 or 32 px at 100%, 40 or 48 at 150 to
+   200%) does not have the gradient or it is too faint to see at that size (extract every frame of
+   the `.ico` and look); (b) GPUI loads the big and small class icons at sizes that pick another
+   frame; (c) the user's taskbar shows a pinned shortcut or the Windows icon cache from before
+   0.5.5 (then the fix is a note in the user guide and the installer's shortcut refresh, not the
+   icon). If (a), the small frames get a stronger gradient (the same two colours, less distance) or
+   a flat fill of the mid colour.
+2. **The editor logos, as t3code does it.** t3code bundles its own logos as SVG components (its
+   web app's `components/Icons.tsx`: Zed, VS Code, VS Code Insiders, VSCodium, Cursor, Trae, Kiro,
+   Antigravity, File Explorer; `components/JetBrainsIcons.tsx`: PyCharm, IntelliJ IDEA, WebStorm,
+   Rider, CLion, GoLand, RustRover, PhpStorm, RubyMine, DataGrip, DataSpell, Aqua), the same picture
+   in the button and in the menu. Athena reads each program's own `.exe` icon (CP10.8,
+   `crates/core/src/editor_icons.rs`) and falls back to bundled logos, and the details button and its
+   menu do not draw the same thing for Zed (`logo` and `editor_icon` in
+   `crates/native/src/thread/details.rs`). Replicated: t3code's SVGs copied into
+   `crates/native/assets/` (one file per editor, MIT, recorded in `vendor/SOURCES.md` and
+   `THIRD_PARTY_NOTICES.md`), drawn in their own colours, one function choosing the logo for both
+   the button and the menu. The `.exe` icon reading goes (the module, its cache folder in the data
+   folder is deleted on start once, the tests), which reverses CP10.8's decision Q3 (Phase 11's
+   decision Q8). An editor t3code has no logo for keeps the code glyph.
+
+Tests: an icon test over each frame of the `.ico` (the gradient's two ends differ by at least a set
+amount at every size); a details test that the button and the menu row of each editor use the same
+logo; stories of the menu with every editor, both themes.
+
+### CP11.3: The branch selector in the thread details (M)
+
+The branch row of the details card (today text only, no chevron: the header of `details.rs`) becomes
+a split row like "Open in": the branch name with ahead and behind, the double hover and a chevron.
+The menu follows Zed's branch picker (Zed: git_ui's branch_picker.rs):
+
+1. A filter field on top; the local branches, then the remote ones (Zed's All / Local / Remote
+   filter as a toggle), most recently committed first, each with its last commit's subject and age;
+   the current branch marked.
+2. Enter or a click checks the branch out (`git switch`; a remote branch makes a local tracking
+   branch, as Zed does). With uncommitted changes git decides, as in Zed: a checkout git refuses
+   shows git's message in the row and changes nothing (no stash, no force).
+3. A filter text that names no branch offers "Create branch <name>" from the current `HEAD`, and,
+   as Zed's button beside it, "from <default branch>". Delete (Zed's Ctrl+Shift+Backspace on a row)
+   is offered for local branches other than the current one, with Zed's force-delete only after a
+   second confirm.
+4. The calls are new typed `athena_core` calls in `crates/core/src/git.rs` (list with dates,
+   switch, create, delete), blocking work off the async workers (rule 5), every git call with
+   `GIT_TIMEOUT`. A turn running in the thread disables the switch (the agent's files would change
+   under it); the row says why.
+5. After a switch, the card, the diff panel and the file tree refresh (the thread model's header
+   read; the `HEAD` watch kept from CP11.1 if it moved there).
+
+Tests: core tests on a scratch repository (list order, switch, refused switch with a conflicting
+change, create, create from default, delete, remote tracking); menu tests (filter, create entry,
+disabled during a turn); stories, both themes. The user guide's thread details page.
+
+### CP11.4: The Python environment selector, as Zed has it (L)
+
+The user's direction: replicate Zed's implementation as closely as possible, written into this app,
+not loaded from Zed (rule 1). Zed's pieces, read at `dae18d9`, and what each becomes here:
+
+| Zed | What it does | Here |
+|---|---|---|
+| languages' python.rs, `PythonToolchainProvider::list` | Runs Microsoft's python-environment-tools ("pet") locators over the worktree root and every folder between it and the subproject, then sorts and names what they report | A new `athena_core` module with the same steps, the same sort and the same names |
+| pet's locators (pet, pet-conda, pet-virtualenv, pet-fs, pet-core), git dependencies pinned at `ecd5ad65` | Find and identify environments | The uv, venv and conda locators **copied** from pet at that revision (MIT), trimmed to Windows and to those kinds, recorded in `vendor/SOURCES.md` and `THIRD_PARTY_NOTICES.md` with their licence headers. pet is not on crates.io and is not a dependency |
+| `activation_script` | The commands a terminal runs to activate the toolchain | The same commands, run in the agent's shell and in the app's terminals |
+| toolchain_selector's `ToolchainSelector` and `AddToolchainState` | The picker, and adding an environment by path with a scope | The menu of the details card's Python row, with "Add Virtual Environment" |
+| active_toolchain.rs | Shows the active toolchain and picks a default when there is none | The Python row's label and its default choice |
+| workspace's persistence.rs (`set_toolchain`, the user toolchains) | Keeps the choice per workspace, worktree root and subproject path, and the added environments with their scope | A side file in the data folder (rule 4), keyed the same way |
+
+The steps follow that table:
+
+1. **Where.** A project whose primary folder holds Python (a `.py` file, `pyproject.toml`,
+   `requirements*.txt` or `uv.lock` at its top level, or a tracked `.py` anywhere in it, from the
+   listing CP10.10 caches) gets a "Python" row in the details card, under the branch: CP11.3's split
+   row, showing the active environment's name as Zed's status bar does ("Python 3.12.4 (.venv; uv)").
+   The **subproject** is Zed's: the nearest folder holding `pyproject.toml` (Zed's manifest name for
+   Python) between the thread's folder and the project's primary folder, else the primary folder.
+2. **Finding environments** (pet's locators, copied): uv and uv workspace environments (a venv
+   whose `pyvenv.cfg` has a `uv` line; a workspace by its root `pyproject.toml`), plain venvs and
+   virtualenvs (the same locator finds them; left in, as Zed shows them), and conda (pet-conda's
+   search: `CONDA_PREFIX`, conda on the `PATH`, the usual install folders such as `~/miniconda3`,
+   `~/anaconda3` and `~/miniforge3`, `~/.conda/environments.txt`, the `envs_dirs` of `.condarc`;
+   an environment is a folder with `conda-meta`). The workspace folders given to the locators are
+   the subproject and its parents up to the project root, as Zed's `list` does. Other kinds Zed
+   knows (Poetry, Pipenv, pyenv, pixi, the global installs) are out of scope (the user's "uv and
+   conda"); the kind list keeps Zed's order so they can be added later.
+3. **Order and names**, exactly as Zed's: sorted by (a) the name declared in the root's `.venv`
+   file when it is a file, (b) how near the environment's project is to the subproject, (c) Zed's
+   `ENV_PRIORITY_LIST` (uv workspace, uv, ..., venv, virtualenv, ..., conda), (d) a conda
+   environment under `CONDA_PREFIX` first, (e) the executable's path; duplicates dropped. Named
+   "Python <version> (<name>; <kind>)" with Zed's kind labels ("uv (Workspace)", "uv", "venv",
+   "virtualenv", "Conda").
+4. **The menu**, as Zed's picker: a filter field with Zed's placeholder ("Select a virtual
+   environment for the project root…", or for the subproject's path); the environments the user
+   added first, with their scope, then the found ones; each row the name and, muted beneath, the
+   interpreter's path relative to the project; the active one selected; a trash button on added
+   ones. At the bottom "Add Virtual Environment" (Zed's AddToolchain): pick an interpreter or a
+   folder, it is resolved (pet's resolve, copied), then a name and Zed's three scopes (Global:
+   "Available in all of your projects on this machine", Project, Subproject).
+5. **The default choice**, as Zed's active_toolchain.rs: with nothing chosen for the subproject, the
+   first added environment of a non-Global scope, else the first found one, is chosen **and kept**
+   (Zed writes it to its database; here to the side file), so it does not change on its own later.
+   Nothing found and nothing added: the row says "No virtual environment" and the menu offers only
+   Add.
+6. **Activation**, Zed's `activation_script`, for the shells this app runs (PowerShell, and `cmd`
+   if the terminal panel offers it): for a uv or venv environment, `. <prefix>\Scripts\activate.ps1`
+   (`activate.bat` for cmd); for conda, `<manager> activate <name>` with the manager from the
+   environment (`conda`, `mamba`, or `micromamba` after its PowerShell hook, as Zed does), and no
+   activation when the name cannot be quoted safely (Zed's rule: never fall back to `base`). The
+   agent's persistent shell (`crates/tools/src/shell.rs`) runs it at session start and again when
+   the choice changes (before the next command, so mid-turn nothing changes under a running
+   command); the app's terminal panel (`crates/native/src/terminal/`) runs it in each new terminal,
+   as Zed's terminals do. The system prompt is not touched (rule 6); the next turn's environment
+   note names the environment in one line.
+7. **Known limits**, carried over from Zed and written into the user guide: activating a venv in
+   PowerShell needs scripts allowed (the agent's shell already starts with its own execution policy:
+   the implementer checks), and `conda activate` needs conda's PowerShell hook (`conda init
+   powershell`); when activation fails, the row shows a warning with the shell's message.
+
+Tests: the copied locators' own tests brought over where they cover Windows; core tests on scratch
+folders (a uv project, a uv workspace member, a plain venv, a fake conda install with
+`environments.txt` and `conda-meta`, a root `.venv` file naming an environment, `CONDA_PREFIX`) for
+the list, its order and its names against Zed's rules; the default choice kept; added environments
+by scope; a shell test that after activation `python` and `VIRTUAL_ENV` are the chosen ones; the
+row's visibility rule; the menu's and the add flow's stories, both themes. The user guide's thread
+details page.
+
+### CP11.5: Session tabs at the top (M)
+
+A tab bar over the thread, as Zed's pane tab bar (Zed: workspace's pane.rs, ui's tab.rs and
+tab_bar.rs), off by default: Settings ▸ General ▸ "Show threads as tabs", kept in `native-ui.json`
+(`crates/native/src/ui_state.rs`).
+
+1. **A tab** is an open thread: its title, the status dot the sidebar shows (running, waiting for
+   you, unread), a close button on hover or on the active tab; middle-click closes. Closing a tab
+   closes nothing else: the thread stays in the sidebar.
+2. **Zed's preview tab**: a click in the sidebar opens the thread in the preview tab (title in
+   italics), replacing the previous preview; sending a message, double-clicking the tab or the
+   sidebar row makes it a kept tab. With tabs off, the app behaves exactly as now.
+3. Zed's bar: back and forward on the left, the tabs scrolling sideways when they do not fit, a `+`
+   (new thread in the current project) on the right; drag to reorder; a right-click menu with Close,
+   Close Others, Close to the Right, Close All, Pin (pinned tabs first, no close button).
+4. Keys, as Zed's: Ctrl+Tab and Ctrl+Shift+Tab (the most recent order), Ctrl+W close, Ctrl+Shift+T
+   reopen the last closed, Alt+1 to Alt+9; in `crates/native/src/keymap.rs` and the shortcuts page
+   (checked against it). A key the app already uses is not taken over (the implementer lists any
+   clash for the review).
+5. The open tabs and their order are kept in `native-ui.json` and come back on start.
+
+Tests: tab model tests (preview replace, keep on send, close order, reopen, pin); keyboard tests;
+layout assertions (the bar's height and the thread's top with tabs on and off, the title bar
+unchanged); stories with many tabs, both themes. The user guide's sidebar and settings pages.
+
+### CP11.6: Edit a sent message and resend (L)
+
+Zed's way (agent_ui's thread_view.rs `editing_message`, acp_thread's `rewind`): any user message of
+the thread, the newest or an older one, can be clicked to edit in place (it becomes a small
+composer with its text and attachments); Esc cancels; sending it **rewinds** the thread to before
+that message, removing it and everything after, rejects the file edits made since, then sends the
+edited text as a new turn.
+
+1. **The rewind in the runtime and the store**: a new store method deletes a session's messages
+   from a given message on (additive, no schema change; usage rows stay, they are what was spent);
+   the runtime's session reloads its conversation from the store. Rule 6: this rewrites history on
+   purpose and only by cutting the end off, so the cached prefix before the edited message stays
+   valid; the system prompt is untouched.
+2. **The files**: the edits the thread made after that message are undone from the checkpoints
+   (`crates/tools/src/checkpoints.rs`) when checkpoints are on, as Zed's action log rejects them;
+   when they are off, or a file changed outside the agent since, nothing is reverted and a question
+   says so before sending ("3 files the agent changed after this message will stay as they are").
+   Memory written, skills staged, commands run and background processes are not undone: the
+   question names them when there are any.
+3. **Refused while a turn runs** (the edit button is hidden until it ends or is stopped), and for a
+   message before a compaction divider (CP10.4: what came before it is a summary now).
+4. The timeline drops the removed rows at once; the navigator, find and the details card's numbers
+   follow. A thread's branches (`crates/core/src/branch.rs`) keep their own copies.
+5. The editor agent (ACP) offers the same through its `truncate` support when the client asks
+   (Zed calls it); if that turns out larger than a day, it moves to GAPS.md instead.
+
+Tests: store and runtime turn tests (rewind then a new turn: the provider sees the cut history; a
+rewind past an edit restores the file; checkpoints off; refused during a turn and before a
+compaction); thread model tests; the inline editor's story, both themes. The user guide's thread
+page.
+
+### CP11.7: Subagents live in the thread (L)
+
+What exists: `delegate_task` (`crates/runtime/src/delegate.rs`) runs children in parallel and
+returns only their summaries; their activity reaches the thread as `subagent.*` events
+(`crates/runtime/src/subagents.rs`) and shows as progress lines under the delegate card
+(`crates/native/src/thread/tools.rs`, `subagent` in `crates/native/src/thread/model.rs`). Children
+cannot ask anything: `ChildBridge` drops their questions and denies every command needing approval,
+and `clarify` is blocked for them.
+
+1. **A subagent card** like a live tool call: one per task, under the delegate card, with the goal,
+   the model, a running timer, the tool count and the status; open, it shows the subagent's own
+   timeline live, its text streaming and its tool calls as the same tool cards the thread uses
+   (CP10.3's live output included), indented. Stop (exists: interrupt) and a "Message" field to
+   steer it (exists: steer) on the card. Closed by default when the subagent ends; the summary is the
+   card's last row.
+2. **Kept for later**: a child's events go to a side file per subagent in the data folder (rule 4),
+   so a reopened thread shows each subagent's timeline as it was. Bounded (the tail and the tool
+   calls, no full tool outputs past a size).
+3. **Questions and approvals reach the user** in the parent thread: `ChildBridge` forwards
+   `clarify` and `approve_command` to the parent session's bridge, labelled with the subagent ("Subagent
+   2 · <goal>: wants to run …"); the composer's drawer (`crates/native/src/thread/composer/panel.rs`)
+   shows them as it shows the parent's, queued when several ask at once. `clarify` leaves
+   `BLOCKED_TOOLS`; `delegate_task` and `memory` stay blocked for children. In Yolo or Auto the
+   approval follows the parent's mode, as the parent's own commands do.
+4. `prompts/tools/delegate_task.json` stops saying children cannot ask; the schema change reaches
+   new sessions only (rule 6).
+
+Tests: runtime turn tests (a child's approval reaches the parent's bridge and its answer the child;
+a clarify; two children asking at once); event-to-card model tests; a reload test from the side
+file; stories (running, waiting for the user, done, failed), both themes. A live check script with
+the mock model (listed in `scripts/perf/README.md`).
+
+### CP11.8: A subagent's model and effort, from any provider (S-M)
+
+The user's question: can the model be set by asking the orchestrator, or does it need a control?
+**Asking is enough**, once `delegate_task` takes it, and that is what this checkpoint does; the one
+control added is a default in Settings, not in the composer (Q3).
+
+1. Each task of `delegate_task` takes optional `model` (`provider/model`, any configured endpoint,
+   `crates/core/src/endpoints.rs`) and `effort`. Unknown or unconfigured ones are refused with the
+   list of what is configured, so the model can correct itself. A child with neither inherits the
+   parent's, as now.
+2. The parent's prompt learns what it may pick from: the tool's description lists the configured
+   models by name (built once per session, rule 6), so "use the cheap model for the search" works.
+3. Settings ▸ Agents (or General) gets "Subagent model": "Same as the thread" (default) or one
+   model and effort; the tool's argument wins over it.
+4. The subagent card (CP11.7) shows the model and effort; usage is counted per model as today.
+
+Tests: runtime tests (a child on another endpoint, an effort reaching the request, a refused
+model); the setting; the card's label. The user guide's providers and models page.
+
+### CP11.9: Background tasks (M-L)
+
+Two kinds, both shown like live tool calls (Q7):
+
+1. **Background processes** (`terminal(background=true)`, `crates/tools/src/process.rs`): the call's
+   card stays live after the call returns, with the process's rolling output (CP10.3's view), its
+   state and Stop; it ends with the exit code.
+2. **Background subagents**: `delegate_task` gets `background: true`; the call returns at once with
+   the subagents' ids and the turn goes on; each child runs with CP11.7's card, which lives in a
+   "Background" strip.
+3. **The strip** above the composer: "2 running in background", opening a list of the thread's
+   processes and background subagents (`crates/core/src/delegation.rs` already lists both), each
+   with Stop and a jump to its card.
+4. **Results back to the agent.** Today a finished background process only becomes a
+   `CoreEvent::ProcessFinished` that nothing in the app reads; the agent is never told. A finished
+   background job (a process started with `notify_on_complete`, or a background subagent) is queued
+   for its session and delivered as a note at the start of the next turn (appended to that turn's
+   user message, so no past message changes, rule 6). An idle thread is woken with a turn carrying
+   only the note (Q5; Settings switch "Wake the agent when background work finishes", on by
+   default). A thread that is closed keeps the queue in a side file.
+5. `prompts/tools/delegate_task.json`, `terminal.json` and `process_manage.json` describe the
+   background behaviour (new sessions only).
+
+Tests: runtime turn tests (a background child finishes during the turn, after it, while the thread
+is idle; the note's form); process card tests; the strip's model and story, both themes; a live
+check with the mock model.
+
+### CP11.10: Agents from other folders (M)
+
+Like CP10.12's skill folders, for agent definitions (Markdown with a front matter: `name`,
+`description`, a prompt body, optional `model`, `tools`; Claude Code's and OpenCode's formats).
+Nothing is bundled (the user: no built-in agents).
+
+1. Settings ▸ Agents: "Use agents from other folders", **off by default**. On, it lists the
+   well-known folders that exist (Q4: `~/.claude/agents`, `~/.config/opencode/agent`,
+   `~/.agents/agents`, and in the project its .claude/agents, .opencode/agent and .agents/agents folders),
+   each with its count and a switch, plus folders the user adds; read-only, as skill folders are
+   (the folder list beside `WELL_KNOWN_FOLDERS` in `crates/tools/src/skill_folders.rs`).
+2. **As the thread's agent**: the composer gets an agent picker beside the mode on a new thread
+   ("Default", then each agent). The agent's body goes into the system prompt, its `model` (if
+   configured here) becomes the thread's model, its `tools` filter the toolset by the names Athena
+   knows (Claude Code's `Read`, `Edit`, `Bash`... mapped; unknown names listed on the page). Fixed
+   once the first message is sent (rule 6); the details card shows it.
+3. **As a subagent type**: `delegate_task` tasks take `agent: <name>`; the child gets that agent's
+   prompt, tools and model (CP11.8's override wins). The tool's description lists the agents by
+   name and description (new sessions only).
+4. An agent's `mode` (OpenCode: primary, subagent, all) decides where it is offered; other front
+   matter (permissions, temperature) is ignored and the page says so.
+
+Tests: parsing both formats; the folder list (off, on, a folder switched off, a name clash: the
+project's wins); a runtime test of a thread with an agent (its prompt, its tool filter) and of a
+child with one; the picker's and the page's stories, both themes. The user guide's skills page
+gets an agents section, and the `athena` skill names the folders.
+
+### Decisions for Phase 11 (user, 2026-12-16)
+
+- **Q1** (CP11.6) Edit and resend cuts the thread at the edited message, as Zed does (later
+  messages deleted, file edits since reverted from checkpoints); no branch is made.
+- **Q2** (CP11.7) A subagent's questions and approvals are answered by the user in the parent
+  thread's drawer, not by the orchestrator model.
+- **Q5** (CP11.9) A thread whose background work finishes while it is idle starts a turn on its own
+  to report it (a setting, on by default).
+- **Q8** (CP11.2) The `.exe` icon reading of CP10.8 is dropped for t3code's bundled logos.
+- **Python environments** (CP11.4): replicate Zed's implementation as closely as possible, written
+  into this app (pet's locators copied, not depended on), not loaded from Zed.
+
+### Open questions for Phase 11 (for the user)
+
+Each has the answer the plan assumes.
+
+- **Q3** (CP11.8) A subagent's model is set by asking the orchestrator (a tool argument) plus a
+  Settings default; no control in the composer. *Assumed: yes.*
+- **Q4** (CP11.10) The well-known agent folders listed in CP11.10 step 1, and agents usable both
+  as a thread's agent and as a subagent type. *Assumed: both.*
+- **Q6** (CP11.5) Tabs use Zed's preview tab (a sidebar click replaces the italic tab; sending
+  keeps it). *Assumed: yes.*
+- **Q7** (CP11.9) "Background tasks" means both background subagents and background processes.
+  *Assumed: both.*
+
+---
+
 ## Decisions (user)
 
 - 2026-11-17: GPUI stays the framework; Zed themes keep working. Structure and look follow t3code.
@@ -632,3 +1029,6 @@ story. Docs: the user guide's skills page and the `athena` skill.
   when they ship.
 - 2026-12-16: windows 3 and 4 ship together as v0.5.5 (CP10.8 to CP10.12; CP10.7 already went out
   in v0.5.4); there is no separate v0.5.6.
+- 2026-12-16 (later): Phase 11 drafted in two release windows, v0.5.6 (CP11.1 to CP11.5) and
+  v0.5.7 (CP11.6 to CP11.10); its Q1, Q2, Q5 and Q8 answered, and CP11.4 to replicate Zed's Python
+  environments (Phase 11's decisions).

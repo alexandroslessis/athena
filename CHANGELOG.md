@@ -26,6 +26,28 @@
 - **A new app icon.** The alpha is a little smaller and optically centred on a dark grey gradient
   (the colours of Zed's icon). It shows in the taskbar and Alt+Tab of a new build, and in
   the Start menu and the installer once installed from a new installer.
+- **`@` finds every file of the project.** The `@` menu now searches all the folders of the
+  thread's project, not only the thread's own, and finds files `.gitignore` leaves out (after the
+  tracked ones). With more than one folder, a result says which folder it is in, and a file of
+  another folder is mentioned by its full path, which the agent can read. Large folders such as
+  `node_modules`, `target` and `.venv` are offered by name and listed only when you type a path
+  into them; `.git` never. A typed path can no longer list a folder outside the project.
+- **The file tree hides dot-files, and has a right-click menu.** The Files tab leaves out names
+  starting with a dot (`.git`, `.env`, `.ruff_cache`...) unless you press the eye button ("Show
+  hidden files", remembered). A right click on a file, a folder or the empty part of the tree has
+  New file, New folder, Reveal in File Explorer, Open in terminal, Open in editor, Cut, Copy,
+  Paste, Duplicate, Copy path, Copy relative path, Mention in the message, Rename (also `F2`),
+  Delete (also the `Delete` key; to the Recycle Bin, after a question) and Collapse all. A name
+  is typed in the tree itself. Writes stay inside the project's folders, follow no link, never
+  replace an existing file and refuse credential files.
+- **Skills from other folders.** Settings ▸ Skills has **Skill folders**: the skills that other
+  tools keep in `~\.agents\skills`, `~\.claude\skills` and `~\.codex\skills` are used when those
+  folders exist (each can be switched off), and **Add folder** adds any other. They are listed
+  with your skills, marked with their folder, and read-only: neither the agent nor the background
+  review or curator changes them; a skill of your own with the same name wins. Each folder's line
+  says how many skills it holds and names any that the safety checks left out (the security scan,
+  a size limit, an unusable name). A change counts from the next thread. A data folder set with
+  `ATHENA_HOME` looks in no home folder (set `ATHENA_SKILLS_HOME` to choose one).
 
 ## 0.5.4 (2026-12-15)
 

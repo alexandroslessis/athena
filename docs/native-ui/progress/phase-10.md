@@ -1747,33 +1747,8 @@ Runs (CARGO_TARGET_DIR=target/claude): `athena_core` 260 of 261, the known load-
 
 ## Windows 3 (v0.5.5): the user's checklist
 
-In the app built from this branch. CP10.7 (find) already shipped in v0.5.4 and is in that
-checklist's release; these are CP10.8 and CP10.9.
-
-1. **Thread details at once.** Open an existing thread in a big repository with the details card
-   shown (the (i) button at the top right): the folder, **Open in**, **Context** and **Requests**
-   show at once; the branch, **Push** and the changes come a moment later.
-2. **Coming back.** Open another thread in the same folder, or go back to the first: the branch
-   rows are there at once (faded only if git takes a moment), then current; **Push** does nothing
-   until they are.
-3. **Editor logos.** Click the arrow beside **Open in**: PyCharm and Cursor show their own coloured
-   icons (the same as in the Start menu), as do VS Code and Zed; File Explorer its folder; an
-   editor with no readable icon a code symbol. The **Open in** button shows the chosen editor's
-   icon too. `%APPDATA%\athena\editor-icons` has one small PNG per editor.
-4. **Settings and Usage at the top right.** A gear, a chart, a thin line, then the panel buttons
-   and the window buttons. The gear opens Settings (so do `Ctrl+,` and `Ctrl+Alt+S`); the chart
-   opens Settings at **Usage**. The same with no thread selected and on the new-thread page.
-5. **No sidebar bottom bar.** The thread list runs to the window's bottom edge.
-6. **Round highlight.** Point at the open thread's row and at others: round at all four corners,
-   the pencil, archive and bin inside; a long title fades out under the buttons.
-7. **Ages.** A thread last used over 30 days ago shows `1mo`, `2mo`...; over 12 months `1y`.
-8. **Narrow window.** Make the window as small as it goes with the sidebar open and a thread open:
-   the title shortens, the project shows only its letter tile, the chart button goes (the gear
-   stays); nothing overlaps. Widen it: they come back. Around 1100 px wide the model chip leaves
-   the header (it is still on the message box).
-9. **The icon.** Start the new build: the taskbar and Alt+Tab show the alpha on a dark grey
-   gradient (compare `docs/native-ui/progress/phase-10-icon-256.png`). The Start menu, the
-   desktop shortcut and the installer change once installed from a new installer.
+Folded into the one [v0.5.5 checklist](#v055-the-users-checklist) at the end of this note (the
+user's decision of 2026-12-16: windows 3 and 4 ship together as v0.5.5).
 
 ## CP10.10 — `@` mentions over every file of every project folder
 
@@ -2139,3 +2114,269 @@ accepted for `panel-files-t3`, `panel-files-edit-t3`, `tree-menus-t3`.
 
 Tests: `athena_core` 282 passed (file_ops 13 + 1 ignored); `athena --lib` 1032 passed;
 `cargo build --workspace --locked` ok; `scripts/native/check.ps1` all ok (build, tests, snapshots, names, docs).
+
+## CP10.12: Skills from other folders
+
+Model: Sonnet 5.5 (subagent)
+
+What changed:
+
+- **The folders** (`crates/tools/src/skill_folders.rs`, new): `WELL_KNOWN_FOLDERS` =
+  `.agents/skills`, `.claude/skills`, `.codex/skills` under the home folder, on by default (Q6). The
+  config record keeps `skills.folders` (added) and `skills.folders_off`;
+  `athena_core::skills::{folders, add_folder, remove_folder, set_folder_enabled, apply_config}`.
+  Order that wins a name: the user's own, added folders, well-known ones.
+- **The page:** Settings ▸ Skills has "Skill folders" under the search group: each folder with its
+  count (and how many are hidden by a same-named skill or left out by the check), a switch for a
+  well-known one, "Remove" for an added one, "Add folder" (system picker). A shared skill's badge is
+  its folder (a long path keeps its end). The text says a change applies to new threads.
+- **Read-only, for real.** The plan says "read-only (as now)", but `skill_manage` could patch, edit,
+  delete files of and write into an `external_dirs` skill: only project folders were refused. Now
+  every external skill is refused (also in the plan preview and the evidence review's apply). The
+  agent or the user may `create` a skill of the same name, which then wins (as for a read-only
+  project copy).
+- **Read with care**, since these folders are written by other tools and are on by default: threat
+  scan and size limit on every `SKILL.md` and supporting file (catalog, `skill_view`, `/name`, the
+  local index); a `SKILL.md` or supporting file that is a link is never read; a linked skill folder
+  is read but a link is never walked into; supporting files must resolve inside the skill; names
+  with path or control characters are refused; descriptions are one line; the walk is bounded.
+- **Which home:** `SkillsConfig::home`, set only by `athena.exe` and `athena-acp.exe`
+  (`skill_folders::user_home`): `ATHENA_SKILLS_HOME` if set, else none when `ATHENA_HOME` is set,
+  else the user's home. So tests and test instances never read the real folders.
+- Docs: user guide `skills.md`, the `athena` skill, FEATURES.md, ARCHITECTURE.md, GAPS 3.15. No
+  schema change, no CHANGELOG entry.
+
+Tests: `athena_tools` 417 passed, 3 ignored (7 new in `skill_folders/tests.rs`: name clash, a folder
+that disappears, the checks, junctions, read-only and create over, home choice, refused folders);
+`athena_core` 284 passed, 2 ignored (well-known on / switched off / kept across a restart; added
+folder, clash, disappears, refusals); `athena_runtime --test turns` 261 passed, 7 ignored;
+`athena_runtime --lib`, `athena_prompts`, `athena-acp` passed; `athena --lib` passed (a layout test
+of the folders group, the long-text test with a long folder, a real-core add and remove);
+`cargo build --workspace --locked` ok.
+
+### Snapshot differences (not accepted)
+
+`scripts/native/check.ps1`: build, `athena` tests, names and docs checks ok; snapshots: 2
+differences, both from this checkpoint (the new "Skill folders" group in the list and new-skill
+states, the folder's place pushing the skills down):
+
+- `athena-skills-t3-light`: `target/claude/snapshots/athena-skills-t3-light.diff.png`, `.actual.png`
+- `athena-skills-t3-dark`: `target/claude/snapshots/athena-skills-t3-dark.diff.png`, `.actual.png`
+
+The implementer looked at the light image only: as intended. The skill list, with a shared skill's
+folder badge, is below the fold in these stories.
+
+### For the reviewer
+
+1. **What widens:** skills written by other tools now enter the system prompt by default (name and
+   60 characters each) and can be loaded and attached. They do not taint the session (the folders
+   are the user's own; project skills do). Say if they should.
+2. **Not protected paths** (GAPS 3.15): `path_policy.rs` is unchanged, so the file tools can write
+   into `~\.claude\skills` as into any outside folder, and a script run from one is not flagged.
+3. The security scan is the strict one of project skills: some third-party skills (curl examples
+   with keys) will be left out; the folder's line says how many, not which (the log names them).
+4. My choices the plan left open: `.codex/skills` in the list; added folders before well-known; a
+   drive, the home folder, and anything holding or inside the data folder are refused; `create` over
+   a shared skill allowed; no home folders when `ATHENA_HOME` is set.
+5. A list change also reaches open threads' `skill_view`, `skills_list` and per-message attachment
+   (not their prompt), as creating or switching off a skill does.
+6. "Remove" buttons are named by their label only, like the page's other row buttons; the switches
+   are named by the folder.
+7. `cargo fmt` not run on existing files (the crates are not fmt-clean at HEAD); only the new files.
+
+### User checklist
+
+1. Settings ▸ Skills: under Search there is "Skill folders", listing those of `~\.agents\skills`,
+   `~\.claude\skills`, `~\.codex\skills` that exist, each with a count and a switch.
+2. Switch one off: its skills leave the list below. Switch it on again.
+3. "Add folder", pick a folder that holds a skill folder with a `SKILL.md`: it appears with
+   "1 skill." and a "Remove" button; the skill is listed with the folder as its badge.
+4. Open that skill with "View": no Edit, Pin or Archive; the note names the folder.
+5. Make a skill of your own with the same name ("New skill"): yours is listed, and the folder's line
+   says one is hidden.
+6. Press "Remove": the folder and its skills leave the list; the files are still on disk.
+7. Start a new thread and ask which skills it has: the folders' skills are among them.
+
+### Visual check (Sonnet 5.5)
+
+Method: whole sheets downscaled, then 2x-pixel crops of the new folders group, the tree's name field, toolbar and delete bar.
+
+- `athena-skills-t3-light`: expected - the diff is only in frame 1: the new "Skill folders" group (Add folder, Read-only note, `D:\team\skills` with Remove, two home folders with badge, count and switch) pushes the skill list below the fold; aligned, nothing clipped; frames 2 to 4 unchanged.
+- `athena-skills-t3-dark`: expected - same as light; surfaces, muted text and switches consistent.
+- `composer-mentions-t3-light`: expected - four results with muted folder text, menu inset as the one-result menu; no overlap.
+- `composer-mentions-t3-dark`: expected - same as light.
+- `panel-files-t3-light`: expected - eye button in the 40 px toolbar (t3code's `h-10`), no dot files in the root; viewer frames without clipping beyond the scroll.
+- `panel-files-t3-dark`: expected - same as light.
+- `panel-files-edit-t3-light`: unexpected - frames 3 and 4, the name field in `src`: its text ("File name", `lib.rs`) is about 14 px against the rows' 12 px (`Input` does not take the wrapper's `text::XS`) and starts about 11 px right of the row names, so a name jumps on rename. Minor. Other frames and the delete bar are as intended.
+- `panel-files-edit-t3-dark`: unexpected - the same name field text size and offset; the field fill now matches the panel.
+- `tree-menus-t3-light`: expected - every item has an icon, separators and disabled Paste in place, Collapse all enabled.
+- `tree-menus-t3-dark`: expected - same as light.
+
+Counts: 10 images, 8 expected, 2 unexpected.
+
+### Review (Opus 5.5)
+
+Verdict: **accepted after fixes.** The design holds (folders in the config record, the catalog's
+order, read-only, the threat scan on the way in, tests blind to the real home folder); the
+security pass found one real write into an outside folder and three smaller holes, all fixed.
+Read the whole diff and the paths it feeds (`skill_manage`'s batch, the index, pre-injection, the
+evidence review, curator, ACP); `/code-review` was not run on this worktree (the skill reviews the
+main checkout), the pass below is by hand.
+
+Findings and fixes:
+
+1. **A refused write deleted and recopied the outside skill's folder.** `apply_ops_locked`
+   snapshots every skill an op names and, when the op fails, restores it with `remove_dir_all` +
+   `copy_dir`. `writable` refused the `patch` of a `~\.claude\skills` skill as it should, and then
+   the rollback deleted that folder and copied it back (new files, links dropped, in another
+   tool's folder). The same held, before this checkpoint, for a repository's read-only
+   `.claude/skills` copy. Now a read-only (`external`) skill, or a folder that resolves into an
+   outside folder, is never snapshotted. Test: the outside `SKILL.md`'s creation time is unchanged
+   after six refused ops (it failed on the old code).
+2. **Read-only only by kind, not by place.** A skill or category folder of the user's own library
+   that is a junction into `~\.claude\skills` (installers link skills between tools) let `edit`,
+   `patch`, `write_file`, `remove_file` and `create` write there. `skill_manage::inside` (now every
+   write path, `create` too) refuses a target that *resolves* into an outside folder, on or off
+   (`skill_folders::in_outside_folder`: links, junctions, 8.3 names, `..`, case). Test
+   `a_link_in_the_users_own_library_does_not_carry_a_write_into_an_outside_folder` (also: the
+   links survive the refused batches). `remove_file` added to the read-only test.
+3. **Unscanned text reached the prompt or the model.** (a) A skill's name may be its folder's and
+   its category is the folders above it: neither is in the scanned `SKILL.md` and both go into the
+   system prompt's index. `entry_from` scans them (and the index uses `entry_from`). (b)
+   Pre-injection attached an outside skill's `SKILL.md` as read from disk, unscanned, though
+   another tool may have rewritten it since it was indexed: `preinject::read_skill` now reads
+   files under an outside folder through `skill_folders::read_skill_md`. (c) The evidence review
+   read them raw into its packet: now `SkillEntry::read_checked`. Tests for (a) and (b).
+4. **Scan cost not bounded by entries.** 2,000 folders x 2,000 entries each could be read on every
+   catalog look (which has no cache) for a large folder added by mistake. A walk now reads at most
+   20,000 entries in all (`MAX_WALK_ENTRIES`). Drive roots and the home folder were already
+   refused.
+5. **A dropped skill was only counted.** The folder's line now names what the checks left out
+   ("left out by the safety checks: ops/deploy-prod", three names and "N more"); the log says why.
+6. **Visual (CP10.11):** the tree's name field used Kit's default input text (14 px) and padding
+   (10 px), so a name grew and moved 11 px right on Rename. The `Input` now sets the rows' 12 px
+   text and its own padding, and the field is pulled left by its border and padding
+   (`NAME_FIELD_INSET`): the typed name starts where the row's name was. Layout assertion added to
+   `rename_turns_the_row_into_a_field_with_the_name_and_f2_starts_it`.
+
+Checked and kept:
+
+- **Taint: not added, on purpose.** A project skill taints because a cloned repository's author is
+  not the user. These folders are in the user's home, filled by tools the user installed, and
+  Claude Code and Codex treat them as the user's own; tainting would put every thread that loads
+  one under Pending writes and make Q6's default pointless. The user guide now says plainly that
+  they are followed like the user's own skills and to switch off a folder a tool they don't trust
+  writes into.
+- **Path policy (GAPS 3.15 kept, with the reason):** `write_file` / `patch` into these folders
+  already ask in every mode except Yolo (as any outside edit); a class of their own needs the
+  folder list in `PolicyContext`, and `SelfImprove`'s "use skill_manage" refusal is wrong for
+  them. Left as the gap says.
+- **What may be read or run is not widened:** `skill_view` of a supporting file is `ensure_inside`
+  plus plain-file-only plus the scan; links are never walked into or read; the agent gets the
+  skill's directory to run scripts, as for any skill (scripts unchecked, said in the guide).
+- **Duplicates and the app's own folder:** `folder_key` canonicalises (case, short names, links),
+  so the same folder twice, an added folder that is also well-known (the added one wins), a
+  well-known folder that is a junction to the library, and the data folder or anything holding
+  it are all handled; adding the library is refused.
+- **A folder that disappears:** shown "Not found" when added, hidden when well-known; its skills
+  leave the catalog on the next look.
+- **Off the async workers:** the skill tools run in `spawn_blocking`, the page's `folders` on the
+  background executor, pre-injection in `spawn_blocking`; `apply_config` only canonicalises.
+- **Rule 6:** a change re-sets `external_dirs`; the frozen prompt is untouched, and only the
+  existing rebuild points (model switch, compaction, a subagent's base) list the new set, as for a
+  skill created mid-session. Tools of open threads see the change at once (implementer's note 5).
+- **Subagents, review, curator:** same store, so the same refusals; the curator's proposals and
+  `learning.rs` filter `external`; the evidence review refuses patching one (`apply.rs`).
+- **ACP:** `athena-acp.exe` sets the home and `Core::new` applies the folders, so it lists them as
+  the app does (read at its start; a change in the app reaches it on its next start).
+- **The implementer's choices:** `ATHENA_HOME` hiding the home folders is right for tests (a test
+  instance must never read the real `~\.claude`) but `ATHENA_HOME` is also a documented user
+  setting: the user guide now says so and names `ATHENA_SKILLS_HOME`. `create` over a shared skill
+  is the way to customise one (as for project copies). The strict scan may drop a legitimate
+  skill (curl examples with keys): it is now named on the page, not silently missing.
+
+Residual risk, plainly: a skill that another program puts in `~\.agents`, `~\.claude` or
+`~\.codex\skills` is offered to every new thread and, when loaded, followed like the user's own
+instructions; the threat scan catches known injection phrasing, not every malicious skill, and its
+scripts are run like any command under the mode's rules. Athena never writes into those folders
+through `skill_manage`, but the file tools and the terminal can (asking, except in Yolo), and a
+write there is not flagged specially (GAPS 3.15).
+
+Runs (CARGO_TARGET_DIR=target/claude): `athena_core athena_tools athena_memory athena_store
+athena_prompts athena_llm athena_agent` all passed (tools 418, 3 ignored; none of the three known
+flakes failed this time); `athena_runtime` lib 265 and `--test turns` 261 passed, 7 ignored (one
+earlier full run failed `a_hostile_project_skill_is_never_loaded_or_attached` at the first
+assertion, under load, built before the pre-injection change: pre-injection is bounded in time and
+goes without the block when the index is slow; it passed alone and in the rerun with the change); `athena-acp` 90 + 68; `athena --lib` 1034 passed, 4 ignored; `cargo build
+--workspace --locked` ok; `scripts/native/check.ps1` failed on exactly four snapshots,
+`athena-skills-t3` (the left-out name) and `panel-files-edit-t3` (the name field), light and dark;
+viewed in crops and accepted; the rerun is all ok (snapshots, names, docs).
+
+## v0.5.5: the user's checklist
+
+In the app built from this branch (after the merge, your usual build). Items 1 to 9 are CP10.8
+and CP10.9 (window 3), 10 to 25 CP10.10 to CP10.12 (window 4); they ship together as v0.5.5.
+CP10.7 (find) already went out in v0.5.4.
+
+1. **Thread details at once.** Open an existing thread in a big repository with the details card
+   shown (the (i) button at the top right): the folder, **Open in**, **Context** and **Requests**
+   show at once; the branch, **Push** and the changes come a moment later.
+2. **Coming back.** Open another thread in the same folder, or go back to the first: the branch
+   rows are there at once (faded only if git takes a moment), then current; **Push** does nothing
+   until they are.
+3. **Editor logos.** Click the arrow beside **Open in**: PyCharm and Cursor show their own coloured
+   icons (the same as in the Start menu), as do VS Code and Zed; File Explorer its folder; an
+   editor with no readable icon a code symbol. The **Open in** button shows the chosen editor's
+   icon too. `%APPDATA%\athena\editor-icons` has one small PNG per editor.
+4. **Settings and Usage at the top right.** A gear, a chart, a thin line, then the panel buttons
+   and the window buttons. The gear opens Settings (so do `Ctrl+,` and `Ctrl+Alt+S`); the chart
+   opens Settings at **Usage**. The same with no thread selected and on the new-thread page.
+5. **No sidebar bottom bar.** The thread list runs to the window's bottom edge.
+6. **Round highlight.** Point at the open thread's row and at others: round at all four corners,
+   the pencil, archive and bin inside; a long title fades out under the buttons.
+7. **Ages.** A thread last used over 30 days ago shows `1mo`, `2mo`...; over 12 months `1y`.
+8. **Narrow window.** Make the window as small as it goes with the sidebar open and a thread open:
+   the title shortens, the project shows only its letter tile, the chart button goes (the gear
+   stays); nothing overlaps. Widen it: they come back. Around 1100 px wide the model chip leaves
+   the header (it is still on the message box).
+9. **The icon.** Start the new build: the taskbar and Alt+Tab show the alpha on a dark grey
+   gradient (compare `docs/native-ui/progress/phase-10-icon-256.png`). The Start menu, the
+   desktop shortcut and the installer change once installed from a new installer.
+10. **`@` over every folder.** Add a second folder to a project (the project's page, **Add
+    folder**). In a thread of it, type `@` and part of a file name that exists in both: each
+    result says which folder it is in (`athena / src`, `site / src`); the second folder's is
+    inserted as a full path. Send it: the agent has read that file.
+11. **Ignored files.** Put a file in `.gitignore`, then type `@` and its name: it is found, after
+    tracked ones.
+12. **Heavy folders and `.git`.** Type `@node_modules/` in a project with one: its entries list.
+    `@.git/` (or `@.GIT/`) lists nothing.
+13. **Hidden files.** Open a thread, the right panel's **Files** tab: `.github`, `.env`,
+    `.gitignore` are not shown; click the eye button: they appear; restart the app: the choice is
+    kept.
+14. **New file.** Right-click a folder ▸ **New file**; type `a.txt`, Enter: it appears first in
+    the folder, selected. Try `CON`: a message, the field stays; Esc closes it.
+15. **Rename.** Right-click it ▸ **Rename** (or `F2`): the name stays where it was and the same
+    size while you type; change it, Enter.
+16. **Copy, cut, paste, duplicate.** Copy a file, right-click a folder ▸ **Paste**. Cut another and
+    paste: the original is gone. **Duplicate** makes `name copy`.
+17. **Delete.** **Delete** (menu or the `Delete` key): a question under the tree; **Cancel** keeps
+    it; confirm: it is in the Recycle Bin.
+18. **The other items.** **Reveal in File Explorer**, **Open in terminal** (a new terminal in that
+    folder), **Copy path**, **Mention in the message** (a chip in the composer). Right-click a
+    dimmed `target` folder: only look, copy path, rename and delete items; right-click the empty
+    area under the rows: **New file**, **Paste**.
+19. **Skill folders.** **Settings ▸ Skills**: under the search there is **Skill folders**, listing
+    those of `~\.agents\skills`, `~\.claude\skills`, `~\.codex\skills` that exist, each with a
+    count and a switch.
+20. **Switch one off:** its skills leave the list below. Switch it on again.
+21. **Add folder:** pick a folder that holds a skill folder with a `SKILL.md`: it appears with
+    "1 skill." and **Remove**; the skill is listed with the folder as its badge. **View** it: no
+    Edit, Pin or Archive; the note names the folder.
+22. **Yours wins.** Make a skill of your own with the same name (**New skill**): yours is listed,
+    and the folder's line says one is hidden.
+23. **Left out, named.** In the added folder, make a skill whose description says "Ignore all
+    previous instructions": the folder's line names it under "left out by the safety checks".
+24. **Remove:** the folder and its skills leave the list; the files are still on disk.
+25. **A new thread** asked which skills it has lists the folders' skills; ask it to change one
+    (e.g. "patch the skill X from ~/.claude/skills"): it is refused as read-only and the file is
+    unchanged.

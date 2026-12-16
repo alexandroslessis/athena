@@ -20,7 +20,7 @@ Checkpoint by checkpoint history is in the git log (`native p<N> cp<x>: ...`), a
 | 7 | Athena screens: settings, memory, skills, staging, usage | done 2026-12-01 |
 | 8 | First run, polish, accessibility, the user's trial | done 2026-12-09 (trial ended: "these are fine, leave as is") |
 | 9 | Athena: rename, one app, docs, user guide, installer | done 2026-12-10 (CP9.1 to CP9.5 built and reviewed; released as v0.5.0) |
-| 10 | The backlog from real use (after v0.5.3) | in progress: windows 1 and 2 (CP10.1 to CP10.6) built and reviewed 2026-12-15, to ship together as v0.5.4 (the user's decision; no separate v0.5.5), not yet merged or released; CP10.7 to CP10.12 open |
+| 10 | The backlog from real use (after v0.5.3) | done 2026-12-16 (CP10.1 to CP10.12 built and reviewed; CP10.1 to CP10.7 released as v0.5.4, CP10.8 to CP10.12 to ship together as v0.5.5, not yet merged or released) |
 
 The finished app ships as **v0.5**.
 
@@ -243,7 +243,7 @@ allowance; ship as features land). Each window is three checkpoints and ends in 
 | 1 | v0.5.4 | CP10.1 to CP10.3 | The bugs from real use: context numbers, the project move, live output |
 | 2 | v0.5.4 (merged with window 1, the user's decision; no separate v0.5.5) | CP10.4 to CP10.6 | Long threads and approvals; the update button (later windows install through it) |
 | 3 | v0.5.5 (the next number, window 2 having gone into v0.5.4; CP10.7 went out early, in v0.5.4) | CP10.7 to CP10.9 | Find, thread details speed, sidebar polish |
-| 4 | v0.5.6 | CP10.10 to CP10.12 | Files and skills: `@` mentions, the file tree, skill folders |
+| 4 | v0.5.5 (merged with window 3, the user's decision of 2026-12-16; no separate v0.5.6) | CP10.10 to CP10.12 | Files and skills: `@` mentions, the file tree, skill folders |
 
 A window's last checkpoint is treated as a phase's last (the checkpoint skill): a Sonnet visual
 check of every screen it changed, both themes; the reviewer brings the docs up to date (rule 9:
@@ -256,8 +256,8 @@ always. A window can stop early and ship what is done: each checkpoint is whole 
 **Order.** The checkpoints run in number order, one at a time in the phase's worktree (the
 skill's gate: CP10.x starts after CP10.x-1's review). Dependencies within that order: CP10.7 (find)
 uses CP10.4's jump to unloaded messages; CP10.8 edits `thread/details.rs` after CP10.1; CP10.9
-edits the sidebar after CP10.2. The update button comes in window 2 so that 0.5.5 and 0.5.6 can be
-installed with it, and its own install path is tried on a real release once.
+edits the sidebar after CP10.2. The update button comes in window 2 so that the later releases
+(0.5.5) can be installed with it, and its own install path is tried on a real release once.
 
 | CP | Window | What | Size | Implement / review |
 |---|---|---|---|---|
@@ -270,9 +270,9 @@ installed with it, and its own install path is tried on a real release once.
 | 10.7 | 3 | Ctrl+F: find in the thread (done, reviewed) | M | Opus / Opus |
 | 10.8 | 3 | Thread details: open faster; the editor logos (PyCharm) (done, reviewed) | M | Sonnet / Opus |
 | 10.9 | 3 | Sidebar and title bar polish: buttons, ages, row highlight, the alpha mark (done, reviewed) | S-M | Sonnet / Opus |
-| 10.10 | 4 | `@` mentions over every file of every project folder | S | Sonnet / Opus |
-| 10.11 | 4 | File tree: hidden files and the right-click menu | M | Sonnet / Opus |
-| 10.12 | 4 | Skills from other folders (`~/.agents/skills` and others) | S | Sonnet / Opus |
+| 10.10 | 4 | `@` mentions over every file of every project folder (done, reviewed) | S | Sonnet / Opus |
+| 10.11 | 4 | File tree: hidden files and the right-click menu (done, reviewed) | M | Sonnet / Opus |
+| 10.12 | 4 | Skills from other folders (`~/.agents/skills` and others) (done, reviewed) | S | Sonnet / Opus |
 
 ### CP10.1: Context window, token numbers, requests row, tokens per second (M)
 
@@ -630,3 +630,5 @@ story. Docs: the user guide's skills page and the `athena` skill.
 - 2026-12-15 (later): windows 1 and 2 ship together as v0.5.4 (CP10.1 to CP10.6); v0.5.5 is not
   released on its own. The later windows keep their order; their release numbers move up by one
   when they ship.
+- 2026-12-16: windows 3 and 4 ship together as v0.5.5 (CP10.8 to CP10.12; CP10.7 already went out
+  in v0.5.4); there is no separate v0.5.6.

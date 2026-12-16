@@ -30,6 +30,7 @@ mod script;
 mod script_guard;
 mod search;
 mod shell;
+pub mod skill_folders;
 pub mod skill_manage;
 pub mod skills;
 pub mod staging;

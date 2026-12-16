@@ -486,14 +486,12 @@ pub fn topic(messages: &[Arc<Message>], evidence: &[Signal]) -> String {
 }
 
 /// A skill the review may read: the user's own, or the session's repository's (`project`), and
-/// no other repository's. A repository's is read the way the catalog reads it (a plain file, the
-/// threat scan), since the packet goes to a model that can write.
+/// no other repository's. A repository's, or an outside folder's, is read the way the catalog
+/// reads it (a plain file, the threat scan), since the packet goes to a model that can write.
 fn read_skill(skills: &SkillStore, project: Option<&Path>, name: &str) -> Option<SkillText> {
     let entry = skills.find_any_for(project, name)?;
-    let bytes = if entry.is_project() {
-        athena_tools::project_skills::read_skill_md(&entry.skill_md())
-            .ok()?
-            .into_bytes()
+    let bytes = if entry.is_project() || entry.external {
+        entry.read_checked().ok()?.into_bytes()
     } else {
         std::fs::read(entry.skill_md()).ok()?
     };

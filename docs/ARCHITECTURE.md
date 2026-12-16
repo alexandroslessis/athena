@@ -55,7 +55,7 @@ second program that builds its own `Runtime`.
 | `crates/runtime` | `athena_runtime` | Sessions and turns over the agent: `Runtime`. `lib.rs` (API), `session.rs`, `session_actor.rs` (each session's actor), `agent_loop.rs` and `ops.rs` (the loop and its checks), `delegate.rs` + `subagents.rs`, `compress.rs`, `review.rs` (agentic review), `signals.rs` (learning signals), `skill_outcomes.rs`, `review_once.rs` (the evidence review), `review_schedule.rs`, `curator.rs` + `curator/`, `mcp.rs` (an MCP client, stdio and HTTP), `commands.rs`, `guards.rs`, `ledger.rs` + `governor.rs` (request accounting), `budget.rs` (budget profiles), `preinject.rs`, `context_pack.rs`, `deferred.rs`, `fallback.rs`, `turnlock.rs` |
 | `crates/agent` | `athena_agent` | The agent's steps (adapted from Goose): stream a reply (`inference.rs`, with the fallback chain), run tool calls (`tool.rs`); the loop that drives them is the runtime's `agent_loop.rs`. `events.rs` has `AgentEvent` |
 | `crates/llm` | `athena_llm` | Messages, the OpenAI-compatible provider, retries (adapted from Goose). `observer.rs` reports every model POST (purpose, session, provider) to the request ledger; `discovery.rs` lists an endpoint's `/models` and fills gaps from `canonical/` (a trimmed, compiled-in model catalogue: PITFALLS, "The model catalog") |
-| `crates/tools` | `athena_tools` | Every agent tool and `SessionTools` (the per-session tool set). One module per family; `paths.rs` and `path_policy.rs` (where edits and commands may go); `approval.rs` (the dangerous-command check); `script.rs` + `script_guard.rs` (`run_script`); `taint.rs` and `staging.rs` (what the session read that the user did not write, and the writes it leaves for the user); `index.rs` (the local FTS5 index `index.db` over skills and memory); `sandbox.rs` + `sandbox_labels.rs` (the OS sandbox); `checkpoints.rs`; `skills.rs`, `skill_manage.rs`, `project_skills.rs`, `provenance.rs`, `curator.rs` |
+| `crates/tools` | `athena_tools` | Every agent tool and `SessionTools` (the per-session tool set). One module per family; `paths.rs` and `path_policy.rs` (where edits and commands may go); `approval.rs` (the dangerous-command check); `script.rs` + `script_guard.rs` (`run_script`); `taint.rs` and `staging.rs` (what the session read that the user did not write, and the writes it leaves for the user); `index.rs` (the local FTS5 index `index.db` over skills and memory); `sandbox.rs` + `sandbox_labels.rs` (the OS sandbox); `checkpoints.rs`; `skills.rs`, `skill_manage.rs`, `skill_folders.rs`, `project_skills.rs`, `provenance.rs`, `curator.rs` |
 | `crates/memory` | `athena_memory` | The memory store and tool: `store.rs` (the API every caller uses), `db.rs` (`memory.db`), `sync.rs` (the files as an exported view), `tiers.rs`, `notes.rs`, `similar.rs`, `retrieval.rs`, `threats.rs`, `tool.rs` |
 | `crates/store` | `athena_store` | SQLite: sessions, messages, usage, projects. `writer.rs`: one writer thread owns the write connection and commits in batches; reads use their own connection (see "The store's writer") |
 | `crates/prompts` | `athena_prompts` | Builds the system prompt; tool schemas; coding-command and side-question prompts. Text comes from `prompts/` |
@@ -460,6 +460,22 @@ API keys are in Windows Credential Manager (`keyring`), never in a file.
 - **The review's scope**: the reply's `scope` (`global` | `project` | null) is validated in
   `contract.rs`; null means `review_once::evidence_scope` (project when the session's file tools
   and terminal `workdir`s only touched that repository, global otherwise, scratch output ignored).
+
+## Skill folders
+
+`tools/src/skill_folders.rs` (read its module doc) holds the outside skill folders: the well-known
+ones under the home folder and the user's additions. `athena_core::skills::apply_config` turns the
+config record (`skills.folders`, `skills.folders_off`) into `SkillsConfig::external_dirs`, in the
+order they win a name. The home folder is `SkillsConfig::home`, set only by the app and the editor
+agent (`skill_folders::user_home`), so a test's runtime reads no real folder; a run with
+`ATHENA_HOME` looks in none unless `ATHENA_SKILLS_HOME` names one. These skills are `external`:
+read-only to `skill_manage`, the review and the curator, read through the project skills' checks,
+and they do not taint the session. `skill_manage` also refuses any write that *resolves* into one
+of these folders (`skill_folders::in_outside_folder`: links, junctions, short names, `..`), so a
+skill or category folder of the user's own library that is a link into `~\.claude\skills` cannot
+carry a write there, and a batch never snapshots (and so never restores, which deletes and copies
+back) a read-only skill's folder. The walk of a folder is bounded (depth, folders, entries,
+skills) because it runs on every catalog look.
 
 ## Skill outcomes and provenance
 

@@ -120,6 +120,8 @@ fn long_scene(rig: &mut Rig) {
         h.staged[0].thread = Some(sentence.clone());
         h.learned.history[0].message = word.clone();
         h.learned.skills[0].name = word.clone();
+        h.skills.folders[0].label = format!(r"D:\{}", "a-deeply-nested-folder\\".repeat(12));
+        h.skills.skills[3].info.folder = Some(h.skills.folders[0].label.clone());
     });
 }
 
@@ -358,6 +360,58 @@ fn deleting_an_entry_asks_first_and_a_vanished_entry_keeps_the_typed_text() {
     assert!(matches!(rig.state_of("edit.actions"), Some(RowState::Failed(why)) if why.contains("changed")));
     assert!(rig.has("row:mem:orphan"));
     assert_eq!(rig.with(|v, _, cx| v.text_of("edit.text", cx)), "my careful words");
+}
+
+#[test]
+fn skill_folders_are_listed_added_switched_and_removed() {
+    let mut rig = rig(MEDIUM);
+    rig.show(Section::Skills);
+    for id in ["row:skillfolders.about", "row:skill-folder:0", "row:skill-folder:2"] {
+        assert!(rig.has(id), "{id}");
+    }
+    let l = rig.layout();
+    l.check()
+        .inside("row:skill-folder:1", "card:skill-folders")
+        .inside("control:skill-folder:1", "row:skill-folder:1");
+    let added = rig.row_of(Section::Skills, "skill-folder:0").unwrap();
+    assert!(matches!(&added.control, Control::Buttons(b) if b[0].label == "Remove"));
+    let standard = rig.row_of(Section::Skills, "skill-folder:1").unwrap();
+    assert_eq!(standard.control, Control::Toggle(true));
+    assert_eq!(
+        standard.description,
+        "12 skills; 2 hidden by a skill of the same name; left out by the safety checks: ops/deploy-prod."
+    );
+    let off = rig.row_of(Section::Skills, "skill-folder:2").unwrap();
+    assert_eq!(off.description, "Off. 3 skills.");
+    // A shared skill is marked with its folder.
+    let shared = rig.row_of(Section::Skills, "skill:team-style").unwrap();
+    assert!(format!("{shared:?}").contains(r"D:\\team\\skills"), "{shared:?}");
+
+    let claude = std::path::PathBuf::from(r"C:\Users\fixture\.claude\skills");
+    let team = std::path::PathBuf::from(r"D:\team\skills");
+    let more = std::path::PathBuf::from(r"D:\more");
+    rig.press("skill-folder:1", Press::Toggle(false));
+    rig.with({
+        let more = more.clone();
+        move |v, _, cx| v.add_skill_folder(more, cx)
+    });
+    rig.cx.run_until_parked();
+    rig.button("skill-folder:0", "remove");
+    assert_eq!(
+        rig.fixture().ops(),
+        [
+            Op::SkillFolderEnabled { path: claude, on: false },
+            Op::SkillFolderAdd(more.clone()),
+            Op::SkillFolderRemove(team),
+        ]
+    );
+    // A refusal is said in the group.
+    rig.with(move |v, _, cx| v.add_skill_folder(more, cx));
+    rig.cx.run_until_parked();
+    assert!(matches!(
+        rig.state_of("skillfolders.about"),
+        Some(RowState::Failed(why)) if why.contains("already in the list")
+    ));
 }
 
 #[test]

@@ -4,7 +4,10 @@
 
 Everything Athena keeps is in one folder, its **data folder**: `%APPDATA%\athena` (type that into
 Explorer's address bar to go there, or use **Settings ▸ Data ▸ Open folder**). To use another
-folder, set the environment variable `ATHENA_HOME` to it before starting Athena.
+folder, set the environment variable `ATHENA_HOME` to it before starting Athena. With
+`ATHENA_HOME` set, Athena does not look for other tools' skills in your home folder
+([Skill folders](skills.md#skill-folders)); set `ATHENA_SKILLS_HOME` to the folder that holds
+`.claude`, `.agents` and `.codex` (usually `%USERPROFILE%`) to have them again.
 
 | What | Where in the data folder |
 |---|---|

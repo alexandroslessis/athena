@@ -17,6 +17,9 @@ use super::data::{Archived, HistoryRow, Learned, LearnedSkill, SkillRow, SkillsD
 /// Commits of the skills folder the review results page lists.
 const HISTORY: usize = 30;
 
+/// What a change to the skill folders says.
+pub const FOLDERS_APPLY: &str = "New threads list the change.";
+
 /// What a change to memory says.
 pub const MEMORY_APPLIES: &str = "Saved. Threads started from now on see it.";
 
@@ -33,6 +36,7 @@ impl CoreSettings {
         let store = self.skill_store();
         let mut curation = skills::curation(&store);
         SkillsData {
+            folders: skills::folders(&store, self.core().config()),
             skills: skills::list(&store)
                 .into_iter()
                 .map(|info| SkillRow {
@@ -116,6 +120,19 @@ impl CoreSettings {
                 } else {
                     "Off. It cannot be loaded from now on."
                 }))
+            }
+            Op::SkillFolderAdd(path) => {
+                skills::add_folder(&self.skill_store(), core.config(), path).map_err(text)?;
+                Ok(Done::say(FOLDERS_APPLY))
+            }
+            Op::SkillFolderRemove(path) => {
+                skills::remove_folder(&self.skill_store(), core.config(), path).map_err(text)?;
+                Ok(Done::say(FOLDERS_APPLY))
+            }
+            Op::SkillFolderEnabled { path, on } => {
+                skills::set_folder_enabled(&self.skill_store(), core.config(), path, *on)
+                    .map_err(text)?;
+                Ok(Done::say(FOLDERS_APPLY))
             }
             Op::SkillPinned { name, pinned } => {
                 skills::set_pinned(&self.skill_store(), name, *pinned).map_err(text)?;

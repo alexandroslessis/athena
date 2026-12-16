@@ -89,6 +89,11 @@ data folder is flagged for approval. So:
   parameter). Write the `description` as *when* to use it. Built-in skills are re-copied on start
   while unchanged; to adapt one, create a new skill under another name rather than editing it.
   For a skill that belongs to a repository, write it in that repository's `.agents\skills\`.
+- **Skills from other folders:** Settings ▸ Skills ▸ **Skill folders**. `.agents\skills`,
+  `.claude\skills` and `.codex\skills` under the user's home folder are on when they exist; the
+  user can switch each off or add folders (stored as `skills.folders` and `skills.folders_off`).
+  Their skills are read-only; a skill of the user's own with the same name wins. A change counts
+  from the next thread.
 - **A memory entry:** the `memory` tool. A fact for every thread goes in the notes or the user's
   profile; a fact about one repository in its project tier. It counts from the next thread.
 - **A theme:** write the Zed theme file (a family: `{"name", "author", "themes": [...]}`, each

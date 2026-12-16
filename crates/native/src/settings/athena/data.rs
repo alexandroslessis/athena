@@ -2,7 +2,7 @@
 //! (the [`super::super::api::SettingsApi`] methods return them; the fixture makes them up).
 
 pub use athena_core::memory::{CoreStore, EntryRef, Overview, ProjectStore};
-pub use athena_core::skills::{Curation, SkillDetail, SkillInfo};
+pub use athena_core::skills::{Curation, SkillDetail, SkillFolder, SkillInfo};
 pub use athena_core::staging::{Item, Queue, Waiting};
 
 /// One installed skill and what the curator knows of it.
@@ -25,6 +25,8 @@ pub struct Archived {
 pub struct SkillsData {
     pub skills: Vec<SkillRow>,
     pub archived: Vec<Archived>,
+    /// Settings ▸ Skills ▸ Skill folders.
+    pub folders: Vec<SkillFolder>,
 }
 
 /// A write that waits for the user, and the title of the thread that made it.

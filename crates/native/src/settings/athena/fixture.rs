@@ -11,11 +11,28 @@ use athena_memory::{Target, Tier, TierEntry};
 use super::super::api::{Done, Op};
 use super::data::{
     Archived, CoreStore, Curation, EntryRef, HistoryRow, Item, Learned, LearnedSkill, Overview,
-    ProjectStore, Queue, SkillDetail, SkillInfo, SkillRow, SkillsData, Staged, Waiting,
+    ProjectStore, Queue, SkillDetail, SkillFolder, SkillInfo, SkillRow, SkillsData, Staged,
+    Waiting,
 };
 
 /// Two hours before the fixtures' now ([`crate::model::fixture::NOW_MS`]).
 const THEN_MS: i64 = crate::model::fixture::NOW_MS - 2 * 3_600_000;
+
+/// The skill folder the fixture's shared skill comes from.
+const SHARED: &str = r"D:\team\skills";
+
+fn folder(path: &str, label: &str, well_known: bool, on: bool, skills: usize) -> SkillFolder {
+    SkillFolder {
+        path: path.into(),
+        label: label.into(),
+        well_known,
+        on,
+        found: true,
+        skills,
+        hidden: 0,
+        left_out: Vec::new(),
+    }
+}
 
 /// The fake data of the four pages.
 #[derive(Clone, Debug)]
@@ -66,6 +83,7 @@ fn skill(
             enabled: true,
             usage: curation.uses + curation.views,
             provenance,
+            folder: (provenance == "external").then(|| SHARED.to_string()),
         },
         curation,
     }
@@ -152,6 +170,15 @@ impl FixtureAthena {
                 name: "old-ci-notes".into(),
                 archived_at: Some("2027-01-02T10:00:00Z".into()),
             }],
+            folders: vec![
+                folder(SHARED, SHARED, false, true, 1),
+                SkillFolder {
+                    hidden: 2,
+                    left_out: vec!["ops/deploy-prod".into()],
+                    ..folder(r"C:\Users\fixture\.claude\skills", r"~\.claude\skills", true, true, 12)
+                },
+                folder(r"C:\Users\fixture\.codex\skills", r"~\.codex\skills", true, false, 3),
+            ],
         };
         let memory = Overview {
             core: vec![
@@ -365,6 +392,24 @@ impl FixtureAthena {
                 return Ok(Done::say("Deleted. Threads started from now on do not see it."));
             }
             Op::SkillEnabled { name, enabled } => self.row(name)?.info.enabled = *enabled,
+            Op::SkillFolderAdd(path) => {
+                if self.skills.folders.iter().any(|f| f.path == *path) {
+                    return Err("That folder is already in the list.".into());
+                }
+                let label = path.display().to_string();
+                let at = self.skills.folders.iter().filter(|f| !f.well_known).count();
+                self.skills.folders.insert(at, folder(&label, &label, false, true, 0));
+                return Ok(Done::say(super::backend::FOLDERS_APPLY));
+            }
+            Op::SkillFolderRemove(path) => {
+                self.skills.folders.retain(|f| f.path != *path);
+                return Ok(Done::say(super::backend::FOLDERS_APPLY));
+            }
+            Op::SkillFolderEnabled { path, on } => {
+                let found = self.skills.folders.iter_mut().find(|f| f.path == *path);
+                found.ok_or("That is not one of the well-known folders.")?.on = *on;
+                return Ok(Done::say(super::backend::FOLDERS_APPLY));
+            }
             Op::SkillPinned { name, pinned } => self.row(name)?.curation.pinned = *pinned,
             Op::SkillArchive(name) => {
                 if self.row(name)?.curation.pinned {

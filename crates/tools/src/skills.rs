@@ -57,8 +57,11 @@ struct Bundled;
 pub struct SkillsConfig {
     /// Stage the agent's skill writes for approval.
     pub write_approval: bool,
-    /// Extra read-only skill folders.
+    /// Extra read-only skill folders, the one that wins a name first (`skill_folders.rs`).
     pub external_dirs: Vec<PathBuf>,
+    /// Where the well-known skill folders are looked for (`skill_folders::user_home`); `None`:
+    /// nowhere.
+    pub home: Option<PathBuf>,
     /// Skills switched off: left out of everything the agent sees
     /// (the prompt's index, `skill_view`, slash commands), still listed in the app.
     pub disabled: std::collections::BTreeSet<String>,
@@ -79,6 +82,8 @@ pub struct SkillEntry {
     /// that repository's sessions see it. `external` is then true for the read-only folders
     /// (`.athena/skills`, `.claude/skills`) and false for `.agents/skills`.
     pub project: Option<PathBuf>,
+    /// The outside skill folder it was read from (`skill_folders.rs`).
+    pub folder: Option<PathBuf>,
 }
 
 impl SkillEntry {
@@ -86,10 +91,13 @@ impl SkillEntry {
         self.dir.join("SKILL.md")
     }
 
-    /// The supporting files, grouped by folder (a project skill's links are never followed).
+    /// The supporting files, grouped by folder (the links of a skill that isn't the user's own
+    /// are never followed).
     pub fn linked_files(&self) -> BTreeMap<String, Vec<String>> {
         if self.is_project() {
             crate::project_skills::linked_files(&self.dir)
+        } else if self.external {
+            crate::skill_folders::linked_files(&self.dir)
         } else {
             SkillStore::linked_files(&self.dir)
         }
@@ -338,6 +346,7 @@ pub(crate) fn skill_entry(
         dir,
         external,
         project: None,
+        folder: None,
     })
 }
 
@@ -437,22 +446,24 @@ impl SkillStore {
     /// Every loadable skill, disabled ones included: the app's own folder first, then external
     /// folders; the first copy of a name wins. Skills for other platforms are left out.
     pub fn catalog_all(&self) -> Vec<SkillEntry> {
-        let mut roots = vec![(self.root.clone(), false)];
-        roots.extend(self.config().external_dirs.into_iter().map(|d| (d, true)));
         let mut seen = HashSet::new();
         let mut skills = Vec::new();
-        for (root, external) in roots {
-            for skill_md in skill_files(&root) {
-                let Ok(text) = std::fs::read_to_string(&skill_md) else {
-                    continue;
-                };
-                let Some(entry) = skill_entry(&root, external, &skill_md, &text) else {
-                    continue;
-                };
-                if !seen.insert(entry.name.clone()) {
-                    continue;
-                }
+        for skill_md in skill_files(&self.root) {
+            let Ok(text) = std::fs::read_to_string(&skill_md) else {
+                continue;
+            };
+            let Some(entry) = skill_entry(&self.root, false, &skill_md, &text) else {
+                continue;
+            };
+            if seen.insert(entry.name.clone()) {
                 skills.push(entry);
+            }
+        }
+        for folder in self.config().external_dirs {
+            for entry in crate::skill_folders::inspect(&folder).0 {
+                if seen.insert(entry.name.clone()) {
+                    skills.push(entry);
+                }
             }
         }
         skills.sort_by(|a, b| (&a.category, &a.name).cmp(&(&b.category, &b.name)));
@@ -729,19 +740,24 @@ impl SkillStore {
                 return json!({"success": false, "error": "Path traversal ('..') is not allowed."});
             }
             let project_skill = skill.is_project();
-            if project_skill && let Err(e) = crate::project_skills::ensure_inside(&skill.dir, &target) {
+            // Somebody else's files (a repository's, or an outside folder's): read with care.
+            let guarded = project_skill || skill.external;
+            if guarded && let Err(e) = crate::project_skills::ensure_inside(&skill.dir, &target) {
                 return json!({"success": false, "error": e});
             }
             let read = if project_skill {
                 crate::project_skills::read_support(&target)
+            } else if skill.external {
+                crate::skill_folders::read_support(&target)
             } else {
                 std::fs::read(&target).map_err(|e| e.to_string())
             };
             return match read {
                 Ok(bytes) => match String::from_utf8(bytes) {
                     Ok(content) => {
-                        if project_skill && let Err(why) = crate::project_skills::accept(&content) {
-                            return json!({"success": false, "error": format!("Security scan blocked this project skill file ({file_path}): {why}")});
+                        if guarded && let Err(why) = crate::project_skills::accept(&content) {
+                            let kind = if project_skill { "project " } else { "" };
+                            return json!({"success": false, "error": format!("Security scan blocked this {kind}skill file ({file_path}): {why}")});
                         }
                         // A project skill is the repository's: its name stays out of the
                         // user's usage file (and out of what the curator reads).
@@ -766,11 +782,7 @@ impl SkillStore {
                 }),
             };
         }
-        let read = if skill.is_project() {
-            crate::project_skills::read_skill_md(&skill.skill_md())
-        } else {
-            std::fs::read_to_string(skill.skill_md()).map_err(|e| e.to_string())
-        };
+        let read = read_of(&skill);
         let content = match read {
             Ok(content) => content,
             Err(e) => {
@@ -832,7 +844,7 @@ impl SkillStore {
         note: &str,
         instruction: &str,
     ) -> Option<String> {
-        let content = std::fs::read_to_string(skill.skill_md()).ok()?;
+        let content = read_of(skill).ok()?;
         self.bump(&skill.name, true);
         let dir = skill.dir.display().to_string();
         let mut parts = vec![
@@ -843,7 +855,8 @@ impl SkillStore {
             format!("[Skill directory: {dir}]"),
             "Resolve any relative paths in this skill (e.g. `scripts/foo.js`, `templates/config.yaml`) against that directory, then run them with the terminal tool using the absolute path.".into(),
         ];
-        let supporting: Vec<String> = Self::linked_files(&skill.dir)
+        let supporting: Vec<String> = skill
+            .linked_files()
             .into_values()
             .flatten()
             .collect();
@@ -1068,6 +1081,25 @@ impl SkillStore {
             .ok_or_else(|| format!("Could not restore {commit}."))?;
         self.commit(&format!("Restore skills to {commit}"));
         Ok(())
+    }
+}
+
+impl SkillEntry {
+    /// Its `SKILL.md`, through the checks its place asks for: a project's or an outside folder's
+    /// is read only as a plain file that passes the size limit and the threat scan.
+    pub fn read_checked(&self) -> Result<String, String> {
+        read_of(self)
+    }
+}
+
+/// A skill's `SKILL.md`, through the checks its place asks for.
+fn read_of(skill: &SkillEntry) -> Result<String, String> {
+    if skill.is_project() {
+        crate::project_skills::read_skill_md(&skill.skill_md())
+    } else if skill.external {
+        crate::skill_folders::read_skill_md(&skill.skill_md())
+    } else {
+        std::fs::read_to_string(skill.skill_md()).map_err(|e| e.to_string())
     }
 }
 

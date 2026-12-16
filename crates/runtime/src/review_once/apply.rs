@@ -259,7 +259,9 @@ fn plan_skill(ctx: &ApplyContext, change: &SkillChange) -> Result<(SkillOp, File
             if let Some(existing) = ctx
                 .skills
                 .find_any_for(project, name)
-                .filter(|e| !(scope == SkillScope::Project && e.is_project() && e.external))
+                .filter(|e| {
+                    !(e.external && (scope == SkillScope::Project) == e.is_project())
+                })
             {
                 return Err(format!(
                     "a skill named '{name}' already exists ({}); patch it instead",
@@ -301,6 +303,11 @@ fn plan_skill(ctx: &ApplyContext, change: &SkillChange) -> Result<(SkillOp, File
             if entry.is_project() && entry.external {
                 return Err(format!(
                     "skill '{name}' is in a read-only project folder; create it again with scope \"project\" to customize it"
+                ));
+            }
+            if entry.external {
+                return Err(format!(
+                    "skill '{name}' is in a shared skill folder, which is read-only; create a skill of the same name to customize it"
                 ));
             }
             let bytes = std::fs::read(entry.skill_md())

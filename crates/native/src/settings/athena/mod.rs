@@ -33,12 +33,15 @@ use std::sync::Arc;
 
 use crate::thread::diff::Diff;
 
-use gpui_kit::{App, AppContext as _, Context, Window};
+use gpui_kit::{App, AppContext as _, Context, PathPromptOptions, Window};
 
 use super::api::Op;
 use super::spec::Press;
 use super::{Confirm, Section, SettingsEvent, SettingsView, Then};
 use data::{EntryRef, Learned, Overview, SkillDetail, SkillsData, Staged};
+
+/// The row of the skill folders group that says how a change of the list went.
+const FOLDERS_ROW: &str = "skillfolders.about";
 
 /// What the editor starts a new skill with.
 pub const NEW_SKILL: &str = "---\nname: my-skill\ndescription: Use when ... (say when the agent should load it).\n---\n\n# My skill\n\nSteps.\n";
@@ -359,6 +362,7 @@ impl SettingsView {
                 return;
             }
             "group:skills-find" => return self.start_editing(row, Editing::NewSkill, cx),
+            "group:skill-folders" => return self.pick_skill_folder(cx),
             "edit.actions" => {
                 if button == "save" {
                     return self.save_editor(cx);
@@ -378,6 +382,8 @@ impl SettingsView {
             cx.notify();
         } else if row.starts_with("mem:e:") {
             self.press_entry(row, &button, cx);
+        } else if let Some(at) = row.strip_prefix("skill-folder:") {
+            self.press_folder(row, at, press, cx);
         } else if let Some(name) = row.strip_prefix("skill:") {
             self.press_skill(row, name, press, cx);
         } else if let Some(name) = row.strip_prefix("archived:") {
@@ -465,6 +471,49 @@ impl SettingsView {
             }
             _ => {}
         }
+    }
+
+    /// The switch of a well-known skill folder, or "Remove" of an added one (`at`: its place in
+    /// the list, as the row id has it).
+    fn press_folder(&mut self, row: &str, at: &str, press: Press, cx: &mut Context<Self>) {
+        let found = match &self.athena.skills {
+            Some(Ok(data)) => at.parse::<usize>().ok().and_then(|i| data.folders.get(i)),
+            _ => None,
+        };
+        let Some(path) = found.map(|f| f.path.clone()) else {
+            return;
+        };
+        let op = match press {
+            Press::Toggle(on) => Op::SkillFolderEnabled { path, on },
+            Press::Button(button) if button == "remove" => Op::SkillFolderRemove(path),
+            _ => return,
+        };
+        // The row may be gone or renumbered afterwards: the group's first row says how it went.
+        self.write(FOLDERS_ROW, op, Then::Nothing, cx);
+        self.rows.remove(row);
+    }
+
+    /// "Add folder": the system's folder picker.
+    fn pick_skill_folder(&mut self, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Add skill folder".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = picked.await
+                && let Some(folder) = paths.into_iter().next()
+            {
+                let _ = this.update(cx, |this, cx| this.add_skill_folder(folder, cx));
+            }
+        })
+        .detach();
+    }
+
+    /// Adds `folder` to the skill folders.
+    pub fn add_skill_folder(&mut self, folder: std::path::PathBuf, cx: &mut Context<Self>) {
+        self.write(FOLDERS_ROW, Op::SkillFolderAdd(folder), Then::Nothing, cx);
     }
 
     fn press_skill(&mut self, row: &str, name: &str, press: Press, cx: &mut Context<Self>) {

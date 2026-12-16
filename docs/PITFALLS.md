@@ -1031,6 +1031,28 @@ The editor agent (`crates/acp`, `athena-acp.exe`, [docs/acp/](acp/README.md)):
   that names a repository checks its skill files' `stat` signature first, so an edit made outside
   the app is seen; a repository nobody queries is not indexed.
 
+## Skill folders (`crates/tools/src/skill_folders.rs`, CP10.12)
+
+- **A refused batch restores what it snapshotted, by deleting and copying back.** Before CP10.12's
+  review the snapshot took any skill the op named, so a refused `patch` of a read-only skill (an
+  outside folder's, or a repository's `.claude/skills` copy) deleted that folder and copied it
+  back: new files, links lost, in a folder that is not ours. `apply_ops_locked` now leaves out
+  `external` skills and folders that resolve into an outside folder. Keep it that way for any new
+  read-only kind.
+- **Read-only means "by any path".** `writable` checks the skill's kind; `inside` /
+  `not_in_outside_folder` also check where the target *resolves*: a skill or category folder of
+  the user's own library can be a junction into `~\.claude\skills` (installers link skills between
+  tools). A new write path in `skill_manage` goes through them.
+- **What reaches the prompt is scanned, not only `SKILL.md`.** A skill's name can come from its
+  folder and its category is the folders above it; `entry_from` scans both with the text. The
+  index (`index.rs`) builds outside entries with the same `entry_from`.
+- **Every catalog look walks the folders** (`catalog_all` has no cache): the walk is bounded
+  (`MAX_WALK_ENTRIES` and friends) so a large folder the user added stays cheap. Don't raise the
+  bounds without a cache.
+- **Tests never see the real folders:** only `athena.exe` and `athena-acp.exe` set
+  `SkillsConfig::home` (`skill_folders::user_home`), and that is `None` under `ATHENA_HOME` unless
+  `ATHENA_SKILLS_HOME` says otherwise. A test that wants a home folder sets one of its own.
+
 ## Skill outcomes and provenance
 
 - **An outcome is provisional.** A `clean` use may turn `corrected` when the next message

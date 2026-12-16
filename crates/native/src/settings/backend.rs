@@ -518,6 +518,9 @@ impl CoreSettings {
             Op::MemoryRewrite { .. }
             | Op::MemoryDelete(_)
             | Op::SkillEnabled { .. }
+            | Op::SkillFolderAdd(_)
+            | Op::SkillFolderRemove(_)
+            | Op::SkillFolderEnabled { .. }
             | Op::SkillPinned { .. }
             | Op::SkillArchive(_)
             | Op::SkillRestore(_)

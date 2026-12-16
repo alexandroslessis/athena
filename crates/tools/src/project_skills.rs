@@ -326,10 +326,16 @@ pub fn read_skill_md(path: &Path) -> Result<String, String> {
     if !meta.is_file() || is_reparse(&meta) {
         return Err("not a plain file".into());
     }
+    read_scanned(path, &meta)
+}
+
+/// [`read_skill_md`] once the caller has checked `meta` is a file it may read: size, UTF-8 and
+/// the threat scan (shared with `skill_folders.rs`).
+pub(crate) fn read_scanned(path: &Path, meta: &std::fs::Metadata) -> Result<String, String> {
     if meta.len() > MAX_SKILL_BYTES {
         return Err("SKILL.md is too big".into());
     }
-    let stamp = stamp(&meta);
+    let stamp = stamp(meta);
     let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
     let cached = SCANNED
         .lock()
@@ -359,6 +365,11 @@ pub fn read_support(path: &Path) -> Result<Vec<u8>, String> {
     if !meta.is_file() || is_reparse(&meta) {
         return Err("not a plain file".into());
     }
+    read_bounded(path, &meta)
+}
+
+/// The bytes of a supporting file no bigger than a SKILL.md may be.
+pub(crate) fn read_bounded(path: &Path, meta: &std::fs::Metadata) -> Result<Vec<u8>, String> {
     if meta.len() > MAX_SKILL_BYTES {
         return Err("the file is too big to load".into());
     }
@@ -421,13 +432,21 @@ pub fn catalog(root: &Path) -> Vec<SkillEntry> {
 
 /// The supporting files of a project skill, grouped by folder: plain files in plain folders only.
 pub fn linked_files(dir: &Path) -> std::collections::BTreeMap<String, Vec<String>> {
+    linked_files_where(dir, is_reparse)
+}
+
+/// [`linked_files`] with the caller's idea of what a link is.
+pub(crate) fn linked_files_where(
+    dir: &Path,
+    is_link: fn(&std::fs::Metadata) -> bool,
+) -> std::collections::BTreeMap<String, Vec<String>> {
     let mut out = std::collections::BTreeMap::new();
     let mut total = 0usize;
     for sub in SUPPORT_DIRS {
         let mut files = Vec::new();
         let top = dir.join(sub);
         // The support folder itself may be a link to somewhere else.
-        if !std::fs::symlink_metadata(&top).is_ok_and(|m| m.is_dir() && !is_reparse(&m)) {
+        if !std::fs::symlink_metadata(&top).is_ok_and(|m| m.is_dir() && !is_link(&m)) {
             continue;
         }
         let mut stack = vec![top];
@@ -442,7 +461,7 @@ pub fn linked_files(dir: &Path) -> std::collections::BTreeMap<String, Vec<String
             };
             for entry in entries.flatten().take(MAX_ENTRIES_PER_DIR) {
                 let Ok(meta) = entry.metadata() else { continue };
-                if is_reparse(&meta) {
+                if is_link(&meta) {
                     continue;
                 }
                 let path = entry.path();
@@ -466,7 +485,7 @@ pub fn linked_files(dir: &Path) -> std::collections::BTreeMap<String, Vec<String
 
 /// The real place of `path`, which may not exist yet: its nearest existing part resolved (links
 /// followed), the rest appended as written.
-fn resolve_partly(path: &Path) -> Option<PathBuf> {
+pub(crate) fn resolve_partly(path: &Path) -> Option<PathBuf> {
     let mut probe = path.to_path_buf();
     let mut tail: Vec<std::ffi::OsString> = Vec::new();
     loop {
@@ -500,4 +519,4 @@ pub fn ensure_inside(skill_dir: &Path, target: &Path) -> Result<(), String> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

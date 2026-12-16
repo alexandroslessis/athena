@@ -5,8 +5,12 @@
 use athena_memory::{Target, Tier, TierEntry};
 use athena_tools::staging::{display_line, display_text};
 
-use super::super::spec::{Block, ButtonSpec, FieldKind, FieldSpec, GroupSpec, Look, RowSpec, Tone};
-use super::data::{CoreStore, EntryRef, Overview, Queue, SkillDetail, SkillRow, Staged};
+use super::super::spec::{
+    Block, ButtonSpec, Control, FieldKind, FieldSpec, GroupSpec, Look, RowSpec, Tone,
+};
+use super::data::{
+    CoreStore, EntryRef, Overview, Queue, SkillDetail, SkillFolder, SkillRow, SkillsData, Staged,
+};
 use super::{Editing, Athena, NEW_SKILL, Text};
 use crate::model::ReviewNote;
 use crate::settings::Section;
@@ -487,8 +491,26 @@ fn provenance(provenance: &str) -> &'static str {
     }
 }
 
+/// The longest folder name a skill's badge shows; a badge doesn't wrap.
+const BADGE_CHARS: usize = 32;
+
+/// A folder for a badge: a long path keeps its end, which tells folders apart.
+fn folder_badge(folder: &str) -> String {
+    let length = folder.chars().count();
+    if length <= BADGE_CHARS {
+        return folder.to_string();
+    }
+    let end: String = folder.chars().skip(length - (BADGE_CHARS - 1)).collect();
+    format!("\u{2026}{end}")
+}
+
 fn skill_badges(mut row: RowSpec, skill: &SkillRow) -> RowSpec {
-    row = row.badge(provenance(skill.info.provenance), Tone::Neutral);
+    // A skill from a shared folder is marked with that folder.
+    let from = match &skill.info.folder {
+        Some(folder) => folder_badge(&display_line(folder)),
+        None => provenance(skill.info.provenance).to_string(),
+    };
+    row = row.badge(from, Tone::Neutral);
     if skill.curation.state == "stale" {
         row = row.badge("Stale", Tone::Warn);
     }
@@ -515,8 +537,11 @@ pub fn matching<'a>(skills: &'a [SkillRow], query: &str, filter: &str) -> Vec<&'
         })
         .filter(|s| {
             let text = format!(
-                "{} {} {}",
-                s.info.name, s.info.description, s.info.category
+                "{} {} {} {}",
+                s.info.name,
+                s.info.description,
+                s.info.category,
+                s.info.folder.as_deref().unwrap_or_default()
             )
             .to_lowercase();
             words.iter().all(|w| text.contains(w))
@@ -541,6 +566,57 @@ fn new_skill_group() -> GroupSpec {
                 .buttons(editor_buttons("Create")),
         ],
     )
+}
+
+/// What a skill folder's line says it holds.
+fn folder_line(folder: &SkillFolder) -> String {
+    if !folder.found {
+        return "The folder is not there.".into();
+    }
+    let count = |n: usize| if n == 1 { "1 skill".to_string() } else { format!("{n} skills") };
+    let mut parts = vec![count(folder.skills)];
+    if folder.hidden > 0 {
+        parts.push(format!("{} hidden by a skill of the same name", folder.hidden));
+    }
+    if !folder.left_out.is_empty() {
+        // Named, so a skill the checks drop is never silently missing (the log says why).
+        const NAMED: usize = 3;
+        let mut names: Vec<String> = folder
+            .left_out
+            .iter()
+            .take(NAMED)
+            .map(|name| display_line(name))
+            .collect();
+        if folder.left_out.len() > NAMED {
+            names.push(format!("{} more", folder.left_out.len() - NAMED));
+        }
+        parts.push(format!("left out by the safety checks: {}", names.join(", ")));
+    }
+    let line = format!("{}.", parts.join("; "));
+    if folder.on { line } else { format!("Off. {line}") }
+}
+
+/// Settings ▸ Skills ▸ Skill folders: the added folders, then the well-known ones that exist
+/// (rows are `skill-folder:<n>`, their place in [`SkillsData::folders`]).
+fn folders_group(data: &SkillsData) -> GroupSpec {
+    let mut rows = vec![RowSpec::new("skillfolders.about", "Read-only").describe(
+        "Skills in these folders are listed with yours. When two have the same name, yours wins, then the folder higher here. A change applies to new threads; open threads keep the list they started with, and cannot load a skill from a folder you took out.",
+    )];
+    rows.extend(data.folders.iter().enumerate().map(|(at, folder)| {
+        let mut row = RowSpec::new(format!("skill-folder:{at}"), display_line(&folder.label))
+            .describe(folder_line(folder));
+        if !folder.found {
+            row = row.badge("Not found", Tone::Warn);
+        }
+        if folder.well_known {
+            row.badge("Home folder", Tone::Neutral)
+                .control(Control::Toggle(folder.on))
+        } else {
+            row.buttons(vec![button("remove", "Remove", Look::Outline)])
+        }
+    }));
+    GroupSpec::new("skill-folders", "Skill folders", rows)
+        .action(button("add", "Add folder", Look::Outline))
 }
 
 fn skills_page(ctx: &Ctx) -> Vec<GroupSpec> {
@@ -587,6 +663,7 @@ fn skills_page(ctx: &Ctx) -> Vec<GroupSpec> {
     if ctx.athena.editing == Some(Editing::NewSkill) {
         groups.push(new_skill_group());
     }
+    groups.push(folders_group(data));
     // The catalog is sorted by category, then name.
     let mut at = 0;
     while at < found.len() {
@@ -744,9 +821,12 @@ fn skill_page(ctx: &Ctx, name: &str) -> Vec<GroupSpec> {
     let mut curator = RowSpec::new("skill.curator", "Curator").describe(curator_line(ctx, detail));
     if !own {
         curator = curator.note(if external {
-            "It lives in a shared folder: it can be switched off, not changed here."
+            format!(
+                "It lives in a shared folder ({}): it can be switched off, not changed here.",
+                display_line(detail.info.folder.as_deref().unwrap_or("outside Athena"))
+            )
         } else {
-            "It came with the app: it can be pinned or switched off, not edited or archived."
+            "It came with the app: it can be pinned or switched off, not edited or archived.".into()
         });
     }
     let head = GroupSpec::new(

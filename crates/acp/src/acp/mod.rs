@@ -63,6 +63,8 @@ fn init_logging(data_dir: &std::path::Path) {
 /// Runs the agent until the editor closes stdin.
 pub fn run() -> Result<()> {
     let mut config = RuntimeConfig::for_current_user()?;
+    // The well-known skill folders, as in the desktop app.
+    config.skills.home = athena_tools::skill_folders::user_home();
     init_logging(&config.data_dir);
     tracing::info!("athena ACP agent {} starting", env!("CARGO_PKG_VERSION"));
     // A panic goes to the log file too (the default hook prints to stderr only, which an editor

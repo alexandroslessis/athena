@@ -901,8 +901,18 @@ fn rename_turns_the_row_into_a_field_with_the_name_and_f2_starts_it() {
     click_row(&mut rig, "src/main.rs");
     // F2 on the selected row (a file opened it in the view: back to the tree first).
     on_files(&mut rig, |p, window, cx| p.back(window, cx));
+    let ix = rows(&mut rig).iter().position(|r| r.trim() == "main.rs").unwrap();
+    let name = rig.layout().bounds(&format!("file-name:{ix}"));
     rig.dispatch(TreeRename);
     assert!(on_files(&mut rig, |p, _, _| p.editing()));
+    // The field reaches left by its border and padding, so the typed name starts where the
+    // row's name was (it does not jump), and it stays inside the row's height.
+    let field = rig.layout().bounds("files-name-field");
+    assert_eq!(
+        field.origin.x.as_f32(),
+        name.origin.x.as_f32() - super::files::NAME_FIELD_INSET
+    );
+    assert!(field.size.height.as_f32() <= super::files::ROW_HEIGHT);
     let text = on_files(&mut rig, |p, _, cx| {
         p.edit_input().unwrap().read(cx).value().to_string()
     });

@@ -721,12 +721,22 @@ impl SkillStore {
                     .root()
                     .join(op.category.as_deref().map(str::trim).unwrap_or_default())
                     .join(&op.name),
+                // A read-only skill (an outside folder's, a repository's read-only copy) is never
+                // written, so it is not snapshotted: restoring it would delete and copy back
+                // another tool's folder.
                 _ => self
                     .find_any_for(op.project.as_deref(), &op.name)
+                    .filter(|s| !s.external)
                     .map(|s| s.dir)
                     .unwrap_or_default(),
             };
-            if !dir.as_os_str().is_empty() && !snapshots.iter().any(|(d, _)| *d == dir) {
+            // Nor a folder that resolves into an outside skill folder (a link in the library):
+            // every write there is refused, and a restore would go through the link.
+            let read_only = !dir.as_os_str().is_empty() && self.not_in_outside_folder(&dir).is_err();
+            if !dir.as_os_str().is_empty()
+                && !read_only
+                && !snapshots.iter().any(|(d, _)| *d == dir)
+            {
                 let snapshot = dir.exists().then(|| backup.path().join(i.to_string()));
                 if let Some(snapshot) = &snapshot {
                     if let Err(e) = copy_dir(&dir, snapshot) {
@@ -808,7 +818,8 @@ impl SkillStore {
         self.find_any_for(op.project.as_deref(), name)
     }
 
-    /// Refuses a change to a skill that isn't ours to write (a read-only project folder).
+    /// Refuses a change to a skill that isn't ours to write (a read-only project folder, or an
+    /// outside skill folder).
     fn writable(&self, skill: &SkillEntry) -> Result<(), Value> {
         if skill.is_project() && skill.external {
             return Err(err(format!(
@@ -817,13 +828,39 @@ impl SkillStore {
                 skill.dir.display()
             )));
         }
+        if skill.external {
+            return Err(err(format!(
+                "Skill '{}' is in a shared skill folder ({}), which is read-only; it is not changed. To customize it, create a skill with the same name in your own library.",
+                skill.name,
+                skill.dir.display()
+            )));
+        }
         Ok(())
     }
 
-    /// Refuses a write that a link inside a project skill's folder would carry elsewhere.
-    fn inside(skill: &SkillEntry, target: &Path) -> Result<(), Value> {
+    /// Refuses a write that a link inside a project skill's folder would carry elsewhere, and any
+    /// write that lands in an outside skill folder however it is spelled (a skill folder of the
+    /// user's own library, or a folder in it, may be a link or junction into one).
+    fn inside(&self, skill: &SkillEntry, target: &Path) -> Result<(), Value> {
         if skill.is_project() {
             project_skills::ensure_inside(&skill.dir, target).map_err(err)?;
+        }
+        self.not_in_outside_folder(target)
+    }
+
+    /// Refuses `target` when it resolves into an outside skill folder (`skill_folders.rs`).
+    fn not_in_outside_folder(&self, target: &Path) -> Result<(), Value> {
+        let config = self.config();
+        if crate::skill_folders::in_outside_folder(
+            target,
+            &config.external_dirs,
+            config.home.as_deref(),
+            self.root(),
+        ) {
+            return Err(err(format!(
+                "{} is in a shared skill folder (through a link?), which is read-only; it is not changed.",
+                target.display()
+            )));
         }
         Ok(())
     }
@@ -921,6 +958,10 @@ impl SkillStore {
         if project && let Err(e) = project_skills::ensure_inside(&base, &dir) {
             return err(e);
         }
+        // A category folder of the library may be a link into an outside skill folder.
+        if let Err(e) = self.not_in_outside_folder(&dir) {
+            return e;
+        }
         if let Ok(meta) = std::fs::symlink_metadata(&dir)
             && (!meta.is_dir() || project_skills::is_reparse(&meta))
         {
@@ -975,13 +1016,14 @@ impl SkillStore {
         result
     }
 
-    /// A skill that stops `op` creating its name: any skill the session sees, except that a
-    /// project skill may be created over a read-only project copy of the same name (that is how
-    /// it is customized: D5 puts `.agents/skills` first).
+    /// A skill that stops `op` creating its name: any skill the session sees, except a read-only
+    /// copy that the new one would take the place of (that is how it is customized): a project
+    /// skill over a read-only project copy (D5 puts `.agents/skills` first), and a skill of the
+    /// user's own over one from an outside folder.
     fn clash_for_create(&self, op: &SkillOp) -> Option<SkillEntry> {
         let existing = self.entry_for(op, &op.name)?;
-        let shadowed_copy =
-            op.scope == SkillScope::Project && existing.is_project() && existing.external;
+        let shadowed_copy = existing.external
+            && (op.scope == SkillScope::Project) == existing.is_project();
         (!shadowed_copy).then_some(existing)
     }
 
@@ -995,7 +1037,7 @@ impl SkillStore {
         let Some(skill) = self.entry_for(op, name) else {
             return self.not_found(name, "");
         };
-        if let Err(e) = self.writable(&skill).and_then(|()| Self::inside(&skill, &skill.skill_md())) {
+        if let Err(e) = self.writable(&skill).and_then(|()| self.inside(&skill, &skill.skill_md())) {
             return e;
         }
         let before = std::fs::read_to_string(skill.skill_md()).ok();
@@ -1026,7 +1068,7 @@ impl SkillStore {
             }
             None => skill.skill_md(),
         };
-        if let Err(e) = Self::inside(&skill, &target) {
+        if let Err(e) = self.inside(&skill, &target) {
             return e;
         }
         let Ok(content) = std::fs::read_to_string(&target) else {
@@ -1090,7 +1132,7 @@ impl SkillStore {
             return self.not_found(&op.name, " Create it first with action='create'.");
         };
         let target = skill.dir.join(file_path);
-        if let Err(e) = self.writable(&skill).and_then(|()| Self::inside(&skill, &target)) {
+        if let Err(e) = self.writable(&skill).and_then(|()| self.inside(&skill, &target)) {
             return e;
         }
         let content = if file_path == "SKILL.md" {
@@ -1117,7 +1159,7 @@ impl SkillStore {
             return self.not_found(&op.name, "");
         };
         let target = skill.dir.join(file_path);
-        if let Err(e) = self.writable(&skill).and_then(|()| Self::inside(&skill, &target)) {
+        if let Err(e) = self.writable(&skill).and_then(|()| self.inside(&skill, &target)) {
             return e;
         }
         if !target.is_file() {
@@ -1363,6 +1405,11 @@ impl Planner<'_> {
         if entry.is_project() && entry.external {
             return Err(format!(
                 "Skill '{skill}' is in a read-only project folder; it is not changed. Create a skill with the same name in the project's .agents/skills folder to customize it."
+            ));
+        }
+        if entry.external {
+            return Err(format!(
+                "Skill '{skill}' is in a shared skill folder, which is read-only; it is not changed. Create a skill with the same name in your own library to customize it."
             ));
         }
         // Pinned on the bytes, as `check_bases` reads them (a file that isn't UTF-8 is still a

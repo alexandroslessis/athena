@@ -239,6 +239,12 @@ pub enum Op {
     /// The user's removal of a memory entry (erased).
     MemoryDelete(EntryRef),
     SkillEnabled { name: String, enabled: bool },
+    /// A skill folder of the user's choice joins the list (`athena_core::skills::add_folder`).
+    SkillFolderAdd(PathBuf),
+    /// An added skill folder leaves the list; nothing on disk changes.
+    SkillFolderRemove(PathBuf),
+    /// A well-known skill folder switched on or off.
+    SkillFolderEnabled { path: PathBuf, on: bool },
     SkillPinned { name: String, pinned: bool },
     SkillArchive(String),
     SkillRestore(String),

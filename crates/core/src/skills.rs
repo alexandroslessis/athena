@@ -6,13 +6,20 @@
 //!
 //! Typed calls and [`SkillError`].
 //!
+//! Skill folders (CP10.12): the outside folders whose skills join the catalog. The config record
+//! keeps the folders the user added (`skills.folders`) and the well-known ones they switched off
+//! (`skills.folders_off`); [`apply_config`] turns the two into the store's list. A change reaches
+//! the skills index of threads started after it (an open thread's prompt is never rewritten).
+//!
 //! The native screen also reads each skill's curator record ([`curation`]), its files
 //! ([`detail`], [`file`]) and pins, archives and restores skills ([`set_pinned`], [`archive`],
 //! [`restore`]) through the skill store's own rules.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::{Path, PathBuf};
 
 use athena_tools::curator::{SkillRecord, SkillState};
+use athena_tools::skill_folders::{self, WELL_KNOWN_FOLDERS};
 use athena_tools::skills::SkillEntry;
 use athena_tools::{SkillOp, SkillStore, SkillsConfig};
 use serde_json::Value;
@@ -20,6 +27,8 @@ use serde_json::Value;
 use crate::config::ConfigRecord;
 
 const DISABLED_KEY: &str = "skills.disabled";
+const FOLDERS_KEY: &str = "skills.folders";
+const FOLDERS_OFF_KEY: &str = "skills.folders_off";
 
 /// Why a skill call failed. The gateway answers 400 and 404 for these.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,8 +57,13 @@ impl std::error::Error for SkillError {}
 
 /// The disabled skills as Settings stores them (`skills.disabled`).
 fn disabled(config: &ConfigRecord) -> BTreeSet<String> {
+    names(config, DISABLED_KEY)
+}
+
+/// A list of strings of the config record.
+fn names(config: &ConfigRecord, key: &str) -> BTreeSet<String> {
     config
-        .value(DISABLED_KEY)
+        .value(key)
         .as_array()
         .map(|names| {
             names
@@ -62,12 +76,192 @@ fn disabled(config: &ConfigRecord) -> BTreeSet<String> {
         .unwrap_or_default()
 }
 
-/// Puts the stored switches on the runtime's skill store (at startup and after a toggle).
+/// Puts the stored switches and skill folders on the runtime's skill store (at startup and after
+/// a change).
 pub fn apply_config(store: &SkillStore, config: &ConfigRecord) {
+    let current = store.config();
     store.set_config(SkillsConfig {
         disabled: disabled(config),
-        ..store.config()
+        external_dirs: listed(store, config, current.home.as_deref())
+            .into_iter()
+            .filter(|f| f.on)
+            .map(|f| f.path)
+            .collect(),
+        ..current
     });
+}
+
+/// The folders the user added, in the order they were added.
+fn added(config: &ConfigRecord) -> Vec<PathBuf> {
+    config
+        .value(FOLDERS_KEY)
+        .as_array()
+        .map(|list| list.iter().filter_map(Value::as_str).map(PathBuf::from).collect())
+        .unwrap_or_default()
+}
+
+struct Listed {
+    path: PathBuf,
+    /// The entry of [`WELL_KNOWN_FOLDERS`] it is.
+    well_known: Option<&'static str>,
+    on: bool,
+}
+
+/// The skill folders in the order they win a name: the user's own additions, then the well-known
+/// ones that are not already among them. A folder that is, or holds, the data folder is left out.
+fn listed(store: &SkillStore, config: &ConfigRecord, home: Option<&Path>) -> Vec<Listed> {
+    let data = skill_folders::folder_key(store.root());
+    let mut seen = HashSet::from([data]);
+    let mut out = Vec::new();
+    for path in added(config) {
+        if seen.insert(skill_folders::folder_key(&path)) {
+            out.push(Listed { path, well_known: None, on: true });
+        }
+    }
+    let off = names(config, FOLDERS_OFF_KEY);
+    for relative in WELL_KNOWN_FOLDERS {
+        let Some(home) = home else { break };
+        let path = skill_folders::well_known_path(home, relative);
+        if seen.insert(skill_folders::folder_key(&path)) {
+            out.push(Listed { path, well_known: Some(relative), on: !off.contains(relative) });
+        }
+    }
+    out
+}
+
+/// A folder's name on screen: `~\.claude\skills` under the home folder, else its full path.
+pub fn folder_label(path: &Path, home: Option<&Path>) -> String {
+    match home.and_then(|home| path.strip_prefix(home).ok()) {
+        Some(rest) => Path::new("~").join(rest).display().to_string(),
+        None => path.display().to_string(),
+    }
+}
+
+/// One line of Settings ▸ Skills ▸ Skill folders.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillFolder {
+    pub path: PathBuf,
+    pub label: String,
+    /// One of the well-known folders: it can be switched off, not removed.
+    pub well_known: bool,
+    pub on: bool,
+    /// The folder is there.
+    pub found: bool,
+    /// The skills in it that may be loaded.
+    pub skills: usize,
+    /// How many of those a skill of the same name comes before.
+    pub hidden: usize,
+    /// The skills the security scan and the other checks left out, each as its folder below this
+    /// one (`a/b`), so the page can name them.
+    pub left_out: Vec<String>,
+}
+
+/// The skill folders with what each holds: the user's additions (there or not), then the
+/// well-known ones that exist. Reads the folders: call it off the async workers.
+pub fn folders(store: &SkillStore, config: &ConfigRecord) -> Vec<SkillFolder> {
+    let home = store.config().home;
+    // The names already taken, starting with the user's own library.
+    let mut taken: HashSet<String> = store
+        .catalog_all()
+        .into_iter()
+        .filter(|s| !s.external)
+        .map(|s| s.name)
+        .collect();
+    listed(store, config, home.as_deref())
+        .into_iter()
+        .filter_map(|folder| {
+            let found = folder.path.is_dir();
+            if !found && folder.well_known.is_some() {
+                return None;
+            }
+            let (entries, left_out) = skill_folders::inspect(&folder.path);
+            let hidden = entries.iter().filter(|e| taken.contains(&e.name)).count();
+            if folder.on {
+                taken.extend(entries.iter().map(|e| e.name.clone()));
+            }
+            Some(SkillFolder {
+                label: folder_label(&folder.path, home.as_deref()),
+                well_known: folder.well_known.is_some(),
+                on: folder.on,
+                found,
+                skills: entries.len(),
+                hidden: if folder.on { hidden } else { 0 },
+                left_out,
+                path: folder.path,
+            })
+        })
+        .collect()
+}
+
+fn store_folders(
+    store: &SkillStore,
+    config: &ConfigRecord,
+    key: &str,
+    value: Value,
+) -> Result<(), SkillError> {
+    config.try_set_value(key, value).map_err(SkillError::Invalid)?;
+    apply_config(store, config);
+    Ok(())
+}
+
+/// Adds a skill folder of the user's choice.
+pub fn add_folder(
+    store: &SkillStore,
+    config: &ConfigRecord,
+    path: &Path,
+) -> Result<(), SkillError> {
+    let home = store.config().home;
+    let data_dir = store.root().parent().unwrap_or(store.root());
+    if let Some(why) = skill_folders::refuse_folder(path, data_dir, home.as_deref()) {
+        return Err(SkillError::Invalid(why));
+    }
+    let new = skill_folders::folder_key(path);
+    if listed(store, config, home.as_deref())
+        .iter()
+        .any(|f| skill_folders::folder_key(&f.path) == new)
+    {
+        return Err(SkillError::Invalid("That folder is already in the list.".into()));
+    }
+    let mut list = added(config);
+    list.push(path.to_path_buf());
+    store_folders(store, config, FOLDERS_KEY, serde_json::json!(list))
+}
+
+/// Takes an added folder off the list (nothing on disk changes).
+pub fn remove_folder(
+    store: &SkillStore,
+    config: &ConfigRecord,
+    path: &Path,
+) -> Result<(), SkillError> {
+    let mut list = added(config);
+    let before = list.len();
+    list.retain(|p| p != path);
+    if list.len() == before {
+        return Err(SkillError::NotFound("That folder is not in the list.".into()));
+    }
+    store_folders(store, config, FOLDERS_KEY, serde_json::json!(list))
+}
+
+/// Switches a well-known folder on or off.
+pub fn set_folder_enabled(
+    store: &SkillStore,
+    config: &ConfigRecord,
+    path: &Path,
+    on: bool,
+) -> Result<(), SkillError> {
+    let home = store.config().home;
+    let relative = listed(store, config, home.as_deref())
+        .into_iter()
+        .find(|f| f.path == path)
+        .and_then(|f| f.well_known)
+        .ok_or_else(|| SkillError::NotFound("That is not one of the well-known folders.".into()))?;
+    let mut off = names(config, FOLDERS_OFF_KEY);
+    if on {
+        off.remove(relative);
+    } else {
+        off.insert(relative.to_string());
+    }
+    store_folders(store, config, FOLDERS_OFF_KEY, serde_json::json!(off))
 }
 
 /// One installed skill.
@@ -83,11 +277,13 @@ pub struct SkillInfo {
     /// or delete). the order is hub > bundled > external > agent; nothing here is from the
     /// hub.
     pub provenance: &'static str,
+    /// The skill folder an `"external"` one comes from, as the screen names it.
+    pub folder: Option<String>,
 }
 
 /// Every installed skill, disabled ones included.
 pub fn list(store: &SkillStore) -> Vec<SkillInfo> {
-    let disabled = store.config().disabled;
+    let SkillsConfig { disabled, home, .. } = store.config();
     store
         .catalog_all()
         .into_iter()
@@ -104,6 +300,10 @@ pub fn list(store: &SkillStore) -> Vec<SkillInfo> {
                 enabled: !disabled.contains(&skill.name),
                 usage: views + uses,
                 provenance,
+                folder: skill
+                    .folder
+                    .as_deref()
+                    .map(|folder| folder_label(folder, home.as_deref())),
                 description: skill.description,
                 category: skill.category.unwrap_or_default(),
                 name: skill.name,
@@ -531,6 +731,102 @@ mod tests {
         assert!(why.message().contains("changed since you opened it"));
         assert!(std::fs::read_to_string(&file).unwrap().contains("Their steps."));
         assert!(edit_seen(&store, "nope", "", &mine).is_err());
+    }
+
+    fn outside(dir: &Path, name: &str) {
+        let skill = dir.join(name);
+        std::fs::create_dir_all(&skill).unwrap();
+        std::fs::write(skill.join("SKILL.md"), SKILL.replace("name: deploy", &format!("name: {name}")))
+            .unwrap();
+    }
+
+    /// A store whose home folder is a test folder (never the real one).
+    fn with_home() -> (athena_testdir::TestDir, SkillStore, ConfigRecord, PathBuf) {
+        let dir = athena_testdir::tempdir().unwrap();
+        let home = dir.path().join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        let data = dir.path().join("data");
+        let store = SkillStore::new(
+            data.join("skills"),
+            SkillsConfig {
+                home: Some(home.clone()),
+                ..Default::default()
+            },
+        );
+        std::fs::create_dir_all(&data).unwrap();
+        let config = ConfigRecord::load(&data);
+        (dir, store, config, home)
+    }
+
+    fn labels(store: &SkillStore, config: &ConfigRecord) -> Vec<(String, bool, usize, usize)> {
+        folders(store, config)
+            .into_iter()
+            .map(|f| (f.label, f.on, f.skills, f.hidden))
+            .collect()
+    }
+
+    #[test]
+    fn well_known_folders_are_on_when_they_exist_and_can_be_switched_off() {
+        let (dir, store, config, home) = with_home();
+        apply_config(&store, &config);
+        assert!(folders(&store, &config).is_empty());
+        // A folder that appears later is read without another change.
+        let claude = home.join(".claude").join("skills");
+        outside(&claude, "lint");
+        assert_eq!(list(&store)[0].provenance, "external");
+        let label = folder_label(&claude, Some(&home));
+        assert!(label.starts_with('~'), "{label}");
+        assert_eq!(list(&store)[0].folder.as_deref(), Some(label.as_str()));
+        assert_eq!(labels(&store, &config), [(label.clone(), true, 1, 0)]);
+
+        set_folder_enabled(&store, &config, &claude, false).unwrap();
+        assert!(list(&store).is_empty());
+        assert_eq!(labels(&store, &config), [(label.clone(), false, 1, 0)]);
+        // Kept across a restart.
+        let again = SkillStore::new(store.root(), store.config());
+        apply_config(&again, &ConfigRecord::load(&dir.path().join("data")));
+        assert!(again.catalog().is_empty());
+
+        set_folder_enabled(&store, &config, &claude, true).unwrap();
+        assert!(store.find("lint").is_some());
+        assert!(set_folder_enabled(&store, &config, &home, false).is_err());
+        assert!(remove_folder(&store, &config, &claude).is_err());
+    }
+
+    #[test]
+    fn an_added_folder_is_read_only_loses_a_name_clash_and_may_disappear() {
+        let (dir, store, config, home) = with_home();
+        outside(&home.join(".agents").join("skills"), "lint");
+        let team = dir.path().join("team");
+        outside(&team, "lint");
+        outside(&team, "deploy");
+        create(&store, "deploy", SKILL, None).unwrap();
+
+        add_folder(&store, &config, &team).unwrap();
+        assert!(add_folder(&store, &config, &team).is_err());
+        assert!(add_folder(&store, &config, &home).is_err());
+        assert!(add_folder(&store, &config, &dir.path().join("data")).is_err());
+        assert!(add_folder(&store, &config, &dir.path().join("missing")).is_err());
+
+        let skills = list(&store);
+        let of = |name: &str| skills.iter().find(|s| s.name == name).unwrap().clone();
+        assert_eq!(skills.len(), 2);
+        assert_eq!(of("deploy").provenance, "agent");
+        // The added folder comes before the well-known one.
+        assert_eq!(of("lint").folder, Some(folder_label(&team, Some(&home))));
+        assert!(set_pinned(&store, "lint", true).is_err());
+        assert!(archive(&store, "lint").is_err());
+        assert!(edit(&store, "lint", SKILL).is_err());
+        let rows = labels(&store, &config);
+        assert_eq!(rows[0], (folder_label(&team, Some(&home)), true, 2, 1));
+        assert_eq!((rows[1].2, rows[1].3), (1, 1));
+
+        std::fs::remove_dir_all(&team).unwrap();
+        assert!(!folders(&store, &config)[0].found);
+        assert_eq!(list(&store).len(), 2);
+        assert_ne!(list(&store)[1].folder, Some(folder_label(&team, Some(&home))));
+        remove_folder(&store, &config, &team).unwrap();
+        assert_eq!(folders(&store, &config).len(), 1);
     }
 
     #[test]

@@ -136,6 +136,9 @@ pub fn bind(cx: &mut App) {
 pub const ROW_HEIGHT: f32 = 26.;
 /// How far each level of folders is indented.
 pub const INDENT: f32 = 14.;
+/// How far the name field reaches left of the row's name: its 1 px border and its text's inner
+/// padding, so the typed name starts where the row's name did.
+pub const NAME_FIELD_INSET: f32 = 4.;
 
 /// The icon of a file: text, picture, code, or any.
 pub fn file_icon(name: &str) -> IconName {
@@ -1360,6 +1363,11 @@ impl FilesPanel {
     /// The field a name is typed in, in a row: Zed's project panel look (an inset field with a
     /// ring, filling the row's name), on the panel's own surface (the canvas, `background`, is
     /// pure black in the dark theme and stood out darker than the panel around it).
+    ///
+    /// The text is the rows' size and starts where the row's name does, so a name does not jump
+    /// when Rename opens: Kit's `Input` sets its own text size and padding (a wrapper's
+    /// `text_size` does not reach it), so both are set on the `Input`, and the field is pulled
+    /// left by its border and inner padding ([`NAME_FIELD_INSET`]).
     fn name_field(
         &self,
         input: Option<Entity<InputState>>,
@@ -1374,6 +1382,7 @@ impl FilesPanel {
             .flex_1()
             .min_w_0()
             .h(px(22.))
+            .ml(px(-NAME_FIELD_INSET))
             .flex()
             .items_center()
             .rounded(radius::SM)
@@ -1381,8 +1390,17 @@ impl FilesPanel {
             .border_color(palette.ring.hsla())
             .bg(palette.panel_surface.over(palette.background).hsla())
             .overflow_hidden()
-            .text_size(text::XS.size())
-            .child(div().flex_1().min_w_0().child(Input::new(&input).aria_label(label).appearance(false)))
+            .child(
+                div().flex_1().min_w_0().child(
+                    Input::new(&input)
+                        .aria_label(label)
+                        .appearance(false)
+                        .xsmall()
+                        .text_size(text::XS.size())
+                        .pl(px(NAME_FIELD_INSET - 1.))
+                        .pr(px(4.)),
+                ),
+            )
             .probe()
             .into_any_element()
     }

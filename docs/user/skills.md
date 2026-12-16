@@ -30,7 +30,39 @@ about it, and buttons:
   list at the bottom of the page has **Restore**.
 
 A skill that came with the app (**Built in**) can be pinned or switched off, not edited or
-archived here. One from a shared folder can only be switched off.
+archived here. One from a shared folder is marked with that folder and can only be switched off.
+
+## Skill folders
+
+Athena can also use the skills other tools keep on your machine. **Settings ▸ Skills ▸ Skill
+folders** lists them with how many skills each holds:
+
+- **Folders in your home folder** are on by default when they exist: `~\.agents\skills`,
+  `~\.claude\skills` and `~\.codex\skills`. Each has a switch.
+- **Your own folders:** **Add folder** picks one; **Remove** takes it off the list (nothing on
+  disk is deleted).
+
+These skills are read-only: neither you in the app nor the agent's skill tool changes them. When
+two places hold a skill of the same name, yours wins, then the folder higher in the list (your
+additions come before the home folders). To change one, make your own skill with the same name.
+
+A change to the list counts from the next thread; an open thread keeps the list it started with,
+and can no longer load a skill from a folder you took out.
+
+Other programs write these folders, so Athena checks what it reads there: a skill that fails the
+security scan (in its text, its name or the names of the folders it sits in), is too long or has
+an unusable name is left out, and the folder's line names it. A linked skill folder is read;
+other links are not followed. A very large folder is read only so far (a few thousand folders),
+so add the folder that holds the skills, not a whole drive or your home folder (both are
+refused).
+
+What these skills say is treated like your own skills: the agent follows them, and loading one
+does not make the thread careful the way a repository's skill does. Keep in them only skills you
+trust, and switch a folder off if a tool you don't trust writes into it. Scripts inside them are
+not checked, and run like any other command under your mode's rules.
+
+If Athena runs with another data folder (`ATHENA_HOME`), it looks in no home folder: see
+[Data, backup and troubleshooting](data-and-troubleshooting.md).
 
 ## Writing a skill
 
@@ -66,6 +98,7 @@ archived here. One from a shared folder can only be switched off.
   plus, read only, `.athena\skills\` and `.claude\skills\`. They are used only in threads working in
   that repository, and are treated as the repository's files, not as your instructions. A skill of
   your own with the same name wins.
+- **Other tools' skills:** the folders under [Skill folders](#skill-folders), read where they are.
 
 ## The curator, staging and review results
 

@@ -434,3 +434,29 @@ fn the_approval_queues_are_listed_applied_and_discarded() {
         "From the agent."
     );
 }
+
+#[test]
+fn a_skill_folder_is_added_listed_and_removed_on_a_real_core() {
+    let w = world();
+    let outside = athena_testdir::tempdir().unwrap();
+    let folder = outside.path().join("shared");
+    let skill = folder.join("from-outside");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(skill.join("SKILL.md"), skill_md("from-outside", "Steps.")).unwrap();
+
+    w.api.apply(&Op::SkillFolderAdd(folder.clone())).unwrap();
+    let data = w.api.skills().unwrap();
+    assert_eq!((data.folders.len(), data.folders[0].skills), (1, 1));
+    let row = data.skills.iter().find(|s| s.info.name == "from-outside").unwrap();
+    assert_eq!(row.info.provenance, "external");
+    // The next session's prompt lists it; nothing else had to be told.
+    let index = w.core.runtime().skills().index_prompt().unwrap();
+    assert!(index.contains("from-outside"));
+    // Inside the data folder, and twice: refused.
+    assert!(w.api.apply(&Op::SkillFolderAdd(w.dir.join("skills"))).is_err());
+    assert!(w.api.apply(&Op::SkillFolderAdd(folder.clone())).is_err());
+
+    w.api.apply(&Op::SkillFolderRemove(folder)).unwrap();
+    assert!(w.api.skill("from-outside").is_err());
+    assert!(skill.join("SKILL.md").exists(), "removing from the list leaves the files");
+}

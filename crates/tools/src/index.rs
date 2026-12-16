@@ -196,6 +196,12 @@ pub struct LocalIndex {
 }
 
 impl LocalIndex {
+    /// The outside skill folders the catalog reads (`skill_folders.rs`): a skill file under one is
+    /// read through their checks when it is attached to a message.
+    pub fn outside_folders(&self) -> Vec<PathBuf> {
+        self.skills.config().external_dirs
+    }
+
     /// Opens (creating it when needed) the index file. A file with another schema version, or
     /// one SQLite can't read, is deleted and started over: it's only a cache. Nothing is indexed
     /// yet: call [`Self::refresh`] or [`Self::notify_changed`].
@@ -385,7 +391,11 @@ impl LocalIndex {
         // Where skills are read from: `(root for categories, read-only, scope, files)`.
         let mut sources: Vec<(PathBuf, bool, String, Vec<PathBuf>)> = Vec::new();
         for (root, external) in self.skills.catalog_roots() {
-            let files = skills::skill_files(&root);
+            let files = if external {
+                crate::skill_folders::skill_files(&root)
+            } else {
+                skills::skill_files(&root)
+            };
             sources.push((root, external, GLOBAL.to_string(), files));
         }
         let projects: Vec<PathBuf> = self.projects.lock().iter().map(|(p, _)| p.clone()).collect();
@@ -464,7 +474,13 @@ impl LocalIndex {
                     .ok()
                     .filter(|text| !is_project || project_skills::accept(text).is_ok())
                     .and_then(|text| {
-                        Some((text, skills::skill_entry(&root, external, &skill_md, text)?))
+                        // An outside folder's skill passes what its catalog asks of it.
+                        let entry = if external && !is_project {
+                            crate::skill_folders::entry_from(&root, &skill_md, text).ok()??
+                        } else {
+                            skills::skill_entry(&root, external, &skill_md, text)?
+                        };
+                        Some((text, entry))
                     })
                     .filter(|(_, entry)| {
                         !is_project

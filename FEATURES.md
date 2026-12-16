@@ -15,7 +15,9 @@ OpenAI-compatible endpoint (a local server such as Ollama, LM Studio or llama.cp
   app's message box, v0.5.3), a stable system prompt for prompt caching,
   reasoning effort, a provider fallback chain, subagents, a request ledger and budget profiles.
 - **Learning loop:** persistent memory (`MEMORY.md`, `USER.md`, tiers and notes in `memory.db`),
-  skills (bundled, learned, project skills), a background review, the curator, staging of proposed
+  skills (bundled, learned, project skills, and read-only skills from other folders: `~\.agents`,
+  `~\.claude` and `~\.codex` skills on by default, plus folders you add in Settings ▸ Skills,
+  CP10.12), a background review, the curator, staging of proposed
   changes for the user's approval, taint tracking for untrusted content.
 - **Tools:** terminal with approvals (and an optional sandbox), file read, write and patch, search, web search and
   extract, vision, checkpoints, `run_script`, and delegation. The terminal and `run_script` show their

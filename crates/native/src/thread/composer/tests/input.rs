@@ -266,6 +266,32 @@ fn a_folder_picked_with_enter_is_a_folder_chip() {
 }
 
 #[core::prelude::v1::test]
+fn a_result_of_another_project_folder_names_its_folder_and_picks_its_full_path() {
+    let mut rig = rig();
+    rig.backend.set_paths(vec![
+        Suggestion::from_item_in("@file:src/main.rs", "main.rs", "src", "athena"),
+        Suggestion::from_item_in("@file:C:/work/site/src/main.rs", "main.rs", "src", "site"),
+        Suggestion::from_item_in("@file:C:/work/site/main.css", "main.css", "", "site"),
+    ]);
+    rig.type_text("@ma");
+    let described: Vec<String> = rig.view_read(|v, cx| {
+        v.entries(cx)
+            .into_iter()
+            .filter_map(|e| match e {
+                Entry::Mention(m) => Some(m.description),
+                Entry::Command(_) => None,
+            })
+            .collect()
+    });
+    assert_eq!(described, ["athena / src", "site / src", "site"]);
+    // Down to the second `main.rs`: the chip is the reference the runtime reads, the full path.
+    rig.press("down");
+    rig.press("enter");
+    assert_eq!(rig.text(), "@file:C:/work/site/src/main.rs ");
+    assert_eq!(rig.chips().len(), 1);
+}
+
+#[core::prelude::v1::test]
 fn a_prefix_is_typed_on_not_picked() {
     let mut rig = rig();
     rig.backend.set_paths(vec![Suggestion::from_item(

@@ -265,6 +265,21 @@ pub fn expand(
     context_length: Option<usize>,
     pages: &FetchedPages,
 ) -> Option<Expanded> {
+    expand_in(message, cwd, &[], home, context_length, pages)
+}
+
+/// [`expand`] where `extra_roots` (the thread's project's other folders) are allowed too: a
+/// reference to a file there is written with its absolute path (`@file:C:/work/b/a.rs`), which
+/// is what the `@` menu inserts for a folder that is not the thread's own. Relative references
+/// still resolve against `cwd` alone.
+pub fn expand_in(
+    message: &str,
+    cwd: &Path,
+    extra_roots: &[PathBuf],
+    home: &Path,
+    context_length: Option<usize>,
+    pages: &FetchedPages,
+) -> Option<Expanded> {
     let references = parse(message);
     if references.is_empty() {
         return None;
@@ -275,10 +290,17 @@ pub fn expand(
     let hard_limit = (context_length / 2).max(1);
     let soft_limit = (context_length / 4).max(1);
     let cwd = canonical(cwd).unwrap_or_else(|| cwd.to_path_buf());
+    let roots: Vec<PathBuf> = std::iter::once(cwd.clone())
+        .chain(
+            extra_roots
+                .iter()
+                .map(|root| canonical(root).unwrap_or_else(|| root.clone())),
+        )
+        .collect();
     let mut warnings = Vec::new();
     let mut blocks = Vec::new();
     for reference in references.iter().take(MAX_EXPANDED_REFERENCES) {
-        match expand_one(reference, &cwd, home, hard_limit, pages) {
+        match expand_one(reference, &roots, home, hard_limit, pages) {
             Ok(block) => blocks.push(block),
             Err(warning) => warnings.push(warning),
         }
@@ -332,20 +354,20 @@ pub fn expand(
 /// One reference's attached block, or the warning saying why it has none.
 fn expand_one(
     reference: &Reference,
-    cwd: &Path,
+    roots: &[PathBuf],
     home: &Path,
     max_inline_tokens: usize,
     pages: &FetchedPages,
 ) -> Result<String, String> {
     let raw = &reference.raw;
     match reference.kind.as_str() {
-        "file" | "folder" => expand_path(reference, cwd, home, max_inline_tokens)
+        "file" | "folder" => expand_path(reference, roots, home, max_inline_tokens)
             .map_err(|error| format!("{raw}: {error}")),
-        "diff" => git(raw, cwd, &["diff"]),
-        "staged" => git(raw, cwd, &["diff", "--staged"]),
+        "diff" => git(raw, &roots[0], &["diff"]),
+        "staged" => git(raw, &roots[0], &["diff", "--staged"]),
         "git" => {
             let count = reference.target.parse::<u32>().unwrap_or(1).clamp(1, 10);
-            git(raw, cwd, &["log", &format!("-{count}"), "-p"])
+            git(raw, &roots[0], &["log", &format!("-{count}"), "-p"])
         }
         "url" => match pages.get(&reference.target) {
             Some(Ok(content)) => Ok(format!(
@@ -361,13 +383,14 @@ fn expand_one(
 }
 
 /// `_resolve_path` + `_ensure_reference_path_allowed`.
-fn resolve(target: &str, cwd: &Path, home: &Path) -> Result<PathBuf, String> {
+fn resolve(target: &str, roots: &[PathBuf], home: &Path) -> Result<PathBuf, String> {
+    let cwd = &roots[0];
     if target.starts_with(r"\\?\") || target.starts_with(r"\\.\") {
         return Err("path uses a Windows NT/device namespace prefix and cannot be attached".into());
     }
     let path = crate::paths::resolve(target, cwd, home);
     let path = canonical(&path).unwrap_or(path);
-    if !is_under(&path, cwd) {
+    if !roots.iter().any(|root| is_under(&path, root)) {
         return Err("path is outside the allowed workspace".into());
     }
     let home = canonical(home).unwrap_or_else(|| home.to_path_buf());
@@ -385,12 +408,12 @@ fn resolve(target: &str, cwd: &Path, home: &Path) -> Result<PathBuf, String> {
 
 fn expand_path(
     reference: &Reference,
-    cwd: &Path,
+    roots: &[PathBuf],
     home: &Path,
     max_inline_tokens: usize,
 ) -> Result<String, String> {
     let folder = reference.kind == "folder";
-    let path = resolve(&reference.target, cwd, home)?;
+    let path = resolve(&reference.target, roots, home)?;
     if !path.exists() {
         return Err(format!("{} not found", reference.kind));
     }
@@ -398,7 +421,12 @@ fn expand_path(
         return Err(format!("path is not a {}", reference.kind));
     }
     if folder {
-        let listing = folder_listing(&path, cwd);
+        // Shown relative to the folder it is in (the thread's, or another of the project's).
+        let base = roots
+            .iter()
+            .find(|root| is_under(&path, root))
+            .unwrap_or(&roots[0]);
+        let listing = folder_listing(&path, base);
         return Ok(format!(
             "📁 {} ({} tokens)\n{listing}",
             reference.raw,
@@ -711,6 +739,78 @@ mod tests {
         assert!(message.contains("- lib.rs (4 lines)"));
         assert!(message.contains("- @file:.env: path is a sensitive credential file"));
         assert!(message.contains("- @file:../x.rs: path is outside the allowed workspace"));
+    }
+
+    #[test]
+    fn other_project_folders_are_read_by_their_full_path() {
+        let dir = athena_testdir::tempdir().unwrap();
+        let other = athena_testdir::tempdir().unwrap();
+        std::fs::create_dir(other.path().join("lib")).unwrap();
+        std::fs::write(other.path().join("lib/a.rs"), "fn a() {}\n").unwrap();
+        let base = other.path().display().to_string().replace('\\', "/");
+        let message = format!("@file:{base}/lib/a.rs and @folder:{base}/lib and @file:a.rs");
+        let roots = [other.path().to_path_buf()];
+        let expanded = expand_in(
+            &message,
+            dir.path(),
+            &roots,
+            dir.path(),
+            None,
+            &FetchedPages::new(),
+        )
+        .unwrap();
+        assert!(expanded.message.contains("fn a() {}"), "{}", expanded.message);
+        // The folder is listed relative to the folder it is in, not to the thread's.
+        assert!(expanded.message.contains("lib/\n- a.rs (2 lines)"), "{}", expanded.message);
+        // A relative path is still the thread's own folder's: `a.rs` is not in the other one.
+        assert!(expanded.message.contains("@file:a.rs: file not found"), "{}", expanded.message);
+        // Without the folder listed the same message is refused.
+        let refused = expand(&message, dir.path(), dir.path(), None, &FetchedPages::new()).unwrap();
+        assert!(!refused.message.contains("fn a() {}"));
+        assert!(refused.message.contains("outside the allowed workspace"));
+    }
+
+    /// Review (CP10.10): another project folder is a root like the thread's own: `..` out of it,
+    /// a junction in it that leads out, and its credential files are all refused.
+    #[test]
+    fn another_project_folder_cannot_be_left_or_its_secrets_read() {
+        let dir = athena_testdir::tempdir().unwrap();
+        let other = athena_testdir::tempdir().unwrap();
+        let stranger = athena_testdir::tempdir().unwrap();
+        std::fs::write(stranger.path().join("loose.txt"), "stranger text\n").unwrap();
+        std::fs::write(other.path().join(".env"), "TOKEN=secret-value\n").unwrap();
+        let junction = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(other.path().join("out"))
+            .arg(stranger.path())
+            .output()
+            .unwrap();
+        assert!(junction.status.success(), "{junction:?}");
+        let base = other.path().display().to_string().replace('\\', "/");
+        let stranger_name = stranger.path().file_name().unwrap().to_string_lossy();
+        let message = format!(
+            "@file:{base}/out/loose.txt @file:{base}/../{stranger_name}/loose.txt @file:{base}/.env @folder:{base}/out"
+        );
+        let expanded = expand_in(
+            &message,
+            dir.path(),
+            &[other.path().to_path_buf()],
+            dir.path(),
+            None,
+            &FetchedPages::new(),
+        )
+        .unwrap();
+        assert!(!expanded.message.contains("stranger text"), "{}", expanded.message);
+        assert!(!expanded.message.contains("secret-value"), "{}", expanded.message);
+        assert_eq!(
+            expanded.message.matches("outside the allowed workspace").count(),
+            3,
+            "{}",
+            expanded.message
+        );
+        assert!(expanded.message.contains("sensitive credential file"), "{}", expanded.message);
+        std::fs::remove_dir(other.path().join("out")).unwrap();
+        assert!(stranger.path().join("loose.txt").exists());
     }
 
     #[test]

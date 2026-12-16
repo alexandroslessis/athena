@@ -2135,6 +2135,40 @@ async fn at_references_attach_context_the_chat_does_not_show() {
 }
 
 #[tokio::test]
+async fn at_references_reach_the_projects_other_folders_by_full_path_only() {
+    let h = harness(vec![text_reply("got it"), text_reply("and again")]).await;
+    let other = athena_testdir::tempdir().unwrap();
+    let stranger = athena_testdir::tempdir().unwrap();
+    std::fs::write(other.path().join("shared.md"), "from the other folder\n").unwrap();
+    std::fs::write(stranger.path().join("loose.md"), "outside every folder\n").unwrap();
+    h.runtime
+        .store()
+        .create_project(
+            "Two folders",
+            &[
+                h.work.path().display().to_string(),
+                other.path().display().to_string(),
+            ],
+        )
+        .unwrap();
+    let session = session_in(&h);
+    let full = |dir: &std::path::Path, name: &str| {
+        format!("@file:{}/{name}", dir.display().to_string().replace('\\', "/"))
+    };
+    let text = format!(
+        "read {} and {}",
+        full(other.path(), "shared.md"),
+        full(stranger.path(), "loose.md")
+    );
+    run_turn(&h, &session, &text).await;
+    let sent = h.requests.lock()[0].to_string();
+    // The project's other folder is read; a folder that is not the project's is still refused.
+    assert!(sent.contains("from the other folder"), "{sent}");
+    assert!(!sent.contains("outside every folder"));
+    assert!(sent.contains("path is outside the allowed workspace"), "{sent}");
+}
+
+#[tokio::test]
 async fn too_much_attached_context_refuses_the_message() {
     let h = harness(vec![]).await;
     std::fs::write(h.work.path().join("a.txt"), "x".repeat(3_000)).unwrap();

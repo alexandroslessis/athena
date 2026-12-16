@@ -1477,25 +1477,18 @@ impl Backend for CoreBackend {
         scope: &CompletionScope,
         word: &str,
     ) -> Result<Vec<Suggestion>, String> {
-        let root = match scope {
-            CompletionScope::Thread(session) => self
-                .core
-                .runtime()
-                .store()
-                .session(session)
-                .ok()
-                .flatten()
-                .map(|record| PathBuf::from(record.cwd)),
-            CompletionScope::Project(project) => self.folder_of(project),
+        // The thread's own folder, then the other folders of its project (the recorded
+        // membership, CP10.2), or on the new-thread screen the project's folders.
+        let folders = match scope {
+            CompletionScope::Thread(session) => self.core.mention_folders_of_thread(session),
+            CompletionScope::Project(project) if project == NO_PROJECT => Vec::new(),
+            CompletionScope::Project(project) => self.core.mention_folders_of_project(project),
         };
         // A draft of a project with no folder has no files to name yet (its thread's scratch
         // folder is made when it is sent): nothing, rather than the home folder's.
-        let Some(root) = root else {
-            return Ok(Vec::new());
-        };
-        Ok(athena_core::paths::complete(word, &root)
+        Ok(athena_core::paths::complete(word, &folders)
             .into_iter()
-            .map(|item| Suggestion::from_item(&item.text, &item.display, &item.meta))
+            .map(|item| Suggestion::from_item_in(&item.text, &item.display, &item.meta, &item.folder))
             .collect())
     }
 

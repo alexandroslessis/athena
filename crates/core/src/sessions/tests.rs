@@ -425,6 +425,57 @@ async fn a_scratch_folder_stays_while_a_branch_works_in_it() {
     f.core.runtime().store().shutdown().unwrap();
 }
 
+/// CP10.10: the `@` menu searches the thread's own folder first, then the other folders of its
+/// project (the recorded one), and the new-thread screen the project's folders.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_at_menu_searches_the_threads_own_folder_then_its_projects_others() {
+    let f = fixture();
+    let (one, two, apart) = (
+        f.work.path().join("one"),
+        f.work.path().join("two"),
+        f.work.path().join("apart"),
+    );
+    for dir in [&one, &two, &apart] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let project = f
+        .core
+        .create_project(
+            "Pair",
+            vec![one.display().to_string(), two.display().to_string()],
+            None,
+        )
+        .unwrap();
+    let new = |cwd: &std::path::Path| NewSession {
+        provider: provider(),
+        model: "mock".into(),
+        cwd: cwd.to_path_buf(),
+        title: None,
+        seeded: vec![],
+        parent: None,
+    };
+    // A thread in the second folder: its own folder first, then the project's other one.
+    let (in_two, _) = f.core.create_session_in(new(&two), Some(&project.id)).unwrap();
+    assert_eq!(f.core.mention_folders_of_thread(&in_two.id), [two.clone(), one.clone()]);
+    // A thread of the project working elsewhere (a worktree) reaches both folders.
+    let (elsewhere, _) = f.core.create_session_in(new(&apart), Some(&project.id)).unwrap();
+    assert_eq!(
+        f.core.mention_folders_of_thread(&elsewhere.id),
+        [apart.clone(), one.clone(), two.clone()]
+    );
+    // A thread in no project: just its folder. A thread that is gone: nothing.
+    let (lone, _) = f.core.create_session(new(&apart)).unwrap();
+    assert_eq!(f.core.mention_folders_of_thread(&lone.id), [apart.clone()]);
+    assert!(f.core.mention_folders_of_thread("ses_gone").is_empty());
+    // The new-thread screen: the project's folders, the primary first; an automatic project is
+    // its one folder.
+    assert_eq!(f.core.mention_folders_of_project(&project.id), [one, two]);
+    assert_eq!(
+        f.core.mention_folders_of_project(&apart.display().to_string()),
+        [apart]
+    );
+}
+
 /// CP10.2: two projects hold the same folder. A thread started in the second stays in it, across
 /// a reload and after the first message, and its prompt names the second's folders (not the
 /// first's). A thread made without a project keeps the old placement by folder.

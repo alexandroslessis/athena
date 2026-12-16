@@ -383,7 +383,12 @@ pub static COMPOSER_DROP: Story = Story {
 
 // --- CP5.2 -----------------------------------------------------------------------------------------
 
-const MENTION_STATES: [State; 3] = [at_rest("at-menu"), at_rest("chips"), at_rest("chips-narrow")];
+const MENTION_STATES: [State; 4] = [
+    at_rest("at-menu"),
+    at_rest("at-menu-folders"),
+    at_rest("chips"),
+    at_rest("chips-narrow"),
+];
 const COMMAND_STATES: [State; 3] = [
     at_rest("slash-menu"),
     at_rest("arguments"),
@@ -427,6 +432,31 @@ fn cell_cp52(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
             cx,
             |window, cx| {
                 let backend = FixtureBackend::new(fixture::snapshot());
+                if name == "at-menu-folders" {
+                    // CP10.10: a project of two folders: each result says which it is in.
+                    use crate::thread::composer::mention::Suggestion;
+                    backend.set_paths(vec![
+                        Suggestion::from_item_in("@file:src/main.rs", "main.rs", "src", "athena"),
+                        Suggestion::from_item_in(
+                            "@file:C:/work/website/src/main.rs",
+                            "main.rs",
+                            "src",
+                            "website",
+                        ),
+                        Suggestion::from_item_in(
+                            "@file:C:/work/website/main.css",
+                            "main.css",
+                            "",
+                            "website",
+                        ),
+                        Suggestion::from_item_in(
+                            "@folder:C:/work/website/mail/",
+                            "mail/",
+                            "",
+                            "website",
+                        ),
+                    ]);
+                }
                 let thread_model = (name == "local-answer").then(|| {
                     cx.new(|cx| {
                         let mut t = crate::thread::ThreadModel::new("t1", backend.clone(), cx)
@@ -444,7 +474,7 @@ fn cell_cp52(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
                     cx.new(|cx| ComposerModel::new(Target::Thread("t1".into()), b, t, cx))
                 };
                 let text = match name {
-                    "at-menu" => Some("Look at @ma".to_string()),
+                    "at-menu" | "at-menu-folders" => Some("Look at @ma".to_string()),
                     "chips" | "chips-narrow" => Some(
                         "Compare @file:src/main.rs with @file:crates/native/src/thread/composer/view.rs and @folder:docs/ please"
                             .to_string(),
@@ -499,7 +529,7 @@ fn cell_cp52(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
         )
         .read(cx)
         .clone();
-    if matches!(name, "at-menu" | "slash-menu" | "arguments") {
+    if matches!(name, "at-menu" | "at-menu-folders" | "slash-menu" | "arguments") {
         let opened = window.use_keyed_state("composer52-opened", cx, |_, _| false);
         if !*opened.read(cx) {
             opened.update(cx, |o, _| *o = true);
@@ -507,7 +537,7 @@ fn cell_cp52(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
         }
     }
     let (w, h) = match name {
-        "at-menu" => (720., 420.),
+        "at-menu" | "at-menu-folders" => (720., 420.),
         "chips" => (720., 200.),
         "chips-narrow" => (352., 260.),
         "slash-menu" => (720., 420.),

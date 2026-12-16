@@ -641,6 +641,28 @@ impl Runtime {
         *self.project_of.lock() = Some(lookup);
     }
 
+    /// The folders besides the session's own that `@file:` / `@folder:` references in `text` may
+    /// reach: the other folders of the session's project (`Project::other_folders`). Empty
+    /// without such a reference, so a message without one reads neither the store nor the
+    /// project file.
+    fn reference_roots(&self, open: &OpenSession, session_id: &str, text: &str) -> Vec<PathBuf> {
+        if !text.contains("@file:") && !text.contains("@folder:") {
+            return Vec::new();
+        }
+        let cwd = open.record.lock().cwd.clone();
+        let projects = self.store.list_projects().unwrap_or_default();
+        let chosen = self
+            .project_of(session_id)
+            .and_then(|id| projects.iter().find(|p| p.id == id));
+        chosen
+            .or_else(|| athena_store::project_for_path(&projects, &cwd))
+            .map(|project| project.other_folders(&cwd))
+            .unwrap_or_default()
+            .into_iter()
+            .map(PathBuf::from)
+            .collect()
+    }
+
     fn project_of(&self, session_id: &str) -> Option<String> {
         let lookup = self.project_of.lock().clone()?;
         lookup(session_id)
@@ -1533,6 +1555,8 @@ impl Runtime {
         // The message of a turn that gets a block is built now (a refused `@` reference still
         // fails `start_turn`) and added in the task, once the index has answered.
         let mut held: Option<Message> = None;
+        // The project's other folders, which an `@file:` reference may name by its full path.
+        let roots = text.map(|t| self.reference_roots(&open, session_id, t)).unwrap_or_default();
         let query_text = text.map(str::to_string);
         // What the learning signals need from before the message is added (`signals.rs`); the
         // rest is gathered when the turn ends. No request, nothing the model sees.
@@ -1541,12 +1565,12 @@ impl Runtime {
         let first_events = match text {
             Some(_) if deferred.is_some() => Ok(Vec::new()),
             Some(text) if inject => {
-                user_message(&open, text, context_length, &Default::default(), &[]).map(|user| {
+                user_message(&open, &roots, text, context_length, &Default::default(), &[]).map(|user| {
                     held = Some(user);
                     Vec::new()
                 })
             }
-            Some(text) => user_message(&open, text, context_length, &Default::default(), &[])
+            Some(text) => user_message(&open, &roots, text, context_length, &Default::default(), &[])
                 .and_then(|user| {
                     runtime.append(user.clone())?;
                     signal_message_id = user.id.clone();
@@ -1640,8 +1664,9 @@ impl Runtime {
                             // `@file` references are read from disk: off the async workers.
                             Ok(attachments) => {
                                 let (session, text) = (runtime.session.clone(), text.clone());
+                                let roots = roots.clone();
                                 tokio::task::spawn_blocking(move || {
-                                    user_message(&session, &text, context_length, &pages, &attachments)
+                                    user_message(&session, &roots, &text, context_length, &pages, &attachments)
                                 })
                                 .await
                                 .unwrap_or_else(|e| Err(anyhow::anyhow!("{e}")))
@@ -2892,6 +2917,7 @@ fn attach_images(open: &OpenSession, images: Vec<Vec<u8>>) -> Result<Vec<Attachm
 
 fn user_message(
     open: &OpenSession,
+    extra_roots: &[PathBuf],
     text: &str,
     context_length: Option<usize>,
     pages: &athena_tools::references::FetchedPages,
@@ -2899,7 +2925,14 @@ fn user_message(
 ) -> Result<Message> {
     let cwd = PathBuf::from(&open.record.lock().cwd);
     let home = dirs::home_dir().context("no home directory")?;
-    let expanded = athena_tools::references::expand(text, &cwd, &home, context_length, pages);
+    let expanded = athena_tools::references::expand_in(
+        text,
+        &cwd,
+        extra_roots,
+        &home,
+        context_length,
+        pages,
+    );
     if let Some(expanded) = &expanded {
         anyhow::ensure!(!expanded.blocked, "{}", expanded.warnings.join("\n"));
     }

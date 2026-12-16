@@ -39,6 +39,16 @@ impl Project {
     pub fn primary_folder(&self) -> Option<&str> {
         self.folders.first().map(String::as_str)
     }
+
+    /// The folders a thread working in `cwd` reaches besides its own: those that neither hold
+    /// `cwd` nor lie inside it (the `@` menu offers their files by absolute path).
+    pub fn other_folders(&self, cwd: &str) -> Vec<String> {
+        self.folders
+            .iter()
+            .filter(|folder| !is_under(folder, cwd) && !is_under(cwd, folder))
+            .cloned()
+            .collect()
+    }
 }
 
 /// Whether `path` is `folder` or inside it (Windows paths: case and slash direction don't

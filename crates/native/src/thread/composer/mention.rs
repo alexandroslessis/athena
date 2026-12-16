@@ -132,6 +132,22 @@ pub struct Suggestion {
 impl Suggestion {
     /// An entry from the core's `PathItem` fields.
     pub fn from_item(text: &str, display: &str, meta: &str) -> Self {
+        Self::from_item_in(text, display, meta, "")
+    }
+
+    /// [`Suggestion::from_item`] for a result of a project with several folders: `folder` is the
+    /// one it is in and `meta` where in it, shown as `folder / path` (the folder alone at its
+    /// top).
+    pub fn from_item_in(text: &str, display: &str, meta: &str, folder: &str) -> Self {
+        if !folder.is_empty() {
+            let mut suggestion = Self::from_item_in(text, display, meta, "");
+            suggestion.description = if meta.is_empty() {
+                folder.to_string()
+            } else {
+                format!("{folder} / {meta}")
+            };
+            return suggestion;
+        }
         let (kind, description) = if text.ends_with(':') {
             (MentionKind::Prefix, meta.to_string())
         } else if let Some(path) = text.strip_prefix("@folder:") {

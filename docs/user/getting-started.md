@@ -62,7 +62,15 @@ A thread is one conversation with the agent, in one folder.
 1. Press `Ctrl+N` (or the **New thread** button at the top of the sidebar, or the one beside a
    project when you point at it).
 2. Type what you want in the message box ("Ask anything. @ files, / commands") and press `Enter`.
-   - `@` mentions a file or folder of the project, so the agent reads it.
+   - `@` mentions a file or folder of the project, so the agent reads it. Type `@` and a part of
+     a name to search, or `@src/` to walk into a folder (`Tab` goes into the highlighted one). It
+     searches every folder of the thread's project: with more than one, each result says which
+     folder it is in, and a file of another folder than the thread's own is mentioned by its full
+     path. Files that `.gitignore` leaves out are found too, after the others. The heavy folders
+     (`node_modules`, `target`, `.venv`, `dist`, `build` and the like) are not searched, but
+     typing their name offers them and a path into them (`@node_modules/react/`) lists what is
+     there. `.git` is never listed. Only the project's folders are searched: `..`, a path of
+     another folder and a link that leads out are not followed.
    - `/` lists commands (`/plan`, `/review`, `/init`, `/learn`, `/status`, `/compact` ...) and
      your skills.
    - The paperclip (**Attach files**), pasting, or dropping a file anywhere on the

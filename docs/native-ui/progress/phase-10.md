@@ -1774,3 +1774,204 @@ checklist's release; these are CP10.8 and CP10.9.
 9. **The icon.** Start the new build: the taskbar and Alt+Tab show the alpha on a dark grey
    gradient (compare `docs/native-ui/progress/phase-10-icon-256.png`). The Start menu, the
    desktop shortcut and the installer change once installed from a new installer.
+
+## CP10.10 — `@` mentions over every file of every project folder
+
+Model: Sonnet 5.5 (subagent)
+
+What was wrong: the `@` menu searched only the thread's own folder (`complete_path` took the
+session's `cwd`), never showed what `.gitignore` leaves out, and the runtime would not have read a
+file of another project folder anyway (`@file:` paths had to lie under the session's `cwd`).
+
+What changed:
+
+- **Which folders** (`Core::mention_folders_of_thread`, `mention_folders_of_project`, in
+  `crates/core/src/projects.rs`): the thread's own folder first, then the other folders of its
+  project, by the recorded membership (`projects.json`, CP10.2), else `project_for_path`. "Other"
+  is `Project::other_folders` (`crates/store/src/projects.rs`, an additive method): folders that
+  neither hold nor lie inside the thread's folder (a worktree outside every folder reaches all of
+  them). The new-thread screen uses the project's folders, primary first.
+- **The reference text.** The thread's own folder keeps relative references; a file of another
+  folder is mentioned by its full path (`@file:C:/work/site/src/main.rs`). That is unambiguous
+  when two folders have a `main.rs`, and it is what the runtime can read: `references::expand_in`
+  (new; `expand` is unchanged and calls it) allows the project's other folders besides the
+  session's `cwd`. `Runtime::reference_roots` computes them from the session's project, only for a
+  message that has an `@file:` or `@folder:` (no store read otherwise). A relative path is still
+  the thread's own folder's; `~`, `..` and a folder that is not the project's are still refused
+  ("outside the allowed workspace"), as are credential files. A `@folder:` of another folder is
+  listed relative to that folder.
+- **The search** (`crates/core/src/paths.rs`): `complete(word, &[PathBuf])`. Name search over all
+  folders; a result of a project with more than one folder carries `PathItem.folder` and
+  `meta` (where in it), shown as `site / src` (`Suggestion::from_item_in`, the existing description
+  line; nothing else in the menu moves). Listings (`@src/`, `@file:src/`) read that path in every
+  folder (round robin, so the first folder's matches do not hide the others'); a typed full path
+  reads only the folder that holds it.
+- **Ignored files.** `git ls-files --others --ignored --exclude-standard --directory`: a wholly
+  ignored folder comes back as one entry; if it is not a heavy folder it is walked (links not
+  followed), up to the cap. Ranking: by match quality first, tracked before ignored within a
+  match.
+- **Heavy folders (Q5).** `node_modules`, `target`, `.venv`, `venv`, `dist`, `build`, `.next`,
+  caches (all of `EXCLUDED`, as before): never walked, not offered by an empty prefix; offered
+  (as a folder to drill into) by their name in a name search or a typed prefix; a typed path into
+  one lists it (`@node_modules/react/`). `.git`: never listed, searched or entered, even typed.
+- **Security.** Every directory read is checked against the canonical root (`inside`): `..` in the
+  typed part, an absolute path or `~` outside the folders, a path through a link that leads out,
+  all list nothing. Before this change a typed absolute path or `~/` listed any folder on the
+  disk; that is closed (it was the same function). `walk` no longer follows directory links.
+- **Cache and bounds.** Per folder, 5 s, shared (`Arc`); 20,000 files per folder (tracked first,
+  ignored with what room is left); at most 30 results. A cold folder is read on its own thread
+  (`std::thread::scope`), so several folders take as long as the slowest. The Backend call already
+  runs on `background_spawn` (the menu's request), so no async worker blocks (rule 5).
+- **Docs:** `docs/user/getting-started.md` (the `@` bullet; there is no separate composer page),
+  FEATURES.md. GAPS.md had no item for this. No schema change; no CHANGELOG entry.
+
+Measured (debug build, this machine; not tuned): the composer has no debounce for `@` (each word
+change asks, the newest answer wins), so the figure is the answer time.
+
+| Case | Cold (listing read) | Cached |
+|---|---|---|
+| the repository + its worktree (about 1,000 files each, a 51 GB ignored `target/`) | 263 ms | 23 ms |
+| 3 synthetic folders, each 20,000 files + 30,000 in an ignored `node_modules/` + 5,000 in an ignored `out/` | 353 ms | 165 ms |
+
+The cached figure of the large case is the ranking over 60,000 names in a debug build (release is
+several times faster). `ignored: 0` there is the 20,000 cap being met by tracked files first.
+`measure_the_name_search_over_real_folders` (ignored test, env `ATHENA_MEASURE_FOLDERS`) repeats it.
+
+Tests: `paths.rs` (ignored after tracked and a file in an ignored folder found, a typed path into
+`node_modules`, `.git` never, a second folder with a name clash and full-path references, traversal
+and outside paths refused, a link out not followed (skips itself without the privilege to make a
+link), the cap); `references.rs::other_project_folders_are_read_by_their_full_path`;
+`turns.rs::at_references_reach_the_projects_other_folders_by_full_path_only` (a real turn: the
+other folder read, a stranger folder refused); `sessions/tests.rs::the_at_menu_searches_the_threads_own_folder_then_its_projects_others`;
+`composer/tests/input.rs::a_result_of_another_project_folder_names_its_folder_and_picks_its_full_path`.
+Story: `composer-mentions` has a new state `at-menu-folders`.
+
+Results: `cargo build --workspace --locked` ok; `athena_core` 268, `athena_tools` 409,
+`turns` 261, `athena-acp` 68, `athena --lib` 1011, all passed (none of the known flaky ones failed
+this run). `scripts/native/check.ps1`: layout, names and docs checks ok; snapshots: 2 differences,
+both the new state making the sheet wider (3736x888 to 5228x888), nothing else moved:
+
+- `target/claude/snapshots/composer-mentions-t3-light.diff.png` and `.actual.png`
+- `target/claude/snapshots/composer-mentions-t3-dark.diff.png` and `.actual.png`
+
+Baselines are not accepted (`crates/native/snapshots/composer-mentions-t3-{light,dark}.png` need
+the reviewer's `-Update` once the new cell is judged); no other baseline was touched.
+
+### For the reviewer
+
+1. The plan said "verify the runtime's expansion resolves every folder's references": it did not
+   (it allowed only the session's `cwd`), so `expand_in` and `Runtime::reference_roots` are new.
+   Check that widening is right: only the session's project's folders that neither hold nor lie
+   inside the thread's folder, only for `@file:` / `@folder:`, still under the credential check.
+2. A project folder that *holds* the thread's folder is not offered (the thread started in a
+   subfolder keeps searching its subfolder, as before). Say so if you want the whole folder.
+3. `listing` used to read any typed absolute path or `~/` (outside the project): closed now, on
+   purpose. Is there a use of that I missed? (`complete` is called only by the Backend's
+   `complete_path`.)
+4. The heavy folders are listed by name in a name search (`@node` offers `node_modules/`), which is
+   my reading of "entered only when the typed path goes into them": offered, not entered. `dist`
+   and `build` are treated like `node_modules` (all of `EXCLUDED`, not only the three the plan
+   names).
+5. Ranking is by match quality first, ignored after tracked only within the same match, not "all
+   ignored files last". An exact-name ignored file thus beats a fuzzy tracked one.
+6. The 20,000 cap is per folder and tracked files take it first; a huge tracked tree shows no
+   ignored files at all.
+7. The folder shown is the existing description line (`site / src`), no new column; the
+   narrow composer (352 px) was not given its own state.
+8. The link test depends on the privilege to create symlinks; I did not confirm that it ran here.
+9. The measurement is a debug build, with no composer debounce to compare to: if one is wanted
+   for `@`, it is a separate change.
+10. Snapshot baselines `composer-mentions-t3-{light,dark}.png` are left for you to update.
+
+### The user's checklist (for this checkpoint)
+
+1. Add a second folder to a project (the project's page, **Add folder**). In a thread of it, type
+   `@` and part of a file name that exists in both: each result says which folder it is in
+   (`athena / src`, `site / src`); the second folder's is inserted as a full path.
+2. Send it: the agent has read that file (the message shows the chip; the model gets the file).
+3. Put a file in `.gitignore`, then type `@` and its name: it is found, after tracked ones.
+4. Type `@node_modules/` in a project with one: its entries list. `@.git/` lists nothing.
+
+### Visual check (Haiku 5.5)
+
+Method: numeric RGB comparison of each cell against the baseline, then crops at full resolution of the new cell (`at-menu-folders`), both themes. Cell order in the actual images: cell 1 the single-result menu (unchanged), cell 2 the new `at-menu-folders` (x 1492-2980), cells 3 and 4 the old sent-message and narrow composers, shifted right by 1492 px.
+
+- composer-mentions-t3-light: expected — cell 2 (x 1492-2980) shows four `@ma` results, each name bold dark then its folder in muted grey after a gap (`athena / src`, `website / src`, `main.css website`, `mail/ website`); the first row (`athena / src`) has the selected grey highlight across the full menu width; rows 64 px apart, the same pitch as the single-result menu in cell 1, menu bottom at y 560 as there; no truncation; the composer below is unchanged. Cells 1, 3 and 4 are pixel-identical to the baseline's cells (after the shift).
+- composer-mentions-t3-dark: expected — same layout and row pitch; the selected row is a slightly lighter band (23 vs 14 grey) on the dark menu; names bright, folder text muted grey; old cells pixel-identical after the shift.
+
+Counts: 2 images checked (2 changed), 2 expected, 0 unexpected.
+Could not see: the description colour as token values (judged by eye, not sampled); the narrow composer's `@` menu (not in the story).
+
+### Review (Opus 5.5)
+
+Verdict: sound, with one small hole in the `.git` rule fixed; no security finding in the runtime
+widening.
+
+Security, the runtime (`expand_in`, `Runtime::reference_roots`):
+
+- The extra roots come only from the store's projects and the recorded membership
+  (`projects.json`, through the same lookup the prompt uses), never from the message or the model.
+  `start_turn` is reached only by a user's message (the app, the editor agent); no tool or
+  subagent path expands references. Core's `mention_folders_of_thread` and the runtime use the
+  same rule (`Project::other_folders`), so what the menu offers is what the runtime reads.
+- Containment is unchanged and per root: the target is normalised lexically (`..` gone), then
+  canonicalised (links, junctions, 8.3 names, trailing dots and spaces resolved; a nonexistent
+  path stays lexical and fails "not found"), and must lie under a canonical root; `\\?\` and
+  `\\.\` are refused before; drive case is ignored in the comparison. The credential checks
+  (home credential folders, sensitive home files, `is_secret_file`) run after, for every root. A
+  root removed between listing and expansion just fails to match. Overlapping folders are fine
+  (any containing root allows). The expansion still goes into the current turn's user message
+  only (rule 6).
+- Added `references::tests::another_project_folder_cannot_be_left_or_its_secrets_read`: `..` out
+  of another folder, a junction in it leading out (by file and by `@folder:`), and its `.env` are
+  all refused.
+
+Security, the completion (`paths.rs`):
+
+- The typed absolute / `~` listing hole is closed as claimed: every directory read goes through
+  `inside` (canonical, component-wise).
+- **Fixed:** "`.git` never, even typed" held only for the exact spelling: `@.GIT/`,
+  `@file:.git./` or `@folder:.git /` listed the repository's `.git` (Windows opens all of them).
+  `is_git_name` (any case, trailing dots and spaces) now filters the typed parts and the entries,
+  and `inside` refuses a folder whose real path below the root has a `.git` component (which also
+  covers an 8.3 short name). Test: `git_is_not_entered_by_another_spelling`.
+- **Fixed:** the link test returned early without the symlink privilege, passing without
+  testing anything; it now falls back to a junction
+  (`mklink /J`, no privilege), checks the link really reads the outside folder, and removes the
+  link only.
+- **Fixed:** cold reads were not shared: the menu asks on every key with no debounce, so typing
+  while a large folder was cold started one full `git ls-files` + walk per key per folder.
+  `files_of` now takes a per-folder gate and re-checks the cache, so one read serves them all.
+  Threads per request stay one per cold folder (bounded by the project's folders).
+- Small: the full-path branch sliced a string by a length measured on its lowercased form (a panic
+  on some non-ASCII names): now `get`. `mention_folders_of_project` read a stale non-path project
+  id against the app's working folder: now only a full path.
+
+Judged and left:
+
+- Q5 treatment of all of `EXCLUDED`: acceptable. In a git folder tracked files come from
+  `git ls-files` unfiltered, so tracked source under `dist/` or `build/` *is* found; only ignored
+  ones (and every file in a non-git folder's walk, as before) are skipped. Offering a heavy folder
+  by its name and entering it only by a typed path matches the decision.
+- Ranking by match first, ignored after tracked within a match: right (an exact ignored name
+  should beat a fuzzy tracked one).
+- The 20,000 cap per folder taken by tracked files first (a huge tracked tree shows no ignored
+  files): acceptable and written above (item 6); the `--directory` output is bounded by the git
+  timeout, not by size (as the tracked listing already was).
+- A project folder that holds the thread's folder is not offered (doubt 2): conservative and
+  consistent with the runtime; left for the user to ask for.
+- `git ls-files` honours the repository's own config (`core.fsmonitor` can run a program); the app
+  already runs git in these folders elsewhere (status, diff), so it is not new here: a hardening
+  for all of core's git calls, not this checkpoint's.
+- Paths with spaces: picking a result quotes them (`Chip::of`), and the runtime reads quoted paths,
+  so a folder like `My Projects` works.
+- No new layout assertion: the folder uses the existing description line; the input test checks
+  the text and the story cell shows it. Narrow composer not covered (as noted).
+
+Ground rules: no schema change (`other_folders` is a method), no new dependency, names and docs
+checks pass, the view reads `Suggestion` only (the Backend calls `athena_core`). Snapshot
+baselines `composer-mentions-t3-{light,dark}` accepted after looking at the new cell.
+
+Results: `athena_core` 269, `athena_tools` 410, `turns` 261, `athena-acp` 68 (+90 unit), `athena
+--lib` 1011, all passed; `scripts/native/check.ps1` all ok after accepting the two baselines
+(layout, snapshots, names, docs).

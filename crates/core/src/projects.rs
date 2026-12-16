@@ -11,7 +11,7 @@
 //! grouping is by folder only.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use athena_store::{Project, project_for_path};
 
@@ -477,6 +477,40 @@ impl crate::Core {
     /// Session id → the project the user put it in (`projects.json`). Blocking.
     pub fn project_members(&self) -> HashMap<String, String> {
         self.project_data.members()
+    }
+
+    /// The folders the `@` menu searches for thread `session`: its own folder first, then the
+    /// other folders of the project it belongs to (the one it was put in by choice, else the one
+    /// holding its folder; `Project::other_folders`). Empty for a thread that is gone. Blocking.
+    pub fn mention_folders_of_thread(&self, session: &str) -> Vec<PathBuf> {
+        let Ok(Some(record)) = self.runtime.store().session(session) else {
+            return Vec::new();
+        };
+        let projects = self.projects();
+        let chosen = self
+            .project_data
+            .members()
+            .remove(session)
+            .and_then(|id| projects.iter().find(|p| p.id == id));
+        let others = chosen
+            .or_else(|| project_for_path(&projects, &record.cwd))
+            .map(|project| project.other_folders(&record.cwd))
+            .unwrap_or_default();
+        std::iter::once(record.cwd)
+            .chain(others)
+            .map(PathBuf::from)
+            .collect()
+    }
+
+    /// The folders the `@` menu searches on the new-thread screen of `project`: a project's own
+    /// folders, the primary first; an automatic project is its one folder. Blocking.
+    pub fn mention_folders_of_project(&self, project: &str) -> Vec<PathBuf> {
+        match self.projects().into_iter().find(|p| p.id == project) {
+            Some(found) => found.folders.into_iter().map(PathBuf::from).collect(),
+            // Only a full path: a stale id must not be read against the app's own folder.
+            None if Path::new(project).is_absolute() => vec![PathBuf::from(project)],
+            None => Vec::new(),
+        }
     }
 
     /// Puts a session in a project by choice (`None`: back to its folder's project). Blocking.

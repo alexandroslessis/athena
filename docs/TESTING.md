@@ -311,6 +311,8 @@ before the `test result:` line.
 To accept: look at (or have a subagent look at) the `.actual.png`, then `check.ps1 -Update` (or
 `UPDATE_SNAPSHOTS=1` on the cargo command) and commit the changed files in
 `crates/native/snapshots/` with the change that caused them; the reviewer sees them in the diff.
+The update writes every image, compared or not: restore the baselines it rewrote that were not
+reported as different (docs/PITFALLS.md, "`UPDATE_SNAPSHOTS=1` ... saves every story's image").
 
 **3. A subagent reviews the images.** Images never enter the orchestrating session. When
 `check.ps1` lists diff or new images, a Haiku subagent opens only those (`.diff.png` first, then the

@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.5.6 (2026-12-16)
+
+- **Threads as tabs (off at first).** **Settings ▸ General ▸ Show threads as tabs** puts a bar of
+  tabs above the conversation, as Zed keeps files. A thread clicked in the sidebar opens in the
+  italic preview tab, which the next click replaces; send a message in it or double-click the tab
+  (or the sidebar row) to keep it. Each tab has the sidebar's status mark; back and forward arrows,
+  **+** for a new thread, sideways scrolling, drag to reorder, a right-click menu (Close, Close
+  Others, Close to the Right, Close All, Pin) and a middle click to close. Keys: `Ctrl+Tab` /
+  `Ctrl+Shift+Tab` (most recent first), `Ctrl+W`, `Ctrl+Shift+T`, `Alt+2` to `Alt+9`; `Alt+1`
+  stays **Show project files**, and in a terminal the keys go to the shell. The tabs come back on
+  start. Closing a tab never stops or loses anything: the thread stays in the sidebar. With the
+  switch off the app is as before.
+- **Python environments, as in Zed.** In a Python project the thread details card has a Python row
+  under the branch: the project's uv, venv, virtualenv and conda environments, in Zed's order and
+  names, found from their files only. Pick one and the agent's terminal activates it before its
+  next command (the result says so), and each new panel terminal does too. **Add Virtual
+  Environment** (`Ctrl+Shift+A` in the list) adds one by path, for the project or a subproject.
+  The choice is kept per project in `python-envs.json`.
+- **Switch branches from the thread details.** The branch row opens Zed's branch list: filter,
+  local and remote branches with their last commit, switch (git's own message shows when it
+  refuses), create a branch from `HEAD` or the default branch, delete (a branch with unmerged
+  commits asks first). The diff and the files follow a switch. Closed while a turn runs.
+- **Editor logos from t3code.** **Open in** and its menu show t3code's logos for the editors it
+  has (VSCodium has its own now); the others show a code symbol. The logos are no longer read
+  from the programs, and `%APPDATA%\athena\editor-icons` is deleted at start.
+- **A taskbar icon that shows its gradient.** The small sizes of the app icon have a steeper grey
+  gradient, so the taskbar and Alt+Tab no longer show a flat dark square (if the old one stays,
+  unpin Athena from the taskbar and pin it again).
+- **Small fixes.** The model picker stays open after a model is picked, so the effort can be
+  chosen; picking an effort closes it. The branch line under the message box is gone (the header
+  and the details card have it). The diff panel's scopes are This turn, Working tree and Branch
+  ("This thread" is gone). A staged item reads as one short line, its sources in the tooltip.
+  **Settings ▸ General ▸ Default mode for new threads** sets the mode a new thread starts in;
+  `approvals.mode` in `desktop-config.json` now holds the composer's mode names (`manual`,
+  `accept_edits`, `plan`, `auto`, `yolo`), converted once from the old words. An older Athena
+  reading the new file takes Manual and Plan for Accept edits.
+
 ## 0.5.5 (2026-12-16)
 
 - **Thread details open at once.** Opening a thread shows its folder, **Open in**, the context and

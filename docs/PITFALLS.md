@@ -154,6 +154,15 @@ The editor agent (`crates/acp`, `athena-acp.exe`, [docs/acp/](acp/README.md)):
   run was stopped by hand for this. The harness now writes `snapshot: <name>` straight to stderr (the last such line in
   `target/claude/native-check/snapshots.log` is where it is), and `check.ps1`'s second step runs only
   `gallery::snapshots`. Give the script more than a 2-minute tool timeout, or run it in the background.
+- **A story whose workspace opens a thread at start must not build it on every draw.** Stories are
+  rebuilt each frame; the session tabs' restore (CP11.5) opens the active tab's thread, which
+  redraws, which builds a new workspace that opens it again, for ever. `gallery/tabs.rs` keeps its
+  workspace in `window.use_keyed_state`.
+- **`UPDATE_SNAPSHOTS=1` (`check.ps1 -Update`) saves every story's image without comparing.** Images
+  that render within the tolerance (a channel within 8) but not byte for byte are rewritten too:
+  in Phase 11 `thread-t3-dark` and `thread-navigator-t3-dark` changed on every update with nothing
+  different. After an update, `git status crates/native/snapshots` and restore
+  (`git checkout -- <file>`) every baseline that the run did not report as different.
 - **Usage has two sources that do not add up.** The `usage` table (tokens, cost) holds only the calls stored with a
   thread (turns, delegated agents, reviews; deleted with the thread); the request ledger counts every request, by
   provider day, without prices. `input_tokens` includes the cached ones. A call's day is bucketed at the machine's

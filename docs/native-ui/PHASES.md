@@ -21,7 +21,7 @@ Checkpoint by checkpoint history is in the git log (`native p<N> cp<x>: ...`), a
 | 8 | First run, polish, accessibility, the user's trial | done 2026-12-09 (trial ended: "these are fine, leave as is") |
 | 9 | Athena: rename, one app, docs, user guide, installer | done 2026-12-10 (CP9.1 to CP9.5 built and reviewed; released as v0.5.0) |
 | 10 | The backlog from real use (after v0.5.3) | done 2026-12-16 (CP10.1 to CP10.12 built and reviewed; CP10.1 to CP10.7 released as v0.5.4, CP10.8 to CP10.12 as v0.5.5) |
-| 11 | The second backlog (after v0.5.5) | draft 2026-12-16 (CP11.1 to CP11.5 for v0.5.6, CP11.6 to CP11.10 for v0.5.7; Q1, Q2, Q5, Q8 decided; Q3, Q4, Q6, Q7 open) |
+| 11 | The second backlog (after v0.5.5) | window 1 done 2026-12-16 (CP11.1 to CP11.5 built and reviewed, for v0.5.6); window 2 (CP11.6 to CP11.10, v0.5.7) to do; Q1, Q2, Q5, Q8 decided; Q3, Q4, Q6, Q7 open |
 
 The finished app ships as **v0.5**.
 
@@ -638,7 +638,7 @@ last: the visual check of every screen it changed, both themes, the docs, the us
 
 | Window | Release | Checkpoints | Theme |
 |---|---|---|---|
-| 1 | v0.5.6 | CP11.1 to CP11.5 | The interface: small fixes, icons, branch and Python env selectors, session tabs |
+| 1 | v0.5.6 (done 2026-12-16: built and reviewed; the release waits for the user's yes) | CP11.1 to CP11.5 | The interface: small fixes, icons, branch and Python env selectors, session tabs |
 | 2 | v0.5.7 | CP11.6 to CP11.10 | The agent: edit and resend, live subagents, their models, background tasks, agents from other folders |
 
 **Order.** Number order, one at a time. Dependencies within it: CP11.1 removes the branch line under
@@ -649,11 +649,11 @@ because it is the riskiest change to the turn path.
 
 | CP | Window | What | Size | Implement / review |
 |---|---|---|---|---|
-| 11.1 | 1 | Small fixes: model picker, no branch line, no "This thread" diff, compact staging text, default mode in Settings | S-M | Sonnet / Opus |
-| 11.2 | 1 | Icons: the taskbar's gradient; t3code's editor logos | S-M | Sonnet / Opus |
-| 11.3 | 1 | The branch selector in the thread details | M | Sonnet / Opus |
-| 11.4 | 1 | The Python environment selector (uv and conda), replicating Zed's | L | Opus / Opus |
-| 11.5 | 1 | Session tabs at the top (Zed's tab bar; off by default) | M | Opus / Opus |
+| 11.1 | 1 | Small fixes: model picker, no branch line, no "This thread" diff, compact staging text, default mode in Settings (done, reviewed) | S-M | Sonnet / Opus |
+| 11.2 | 1 | Icons: the taskbar's gradient; t3code's editor logos (done, reviewed) | S-M | Sonnet / Opus |
+| 11.3 | 1 | The branch selector in the thread details (done, reviewed) | M | Sonnet / Opus |
+| 11.4 | 1 | The Python environment selector (uv and conda), replicating Zed's (done, reviewed) | L | Opus / Opus |
+| 11.5 | 1 | Session tabs at the top (Zed's tab bar; off by default) (done, reviewed) | M | Opus / Opus |
 | 11.6 | 2 | Edit a sent message and resend from there (Zed's way) | L | Opus / Opus |
 | 11.7 | 2 | Subagents live in the thread; their questions and approvals reach the user | L | Opus / Opus |
 | 11.8 | 2 | A subagent's model and effort, from any provider | S-M | Sonnet / Opus |

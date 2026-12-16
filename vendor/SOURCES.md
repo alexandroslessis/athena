@@ -67,6 +67,28 @@ and `athena`'s dependency line were added: a plain re-resolution also re-pointed
 crates at other `windows-sys` versions (CP6.3 progress note); `cargo build --workspace --locked`
 accepts it. Upgrade on purpose.
 
+## python-environment-tools (CP11.4)
+
+Commit `ecd5ad65` of https://github.com/microsoft/python-environment-tools ("pet", MIT,
+© Microsoft Corporation; `licenses/MIT-python-environment-tools.txt`), the revision Zed pins. Its
+locators for uv, venv, virtualenv and conda, copied once on 2026-12-16 into
+`crates/core/src/python_env/pet/` and trimmed to Windows; not a dependency (it is not on
+crates.io; AGENTS.md rule 1), not re-synced. Each file keeps pet's licence header and says what it
+came from.
+
+| pet source | athena location | Changes |
+|---|---|---|
+| `crates/pet-core/src/pyvenv_cfg.rs` | `python_env/pet/pyvenv_cfg.rs` | `LazyLock` for `lazy_static`; a version that does not parse is skipped (pet panics); the major/minor fields dropped. |
+| `crates/pet-uv/src/lib.rs` | `python_env/pet/uv.rs` | The managed `uv python install` interpreters, the locator trait and its configuration left out; `pyproject.toml` read with `toml` 0.9, the member globs with `glob`. |
+| `crates/pet-venv/src/lib.rs`, `crates/pet-virtualenv/src/lib.rs` | `python_env/pet/venv.rs` | Windows only; the version from `pyvenv.cfg` only (not from the creating interpreter's headers). |
+| `crates/pet-conda/src/{lib,env_variables,environment_locations,environments,manager,package,conda_rc,utils}.rs` | `python_env/pet/conda.rs` | One module, Windows only; no `conda info` run for environments the files miss, no telemetry, no caches, no architecture; `.condarc` read with `serde_yaml` (pet: `yaml-rust2`); every variable and the home come from an injectable `Search`, the machine-wide folders (`C:\ProgramData`, `C:\`) only when it allows (tests never read the user's installs). |
+| `crates/pet/src/{find,locators,resolve}.rs`, `crates/pet-core/src/{python_environment,os_environment}.rs`, `crates/pet-fs/src/path.rs`, `crates/pet-python-utils/src/executable.rs` | `python_env/pet/mod.rs` | The workspace search, the locators' order (conda, uv, venv, virtualenv), `resolve`, `find_executable`, `norm_case` (no casing asked of Windows), `expand_path`. **Never starts an interpreter**: pet falls back to running one it cannot identify; this copy reports it with no kind and no version. |
+
+Zed's Python toolchain code (`crates/languages/src/python.rs`, `crates/toolchain_selector`,
+`crates/language_core/src/toolchain.rs` at `dae18d9`) is GPL: its behaviour (the order, the names,
+the scopes, the activation scripts, the words) is rebuilt in `crates/core/src/python_env/` and
+`crates/native/src/thread/python_menu.rs`; none of its code is copied.
+
 ## Editor logos in `crates/native/assets/icons/` (CP11.2)
 
 `editor-*.svg`: the SVG of each component of t3code's `apps/web/src/components/Icons.tsx` (Zed,

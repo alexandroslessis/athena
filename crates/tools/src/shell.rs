@@ -27,6 +27,7 @@ use tokio::process::Command;
 use tokio_util::sync::CancellationToken;
 
 use crate::job::Job;
+use crate::shell_python::{self, PythonActivation};
 use crate::sandbox::{self, Child, Reader, Sandbox, Spawned, Spec, Writer};
 use crate::{SessionTools, ToolOutput, display_path, parse_args};
 
@@ -357,6 +358,8 @@ struct BashProcess {
     stdin: Writer,
     stdout: BufReader<Reader>,
     tree: ProcessTree,
+    /// The Python activation this process ran (`shell_python.rs`; 0: none).
+    python: u64,
 }
 
 pub struct ShellSession {
@@ -367,6 +370,8 @@ pub struct ShellSession {
     /// The app's data folder and the session's workspace, for `terminal.sandbox = "low"`'s
     /// labels (`sandbox_labels.rs`); `None` (a bare shell in tests): nothing is labelled.
     sandbox_folders: Option<(PathBuf, PathBuf)>,
+    /// The thread's Python environment, activated before commands (`shell_python.rs`).
+    python: shell_python::Python,
     /// A test's own sandbox level, so a test never changes the process-wide setting under the
     /// tests running beside it. `None`: Settings' `terminal.sandbox`.
     #[cfg(test)]
@@ -388,6 +393,9 @@ pub struct RunResult {
     /// Under `terminal.sandbox = "low"`: lines for the model (ran in PowerShell, a folder that
     /// could not be labelled, a write the sandbox blocked).
     pub sandbox: Vec<String>,
+    /// Once after the thread's Python environment changed: whether it is active
+    /// (`shell_python.rs`).
+    pub python: Option<String>,
 }
 
 /// What a sandboxed (`low`) command gets before it starts: see [`ShellSession::prepare_low`].
@@ -426,7 +434,17 @@ pub(crate) async fn stopped(cancel: Option<&CancellationToken>) {
 }
 
 pub(crate) fn powershell_quote(text: &str) -> String {
-    format!("'{}'", text.replace('\'', "''"))
+    // PowerShell also ends a single-quoted string at ‘ ’ ‚ ‛: each is doubled like '.
+    let mut quoted = String::with_capacity(text.len() + 2);
+    quoted.push('\'');
+    for c in text.chars() {
+        if matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}') {
+            quoted.push(c);
+        }
+        quoted.push(c);
+    }
+    quoted.push('\'');
+    quoted
 }
 
 impl ShellSession {
@@ -437,6 +455,7 @@ impl ShellSession {
             scratch_dir,
             process: tokio::sync::Mutex::new(None),
             sandbox_folders: None,
+            python: shell_python::Python::new(),
             #[cfg(test)]
             sandbox_override: parking_lot::Mutex::new(None),
             #[cfg(test)]
@@ -512,6 +531,17 @@ impl ShellSession {
         self.cwd.lock().clone()
     }
 
+    /// Sets the thread's Python environment (`None`: none); it is activated before the next
+    /// command. `false` when it is the one already set.
+    pub fn set_python(&self, activation: Option<PythonActivation>) -> bool {
+        self.python.set(activation)
+    }
+
+    /// Why the thread's Python environment could not be activated, when the last try failed.
+    pub fn python_error(&self) -> Option<String> {
+        self.python.error()
+    }
+
     pub(crate) fn scratch_dir(&self) -> &Path {
         &self.scratch_dir
     }
@@ -533,21 +563,95 @@ impl ShellSession {
     ) -> RunResult {
         let _ = tokio::fs::create_dir_all(&self.scratch_dir).await;
         let level = self.sandbox();
-        if level == Sandbox::Low {
-            return self
-                .run_low(command, workdir, timeout, cancel, on_chunk)
-                .await;
-        }
-        match &self.kind {
-            ShellKind::GitBash(bash) => {
-                self.run_bash(bash, command, workdir, timeout, cancel, on_chunk)
-                    .await
+        let mut result = if level == Sandbox::Low {
+            self.run_low(command, workdir, timeout, cancel, on_chunk)
+                .await
+        } else {
+            match &self.kind {
+                ShellKind::GitBash(bash) => {
+                    self.run_bash(bash, command, workdir, timeout, cancel, on_chunk)
+                        .await
+                }
+                ShellKind::PowerShell => {
+                    self.run_powershell(command, workdir, timeout, cancel, on_chunk, level, None)
+                        .await
+                }
             }
-            ShellKind::PowerShell => {
-                self.run_powershell(command, workdir, timeout, cancel, on_chunk, level, None)
-                    .await
+        };
+        result.python = self.python.take_note();
+        result
+    }
+
+    /// Before a bash command: the thread's Python environment, when it changed since the
+    /// process last ran one (`shell_python.rs`). A process with an older one is restarted.
+    async fn python_in_bash(
+        &self,
+        bash: &Path,
+        slot: &mut Option<BashProcess>,
+    ) -> Result<(), RunResult> {
+        let applied = slot.as_ref().map_or(0, |process| process.python);
+        let (activation, generation) = match self.python.bash_step(applied) {
+            shell_python::BashStep::None => return Ok(()),
+            shell_python::BashStep::Restart => {
+                if let Some(mut process) = slot.take() {
+                    process.tree.kill();
+                    let _ = process.child.wait().await;
+                }
+                *slot = Some(self.spawn_bash(bash).await.map_err(|error| {
+                    failed_start(format!("Could not start {}: {error}", bash.display()))
+                })?);
+                match self.python.bash_step(0) {
+                    shell_python::BashStep::Activate(activation, generation) => {
+                        (activation, generation)
+                    }
+                    _ => return Ok(()),
+                }
             }
-        }
+            shell_python::BashStep::Activate(activation, generation) => (activation, generation),
+        };
+        let process = slot.as_mut().expect("shell started");
+        let log = shell_python::log_file(&self.scratch_dir);
+        let nonce = uuid::Uuid::new_v4().simple().to_string();
+        let sentinel = format!("__ATHENA_PY_{nonce}__");
+        let script = format!(
+            "{}printf '\\n%s\\n' '{sentinel}'\n",
+            shell_python::bash_script(&activation, &bash_quote(&display_path(&log)))
+        );
+        let written = process.stdin.write_all(script.as_bytes()).await.is_ok()
+            && process.stdin.flush().await.is_ok();
+        let done = written
+            && tokio::time::timeout(PYTHON_ACTIVATION_TIMEOUT, async {
+                let mut line = Vec::new();
+                loop {
+                    line.clear();
+                    match process.stdout.read_until(b'\n', &mut line).await {
+                        Ok(0) | Err(_) => return false,
+                        Ok(_) if line.starts_with(sentinel.as_bytes()) => return true,
+                        Ok(_) => {}
+                    }
+                }
+            })
+            .await
+            .unwrap_or(false);
+        process.python = generation;
+        let error = if done {
+            let log = log.clone();
+            tokio::task::spawn_blocking(move || shell_python::read_failure(&log))
+                .await
+                .ok()
+                .flatten()
+        } else {
+            // A hung activation (a `conda` waiting for input): the shell starts over without it.
+            process.tree.kill();
+            *slot = None;
+            let _ = tokio::fs::remove_file(&log).await;
+            Some(format!(
+                "the activation did not finish within {}s",
+                PYTHON_ACTIVATION_TIMEOUT.as_secs()
+            ))
+        };
+        self.python.record(generation, error);
+        Ok(())
     }
 
     /// A command under `terminal.sandbox = "low"`: always PowerShell (Git Bash can't start at
@@ -613,6 +717,7 @@ impl ShellSession {
             stdin,
             stdout,
             tree,
+            python: 0,
         })
     }
 
@@ -635,18 +740,18 @@ impl ShellSession {
             match self.spawn_bash(bash).await {
                 Ok(process) => *slot = Some(process),
                 Err(error) => {
-                    return RunResult {
-                        output: format!("Could not start {}: {error}", bash.display()),
-                        exit_code: None,
-                        timed_out: false,
-                        shell_restarted: false,
-                        interrupted: false,
-                        sandbox: Vec::new(),
-                    };
+                    return failed_start(format!("Could not start {}: {error}", bash.display()));
                 }
             }
         }
-        let process = slot.as_mut().expect("shell started");
+        if let Err(failed) = self.python_in_bash(bash, &mut slot).await {
+            return failed;
+        }
+        let Some(process) = slot.as_mut() else {
+            return failed_start(
+                "The shell was restarted after its Python environment's activation hung. Run the command again.".into(),
+            );
+        };
 
         let nonce = uuid::Uuid::new_v4().simple().to_string();
         let sentinel = format!("__ATHENA_DONE_{nonce}__ ");
@@ -673,6 +778,7 @@ impl ShellSession {
                 shell_restarted: true,
                 interrupted: false,
                 sandbox: Vec::new(),
+                python: None,
             };
         }
 
@@ -741,6 +847,7 @@ impl ShellSession {
                     shell_restarted: false,
                     interrupted: false,
                     sandbox: Vec::new(),
+                    python: None,
                 }
             }
             None => {
@@ -753,6 +860,7 @@ impl ShellSession {
                     shell_restarted: true,
                     interrupted,
                     sandbox: Vec::new(),
+                    python: None,
                 }
             }
         }
@@ -771,13 +879,25 @@ impl ShellSession {
         let nonce = uuid::Uuid::new_v4().simple().to_string();
         let sentinel = format!("__ATHENA_DONE_{nonce}__ ");
         let cwd = workdir.map(Path::to_path_buf).unwrap_or_else(|| self.cwd());
+        // The thread's Python environment, activated at the top of every command (each is a
+        // fresh process), its failure to a log of its own.
+        let python = self.python.current().map(|activation| {
+            let log = shell_python::log_file(&self.scratch_dir);
+            let prelude = shell_python::powershell_prelude(
+                &activation,
+                &powershell_quote(&log.display().to_string()),
+            );
+            (prelude, log, self.python.generation())
+        });
         let script = format!(
             "[Console]::OutputEncoding = [Text.Encoding]::UTF8\n\
              Set-Location -LiteralPath {}\n\
+             {}\
              try {{ . {{\n{command}\n}} 2>&1 | Out-String -Stream -Width 4096 | ForEach-Object {{ $_.TrimEnd() }} }} catch {{ $_ | Out-String }}\n\
              $athenaExit = if ($null -ne $LASTEXITCODE) {{ $LASTEXITCODE }} elseif ($?) {{ 0 }} else {{ 1 }}\n\
              \"{sentinel}$athenaExit $((Get-Location).Path)\"\n",
-            powershell_quote(&cwd.display().to_string())
+            powershell_quote(&cwd.display().to_string()),
+            python.as_ref().map_or("", |(prelude, _, _)| prelude.as_str()),
         );
         let mut builder = command_for_powershell(&cwd, &self.scratch_dir);
         builder
@@ -814,6 +934,7 @@ impl ShellSession {
                     shell_restarted: false,
                     interrupted: false,
                     sandbox: Vec::new(),
+                    python: None,
                 };
             }
         };
@@ -950,6 +1071,13 @@ impl ShellSession {
                 }
             }
         }
+        if let Some((_, log, generation)) = python {
+            let error = tokio::task::spawn_blocking(move || shell_python::read_failure(&log))
+                .await
+                .ok()
+                .flatten();
+            self.python.record(generation, error);
+        }
         RunResult {
             output,
             exit_code,
@@ -957,9 +1085,26 @@ impl ShellSession {
             shell_restarted: false,
             interrupted,
             sandbox: Vec::new(),
+            python: None,
         }
     }
 }
+
+/// A command that could not start.
+fn failed_start(output: String) -> RunResult {
+    RunResult {
+        output,
+        exit_code: None,
+        timed_out: false,
+        shell_restarted: false,
+        interrupted: false,
+        sandbox: Vec::new(),
+        python: None,
+    }
+}
+
+/// How long a Python environment's activation may take in Git Bash.
+const PYTHON_ACTIVATION_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// The error text in what PowerShell wrote on stderr: plain text, or CLIXML (`#< CLIXML` then
 /// `<S S="Error">…</S>` pieces with `_x000D__x000A_` for line ends) when stderr is redirected.
@@ -1172,6 +1317,10 @@ pub async fn terminal(
     // be labelled, a write the sandbox blocked (only under `low`; `off` never has any).
     if !result.sandbox.is_empty() {
         value["sandbox"] = json!(result.sandbox.join("\n"));
+    }
+    // Once after the thread's Python environment changed (`shell_python.rs`).
+    if let Some(python) = &result.python {
+        value["python"] = json!(python);
     }
     if result.timed_out {
         value["timed_out"] = json!(true);

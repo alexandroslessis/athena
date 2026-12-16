@@ -56,6 +56,14 @@ OpenAI-compatible endpoint (a local server such as Ollama, LM Studio or llama.cp
   a list as Zed's branch picker: a filter, local then remote branches with their last commit, checkout
   (git decides about uncommitted changes and its message shows under the row), create from `HEAD` or
   the default branch, delete (forced only after a confirm); closed while a turn runs in the thread.
+  **Python environment selector** (CP11.4, Zed's toolchain selector): in a Python project the card
+  has a Python row under the branch with the thread's environment (Zed's names, Zed's order: the
+  root's `.venv` file, nearness, uv workspace, uv, venv, virtualenv, conda, `CONDA_PREFIX`), found by
+  Microsoft's python-environment-tools locators copied in (uv, venv, virtualenv, conda; files only,
+  nothing runs); the choice is kept per project folder and subproject in `python-envs.json` (the
+  default is picked once and kept); environments can be added by path with Zed's three scopes and
+  removed. The agent's shell (Git Bash or PowerShell, `low` too) activates the chosen one before its
+  next command and says so in that command's result; each new panel terminal activates it.
   **Check for updates** (Settings > About; nothing
   runs by itself): asks GitHub's latest release of the repository, shows its notes, downloads the
   installer into the data folder's `updates/` with a progress bar, checks it against the release's

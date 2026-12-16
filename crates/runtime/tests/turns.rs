@@ -10971,3 +10971,45 @@ async fn a_folderless_session_works_in_its_scratch_folder_and_nowhere_else_in_th
     assert!(results[1].contains("Refused"), "{}", results[1]);
     assert!(results[2].contains("Refused"), "{}", results[2]);
 }
+
+/// CP11.4: the thread's Python environment set on the session is activated in the agent's
+/// shell before the turn's first command, and that command's result says so once.
+#[tokio::test]
+async fn the_threads_python_environment_is_active_for_the_turns_commands() {
+    let h = harness(vec![
+        tool_reply(&[("call_t", "terminal", json!({"command": "echo hi"}))]),
+        tool_reply(&[("call_u", "terminal", json!({"command": "echo again"}))]),
+        text_reply("Done."),
+    ])
+    .await;
+    let session = h
+        .runtime
+        .create_session(&h.provider, "test-model", None, h.work.path())
+        .unwrap();
+    let activation = athena_tools::PythonActivation {
+        name: "Test env".into(),
+        bash: vec!["export ATHENA_PY_TEST=1".into()],
+        powershell: vec!["$env:ATHENA_PY_TEST = '1'".into()],
+    };
+    // Not loaded yet and not asked to load: nothing set (a turn's start sets it).
+    let fresh = h
+        .runtime
+        .create_session(&h.provider, "test-model", None, h.work.path())
+        .unwrap();
+    assert!(!h.runtime.set_python_activation(&fresh.id, Some(activation.clone()), false).unwrap());
+    assert!(h.runtime.set_python_activation(&session.id, Some(activation), true).unwrap());
+    let events = run_turn(&h, &session.id, "Check.").await;
+    assert_eq!(finished_status(&events), TurnStatus::Completed);
+    let results: Vec<String> = h
+        .runtime
+        .messages(&session.id)
+        .unwrap()
+        .iter()
+        .flat_map(|m| m.content.clone())
+        .filter_map(|c| c.as_tool_response_text())
+        .collect();
+    assert_eq!(results.len(), 2, "{results:?}");
+    assert!(results[0].contains("Test env, is active"), "{}", results[0]);
+    assert!(!results[1].contains("\"python\""), "{}", results[1]);
+    assert!(h.runtime.python_activation_error(&session.id).is_none());
+}

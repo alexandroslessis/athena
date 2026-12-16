@@ -33,6 +33,13 @@
 //!   git refuses shows its message under the row. The data is the header's
 //!   ([`HeaderInfo`], read in the background by the thread model when the thread opens, when a
 //!   turn ends and when the window comes to the front): this view reads it, never git.
+//! - **The Python environment** (CP11.4, Zed's toolchain selector), under the branch (under "Open
+//!   in" outside a repository), shown when the thread's root looks like a Python project
+//!   (`athena_core::python_env::is_python_project`): the chosen environment's name, or "No virtual
+//!   environment"; a split row that opens [`super::python_menu`]. A choice applies to the agent's
+//!   shell before its next command (also during a turn: it does not touch the files) and to the
+//!   terminals opened after it. When the agent's shell could not activate it, a warning line under
+//!   the row gives the shell's message.
 //! - **Context**, a bar and `27k / 200k`: the last model request's prompt against the model's
 //!   window, from the composer model's controls. It moved here from the composer's footer.
 //!   (Not the turn footer's "243k sent in total": that adds every request of the turn, see
@@ -82,6 +89,8 @@ use gpui_kit::{
 };
 
 use super::branch_menu::{BranchMenu, BranchMenuEvent};
+use super::python_menu::{PythonMenuEvent, PythonPicker};
+use athena_core::python_env::api::PythonRow;
 use super::composer::data::{context_label, format_tokens};
 use super::header_data::{ChangesRow, GitState, GitSummary, HeaderInfo, PushState};
 use super::model::ThreadModel;
@@ -125,6 +134,17 @@ const BRANCH_SPLIT: SplitIds = SplitIds {
     hairline: "details-branch-hairline",
     group: "details-branch-group",
 };
+/// The same parts of the Python row.
+const PYTHON_SPLIT: SplitIds = SplitIds {
+    split: "details-python-split",
+    chevron: "details-python-chevron",
+    hairline: "details-python-hairline",
+    group: "details-python-group",
+};
+/// What the Python row says with nothing chosen.
+pub const NO_PYTHON: &str = "No virtual environment";
+/// The Python row's tooltip (Zed's status bar button's).
+pub const PYTHON_TIP: &str = "Select Virtual Environment";
 /// The most a refused checkout's message takes before it scrolls.
 const ERROR_HEIGHT: f32 = 120.;
 /// How faint the git rows are while their state is read again (CP10.8).
@@ -215,6 +235,14 @@ pub struct ThreadDetails {
     switching: Option<String>,
     /// Why the last checkout did not happen.
     branch_error: Option<String>,
+    /// The Python row (`None` until read: hidden).
+    python: Option<PythonRow>,
+    /// The Python environment list, while it is open.
+    python_menu: Option<Entity<PythonPicker>>,
+    python_subscription: Option<Subscription>,
+    /// A turn was running at the last look (its end reads the Python row again: the agent's
+    /// shell may have failed to activate the environment).
+    was_live: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -227,20 +255,25 @@ impl ThreadDetails {
         composer: Option<Entity<crate::thread::ComposerModel>>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut subscriptions = vec![
+        let mut subscriptions: Vec<Subscription> = vec![
             cx.observe(&app, |_, _, cx| cx.notify()),
             cx.observe(&thread, |this: &mut Self, thread, cx| {
                 // A turn that starts takes the list away.
-                if thread.read(cx).is_live() {
+                let live = thread.read(cx).is_live();
+                if live {
                     this.branch_menu = None;
                 }
+                if this.was_live && !live {
+                    this.refresh_python(cx);
+                }
+                this.was_live = live;
                 cx.notify();
             }),
         ];
         if let Some(composer) = &composer {
             subscriptions.push(cx.observe(composer, |_, _, cx| cx.notify()));
         }
-        Self {
+        let mut card = Self {
             app,
             thread,
             pushing: false,
@@ -251,8 +284,95 @@ impl ThreadDetails {
             branch_subscription: None,
             switching: None,
             branch_error: None,
+            python: None,
+            python_menu: None,
+            python_subscription: None,
+            was_live: false,
             _subscriptions: subscriptions,
+        };
+        card.refresh_python(cx);
+        card
+    }
+
+    /// The Python row, as last read.
+    pub fn python(&self) -> Option<&PythonRow> {
+        self.python.as_ref()
+    }
+
+    /// The Python environment list, while it is open.
+    pub fn python_menu(&self) -> Option<&Entity<PythonPicker>> {
+        self.python_menu.as_ref()
+    }
+
+    /// Reads the Python row in the background (the search runs the first time, to pick the
+    /// default).
+    pub fn refresh_python(&mut self, cx: &mut Context<Self>) {
+        let Some((backend, session)) = self.backend(cx) else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let row = cx
+                .background_spawn(async move { backend.python_row(&session) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                // A thread whose row cannot be read shows none.
+                this.python = Some(row.unwrap_or_default());
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Opens or closes the Python environment list.
+    pub fn set_python_menu(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !open {
+            self.python_menu = None;
+            cx.notify();
+            return;
         }
+        if self.python_menu.is_some() {
+            return;
+        }
+        let Some((backend, session)) = self.backend(cx) else {
+            return;
+        };
+        let menu = cx.new(|cx| PythonPicker::new(backend, session, window, cx));
+        self.python_subscription =
+            Some(cx.subscribe(&menu, |this, _, event: &PythonMenuEvent, cx| {
+                this.python_picked(event.clone(), cx);
+            }));
+        self.python_menu = Some(menu);
+        cx.notify();
+    }
+
+    /// A choice in the list: kept and handed to the agent's shell in the background, the row
+    /// shows it at once.
+    fn python_picked(&mut self, event: PythonMenuEvent, cx: &mut Context<Self>) {
+        self.python_menu = None;
+        let PythonMenuEvent::Chose(toolchain) = event;
+        if let Some(row) = &mut self.python {
+            row.active = Some(toolchain.clone());
+            row.warning = None;
+        }
+        cx.notify();
+        let Some((backend, session)) = self.backend(cx) else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let made = cx
+                .background_spawn(async move { backend.python_choose(&session, Some(&toolchain)) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if let Err(why) = made {
+                    cx.emit(DetailsEvent::Notice(
+                        ToastSpec::new(toast::Kind::Error, "Could not choose the environment")
+                            .description(why),
+                    ));
+                }
+                this.refresh_python(cx);
+            });
+        })
+        .detach();
     }
 
     /// The branch list, while it is open.
@@ -856,7 +976,84 @@ impl ThreadDetails {
             .into_any_element()
     }
 
-    /// The branch, then Push, then Changes.
+    /// The Python row (and its warning), when the thread's root is a Python project.
+    fn python_rows(&self, palette: &Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(row) = self.python.clone().filter(|row| row.visible) else {
+            return Vec::new();
+        };
+        let label = row
+            .active
+            .as_ref()
+            .map_or(NO_PYTHON.to_string(), |t| t.name.clone());
+        let lit = self.python_menu.is_some();
+        let fill = hover_fill(cx);
+        let part = row_frame("details-python", palette)
+            .control(
+                gpui_kit::Role::Button,
+                format!("Python environment {label}"),
+                palette.ring.hsla(),
+            )
+            .flex_1()
+            .rounded_r_none()
+            .cursor_pointer()
+            .hover(move |s| s.bg(fill))
+            .when(row.active.is_none(), |d| {
+                d.text_color(palette.muted_foreground.hsla())
+            })
+            .tooltip(tip(match &row.active {
+                Some(active) => format!("{PYTHON_TIP}\n{}", active.path),
+                None => PYTHON_TIP.to_string(),
+            }))
+            .child(row_icon(IconName::Package, palette))
+            .child(
+                div()
+                    .id("details-python-name")
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(MiddleTruncate::new("name", label))
+                    .probe(),
+            )
+            .probe();
+        let chevron = div()
+            .text_color(palette.muted_foreground.hsla())
+            .child(Icon::new(IconName::ChevronDown).with_size(KitSize::Size(px(CHEVRON))));
+        let split = selector::split_row(PYTHON_SPLIT, lit, part, PYTHON_TIP, chevron, palette, cx);
+        let this = cx.entity();
+        let mut rows = vec![
+            selector::popover(
+                "details-python-popover",
+                lit,
+                split,
+                self.python_menu.clone(),
+                move |open, window, cx| {
+                    let open = *open;
+                    this.update(cx, |this, cx| this.set_python_menu(open, window, cx));
+                },
+            )
+            .into_any_element(),
+        ];
+        if let Some(why) = row.warning {
+            let words = format!("Not active in the agent's shell: {why}");
+            rows.push(
+                div()
+                    .id("details-python-warning")
+                    .px(px(10.))
+                    .py(px(4.))
+                    .max_h(px(ERROR_HEIGHT))
+                    .overflow_y_scroll()
+                    .text_size(text::XS.size())
+                    .line_height(text::XS.line_height())
+                    .text_color(palette.warning_foreground.hsla())
+                    .child(words)
+                    .probe()
+                    .into_any_element(),
+            );
+        }
+        rows
+    }
+
+    /// The branch, then the Python environment, then Push, then Changes.
     fn git_rows(
         &self,
         git: &GitSummary,
@@ -867,6 +1064,7 @@ impl ThreadDetails {
         if let Some(why) = self.branch_error.clone() {
             rows.push(self.branch_error_row(&why, palette, cx));
         }
+        rows.extend(self.python_rows(palette, cx));
 
         let state = git.push_state();
         let ready = matches!(state, PushState::Ready { .. });
@@ -1188,12 +1386,12 @@ impl Render for ThreadDetails {
         if let Some(info) = &info {
             let folder_here = !info.cwd.trim().is_empty() && info.git != GitState::NoFolder;
             if folder_here {
-                sections.push(section(
-                    "details-workspace",
-                    vec![self.open_row(&choice, &installed, missing, &palette, cx)],
-                    &palette,
-                    sections.is_empty(),
-                ));
+                let mut rows = vec![self.open_row(&choice, &installed, missing, &palette, cx)];
+                // Outside a repository the Python row goes under "Open in".
+                if !matches!(info.git, GitState::Repo(_)) {
+                    rows.extend(self.python_rows(&palette, cx));
+                }
+                sections.push(section("details-workspace", rows, &palette, sections.is_empty()));
             }
             if let GitState::Repo(git) = &info.git {
                 // The last state read for this folder, while the new one is read: dimmed once

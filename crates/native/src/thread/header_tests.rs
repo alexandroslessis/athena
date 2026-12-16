@@ -74,6 +74,7 @@ fn rig_full(
         crate::keymap::bind(cx);
         super::header::bind(cx);
         super::branch_menu::bind(cx);
+        super::python_menu::bind(cx);
     });
     let mut snapshot = fixture::snapshot();
     let backend = FixtureBackend::new(snapshot.clone());
@@ -2848,4 +2849,182 @@ mod details {
         assert!(rig.backend.branch_ops().iter().all(|op| op == "list t1"));
     }
 
+    // --- the Python environment selector (CP11.4) ------------------------------------------------
+
+    /// A rig whose thread `t1` is a Python project: the sample's environments, `tweak`ed.
+    fn rig_python(
+        git: GitState,
+        tweak: impl FnOnce(&mut athena_core::python_env::api::PythonRow, &mut athena_core::python_env::api::PythonMenu),
+    ) -> Rig {
+        rig_full(LARGE, true, None, |_, backend| {
+            backend.set_header("t1", info(git));
+            let (mut row, mut menu) = FixtureBackend::sample_python();
+            tweak(&mut row, &mut menu);
+            backend.set_python(row, menu);
+        })
+    }
+
+    fn python_menu_of(rig: &mut Rig) -> Option<Entity<crate::thread::python_menu::PythonPicker>> {
+        let card = card_entity(rig);
+        rig.cx.update(|cx| card.read(cx).python_menu().cloned())
+    }
+
+    fn python_listed(rig: &mut Rig) -> Vec<String> {
+        let menu = python_menu_of(rig).expect("an open list");
+        rig.cx.update(|cx| {
+            menu.read(cx)
+                .rows(cx)
+                .into_iter()
+                .map(|row| row.toolchain().name.clone())
+                .collect()
+        })
+    }
+
+    fn python_step(rig: &mut Rig) -> crate::thread::python_menu::Step {
+        let menu = python_menu_of(rig).expect("an open list");
+        rig.cx.update(|cx| menu.read(cx).step().clone())
+    }
+
+    fn python_label(rig: &mut Rig) -> String {
+        rig.layout().get("details-python").unwrap().label.clone().unwrap()
+    }
+
+    #[core::prelude::v1::test]
+    fn the_python_row_shows_only_for_a_python_project_under_the_branch() {
+        let mut rig = rig_card(LARGE, None);
+        assert!(rig.layout().get("details-python").is_err(), "the fixture's default is none");
+        let mut rig = rig_python(branch_info().git, |_, _| {});
+        assert_eq!(python_label(&mut rig), "Python environment Python 3.12.7 (athena; uv)");
+        let l = rig.layout();
+        let mut check = l.check();
+        check.inside("details-python", "details-git");
+        check.assert();
+        assert!(l.bounds("details-python").top() >= l.bounds("details-branch").bottom());
+        assert!(l.bounds("details-python").bottom() <= l.bounds("details-push").top());
+        // No environment: Zed's words; no repository: under "Open in".
+        let mut rig = rig_python(GitState::NoRepo, |row, _| row.active = None);
+        assert_eq!(python_label(&mut rig), "Python environment No virtual environment");
+        let l = rig.layout();
+        let mut check = l.check();
+        check.inside("details-python", "details-workspace");
+        check.assert();
+        assert!(l.bounds("details-python").top() >= l.bounds("details-open").bottom());
+    }
+
+    #[core::prelude::v1::test]
+    fn the_list_has_the_added_ones_first_opens_at_the_chosen_one_and_enter_chooses() {
+        let mut rig = rig_python(branch_info().git, |_, _| {});
+        for part in ["details-python", "details-python-chevron"] {
+            rig.click(part);
+            assert_eq!(
+                python_listed(&mut rig),
+                [
+                    "Tools env",
+                    "Python 3.12.7 (athena; uv)",
+                    "Python 3.11.9 (ml; Conda)",
+                    "Python 3.12.2 (base; Conda)",
+                ],
+                "{part}"
+            );
+            let menu = python_menu_of(&mut rig).unwrap();
+            assert_eq!(rig.cx.update(|cx| menu.read(cx).highlight()), 1, "at the chosen one");
+            let l = rig.layout();
+            assert!(l.bounds("python-menu").top() >= l.bounds("details-python").bottom());
+            // The path reads from the root; the added one has its scope and a trash button.
+            l.get("python-row-0/python-scope").expect("Project");
+            l.get("python-row-0/python-delete").expect("the trash button");
+            assert!(l.get("python-row-1/python-delete").is_err());
+            rig.press("escape");
+            assert!(python_menu_of(&mut rig).is_none(), "{part}: Escape");
+        }
+        rig.click("details-python");
+        rig.type_text("conda ml");
+        assert_eq!(python_listed(&mut rig), ["Python 3.11.9 (ml; Conda)"]);
+        rig.press("enter");
+        assert!(python_menu_of(&mut rig).is_none());
+        assert_eq!(python_label(&mut rig), "Python environment Python 3.11.9 (ml; Conda)");
+        assert_eq!(
+            rig.backend.python_ops(),
+            ["list t1", "list t1", "list t1", "choose t1 Python 3.11.9 (ml; Conda)"]
+        );
+    }
+
+    #[core::prelude::v1::test]
+    fn adding_resolves_a_path_names_it_with_a_scope_and_lists_it_first() {
+        use crate::thread::python_menu::Step;
+        use athena_core::python_env::Scope;
+        let mut rig = rig_python(branch_info().git, |_, _| {});
+        rig.click("details-python");
+        rig.press("ctrl-shift-a");
+        assert!(matches!(python_step(&mut rig), Step::Path { .. }));
+        // Nothing there: the path step says so and stays.
+        rig.type_text(r"C:\nowhere");
+        rig.press("enter");
+        assert!(matches!(python_step(&mut rig), Step::Path { error: Some(_), .. }));
+        rig.layout().get("python-path-error").expect("why");
+        // Escape goes back to the list, not out of it.
+        rig.press("escape");
+        assert_eq!(python_step(&mut rig), Step::Search);
+        let (_, menu) = FixtureBackend::sample_python();
+        let mut found = menu.found[1].clone();
+        found.name = "Python 3.11.9 (ml; Conda)".into();
+        rig.backend.set_python_resolved(Some(athena_core::python_env::api::PythonResolved {
+            toolchain: found,
+            scope: Scope::Global,
+            in_subproject: false,
+        }));
+        rig.click("python-add");
+        rig.type_text(r"C:\Users\me\miniconda3\envs\ml");
+        rig.press("enter");
+        let Step::Name { scope, .. } = python_step(&mut rig) else {
+            panic!("the name step");
+        };
+        assert_eq!(scope, Scope::Global, "the suggested scope");
+        let l = rig.layout();
+        for id in ["python-scope-global", "python-scope-project", "python-scope-subproject"] {
+            l.get(id).expect(id);
+        }
+        // Subproject is not offered outside one; Project is.
+        rig.click("python-scope-subproject");
+        assert!(matches!(python_step(&mut rig), Step::Name { scope: Scope::Global, .. }));
+        rig.click("python-scope-project");
+        assert!(matches!(python_step(&mut rig), Step::Name { scope: Scope::Project, .. }));
+        // The name is prefilled with the environment's; a new one replaces it.
+        let menu = python_menu_of(&mut rig).unwrap();
+        let prefilled = rig.cx.update(|cx| menu.read(cx).name_field().read(cx).value().to_string());
+        assert_eq!(prefilled, "Python 3.11.9 (ml; Conda)");
+        rig.press("ctrl-a");
+        rig.type_text("ML");
+        rig.press("enter");
+        assert_eq!(python_step(&mut rig), Step::Search);
+        assert_eq!(python_listed(&mut rig)[..2], ["Tools env".to_string(), "ML".to_string()]);
+        let ops = rig.backend.python_ops();
+        assert!(ops.contains(&r"resolve t1 C:\nowhere".to_string()), "{ops:?}");
+        assert!(ops.contains(&"add t1 ML Project".to_string()), "{ops:?}");
+        // Added, not chosen (Zed).
+        assert!(!ops.iter().any(|op| op.starts_with("choose")), "{ops:?}");
+    }
+
+    #[core::prelude::v1::test]
+    fn the_trash_button_removes_an_added_one() {
+        let mut rig = rig_python(branch_info().git, |_, _| {});
+        rig.click("details-python");
+        rig.click("python-row-0/python-delete");
+        assert_eq!(python_listed(&mut rig)[0], "Python 3.12.7 (athena; uv)");
+        assert!(rig.backend.python_ops().contains(&"remove t1 Tools env".to_string()));
+        assert!(python_menu_of(&mut rig).is_some(), "the list stays open");
+    }
+
+    #[core::prelude::v1::test]
+    fn an_activation_the_agents_shell_could_not_run_shows_under_the_row() {
+        let mut rig = rig_python(branch_info().git, |row, _| {
+            row.warning = Some("The term 'conda' is not recognized".into());
+        });
+        let l = rig.layout();
+        l.get("details-python-warning").expect("the warning");
+        let mut check = l.check();
+        check.inside("details-python-warning", "thread-details");
+        check.assert();
+        assert!(l.bounds("details-python-warning").top() >= l.bounds("details-python").bottom());
+    }
 }

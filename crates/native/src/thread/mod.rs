@@ -18,6 +18,7 @@ use serde::Deserialize;
 
 pub mod ansi;
 pub mod branch_menu;
+pub mod python_menu;
 pub mod cards;
 pub mod change_kinds;
 pub mod composer;

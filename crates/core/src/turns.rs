@@ -306,6 +306,9 @@ impl Core {
         );
         let mut images = crate::attachments::image_bytes(&images).map_err(SubmitError::Invalid)?;
         images.extend(turn.image_data.iter().cloned());
+        // The thread's Python environment in the agent's shell, before the turn's first command
+        // (CP11.4; what is chosen only: no search on this path).
+        self.apply_python(&record);
         hooks.starting(&record);
         let started = if let Some(instructions) = crate::commands::review_instructions(&turn.text) {
             // `/review`: the turn starts an independent reviewer subagent on the recent

@@ -108,7 +108,7 @@ fn migrate(record: &mut Value) -> bool {
 
 /// Writes `bytes` to a file of its own beside `path` and moves it over `path` (a reader sees the
 /// old file or the new one, never a part). The file of its own is removed when the move fails.
-fn replace_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn replace_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let mut name = path.file_name().unwrap_or_default().to_os_string();
     name.push(format!(".{}.tmp", std::process::id()));
     let temp = path.with_file_name(name);

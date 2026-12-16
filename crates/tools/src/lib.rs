@@ -30,6 +30,7 @@ mod script;
 mod script_guard;
 mod search;
 mod shell;
+mod shell_python;
 pub mod skill_folders;
 pub mod skill_manage;
 pub mod skills;
@@ -43,6 +44,8 @@ pub mod web;
 mod blocking_tests;
 #[cfg(test)]
 mod live_tests;
+#[cfg(test)]
+mod shell_python_tests;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -68,6 +71,7 @@ pub use review::ReviewTools;
 pub use sandbox::{Sandbox, sandbox as sandbox_level, set_sandbox};
 pub use sandbox_labels::set_sandbox_grants;
 pub use shell::{ShellKind, detect_shell, set_env_passthrough};
+pub use shell_python::PythonActivation;
 pub use skill_manage::{
     FileBase, PendingSkillWrite, SkillOp, SkillPlan, StagedSkillError, WriteOrigin,
 };
@@ -431,6 +435,17 @@ impl SessionTools {
     /// Whether this session was put in YOLO mode (not Settings' own "yolo").
     pub fn yolo(&self) -> bool {
         *self.mode.lock() == Some(ApprovalMode::Yolo)
+    }
+
+    /// Sets the thread's Python environment for the agent's shell (`shell_python.rs`); it is
+    /// activated before the next command. `false` when it is the one already set.
+    pub fn set_python(&self, activation: Option<PythonActivation>) -> bool {
+        self.shell.set_python(activation)
+    }
+
+    /// Why the thread's Python environment could not be activated in the agent's shell.
+    pub fn python_error(&self) -> Option<String> {
+        self.shell.python_error()
     }
 
     /// Picks the session's mode.

@@ -126,6 +126,39 @@ The menu at the thread's title (above the conversation) has **Rename thread**, *
     anyway. Remote branches are not deleted.
   - While a turn runs in the thread the row says **turn running** and cannot be opened: the agent's
     files would change under it.
+- **The Python environment:** in a thread whose project is a Python project (a `pyproject.toml`,
+  `requirements.txt`, `setup.py`, `uv.lock`, a `.venv`, or `.py` files), the details card has a row
+  under the branch (under **Open in** when the folder is not a git repository) with the thread's
+  Python environment, named as Zed names it (`Python 3.12.7 (myproj; uv)`), or **No virtual
+  environment**. Click it (its name or its arrow) to choose another; the choice is kept for the
+  project's folder (and the subproject, the nearest folder with a `pyproject.toml` above the
+  thread's), so it does not change when a new environment appears. The first time, Athena picks one
+  for you: the first you added for the project, else the first it found.
+  - The list has a filter (**Select a virtual environment for the project root…**), the
+    environments you added first, then those Athena found: uv projects and workspaces, `.venv`,
+    `venv` and other virtual environments in the project and the folders directly inside it, and
+    conda environments (from `CONDA_PREFIX`, `conda` on the `PATH`, the usual install folders such
+    as `%USERPROFILE%\miniconda3`, `~\.conda\environments.txt` and `.condarc`). Each row has the
+    interpreter's path; the chosen one has a check. `Enter` or a click chooses.
+  - **Add Virtual Environment** (`Ctrl+Shift+A` in the list): give the path of a Python interpreter
+    or of an environment folder (or **Browse…** for a folder), then its name and where it is
+    offered: **Global** (all your projects), **Project** (anywhere in this project) or
+    **Subproject** (only in the subproject you are in). The bin on its row removes it. `Escape`
+    goes back to the list.
+  - **What it changes:** the agent's terminal runs in the chosen environment from its next command
+    (`python`, `pip` and `VIRTUAL_ENV` are the environment's; the command's result tells the agent
+    once), and each terminal you open in the panel activates it. Finding the environments only
+    reads files: nothing in them runs until one is activated.
+  - **Known limits:** a venv is activated with its PowerShell script, `activate.ps1` in its
+    `Scripts` folder. The agent's PowerShell runs it whatever your execution policy is, but the
+    panel's terminal runs with your own policy: if it forbids scripts (`Restricted`), the
+    activation fails there with PowerShell's message. Conda environments are activated through
+    conda's own shell hook (`conda shell.powershell hook`, so `conda init powershell` is not
+    needed), which loads conda's PowerShell module and so needs the same policy; a conda
+    environment Athena cannot name (one made by path, outside the install) is listed but never
+    activated. When the agent's terminal could not activate the environment, the row shows a
+    warning with the shell's message. Background commands the agent starts run without the
+    environment.
 - **What a turn used:** under the last reply of a turn Athena writes the turn's tokens. A turn of
   one request reads `12.3k in, 480 out` (the same number as **Context**); a longer one reads
   `6.3M sent in total over 37 requests, 76k out`, because every request sends the whole

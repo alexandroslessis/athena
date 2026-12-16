@@ -15,6 +15,10 @@
 //! only) and one whose last git state is shown dimmed while the new one is read; and (CP11.2) the
 //! menu with every editor Athena finds, each with its logo. t3code's two themes.
 //!
+//! Also the branch selector (CP11.3, `branch-selector`) and the Python environment selector
+//! (CP11.4, `python-selector`): the row with an environment, with none and with an activation
+//! warning, the list open and filtered, and the add flow's two steps.
+//!
 //! Each card lives in the story window's element state (`use_keyed_state`), so its model reads
 //! survive the frames the harness draws.
 
@@ -35,6 +39,7 @@ use crate::{
     thread::{
         ThreadDetails,
         branch_menu::BranchMenu,
+        python_menu::PythonPicker,
         change_kinds::Breakdown,
         details_tip,
         header_data::{ChangesRow, GitState, GitSummary, HeaderInfo},
@@ -226,9 +231,20 @@ pub fn every_editor() -> Vec<EditorChoice> {
 
 /// The card of one description, over the fixture thread `t1`; `ix` is its place in the story.
 fn make(card: &Card, state: &str, ix: usize, cx: &mut App) -> Entity<ThreadDetails> {
+    make_with(card, state, ix, |_| {}, cx)
+}
+
+fn make_with(
+    card: &Card,
+    state: &str,
+    ix: usize,
+    tweak: impl FnOnce(&FixtureBackend),
+    cx: &mut App,
+) -> Entity<ThreadDetails> {
     let many = matches!(state, "menu-editors" | "menu-logos");
     let snapshot = fixture::snapshot();
     let backend = FixtureBackend::new(snapshot.clone());
+    tweak(&backend);
     if state == "menu-editors" {
         backend.set_editors(many_editors());
     } else if state == "menu-logos" {
@@ -429,6 +445,131 @@ fn branch_cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
         .probe()
         .into_any_element()
 }
+
+// --- the Python environment selector (CP11.4) ------------------------------------------------------
+
+const PYTHON_STATES: [State; 8] = [
+    at_rest("row"),
+    at_rest("none"),
+    at_rest("warning"),
+    on("open", Interaction::Click("details-python")),
+    on("hover-chevron", Interaction::Hover("details-python-chevron")),
+    on("filtered", Interaction::Click("details-python")),
+    at_rest("add-path"),
+    at_rest("add-name"),
+];
+
+/// The add flow's list on its own: `add-path` after a path that holds no environment, `add-name`
+/// after one that resolved (in a subproject: all three scopes offered, Project suggested).
+fn python_alone(state: &str, window: &mut Window, cx: &mut App) -> Entity<PythonPicker> {
+    let backend = FixtureBackend::new(fixture::snapshot());
+    let (row, menu) = FixtureBackend::sample_python();
+    let found = menu.found[1].clone();
+    backend.set_python(row, menu);
+    if state == "add-name" {
+        backend.set_python_resolved(Some(athena_core::python_env::api::PythonResolved {
+            toolchain: found,
+            scope: athena_core::python_env::Scope::Project,
+            in_subproject: true,
+        }));
+    }
+    let menu = cx.new(|cx| PythonPicker::new(Arc::clone(&backend) as _, "t1".to_string(), window, cx));
+    menu.update(cx, |menu, cx| {
+        menu.start_add(cx);
+        menu.set_path(
+            if state == "add-name" {
+                r"C:\Users\me\miniconda3\envs\ml"
+            } else {
+                r"C:\Users\me\nowhere"
+            },
+            cx,
+        );
+        menu.resolve(cx);
+    });
+    menu
+}
+
+fn python_cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
+    let name = state.name;
+    let id = |kind: &str| gpui_kit::ElementId::Name(format!("python-story-{kind}-{name}").into());
+    if name.starts_with("add-") {
+        let menu = window.use_keyed_state(id("menu"), cx, |window, cx| {
+            crate::keymap::bind(cx);
+            python_alone(name, window, cx)
+        });
+        return div()
+            .id("details-frame")
+            .p(px(12.))
+            .child(menu.read(cx).clone())
+            .probe()
+            .into_any_element();
+    }
+    let card = window.use_keyed_state(id("card"), cx, |_, cx| {
+        crate::keymap::bind(cx);
+        let card = Card {
+            info: info(
+                "C:\\Users\\me\\code\\athena",
+                repo("main", 2, 4, (233, 2), Breakdown::of([("src/a.py", 233, 2)])),
+            ),
+            context: Some((27_000, 200_000)),
+            requests: None,
+        };
+        make_with(
+            &card,
+            name,
+            0,
+            |backend| {
+                let (mut row, menu) = FixtureBackend::sample_python();
+                match name {
+                    "none" => row.active = None,
+                    "warning" => {
+                        row.warning = Some(
+                            "The term 'conda' is not recognized as the name of a cmdlet, \
+                             function, script file, or operable program."
+                                .into(),
+                        )
+                    }
+                    _ => {}
+                }
+                backend.set_python(row, menu);
+            },
+            cx,
+        )
+    });
+    if name == "filtered" {
+        // The list opened by the harness's click, with a word typed.
+        if let Some(menu) = card.read(cx).read(cx).python_menu().cloned() {
+            let search = menu.read(cx).search().clone();
+            if search.read(cx).value().is_empty() {
+                search.update(cx, |search, cx| search.set_value("conda", window, cx));
+            }
+        }
+    }
+    div()
+        .id("details-frame")
+        .flex()
+        .justify_end()
+        .items_start()
+        .p(px(12.))
+        .w(px(424.))
+        .when(matches!(name, "open" | "filtered"), |d| d.min_h(px(440.)))
+        .child(card.read(cx).clone())
+        .probe()
+        .into_any_element()
+}
+
+/// The Python row of the details card and its list (Zed's toolchain selector): an environment
+/// chosen, none, an activation the agent's shell could not run; the list open (the added one
+/// first, the chosen one checked), the hovered chevron, a filter typed; the add flow's path that
+/// holds nothing, and its name and scope step.
+pub static PYTHON_SELECTOR: Story = Story {
+    name: "python-selector",
+    title: "Python environment selector",
+    size: (448., 560.),
+    themes: Themes::T3,
+    states: &PYTHON_STATES,
+    render: python_cell,
+};
 
 /// The branch row of the details card and its list: open, the hovered parts, a turn running, a
 /// refused checkout; the list creating, asking before a forced delete, and with no branch.
@@ -714,5 +855,41 @@ mod tests {
         open("refused").get("details-branch-error").expect("refused");
         open("confirm").get("branch-confirm").expect("confirm");
         open("empty").get("branch-status").expect("nothing listed");
+    }
+
+    #[core::prelude::v1::test]
+    fn each_state_of_the_python_selector_shows_what_it_says_in_both_themes() {
+        let mut cx = headless_app();
+        let state = |name: &str| PYTHON_STATES.iter().position(|s| s.name == name).unwrap();
+        for theme in [ThemeChoice::T3Dark, ThemeChoice::T3Light] {
+            let mut open = |name: &str| {
+                let window = open_story(&mut cx, &PYTHON_SELECTOR, state(name), theme);
+                layout(&mut cx, window)
+            };
+            let l = open("row");
+            let label = l.get("details-python").unwrap().label.clone().unwrap();
+            assert_eq!(label, "Python environment Python 3.12.7 (athena; uv)");
+            let none = open("none").get("details-python").unwrap().label.clone().unwrap();
+            assert_eq!(none, "Python environment No virtual environment");
+            open("warning").get("details-python-warning").expect("warning");
+            for name in ["open", "filtered"] {
+                let l = open(name);
+                l.get("python-menu").unwrap_or_else(|_| panic!("{name}"));
+                let mut check = l.check();
+                check
+                    .inside("python-row-0", "python-list")
+                    .inside("python-menu", "details-frame");
+                check.assert();
+            }
+            // Filtered to the conda ones, the added one is not among them.
+            let l = open("filtered");
+            assert!(l.get("python-row-0/python-delete").is_err());
+            l.get("python-row-1").expect("two conda environments");
+            open("add-path").get("python-path-error").expect("nothing there");
+            let l = open("add-name");
+            for id in ["python-scope-global", "python-scope-project", "python-scope-subproject", "python-add-confirm"] {
+                l.get(id).unwrap_or_else(|_| panic!("{id}"));
+            }
+        }
     }
 }

@@ -189,6 +189,7 @@ register_stories![
     header::THREAD_HEADER,
     details::THREAD_DETAILS,
     details::BRANCH_SELECTOR,
+    details::PYTHON_SELECTOR,
     panel::PANEL_DIFF,
     panel::PANEL_DIFF_DIVIDER,
     panel_files::PANEL_FILES,

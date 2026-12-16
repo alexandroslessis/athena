@@ -1,0 +1,263 @@
+//! The Python environment calls of [`Core`] (CP11.4): the details card's row and menu, the add
+//! flow, and the activation in the agent's shell and the terminal panel. Blocking (files, the
+//! search, the store): call them off the async workers and off the UI thread.
+
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context as _, Result};
+
+use super::store::Added;
+use super::{Place, Scope, Search, Shell, Toolchain};
+use crate::Core;
+
+/// What the details card's Python row shows.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PythonRow {
+    /// The thread's root looks like a Python project (or an environment is chosen for it).
+    pub visible: bool,
+    /// The chosen environment (none: "No virtual environment").
+    pub active: Option<Toolchain>,
+    /// Why the agent's shell could not activate it, when it tried and failed.
+    pub warning: Option<String>,
+}
+
+/// What the menu lists.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PythonMenu {
+    /// The filter's placeholder.
+    pub placeholder: String,
+    pub root: String,
+    /// The subproject relative to the root (empty: the root).
+    pub subproject: String,
+    /// The ones the user added, offered here, with their scope (listed first).
+    pub added: Vec<(Toolchain, Scope)>,
+    /// The ones found, in Zed's order.
+    pub found: Vec<Toolchain>,
+    pub active: Option<Toolchain>,
+}
+
+/// A path the user gave to add, resolved.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PythonResolved {
+    pub toolchain: Toolchain,
+    /// The scope suggested for it (Zed's rule).
+    pub scope: Scope,
+    /// Whether the thread is in a subproject (else the Subproject scope is not offered).
+    pub in_subproject: bool,
+}
+
+impl Core {
+    /// What the Python search reads from now on (`None`: this process's variables and the
+    /// machine's folders). Tests give a scratch home so the user's real installs are never read.
+    pub fn set_python_search(&self, search: Option<Search>) {
+        *self.python_search.lock().unwrap_or_else(|e| e.into_inner()) = search;
+    }
+
+    fn python_search(&self) -> Search {
+        self.python_search
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .unwrap_or_else(Search::from_process)
+    }
+
+    /// The thread's place; `None` for a scratch thread or a folder that is gone.
+    fn python_place(&self, session: &str) -> Result<Option<Place>> {
+        let record = self
+            .runtime
+            .store()
+            .session(session)?
+            .context("This thread is not in the store.")?;
+        if self.is_scratch_session(session, &record.cwd) || !Path::new(&record.cwd).is_dir() {
+            return Ok(None);
+        }
+        Ok(Some(self.place_of(session, &record.cwd)))
+    }
+
+    fn place_of(&self, session: &str, cwd: &str) -> Place {
+        let projects = self.projects();
+        let chosen = self
+            .project_data
+            .members()
+            .remove(session)
+            .and_then(|id| projects.iter().find(|p| p.id == id).cloned());
+        let project = chosen.or_else(|| athena_store::project_for_path(&projects, cwd).cloned());
+        // The store keeps folders with `/`; the search and the shells want Windows' own.
+        let windows = |path: &str| PathBuf::from(path.replace('/', "\\"));
+        let folders: Vec<PathBuf> = project
+            .map(|p| p.folders.iter().map(|f| windows(f)).collect())
+            .unwrap_or_default();
+        Place::of(&windows(cwd), &folders)
+    }
+
+    /// The chosen environment at `place`; with none, the default (the first added for this
+    /// project, else the first found), kept so it does not change later (Zed's
+    /// `active_toolchain`). `found`: the list when the caller has it.
+    fn python_active(&self, place: &Place, found: Option<&[Toolchain]>) -> Option<Toolchain> {
+        if let Some(chosen) = self.python_envs.chosen(place) {
+            return Some(chosen);
+        }
+        let default = self
+            .python_envs
+            .added_at(place)
+            .into_iter()
+            .find(|added| added.scope != Scope::Global)
+            .map(|added| added.toolchain)
+            .or_else(|| match found {
+                Some(found) => found.first().cloned(),
+                None => super::list(place, &self.python_search()).into_iter().next(),
+            })?;
+        self.python_envs.choose(place, Some(&default));
+        Some(default)
+    }
+
+    /// The details card's Python row for `session` (the search runs when nothing is chosen yet,
+    /// to pick the default). The agent's shell gets the environment from here too.
+    pub fn python_row(&self, session: &str) -> Result<PythonRow> {
+        let Some(place) = self.python_place(session)? else {
+            return Ok(PythonRow::default());
+        };
+        let chosen = self.python_envs.chosen(&place);
+        // In a subproject (a `pyproject.toml` above the thread) it is one.
+        if chosen.is_none() && place.subproject.is_empty() && !super::is_python_project(&place.root) {
+            return Ok(PythonRow::default());
+        }
+        let active = chosen.or_else(|| self.python_active(&place, None));
+        self.apply_python_to(session, active.as_ref());
+        Ok(PythonRow {
+            visible: true,
+            active,
+            warning: self.runtime.python_activation_error(session),
+        })
+    }
+
+    /// The menu's lists for `session`.
+    pub fn python_menu(&self, session: &str) -> Result<PythonMenu> {
+        let place = self
+            .python_place(session)?
+            .context("This thread has no project folder.")?;
+        let found = super::list(&place, &self.python_search());
+        let added: Vec<(Toolchain, Scope)> = self
+            .python_envs
+            .added_at(&place)
+            .into_iter()
+            .map(|Added { toolchain, scope, .. }| (toolchain, scope))
+            .collect();
+        let active = self.python_active(&place, Some(&found));
+        Ok(PythonMenu {
+            placeholder: place.placeholder(),
+            root: place.root.display().to_string(),
+            subproject: place.subproject.clone(),
+            added,
+            found,
+            active,
+        })
+    }
+
+    /// Chooses `toolchain` for the thread's place (`None`: none); the agent's shell activates it
+    /// before its next command.
+    pub fn python_choose(&self, session: &str, toolchain: Option<&Toolchain>) -> Result<()> {
+        let place = self
+            .python_place(session)?
+            .context("This thread has no project folder.")?;
+        self.python_envs.choose(&place, toolchain);
+        self.apply_python_to(session, toolchain);
+        Ok(())
+    }
+
+    /// Resolves what the user picked to add: an interpreter or an environment folder (relative:
+    /// to the thread's root). Nothing in it is run.
+    pub fn python_resolve(&self, session: &str, path: &str) -> Result<PythonResolved, String> {
+        let place = self
+            .python_place(session)
+            .map_err(|e| format!("{e:#}"))?
+            .ok_or("This thread has no project folder.")?;
+        let path = path.trim().trim_matches('"');
+        if path.is_empty() {
+            return Err("Give the path of a Python interpreter or an environment folder.".into());
+        }
+        let path = match Path::new(path) {
+            p if p.is_absolute() => p.to_path_buf(),
+            p => place.root.join(p),
+        };
+        let toolchain = super::resolve(&path, &self.python_search())?;
+        let scope = super::suggested_scope(&place, &path);
+        Ok(PythonResolved {
+            toolchain,
+            scope,
+            in_subproject: !place.subproject.is_empty(),
+        })
+    }
+
+    /// Adds a resolved environment under `name` with `scope` (Zed's add flow; it is not chosen).
+    pub fn python_add(
+        &self,
+        session: &str,
+        mut toolchain: Toolchain,
+        name: &str,
+        scope: Scope,
+    ) -> Result<Toolchain> {
+        let place = self
+            .python_place(session)?
+            .context("This thread has no project folder.")?;
+        let name = name.trim();
+        anyhow::ensure!(!name.is_empty(), "The environment needs a name.");
+        anyhow::ensure!(
+            scope != Scope::Subproject || !place.subproject.is_empty(),
+            "This thread is not in a subproject."
+        );
+        toolchain.name = name.to_string();
+        Ok(self.python_envs.add(&place, toolchain, scope).toolchain)
+    }
+
+    /// Removes an added environment (the trash button); when it was the chosen one, the default
+    /// is picked again the next time the row is read.
+    pub fn python_remove(&self, session: &str, toolchain: &Toolchain, scope: Scope) -> Result<bool> {
+        let place = self
+            .python_place(session)?
+            .context("This thread has no project folder.")?;
+        let removed = self.python_envs.remove(&place, toolchain, scope);
+        if removed && self.python_envs.chosen(&place).is_none() {
+            self.apply_python_to(session, None);
+        }
+        Ok(removed)
+    }
+
+    /// The lines a new terminal of `session` running `program` (`pwsh.exe`, `powershell.exe`,
+    /// `cmd.exe`) types to activate the thread's environment; none when there is none.
+    pub fn python_terminal_lines(&self, session: &str, program: &str) -> Vec<String> {
+        let Some(shell) = Shell::of_program(program) else {
+            return Vec::new();
+        };
+        let Ok(Some(place)) = self.python_place(session) else {
+            return Vec::new();
+        };
+        self.python_envs
+            .chosen(&place)
+            .map(|toolchain| super::activation_lines(&toolchain, shell))
+            .unwrap_or_default()
+    }
+
+    /// At a turn's start: the thread's chosen environment in the agent's shell (nothing is
+    /// searched here; the row picks the default).
+    pub(crate) fn apply_python(&self, record: &athena_store::SessionRecord) {
+        if self.is_scratch_session(&record.id, &record.cwd) {
+            return;
+        }
+        let place = self.place_of(&record.id, &record.cwd);
+        let chosen = self.python_envs.chosen(&place);
+        let activation = chosen.as_ref().and_then(super::agent_activation);
+        if let Err(error) = self.runtime.set_python_activation(&record.id, activation, true) {
+            tracing::debug!("the Python environment was not set on {}: {error:#}", record.id);
+        }
+    }
+
+    /// The choice in a session's shell when it is loaded (else its next turn's start sets it:
+    /// the row is read when a thread opens, which must not load the session).
+    fn apply_python_to(&self, session: &str, toolchain: Option<&Toolchain>) {
+        let activation = toolchain.and_then(super::agent_activation);
+        if let Err(error) = self.runtime.set_python_activation(session, activation, false) {
+            tracing::debug!("the Python environment was not set on {session}: {error:#}");
+        }
+    }
+}

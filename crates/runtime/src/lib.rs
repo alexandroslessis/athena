@@ -2231,6 +2231,32 @@ impl Runtime {
         Ok(())
     }
 
+    /// The thread's Python environment for the agent's shell (CP11.4): activated before the next
+    /// command; the next `terminal` result says so once. `false` when it was already the one, or
+    /// when the session is not loaded and `load` is false (a turn's start sets it then).
+    pub fn set_python_activation(
+        &self,
+        session_id: &str,
+        activation: Option<athena_tools::PythonActivation>,
+        load: bool,
+    ) -> Result<bool> {
+        let open = if load {
+            self.open(session_id)?
+        } else {
+            match self.loaded(session_id) {
+                Some(open) => open,
+                None => return Ok(false),
+            }
+        };
+        Ok(open.tools.set_python(activation))
+    }
+
+    /// Why the thread's Python environment could not be activated in the agent's shell (a
+    /// session not loaded has tried nothing).
+    pub fn python_activation_error(&self, session_id: &str) -> Option<String> {
+        self.loaded(session_id)?.tools.python_error()
+    }
+
     pub fn yolo(&self, session_id: &str) -> bool {
         self.loaded(session_id)
             .is_some_and(|open| open.tools.yolo())

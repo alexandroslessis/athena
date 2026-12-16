@@ -286,6 +286,7 @@ pub fn bind_all(cx: &mut App) {
     crate::thread::find::bind(cx);
     crate::thread::composer::view::bind(cx);
     crate::thread::branch_menu::bind(cx);
+    crate::thread::python_menu::bind(cx);
     // After the global bindings: the terminal takes some of them back for the shell.
     crate::terminal::bind(cx);
 }
@@ -479,8 +480,13 @@ mod tests {
         // region that has the focus (CP10.7): the sidebar filters its threads, Settings searches
         // its pages, elsewhere the thread's find bar opens. GPUI Kit's text fields bind it to
         // their own search, which only its code editors have: in ours it goes on up as
-        // `input::Search`, and the thread view answers that with its find bar too.
+        // `input::Search`, and the thread view answers that with its find bar too. While the
+        // Python environment list is open, `Ctrl+Shift+A` is its "Add Virtual Environment", as
+        // Zed binds `toolchain::AddToolchain` in its toolchain selector (CP11.4); the palette's
+        // key works everywhere else.
         let allowed = [
+            r#"Ctrl+Shift+A in Identifier("PythonMenu"): python_menu::AddVirtualEnvironment"#,
+            r#"Ctrl+Shift+A in Descendant(Identifier("PythonMenu"), Identifier("Input")): python_menu::AddVirtualEnvironment"#,
             r#"Ctrl+F in Identifier("Input"): input::Search"#,
             r#"Ctrl+N in Identifier("CommandPalette"): command_palette::SelectNext"#,
             r#"Ctrl+P in Identifier("CommandPalette"): command_palette::SelectPrevious"#,

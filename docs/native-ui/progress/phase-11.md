@@ -542,3 +542,261 @@ Tests (`CARGO_TARGET_DIR=target/claude`):
   every story's image without comparing, and those two render within the per-channel tolerance
   (8) but not byte for byte, so their files change though nothing differs.
 - Rerun: `native check: all ok` (tests, snapshots, names, docs).
+
+## CP11.4 — The Python environment selector
+Model: Opus 5.5 (subagent)
+
+### What changed
+
+1. **pet's locators, copied** (`crates/core/src/python_env/pet/`: `mod.rs`, `pyvenv_cfg.rs`,
+   `uv.rs`, `venv.rs`, `conda.rs`; MIT headers, `vendor/SOURCES.md`, `THIRD_PARTY_NOTICES.md`,
+   `licenses/MIT-python-environment-tools.txt`). uv (project and workspace), venv, virtualenv and
+   conda, Windows only; `find(workspaces, search)` and `resolve(path, search)`. The search's
+   variables, home and machine-wide folders come from a `Search` value: `Search::from_process()`
+   in the app, `Search::isolated(home, vars)` in tests (no machine folders, nothing of the user's).
+   No dependency on pet; no code of Zed's (GPL) copied.
+2. **Zed's list, sort, names and scopes** (`python_env/mod.rs`): the workspace folders (subproject
+   and its parents to the root), the sort (root `.venv` file, nearness, `ENV_PRIORITY_LIST`,
+   `CONDA_PREFIX`, executable path; duplicates dropped), "Python <version> (<name>; <kind>)",
+   Zed's kind labels, Global / Project / Subproject with Zed's descriptions, the placeholder, the
+   subproject (nearest `pyproject.toml`), the row's visibility rule (step 1; the tracked-`.py` part
+   through CP10.10's cached listing, `paths::has_listed_extension`), activation lines per shell.
+3. **Side file** `python-envs.json` (`python_env/store.rs`): the choice per project root and
+   subproject, and the added environments with their scope (rule 4; no schema change).
+4. **Core calls** (`python_env/api.rs`): `python_row`, `python_menu`, `python_choose`,
+   `python_resolve`, `python_add`, `python_remove`, `python_terminal_lines`; the default (step 5)
+   chosen and kept on the first read. A turn's start (`turns.rs`) hands the chosen environment to
+   the session's shell.
+5. **Agent shell** (`crates/tools/src/shell_python.rs`, `shell.rs`; `Runtime::set_python_activation`):
+   Git Bash sources the activation once before the next command (a changed choice restarts the
+   persistent shell first, so no old `PATH` is left); PowerShell (and `low`) prepends it to every
+   command. A failed activation is kept and the command still runs. The next terminal result
+   carries a one-time `python` field: "The terminal now runs in the Python environment …".
+6. **Panel terminals** (`model/backend.rs`): each new terminal types the activation line after it
+   starts.
+7. **The row and menu** (`thread/details.rs`, new `thread/python_menu.rs`): CP11.3's split row
+   (`details-python`, Package icon), "No virtual environment", the warning under it; the picker
+   (filter with Zed's placeholder, added ones first with their scope and a bin, found ones, the
+   path relative to the root as `.\…`, the chosen one checked and highlighted on open), the footer
+   "Add Virtual Environment" (`Ctrl+Shift+A`, as Zed's `toolchain::AddToolchain`), the add flow
+   (path or Browse…, Next = resolve, then name and scope, Add; `Escape` steps back).
+8. **Story** `python-selector` (`gallery/details.rs`), T3 light and dark: row, none, warning, open,
+   hover-chevron, filtered, add-path (nothing there), add-name (three scopes).
+9. **Docs**: the user guide's thread details page (`docs/user/projects-and-threads.md`, with the
+   known limits), FEATURES.md, the module table in docs/native-ui/README.md.
+
+### What runs, and when (security)
+
+- **Discovery and resolve run nothing.** They read files only (`pyvenv.cfg`, `pyproject.toml`,
+  `conda-meta\*.json`, `conda-meta\history`, `environments.txt`, `.condarc`) and list folders.
+  pet runs an interpreter to identify one it does not know; this copy never does (an unknown one
+  is reported with no kind or version). Versions come from `pyvenv.cfg` and conda's records.
+  Nothing is run when the details card opens, the list opens, or a path is resolved.
+- **Activation runs code from the environment**, and only then:
+  - In the agent's shell, before the first command of the next turn (and before the next command
+    after a change mid-turn): `. '<env>\Scripts\activate.ps1'` (PowerShell), `source
+    '<env>/Scripts/activate'` (Git Bash), or for conda the manager's hook (`& '<conda.exe>'
+    'shell.powershell' 'hook'`, then `conda activate '<name>'`). A venv's activate script lives in
+    the environment, which can be inside the project folder: choosing it runs a script from that
+    folder. The default choice (step 5) means **an environment found in the project is activated
+    without the user picking it**, as Zed does. This is the same trust as the agent running
+    `python` there itself, and it runs in the same process as the agent's commands: under the
+    `low` sandbox at Low integrity, like every command. The path policy governs the file tools,
+    not the shell, so it neither allows nor blocks this. The agent's PowerShell starts with
+    `-NoProfile -ExecutionPolicy Bypass` (checked), so the user's profile and policy are neither
+    used nor changed; Git Bash starts as before.
+  - In each new panel terminal: the same line typed into the user's own shell (their profile and
+    execution policy apply; a `Restricted` policy shows PowerShell's error in the terminal).
+  - Never: the user's PowerShell profile, `conda init`, or any environment's contents are written.
+  - Background processes the agent starts are not activated.
+- Tests use scratch folders only (`athena_testdir`), fake installs, `Search::isolated`; no
+  network.
+
+### Open questions built to the plan's answer
+
+Q3, Q4, Q6 and Q7 belong to CP11.5, CP11.8, CP11.9 and CP11.10; none touches this checkpoint.
+
+### Deviations from the plan and from Zed
+
+- **"The next turn's environment note"**: the runtime has no per-turn environment note. Instead
+  the first terminal result after an activation has a `python` field naming it (or the failure);
+  the system prompt and past messages are untouched (rule 6).
+- **Activation "at session start"**: at the next turn's start (the session is loaded then), not
+  when a thread is opened; a choice made while the session is loaded applies before its next
+  command.
+- **Conda**: Zed runs `conda activate <name>` and relies on `conda init`. Here the full manager
+  path runs its shell hook first (`shell.powershell hook`, `shell.bash hook`; mamba and micromamba
+  `shell hook --shell …`), so `conda init` is not needed; cmd uses `<install>\condabin\conda.bat
+  activate`. Zed's rule kept: no activation when the name cannot be quoted, never `base` as a
+  fallback.
+- **Add flow**: Zed opens a path browser; here a path field (interpreter or folder) with a
+  Browse… folder dialog, then Next. The Subproject scope is disabled outside a subproject.
+- Kinds out of scope (Poetry, Pipenv, pyenv, pixi, global installs, uv-managed interpreters, a
+  `PATH` search) are kept in `Kind` with Zed's order, not searched.
+- ACP and other front ends get the activation once a choice is stored (the row's read stores the
+  default); a turn start reads the stored choice only, it does not search.
+
+### Tests
+
+- `cargo build --workspace --locked`: ok.
+- `cargo test -p athena_core`: 309 passed, 2 ignored (23 new in `python_env`: the copied
+  locators' tests, a uv project, a uv workspace member, venv / virtualenv / conda order and names,
+  `environments.txt` and `CONDA_PREFIX`, a root `.venv` file, an isolated search finding nothing,
+  activation lines per shell and the quoting refusals, resolve and the suggested scope, the row's
+  visibility, the default kept, added ones by scope, the terminal lines).
+- `cargo test -p athena_tools`: 425 passed, 1 failed (`sandbox::tests::msys_programs_do_not_start_at_low`,
+  the known red test), 3 ignored. New: `shell_python` unit tests and `shell_python_tests` (a
+  PowerShell activation makes `python` and `VIRTUAL_ENV` the chosen ones; a failed activation is
+  told and the command still runs; Git Bash activates once and restarts on a change).
+- `cargo test -p athena_memory -p athena_store -p athena_prompts -p athena_llm -p athena_agent`: ok.
+- `cargo test -p athena_runtime --test turns`: 263 passed, 7 ignored (new:
+  `the_threads_python_environment_is_active_for_the_turns_commands`); `--lib`: 263 passed.
+- `cargo test -p athena-acp`: 90 + 68 passed.
+- Native (`cargo test -p athena --lib`, in check.ps1): new card tests in `header_tests.rs` (row
+  visibility, list order / opening at the chosen one / Enter chooses, the add flow, the bin, the
+  warning), `python_menu` unit tests, and the story test (every state, both themes).
+- `scripts/check-names.ps1`, `scripts/check-docs.ps1`: ok.
+- `scripts/native/check.ps1`, first run: one failure in this diff,
+  `keymap::tests::no_text_field_or_list_takes_a_commands_key`: the list's `Ctrl+Shift+A` (Zed's
+  key for AddToolchain in its selector) shadows "Show all actions" while the list has the focus.
+  Kept Zed's key and added the two bindings to the test's allow-list, with the reason, as the
+  palette's and finder's list keys are (see "For the reviewer"). Rerun: layout tests (1060 in
+  `athena --lib`) pass, names and docs checks pass; `FAILED (snapshots)` only for the two new
+  stories without a baseline, below.
+
+### Snapshot differences (not accepted)
+
+In `C:\Users\alexandros\repos\athena-n11\target\claude\snapshots\`:
+
+- `python-selector-t3-light` (new story; states row, none, warning, open, hover-chevron, filtered,
+  add-path, add-name): `python-selector-t3-light.actual.png`
+- `python-selector-t3-dark` (new): `python-selector-t3-dark.actual.png`
+
+No other story differs: the `thread-details` and `branch-selector` fixtures are not Python
+projects, so their cards have no Python row. No image was looked at by the implementer.
+
+### For the reviewer
+
+- The new story's images are unseen: check that the open list and the add steps fit the frame, the
+  path line under each name reads as muted, the warning wraps, and the disabled Subproject scope
+  is visibly disabled where it applies (in `add-name` it is enabled: the fixture says the path is
+  in a subproject).
+- `Ctrl+Shift+A` inside the list (Zed's) shadows the palette's "Show all actions" there; the
+  keymap test's allow-list now names it. The alternative is another key (Zed's Linux keymap also
+  has `Ctrl+K Ctrl+M`).
+- Security: the default choice activates an environment found inside the project (its
+  `activate.ps1` runs in the agent's shell) without the user picking it, as Zed does in its
+  terminals. If that is too much trust, the default could be shown but not activated until
+  picked. See "What runs".
+- Conda activation through the full manager path and its hook differs from Zed's plain
+  `conda activate` (Zed counts on `conda init`); unverified against a real conda install (tests
+  use fake ones; the hook command lines are unit-tested only).
+- Git Bash: a changed choice restarts the persistent shell (loses its `cd` and variables), as the
+  only clean way to drop the old environment's `PATH`.
+- The activation in a panel terminal is typed after spawn; a slow profile may echo it before the
+  prompt appears.
+- `is_python_project` uses CP10.10's cached listing (5 s); a first `.py` file added within those
+  seconds shows the row only on the next read.
+- `python_row` stores the default on its first read, so opening a thread writes
+  `python-envs.json`; the agent's shell is handed it only from the next turn's start.
+
+### Checklist for the user
+
+1. Open a thread whose project has a `.venv` (made by `uv venv` or `python -m venv`): the details
+   card shows a Python row under the branch, e.g. `Python 3.12.7 (myproj; uv)`.
+2. Click it: the list opens with a filter ("Select a virtual environment for the project root…"),
+   the chosen one checked, each row with its path (`.\.venv\Scripts\python.exe`). If you use
+   conda, your conda environments are listed too.
+3. Pick another and send a message asking the agent to run `python -c "import sys; print(sys.prefix)"`:
+   it prints the chosen environment's folder. The terminal result says the terminal now runs in it.
+4. Open a terminal in the panel: it activates the chosen environment (the prompt shows its name).
+5. In the list, click **Add Virtual Environment** (or `Ctrl+Shift+A`): type a path to an
+   environment folder, **Next**, give it a name, pick **Project**, **Add**: it is listed first with
+   a bin; the bin removes it.
+6. A project without Python: no Python row.
+
+### Visual check (Haiku 5.5)
+
+Both PNGs were cropped into their eight story cells and viewed at full size, except the first and second cells of each theme (row, none), which were checked at overview scale only. Magenta below the cards is the harness backdrop, as in the branch-selector baselines.
+
+- python-selector-t3-light, row (cell 1): expected — "Python 3.12.7 (athena; uv)" row under "main" and above "Push", icon and chevron aligned, no clipping.
+- python-selector-t3-light, none (cell 2): expected — "No virtual environment" fits its row, checked at overview scale.
+- python-selector-t3-light, warning (cell 3): unexpected — the orange text under the row (about 4 lines) shows raw PowerShell stderr ("conda : The term 'conda' is not recognized ..."), too technical for a user-facing warning; it does not clip.
+- python-selector-t3-light, open (cell 4): expected — popover below the row, filter placeholder at top, checked "Python 3.12.7" row, trash and "Project" on "Tools env", muted paths, "Add Virtual Environment" bottom right.
+- python-selector-t3-light, hover chevron (cell 5): expected — row background and chevron box visibly highlighted, matching the branch baseline's hover.
+- python-selector-t3-light, filtered (cell 6): expected — "conda" in the filter, two Conda rows with paths, first row highlighted, footer button aligned.
+- python-selector-t3-light, add-path (cell 7): unexpected — the placeholder "Select Virtual Environment Path" sits beside Browse… and Next while the path "C:\Users\me\nowhere" is typed above it, so it is unclear which line is the input; red error below wraps cleanly.
+- python-selector-t3-light, add-name (cell 8): expected — name, three scopes with descriptions inline, Project row highlighted, blue Add bottom right, nothing clipped.
+- python-selector-t3-dark, row (cell 1): expected — same layout as light, contrast fine, checked at overview scale.
+- python-selector-t3-dark, none (cell 2): expected — "No virtual environment" readable, checked at overview scale.
+- python-selector-t3-dark, warning (cell 3): unexpected — same raw PowerShell stderr text in amber, readable, but not a user-facing message.
+- python-selector-t3-dark, open (cell 4): expected — dark popover, selected row and muted paths readable, footer button outlined and aligned.
+- python-selector-t3-dark, hover chevron (cell 5): expected — hover state visible, chevron box separated.
+- python-selector-t3-dark, filtered (cell 6): expected — filter text and conda rows legible, footer button fits.
+- python-selector-t3-dark, add-path (cell 7): unexpected — same placeholder-beside-buttons ambiguity as the light theme; red error is readable.
+- python-selector-t3-dark, add-name (cell 8): expected — scopes readable, blue Add button contrasts, no clipping.
+
+Count: 12 expected, 4 unexpected. The two unexpected items to act on: the raw stderr in the warning (wording), and the add-path placeholder shown next to the buttons while the field has a value.
+
+### Review (Opus 5.5)
+
+Verdict: **accepted**, with the fixes below. `main` had not moved (merge base `0ab727e`); no
+merge. `/code-review` was not run on the working tree; the pass below is by hand, against Zed at
+`dae18d9` and pet at `ecd5ad65`.
+
+What runs, and when (checked):
+
+- Discovery, the menu and resolve spawn nothing: no `Command` or process call anywhere in
+  `python_env/`; versions come from `pyvenv.cfg` and conda's records. Confirmed.
+- Activation runs only inside `ShellSession::run`, i.e. only as the prelude of a `terminal`
+  command that already passed the approval gate (`check_command_noted`), in the same process and
+  so under the same sandbox (`low`: Low integrity, PowerShell). Manual and Plan ask about every
+  command, so there nothing activates before the user approves a command; but the approval card
+  shows the agent's command only, not that the environment's `activate.ps1` (or a conda
+  manager's hook) runs first. In Accept edits, Auto and Yolo an unflagged command runs at once,
+  and with it the activation. Background processes, subagents and scripts never activate. The
+  path policy covers the file tools, not the shell, so it does not apply (as the note says).
+- **Decision left for the user (the plan settles it as Zed's, I did not change it):** with nothing
+  chosen, opening a thread whose project has a `.venv` (or a conda env whose files name a manager)
+  chooses it, and the next approved or unflagged command runs that environment's activation
+  script, from inside an untrusted repository, without the user ever picking it; each new panel
+  terminal does the same in the user's own shell. Zed does the same (its worktree trust does not
+  gate terminal activation). Options if that is too much: show the default but activate only once
+  picked, or name the activation on the approval card.
+
+Fixes:
+
+- **Fixed: PowerShell quoting could be broken out of.** PowerShell ends a single-quoted string at
+  any of `'` `‘` `’` `‚` `‛`; only `'` was doubled, so a conda name or a path holding `’` ran the
+  rest of the line as code (checked with `powershell.exe`: `'p’; Write-Output pwned; ’'` runs
+  `Write-Output`). All five are doubled now, in `python_env::Shell::quote` and in the tools'
+  `powershell_quote` (the activation log, the `Set-Location` of every command). Test: a name with
+  `’`, `‘`, `$` and a backtick, both shells; a control character still refuses. Bash (`'\''`),
+  cmd (refuses `"` `%` `!`) and the no-name conda rule (no activation, never `base`) were right.
+- **Fixed: the warning was PowerShell's whole error record.** The prelude now keeps
+  `$_.Exception.Message` (no "At line:…", "CategoryInfo" lines); it stays bounded (6 lines, 600
+  characters, a scrolling box). The story's text matches.
+- **Fixed: the add-path step's ambiguity.** "Select Virtual Environment Path" (Zed's prompt) is
+  now the step's title above the field; the button row holds Browse… and Next (and "Resolving…"
+  while it runs). Looked at full size, both themes.
+
+Judged and kept: the one-time `python` field in the next terminal result (no per-turn note exists;
+nothing past is rewritten, rule 6); activation at the next turn's start (sessions load then);
+`Ctrl+Shift+A` inside the list (Zed's key, scoped to the list's context, the allow-list entry
+names it like the palette's own); conda by full manager path plus its hook (unverified against a
+real install, as said; the lines are unit-tested). Zed's list, sort (`.venv` file, the
+`SubprojectDistance` with `Reverse`, `ENV_PRIORITY_LIST`, `CONDA_PREFIX`, executable), names,
+workspace folders and default (`active_toolchain.rs`: first non-Global added, else first found,
+written) match. `python-envs.json` behaves as `archive.json`: a corrupt file reads as empty and is
+replaced on the next change; two processes (app and `athena-acp`) on one data folder can overwrite
+each other's last change, as with the other side files. No schema change. Blocking work: the row,
+menu and choice run in `background_spawn`; the turn-start hook is on the already-blocking submit
+path. Tests use `Search::isolated` and scratch folders; native tests with a real core use folders
+with no Python, so no search runs.
+
+Tests: `cargo build --workspace --locked` ok; `athena_core` 309 passed; `athena_tools` 425 passed,
+1 failed (the known `msys_programs_do_not_start_at_low`); `athena_runtime` 263 + 263 passed;
+`athena-acp` 90 + 68 passed; `scripts/native/check.ps1`: layout tests, names and docs ok, snapshots
+failed only for the two new `python-selector` stories, accepted after a full-size look (row,
+warning, open list, filtered, add-path, add-name; light and dark); every other baseline the update
+rewrote was restored; the rerun is "native check: all ok".

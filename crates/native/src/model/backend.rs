@@ -73,6 +73,8 @@ use crate::thread::composer::mention::{CommandOrigin, CommandSpec, Suggestion};
 use crate::thread::data::{Attachment, FileChip, HistoryItem, HistoryPage, items_from_entries, page};
 use crate::terminal::{fixture::FixturePty, session::Pty};
 use athena_core::git::{Branches, DeleteError};
+use athena_core::python_env::api::{PythonMenu, PythonResolved, PythonRow};
+use athena_core::python_env::{Scope as PythonScope, Toolchain};
 
 use crate::thread::change_kinds::Breakdown;
 use crate::thread::header_data::{Exported, GitState, GitSummary, HeaderInfo};
@@ -195,6 +197,45 @@ pub trait Backend: Send + Sync + 'static {
         Err(DeleteError::Failed(
             "Deleting a branch is not available here.".to_string(),
         ))
+    }
+    /// The thread details' Python row (CP11.4, `athena_core::python_env`): whether it shows, the
+    /// chosen environment (the default is picked and kept the first time), and the agent shell's
+    /// activation failure. Blocking (the search runs when nothing is chosen yet).
+    fn python_row(&self, _session: &str) -> Result<PythonRow, String> {
+        Ok(PythonRow::default())
+    }
+    /// The Python menu's lists: the added environments with their scope, then the ones found.
+    /// Blocking (the search).
+    fn python_menu(&self, _session: &str) -> Result<PythonMenu, String> {
+        Err("Python environments are not available here.".to_string())
+    }
+    /// Chooses the thread's Python environment (`None`: none); the agent's shell activates it
+    /// before its next command. Blocking.
+    fn python_choose(&self, _session: &str, _toolchain: Option<&Toolchain>) -> Result<(), String> {
+        Err("Python environments are not available here.".to_string())
+    }
+    /// Resolves a path the user gave in "Add Virtual Environment" (files only; nothing runs).
+    fn python_resolve(&self, _session: &str, _path: &str) -> Result<PythonResolved, String> {
+        Err("Python environments are not available here.".to_string())
+    }
+    /// Adds a resolved environment with a name and a scope (it is not chosen).
+    fn python_add(
+        &self,
+        _session: &str,
+        _toolchain: Toolchain,
+        _name: &str,
+        _scope: PythonScope,
+    ) -> Result<Toolchain, String> {
+        Err("Python environments are not available here.".to_string())
+    }
+    /// Removes an added environment (the menu's trash button).
+    fn python_remove(
+        &self,
+        _session: &str,
+        _toolchain: &Toolchain,
+        _scope: PythonScope,
+    ) -> Result<(), String> {
+        Err("Python environments are not available here.".to_string())
     }
     /// Pushes the thread's branch to the upstream it already has (that branch only, never forced,
     /// no tags; see `athena_core::git_review::push_upstream`); what happened, or why it failed. The thread details' "Push" row (CP8.2). Talks to the network:
@@ -856,6 +897,18 @@ pub struct CoreBackend {
 }
 
 impl CoreBackend {
+    /// Types the thread's Python environment's activation into a new terminal (CP11.4, as Zed's
+    /// terminal does): one line, run by the shell when it is ready (the input waits in the
+    /// console). Nothing when none is chosen or the shell has no script for it.
+    fn activate_python(&self, session: &str, pty: &dyn Pty) {
+        let lines = self.core.python_terminal_lines(session, &pty.name());
+        if lines.is_empty() {
+            return;
+        }
+        let joiner = if pty.name().to_lowercase().starts_with("cmd") { " & " } else { "; " };
+        pty.write(format!("{}\r", lines.join(joiner)).as_bytes());
+    }
+
     /// The thread's folder, for the branch calls: one on disk, and not a scratch folder (git
     /// would find whatever repository lies above the data folder, as in [`Backend::checkout`]).
     fn repo_folder(&self, session: &str) -> Result<PathBuf, String> {
@@ -1877,7 +1930,9 @@ impl Backend for CoreBackend {
         rows: u16,
     ) -> Result<Arc<dyn Pty>, String> {
         let folder = panel_backend::project_folder(&self.core, session, dir)?;
-        crate::terminal::session::spawn_core(&self.terminals, &folder, cols, rows)
+        let pty = crate::terminal::session::spawn_core(&self.terminals, &folder, cols, rows)?;
+        self.activate_python(session, pty.as_ref());
+        Ok(pty)
     }
 
     fn open_folder(&self, session: &str, editor: Option<Editor>) -> Result<String, String> {
@@ -1905,6 +1960,48 @@ impl Backend for CoreBackend {
     fn delete_branch(&self, session: &str, name: &str, force: bool) -> Result<(), DeleteError> {
         let folder = self.repo_folder(session).map_err(DeleteError::Failed)?;
         athena_core::git::delete_branch(&folder, name, force)
+    }
+
+    fn python_row(&self, session: &str) -> Result<PythonRow, String> {
+        self.core.python_row(session).map_err(|e| format!("{e:#}"))
+    }
+
+    fn python_menu(&self, session: &str) -> Result<PythonMenu, String> {
+        self.core.python_menu(session).map_err(|e| format!("{e:#}"))
+    }
+
+    fn python_choose(&self, session: &str, toolchain: Option<&Toolchain>) -> Result<(), String> {
+        self.core
+            .python_choose(session, toolchain)
+            .map_err(|e| format!("{e:#}"))
+    }
+
+    fn python_resolve(&self, session: &str, path: &str) -> Result<PythonResolved, String> {
+        self.core.python_resolve(session, path)
+    }
+
+    fn python_add(
+        &self,
+        session: &str,
+        toolchain: Toolchain,
+        name: &str,
+        scope: PythonScope,
+    ) -> Result<Toolchain, String> {
+        self.core
+            .python_add(session, toolchain, name, scope)
+            .map_err(|e| format!("{e:#}"))
+    }
+
+    fn python_remove(
+        &self,
+        session: &str,
+        toolchain: &Toolchain,
+        scope: PythonScope,
+    ) -> Result<(), String> {
+        self.core
+            .python_remove(session, toolchain, scope)
+            .map(|_| ())
+            .map_err(|e| format!("{e:#}"))
     }
 
     fn editors(&self, refresh: bool) -> Vec<EditorChoice> {
@@ -1938,7 +2035,9 @@ impl Backend for CoreBackend {
             .session(session)
             .map_err(|e| format!("{e:#}"))?
             .ok_or_else(|| "This thread is not in the store.".to_string())?;
-        crate::terminal::session::spawn_core(&self.terminals, &record.cwd, cols, rows)
+        let pty = crate::terminal::session::spawn_core(&self.terminals, &record.cwd, cols, rows)?;
+        self.activate_python(session, pty.as_ref());
+        Ok(pty)
     }
 
     fn terminals_close_all(&self) {
@@ -2030,6 +2129,8 @@ pub struct FixtureBackend {
     folder_ops: Mutex<Vec<String>>,
     push_failure: Mutex<Option<String>>,
     branches: Mutex<FixtureBranches>,
+    /// The Python row and menu's fake data and what was asked of them (CP11.4).
+    python: Mutex<FixturePython>,
     /// The editors "found on this machine" (Zed and VS Code unless a test or story sets others)
     /// and how many times they were looked for again.
     found_editors: Mutex<(Vec<EditorChoice>, usize)>,
@@ -2093,6 +2194,17 @@ pub enum ThreadOp {
     Branch { session: String, through_row: usize },
 }
 
+/// The fixture's Python environments and what was asked of them. The row is hidden until a test
+/// or story gives some ([`FixtureBackend::set_python`]).
+#[derive(Default)]
+pub struct FixturePython {
+    row: PythonRow,
+    menu: PythonMenu,
+    ops: Vec<String>,
+    /// What "Add Virtual Environment" resolves a path to (else: "nothing there").
+    resolved: Option<PythonResolved>,
+}
+
 /// The fixture's branches and what was asked of them.
 #[derive(Default)]
 pub struct FixtureBranches {
@@ -2147,6 +2259,7 @@ impl FixtureBackend {
                 list: Self::sample_branches(),
                 ..FixtureBranches::default()
             }),
+            python: Mutex::default(),
             found_editors: Mutex::new((vec![EditorChoice::zed(), EditorChoice::vs_code()], 0)),
             settings: Arc::new(crate::settings::fixture::FixtureSettings::sample()),
         })
@@ -2181,6 +2294,72 @@ impl FixtureBackend {
     /// The branches the fixture lists from now on (the default is [`Self::sample_branches`]).
     pub fn set_branches(&self, branches: Branches) {
         self.branches.lock().unwrap_or_else(|e| e.into_inner()).list = branches;
+    }
+
+    /// The Python row and menu from now on (the row shows when `row.visible`).
+    pub fn set_python(&self, row: PythonRow, menu: PythonMenu) {
+        let mut python = self.python.lock().unwrap_or_else(|e| e.into_inner());
+        python.row = row;
+        python.menu = menu;
+    }
+
+    /// What "Add Virtual Environment" resolves any path to.
+    pub fn set_python_resolved(&self, resolved: Option<PythonResolved>) {
+        self.python.lock().unwrap_or_else(|e| e.into_inner()).resolved = resolved;
+    }
+
+    /// The Python calls that reached the fixture (`choose t1 <name>`, `add t1 <name> Project`,
+    /// `remove t1 <name>`, `resolve t1 <path>`).
+    pub fn python_ops(&self) -> Vec<String> {
+        self.python.lock().unwrap_or_else(|e| e.into_inner()).ops.clone()
+    }
+
+    /// A sample: a uv project's environment chosen, one added for the project, a conda one.
+    pub fn sample_python() -> (PythonRow, PythonMenu) {
+        let toolchain = |name: &str, path: &str, kind| Toolchain {
+            name: name.to_string(),
+            path: path.to_string(),
+            environment: athena_core::python_env::Environment {
+                kind: Some(kind),
+                executable: Some(PathBuf::from(path)),
+                ..Default::default()
+            },
+        };
+        use athena_core::python_env::Kind;
+        let uv = toolchain(
+            "Python 3.12.7 (athena; uv)",
+            r"C:\Users\me\code\athena\.venv\Scripts\python.exe",
+            Kind::Uv,
+        );
+        let tools = toolchain(
+            "Tools env",
+            r"C:\Users\me\code\athena\tools\env\Scripts\python.exe",
+            Kind::Venv,
+        );
+        let conda = toolchain(
+            "Python 3.11.9 (ml; Conda)",
+            r"C:\Users\me\miniconda3\envs\ml\python.exe",
+            Kind::Conda,
+        );
+        let base = toolchain(
+            "Python 3.12.2 (base; Conda)",
+            r"C:\Users\me\miniconda3\python.exe",
+            Kind::Conda,
+        );
+        let row = PythonRow {
+            visible: true,
+            active: Some(uv.clone()),
+            warning: None,
+        };
+        let menu = PythonMenu {
+            placeholder: "Select a virtual environment for the project root…".into(),
+            root: r"C:\Users\me\code\athena".into(),
+            subproject: String::new(),
+            added: vec![(tools, PythonScope::Project)],
+            found: vec![uv.clone(), conda, base],
+            active: Some(uv),
+        };
+        (row, menu)
     }
 
     /// The branch calls that reached the fixture, in order (`switch t1 main`, `create t1 x`,
@@ -3445,6 +3624,63 @@ impl Backend for FixtureBackend {
             return Err(DeleteError::NotMerged);
         }
         branches.list.branches.retain(|b| b.name != name);
+        Ok(())
+    }
+
+    fn python_row(&self, _session: &str) -> Result<PythonRow, String> {
+        Ok(self.python.lock().unwrap_or_else(|e| e.into_inner()).row.clone())
+    }
+
+    fn python_menu(&self, session: &str) -> Result<PythonMenu, String> {
+        let mut python = self.python.lock().unwrap_or_else(|e| e.into_inner());
+        python.ops.push(format!("list {session}"));
+        Ok(python.menu.clone())
+    }
+
+    fn python_choose(&self, session: &str, toolchain: Option<&Toolchain>) -> Result<(), String> {
+        let mut python = self.python.lock().unwrap_or_else(|e| e.into_inner());
+        let name = toolchain.map_or("none".to_string(), |t| t.name.clone());
+        python.ops.push(format!("choose {session} {name}"));
+        python.row.active = toolchain.cloned();
+        python.menu.active = toolchain.cloned();
+        Ok(())
+    }
+
+    fn python_resolve(&self, session: &str, path: &str) -> Result<PythonResolved, String> {
+        let mut python = self.python.lock().unwrap_or_else(|e| e.into_inner());
+        python.ops.push(format!("resolve {session} {path}"));
+        python
+            .resolved
+            .clone()
+            .ok_or_else(|| format!("No Python environment was found at {path}."))
+    }
+
+    fn python_add(
+        &self,
+        session: &str,
+        mut toolchain: Toolchain,
+        name: &str,
+        scope: PythonScope,
+    ) -> Result<Toolchain, String> {
+        let mut python = self.python.lock().unwrap_or_else(|e| e.into_inner());
+        python.ops.push(format!("add {session} {name} {}", scope.label()));
+        toolchain.name = name.to_string();
+        python.menu.added.push((toolchain.clone(), scope));
+        Ok(toolchain)
+    }
+
+    fn python_remove(
+        &self,
+        session: &str,
+        toolchain: &Toolchain,
+        scope: PythonScope,
+    ) -> Result<(), String> {
+        let mut python = self.python.lock().unwrap_or_else(|e| e.into_inner());
+        python.ops.push(format!("remove {session} {}", toolchain.name));
+        python
+            .menu
+            .added
+            .retain(|(t, s)| !(t.same(toolchain) && *s == scope));
         Ok(())
     }
 

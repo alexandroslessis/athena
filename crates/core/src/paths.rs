@@ -513,6 +513,16 @@ fn files_of(root: &Path) -> Arc<Files> {
     files
 }
 
+/// Whether the folder's listing (git's files, else the walk) has a file ending in `.<ext>`: the
+/// details card's Python row asks (CP11.4). The listing is the `@` menu's, cached the same way.
+pub(crate) fn has_listed_extension(root: &Path, ext: &str) -> bool {
+    let suffix = format!(".{}", ext.to_lowercase());
+    files_of(root)
+        .kept
+        .iter()
+        .any(|file| file.to_lowercase().ends_with(&suffix))
+}
+
 fn read_files(root: &Path) -> Files {
     let (ok, out) = git::git(
         root,

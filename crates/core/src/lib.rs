@@ -68,6 +68,7 @@ pub mod project_data;
 pub mod project_path;
 pub mod projects;
 pub mod providers;
+pub mod python_env;
 pub mod questions;
 pub mod sessions;
 pub mod settings;
@@ -131,6 +132,11 @@ pub struct Core {
     branch_keys: Mutex<HashMap<String, String>>,
     /// Projects' icons and folderless members (`projects.json`, `project_data.rs`).
     project_data: Arc<project_data::ProjectData>,
+    /// Each thread's Python environment and the added ones (`python-envs.json`, CP11.4).
+    python_envs: python_env::store::PythonEnvs,
+    /// What the Python search reads (`None`: this process's variables and the machine's
+    /// folders; a test gives its own, `python_env::api`).
+    python_search: Mutex<Option<python_env::Search>>,
 }
 
 impl Core {
@@ -160,6 +166,8 @@ impl Core {
             archive: archive::Archive::load(&data_dir),
             config: Arc::new(config::ConfigRecord::load(&data_dir)),
             project_data,
+            python_envs: python_env::store::PythonEnvs::load(&data_dir),
+            python_search: Mutex::default(),
             actions: Arc::default(),
             models: Default::default(),
             generation: usage::Generation::load(&data_dir),

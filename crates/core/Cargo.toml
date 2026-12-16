@@ -24,6 +24,13 @@ sha2 = "0.10"
 # The update check and download (`update.rs`): GitHub's API over HTTPS. The workspace's reqwest.
 reqwest.workspace = true
 portable-pty = "0.9"
+# The Python environment search (`python_env/pet/`, copied from python-environment-tools):
+# `pyproject.toml`, `.condarc`, uv workspace members and the version lines. All already in
+# Cargo.lock (athena_tools uses the first three).
+regex.workspace = true
+serde_yaml = "0.9"
+toml = "0.9"
+glob = "0.3.4"
 athena_agent.workspace = true
 athena_llm.workspace = true
 athena_memory.workspace = true

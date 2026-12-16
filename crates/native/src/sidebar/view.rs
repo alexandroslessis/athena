@@ -27,8 +27,6 @@ pub enum SidebarEvent {
     ToggleSidebar,
     /// The search row (Ctrl+K).
     OpenPalette,
-    OpenSettings,
-    OpenUsage,
     /// The remembered part changed (a folder closed, a colour picked): write it down.
     PrefsChanged(Prefs),
     /// The project dialog opened or closed (the workspace draws it over the window).

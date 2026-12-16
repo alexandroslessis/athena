@@ -419,20 +419,27 @@ fn folder_dot(threads: &[&ThreadItem], marks: &Marks<'_>) -> Option<FolderDot> {
     }
 }
 
-/// A thread's age as t3code's rows say it: `now`, `5m`, `3h`, `2d`.
+/// A thread's age as t3code's rows say it: `now`, `5m`, `3h`, `2d`; from 30 days on months
+/// (`2mo`), from 12 months on years (`1y`). A month is 30 days and a year 12 months (360 days),
+/// so the two steps meet without a gap. `m` already means minutes, hence `mo` (CP10.9, Q1).
 pub fn relative_time(now_ms: i64, then_ms: i64) -> String {
     let seconds = (now_ms - then_ms).max(0) / 1000;
     let minutes = seconds / 60;
     let hours = minutes / 60;
     let days = hours / 24;
+    let months = days / 30;
     if seconds < 60 {
         "now".to_string()
     } else if minutes < 60 {
         format!("{minutes}m")
     } else if hours < 24 {
         format!("{hours}h")
-    } else {
+    } else if days < 30 {
         format!("{days}d")
+    } else if months < 12 {
+        format!("{months}mo")
+    } else {
+        format!("{}y", months / 12)
     }
 }
 
@@ -854,6 +861,18 @@ mod tests {
         assert_eq!(ago(23 * 3_600_000 + 1), "23h");
         assert_eq!(ago(24 * 3_600_000), "1d");
         assert_eq!(ago(10 * 86_400_000), "10d");
+        // Months after 30 days, years after 12 months (a month is 30 days).
+        let day = 86_400_000;
+        assert_eq!(ago(29 * day), "29d");
+        assert_eq!(ago(30 * day), "1mo");
+        assert_eq!(ago(31 * day), "1mo");
+        assert_eq!(ago(59 * day), "1mo");
+        assert_eq!(ago(60 * day), "2mo");
+        assert_eq!(ago(11 * 30 * day), "11mo");
+        assert_eq!(ago(12 * 30 * day - 1), "11mo");
+        assert_eq!(ago(12 * 30 * day), "1y");
+        assert_eq!(ago(365 * day), "1y");
+        assert_eq!(ago(800 * day), "2y");
         // A clock that disagrees by a little shows "now", not a negative.
         assert_eq!(relative_time(now, now + 5000), "now");
     }

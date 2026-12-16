@@ -1,6 +1,6 @@
 # Settings
 
-Open the settings with `Ctrl+Alt+S` (or `Ctrl+,`), the gear at the bottom of the sidebar, or
+Open the settings with `Ctrl+Alt+S` (or `Ctrl+,`), the gear at the top right of the window, or
 `/settings` in the message box. They open over the window; `Esc` closes them. The search box
 (`Ctrl+F`) finds a setting on any page. Changes are saved as you make them; a note under a setting
 says when it takes effect ("Applies from the next turn").
@@ -52,7 +52,7 @@ The fonts are fixed: Inter for the interface, Consolas for code.
 | **Memory**, **Skills**, **Staging**, **Review results** | [Memory](memory.md), [Skills](skills.md) |
 | **Usage** | Tokens, cost and requests: per day, per model, by purpose, and each provider's daily quota |
 
-The **Usage** page also opens from the chart button at the bottom of the sidebar. A thread's own
+The **Usage** page also opens from the chart button beside the gear, at the top right of the window. A thread's own
 count is the **Requests** row of its details card ([Projects and threads](projects-and-threads.md)).
 
 ## Where the settings are kept

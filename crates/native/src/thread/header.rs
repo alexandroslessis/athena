@@ -3,7 +3,11 @@
 //! the project's monogram and name, a slash, the thread's title), not a row of the thread area, so
 //! this is the title bar's middle ([`crate::titlebar::TitleBar::header`]), and the panel toggles
 //! it already has are the toggles (they live in the workspace: they work the right panel and the
-//! drawer there, and show their shortcuts in their tooltips, from [`crate::keymap`]).
+//! drawer there, and show their shortcuts in their tooltips, from [`crate::keymap`]). Since CP10.9 the
+//! workspace also puts **Settings and Usage** at the right of the bar, before a thin divider and the
+//! toggles, with a thread open or not (so Settings stays reachable on the welcome page and the empty
+//! window); the frame subtracts their width from the room it tells this header, so the title is cut
+//! before any button is touched.
 //!
 //! What it shows, left to right:
 //! - **The project** (monogram and name; its tooltip gives the thread's folder; a click starts a
@@ -87,6 +91,10 @@ use crate::{
 
 /// The widest the project crumb gets.
 const PROJECT_MAX: f32 = 180.;
+/// Below this much room the project crumb is its monogram alone (its tooltip still names the project):
+/// the name's tail never shrinks, so a long name would push past the buttons at the right of the bar.
+/// It was never reached before CP10.9, whose Settings and Usage buttons took 69 px more.
+const PROJECT_NAME_ROOM: f32 = 110.;
 /// The widest the git and model chips get.
 const CHIP_MAX: f32 = 160.;
 /// The title field's width while renaming.
@@ -692,14 +700,16 @@ impl Render for ThreadHeader {
                     project_tile("monogram", &name, crumbs.icon.as_ref(), color, appearance)
                         .probe(),
                 )
-                .child(
-                    div()
-                        .id("project-name")
-                        .flex()
-                        .min_w_0()
-                        .child(MiddleTruncate::new("name", name))
-                        .probe(),
-                )
+                .when(self.room >= PROJECT_NAME_ROOM, |d| {
+                    d.child(
+                        div()
+                            .id("project-name")
+                            .flex()
+                            .min_w_0()
+                            .child(MiddleTruncate::new("name", name))
+                            .probe(),
+                    )
+                })
                 .probe()
         };
 

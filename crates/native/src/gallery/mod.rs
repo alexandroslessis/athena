@@ -154,6 +154,7 @@ register_stories![
     frame::SETTINGS_MODAL_NARROW,
     sidebar::SIDEBAR,
     sidebar::SIDEBAR_MORE,
+    sidebar::SIDEBAR_CORNERS,
     sidebar::EMPTY_STATES,
     composer::COMPOSER,
     composer::COMPOSER_MENUS,

@@ -83,10 +83,18 @@ pub const MAIN_MIN_HEIGHT: f32 = 160.;
 pub const HANDLE: f32 = crate::design::resize::BAND;
 /// How often the frame looks for a click on a notification.
 const CLICK_POLL: Duration = Duration::from_millis(250);
-/// The title bar's right-hand toggles: two 28 px buttons, a 4 px gap and 8 px of padding; with a
-/// thread open a third one (thread details) and another gap.
-const TOGGLES_WIDTH: f32 = 68.;
-const DETAILS_TOGGLE_WIDTH: f32 = 32.;
+/// The title bar's right-hand block: Settings and Usage (two 28 px buttons), a 1 px divider, the
+/// drawer and right panel toggles (two more), 4 px gaps between the six pieces and 8 px of
+/// padding; with a thread open a further toggle (thread details) and another gap.
+pub(crate) const TOGGLES_WIDTH: f32 = 137.;
+pub(crate) const DETAILS_TOGGLE_WIDTH: f32 = 32.;
+/// The Usage button and its gap. It is the first thing to go when a thread's header is left with
+/// under [HEADER_NEEDS]: only at the smallest window with the sidebar open or a wider sidebar. Usage
+/// is also a page of Settings, /usage and the palette, and Settings itself never goes.
+pub(crate) const USAGE_BUTTON_WIDTH: f32 = 32.;
+/// What a thread's header needs at least: the project's monogram alone (see the header's
+/// PROJECT_NAME_ROOM), a slash and the title's 40 px with its chevron, at the default text size.
+pub(crate) const HEADER_NEEDS: f32 = 70.;
 /// The details toggle's tooltip (and accessible name) while there is no room for the card.
 pub const DETAILS_NO_ROOM: &str =
     "Details: no room";
@@ -961,8 +969,6 @@ impl Workspace {
         match event {
             SidebarEvent::ToggleSidebar => self.toggle_sidebar(cx),
             SidebarEvent::OpenPalette => self.open_palette(Mode::All, window, cx),
-            SidebarEvent::OpenSettings => self.run_command("settings.open", window, cx),
-            SidebarEvent::OpenUsage => self.open_settings(Some(Section::Usage), window, cx),
             SidebarEvent::DialogChanged => cx.notify(),
             SidebarEvent::PrefsChanged(prefs) => {
                 self.state.sidebar_list = prefs.clone();
@@ -1746,14 +1752,45 @@ impl Workspace {
 
     // --- drawing --------------------------------------------------------------------------
 
-    fn panel_toggles(&self, with_details: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn panel_toggles(&self, with_details: bool, with_usage: bool, cx: &mut Context<Self>) -> AnyElement {
         let s = &self.state;
+        let divider = cx.design_theme().palette.border.hsla();
         div()
             .id("panel-toggles")
             .flex()
             .items_center()
             .gap(px(4.))
             .pr(px(8.))
+            // Settings and Usage (CP10.9; they were the sidebar's bottom bar), then a thin divider
+            // and the panel toggles. Always there, with or without a thread, so Settings stays
+            // reachable on the welcome page, on an empty window and with the sidebar collapsed.
+            .child(
+                icon_button("open-settings", IconName::Settings, "Settings (Ctrl+,)")
+                    .variant(Variant::Ghost)
+                    .size(button::Size::Sm)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.run_command("settings.open", window, cx)
+                    })),
+            )
+            .when(with_usage, |d| {
+                d.child(
+                    icon_button("open-usage", IconName::ChartColumn, "Usage")
+                        .variant(Variant::Ghost)
+                        .size(button::Size::Sm)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.open_settings(Some(Section::Usage), window, cx)
+                        })),
+                )
+            })
+            .child(
+                div()
+                    .id("toggles-divider")
+                    .flex_shrink_0()
+                    .w(px(1.))
+                    .h(px(16.))
+                    .bg(divider)
+                    .probe(),
+            )
             .when(with_details, |d| {
                 d.child(
                     icon_button(
@@ -2027,6 +2064,10 @@ impl Render for Workspace {
             - if thread_open { DETAILS_TOGGLE_WIDTH } else { 0. }
             - 3. * titlebar::CAPTION_WIDTH
             - titlebar::DRAG_MIN;
+        // A header left with too little drops the Usage button, so the title is cut, and the
+        // header kept, before Settings or a toggle is touched.
+        let with_usage = !thread_open || room >= HEADER_NEEDS;
+        let room = if with_usage { room } else { room + USAGE_BUTTON_WIDTH };
         let header = self
             .thread_header
             .clone()
@@ -2049,7 +2090,7 @@ impl Render for Workspace {
         let settings_layer = self.settings.clone().filter(|_| !welcome).map(|view| self.settings_modal(view, w, h, cx));
         let topbar = TitleBar::new()
             .maximized(maximized)
-            .right(self.panel_toggles(thread_open, cx))
+            .right(self.panel_toggles(thread_open, with_usage, cx))
             .when_some(sidebar_toggle, |bar, left| bar.left(left))
             .map(|bar| match header {
                 Some(header) => bar.header(header),

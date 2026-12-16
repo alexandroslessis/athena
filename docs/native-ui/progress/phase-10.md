@@ -1497,3 +1497,280 @@ Explorer's. Baselines accepted for `thread-details-t3-light` and `-dark` only.
 Runs (CARGO_TARGET_DIR=target/claude): `athena_core` 261; `athena_runtime --test turns` 260
 passed, 7 ignored; `athena-acp` 90 + 68; `athena --lib` 1009 passed, 4 ignored;
 `scripts/native/check.ps1` all ok after accepting (snapshots, names, docs).
+
+## CP10.9 — Sidebar and title bar polish
+Model: Sonnet 5.5 (subagent)
+
+### What was built
+
+1. **Settings and Usage in the title bar** (`workspace.rs`, `panel_toggles`): two 28 px ghost
+   buttons (`open-settings`, `open-usage`), a 1 px divider (`toggles-divider`, 16 px tall,
+   `palette.border`), then the panel toggles as before (details, drawer, right panel). They are in the
+   block at the right of the bar whether or not a thread is open, so **Settings stays reachable on
+   the welcome page, on the new-thread page and on the empty window** (the block is the frame's, not
+   the header's; `thread/header.rs` only has a header line saying so). Ctrl+, and the palette are
+   unchanged. The sidebar's bottom bar had nothing else in it, so it is **gone** (`footer`,
+   `SidebarEvent::OpenSettings` and `OpenUsage` removed); the list now runs to the window's bottom edge.
+   The ids are `open-settings` / `open-usage` (the old `settings` clashed with the modal's own id).
+   The block's width is budgeted: `TOGGLES_WIDTH` 68 to 137 (pinned by a test against the real
+   layout).
+2. **Narrow windows**: the room the header gets is 69 px smaller. Two measures so that nothing
+   overlaps and the title is the thing that gives: (a) below `HEADER_NEEDS` (70 px) of room the
+   **Usage** button is left out (only the smallest window, 640 px, with the 256 px sidebar open;
+   Usage is still a page of Settings, `/usage` and the palette); (b) below `PROJECT_NAME_ROOM`
+   (110 px) the project crumb is its **monogram alone** (`thread/header.rs`; the name's tail never
+   shrinks and pushed past the buttons; the tooltip still names the project).
+3. **Ages** (`sidebar/data.rs`, `relative_time`): `now`, `5m`, `3h`, `29d`, then `1mo` from 30 days,
+   `1y` from 12 months. A month is 30 days and a year 12 months (360 days), so the steps meet.
+4. **The row highlight, what clipped it**: the thread row's *actions backdrop* (the pencil, archive
+   and trash buttons' `absolute right_0` div with a solid fill, `actions_bg`) is a square drawn over
+   the row's right edge whenever the row is hovered or has the keyboard cursor; the row's own fill is
+   rounded (`rounded(MD)`) and `overflow_hidden()` does not help, because GPUI's overflow mask is a
+   rectangle, not the rounded shape (CSS's `overflow-hidden rounded-md`, which t3code's
+   `SidebarThreadRow.tsx` line 985 relies on, clips to the curve; t3code's own action buttons are
+   `bg-transparent`). Not the list's right padding or a scrollbar gutter (the list is `px(8)` and has
+   no gutter). Fix: the backdrop is rounded on its right side (`rounded_tr`/`rounded_br` MD).
+   Module header cites t3code.
+5. **The app icon** (`scripts/make-app-icon.py`, `crates/native/assets/athena/athena.ico`; `mark.svg`
+   and the welcome page's `brand_mark` are untouched, Q2): the ground is a vertical gradient `#2d2d2e`
+   to `#0b0b0c`, the glyph `#fefefe`, 0.86 of the old size and optically centred (the script measures
+   the glyph's bounding box and centre of mass on a 512 px render and centres a point 60% of the way
+   from the box's centre to the centre of mass; it prints the result: translate(12.3761 47.1367)
+   scale(0.02876)). The rounded corners are as before. The script now also needs Pillow:
+   `~/.local/bin/uv.exe run --no-project --with resvg-py --with pillow python scripts/make-app-icon.py`.
+   The ico still has 16, 24, 32, 48, 64, 128 and 256 px (PNG entries), so `installer/athena.nsi`
+   (uses the file by path) and `app_id.rs`'s test (checks the installer's id and files) hold: ran green.
+
+**Where Zed's colours came from:** Zed's repository is on this machine
+(`C:\Users\alexandros\repos\zed`, `crates/zed/resources/app-icon@2x.png`, the stable channel). I read
+pixels of its ground away from the glyph, in my own scratch script: across the top edge
+`#222325 #2a2929 #333232 #2f2d2c #303032` (mean about `#2d2d2e`), across the bottom edge all about
+`#0b0b0c`, the left and right columns between the two; the glyph's white `#fefefe`. Only these numbers
+are used (written with their source in the script); no artwork, no file of Zed's is in the repository.
+Zed's stable icon is a dark grey gradient, not coloured (its Preview channel is blue; I used the
+stable one, the app people know).
+
+The new icon (16, 32 and 256 px, taken from the .ico itself):
+
+![16 px](phase-10-icon-16.png) ![32 px](phase-10-icon-32.png) ![256 px](phase-10-icon-256.png)
+
+Files: [16](phase-10-icon-16.png), [32](phase-10-icon-32.png), [256](phase-10-icon-256.png).
+
+### Tests
+
+- `relative_time_is_t3codes_compact_form` (data.rs): 29 d = `29d`, 30 d and 31 d = `1mo`, 59 d `1mo`,
+  60 d `2mo`, 11 months `11mo`, 12 months minus a millisecond `11mo`, 12 months and 365 d `1y`, 800 d `2y`.
+- `workspace_tests::settings_and_usage_are_in_the_title_bar_not_the_sidebar`: three window sizes, the
+  sidebar open and collapsed, no thread: the buttons, the divider and the toggles in order, inside the
+  block and the bar, the block exactly `TOGGLES_WIDTH`, clear of the caption buttons; no
+  `sidebar-footer`, no theme button.
+- `header_tests::settings_and_usage_sit_before_the_toggles_and_the_title_gives_way_first`: with a
+  thread and a 340-character title at 640, 760, 900, 1100 and 1920 px, sidebar open and collapsed:
+  order, no overlap, block width = the frame's budget (less Usage when it is left out), the header ends
+  before Settings, the title is cut (ellipsis); Usage is left out and the project crumb is the
+  monogram exactly in the 640 px / open-sidebar case.
+- `settings::tests::the_title_bars_settings_button_opens_it` and `..._the_usage_button_opens_usage`
+  now click the real buttons (they emitted the removed sidebar events).
+- Header tests adjusted: the model chip (needs 560 px of room) no longer fits beside an open sidebar
+  at 1100 px, so `the_git_and_model_chips_come_and_go_with_the_room` uses 1200 px for "both" and
+  1040 px for "git only" (it was 900).
+- Snapshot-feature pixel test `gallery::snapshots::the_open_row_under_the_pointer_has_four_round_corners`
+  (new story `sidebar-corners`, the open thread under the pointer, both T3 themes): the corner pixel at
+  all four corners is the sidebar's colour and equal to the top left's, not the row's fill. I did not
+  run it against the old code to see it fail (the old state is easy to restore by deleting the two
+  `rounded_*` lines); the images show the round corners.
+- Runs (`CARGO_TARGET_DIR=target/claude`): `athena_core` 261 ok; `athena_runtime --test turns` 260
+  ok, 7 ignored; `athena-acp` 90 + 68 ok; `cargo build --workspace --locked` ok; `athena --lib` 1010 passed, 4 ignored (after the last change);
+  `scripts/native/check.ps1`: build and tests ok, names and docs ok,
+  snapshot step lists the differences below (not accepted).
+- `cargo fmt -p athena -- --check` is not clean on files I did not touch (`bin/gallery.rs`, `app_id.rs`,
+  ...) already; I did not run `cargo fmt` (it would reformat unrelated code).
+
+### Snapshot differences (`scripts/native/check.ps1`)
+
+**22**: 20 changed, 2 new (no baseline); none accepted, no `-Update` run. Every path is under
+`target/claude/snapshots/` (`<name>.diff.png`, `<name>.actual.png` beside it):
+
+- `app-frame-t3-light`, `app-frame-t3-dark`, `app-frame-delta` (6154 to 6156 px): the buttons at the
+  top right of the bar and no bottom bar in the sidebar.
+- `settings-modal-t3-light` (4662 px), `settings-modal-t3-dark` (4470), `settings-modal-narrow-t3-light`
+  (810), `settings-modal-narrow-t3-dark` (746); `settings-t3-light` (1575), `settings-t3-dark` (1576):
+  the frame behind the settings, same cause.
+- `sidebar-t3-light`, `sidebar-t3-dark`, `sidebar-delta` (about 11.4k px), `sidebar-more-t3-light`
+  (5891), `sidebar-more-t3-dark` (5915), `sidebar-waiting-t3-light/-dark` (3014 / 3013),
+  `sidebar-containers-t3-light/-dark` (10288 / 10344), `empty-states-t3-light/-dark` (767 each):
+  the bottom bar is gone; in `sidebar` the hover state also has the round right corners.
+- New: `sidebar-corners-t3-light.actual.png`, `sidebar-corners-t3-dark.actual.png`.
+
+I looked at: `sidebar-corners-t3-dark.actual.png` (the open row under the pointer: round at both ends,
+the three buttons inside it) and the top of `app-frame-t3-dark.actual.png` (gear, chart, a thin
+divider, then the two panel toggles and the caption buttons, "No active thread" in the drag zone). I
+did not look at the other 20 individually: they are for the visual check.
+
+### Deviations and doubts
+
+- The sidebar's bottom bar is **removed entirely** (the plan said it "keeps what else it has": it had
+  nothing else). If the user wants the empty strip back (e.g. for later items) it is one `div`.
+- Usage is left out of the bar in the 640 px / open-sidebar case and the project name in a header with
+  under 110 px: not in the plan; needed because the existing "very long titles, names and branches never
+  overflow" test (and real use at the smallest window) broke with 69 px less room. A wider-than-default
+  sidebar at 640 px still overflows a long project name's tail by a little (it did before, with less
+  margin).
+- The model chip now needs a 1147 px wide window with the sidebar open (it was 1078); at 1100 it is gone
+  (it is also in the composer and the details card).
+- The divider is after Usage and before the details toggle (my reading of "after a thin divider").
+- Zed's stable icon is dark grey: the new icon is a near-black gradient, a small step from the old
+  flat black. Say if you wanted Zed's blue Preview colours.
+- `OPTICAL` (0.6) and `GLYPH_SCALE` (0.86) are my judgement; a 0.05 change is a one-line edit and a
+  rerun.
+
+### For the reviewer
+
+1. Is removing the sidebar's bottom bar right, or should an empty bar (same height as the title bar)
+   stay for alignment with the drawer? Nothing else aligns with it.
+2. Confirm the clip diagnosis in `sidebar/render.rs` (the `actions` backdrop): the folder headers'
+   action slot has no fill, so it has no such corners; the `Show more` row and the filter rows have only
+   a hover fill. Anything else drawn at a row's right edge with a fill would need the same.
+3. The compact rules in `workspace.rs` (`HEADER_NEEDS`, `USAGE_BUTTON_WIDTH`) and `header.rs`
+   (`PROJECT_NAME_ROOM`): are they the right way to keep the title in front at 640 px, or would you
+   rather shrink the sidebar's default there? Both numbers are for the default text size.
+4. `make-app-icon.py`: the glyph measuring loop is plain Python over 262k pixels (about a second);
+   fine for a script run by hand. It now imports Pillow; `docs`/RELEASING mention of the run line, if
+   any, would need `--with pillow` (I found none).
+5. Look at the icon files linked above at 16, 32 and 256 px (the gradient is subtle at 16 px) and at
+   the 20 other snapshot images; accept the baselines (`check.ps1 -Update`) if they are as described.
+6. The user guide says "the gear at the top right of the window" (`settings.md`,
+   `getting-started.md`) and describes the new ages (`projects-and-threads.md`); the bundled `athena`
+   skill never names these buttons (it says "Settings"), so it is unchanged. `FEATURES.md` has the
+   change in the interface bullet. No GAPS entry existed for these items. No CHANGELOG entry (the
+   window's end).
+
+### The user's checklist
+
+1. Look at the top right of the window: a gear, a chart, a thin line, then the three panel buttons.
+   Click the gear: Settings open (also `Ctrl+,`); close them and click the chart: Usage opens.
+2. The bottom of the sidebar has no bar any more; the thread list runs down to the window's edge.
+3. Point at the open thread's row, and at another: the highlight is round at the left and the right.
+4. A thread older than a month shows `1mo`, `2mo`...; older than a year `1y`.
+5. Shrink the window to its smallest with the sidebar open and a thread open: the title shortens, the
+   project shows its monogram only, the chart button is gone (the gear stays); nothing overlaps.
+6. Start the app from the new build: the title bar's and taskbar's icon is the alpha on a dark gradient.
+   (The installer and Start menu icons change when an installer is built from this.)
+
+### Visual check (Sonnet 5.5)
+
+Method: crops at full resolution (baseline above, actual below) of every changed region; icon PNGs upscaled with nearest-neighbour.
+
+- app-frame-t3-light / -dark / -delta: expected — title bar top right: gear, chart, a thin divider, then the two panel toggles and the caption buttons, evenly spaced, divider vertically centred; sidebar bottom bar gone, the list runs to the edge (the "No project" group, hidden behind the bar before, is now visible at the bottom, whole and not clipped).
+- settings-modal-t3-light / -dark: expected — same title-bar buttons behind the dimmed modal (both bar copies); bottom-left gear and chart of the sidebar gone; modal unmoved.
+- settings-modal-narrow-t3-light / -dark: expected — gear, chart, divider and toggles fit before the caption buttons; "No active thread" title intact, no overlap.
+- settings-t3-light / -dark: expected — the only differences are the ages in the Threads rows (`439d` to `1y`, `451d` to `1y`), no layout shift.
+- sidebar-t3-light / -dark / -delta: expected — bottom bar gone in all five states; the hovered row ("hi") is now round at both ends (right corners rounded, buttons inside); one thing to note: the diff also shows the `No project` header now visible at the bottom.
+- sidebar-more-t3-light / -dark: expected — bottom bar gone; `No project` visible in the third state, faded in the disabled one; no shift.
+- sidebar-waiting-t3-light / -dark: expected — bottom bar gone, `No project` shown; nothing else moved.
+- sidebar-containers-t3-light / -dark: expected — bottom bar gone; the list's last row (`No project`) is cut off by the story's bottom edge (a scrolled list, not a layout fault); no other change.
+- empty-states-t3-light / -dark: expected — the sidebar's bottom-left gear and chart gone, blank space remains in the empty sidebar.
+- sidebar-corners-t3-light / -dark (new): expected — the selected, hovered row has all four corners round, the pencil, archive and trash buttons inside the curve, no square right edge; note the long title is cut hard at the buttons ("Fix the sidebar widt", no ellipsis; the backdrop covers it, as for any hovered row).
+- Icons 16 / 32 / 256: expected — alpha glyph legible at 16 px, centred (256 px: glyph box x 60-203, y 63-191, centre about 131/127), vertical gradient from `#2a2a2b` at the top to `#0e0e0f` at the bottom, corners rounded; the gradient is hardly visible at 16 px.
+
+Counts: 22 images checked (20 changed, 2 new); 22 expected, 0 unexpected.
+Could not see: nothing in the changed regions; the unchanged parts of the wide strips were not looked at.
+
+### Review (Opus 5.5)
+
+Verdict: sound; three small fixes, none in the design.
+
+Checked and kept:
+
+- **Step 1, Settings and Usage** (`workspace.rs`, `panel_toggles`): the block is the frame's, so
+  the two buttons are there on the welcome page, the new-thread page, the empty window, with the
+  sidebar collapsed and behind the settings modal (`settings_and_usage_are_in_the_title_bar_not_the_sidebar`,
+  three sizes, sidebar open and shut; the settings-modal snapshots). `Ctrl+,` / `Ctrl+Alt+S` and
+  the palette go through the same `settings.open` command as the gear; the accessible names stay
+  "Settings (Ctrl+,)" and "Usage" (what `a11y-check.ps1` looks for, `Settings*`). Nothing uses
+  `SidebarEvent::OpenSettings` / `OpenUsage` any more (grep: only the keymap's unrelated
+  `OpenSettings` action is left), no dead footer code, no stale `"settings"` / `"usage"` ids.
+- **The narrow-window rules**: Usage goes only when the header would get under 70 px (the 640 px
+  window with the sidebar open) and the project crumb is its monogram under 110 px; both degrade in
+  the right order (title first, then the name, then Usage; Settings and the toggles never) and are
+  pinned at five widths. **The model chip**: with the sidebar open it now needs about 1147 px
+  (was 1078). At 1280 the header has about 690 px of room, the chip needs 560: shown. At 1100 it
+  has about 510: hidden (it was shown before). Accepted: the model is also the composer's button
+  and in the details card, and 1100 px is below the usual laptop width; no fix.
+- **Step 2, ages (Q1)**: 29 d `29d`, 30 and 31 d `1mo`, 11 months `11mo`, 360 d `1y`, a future
+  time and zero `now`. A month is 30 days, so `1y` comes at 360 days, not 365: kept on purpose (with
+  365, days 360 to 364 would read `12mo`, which Q1 does not want). The user guide now says "a month
+  is counted as 30 days"; the tests already pinned 360.
+- **Step 3, the row highlight**: diagnosis right. The actions backdrop (`absolute right_0`, solid
+  `actions_bg`) is a square over the row's rounded right edge; GPUI's `overflow_hidden` clips to a
+  rectangle. Rounded right corners fix hover, the keyboard cursor and the open row with its buttons
+  (pixel test, both T3 themes; `sidebar-corners` and `sidebar` snapshots). Folder headers' action
+  slot has no fill.
+- **Step 4, the icon (Q2)**: `make-app-icon.py` re-run here gives a byte-identical `athena.ico`; 7
+  PNG entries (16 to 256 px, 32-bit, transparent corners); `mark.svg` and `brand_mark` untouched.
+  The script reads no file of Zed's: two hex colours and the white, with where they were read.
+  Every SVG of the pack has the same glyph transform, so measuring the master and placing every
+  size from it is right. The installer uses the file by path, `build_resource.rs` embeds it as
+  resource 1 (window class: taskbar, Alt+Tab); `app_id.rs`'s test passes. The previews are 0.4 to
+  6 kB and linked from the note; `check-docs.ps1` passes.
+- Rules: no schema change, nothing async, nothing the model sees (rule 6), no new crate, the names
+  and docs checks pass. The `athena` skill never names the gear or the footer (grep): unchanged.
+
+Fixed:
+
+1. **A literal `\n`** in `sidebar/render.rs`'s module header (a doc line ran on with "\n//! bar)").
+2. **The title cut hard under the buttons** (the visual check's note). t3code's buttons take the
+   time's place in the flow, so its title ends in an ellipsis; here they lie over it. The backdrop
+   now starts with a 16 px gradient from transparent to its own colour, so the title fades out
+   ("Fix the sidebar wid..." fading) instead of a sliced glyph. Seen in `sidebar-corners`, both
+   themes; the corner test still passes.
+3. The user guide said `2mo` "from 30 days" (it is `1mo`); `make-app-icon.py` lost a blank line
+   before `def ico`.
+
+Also: the PHASES.md window table said v0.5.6 / v0.5.7 for windows 3 and 4; with window 2 inside
+v0.5.4 they are v0.5.5 / v0.5.6 (CP10.7 went out early in v0.5.4).
+
+Left: the hard-coded "Settings (Ctrl+,)" tooltip (as before; `keymap::tooltip` would show
+`Ctrl+Alt+S` first). The removed sidebar bar: right to remove (it held nothing else; the drawer
+does not line up with it).
+
+**For the user, plainly:** Zed's stable icon is a dark grey gradient, so the new icon is a
+near-black gradient, a small step from the old flat black. Zed Preview's icon is blue; if "Zed's
+colours" meant that, it is two hex values in `scripts/make-app-icon.py` (`TOP`, `BOTTOM`) and a
+rerun.
+
+Snapshots: the 22 listed (20 changed, 2 new) accepted by copying the rendered images after
+looking at `sidebar-corners` (both themes) and the title bar's right end; no other baseline
+changed.
+
+Runs (CARGO_TARGET_DIR=target/claude): `athena_core` 260 of 261, the known load-flaky `usage_counts_generation_speed_and_the_quota` failed in the full run and passed alone; `athena_runtime --test turns` 260 passed, 7 ignored; `athena-acp` 90 + 68; `athena --lib` 1010 passed, 4 ignored; `scripts/native/check.ps1` all ok after accepting (snapshots, names, docs).
+
+## Windows 3 (v0.5.5): the user's checklist
+
+In the app built from this branch. CP10.7 (find) already shipped in v0.5.4 and is in that
+checklist's release; these are CP10.8 and CP10.9.
+
+1. **Thread details at once.** Open an existing thread in a big repository with the details card
+   shown (the (i) button at the top right): the folder, **Open in**, **Context** and **Requests**
+   show at once; the branch, **Push** and the changes come a moment later.
+2. **Coming back.** Open another thread in the same folder, or go back to the first: the branch
+   rows are there at once (faded only if git takes a moment), then current; **Push** does nothing
+   until they are.
+3. **Editor logos.** Click the arrow beside **Open in**: PyCharm and Cursor show their own coloured
+   icons (the same as in the Start menu), as do VS Code and Zed; File Explorer its folder; an
+   editor with no readable icon a code symbol. The **Open in** button shows the chosen editor's
+   icon too. `%APPDATA%\athena\editor-icons` has one small PNG per editor.
+4. **Settings and Usage at the top right.** A gear, a chart, a thin line, then the panel buttons
+   and the window buttons. The gear opens Settings (so do `Ctrl+,` and `Ctrl+Alt+S`); the chart
+   opens Settings at **Usage**. The same with no thread selected and on the new-thread page.
+5. **No sidebar bottom bar.** The thread list runs to the window's bottom edge.
+6. **Round highlight.** Point at the open thread's row and at others: round at all four corners,
+   the pencil, archive and bin inside; a long title fades out under the buttons.
+7. **Ages.** A thread last used over 30 days ago shows `1mo`, `2mo`...; over 12 months `1y`.
+8. **Narrow window.** Make the window as small as it goes with the sidebar open and a thread open:
+   the title shortens, the project shows only its letter tile, the chart button goes (the gear
+   stays); nothing overlaps. Widen it: they come back. Around 1100 px wide the model chip leaves
+   the header (it is still on the message box).
+9. **The icon.** Start the new build: the taskbar and Alt+Tab show the alpha on a dark grey
+   gradient (compare `docs/native-ui/progress/phase-10-icon-256.png`). The Start menu, the
+   desktop shortcut and the installer change once installed from a new installer.

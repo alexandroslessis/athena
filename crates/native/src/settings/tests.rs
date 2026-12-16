@@ -860,7 +860,7 @@ fn ctrl_comma_opens_the_screen_escape_closes_it_and_the_palette_and_close_button
 }
 
 #[test]
-fn the_sidebar_footer_button_opens_it() {
+fn the_title_bars_settings_button_opens_it() {
     let mut cx = headless_app();
     cx.update(|cx| {
         crate::theme::apply_theme(ThemeChoice::T3Dark, cx);
@@ -876,7 +876,7 @@ fn the_sidebar_footer_button_opens_it() {
         cx.new(|cx| Workspace::with_model(UiState::default(), None, app, window, cx))
     });
     cx.run_until_parked();
-    let at = layout(&mut cx, handle.into()).bounds("settings").center();
+    let at = layout(&mut cx, handle.into()).bounds("open-settings").center();
     cx.update_window(handle.into(), |_, window, cx| {
         window.pointer_move(at, None, cx);
         window.pointer_down(at, MouseButton::Left, cx);
@@ -886,7 +886,7 @@ fn the_sidebar_footer_button_opens_it() {
     cx.run_until_parked();
     draw(&mut cx, handle.into());
     let l = layout(&mut cx, handle.into());
-    assert!(l.get("settings-nav").is_ok(), "the footer's button opened the settings");
+    assert!(l.get("settings-nav").is_ok(), "the title bar's button opened the settings");
 }
 
 #[test]
@@ -1044,13 +1044,9 @@ fn the_settings_open_where_they_were_left_and_the_usage_button_opens_usage() {
     let view = rig.open();
     assert_eq!(rig.cx.update(|cx| view.read(cx).section()), Section::Maintenance, "it remembers the section");
     rig.keys("escape");
-    // The sidebar's usage button names its page, whatever was remembered.
+    // The title bar's usage button names its page, whatever was remembered.
     let ws = rig.workspace.clone();
-    rig.cx.update(|cx| {
-        let sidebar = ws.read(cx).sidebar_view().clone();
-        sidebar.update(cx, |_, cx| cx.emit(crate::sidebar::SidebarEvent::OpenUsage));
-    });
-    rig.settle();
+    rig.click("open-usage");
     let view = rig.view().expect("the usage button opened the settings");
     assert_eq!(rig.cx.update(|cx| view.read(cx).section()), Section::Usage);
     assert!(rig.has("page-title"));

@@ -1,6 +1,7 @@
 //! Drawing the sidebar: the header, the search row with its three buttons, the filter box, the
-//! list (pinned threads, then each project as a folder header with its threads), the footer and
-//! the "are you sure" card. Sizes are t3code's: a folder header is 32 px, a thread row 36 px with
+//! list (pinned threads, then each project as a folder header with its threads) and
+//! the "are you sure" card. It has no bottom bar since CP10.9 (Settings and Usage are in the title
+//! bar). Sizes are t3code's: a folder header is 32 px, a thread row 36 px with
 //! its title lined up under the folder's name (36 px from the left), the status or the time at
 //! the right, and on hover the row's actions (rename, archive, delete) over the right edge.
 //!
@@ -11,7 +12,10 @@
 //! `sidebar/SidebarThreadRow.tsx` (the `folder` variant: `h-9 gap-2.5 px-2.5
 //! ps-9`; title `text-sm`, `font-normal text-foreground/75` when the thread recedes
 //! (`Sidebar.logic.ts` `shouldRecedeSidebarThread`), `font-medium` otherwise, end-truncated
-//! (`truncate`); status or time `text-xs` in the right slot; the pin at the title's end), `sidebar/SidebarListMarkers.tsx`
+//! (`truncate`); status or time `text-xs` in the right slot; the pin at the title's end; the row is
+//! `overflow-hidden rounded-md` with transparent action buttons: here the actions' backdrop is
+//! rounded the same on its right side, because GPUI's overflow mask is square, CP10.9),
+//! `sidebar/SidebarListMarkers.tsx`
 //! (the "Pinned" boundary label), `Sidebar.tsx` (the search row, the footer), `ProjectFavicon.tsx`
 //! (the monogram). References: `app-sidebar_closeup-dark.png` and `sidebar.png` (header, search
 //! row with the filter, add-folder and new-thread buttons, the row rhythm, the status "Done"),
@@ -418,9 +422,31 @@ impl Sidebar {
             .gap(px(2.))
             .pl(px(10.))
             .pr(px(6.))
+            // The row clips its children to a rectangle, not to its rounded corners (GPUI's mask
+            // is square; CSS's overflow-hidden rounded-md is not), so this backdrop, drawn to the
+            // row's right edge, would square off the row's right corners while the row is
+            // hovered or has the cursor (CP10.9). Rounded the row's way, it cannot.
+            .rounded_tr(radius::MD)
+            .rounded_br(radius::MD)
             .bg(actions_bg.hsla())
             .opacity(if cursor { 1. } else { 0. })
             .group_hover(group.clone(), |s| s.opacity(1.))
+            // t3code's buttons take the time's place in the flow, so the title ends in an
+            // ellipsis before them; here they lie over the title, so its text fades out into the
+            // backdrop over 16 px instead of being cut hard at the first button (CP10.9 review).
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(px(-16.))
+                    .w(px(16.))
+                    .bg(gpui_kit::linear_gradient(
+                        90.,
+                        gpui_kit::linear_color_stop(actions_bg.with_alpha(0).hsla(), 0.),
+                        gpui_kit::linear_color_stop(actions_bg.hsla(), 1.),
+                    )),
+            )
             .child(self.row_button("rename", IconName::Pencil, "Rename (F2)", {
                 let id = id.clone();
                 cx.listener(move |this, _, window, cx| {
@@ -1258,34 +1284,6 @@ impl Sidebar {
         )
     }
 
-    fn footer(&self, cx: &mut Context<Self>) -> AnyElement {
-        div()
-            .id("sidebar-footer")
-            .flex()
-            .items_center()
-            .flex_shrink_0()
-            .gap(px(4.))
-            .h(px(titlebar::HEIGHT))
-            .px(px(10.))
-            .child(
-                icon_button("settings", IconName::Settings, "Settings (Ctrl+,)")
-                    .variant(Variant::GhostMuted)
-                    .size(button::Size::Sm)
-                    .hover_fill(self.button_hover)
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(SidebarEvent::OpenSettings))),
-            )
-            .child(
-                icon_button("usage", IconName::ChartColumn, "Usage")
-                    .variant(Variant::GhostMuted)
-                    .size(button::Size::Sm)
-                    .hover_fill(self.button_hover)
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(SidebarEvent::OpenUsage))),
-            )
-            .child(div().flex_1())
-            .probe()
-            .into_any_element()
-    }
-
     /// The question over the list: delete a thread, remove a project.
     fn confirm_card(&self, paint: &Paint, cx: &mut Context<Self>) -> Option<AnyElement> {
         let confirm = self.confirm.as_ref()?;
@@ -1518,7 +1516,6 @@ impl Render for Sidebar {
         let confirm = self.confirm_card(&paint, cx);
         let header = self.header(cx);
         let search = self.search_row(cx);
-        let footer = self.footer(cx);
 
         div()
             .id("sidebar")
@@ -1585,7 +1582,7 @@ impl Render for Sidebar {
             .child(
                 // t3code's `SidebarContent`: a scroll area whose edges fade (`scrollFade`,
                 // 0.75rem) so a row cut by the end of the list fades out instead of being sliced
-                // mid-glyph against the footer; the group's padding lets the last row scroll clear.
+                // mid-glyph against the window's edge; the group's padding lets the last row scroll clear.
                 div()
                     .id("threads-area")
                     .relative()
@@ -1616,7 +1613,6 @@ impl Render for Sidebar {
                     })
                     .child(Self::fade(palette.sidebar, true)),
             )
-            .child(footer)
             .children(confirm)
     }
 }

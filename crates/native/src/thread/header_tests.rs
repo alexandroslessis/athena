@@ -365,6 +365,75 @@ fn the_header_sits_in_the_title_bar_at_three_sizes_with_the_sidebar_open_or_coll
     }
 }
 
+/// CP10.9: with a thread open the title bar's right side is Settings, Usage, a thin divider, then
+/// the three toggles (details first), at every width down to the smallest: the block is as wide as
+/// the frame budgets, nothing overlaps, and the thread's title (long here) gives way before any of
+/// them: it is cut with an ellipsis, the buttons are whole.
+#[core::prelude::v1::test]
+fn settings_and_usage_sit_before_the_toggles_and_the_title_gives_way_first() {
+    let long = "an extremely long name that goes on and on ".repeat(8);
+    let widths = [SMALL, (760., 600.), (900., 600.), MEDIUM, LARGE];
+    for window in widths {
+        for sidebar in [true, false] {
+            let ctx = format!("{window:?} sidebar {sidebar}");
+            let long = long.clone();
+            let mut rig = rig_with(window, sidebar, move |snapshot, _| {
+                snapshot.threads[0].title = long.clone();
+            });
+            let l = rig.layout();
+            let mut check = l.check();
+            check
+                .inside("panel-toggles", "titlebar")
+                .inside("open-settings", "panel-toggles")
+                .inside("toggles-divider", "panel-toggles")
+                .inside("toggle-details", "panel-toggles")
+                .same_row("open-settings", "header-title")
+                .same_row("toggles-divider", "toggle-details");
+            check.assert();
+            let b = |name: &str| l.bounds(name);
+            // A header left with under HEADER_NEEDS drops Usage (the smallest window with the
+            // sidebar open), keeping Settings.
+            let compact = l.get("open-usage").is_err();
+            assert_eq!(
+                compact,
+                window == SMALL && sidebar,
+                "{ctx}: Usage goes only when the header would be left with too little"
+            );
+            // ... and the project crumb is its monogram alone there (the name's tail never shrinks).
+            assert_eq!(l.get("project-name").is_err(), compact, "{ctx}");
+            assert!(l.get("monogram").is_ok(), "{ctx}");
+            let mut order = vec!["open-settings", "open-usage", "toggles-divider", "toggle-details", "toggle-drawer", "toggle-right"];
+            order.retain(|name| !(compact && *name == "open-usage"));
+            for pair in order.windows(2) {
+                assert!(
+                    b(pair[0]).right() <= b(pair[1]).left(),
+                    "{ctx}: {} overlaps {}",
+                    pair[0],
+                    pair[1]
+                );
+            }
+            assert_eq!(
+                b("panel-toggles").size.width.as_f32(),
+                crate::workspace::TOGGLES_WIDTH + crate::workspace::DETAILS_TOGGLE_WIDTH
+                    - if compact { crate::workspace::USAGE_BUTTON_WIDTH } else { 0. },
+                "{ctx}: the frame budgets this much for the block"
+            );
+            assert!(
+                b("thread-header").right() <= b("open-settings").left() + px(0.5),
+                "{ctx}: the header ends before Settings"
+            );
+            assert!(
+                b("panel-toggles").right() <= b("caption-buttons").left() + px(0.5),
+                "{ctx}"
+            );
+            let title = l.get("header-title").unwrap();
+            assert!(
+                title.text_width.unwrap() > title.bounds.size.width,
+                "{ctx}: the title is cut, not the buttons"
+            );
+        }
+    }
+}
 /// A title of 300 characters, a project name and a branch just as long, a folder deeper than the
 /// window: nothing leaves the bar, the toggles stay clear, the title keeps its 40 px, the drag zone
 /// its 24.
@@ -466,7 +535,9 @@ fn the_git_and_model_chips_come_and_go_with_the_room() {
     let mut small = rig(SMALL, true);
     let l = small.layout();
     assert!(l.get("header-git").is_err() && l.get("header-model").is_err());
-    let mut medium = rig(MEDIUM, true);
+    // 1200 px wide: the block of buttons at the right (CP10.9) takes 69 px more than it did, so the
+    // model chip, which needs 560 px of room, no longer fits beside an open sidebar at 1100.
+    let mut medium = rig((1200., 700.), true);
     let l = medium.layout();
     assert!(l.get("header-git").is_ok() && l.get("header-model").is_ok());
     let mut check = l.check();
@@ -477,7 +548,7 @@ fn the_git_and_model_chips_come_and_go_with_the_room() {
         .inside("header-model", "thread-header");
     check.assert();
     // Between: room for the branch, not for the model.
-    let mut mid = rig((900., 600.), true);
+    let mut mid = rig((1040., 600.), true);
     let l = mid.layout();
     assert!(l.get("header-git").is_ok());
     assert!(

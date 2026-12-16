@@ -2,7 +2,7 @@
 //! of rows, each a label, a description and one control. Since CP8.9 it is t3code's large modal
 //! (`AppRouteModal.tsx`, drawn by `workspace.rs`: `settings_modal`); Escape, the close button
 //! (top right) or a press on the backdrop closes it. The welcome page is the one mode that still
-//! takes the main area. Opened from the sidebar footer, the palette
+//! takes the main area. Opened from the title bar's Settings button, the palette
 //! ("Open settings"), `/settings` in the composer and `Ctrl+,`.
 //!
 //! How it is built:

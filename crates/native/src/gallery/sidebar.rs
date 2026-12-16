@@ -63,7 +63,7 @@ fn cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
         prefs.collapsed.insert("prj_engine".into());
     }
     let backend = FixtureBackend::new(snapshot.clone());
-    let open = matches!(name, "open" | "statuses" | "renaming");
+    let open = matches!(name, "open" | "open-hover" | "statuses" | "renaming");
     let statuses = name == "statuses";
     let model = cx.new(|cx| {
         let mut model = AppModel::with_snapshot(backend, snapshot, cx).with_clock(|| NOW_MS);
@@ -112,6 +112,24 @@ pub static SIDEBAR_MORE: Story = Story {
     size: (1130., 640.),
     themes: Themes::T3,
     states: &MORE_STATES,
+    render: cell,
+};
+
+/// The open thread under the pointer: its fill and its action buttons' backdrop meet at the
+/// row's right edge, and the row's four corners must all be round (CP10.9: the right two were
+/// square).
+const CORNER_STATES: [State; 1] = [State {
+    name: "open-hover",
+    interaction: Interaction::Hover("thread-t4"),
+}];
+
+/// The open row hovered, for the corners of its highlight.
+pub static SIDEBAR_CORNERS: Story = Story {
+    name: "sidebar-corners",
+    title: "Sidebar, the open row under the pointer",
+    size: (300., 640.),
+    themes: Themes::T3,
+    states: &CORNER_STATES,
     render: cell,
 };
 

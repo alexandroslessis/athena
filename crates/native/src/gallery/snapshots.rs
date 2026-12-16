@@ -287,3 +287,42 @@ fn a_squeezed_button_is_caught_by_the_snapshot_comparison() {
     let (changed, _) = compare(&good, &broken);
     assert!(changed > 100, "only {changed} pixels changed");
 }
+
+/// CP10.9: the open row under the pointer (its fill, and its action buttons' backdrop to the
+/// right edge) is round at all four corners. The right two were square: the backdrop was drawn
+/// over them and GPUI's overflow mask does not follow rounded corners. A pixel at the row's very
+/// corner shows the sidebar's colour on the right as on the left, and not the row's fill.
+#[core::prelude::v1::test]
+fn the_open_row_under_the_pointer_has_four_round_corners() {
+    let mut cx = rendering_app();
+    for theme in [ThemeChoice::T3Light, ThemeChoice::T3Dark] {
+        let window = open_story(&mut cx, &super::sidebar::SIDEBAR_CORNERS, 0, theme);
+        let (image, row, scale) = cx
+            .update_window(window, |_, window, _| {
+                (
+                    window.render_to_image(),
+                    Layout::of(window).bounds("thread-t4"),
+                    window.scale_factor(),
+                )
+            })
+            .expect("read the window");
+        let image = image.expect("render off-screen");
+        let at = |x: f32, y: f32| *image.get_pixel((x * scale) as u32, (y * scale) as u32);
+        let (left, right) = (row.left().as_f32(), row.right().as_f32());
+        let (top, bottom) = (row.top().as_f32(), row.bottom().as_f32());
+        let fill = at(left + 2., (top + bottom) / 2.);
+        let corners = [
+            ("top left", at(left, top)),
+            ("top right", at(right - 0.5, top)),
+            ("bottom left", at(left, bottom - 0.5)),
+            ("bottom right", at(right - 0.5, bottom - 0.5)),
+        ];
+        for (name, pixel) in corners {
+            assert_ne!(
+                pixel, fill,
+                "{theme:?}: the {name} corner shows the row's fill, so it is square"
+            );
+            assert_eq!(pixel, corners[0].1, "{theme:?}: the {name} corner differs from the top left");
+        }
+    }
+}

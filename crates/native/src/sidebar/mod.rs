@@ -1,6 +1,6 @@
 //! The sidebar: projects as collapsible folders with their threads, pinned threads on top, a
-//! filter, drag a thread onto a project, a footer with settings, usage and the theme toggle, and
-//! the two empty states of the main area. It reads and edits only the app model
+//! filter, drag a thread onto a project, and the two empty states of the main area. It reads and
+//! edits only the app model
 //! ([`crate::model::AppModel`]); the model talks to the core. Layout and behaviour follow
 //! t3code's sidebar (module headers say where).
 //!

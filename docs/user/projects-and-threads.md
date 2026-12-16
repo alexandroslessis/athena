@@ -37,7 +37,8 @@ project's header when you point at it. The thread works in the project's primary
 
 **To find one:** **Filter threads** (`Ctrl+F` in the sidebar) narrows the list by title; `Ctrl+K`
 searches threads, projects and actions together. A project shows its newest threads first;
-**Show more** lists the rest.
+**Show more** lists the rest. Each thread shows its age at the right: `now`, `5m`, `3h`, `2d`, then
+months from 30 days (`1mo`, `2mo`) and years from 12 months (`1y`); a month is counted as 30 days.
 
 **Right-click a thread** (or point at it for the quick buttons) for:
 

@@ -917,16 +917,45 @@ fn a_border_is_not_highlighted_when_the_pointer_is_over_it_and_still_drags() {
     assert!(width(&l, "right-panel") > right0 && width(&l, "main") < main0);
 }
 
-/// CP8.2, finding 1: the sidebar's footer has settings and usage; the theme picker is gone (the
-/// theme stays in Settings ▸ Appearance and `Ctrl+Alt+Shift+A`).
+/// CP10.9: Settings and Usage are the title bar's, at the right, after a divider and before the
+/// panel toggles; the sidebar has no bottom bar any more; the theme picker is still gone (the
+/// theme stays in Settings > Appearance and `Ctrl+Alt+Shift+A`). No thread is open here: the
+/// buttons are there all the same, so Settings stays reachable (the empty window, the new-thread
+/// page and the welcome page are this case).
 #[core::prelude::v1::test]
-fn the_sidebar_footer_has_no_theme_button() {
+fn settings_and_usage_are_in_the_title_bar_not_the_sidebar() {
     let mut cx = headless_app();
-    let handle = open(&mut cx, MEDIUM, UiState::default());
-    let l = layout(&mut cx, handle);
-    assert!(l.get("sidebar-footer").is_ok());
-    assert!(l.get("settings").is_ok() && l.get("usage").is_ok());
-    assert!(l.get("theme").is_err(), "no theme button in the sidebar");
+    for window in SIZES {
+        for sidebar in [true, false] {
+            let handle = open(&mut cx, window, state_with(false, false, sidebar));
+            let l = layout(&mut cx, handle);
+            let ctx = format!("{window:?} sidebar {sidebar}");
+            assert!(l.get("sidebar-footer").is_err(), "{ctx}: no bottom bar");
+            assert!(l.get("theme").is_err(), "{ctx}: no theme button");
+            let mut check = l.check();
+            check
+                .inside("open-settings", "panel-toggles")
+                .inside("open-usage", "panel-toggles")
+                .inside("toggles-divider", "panel-toggles")
+                .inside("panel-toggles", "titlebar")
+                .same_row("open-settings", "toggle-right")
+                .same_row("open-usage", "toggle-drawer");
+            check.assert();
+            let b = |name: &str| l.bounds(name);
+            // Left to right: Settings, Usage, the divider, the drawer, the right panel.
+            assert!(b("open-settings").right() <= b("open-usage").left(), "{ctx}");
+            assert!(b("open-usage").right() <= b("toggles-divider").left(), "{ctx}");
+            assert!(b("toggles-divider").right() <= b("toggle-drawer").left(), "{ctx}");
+            assert!(b("toggle-drawer").right() <= b("toggle-right").left(), "{ctx}");
+            assert_eq!(b("toggles-divider").size.width.as_f32(), 1., "{ctx}");
+            // The block is as wide as the frame budgets for it (a thread's header reads this).
+            assert_eq!(width(&l, "panel-toggles"), TOGGLES_WIDTH, "{ctx}");
+            assert!(
+                b("panel-toggles").right() <= b("caption-buttons").left() + px(0.5),
+                "{ctx}"
+            );
+        }
+    }
 }
 
 /// CP8.9, finding 8: the frame with a thread, the right panel and the drawer open fits at the

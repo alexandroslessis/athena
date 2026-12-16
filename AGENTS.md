@@ -24,9 +24,9 @@ GPUI interface**. One app, one repository:
 - **Use case:** a local coding/agent harness on the user's own machine, talking to an
   OpenAI-compatible endpoint (Ollama, LM Studio, llama.cpp, OpenRouter...). Nothing hosted, no
   server mode, no accounts.
-- **Status:** v0.5.4, released 2026-12-15 (0.5.0, with Phase 9 of the native UI plan, and 0.5.1 came out on 2026-12-10,
+- **Status:** v0.5.5, released 2026-12-16 (0.5.0, with Phase 9 of the native UI plan, and 0.5.1 came out on 2026-12-10,
   0.5.2 on 2026-12-11; [CHANGELOG.md](CHANGELOG.md)). Phase 10 (the backlog from real use) is done:
-  CP10.1 to CP10.7 shipped in 0.5.4, CP10.8 to CP10.12 go out in 0.5.5 (unreleased). Windows only.
+  CP10.1 to CP10.7 shipped in 0.5.4, CP10.8 to CP10.12 in 0.5.5. Windows only.
   GPUI only.
 
 Athena is heavily inspired by another open-source agent (its agent design, skills and memory) and

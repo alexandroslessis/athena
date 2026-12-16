@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.5 (unreleased)
+## 0.5.5 (2026-12-16)
 
 - **Thread details open at once.** Opening a thread shows its folder, **Open in**, the context and
   the requests rows straight away; the branch, **Push** and the changes follow when git has

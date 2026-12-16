@@ -97,13 +97,32 @@ pub const RESERVED_IN_TERMINAL: &[&str] = &[
 /// Kit's root focus cycling (`Tab`, `Shift+Tab`) and its inspector (`Ctrl+Shift+I`).
 const KIT_KEYS: &[&str] = &["tab", "shift-tab", "ctrl-shift-i"];
 
-/// The app's global shortcuts that reach the shell while a terminal has the focus.
+/// Keys the terminal binds to actions of its own (below). A command's key among them stays the
+/// terminal's while it has the focus: `Ctrl+Shift+T` is "New terminal" here and "Reopen closed
+/// tab" elsewhere (CP11.5).
+pub const OWN_KEYS: &[&str] = &[
+    "ctrl-shift-c",
+    "ctrl-c",
+    "ctrl-shift-v",
+    "ctrl-v",
+    "shift-pageup",
+    "shift-pagedown",
+    "ctrl-shift-home",
+    "ctrl-shift-end",
+    "ctrl-shift-t",
+    "ctrl-shift-w",
+];
+
+/// The app's global shortcuts that reach the shell while a terminal has the focus: the commands'
+/// keys (but the ones the terminal keeps or has its own action for), Kit's, and the session tabs'
+/// `Alt+2` to `Alt+9`.
 pub fn passed_through() -> Vec<&'static str> {
     crate::keymap::COMMANDS
         .iter()
         .flat_map(|c| c.keys.iter().copied())
-        .filter(|k| !RESERVED_IN_TERMINAL.contains(k))
+        .filter(|k| !RESERVED_IN_TERMINAL.contains(k) && !OWN_KEYS.contains(k))
         .chain(KIT_KEYS.iter().copied())
+        .chain(crate::tabs::KEYS.iter().map(|(keys, _)| *keys))
         .collect()
 }
 

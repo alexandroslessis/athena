@@ -30,6 +30,13 @@
 //! | Focus next / previous region | `F6`, `Shift+F6` | t3code |
 //! | Increase / decrease / reset text size | `Ctrl+=` (`Ctrl++`), `Ctrl+-`, `Ctrl+0` | Zed default (v0.5.1) |
 //! | Find in thread | `Ctrl+F` | JetBrains "Find"; Zed and every browser (CP10.7) |
+//! | Next tab / previous tab (the most recent order) | `Ctrl+Tab`, `Ctrl+Shift+Tab` | Zed default (`tab_switcher::Toggle`, CP11.5) |
+//! | Close tab | `Ctrl+W` | Zed default (`pane::CloseActiveItem`) |
+//! | Reopen closed tab | `Ctrl+Shift+T` | Zed default (`pane::ReopenClosedItem`) |
+//!
+//! The four tab commands work only while Settings ▸ General ▸ "Show threads as tabs" is on (the
+//! palette lists them only then); `Alt+2` to `Alt+9` (the n-th tab) are bound by
+//! [`crate::tabs::bind`]. `Alt+1` stays "Show project files".
 //!
 //! `Ctrl+F` finds in the part of the window that has the focus: the sidebar's and Settings' own
 //! `Ctrl+F` (their filter and search boxes) take it while the focus is in them, as JetBrains'
@@ -70,6 +77,10 @@ gpui_kit::actions!(
         DecreaseTextSize,
         ResetTextSize,
         FindInThread,
+        NextTab,
+        PreviousTab,
+        CloseTab,
+        ReopenClosedTab,
     ]
 );
 
@@ -244,11 +255,34 @@ pub const COMMANDS: &[CommandDef] = &[
         &["ctrl-f"],
         FindInThread
     ),
+    // CP11.5: the session tabs, Zed's keys. Last in the table (the palette's first rows stay);
+    // the workspace answers them only while tabs are on, and the palette lists them only then.
+    command!("tabs.next", "Next tab", "Tabs", &["ctrl-tab"], NextTab),
+    command!(
+        "tabs.previous",
+        "Previous tab",
+        "Tabs",
+        &["ctrl-shift-tab"],
+        PreviousTab
+    ),
+    command!("tabs.close", "Close tab", "Tabs", &["ctrl-w"], CloseTab),
+    command!(
+        "tabs.reopen",
+        "Reopen closed tab",
+        "Tabs",
+        &["ctrl-shift-t"],
+        ReopenClosedTab
+    ),
 ];
 
+/// Whether command `id` is one of the session tabs' (CP11.5): those work, and are listed, only
+/// while tabs are on.
+pub fn is_tab_command(id: &str) -> bool {
+    id.starts_with("tabs.")
+}
+
 /// Keys Windows or the text widgets already use: no command may bind them (`Alt+F4` closes the
-/// window, `Ctrl+C/V/X/Z/Y/A` edit text, `Ctrl+W` and `Ctrl+Tab` are for tabs we do not have yet
-/// but a browser-minded user expects, `Win+...` belongs to the shell).
+/// window, `Ctrl+C/V/X/Z/Y/A` edit text, `Win+...` belongs to the shell).
 pub const RESERVED: &[&str] = &[
     "alt-f4",
     "ctrl-c",
@@ -287,6 +321,7 @@ pub fn bind_all(cx: &mut App) {
     crate::thread::composer::view::bind(cx);
     crate::thread::branch_menu::bind(cx);
     crate::thread::python_menu::bind(cx);
+    crate::tabs::bind(cx);
     // After the global bindings: the terminal takes some of them back for the shell.
     crate::terminal::bind(cx);
 }
@@ -394,6 +429,11 @@ mod tests {
         assert_eq!(labels("textSize.reset"), ["Ctrl+0"]);
         // JetBrains' "Find" (CP10.7).
         assert_eq!(labels("thread.find"), ["Ctrl+F"]);
+        // Zed's tab keys (CP11.5).
+        assert_eq!(labels("tabs.next"), ["Ctrl+Tab"]);
+        assert_eq!(labels("tabs.previous"), ["Ctrl+Shift+Tab"]);
+        assert_eq!(labels("tabs.close"), ["Ctrl+W"]);
+        assert_eq!(labels("tabs.reopen"), ["Ctrl+Shift+T"]);
         // The first key is the one shown.
         assert_eq!(
             shortcut_label(find("terminal.toggle").unwrap()).as_deref(),

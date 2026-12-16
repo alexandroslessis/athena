@@ -30,12 +30,32 @@ The same list is always in the app: **Settings ▸ Keybindings**, and **Show all
 | Decrease text size | `Ctrl+-` | |
 | Reset text size | `Ctrl+0` | |
 | Find in thread | `Ctrl+F` | |
+| Next tab | `Ctrl+Tab` | |
+| Previous tab | `Ctrl+Shift+Tab` | |
+| Close tab | `Ctrl+W` | |
+| Reopen closed tab | `Ctrl+Shift+T` | |
 
 The command palette (`Ctrl+K`) finds threads, projects and actions by name. **Show project files**
 and **Show changes** open the right panel on the Files or the Diff tab; pressed again while that
 tab shows, they close it. `Ctrl+F` finds in the part of the window you are in: in the sidebar it
 filters the threads, in **Settings** it searches the settings, in a terminal it goes to the shell,
 anywhere else it finds in the open thread.
+
+## Tabs
+
+With **Settings ▸ General ▸ Show threads as tabs** on (it is off at first). With tabs off these
+keys do nothing.
+
+| Key | What it does |
+|---|---|
+| `Ctrl+Tab` | The tab you were on before. Hold `Ctrl` and press `Tab` again to go further back |
+| `Ctrl+Shift+Tab` | The same, starting from the tab you looked at least recently |
+| `Ctrl+W` | Close the tab (not a pinned one); the thread stays in the sidebar |
+| `Ctrl+Shift+T` | Reopen the tab you closed last, where it was |
+| `Alt+2` to `Alt+9` | The second to the ninth tab |
+
+`Alt+1` stays **Show project files**, so the first tab has no `Alt` key. In a terminal these keys
+go to the shell, and `Ctrl+Shift+T` opens a new terminal there.
 
 ## Finding in a thread
 

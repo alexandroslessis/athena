@@ -800,3 +800,302 @@ Tests: `cargo build --workspace --locked` ok; `athena_core` 309 passed; `athena_
 failed only for the two new `python-selector` stories, accepted after a full-size look (row,
 warning, open list, filtered, add-path, add-name; light and dark); every other baseline the update
 rewrote was restored; the rerun is "native check: all ok".
+
+## CP11.5 — Session tabs at the top
+Model: Opus 5.5 (subagent)
+
+### What changed
+
+1. **The tab model** (new `crates/native/src/tabs/model.rs`, pure, serde): the open tabs in order
+   with their pin and preview marks and the active one (kept in `native-ui.json`), and, for this
+   run only, the most-recent order, the closed stack (20) and back / forward (50). Zed's rules
+   (`pane.rs`, behaviour only, nothing copied): the preview tab is replaced in place; a new tab
+   goes right after the active one; closing the active tab shows the most recent other; pinned
+   tabs come first, have no close button and are left by Close Others / Close to the Right /
+   Close All, `Ctrl+W` and the middle click (the menu's **Close** closes one); pinning the preview
+   keeps it; a drop among the pinned pins, among the others unpins; reopen puts a tab back at its
+   place, skipping threads gone since. A bad file is sanitised (duplicates, two previews, a pinned
+   preview, an active tab not open).
+2. **The bar** (`tabs/bar.rs`): 32 px, our tokens (`sidebar` background, the active tab on the
+   thread's background with no bottom border); back / forward (ghost buttons) on the left, the
+   tabs in a sideways scroll (72 to 220 px each), `+` (new thread in the current project, tooltip
+   with `Ctrl+N`) on the right. A tab: the sidebar's status icon, the title (italic for the
+   preview, medium for the active), a close button shown on the active or hovered tab, a pin icon
+   on a pinned one. Click shows, double click keeps, middle click closes, right click opens the
+   menu (Close, Close Others, Close to the Right, Close All, Pin / Unpin; an entry is disabled
+   when it would close nothing), drag to reorder (drop on a tab or on the end of the list). Each tab
+   is a UI Automation `Tab` in a `TabList` ("Open threads"), its name the title, "pinned",
+   the status and "preview".
+3. **The workspace's side** (`workspace_tabs.rs`, a child module of `workspace.rs`): the tabs follow
+   the selection on every model notification (`sync_tabs`): a sidebar click (or anything else that
+   opens a thread) opens it as the preview, the new-thread screen's first send opens its thread as
+   a kept tab, a send (`ComposerEvent::Sent`) keeps the preview of its thread; the sidebar's
+   double click keeps the tab (new `SidebarEvent::KeepThread`). Archived or deleted threads lose
+   their tab (pruning waits until the thread list was read). At start the active tab's thread is
+   opened once. With tabs on, the main area is a column: the bar, then the thread with the details
+   card's corner below the bar; with tabs off the main area is the same tree as before.
+4. **Keys** (`keymap.rs`, `tabs/mod.rs`): `tabs.next` `Ctrl+Tab`, `tabs.previous` `Ctrl+Shift+Tab`
+   (Zed's tab switcher order: most recent first, walked while `Ctrl` is held, ended by its release
+   through `on_modifiers_changed`), `tabs.close` `Ctrl+W`, `tabs.reopen` `Ctrl+Shift+T` in
+   `COMMANDS`; `Alt+2`..`Alt+9` bind `tabs::ActivateTab` (tabs 2 to 9). The handlers exist only
+   while tabs are on; the palette lists the four commands only then.
+5. **Setting**: Settings ▸ General, a new card **Threads** with **Show threads as tabs** (off by
+   default), `native.tabs`, kept in `native-ui.json` as `thread_tabs` (and `tabs`). It is a card of
+   its own so the "This app" rows keep their places (the narrow-row and the select-wheel tests
+   measure them).
+6. **Stories** (`gallery/tabs.rs`): `tab-bar` (many, hover, overflow, one, empty) and
+   `app-frame-tabs` (the frame with three tabs, one pinned, one preview), T3 light and dark.
+7. **Docs**: the user guide's sidebar page (`projects-and-threads.md`, "Threads as tabs"), its
+   settings page and shortcuts page (four rows in "Everywhere" and a "Tabs" section), FEATURES.md,
+   GAPS.md (3.16: what is left of Zed's tab bar), the module table and architecture in
+   docs/native-ui/README.md, `menu.rs`'s menu table, `ui_state.rs`'s header, the bundled `athena`
+   skill's data-folder table.
+
+### Open questions built to the plan's answer
+
+- **Q6 (open, built to the plan's answer: yes, Zed's preview tab).** A sidebar click replaces
+  the italic tab; sending a message or a double click (tab or row) keeps it.
+- Q3, Q4 and Q7 belong to CP11.8 to CP11.10; none touches this checkpoint.
+
+### Key clashes
+
+- **`Alt+1`** is "Show project files" (`panel.files`): not taken. The tabs use `Alt+2`..`Alt+9`
+  for tabs 2 to 9; the first tab has no `Alt` key (GAPS 3.16).
+- **`Ctrl+Shift+T`** in a terminal is "New terminal" (the terminal's own context): kept there; the
+  terminal now lists it, with its other own keys, in `terminal::OWN_KEYS` so it is not passed
+  through. Everywhere else it reopens a tab.
+- In a terminal, `Ctrl+Tab`, `Ctrl+Shift+Tab`, `Ctrl+W` and `Alt+2`..`Alt+9` go to the shell (the
+  pass-through list; `Ctrl+W` is readline's delete-word), as the other global keys do.
+- No other clash: `keymap::tests::no_two_actions_share_a_key_in_the_same_context` and
+  `no_text_field_or_list_takes_a_commands_key` pass with no new allow-list entry; GPUI Kit binds
+  none of these keys.
+
+### Deviations from the plan and from Zed
+
+- **The sidebar's double click** renamed a thread; with tabs on it keeps the tab instead (the
+  plan's step 2). `F2` and the menus still rename; with tabs off it renames as before.
+- **Back / forward** have buttons only, no keys (the plan names none; Zed's `Alt+Left` /
+  `Alt+Right` would take the text fields' word moves).
+- **`Ctrl+Tab`** walks without Zed's switcher list (the order and the hold-`Ctrl` walk are Zed's).
+- **A send that keeps the preview** is any `ComposerEvent::Sent` of that thread, an app command
+  like `/settings` included.
+- **The status icon** is the sidebar's icon, still (the sidebar's working ring moves).
+- Settings ▸ Keybindings lists the four tab commands whether tabs are on or not (it lists
+  `COMMANDS`).
+
+### Tests
+
+- New `tabs::model` unit tests (preview replaced, a new tab after the active, keep, close order,
+  reopen and a reopened preview kept, pins and close-many, Close All with no pins, Close Others,
+  pinning the preview, the `Ctrl+Tab` walk, back / forward, drag in and out of the pinned, retain,
+  the JSON round trip and a bad file sanitised, `nth`).
+- New `tabs::tests` (workspace, headless, real text): tabs off is as before at 640, 1100 and 1920
+  (no bar, the thread under the title bar, the five tab keys do nothing, the sidebar's double click
+  renames, no tab is made, the palette has no tab command); the bar is 32 px under the title bar
+  and over the thread, the title bar's bounds equal tabs off's, at three sizes; sideways
+  scrolling with seven tabs at 640 (the buttons stay, widths within limits); preview from the
+  sidebar, keep by send, by row and tab double click; the new-thread screen's thread gets a kept
+  tab; close buttons, middle click, the last tab closed (thread still listed, `+` works); back
+  and forward; `Ctrl+Tab` (single, held, `Ctrl+Shift+Tab`), `Alt+2`/`Alt+3`/`Alt+9`, `Alt+1`
+  still opens Files, `Ctrl+W` and `Ctrl+Shift+T`; pins (first, no close button, left by `Ctrl+W`,
+  middle click and Close All); the menu's entries and their enabled state, Close to the Right,
+  Close Others, drop among the pinned; a tab's status and title are the sidebar's; tabs restored
+  from `native-ui.json` with their order and the active thread shown, a gone thread dropped;
+  switching tabs on and off; an archived thread loses its tab.
+- `ui_state`: off by default, kept with their order; `settings::tests`: the switch is off by
+  default and reaches the workspace; keymap: the defaults test names the four labels; terminal:
+  the pass-through test (the terminal's own keys kept, the tab keys passed through); the palette's
+  order test lists the four; `gallery::tabs` story tests (every state, both themes; the frame).
+- Test helpers: `testing.rs`'s `no_overflow` and `scale_tests.rs` treat `tab-scroll` as the
+  scrolling list it is (as `threads`, `diff-list` and the others are); `thread-slot` now has a
+  probe so the layout tests can measure it.
+- `scripts/native/check.ps1`, first run: the tests failed only in two story checks, a tab
+  scrolled out of `tab-scroll` counted as overflow (fixed by the exception above); snapshots below;
+  names and docs ok.
+- Rerun of `cargo test -p athena` after the fix: 1090 passed, 4 ignored, 0 failed. Only the native
+  crate changed, so `cargo build --workspace` was not needed; check.ps1's `--features dev` build is ok.
+
+### Snapshot differences (not accepted)
+
+In `C:\Users\alexandros\repos\athena-n11\target\claude\snapshots\`:
+
+- `tab-bar-t3-light`, `tab-bar-t3-dark` (new story): `tab-bar-t3-light.actual.png`,
+  `tab-bar-t3-dark.actual.png`
+- `app-frame-tabs-t3-light`, `app-frame-tabs-t3-dark` (new story):
+  `app-frame-tabs-t3-light.actual.png`, `app-frame-tabs-t3-dark.actual.png`
+- `settings-t3-light` (107,205 pixels) and `settings-t3-dark` (200,572 pixels): the General page
+  has the new **Threads** card under "This app" (and what follows it moves down):
+  `settings-t3-light.diff.png` / `.actual.png`, `settings-t3-dark.diff.png` / `.actual.png`
+
+No other story differs (with tabs off the frame stories are unchanged). No image was looked at by
+the implementer.
+
+### For the reviewer
+
+- The images are unseen: check the bar against Zed's (the active tab joined to the thread below,
+  the inactive ones on the sidebar colour with a bottom border), the italic preview title, the
+  close button only on the active / hovered tab, the pin icon, the status icons' colours, and that
+  `overflow` cuts the last visible tab cleanly at `+`.
+- The sidebar's double click changes meaning with tabs on (keep instead of rename). An
+  alternative is to keep rename there and let only the tab's double click keep.
+- `Ctrl+W` is now a global key (with tabs on): in the composer and other text fields it closes the
+  tab; `no_text_field_or_list_takes_a_commands_key` found no field binding it.
+- The story `app-frame-tabs` keeps its workspace in the window's element state: built anew on
+  every draw (as `app-frame` does), the restore of the active tab opened a thread, redrew and
+  built it again, for ever. The app makes the workspace once, so it is not affected; the
+  `the_open_tabs_and_their_order_come_back_after_a_restart` test covers the restore.
+- `sync_tabs` runs on every model notification (cheap: a few `Vec` scans; nothing on the
+  per-frame path besides building the bar's spec from the snapshot while tabs are on).
+- The `cargo fmt -p athena` the conventions ask for reformatted over a hundred files the crate had drifted
+  in (it was not rustfmt-clean at `0ab727e`); that was undone, and the touched files keep only
+  this change (a three-way merge against fmt of HEAD). A formatting-only commit for the crate is
+  still to do, separately.
+
+### Checklist for the user
+
+1. Settings ▸ General: a card **Threads** with **Show threads as tabs**, off. Without turning it
+   on, nothing changes: no bar, `Ctrl+W` does nothing, a double click on a thread renames it.
+2. Turn it on: a bar appears above the conversation (under the title bar, which does not move),
+   with the open thread in an italic tab.
+3. Click another thread in the sidebar: it takes the italic tab. Send a message in it: the title
+   is no longer italic. Click a third thread: a new italic tab opens to its right.
+4. Double-click a tab or a thread in the sidebar: its tab stays (not italic).
+5. Right-click a tab: Close, Close Others, Close to the Right, Close All, Pin. Pin one: it moves
+   first, shows a pin and no ×, and stays on Close All. Middle-click another tab: it closes, the
+   thread is still in the sidebar.
+6. Keys: `Ctrl+Tab` goes to the tab you were on before (hold `Ctrl`, press `Tab` again to go
+   further back), `Ctrl+W` closes the tab, `Ctrl+Shift+T` brings it back, `Alt+2` the second
+   tab. `Alt+1` still opens the project files. In a terminal these keys go to the shell.
+7. Open many tabs in a narrow window: they scroll sideways; drag one to another place.
+8. Restart Athena: the same tabs, in the same order, with the same thread shown.
+9. Turn the switch off: the bar goes; on again, the tabs are back.
+
+### Visual check (Sonnet 5.5)
+
+- tab-bar-t3-light.actual: expected — 32 px bar; the active tab (medium, no bottom border) joins the surface below, others are bordered; × only on active/hovered, pin on "halo", italic preview, coloured status icons; in "many" and "overflow" the last tab is cut hard at "+" (scroll).
+- tab-bar-t3-dark.actual: expected — same layout and states; borders are faint but visible on black.
+- app-frame-tabs-t3-light.actual: expected — bar sits under the title bar between sidebar and window edge; pinned, active ("ayo") and italic preview ("hi") tabs; the thread scrolls under it.
+- app-frame-tabs-t3-dark.actual: expected — same in dark.
+- settings-t3-light (diff, actual): expected — new "Threads" card between "This app" and "Agent", same card, type and spacing, also in the narrow state; its off switch is very pale (the switch's usual off style).
+- settings-t3-dark (diff, actual): expected — the same card; the off switch is faint on black.
+- composer-menus-t3-light/dark (model picker): expected — picker and effort column aligned above the model button, checks on the right; permissions popover aligned to the mode button.
+- composer-t3-light/dark: expected — footer rows aligned; no branch line under the box.
+- panel-diff-t3-light/dark: expected — three scopes (This turn, Working tree, Branch); columns and counts aligned.
+- athena-staging-t3-light/dark: expected — one short source line per item, actions right-aligned, one-sentence texts.
+- thread-details-t3-light/dark: expected — chevrons of "Open in" and branch in one column, editor logos at 12 px in the menu; the short menu overlays the rows below as a popover.
+- branch-selector-t3-light/dark: expected — split row hover and separator follow `threadDetailsPanelStyles.ts`; the list is right-anchored under the row, current branch ticked; error, confirm and empty states read well.
+- python-selector-t3-light/dark: expected — same row, popover anchoring and ticked-row style as the branch selector; warning is one plain sentence; add-path has its title above the field.
+
+Result: all expected, 0 unexpected. `panel-diff-divider` was not looked at again (not in this pass's list).
+
+### Review (Opus 5.5)
+
+Verdict: **accepted**, with the fixes below. `main` had not moved (merge base `0ab727e`); no merge.
+`/code-review high` ran, but again reviewed the committed Phase 11 plan (of the main checkout),
+not this diff; its one CP11.5 note (Alt+1 is "Show project files") is what the implementer did.
+The pass below is by hand, against Zed at `dae18d9` (`pane.rs`, `default-windows.json`).
+
+The tab model, checked:
+
+- Preview: replaced in place, a new tab right after the active one (after the pinned ones), an
+  open thread activated not moved; kept by a send of its thread (`ComposerEvent::Sent`, the
+  composer followed on each model change), a tab double click, a sidebar double click, pin and
+  drag. Close: the active one shows the most recent other (Zed's `activate_on_close: history`);
+  pinned left by `Ctrl+W` (Zed's `close_pinned: false`), middle click and the close-many entries;
+  the menu's Close closes one. Reopen: back at its index, kept, skipping threads gone since.
+  Drag: Zed's index, pinned among the pinned. `Alt+2`..`Alt+9` are Zed's Windows `ActivateItem
+  1..8` (Zed's `Alt+9` is the ninth tab too; `Alt+0` is its last, here "Show changes").
+- A tab's close or replacement only changes the model's selection (`AppModel::open` /
+  `clear_selection`), as a sidebar click does: running turns, approvals, drafts and scroll are
+  untouched. A removed project's threads move to "No project" and keep their tabs.
+- `native-ui.json`: a `tabs` value that does not parse reads as none, the rest of the file still
+  read (tested); a hand-edited one is sanitised (duplicates, two previews, a pinned preview, an
+  active tab not open). The tab history and closed stack are per run, by design.
+- **Tabs off is as before**, by code and test: `sync_tabs` returns first, the tab actions'
+  handlers are not registered (`.when(thread_tabs)`), the palette leaves the four commands out,
+  the sidebar's double click renames, the main area is the old tree (the thread's top equals the
+  title bar's bottom at 640, 1100 and 1920; the title bar's bounds equal with tabs on), and the
+  frame stories did not change. `Ctrl+W` / `Ctrl+Tab` were in no binding before; now they are
+  global bindings with no handler while off (no text field binds them: the keymap test).
+- Keys: `Alt+1` stays "Show project files", `Ctrl+Shift+T` stays "New terminal" in a terminal
+  (`terminal::OWN_KEYS`), the others pass through to the shell there; the shortcuts page matches
+  `keymap.rs` (its test passes).
+
+Fixes:
+
+- **The shown thread archived or deleted left an empty main area** while other tabs were open
+  (the model clears its selection; the tab went). It now shows the most recent other tab, as a
+  closed tab does; with no tab left, nothing (as before). Test extended (archive and delete, shown
+  and not shown, the last tab).
+- **`Ctrl+Tab` with no tab shown** (the new-thread screen) went to the second most recent tab;
+  it now goes to the most recent (`Ctrl+Shift+Tab`: the least recent). Model test added.
+- `scale_tests.rs`'s exception exempted `tab-scroll` itself; it now exempts only what is inside
+  it, as `testing.rs`'s does (the list must fit).
+
+The implementer's deviations, judged: the sidebar's double click keeping the tab is the plan's
+own step 2 (rename stays on `F2` and the menus; tabs off unchanged): kept. No switcher list for
+`Ctrl+Tab` and no keys for back / forward (Zed's `Alt+Left` / `Alt+Right` would take the text
+fields' word moves): kept, in GAPS 3.16. `testing.rs`'s `tab-scroll` entry is the same exception
+the other scrolling lists have: right.
+
+Ground rules: views reach the core only through the app model (the tabs are a UI side file in
+`native-ui.json`); no `sessions.db` change; no dependency; Zed read, not copied (said in each
+header); t3code cited ("none") in the module headers; names and docs checks pass.
+
+**The Python activation question (CP11.4) is decided** (the user, 2026-12-16): an environment is
+activated only after the user picks it. Not changed here; a separate change after these commits
+does it. Until then the code still activates the default it picks, so the CHANGELOG entry and the
+checklist below promise only what a picked environment does.
+
+Tests (`CARGO_TARGET_DIR=target/claude`): `cargo build --workspace --locked` ok; `athena_core`
+309 passed, 2 ignored; `athena_tools` 426 passed, 3 ignored (the known
+`msys_programs_do_not_start_at_low` passed this time); `athena_runtime` 263 + 263 passed, 7
+ignored; `athena-acp` 90 + 68 passed; `athena --lib tabs` 36 passed. `scripts/native/check.ps1`:
+the layout tests, names and docs pass; the snapshots differ exactly as the implementer's (the four
+new `tab-bar` / `app-frame-tabs` images; `settings-t3-light` / `-dark`, 107205 / 200572 px), all
+called expected by the visual check, the tab bar looked at here too: accepted with
+`UPDATE_SNAPSHOTS=1`; the update rewrote `thread-t3-dark` and `thread-navigator-t3-dark` again,
+put back (now a pitfall in docs/PITFALLS.md). Rerun: `native check: all ok`.
+
+Window 1's docs (rule 9) brought up to date with this review: FEATURES.md (CP11.1 / CP11.2 lines),
+the data-folder tables (`python-envs.json`, the tabs in `native-ui.json`: ARCHITECTURE.md, the user
+guide, the `athena` skill), PITFALLS.md and TESTING.md (the snapshot update; the story built per
+draw), the README's status, the `CHANGELOG.md` entry for 0.5.6 (no version bumped), window 1 marked
+done in PHASES.md (Phase 11 is not).
+
+## Window 1 (v0.5.6): checklist for the user
+
+Start the new build (`target/release` after the merge, or the installer once released).
+
+1. Composer: open the model button, click a model: the list stays open; click an effort: it
+   closes. Under the message box there is no branch line.
+2. Right panel ▸ Diff: the scopes are This turn, Working tree, Branch.
+3. Settings ▸ Staging (with something waiting): one short line per item; hover it for the paths.
+4. Settings ▸ General ▸ Default mode for new threads: pick Plan, close Settings, start a thread:
+   its mode button says Plan.
+5. The taskbar and Alt+Tab icon, on the real taskbar: lighter grey at the top than at the bottom.
+   If it is still a flat dark square, unpin Athena from the taskbar and pin it again.
+6. Open a thread: **Open in** shows your editor's logo; its menu has a logo (or a code symbol) on
+   every row, readable in light and dark. `%APPDATA%\athena\editor-icons` is gone.
+7. In a repository: click the branch row in the details card: the list opens with the current
+   branch ticked. Pick another: the row, header, diff and files follow. Type a new name: **Create
+   branch** / **from main**; delete it with the bin. While the agent works the row says **turn
+   running**.
+8. A project with a `.venv` (uv or `python -m venv`): the details card has a Python row. Click it,
+   pick the environment, then ask the agent to run `python -c "import sys; print(sys.prefix)"`:
+   it prints that environment's folder; a new panel terminal shows its name in the prompt.
+   **Add Virtual Environment** (`Ctrl+Shift+A`) adds one by path; the bin removes it.
+9. Conda, against your real install: your conda environments are listed in that menu; pick one
+   and ask the agent to run `python -c "import sys; print(sys.prefix)"`: it prints the conda
+   environment's folder (no `conda init` needed). Say if the result says the activation failed.
+10. Settings ▸ General ▸ Threads ▸ **Show threads as tabs** is off; with it off nothing changes
+    (no bar, a double click on a thread renames it). Turn it on: a bar above the conversation,
+    the title bar unmoved, the open thread in an italic tab.
+11. Click other threads in the sidebar: they replace the italic tab. Send a message, or
+    double-click the tab or the row: it stays. Right-click a tab: Close, Close Others, Close to
+    the Right, Close All, Pin; a pinned tab goes first, has a pin and survives Close All.
+    Middle-click closes. Archive the thread you are on: the tab you were on before shows.
+12. Keys with tabs on: `Ctrl+Tab` (hold `Ctrl`, press `Tab` again to go further), `Ctrl+W`,
+    `Ctrl+Shift+T`, `Alt+2`; `Alt+1` still opens the project files; in a terminal they go to the
+    shell. Many tabs in a narrow window scroll sideways; drag one elsewhere. Restart: the same
+    tabs come back. Switch tabs off: the bar goes.

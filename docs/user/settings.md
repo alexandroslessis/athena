@@ -38,7 +38,7 @@ The fonts are fixed: Inter for the interface, Consolas for code.
 
 | Page | What you set there |
 |---|---|
-| **General** | **Notifications** (a Windows notification when a turn finishes or fails, or a thread waits for you, while the Athena window is not in front; clicking it opens the thread; on by default), **Editor** (what **Open in** and **Open in editor** start: the editors found on this PC, see [Your editor](panes.md#your-editor)), **Default mode for new threads** (see [Modes and approvals](modes-and-approvals.md)), **Reasoning effort** for new turns, **Images** (see [Providers and models](providers-and-models.md#images-and-vision)), **File checkpoints** (a copy of a file before the agent first changes it) |
+| **General** | **Notifications** (a Windows notification when a turn finishes or fails, or a thread waits for you, while the Athena window is not in front; clicking it opens the thread; on by default), **Show threads as tabs** (open threads as tabs above the conversation, see [Threads as tabs](projects-and-threads.md#threads); off by default), **Editor** (what **Open in** and **Open in editor** start: the editors found on this PC, see [Your editor](panes.md#your-editor)), **Default mode for new threads** (see [Modes and approvals](modes-and-approvals.md)), **Reasoning effort** for new turns, **Images** (see [Providers and models](providers-and-models.md#images-and-vision)), **File checkpoints** (a copy of a file before the agent first changes it) |
 | **Providers** | Your endpoints and API keys ([Providers and models](providers-and-models.md)) |
 | **Models** | **Default model**, **Image input**, **Side jobs**, **Fallbacks**, **Context window** (one model's, see [Providers and models](providers-and-models.md#context-window-per-model)) |
 | **Budget and limits** | **Profile** (**Requests**: the fewest model requests per task; **Balanced**; **Tokens**: the smallest context), **Background review**, the limits per turn, **Daily request limits** |
@@ -59,5 +59,5 @@ count is the **Requests** row of its details card ([Projects and threads](projec
 
 In the data folder (`%APPDATA%\athena`): `config.json` holds the endpoints and the models,
 `desktop-config.json` the rest of the settings, `native-ui.json` the window, panels, theme, text
-size and drafts. API keys are not in any of them: they are in Windows Credential Manager. See
+size, drafts and the open tabs (with **Show threads as tabs** itself). API keys are not in any of them: they are in Windows Credential Manager. See
 [Data, backup and troubleshooting](data-and-troubleshooting.md).

@@ -816,6 +816,19 @@ fn notifications_and_the_editor_are_kept_by_the_workspace_and_the_editor_reaches
     assert!(matches!(rig.backend.editor(), Editor::Custom(_)));
 }
 
+/// CP11.5: "Show threads as tabs" is off by default and switches the workspace's tabs.
+#[test]
+fn the_tabs_switch_is_off_by_default_and_kept_by_the_workspace() {
+    let mut rig = rig(MEDIUM);
+    rig.show(Section::General);
+    assert!(rig.has("row:native.tabs"));
+    assert!(!rig.ws_state(|s| s.thread_tabs));
+    rig.press("native.tabs", Press::Toggle(true));
+    assert!(rig.ws_state(|s| s.thread_tabs));
+    rig.press("native.tabs", Press::Toggle(false));
+    assert!(!rig.ws_state(|s| s.thread_tabs));
+}
+
 #[test]
 fn the_theme_choice_is_applied_and_remembered() {
     let mut rig = rig(MEDIUM);

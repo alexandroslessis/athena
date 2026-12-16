@@ -248,6 +248,8 @@ pub enum SettingsEvent {
     Notice(ToastSpec),
     /// Notifications switched on or off (`native-ui.json`).
     Notifications(bool),
+    /// "Show threads as tabs" switched on or off (`native-ui.json`, CP11.5).
+    Tabs(bool),
     /// The editor "open in editor" starts.
     Editor(Editor),
     /// The theme picked; `None` follows the system.
@@ -1195,6 +1197,11 @@ impl SettingsView {
             ("native.notifications", Press::Toggle(on)) => {
                 self.native.notifications = on;
                 cx.emit(SettingsEvent::Notifications(on));
+                self.saved(row, "", cx);
+            }
+            ("native.tabs", Press::Toggle(on)) => {
+                self.native.tabs = on;
+                cx.emit(SettingsEvent::Tabs(on));
                 self.saved(row, "", cx);
             }
             ("text.ui" | "text.chat" | "text.code", Press::Button(step)) => {

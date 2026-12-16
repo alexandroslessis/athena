@@ -20,6 +20,7 @@ mod panel;
 mod panel_files;
 mod settings;
 mod sidebar;
+mod tabs;
 mod terminal;
 mod usage;
 mod welcome;
@@ -151,6 +152,8 @@ register_stories![
     frame::TITLE_BAR,
     frame::PALETTE,
     frame::APP_FRAME,
+    tabs::APP_FRAME_TABS,
+    tabs::TAB_BAR,
     frame::SETTINGS_MODAL,
     frame::SETTINGS_MODAL_NARROW,
     sidebar::SIDEBAR,

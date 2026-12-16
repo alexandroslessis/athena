@@ -26,7 +26,7 @@ OpenAI-compatible endpoint (a local server such as Ollama, LM Studio or llama.cp
   reads as two short lines (the agent's own note on what the command does, from the new optional
   `description` argument of `terminal` and `run_script`, and "Flagged: ..." with the reason) and a
   "Details" toggle for the rest, whatever the mode (CP10.5).
-- **Interface (native, GPUI):** threads and projects in a sidebar (a thread stays in the project it was started in, even when two projects share a folder; thread ages read `now`, `5m`, `3h`, `2d`, `2mo`, `1y`; the sidebar has no bottom bar: Settings and Usage are two buttons at the top right of the title bar, before a thin divider and the panel toggles, with or without a thread; the highlighted row is round at all four corners; the app icon is the alpha on a dark gradient in Zed's icon colours, CP10.9), the thread view with tool cards
+- **Interface (native, GPUI):** threads and projects in a sidebar (a thread stays in the project it was started in, even when two projects share a folder; thread ages read `now`, `5m`, `3h`, `2d`, `2mo`, `1y`; the sidebar has no bottom bar: Settings and Usage are two buttons at the top right of the title bar, before a thin divider and the panel toggles, with or without a thread; the highlighted row is round at all four corners; the app icon is the alpha on a dark gradient in Zed's icon colours, CP10.9, steeper on the small frames so the taskbar shows it, CP11.2), the thread view with tool cards
   (its message navigator has a mark for every message of the thread from the start and loads the
   older part a jump needs; a context compaction leaves a lasting "Context compacted: 231k to 40k
   tokens" line where it happened, CP10.4; `Ctrl+F` finds in the whole thread, typed messages
@@ -35,12 +35,12 @@ OpenAI-compatible endpoint (a local server such as Ollama, LM Studio or llama.cp
   a composer with modes (Manual, Plan, Accept edits, Auto, YOLO; a thread starts in Auto, or in the
   mode Settings ▸ General sets as the default for new threads, CP11.1), a model picker that stays
   open after a model so the effort can be chosen (CP11.1), attachments and a queue (a long queued prompt folds at ten lines with "Show more" /
-  "Show less", as a sent one does, v0.5.3), a right panel with diff (its file list and diffs split by a
+  "Show less", as a sent one does, v0.5.3), a right panel with diff (three scopes: This turn, Working tree, Branch, CP11.1; its file list and diffs split by a
   border you drag, remembered since v0.5.2; `@` finds files of every folder of the thread's project, ignored ones after the others, `node_modules`/`target`/`.venv` only when the typed path goes into them, CP10.10), files (a tree that leaves out dot-files unless "Show hidden files" is on, kept in `native-ui.json`, and a right-click menu: new file and folder typed in the tree, rename, cut, copy, paste, duplicate, delete to the Recycle Bin after a question, reveal in Explorer, open in terminal, open in editor, copy path, mention in the message, collapse all; the writes are `athena_core::file_ops`, inside the folder, never through a link, CP10.11) and terminal, a command palette, themes (Delta is the dark default since v0.5.2; the "Thinking" shine
   is drawn with its own contrast so it shows in every theme), text
   sizes in pixels for the interface, the conversation and code (`Ctrl+=`, `Ctrl+-` and `Ctrl+0`
   change them all, as in Zed), and settings pages for providers, models, budget, tools, sandbox,
-  keybindings, memory, skills, staging, review results and usage. The mouse wheel scrolls only the
+  keybindings, memory, skills, staging (one short line per item, the whole sources in its tooltip, CP11.1), review results and usage. The mouse wheel scrolls only the
   list or page under the pointer, never what lies behind a menu or a dialog (v0.5.2). **Open in** (the
   thread details card, `Ctrl+O`, "Open in editor" in the diff and file views) lists the editors found
   on the machine (Zed, the VS Code family, Cursor, Windsurf, Sublime Text, Notepad++, JetBrains IDEs,
@@ -64,6 +64,13 @@ OpenAI-compatible endpoint (a local server such as Ollama, LM Studio or llama.cp
   default is picked once and kept); environments can be added by path with Zed's three scopes and
   removed. The agent's shell (Git Bash or PowerShell, `low` too) activates the chosen one before its
   next command and says so in that command's result; each new panel terminal activates it.
+  **Session tabs** (CP11.5, Zed's pane tab bar; off by default, Settings ▸ General ▸ "Show threads
+  as tabs", kept in `native-ui.json`): open threads as tabs above the thread, with the sidebar's
+  status mark; a sidebar click opens the preview tab (italics), replaced by the next until a message
+  is sent or the tab or row is double-clicked; back and forward, `+`, sideways scrolling, drag to
+  reorder, a right-click menu (Close, Close Others, Close to the Right, Close All, Pin), middle
+  click closes; `Ctrl+Tab`/`Ctrl+Shift+Tab` (most recent first), `Ctrl+W`, `Ctrl+Shift+T`,
+  `Alt+2`..`Alt+9`; the tabs and their order come back on start.
   **Check for updates** (Settings > About; nothing
   runs by itself): asks GitHub's latest release of the repository, shows its notes, downloads the
   installer into the data folder's `updates/` with a progress bar, checks it against the release's

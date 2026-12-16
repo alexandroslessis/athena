@@ -220,6 +220,8 @@ impl Checks<'_> {
                                 | "file-code"
                                 | "file-markdown"
                                 | "finder-results"
+                                // The session tabs scroll sideways (CP11.5).
+                                | "tab-scroll"
                         )
                     })
             })

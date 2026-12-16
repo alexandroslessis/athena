@@ -514,14 +514,27 @@ fn the_reserved_and_passed_through_sets_cover_every_global_shortcut() {
     let through = super::passed_through();
     for command in crate::keymap::COMMANDS {
         for keys in command.keys {
-            let reserved = super::RESERVED_IN_TERMINAL.contains(keys);
+            // The terminal's own keys (`Ctrl+Shift+T`, CP11.5) are neither: they are its actions.
+            let kept = super::RESERVED_IN_TERMINAL.contains(keys) || super::OWN_KEYS.contains(keys);
             assert!(
-                reserved != through.contains(keys),
-                "{keys} is either reserved or passed through"
+                kept != through.contains(keys),
+                "{keys} is either reserved, the terminal's own, or passed through"
             );
         }
     }
-    for keys in ["ctrl-k", "ctrl-p", "ctrl-e", "ctrl-b", "ctrl-n", "tab", "shift-tab"] {
+    for keys in [
+        "ctrl-k",
+        "ctrl-p",
+        "ctrl-e",
+        "ctrl-b",
+        "ctrl-n",
+        "tab",
+        "shift-tab",
+        "ctrl-w",
+        "ctrl-tab",
+        "alt-2",
+        "alt-9",
+    ] {
         assert!(through.contains(&keys), "{keys}");
     }
     for keys in [

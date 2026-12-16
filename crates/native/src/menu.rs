@@ -14,6 +14,7 @@
 //! | the terminal | Copy, Paste |
 //! | the diff view, with lines selected | Copy |
 //! | the Files tab's tree (CP10.11) | by what was clicked, see [`tree_items`] |
+//! | a session tab (CP11.5) | Close, Close Others, Close to the Right, Close All, Pin or Unpin; see [`crate::tabs::bar::menu_items`] |
 //!
 //! The text fields and the file view's editor come with a menu of their own from GPUI Kit, a
 //! native Windows menu (with "Go to Definition" and "Show Code Actions" in the editor, which we

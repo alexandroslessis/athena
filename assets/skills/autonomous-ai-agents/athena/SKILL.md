@@ -45,7 +45,8 @@ when it is set. In PowerShell: `if ($env:ATHENA_HOME) { $env:ATHENA_HOME } else 
 | `sessions.db` | Threads and messages (SQLite) | the app |
 | `config.json` | Endpoints (`providers`, each with its `context_length` and per-model `model_settings`, e.g. `{"qwen3:32b": {"context_length": 40960}}`), the default endpoint and model, the side-job models | Settings ▸ Providers / Models |
 | `desktop-config.json` | Every other setting, as dotted keys (`budget.profile`, `memory.write_approval`, `approvals.mode`: `manual`, `accept_edits`, `plan`, `auto` or `yolo`, ...) | Settings |
-| `native-ui.json` | Window, panels, theme, text size, density, editor, drafts | the window |
+| `native-ui.json` | Window, panels, theme, text size, density, editor, drafts, session tabs | the window |
+| `python-envs.json` | The Python environment chosen per project folder (and subproject), and environments added by path | the thread details card's Python row |
 | `model-overrides.json` | Which models take images (Settings ▸ Models ▸ Image input) | Settings |
 | `skills\<category>\<name>\SKILL.md` | The skill library (a git repository when Git is installed) | `skill_manage`, Settings ▸ Skills |
 | `memory.db`, `memories\MEMORY.md`, `memories\USER.md` | Memory; the two files are an exported view of the core entries | the `memory` tool, Settings ▸ Memory |

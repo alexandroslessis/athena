@@ -32,6 +32,7 @@ pub mod select;
 pub mod settings;
 pub mod sidebar;
 pub mod spike;
+pub mod tabs;
 #[cfg(any(test, feature = "dev"))]
 pub mod testing;
 pub mod terminal;

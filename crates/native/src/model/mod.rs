@@ -428,6 +428,12 @@ impl AppModel {
         &self.phase
     }
 
+    /// The list was read (or given) at least once: what it lacks is gone, not still to come (the
+    /// session tabs drop the tabs of threads that are gone only then).
+    pub fn loaded(&self) -> bool {
+        self.loaded
+    }
+
     pub fn snapshot(&self) -> &Snapshot {
         &self.snapshot
     }

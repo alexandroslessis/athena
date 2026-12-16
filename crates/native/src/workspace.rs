@@ -308,6 +308,15 @@ pub struct Workspace {
     drawer_terminals: Entity<TerminalHub>,
     /// The drawer was opened or closed since the last frame: the focus follows at the next one.
     drawer_toggled: bool,
+    /// The session tabs' sideways scroll (CP11.5, `workspace_tabs.rs`).
+    tab_scroll: gpui_kit::ScrollHandle,
+    /// The tabs kept from the last run were shown (once the list is read), or there was no need.
+    tabs_restored: bool,
+    /// What was shown at the last sync of the tabs: a thread made from the new-thread screen gets
+    /// a kept tab.
+    tabs_last: Selection,
+    /// The composer whose sends keep its thread's tab.
+    tabs_composer: Option<(gpui_kit::EntityId, Subscription)>,
     _bounds: Subscription,
     _subscriptions: Vec<Subscription>,
 }
@@ -343,6 +352,8 @@ impl Workspace {
             this.window_moved(window, cx);
         });
         let sidebar = cx.new(|cx| Sidebar::new(model.clone(), state.sidebar_list.clone(), cx));
+        let tabs_on = state.thread_tabs;
+        sidebar.update(cx, |s, _| s.set_tabs(tabs_on));
         let right_panel = cx.new(|cx| RightPanel::new(model.clone(), window, cx));
         let drawer_terminals = cx.new(|_| TerminalHub::new(model.clone(), Surface::Drawer));
         // The panel reads only while it is open: it is open from the start when it was left open.
@@ -418,11 +429,17 @@ impl Workspace {
             right_panel,
             drawer_terminals,
             drawer_toggled: false,
+            tab_scroll: gpui_kit::ScrollHandle::new(),
+            tabs_restored: false,
+            tabs_last: Selection::None,
+            tabs_composer: None,
             _bounds: bounds,
             _subscriptions: subscriptions,
         };
         // A backend that is there from the start (not the real app, whose core comes later).
         this.check_first_run(window, cx);
+        // The tabs of the last run, when the list is already there (a fixture).
+        this.sync_tabs(cx);
         this
     }
 
@@ -487,6 +504,7 @@ impl Workspace {
             self.close_settings(window, cx);
         }
         self.prune_drafts(cx);
+        self.sync_tabs(cx);
         let wanted_composer = self.model.read(cx).composer().cloned();
         let current_composer = self
             .composer_view
@@ -734,6 +752,7 @@ impl Workspace {
             theme: self.state.theme.clone(),
             dark: cx.design_theme().appearance.is_dark(),
             text: self.state.text,
+            tabs: self.state.thread_tabs,
         }
     }
 
@@ -904,6 +923,7 @@ impl Workspace {
                 self.set_notifications(*on);
                 self.changed(cx);
             }
+            SettingsEvent::Tabs(on) => self.set_thread_tabs(*on, cx),
             SettingsEvent::Editor(editor) => {
                 self.state.editor = editor.clone();
                 let editor = editor.clone();
@@ -998,6 +1018,7 @@ impl Workspace {
                 self.state.sidebar_list = prefs.clone();
                 self.changed(cx);
             }
+            SidebarEvent::KeepThread(id) => self.keep_tab(id, cx),
         }
     }
 
@@ -1644,7 +1665,14 @@ impl Workspace {
     /// The palette's entries: every action, then the threads (newest first) and the projects of
     /// `snapshot`.
     pub fn palette_items_for(snapshot: &Snapshot) -> Vec<Item> {
+        Self::palette_items_with(snapshot, false)
+    }
+
+    /// [`Self::palette_items_for`], with the session tabs' commands when `tabs` (CP11.5: they do
+    /// something only while tabs are on).
+    pub fn palette_items_with(snapshot: &Snapshot, tabs: bool) -> Vec<Item> {
         let mut items = palette::action_items();
+        items.retain(|item| tabs || !keymap::is_tab_command(&item.id));
         let mut threads: Vec<_> = snapshot.threads.iter().collect();
         threads.sort_by_key(|t| std::cmp::Reverse(t.updated_ms));
         for thread in threads {
@@ -1684,7 +1712,8 @@ impl Workspace {
             self.close_palette(window, cx);
             return;
         }
-        let items = Self::palette_items_for(self.model.read(cx).snapshot());
+        let items =
+            Self::palette_items_with(self.model.read(cx).snapshot(), self.state.thread_tabs);
         let palette = cx.new(|cx| Palette::new(mode, items, window, cx));
         self.palette_subscription = Some(cx.subscribe_in(
             &palette,
@@ -1754,6 +1783,11 @@ impl Workspace {
             "textSize.decrease" => self.step_text(-1, window, cx),
             "textSize.reset" => self.reset_text(window, cx),
             "thread.find" => self.find_in_thread(window, cx),
+            "tabs.next" if self.state.thread_tabs => self.walk_tabs(false, cx),
+            "tabs.previous" if self.state.thread_tabs => self.walk_tabs(true, cx),
+            "tabs.close" if self.state.thread_tabs => self.close_active_tab(cx),
+            "tabs.reopen" if self.state.thread_tabs => self.reopen_tab(cx),
+            "tabs.next" | "tabs.previous" | "tabs.close" | "tabs.reopen" => {}
             other => tracing::warn!("no handler for command {other}"),
         }
     }
@@ -1889,7 +1923,7 @@ impl Workspace {
     }
 
     /// What the main area is about: the sidebar's empty states, or the open thread.
-    fn main_area(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn main_area(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let details = self
             .thread_details
             .clone()
@@ -1910,6 +1944,7 @@ impl Workspace {
                     .min_w_0()
                     .min_h_0()
                     .child(view.clone())
+                    .probe()
                     .into_any_element(),
                 // The model opens it; the view follows on the next notification.
                 None => div().into_any_element(),
@@ -1974,6 +2009,52 @@ impl Workspace {
                 let running = view.read(cx).turn_running(cx);
                 (view, running)
             });
+        let details_slot = details.map(|card| {
+            div()
+                .id("details-slot")
+                .absolute()
+                .top(px(crate::thread::details::GAP))
+                .right(px(crate::thread::details::GAP))
+                .child(card)
+        });
+        // CP11.5: with tabs on, the bar is over the thread and the rest of the area (and the
+        // details card's corner) is below it; with them off the area is as it was.
+        let tab_bar = self.state.thread_tabs.then(|| {
+            crate::tabs::bar::bar(
+                &self.tab_bar_spec(cx),
+                Some(self.tab_act(cx)),
+                &self.tab_scroll,
+                cx,
+            )
+        });
+        let (body, details_slot): (AnyElement, Option<_>) = match tab_bar {
+            Some(tab_bar) => (
+                div()
+                    .id("main-tabs")
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .child(tab_bar)
+                    .child(
+                        div()
+                            .id("main-below-tabs")
+                            .flex()
+                            .flex_1()
+                            .min_w_0()
+                            .min_h_0()
+                            .relative()
+                            .child(body)
+                            .children(details_slot)
+                            .probe(),
+                    )
+                    .probe()
+                    .into_any_element(),
+                None,
+            ),
+            None => (body, details_slot),
+        };
         div()
             .id("main")
             .flex()
@@ -1986,16 +2067,7 @@ impl Workspace {
             .child(body)
             // The thread details card, at the top right (t3code's inline placement: 12 px from
             // the corner).
-            .when_some(details, |d, card| {
-                d.child(
-                    div()
-                        .id("details-slot")
-                        .absolute()
-                        .top(px(crate::thread::details::GAP))
-                        .right(px(crate::thread::details::GAP))
-                        .child(card),
-                )
-            })
+            .children(details_slot)
             // Files dragged from outside may be dropped anywhere here (CP8.7); the layer is
             // last, over everything, and only while something is dragged.
             .when_some(dropping, |d, (view, running)| {
@@ -2368,6 +2440,24 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, screen: &OpenScreen, window, cx| {
                 this.open_screen(screen, window, cx)
             }))
+            // CP11.5: the tab keys do something only while tabs are on; with tabs off no handler
+            // is there, as before.
+            .when(self.state.thread_tabs, |d| {
+                d.on_action(cx.listener(|this, _: &NextTab, _, cx| this.walk_tabs(false, cx)))
+                    .on_action(cx.listener(|this, _: &PreviousTab, _, cx| this.walk_tabs(true, cx)))
+                    .on_action(cx.listener(|this, _: &CloseTab, _, cx| this.close_active_tab(cx)))
+                    .on_action(cx.listener(|this, _: &ReopenClosedTab, _, cx| this.reopen_tab(cx)))
+                    .on_action(cx.listener(|this, tab: &crate::tabs::ActivateTab, _, cx| {
+                        this.activate_nth_tab(tab.index, cx)
+                    }))
+                    .on_modifiers_changed(cx.listener(
+                        |this, event: &gpui_kit::ModifiersChangedEvent, _, cx| {
+                            if !event.modifiers.control {
+                                this.end_tab_walk(cx);
+                            }
+                        },
+                    ))
+            })
             .on_action(cx.listener(|_, _: &FocusNextRegion, window, cx| window.focus_next(cx)))
             .on_action(cx.listener(|_, _: &FocusPreviousRegion, window, cx| window.focus_prev(cx)))
             .on_drag_move(
@@ -2502,6 +2592,9 @@ pub fn min_window_size() -> Size<Pixels> {
 pub fn command_action(id: &str) -> Option<Box<dyn Action>> {
     keymap::find(id).map(|c| (c.make)())
 }
+
+#[path = "workspace_tabs.rs"]
+mod tabs_frame;
 
 #[cfg(test)]
 #[path = "workspace_tests.rs"]

@@ -42,7 +42,8 @@ months from 30 days (`1mo`, `2mo`) and years from 12 months (`1y`); a month is c
 
 **Right-click a thread** (or point at it for the quick buttons) for:
 
-- **Rename** (also `F2`, or double-click the title above the conversation).
+- **Rename** (also `F2`, or double-click the thread in the sidebar or the title above the
+  conversation; with tabs on, a double click in the sidebar keeps the tab instead).
 - **Pin** / **Unpin**: keep it at the top of the sidebar.
 - **Archive**: take it out of the sidebar without deleting it. Archived threads are in **Settings ▸
   Archived threads**, where **Restore** brings one back and **Delete** removes it for good.
@@ -51,6 +52,29 @@ months from 30 days (`1mo`, `2mo`) and years from 12 months (`1y`); a month is c
 - **Move to project**: put it in another project (dragging it onto the project works too).
 - **Copy thread ID**.
 - **Delete…**: removes the conversation for good, after a question. It cannot be undone.
+
+**Threads as tabs.** With **Settings ▸ General ▸ Show threads as tabs** on (it is off at first),
+the threads you open stay as tabs in a bar above the conversation, as Zed keeps files:
+
+- A thread you click in the sidebar opens in the **preview tab**, whose title is in italics; the
+  next thread you click takes its place. Send a message in it, or double-click the tab or the
+  thread in the sidebar, and it stays as a tab of its own. While tabs are on, a double click in the
+  sidebar keeps the tab instead of renaming the thread: rename with `F2` or the menu.
+- Each tab shows the thread's title and the same mark as the sidebar (working, waiting for you,
+  failed, done). Click a tab to show its thread; its **×** (on the tab you are on, or the one you
+  point at) or a middle click closes it. Closing a tab does nothing to the thread: it stays in the
+  sidebar. Closing the tab you are on shows the one you were on before it; so does archiving or
+  deleting its thread, which takes its tab away.
+- The arrows at the left go back and forward through the threads you looked at; **+** at the right
+  starts a new thread in the current project. Tabs that do not fit scroll sideways. Drag a tab to
+  move it.
+- Right-click a tab for **Close**, **Close Others**, **Close to the Right**, **Close All** and
+  **Pin**. Pinned tabs go first, have a pin instead of **×**, and stay when you close the others.
+- The keys: `Ctrl+Tab` and `Ctrl+Shift+Tab` switch tabs, `Ctrl+W` closes one, `Ctrl+Shift+T`
+  reopens the last one closed, `Alt+2` to `Alt+9` go to that tab ([Keyboard
+  shortcuts](shortcuts.md#tabs)).
+- The tabs, their order and the one you were on come back when Athena starts again. Switching tabs
+  off takes the bar away and keeps them for the next time.
 
 The menu at the thread's title (above the conversation) has **Rename thread**, **Pin thread**,
 **Branch from latest reply**, **Export as Markdown…**, **Export as HTML…**, **Copy thread ID** and

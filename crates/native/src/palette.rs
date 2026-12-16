@@ -710,6 +710,10 @@ mod tests {
                 "Decrease text size",
                 "Reset text size",
                 "Find in thread",
+                "Next tab",
+                "Previous tab",
+                "Close tab",
+                "Reopen closed tab",
             ]
         );
         let first_five: Vec<Item> = items.into_iter().take(5).collect();

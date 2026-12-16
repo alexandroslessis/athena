@@ -38,6 +38,8 @@ pub struct Native {
     pub dark: bool,
     /// The text sizes (pixels, v0.5.1) and density (CP8.9).
     pub text: crate::ui_state::TextPrefs,
+    /// Threads show as tabs over the thread (CP11.5).
+    pub tabs: bool,
 }
 
 impl Default for Native {
@@ -49,6 +51,7 @@ impl Default for Native {
             theme: None,
             dark: true,
             text: Default::default(),
+            tabs: false,
         }
     }
 }
@@ -210,6 +213,17 @@ fn general(ctx: &Ctx) -> Vec<GroupSpec> {
                     .toggle(native.notifications)
                     .keywords("alerts taskbar toast approval question finished done turn"),
                 editor,
+            ],
+        ),
+        // CP11.5: a card of its own, under "This app" (whose rows stay where they were).
+        GroupSpec::new(
+            "tabs",
+            "Threads",
+            vec![
+                RowSpec::new("native.tabs", "Show threads as tabs")
+                    .describe("Open threads as tabs above the thread. A thread opened from the sidebar takes the tab in italics until you send a message in it or double-click it.")
+                    .toggle(native.tabs)
+                    .keywords("tabs tab bar preview pin pinned open threads sessions"),
             ],
         ),
         GroupSpec::new(

@@ -2,7 +2,9 @@
 //! (AGENTS.md ground rule 4: a side file, never the store's schema). Window position and size,
 //! whether it was maximised, the sidebar, right panel and bottom drawer (open or not, and their
 //! sizes), the height of the diff tab's file list, the theme, and (Phase 3) the sidebar list's
-//! closed folders and project colours. Later phases add per-thread drafts here.
+//! closed folders and project colours. Later phases add per-thread drafts here, and CP11.5 the
+//! session tabs: `thread_tabs` (the Settings switch, off by default) and `tabs` (the open tabs in
+//! their order, pins and the preview, and the active one; [`crate::tabs::Tabs`]).
 //!
 //! Reading never fails: a missing file, a file that is not JSON, or a value out of range gives the
 //! defaults for what is wrong (a bad width does not reset the window position). Writing is atomic
@@ -157,6 +159,12 @@ pub struct UiState {
     /// The Files tab shows dot-files and dot-folders too (its "Show hidden files" button,
     /// CP10.11); off by default.
     pub show_hidden: bool,
+    /// Open threads as tabs over the thread (Settings ▸ General ▸ "Show threads as tabs",
+    /// CP11.5); off by default.
+    pub thread_tabs: bool,
+    /// The open tabs, their order, pins, the preview tab and the active one (kept while tabs are
+    /// off too, so switching them on again brings them back).
+    pub tabs: crate::tabs::Tabs,
 }
 
 /// The text sizes (pixels of each kind's body text, [`crate::design::tokens::scale`]) and the
@@ -320,6 +328,8 @@ impl Default for UiState {
             settings_section: None,
             diff_list: None,
             show_hidden: false,
+            thread_tabs: false,
+            tabs: Default::default(),
         }
     }
 }
@@ -455,6 +465,13 @@ impl UiState {
             show_hidden: part("show_hidden")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false),
+            thread_tabs: part("thread_tabs")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
+            tabs: part("tabs")
+                .and_then(|v| serde_json::from_value::<crate::tabs::Tabs>(v).ok())
+                .unwrap_or_default()
+                .sanitized(),
         }
         .sanitized()
     }
@@ -501,6 +518,32 @@ mod tests {
         .unwrap();
         let loaded = UiState::load(dir.path());
         assert!(!loaded.show_hidden && !loaded.sidebar.open);
+    }
+
+    #[test]
+    fn the_tabs_are_off_by_default_and_kept_with_their_order() {
+        let dir = tempdir().unwrap();
+        let state = UiState::load(dir.path());
+        assert!(!state.thread_tabs && state.tabs.open().is_empty());
+        let mut state = UiState::default();
+        state.thread_tabs = true;
+        state.tabs.show("t2", true);
+        state.tabs.show("t1", true);
+        state.tabs.set_pinned("t1", true);
+        state.tabs.show("t4", false);
+        state.save(dir.path()).unwrap();
+        let loaded = UiState::load(dir.path());
+        assert!(loaded.thread_tabs);
+        assert_eq!(loaded.tabs.open(), state.tabs.open());
+        assert_eq!(loaded.tabs.active(), Some("t4"));
+        // Not what it should be: tabs off and none open, and the rest of the file is read.
+        std::fs::write(
+            UiState::path(dir.path()),
+            r#"{"thread_tabs":1,"tabs":{"open":"t1"},"sidebar":{"open":false,"size":300}}"#,
+        )
+        .unwrap();
+        let loaded = UiState::load(dir.path());
+        assert!(!loaded.thread_tabs && loaded.tabs.open().is_empty() && !loaded.sidebar.open);
     }
 
     #[test]

@@ -520,7 +520,11 @@ impl Sidebar {
             .on_click(cx.listener({
                 let id = id.clone();
                 move |this, event: &gpui_kit::ClickEvent, window, cx| {
-                    if event.click_count() >= 2 {
+                    if event.click_count() >= 2 && this.tabs {
+                        // Tabs on (CP11.5): the double click keeps the thread's tab.
+                        this.open_thread(&id, cx);
+                        cx.emit(SidebarEvent::KeepThread(id.clone()));
+                    } else if event.click_count() >= 2 {
                         this.start_rename_thread(&id, window, cx);
                     } else {
                         this.open_thread(&id, cx);

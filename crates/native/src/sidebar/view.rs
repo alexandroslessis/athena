@@ -31,6 +31,9 @@ pub enum SidebarEvent {
     PrefsChanged(Prefs),
     /// The project dialog opened or closed (the workspace draws it over the window).
     DialogChanged,
+    /// A double click on a thread's row while threads show as tabs (CP11.5): its tab is kept, as
+    /// a double click in Zed's project panel keeps the preview tab.
+    KeepThread(String),
 }
 
 /// What is being renamed.
@@ -91,6 +94,9 @@ pub struct Sidebar {
     pub(super) button_hover: crate::design::Color,
     /// `New project` / `Edit project` (drawn over the window by the workspace).
     pub(super) dialog: Option<Entity<ProjectDialog>>,
+    /// Threads show as tabs (Settings ▸ General, CP11.5): a double click on a row keeps its tab
+    /// instead of renaming it (`F2` and the row's menu still rename).
+    pub(super) tabs: bool,
     _dialog: Option<Subscription>,
     _model: Subscription,
     _clock: Task<()>,
@@ -135,6 +141,7 @@ impl Sidebar {
             modal: crate::design::a11y::Modal::new(cx),
             button_hover: crate::design::Color::rgba(0),
             dialog: None,
+            tabs: false,
             _dialog: None,
             _model: observed,
             _clock: clock,
@@ -249,6 +256,11 @@ impl Sidebar {
     }
 
     // --- opening -----------------------------------------------------------------------------
+
+    /// Whether threads show as tabs (what a double click on a row does).
+    pub fn set_tabs(&mut self, on: bool) {
+        self.tabs = on;
+    }
 
     pub fn open_thread(&mut self, id: &str, cx: &mut Context<Self>) {
         self.model.update(cx, |m, cx| m.open(id, cx));

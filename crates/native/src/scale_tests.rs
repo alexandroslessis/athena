@@ -59,6 +59,10 @@ fn cut(frame: &Layout) -> BTreeSet<String> {
         found.extend(
             dump.entries
                 .iter()
+                // A tab half scrolled out of the session tabs (CP11.5) is clipped by the list, as
+                // the layout checks' scrolling lists are.
+                // (Only what is inside it: the list itself must fit.)
+                .filter(|e| !e.path[..e.path.len().saturating_sub(1)].iter().any(|s| s == "tab-scroll"))
                 .filter(|e| e.visible && e.bounds.origin.x + e.bounds.size.width > right)
                 .map(|e| format!("leaves the story: {}", e.name())),
         );

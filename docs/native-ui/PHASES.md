@@ -242,8 +242,8 @@ allowance; ship as features land). Each window is three checkpoints and ends in 
 |---|---|---|---|
 | 1 | v0.5.4 | CP10.1 to CP10.3 | The bugs from real use: context numbers, the project move, live output |
 | 2 | v0.5.4 (merged with window 1, the user's decision; no separate v0.5.5) | CP10.4 to CP10.6 | Long threads and approvals; the update button (later windows install through it) |
-| 3 | v0.5.6 | CP10.7 to CP10.9 | Find, thread details speed, sidebar polish |
-| 4 | v0.5.7 | CP10.10 to CP10.12 | Files and skills: `@` mentions, the file tree, skill folders |
+| 3 | v0.5.5 (the next number, window 2 having gone into v0.5.4; CP10.7 went out early, in v0.5.4) | CP10.7 to CP10.9 | Find, thread details speed, sidebar polish |
+| 4 | v0.5.6 | CP10.10 to CP10.12 | Files and skills: `@` mentions, the file tree, skill folders |
 
 A window's last checkpoint is treated as a phase's last (the checkpoint skill): a Sonnet visual
 check of every screen it changed, both themes; the reviewer brings the docs up to date (rule 9:
@@ -256,7 +256,7 @@ always. A window can stop early and ship what is done: each checkpoint is whole 
 **Order.** The checkpoints run in number order, one at a time in the phase's worktree (the
 skill's gate: CP10.x starts after CP10.x-1's review). Dependencies within that order: CP10.7 (find)
 uses CP10.4's jump to unloaded messages; CP10.8 edits `thread/details.rs` after CP10.1; CP10.9
-edits the sidebar after CP10.2. The update button comes in window 2 so that 0.5.6 and 0.5.7 can be
+edits the sidebar after CP10.2. The update button comes in window 2 so that 0.5.5 and 0.5.6 can be
 installed with it, and its own install path is tried on a real release once.
 
 | CP | Window | What | Size | Implement / review |
@@ -267,9 +267,9 @@ installed with it, and its own install path is tried on a real release once.
 | 10.4 | 2 | The message navigator over the whole thread; compaction shown in the timeline (done, reviewed) | M | Opus / Opus |
 | 10.5 | 2 | Approval explanations in Auto mode: short and templated (done, reviewed) | S | Sonnet / Opus |
 | 10.6 | 2 | Check for updates (done, reviewed) | M | Sonnet / Opus |
-| 10.7 | 3 | Ctrl+F: find in the thread | M | Opus / Opus |
-| 10.8 | 3 | Thread details: open faster; the editor logos (PyCharm) | M | Sonnet / Opus |
-| 10.9 | 3 | Sidebar and title bar polish: buttons, ages, row highlight, the alpha mark | S-M | Sonnet / Opus |
+| 10.7 | 3 | Ctrl+F: find in the thread (done, reviewed) | M | Opus / Opus |
+| 10.8 | 3 | Thread details: open faster; the editor logos (PyCharm) (done, reviewed) | M | Sonnet / Opus |
+| 10.9 | 3 | Sidebar and title bar polish: buttons, ages, row highlight, the alpha mark (done, reviewed) | S-M | Sonnet / Opus |
 | 10.10 | 4 | `@` mentions over every file of every project folder | S | Sonnet / Opus |
 | 10.11 | 4 | File tree: hidden files and the right-click menu | M | Sonnet / Opus |
 | 10.12 | 4 | Skills from other folders (`~/.agents/skills` and others) | S | Sonnet / Opus |

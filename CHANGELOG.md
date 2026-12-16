@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.5.5 (unreleased)
+
+- **Thread details open at once.** Opening a thread shows its folder, **Open in**, the context and
+  the requests rows straight away; the branch, **Push** and the changes follow when git has
+  answered (it can take a second or two in a big repository). A folder already seen in this run
+  starts from its last known git state, faded while it is read again if that takes a moment, and
+  **Push** waits until it is current. The installed editors are looked for once per run, not per
+  thread.
+- **Every editor has its own logo.** **Open in** and its menu show each editor's own icon, read
+  from its installed program (PyCharm and the other JetBrains IDEs, Cursor, VS Code, Zed...) and
+  kept as a small picture in `%APPDATA%\athena\editor-icons`. An editor whose program has no
+  readable icon keeps the code symbol; File Explorer keeps its folder.
+- **Settings and Usage are at the top right.** The gear and the chart button moved from the
+  bottom of the sidebar to the title bar, before a thin line and the panel buttons, with or
+  without a thread open (also on the welcome page). The sidebar has no bottom bar any more: the
+  thread list runs to the window's edge. `Ctrl+,` and `Ctrl+Alt+S` are unchanged. In the
+  smallest window with the sidebar open, the chart button and the project's name give way (the
+  project shows its letter tile; Usage is still a page of Settings).
+- **Ages in months and years.** A thread older than 30 days shows `1mo`, `2mo`..., one older than
+  12 months `1y` (a month counted as 30 days), instead of `439d`.
+- **The highlighted row is round on both sides.** The open or hovered thread's highlight was
+  square at the right while its quick buttons showed; it is now round at all four corners, and a
+  long title fades out under the buttons instead of being cut.
+- **A new app icon.** The alpha is a little smaller and optically centred on a dark grey gradient
+  (the colours of Zed's icon). It shows in the taskbar and Alt+Tab of a new build, and in
+  the Start menu and the installer once installed from a new installer.
+
 ## 0.5.4 (2026-12-15)
 
 - **The context meter keeps the model's window.** Changing an endpoint's daily request limit in

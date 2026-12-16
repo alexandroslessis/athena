@@ -1212,6 +1212,103 @@ mod core_backend {
         drop(work);
         drop(config_dir);
     }
+
+    /// A core with one thread whose folder is `cwd`.
+    fn core_with_thread(
+        cwd: &std::path::Path,
+        config_dir: &std::path::Path,
+        runtime: &tokio::runtime::Runtime,
+    ) -> (Arc<athena_core::Core>, String) {
+        let config = RuntimeConfig {
+            data_dir: config_dir.to_path_buf(),
+            ..RuntimeConfig::for_current_user().unwrap()
+        };
+        let core = Core::new(config, runtime.handle().clone()).unwrap();
+        let (record, _) = core
+            .create_session(NewSession {
+                provider: ProviderConfig {
+                    id: "mock".into(),
+                    base_url: "http://127.0.0.1:9/v1".into(),
+                    api_key: None,
+                },
+                model: "mock-model".into(),
+                cwd: cwd.to_path_buf(),
+                title: Some("Timing".into()),
+                seeded: Vec::new(),
+                parent: None,
+            })
+            .unwrap();
+        (core, record.id)
+    }
+
+    /// CP10.8: the record stage answers what the store has and leaves git for the second stage,
+    /// which gives what the one-step read gave.
+    #[core::prelude::v1::test]
+    fn the_record_stage_leaves_git_to_the_second_stage() {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let (config_dir, work) = (tempdir().unwrap(), tempdir().unwrap());
+        let (core, id) = core_with_thread(work.path(), config_dir.path(), &runtime);
+        let backend = CoreBackend::new(core.clone());
+        let record = backend.header_record(&id).unwrap();
+        assert_eq!(record.git, GitState::Pending, "no git was run");
+        assert_eq!((record.model.as_str(), record.provider.as_str()), ("mock-model", "mock"));
+        let whole = backend.header_info(&id).unwrap();
+        assert_eq!(backend.header_git(&record.cwd), whole.git);
+        assert_eq!(whole.cwd, record.cwd);
+        // A folder that is gone: the second stage says so.
+        let gone = work.path().join("gone");
+        assert_eq!(backend.header_git(&gone.display().to_string()), GitState::NoFolder);
+        assert_eq!(backend.header_git(""), GitState::NoFolder);
+        drop(backend);
+        drop(core);
+        drop(runtime);
+        drop(work);
+        drop(config_dir);
+    }
+
+    /// CP10.8's timing check, against a real repository (`ATHENA_TIMING_CWD`, else this one):
+    /// how long each stage takes. Not a test of anything; run it with
+    /// `cargo test -p athena --lib timing_of_the_two_stages -- --ignored --nocapture`.
+    #[core::prelude::v1::test]
+    #[ignore = "a measurement, not a test"]
+    fn timing_of_the_two_stages() {
+        let cwd = std::env::var("ATHENA_TIMING_CWD").map(std::path::PathBuf::from).unwrap_or_else(
+            |_| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(".."),
+        );
+        let cwd = cwd.canonicalize().unwrap_or(cwd);
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let config_dir = tempdir().unwrap();
+        let (core, id) = core_with_thread(&cwd, config_dir.path(), &runtime);
+        let backend = CoreBackend::new(core.clone());
+        for run in 1..=4 {
+            let start = std::time::Instant::now();
+            let record = backend.header_record(&id).unwrap();
+            let record_time = start.elapsed();
+            let start = std::time::Instant::now();
+            let git = backend.header_git(&record.cwd);
+            let git_time = start.elapsed();
+            let kind = match &git {
+                GitState::Repo(g) => format!("repo, {} changed files", g.changed),
+                other => format!("{other:?}"),
+            };
+            println!(
+                "run {run}: record {record_time:?} (the rows shown), git {git_time:?} ({kind}); one step before: {:?}",
+                record_time + git_time
+            );
+        }
+        drop(backend);
+        drop(core);
+        drop(runtime);
+        drop(config_dir);
+    }
 }
 
 // --- the thread details card (CP8.2) ---------------------------------------------------------------
@@ -2190,5 +2287,248 @@ mod details {
             Ok("Pushed feature to origin/feature.")
         );
         assert_eq!(state(&repo), PushState::UpToDate);
+    }
+
+    // --- CP10.8: two stages, and the editors' own logos -----------------------------------------
+
+    /// Holds the git stage of the open thread's reads (the record is shown, git does not arrive),
+    /// for longer than the grace before the rows dim.
+    fn hold_git(rig: &mut Rig, hold: bool) {
+        hold_git_for(rig, hold);
+        if hold {
+            rig.cx.advance_clock(
+                crate::thread::model::GIT_DIM_AFTER + std::time::Duration::from_millis(10),
+            );
+            rig.settle();
+        }
+    }
+
+    /// [`hold_git`] without letting any time pass.
+    fn hold_git_for(rig: &mut Rig, hold: bool) {
+        let thread = rig.thread();
+        rig.cx.update(|cx| {
+            thread.update(cx, |t, cx| {
+                if hold {
+                    t.pause_header_git();
+                    t.refresh_header(cx);
+                } else {
+                    t.resume_header_git(cx);
+                }
+            })
+        });
+        rig.settle();
+    }
+
+    /// CP10.8 review: a git read that answers within the grace does not dim the rows (the read
+    /// after every turn end and refocus); Push waits from its start all the same; a slow one dims
+    /// them, and a grace timer that fires after its read ended dims nothing.
+    #[core::prelude::v1::test]
+    fn a_quick_git_read_does_not_dim_the_rows_a_slow_one_does() {
+        let mut rig = rig_card(LARGE, None);
+        let card = card_entity(&mut rig);
+        hold_git_for(&mut rig, true);
+        assert!(refreshing(&mut rig));
+        let l = rig.layout();
+        assert!(l.get("details-git").is_ok(), "within the grace: not dimmed");
+        assert!(l.get("details-git-refreshing").is_err());
+        assert!(!rig.cx.update(|cx| card.read(cx).can_push(cx)), "Push waits all the same");
+        // The read answers within the grace, then the grace's timer fires: nothing dims.
+        hold_git_for(&mut rig, false);
+        rig.cx.advance_clock(
+            crate::thread::model::GIT_DIM_AFTER + std::time::Duration::from_millis(10),
+        );
+        rig.settle();
+        assert!(rig.layout().get("details-git").is_ok());
+        assert!(rig.cx.update(|cx| card.read(cx).can_push(cx)));
+        // A read longer than the grace dims them.
+        hold_git(&mut rig, true);
+        assert!(rig.layout().get("details-git-refreshing").is_ok());
+        hold_git(&mut rig, false);
+        assert!(rig.layout().get("details-git").is_ok());
+    }
+
+    fn git_of(rig: &mut Rig) -> Option<GitState> {
+        let thread = rig.thread();
+        rig.cx.update(|cx| thread.read(cx).header().map(|h| h.git.clone()))
+    }
+
+    fn refreshing(rig: &mut Rig) -> bool {
+        let thread = rig.thread();
+        rig.cx.update(|cx| thread.read(cx).git_refreshing())
+    }
+
+    /// The user's trial (CP10.8): the card's first frame has the folder and the editor rows; the
+    /// git rows follow when git is read.
+    #[core::prelude::v1::test]
+    fn the_first_frame_has_the_folder_and_editor_rows_and_git_follows() {
+        let mut rig = rig_card(LARGE, None);
+        // A folder this run has not seen: nothing known of its git state.
+        rig.backend.set_header(
+            "t1",
+            HeaderInfo {
+                cwd: r"C:\work\never-seen".into(),
+                ..branch_info()
+            },
+        );
+        hold_git(&mut rig, true);
+        assert_eq!(git_of(&mut rig), Some(GitState::Pending), "git is pending");
+        assert!(refreshing(&mut rig));
+        let l = rig.layout();
+        assert!(l.get("details-open").is_ok(), "the editor row is there at once");
+        assert!(l.get("details-open-label").is_ok());
+        assert!(l.get("details-branch").is_err(), "no git rows yet");
+        assert!(l.get("details-push").is_err());
+        assert!(l.get("details-git-refreshing").is_err());
+        // The header's model chip and the context row (the composer's) never waited for git.
+        assert!(l.get("context-fill").is_ok());
+        let reads = rig.backend.git_reads();
+        // Git arrives.
+        hold_git(&mut rig, false);
+        assert_eq!(rig.backend.git_reads(), reads + 1);
+        assert!(!refreshing(&mut rig));
+        let l = rig.layout();
+        assert!(l.get("details-branch").is_ok() && l.get("details-push").is_ok());
+        assert!(l.get("details-git-refreshing").is_err());
+    }
+
+    /// The last git state of a folder is shown, dimmed, until the new one arrives; Push waits.
+    #[core::prelude::v1::test]
+    fn the_last_git_state_of_the_folder_shows_as_refreshing_until_the_new_one_arrives() {
+        let mut rig = rig_card(LARGE, None);
+        assert!(!refreshing(&mut rig));
+        let l = rig.layout();
+        assert!(l.get("details-git").is_ok(), "read once, as it opened");
+        let steady = l.bounds("details-branch");
+        let push_name = |l: &Layout| l.get("details-push").map(|e| e.name().to_string());
+        assert!(push_name(&l).is_ok());
+        // A turn ends: git is read again; the old state stays, marked.
+        rig.backend.set_header(
+            "t1",
+            info(GitState::Repo(GitSummary {
+                branch: Some("renamed".into()),
+                ..GitSummary::default()
+            })),
+        );
+        hold_git(&mut rig, true);
+        assert!(refreshing(&mut rig));
+        let l = rig.layout();
+        assert!(l.get("details-git-refreshing").is_ok(), "the git section is marked");
+        assert!(l.get("details-git").is_err());
+        assert_eq!(l.bounds("details-branch").size, steady.size, "same rows, not a skeleton");
+        let thread = rig.thread();
+        let branch = |rig: &mut Rig| {
+            rig.cx.update(|cx| match thread.read(cx).header().map(|h| h.git.clone()) {
+                Some(GitState::Repo(g)) => g.branch,
+                _ => None,
+            })
+        };
+        assert_eq!(branch(&mut rig).as_deref(), Some("main"), "the old state");
+        let card = card_entity(&mut rig);
+        assert!(
+            !rig.cx.update(|cx| card.read(cx).can_push(cx)),
+            "Push does not run from a state being read again"
+        );
+        hold_git(&mut rig, false);
+        assert_eq!(branch(&mut rig).as_deref(), Some("renamed"), "the new state replaces it");
+        assert!(!refreshing(&mut rig));
+        assert!(rig.layout().get("details-git").is_ok());
+    }
+
+    /// Another thread in the same folder starts from the state the first one read.
+    #[core::prelude::v1::test]
+    fn a_thread_in_a_folder_seen_this_run_starts_from_its_last_git_state() {
+        let mut rig = rig_card(LARGE, None);
+        // t1 read `main` for its folder; t2's is the same folder.
+        let first_cwd = {
+            let thread = rig.thread();
+            rig.cx.update(|cx| thread.read(cx).header().map(|h| h.cwd.clone())).unwrap()
+        };
+        rig.backend.set_header("t2", HeaderInfo { cwd: first_cwd.to_lowercase(), ..branch_info() });
+        rig.open("t2");
+        hold_git(&mut rig, true);
+        match git_of(&mut rig) {
+            Some(GitState::Repo(g)) => assert_eq!(g.branch.as_deref(), Some("main")),
+            other => panic!("the folder's last state, got {other:?}"),
+        }
+        assert!(refreshing(&mut rig));
+        assert!(rig.layout().get("details-git-refreshing").is_ok());
+    }
+
+    /// The editors are looked for once per app run, not per thread: opening threads asks nothing
+    /// more of the machine (the menu opening and Settings do, on purpose).
+    #[core::prelude::v1::test]
+    fn opening_threads_does_not_look_for_editors_again() {
+        let mut rig = rig_card(LARGE, None);
+        let (refreshes, icons) = (rig.backend.editor_refreshes(), rig.backend.icon_reads());
+        for id in ["t2", "t1", "t2", "t1"] {
+            rig.open(id);
+        }
+        assert_eq!(rig.backend.editor_refreshes(), refreshes);
+        assert_eq!(rig.backend.icon_reads(), icons, "nor for their logos");
+        assert!(refreshes == 0, "the first look at attach is not a refresh");
+    }
+
+    /// A 16 px PNG in a folder of its own, for a logo.
+    fn logo_png(dir: &std::path::Path, id: &str) -> std::path::PathBuf {
+        let path = dir.join(format!("{id}.png"));
+        image::RgbaImage::from_pixel(16, 16, image::Rgba([200, 50, 50, 255]))
+            .save(&path)
+            .unwrap();
+        path
+    }
+
+    fn look_for_editors(rig: &mut Rig) {
+        let app = rig.app.clone();
+        rig.cx.update(|cx| app.update(cx, |m, cx| m.refresh_editors(cx)));
+        rig.settle();
+    }
+
+    /// CP10.8 (decision Q3): each editor the core finds has its own logo, drawn as a picture;
+    /// without one, the bundled logo (Zed, VS Code) or the code glyph.
+    #[core::prelude::v1::test]
+    fn every_editor_the_core_finds_shows_its_own_logo_or_falls_back() {
+        let dir = tempdir().unwrap();
+        let mut rig = rig_card(LARGE, None);
+        for known in athena_core::editors::KNOWN {
+            let choice = crate::settings::editor::EditorChoice::known(known.id);
+            rig.backend.set_editors(vec![choice.clone()]);
+            // Its logo could be read: the open button shows the picture.
+            rig.backend.set_editor_icons(vec![(known.id.to_string(), logo_png(dir.path(), known.id))]);
+            look_for_editors(&mut rig);
+            let l = rig.layout();
+            assert!(
+                l.get("details-editor-logo").is_ok(),
+                "{}: its own logo on the button",
+                known.id
+            );
+            // Its logo could not be read: the button has no picture (the bundled logo for Zed and
+            // VS Code, the code glyph for the others), still the same row.
+            rig.backend.set_editor_icons(Vec::new());
+            look_for_editors(&mut rig);
+            let l = rig.layout();
+            assert!(l.get("details-editor-logo").is_err(), "{}: falls back", known.id);
+            assert!(l.get("details-open").is_ok());
+        }
+    }
+
+    /// The menu's entries carry the logos of the editors that have one; File Explorer keeps its
+    /// bundled one.
+    #[core::prelude::v1::test]
+    fn the_menu_entries_carry_each_editors_logo_and_explorer_keeps_its_own() {
+        let dir = tempdir().unwrap();
+        let mut rig = rig_card(LARGE, None);
+        rig.backend.set_editors(vec![
+            crate::settings::editor::EditorChoice::known("idea"),
+            crate::settings::editor::EditorChoice::known("zed"),
+        ]);
+        rig.backend.set_editor_icons(vec![("idea".to_string(), logo_png(dir.path(), "idea"))]);
+        look_for_editors(&mut rig);
+        let app = rig.app.clone();
+        rig.cx.update(|cx| {
+            let model = app.read(cx);
+            assert!(model.editor_icon(&crate::settings::editor::Editor::app("idea")).is_some());
+            assert!(model.editor_icon(&crate::settings::editor::Editor::app("zed")).is_none());
+            assert!(model.editor_icon(&crate::settings::editor::Editor::System).is_none());
+        });
     }
 }

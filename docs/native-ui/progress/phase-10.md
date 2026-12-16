@@ -1305,3 +1305,195 @@ Runs (CARGO_TARGET_DIR=target/claude): `athena --lib` 999 passed, 3 ignored; `at
 `athena_runtime --test turns` 260 passed, 7 ignored; `athena-acp` 90 + 68; `scripts/native/check.ps1`:
 build and tests ok, snapshots only the two new find images (accepted, the snapshot step run again
 after), names and docs checks ok.
+
+## CP10.8 — Thread details, faster; the editors' own logos
+Model: Sonnet 5.5 (subagent)
+
+### What was built
+
+1. **Two stages for the header's data** (`ThreadModel::refresh_header`, `thread/model.rs`). New
+   `Backend::header_record` (the store record: folder, model, endpoint, archived; git left
+   `GitState::Pending`) and `Backend::header_git(cwd)` (git, slow); the old `header_info` stays
+   (record plus git in one call, used by the existing tests and as the default of
+   `header_record` for a backend that does not split). The record is shown at once; git follows.
+   The last git state of each folder is kept for the app's run in a GPUI global (`GitMemory`,
+   keyed by the folder with case and slashes folded), so a thread opened again, or another thread
+   in the same folder, starts from it: the card dims the git rows (`details::REFRESHING_OPACITY`,
+   section id `details-git-refreshing`) and Push waits (`can_push` false) until the new state
+   arrives (`ThreadModel::git_refreshing`). A folder not seen yet shows no git rows (no skeleton).
+   Reads still do not pile up (one at a time, a request meanwhile runs once more); `header_reads`
+   still counts one per refresh. `pause_header_git` / `resume_header_git` hold the git stage for
+   tests and the stories (the test executor cannot pause a blocking call).
+2. **Editor detection once per run:** it already was (`AppModel` reads the editors once when the
+   backend is attached; `Core::editors` keeps them for the session). Kept, and now pinned by a
+   test (`opening_threads_does_not_look_for_editors_again`). The logos are read in the same
+   background task as the editors (attach, and again on the menu opening or Settings opening),
+   never per thread.
+3. **The editors' logos** (Q3). New `athena_core::editor_icons` (`Core::editor_icon(program)`):
+   the program's own icon from its `.exe`, 64 px, converted to RGBA (an icon without alpha gets
+   its mask), written as `editor-icons/<path hash>-<mtime>.png` in the data folder (atomically);
+   a changed modified time reads again and sweeps the old file; an unreadable icon leaves an empty
+   `.none` marker, so it is not retried every start. Only `.exe` programs are asked (a shim such as
+   `code.cmd` or a Toolbox script has no icon of its own: the shell would give the generic one).
+   `AppModel::editor_icon(&Editor)` hands the file to the card; the button draws it with `img`
+   (id `details-editor-logo`), the menu through a new `PopupMenuItem::picture` (the local copy of
+   Kit's menu, noted in `kit_menu/mod.rs`; Kit's `Icon` is a one-colour SVG mask). Without a
+   readable icon: the bundled Zed / VS Code / Insiders logo, else the code glyph; File Explorer
+   keeps its bundled logo (it is not an editor `editors.rs` finds).
+4. **Windows API.** `PrivateExtractIconsW` (user32) rather than the shell's `SHGetFileInfo`:
+   the latter returns 32 px and, for a program with no icon, the generic application icon (which
+   would be drawn as that editor's logo). New `windows` features for `athena_core` only:
+   `Win32_Graphics_Gdi` and `Win32_UI_WindowsAndMessaging` (already enabled workspace-wide, so no
+   new crate and no `Cargo.lock` change). `image` (already a core dependency) encodes the PNG.
+
+### Timing check (not a perf investigation)
+
+`cargo test -p athena --lib timing_of_the_two_stages -- --ignored --nocapture` (an ignored
+measurement, `thread/header_tests.rs`), against this repository (18 changed files) through the
+real `CoreBackend`, debug build, four runs: **record 0.09 to 0.12 ms** (the rows shown), **git
+318 to 340 ms**, so one step before was about 0.32 s. This machine did not reproduce the user's 1
+to 2 seconds for git; the card now no longer waits for it whatever it takes, and the second open
+of a folder shows its last state at once. The first icon read of each editor (a cache miss) was
+not timed separately; it runs in the editors' background task, and later starts only stat each
+program.
+
+### Tests
+
+- `athena_core` `editor_icons::tests` (7): every `KNOWN` editor gets a PNG and a hit reads nothing,
+  a changed modified time reads again and removes the old file, two programs do not share a file,
+  an unreadable icon is `None` and not retried until the program changes, a missing program leaves
+  nothing, a `.cmd` shim is not asked, and (Windows) `explorer.exe` gives a 64 px PNG with colour
+  and transparency.
+- `athena` `thread::header_tests::details` (6 new): first frame has the open row and no git rows
+  with git pending (the context row too), the last state is shown dimmed with Push unavailable
+  and replaced when the new one arrives, a second thread in the same folder (other case) starts
+  from the last state, opening threads does not look for editors or logos again, each `KNOWN`
+  editor shows its own logo on the button and falls back without one, the menu's logos by
+  editor id. `core_backend`: `the_record_stage_leaves_git_to_the_second_stage`.
+- Gallery `thread-details`: new states `stages`, `logos`, `menu-logos` (both themes), with layout
+  tests (`gallery::details::tests`, 2 new).
+
+### Snapshot differences (`scripts/native/check.ps1`)
+
+Build, tests, names and docs checks ok; the snapshot step reports **2** differences, both the
+`thread-details` story (it grew from 11 to 14 states, so the image is wider: 6214 to 8050 px; the
+states that existed are unchanged by eye, the three new ones are in the right of the image):
+
+- `target/claude/snapshots/thread-details-t3-dark.diff.png`, `...dark.actual.png`
+- `target/claude/snapshots/thread-details-t3-light.diff.png`, `...light.actual.png`
+
+Baselines **not** accepted (no `-Update` run). I looked at the dark image's `stages` and
+`menu-logos` cells: the faded git rows under "Open in Zed", and the menu with a coloured logo per
+editor (the story's logos are generated discs, not real icons) and File Explorer's own.
+
+### Deviations and doubts
+
+- `GitState` gained a `Pending` variant (every match on it handles it: the header chip draws
+  nothing, the card shows the open row).
+- The refreshing mark also shows after every turn end and window refocus, for the length of one
+  git read (the plan asked for "marked as refreshing"); if the dimming flickers too much in use,
+  the mark could be limited to the first read of a folder.
+- A real icon was checked only for `explorer.exe` in a test; a visual look at real editor icons
+  (PyCharm, Cursor) needs a machine with them, the user's checklist below does this.
+- `PopupMenuItem::picture` draws 16 px images at the icon's place; File Explorer's bundled glyph
+  sits about 2 px left of the pictures in the menu image (the glyph's own padding, as before).
+- Gallery stories write PNGs to `%TEMP%\athena-gallery-editor-logos` (a few small files, not a
+  test folder under rule 8's sweep).
+
+### For the reviewer
+
+1. Read `ThreadModel::refresh_header`: the loop (stage one, `Next`, stage two, `again`) must never
+   leave `reading` true (a read that errors, a paused stage, a request meanwhile). Check the
+   `again` path when stage one finds git already there (a backend without the split).
+2. Is a global per app (`GitMemory`) the right home for the per-folder cache (it dies with the
+   app, shared by all threads)? Unbounded, but one small entry per folder.
+3. `editor_icons.rs` `unsafe`: `PrivateExtractIconsW` with a 260-wide zero-filled buffer (paths of
+   260 or more UTF-16 units are refused, so no icon for those), icon and the two bitmaps freed by
+   guards, `GetDIBits` into a buffer of exactly w*h*4. Is refusing long paths acceptable?
+4. Decide whether the dimming on every refresh (not only the first read of a folder) is wanted.
+5. The kit_menu change is small (`picture` on the Item variant); check `has_left_icon` so the
+   rows with and without a picture stay aligned.
+6. Accept the two `thread-details` snapshots if the three new states look right.
+
+### The user's checklist
+
+1. Open an existing thread in a big repository: the card shows the folder, **Open in** and the
+   context at once; the branch, Push and Changes come a moment later.
+2. Open another thread in the same folder (or come back): the branch rows are there at once,
+   faded, then light up; Push does not react while they are faded.
+3. Open the **Open in** arrow: every editor has its own logo (PyCharm, Cursor, ...); an editor
+   with no readable icon has a code symbol; File Explorer a folder.
+4. Look in `%APPDATA%\athena\editor-icons`: one small PNG per editor.
+
+### Visual check (Haiku 5.5)
+
+- `thread-details-t3-light.actual.png`: unexpected — the 11 old states match the baseline in order and layout by eye; `stages` (second row, middle) shows dimmed git rows with a grey Push; `menu-logos` (near x 1965 of 2576) shows Zed, VS Code and File Explorer pictures aligned with their text; but the `logos` button (near x 990 and 2160) looks identical at this scale to the old generic glyph, so the own-colour image is not confirmed.
+- `thread-details-t3-dark.actual.png`: unexpected — same as light: old states unchanged by eye; dimmed git rows in `stages` stay legible; the Open in menu rows align; the `logos` button glyph cannot be told apart from the old one, so the own-colour button image is not confirmed.
+- Not seen: pixel-level spacing, icon sizes against the bundled logos, and exact dimming values; the image is 8050 px wide and only a downscaled view was available.
+
+### Review (Opus 5.5)
+
+Verdict: sound; four fixes, none of them in the design.
+
+Checked and kept:
+
+- **`refresh_header`'s loop** never leaves `reading` true while the model lives: a record that
+  errors (`git_refreshing` false, `again` honoured), a backend without the split (git already
+  there: no stage two, `Next::Again` or stop), a held stage (`reading` false, resumed by
+  `resume_header_git`), a request during stage two (applied, then both stages again). Only a
+  dropped model leaves it, with nothing left to read. A thread's model is one session, so no
+  result lands on another thread; a moved folder is guarded by the `cwd` match in stage two.
+- **`GitMemory`** as a GPUI global for the run: right home (shared by every thread of the window,
+  gone with the app); one `GitState` per folder seen, no bound needed. Every refresh overwrites its
+  folder's entry, so turn end and refocus keep it current.
+- **`GitState::Pending`**: every match is exhaustive (header chip: nothing; the card's `if let
+  Repo` shows no rows); no wildcard hides it.
+- **`editor_icons.rs`**: `PrivateExtractIconsW` gets a zero-filled 260-unit buffer (`&[u16; 260]`
+  is the `windows` signature) and a one-element slice; `0` and `u32::MAX` (file not found) are
+  handled; the icon, both `GetIconInfo` bitmaps and the screen DC are released by guards on every
+  path; `GetDIBits` asks a top-down 32-bit DIB into exactly `w*h*4` bytes. Alpha: icon bitmaps
+  hold straight (not premultiplied) alpha, what PNG wants; an icon with no alpha takes it from its
+  mask. Refusing paths of 260 units or more only loses the logo (code glyph): acceptable. No COM
+  (`PrivateExtractIconsW` and GDI are thread-free). The program path comes from `editors.rs`
+  detection only, the cache name is a hash: no traversal. All of it runs in GPUI's
+  `background_spawn` (not a tokio worker). No new crate, `Cargo.lock` unchanged (two more
+  features of the workspace's `windows`). Files of editors that were uninstalled stay (one small
+  PNG per program ever seen): not swept, not worth a sweep.
+- **Detection once per run**: the attach now always runs the background look (without
+  `refresh`: the core's cached list) so the logos are read; pinned by
+  `opening_threads_does_not_look_for_editors_again`.
+- **`PopupMenuItem::picture`**: recorded in the `kit_menu/mod.rs` header with the other local
+  changes, as that copy's rule asks; `has_left_icon` counts it, so rows stay aligned.
+- Gallery logos in `%TEMP%\athena-gallery-editor-logos`: eight fixed file names, overwritten each
+  run; it does not grow, so not a rule 8 leak. Left.
+- Names and docs checks, rule 4 (no schema change), rule 6 (nothing the model sees): fine.
+
+Fixed:
+
+1. **The dimming flickered after every turn end and refocus** (the implementer's doubt 4). The
+   rows now dim only when git takes longer than `GIT_DIM_AFTER` (150 ms,
+   `thread/model.rs`; a timer with a read counter, so a timer of an earlier read dims nothing; a
+   read run again meanwhile does not blink); Push waits from the start all the same (a click in
+   the grace does nothing; it is drawn unavailable only once dimmed). `ThreadModel::git_dimmed`,
+   `set_git_grace` (the `stages` story sets zero). New test
+   `a_quick_git_read_does_not_dim_the_rows_a_slow_one_does`; the `hold_git` helper lets the
+   grace pass.
+2. **Push at a quarter opacity** in a dimmed section ("2 commits" hardly legible in dark): the
+   row's own 0.5 is not applied inside a dimmed section.
+3. **Menu pictures were 16 px** where Kit's `xsmall` icons are 12 px (`size_3`): the logos were
+   larger than the bundled Zed / VS Code ones and their labels sat 4 px right of File Explorer's
+   (seen in the zoomed crop). Now 12 px.
+4. `editor_icons::remove_older` could remove the PNG of the very state it was about to keep if
+   two looks ran at once (not possible today: the model reads one at a time); it now spares that
+   file.
+
+Visual check (zoomed crops of the 8050 px images): the 11 old cells are **pixel-identical** to
+the approved baselines (the first 1832 px, and the rest shifted by the three new cells' 1836 px,
+both themes). The `logos` button draws the story's blue disc, not the glyph, at the glyph's size
+and place; the `stages` card has a first card with Open in, Context and Requests and no git rows, and
+a second with the dimmed, legible rows; `menu-logos` after fix 3 lines the picture rows up with File
+Explorer's. Baselines accepted for `thread-details-t3-light` and `-dark` only.
+
+Runs (CARGO_TARGET_DIR=target/claude): `athena_core` 261; `athena_runtime --test turns` 260
+passed, 7 ignored; `athena-acp` 90 + 68; `athena --lib` 1009 passed, 4 ignored;
+`scripts/native/check.ps1` all ok after accepting (snapshots, names, docs).

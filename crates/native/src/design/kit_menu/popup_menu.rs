@@ -34,6 +34,9 @@ pub enum PopupMenuItem {
     /// A standard menu item.
     Item {
         icon: Option<Icon>,
+        /// A picture drawn in its own colours where the icon goes (CP10.8: an editor's own
+        /// logo, a PNG file); wins over `icon`.
+        picture: Option<std::path::PathBuf>,
         label: SharedString,
         disabled: bool,
         checked: bool,
@@ -67,6 +70,7 @@ impl PopupMenuItem {
     pub fn new(label: impl Into<SharedString>) -> Self {
         PopupMenuItem::Item {
             icon: None,
+            picture: None,
             label: label.into(),
             disabled: false,
             checked: false,
@@ -131,6 +135,14 @@ impl PopupMenuItem {
                 *i = Some(icon.into());
             }
             _ => {}
+        }
+        self
+    }
+
+    /// Draws the PNG file at `path`, in its own colours, where the icon goes (a plain item only).
+    pub fn picture(mut self, path: impl Into<std::path::PathBuf>) -> Self {
+        if let PopupMenuItem::Item { picture, .. } = &mut self {
+            *picture = Some(path.into());
         }
         self
     }
@@ -211,6 +223,7 @@ impl PopupMenuItem {
         let href = href.into();
         PopupMenuItem::Item {
             icon: None,
+            picture: None,
             label: label.into(),
             disabled: false,
             checked: false,
@@ -245,8 +258,13 @@ impl PopupMenuItem {
 
     fn has_left_icon(&self, check_side: Side) -> bool {
         match self {
-            PopupMenuItem::Item { icon, checked, .. } => {
-                icon.is_some() || (check_side.is_left() && *checked)
+            PopupMenuItem::Item {
+                icon,
+                picture,
+                checked,
+                ..
+            } => {
+                icon.is_some() || picture.is_some() || (check_side.is_left() && *checked)
             }
             PopupMenuItem::ElementItem { icon, checked, .. } => {
                 icon.is_some() || (check_side.is_left() && *checked)
@@ -1181,6 +1199,17 @@ impl PopupMenu {
         })
     }
 
+    /// A picture where the icon goes, in its own colours, at the size of Kit's `xsmall` icon
+    /// (`size_3`, 12 px), so its label lines up with the rows that draw an icon (review: at 16 px
+    /// the labels sat 4 px right of File Explorer's).
+    fn render_picture(path: &std::path::Path) -> impl IntoElement {
+        use gpui_kit::Styled as _;
+        div()
+            .flex_shrink_0()
+            .size(px(12.))
+            .child(gpui_kit::img(path.to_path_buf()).size(px(12.)))
+    }
+
     fn render_icon(
         has_icon: bool,
         checked: bool,
@@ -1356,6 +1385,7 @@ impl PopupMenu {
                 ),
             PopupMenuItem::Item {
                 icon,
+                picture,
                 label,
                 action,
                 disabled,
@@ -1374,13 +1404,17 @@ impl PopupMenu {
                 .disabled(*disabled)
                 .h(item_height)
                 .gap_x_1()
-                .children(Self::render_icon(
-                    has_left_icon,
-                    is_left_check,
-                    icon.clone(),
-                    window,
-                    cx,
-                ))
+                .children(match picture {
+                    Some(path) => Some(Self::render_picture(path).into_any_element()),
+                    None => Self::render_icon(
+                        has_left_icon,
+                        is_left_check,
+                        icon.clone(),
+                        window,
+                        cx,
+                    )
+                    .map(|icon| icon.into_any_element()),
+                })
                 .child(
                     h_flex()
                         .flex_row_dir(cx)

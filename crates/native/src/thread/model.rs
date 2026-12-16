@@ -51,7 +51,7 @@ use serde_json::Value;
 
 use super::data::{Attachment, FileChip, HistoryItem, HistoryPage, PAGE};
 use super::find::{FindState, Painted};
-use super::header_data::{Exported, HeaderInfo};
+use super::header_data::{Exported, GitState, HeaderInfo};
 use super::tools::{ChangedFile, Detail, Status, SubTool, ToolCard, ToolKind, changed_files};
 use super::work::{Footer, ToolEntry, Usage, WorkGroup};
 use crate::model::Backend;
@@ -407,10 +407,58 @@ struct ExpectedPrompt {
 /// How long after one header read the window coming back to the front does not read again.
 const HEADER_STALE: Duration = Duration::from_secs(2);
 
+/// How long a git read of the header may take before the folder's last state, shown meanwhile, is
+/// dimmed (CP10.8 review): the read after every turn end and refocus is usually a few hundred
+/// milliseconds or less, and dimming the rows for it each time reads as flicker. Push waits for
+/// the new state either way.
+pub const GIT_DIM_AFTER: Duration = Duration::from_millis(150);
+
+/// The last git state read for each folder, kept for the app's run (CP10.8): a thread opened
+/// again, or another thread in the same folder, shows it at once (marked as refreshing) while the
+/// new one is read, instead of showing nothing for the 1 to 2 seconds `git` takes on Windows.
+#[derive(Default)]
+struct GitMemory(std::collections::HashMap<String, GitState>);
+
+impl gpui_kit::Global for GitMemory {}
+
+/// Remembers `git` as the last state read for `cwd` (the gallery's story of a state being read
+/// again; the model does this itself when a read arrives).
+pub fn remember_git(cx: &mut App, cwd: &str, git: GitState) {
+    cx.default_global::<GitMemory>().0.insert(folder_key(cwd), git);
+}
+
+/// What the header read does after its first stage.
+enum Next {
+    /// Read the git state of this folder.
+    Git(String),
+    /// A request came in meanwhile: start again.
+    Again,
+    Stop,
+}
+
+/// The key of a folder in [`GitMemory`]: the path as the store has it, without edge spaces and
+/// with no difference between `\` and `/` or between upper and lower case (Windows paths).
+fn folder_key(cwd: &str) -> String {
+    cwd.trim().replace('/', "\\").to_lowercase()
+}
+
 /// The header's data and the bookkeeping of reading it: one read at a time, a request made
 /// meanwhile runs once more after it.
 struct HeaderRead {
     stale_after: Duration,
+    /// Git is being read (the second stage): what the git rows show is the last state of the
+    /// folder, or nothing, until it arrives.
+    git_refreshing: bool,
+    /// The refresh has taken longer than [`HeaderRead::git_grace`]: the card dims the last state
+    /// (a quick read, the usual one after a turn or a refocus, does not flicker the rows).
+    git_dimmed: bool,
+    /// How long a git read may take before the last state is dimmed ([`GIT_DIM_AFTER`]; the
+    /// stories set zero).
+    git_grace: Duration,
+    /// Counts the git reads, so a grace timer of an earlier read dims nothing.
+    git_read: u64,
+    /// Tests: the git stage waits ([`ThreadModel::pause_header_git`]).
+    git_paused: bool,
     info: Option<HeaderInfo>,
     /// Why the last read failed (the header then shows no chips).
     error: Option<String>,
@@ -423,6 +471,11 @@ impl Default for HeaderRead {
     fn default() -> Self {
         Self {
             stale_after: HEADER_STALE,
+            git_refreshing: false,
+            git_dimmed: false,
+            git_grace: GIT_DIM_AFTER,
+            git_read: 0,
+            git_paused: false,
             info: None,
             error: None,
             reading: false,
@@ -525,6 +578,12 @@ impl ThreadModel {
     /// process: never from a handler or `render`). Reads do not pile up: one runs at a time and a
     /// request made meanwhile runs once more after it. Called when the thread opens and when a
     /// turn ends; the header calls [`Self::refresh_header_if_stale`] when the window comes forward.
+    ///
+    /// **Two stages (CP10.8).** The record (folder, model, endpoint, archived) is one store read:
+    /// it is shown at once, and the details card draws its "Open in" row from it. Git follows (it
+    /// starts several processes, 1 to 2 seconds on Windows): until it arrives the git rows show
+    /// the last state read for the folder this run ([`GitMemory`]), marked as refreshing
+    /// ([`Self::git_refreshing`]), or nothing for a folder not seen yet ([`GitState::Pending`]).
     pub fn refresh_header(&mut self, cx: &mut Context<Self>) {
         if self.header.reading {
             self.header.again = true;
@@ -536,17 +595,71 @@ impl ThreadModel {
         cx.spawn(async move |this, cx| {
             loop {
                 let (reader, id) = (backend.clone(), session.clone());
-                let read = cx
-                    .background_spawn(async move { reader.header_info(&id) })
+                let record = cx
+                    .background_spawn(async move { reader.header_record(&id) })
                     .await;
-                let again = this.update(cx, |this, cx| {
-                    match read {
-                        Ok(info) => {
+                // Stage one: the record is shown; the folder whose git state is still to be read.
+                let wanted = this.update(cx, |this, cx| {
+                    let mut wanted = None;
+                    match record {
+                        Ok(mut info) => {
+                            let key = folder_key(&info.cwd);
+                            if info.git == GitState::Pending {
+                                let known = cx
+                                    .try_global::<GitMemory>()
+                                    .and_then(|memory| memory.0.get(&key).cloned());
+                                info.git = known.unwrap_or(GitState::Pending);
+                                wanted = Some(info.cwd.clone());
+                            } else {
+                                cx.default_global::<GitMemory>().0.insert(key, info.git.clone());
+                            }
+                            this.header.git_refreshing = wanted.is_some();
                             this.header.info = Some(info);
                             this.header.error = None;
                         }
-                        Err(why) => this.header.error = Some(why),
+                        Err(why) => {
+                            this.header.git_refreshing = false;
+                            this.header.error = Some(why);
+                        }
                     }
+                    this.watch_git_grace(cx);
+                    let next = match wanted {
+                        // Tests hold the git stage: it runs when resumed.
+                        Some(_) if this.header.git_paused => {
+                            this.header.reading = false;
+                            this.header.again = false;
+                            Next::Stop
+                        }
+                        Some(cwd) => Next::Git(cwd),
+                        None if std::mem::take(&mut this.header.again) => Next::Again,
+                        None => {
+                            this.header.reading = false;
+                            Next::Stop
+                        }
+                    };
+                    cx.notify();
+                    next
+                });
+                let cwd = match wanted {
+                    Ok(Next::Git(cwd)) => cwd,
+                    // A request came in meanwhile: read once more.
+                    Ok(Next::Again) => continue,
+                    _ => break,
+                };
+                // Stage two: git.
+                let (reader, folder) = (backend.clone(), cwd.clone());
+                let git = cx
+                    .background_spawn(async move { reader.header_git(&folder) })
+                    .await;
+                let again = this.update(cx, |this, cx| {
+                    cx.default_global::<GitMemory>()
+                        .0
+                        .insert(folder_key(&cwd), git.clone());
+                    if let Some(info) = this.header.info.as_mut().filter(|i| i.cwd == cwd) {
+                        info.git = git;
+                    }
+                    this.header.git_refreshing = false;
+                    this.header.git_dimmed = false;
                     let again = std::mem::take(&mut this.header.again);
                     if !again {
                         this.header.reading = false;
@@ -561,6 +674,65 @@ impl ThreadModel {
             }
         })
         .detach();
+    }
+
+    /// Whether the git rows show a state that is being read again (the last one read for the
+    /// folder, or nothing yet): the details card dims them and does not push from them.
+    pub fn git_refreshing(&self) -> bool {
+        self.header.git_refreshing
+    }
+
+    /// Whether the card dims the git rows: a refresh that has taken longer than
+    /// [`GIT_DIM_AFTER`] (Push already waits from its start, [`Self::git_refreshing`]).
+    pub fn git_dimmed(&self) -> bool {
+        self.header.git_refreshing && self.header.git_dimmed
+    }
+
+    /// After stage one: a git read under way dims the rows once its grace has passed (at once
+    /// with no grace); one that already dims stays dimmed (a read run again meanwhile does not
+    /// blink); no read, no dimming.
+    fn watch_git_grace(&mut self, cx: &mut Context<Self>) {
+        if !self.header.git_refreshing {
+            self.header.git_dimmed = false;
+            return;
+        }
+        if self.header.git_dimmed {
+            return;
+        }
+        self.header.git_read += 1;
+        let (read, grace) = (self.header.git_read, self.header.git_grace);
+        if grace.is_zero() {
+            self.header.git_dimmed = true;
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(grace).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.header.git_refreshing && this.header.git_read == read {
+                    this.header.git_dimmed = true;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// How long a git read may take before the last state shown is dimmed (the stories set zero,
+    /// to draw the dimmed card at once).
+    pub fn set_git_grace(&mut self, grace: Duration) {
+        self.header.git_grace = grace;
+    }
+
+    /// Tests: holds the git stage of the next reads (the record is shown, git does not arrive)
+    /// until [`Self::resume_header_git`].
+    pub fn pause_header_git(&mut self) {
+        self.header.git_paused = true;
+    }
+
+    /// Tests: lets git be read again after [`Self::pause_header_git`].
+    pub fn resume_header_git(&mut self, cx: &mut Context<Self>) {
+        self.header.git_paused = false;
+        self.refresh_header(cx);
     }
 
     /// [`Self::refresh_header`] unless a read is running or one finished just now (the window

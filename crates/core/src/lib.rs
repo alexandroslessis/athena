@@ -47,6 +47,7 @@ mod config_file;
 #[cfg(test)]
 mod context_tests;
 pub mod delegation;
+pub mod editor_icons;
 pub mod editors;
 pub mod endpoints;
 pub mod events;
@@ -204,6 +205,15 @@ impl Core {
         } else {
             editors::installed()
         }
+    }
+
+    /// The logo of the editor program `program` (an installed editor's `.exe`): a small PNG in the
+    /// data folder's `editor-icons/`, read from the program's own icon the first time and
+    /// whenever the program changes ([`editor_icons`]); `None` when it has no readable icon (a
+    /// shim, a program without one). Blocks (the Windows shell, files): call it off the
+    /// interface thread.
+    pub fn editor_icon(&self, program: &Path) -> Option<PathBuf> {
+        editor_icons::icon_png(&self.data_dir, program)
     }
 
     /// The config record (`desktop-config.json`): Settings' keys, read and written one dotted

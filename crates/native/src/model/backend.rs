@@ -138,6 +138,24 @@ pub trait Backend: Send + Sync + 'static {
     fn header_info(&self, _session: &str) -> Result<HeaderInfo, String> {
         Err("Thread details are not available here.".to_string())
     }
+    /// The first stage of [`Backend::header_info`] (CP10.8): what the stored record says, at once,
+    /// with the git state left [`GitState::Pending`] (the thread details show the folder, model and
+    /// editor rows from it while git is read). The default is the whole of `header_info`, whose
+    /// git state is then already there.
+    fn header_record(&self, session: &str) -> Result<HeaderInfo, String> {
+        self.header_info(session)
+    }
+    /// The second stage (CP10.8): the git state of `cwd`, which runs `git` and is slow. Asked only
+    /// after a [`Backend::header_record`] that left it pending. Blocks.
+    fn header_git(&self, _cwd: &str) -> GitState {
+        GitState::NoRepo
+    }
+    /// The logos of the installed editors found so far (`Backend::editors`), as `(editor id, PNG
+    /// file)`: each program's own icon, cached in the data folder (`athena_core::editor_icons`;
+    /// an editor whose icon cannot be read is left out). Reads icons from programs: blocking.
+    fn editor_icons(&self) -> Vec<(String, std::path::PathBuf)> {
+        Vec::new()
+    }
     /// Opens the thread's folder in `editor` (else the user's choice, Settings ▸ General); the
     /// name of what opened it ("Zed"). The thread details' "Open in" row (CP8.2). Starts a
     /// program: blocking.
@@ -1191,6 +1209,12 @@ impl Backend for CoreBackend {
     }
 
     fn header_info(&self, session: &str) -> Result<HeaderInfo, String> {
+        let mut info = self.header_record(session)?;
+        info.git = git_state(&info.cwd);
+        Ok(info)
+    }
+
+    fn header_record(&self, session: &str) -> Result<HeaderInfo, String> {
         let record = self
             .core
             .runtime()
@@ -1199,12 +1223,25 @@ impl Backend for CoreBackend {
             .map_err(|e| format!("{e:#}"))?
             .ok_or_else(|| "That thread no longer exists.".to_string())?;
         Ok(HeaderInfo {
-            git: git_state(&record.cwd),
+            git: GitState::Pending,
             archived: self.core.archive().is_archived(session),
             cwd: record.cwd,
             model: record.model,
             provider: record.provider,
         })
+    }
+
+    fn header_git(&self, cwd: &str) -> GitState {
+        git_state(cwd)
+    }
+
+    fn editor_icons(&self) -> Vec<(String, std::path::PathBuf)> {
+        let Some(apps) = athena_core::editors::cached() else {
+            return Vec::new();
+        };
+        apps.iter()
+            .filter_map(|app| Some((app.id.clone(), self.core.editor_icon(&app.program)?)))
+            .collect()
     }
 
     /// Masked (`redact`), as a file that may be shared should be; the page's `/save` masks only
@@ -1782,6 +1819,13 @@ pub struct FixtureBackend {
     /// [`FixtureBackend::default_header`]).
     headers: Mutex<HashMap<String, HeaderInfo>>,
     header_reads: Mutex<usize>,
+    /// The git states the record stage held back, by folder, for the git stage to answer (CP10.8),
+    /// and how many git reads were asked.
+    held_git: Mutex<HashMap<String, GitState>>,
+    git_reads: Mutex<usize>,
+    /// The editors' logos the fixture hands over (Backend::editor_icons), and how often asked.
+    icons: Mutex<Vec<(String, PathBuf)>>,
+    icon_reads: Mutex<usize>,
     /// How many times each thread's controls were read.
     control_reads: Mutex<std::collections::HashMap<String, usize>>,
     exports: Mutex<Vec<(String, athena_core::export::Format)>>,
@@ -1903,6 +1947,10 @@ impl FixtureBackend {
             thread_ops: Mutex::default(),
             headers: Mutex::default(),
             header_reads: Mutex::default(),
+            held_git: Mutex::default(),
+            git_reads: Mutex::default(),
+            icons: Mutex::default(),
+            icon_reads: Mutex::default(),
             control_reads: Mutex::default(),
             exports: Mutex::default(),
             controls: Mutex::default(),
@@ -2182,6 +2230,21 @@ impl FixtureBackend {
 
     pub fn header_reads(&self) -> usize {
         *self.header_reads.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// How many git states were read (the second stage of the header, CP10.8).
+    pub fn git_reads(&self) -> usize {
+        *self.git_reads.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The logos (editor id, PNG file) the fixture's editors have from now on.
+    pub fn set_editor_icons(&self, icons: Vec<(String, PathBuf)>) {
+        *self.icons.lock().unwrap_or_else(|e| e.into_inner()) = icons;
+    }
+
+    /// How many times the logos were read.
+    pub fn icon_reads(&self) -> usize {
+        *self.icon_reads.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// The exports asked for so far, as `(session, format)`.
@@ -2479,6 +2542,27 @@ impl Backend for FixtureBackend {
         }
         self.default_header(session)
             .ok_or_else(|| "That thread no longer exists.".to_string())
+    }
+
+    fn header_record(&self, session: &str) -> Result<HeaderInfo, String> {
+        let mut info = self.header_info(session)?;
+        // The git state waits for its own stage, as the core's does.
+        let git = std::mem::replace(&mut info.git, GitState::Pending);
+        self.held_git
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(info.cwd.clone(), git);
+        Ok(info)
+    }
+
+    fn header_git(&self, cwd: &str) -> GitState {
+        *self.git_reads.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+        self.held_git
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(cwd)
+            .cloned()
+            .unwrap_or(GitState::NoRepo)
     }
 
     fn export(
@@ -3015,6 +3099,11 @@ impl Backend for FixtureBackend {
         let mut found = self.found_editors.lock().unwrap_or_else(|e| e.into_inner());
         found.1 += usize::from(refresh);
         found.0.clone()
+    }
+
+    fn editor_icons(&self) -> Vec<(String, PathBuf)> {
+        *self.icon_reads.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+        self.icons.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     fn editors_known(&self) -> Option<Vec<EditorChoice>> {

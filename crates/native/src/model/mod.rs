@@ -190,6 +190,9 @@ pub struct AppModel {
     /// "Open in" menu or Settings opens): the details card's "Open in" button and its menu, and
     /// Settings' editor list.
     editors: Vec<EditorChoice>,
+    /// The editors' own logos, by editor id: PNG files in the data folder (CP10.8), read with the
+    /// editors (once per run, again when they are looked for again), not per thread.
+    editor_icons: std::collections::HashMap<String, std::path::PathBuf>,
     /// A look for the editors is under way.
     editors_reading: bool,
     /// The skills curator's run, from the core's `CuratorStarted` and `CuratorFinished` events
@@ -255,6 +258,7 @@ impl AppModel {
             open_when_listed: None,
             editor: Editor::default(),
             editors: Vec::new(),
+            editor_icons: std::collections::HashMap::new(),
             editors_reading: false,
             curator: CuratorRun::default(),
             reviews: Vec::new(),
@@ -348,10 +352,11 @@ impl AppModel {
         backend.set_editor(self.editor.clone());
         let known = backend.editors_known();
         self.backend = Some(backend);
-        match known {
-            Some(editors) => self.editors = editors,
-            None => self.read_editors(false, cx),
+        // What was found already shows at once; the logos are read (cache files) either way.
+        if let Some(editors) = known {
+            self.editors = editors;
         }
+        self.read_editors(false, cx);
     }
 
     /// Looks for the editors on this machine again, in the background (the "Open in" menu
@@ -369,13 +374,21 @@ impl AppModel {
         }
         self.editors_reading = true;
         cx.spawn(async move |this, cx| {
-            let found = cx
-                .background_spawn(async move { backend.editors(refresh) })
+            let (found, icons) = cx
+                .background_spawn(async move {
+                    let found = backend.editors(refresh);
+                    // Their logos are read from the programs just found (cached files, so
+                    // later looks only check each program's modified time).
+                    let icons: std::collections::HashMap<_, _> =
+                        backend.editor_icons().into_iter().collect();
+                    (found, icons)
+                })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.editors_reading = false;
-                if this.editors != found {
+                if this.editors != found || this.editor_icons != icons {
                     this.editors = found;
+                    this.editor_icons = icons;
                     cx.emit(ModelEvent::EditorsFound);
                     cx.notify();
                 }
@@ -400,6 +413,14 @@ impl AppModel {
     /// The editors found on this machine, in the order Automatic picks them.
     pub fn editors(&self) -> &[EditorChoice] {
         &self.editors
+    }
+
+    /// The PNG file of an editor's own logo (CP10.8), when its icon could be read.
+    pub fn editor_icon(&self, editor: &Editor) -> Option<&std::path::Path> {
+        match editor {
+            Editor::App(id) => self.editor_icons.get(id).map(|p| p.as_path()),
+            _ => None,
+        }
     }
 
     /// The reviews that finished since the app started, newest first.

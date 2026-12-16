@@ -18,6 +18,10 @@ use super::change_kinds::Breakdown;
 /// How a git status of the thread's folder reads: no folder, not a repository, or a repository.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum GitState {
+    /// Not read yet (CP10.8): the record's rows (folder, model, editor) are shown at once and git
+    /// follows, a process and slow on Windows. Nothing is known about the folder: not even that
+    /// it is on disk.
+    Pending,
     /// The thread's folder is not on disk any more (moved, deleted, a drive that is gone).
     NoFolder,
     /// The folder is not in a git repository, or `git` could not run (the core answers both the

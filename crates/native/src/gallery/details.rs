@@ -10,8 +10,10 @@
 //! chevron clicked: the editor menu open, the chevron kept lit), `menu-editors` (the same menu on a
 //! machine with many editors, the default one, Cursor, chosen in Settings), and `changes-tip` (the
 //! Changes tooltip, drawn beside the card). `usage` (CP10.1): the Requests row under the context
-//! row, a prompt above the window ("over the window") and requests with no context yet. t3code's
-//! two themes.
+//! row, a prompt above the window ("over the window") and requests with no context yet. `stages`,
+//! `logos` and `menu-logos` (CP10.8): a card whose git is still being read (the folder, editor and
+//! context rows only) and one whose last git state is shown dimmed while the new one is read; the
+//! editors' own logos on the button, and in the menu. t3code's two themes.
 //!
 //! Each card lives in the story window's element state (`use_keyed_state`), so its model reads
 //! survive the frames the harness draws.
@@ -50,10 +52,13 @@ const fn on(name: &'static str, interaction: Interaction) -> State {
     State { name, interaction }
 }
 
-const STATES: [State; 11] = [
+const STATES: [State; 14] = [
     at_rest("default"),
     at_rest("edge"),
     at_rest("usage"),
+    at_rest("stages"),
+    at_rest("logos"),
+    on("menu-logos", Interaction::Click("details-open-menu")),
     on("hover-label", Interaction::Hover("details-open")),
     on("hover-chevron", Interaction::Hover("details-open-chevron")),
     on("hover-branch", Interaction::Hover("details-branch")),
@@ -106,6 +111,23 @@ fn repo(branch: &str, ahead: i64, files: usize, now: (u64, u64), kinds: Breakdow
 
 fn cards(state: &str) -> Vec<Card> {
     match state {
+        // CP10.8: git still being read (nothing of git yet), and the last state shown while the
+        // new one is read (dimmed).
+        "stages" => vec![
+            Card {
+                info: info("C:\\work\\just-opened", GitState::Pending),
+                context: Some((27_000, 200_000)),
+                requests: Some(12),
+            },
+            Card {
+                info: info(
+                    "C:\\work\\athena",
+                    repo("main", 2, 4, (233, 2), Breakdown::of([("src/a.rs", 233, 2)])),
+                ),
+                context: Some((27_000, 200_000)),
+                requests: Some(12),
+            },
+        ],
         "edge" => vec![
             Card {
                 info: info(
@@ -197,12 +219,45 @@ pub fn many_editors() -> Vec<EditorChoice> {
         .collect()
 }
 
-/// The card of one description, over the fixture thread `t1`.
-fn make(card: &Card, many: bool, cx: &mut App) -> Entity<ThreadDetails> {
+/// The editors' own logos of a story: a coloured disc each, as PNG files (the real ones are read
+/// from the programs, `athena_core::editor_icons`).
+fn story_logos() -> Vec<(String, std::path::PathBuf)> {
+    let dir = std::env::temp_dir().join("athena-gallery-editor-logos");
+    let _ = std::fs::create_dir_all(&dir);
+    [
+        ("zed", [30u8, 110, 240]),
+        ("vscode", [0, 120, 215]),
+        ("cursor", [40, 40, 40]),
+        ("windsurf", [0, 170, 150]),
+        ("vscode-insiders", [40, 170, 90]),
+        ("sublime", [255, 150, 30]),
+        ("idea", [235, 60, 120]),
+        ("visualstudio", [120, 80, 200]),
+    ]
+    .into_iter()
+    .map(|(id, [r, g, b])| {
+        let path = dir.join(format!("{id}.png"));
+        let disc = image::RgbaImage::from_fn(64, 64, |x, y| {
+            let (dx, dy) = (x as f32 - 31.5, y as f32 - 31.5);
+            let inside = (dx * dx + dy * dy).sqrt() < 28.;
+            image::Rgba([r, g, b, if inside { 255 } else { 0 }])
+        });
+        let _ = disc.save(&path);
+        (id.to_string(), path)
+    })
+    .collect()
+}
+
+/// The card of one description, over the fixture thread `t1`; `ix` is its place in the story.
+fn make(card: &Card, state: &str, ix: usize, cx: &mut App) -> Entity<ThreadDetails> {
+    let many = matches!(state, "menu-editors" | "menu-logos");
     let snapshot = fixture::snapshot();
     let backend = FixtureBackend::new(snapshot.clone());
     if many {
         backend.set_editors(many_editors());
+    }
+    if matches!(state, "logos" | "menu-logos") {
+        backend.set_editor_icons(story_logos());
     }
     backend.set_header("t1", card.info.clone());
     let mut controls = FixtureBackend::default_controls();
@@ -215,12 +270,24 @@ fn make(card: &Card, many: bool, cx: &mut App) -> Entity<ThreadDetails> {
     if many {
         app.update(cx, |app, _| app.set_editor(Editor::app("cursor")));
     }
+    if state == "stages" && ix == 1 {
+        // This folder was read before: its last state shows while the new one is read.
+        crate::thread::remember_git(cx, &card.info.cwd, card.info.git.clone());
+    }
     app.update(cx, |app, cx| app.open("t1", cx));
     let thread = app
         .read(cx)
         .thread()
         .cloned()
         .expect("the open thread's model");
+    if state == "stages" {
+        // Git is not read: the record's rows are all there is, as in the first frame.
+        // No grace before the dimming: the story draws the slow read's card at once.
+        thread.update(cx, |thread, _| {
+            thread.pause_header_git();
+            thread.set_git_grace(std::time::Duration::ZERO);
+        });
+    }
     let composer = app.read(cx).composer().cloned();
     cx.new(|cx| ThreadDetails::new(app, thread, composer, cx))
 }
@@ -262,7 +329,8 @@ fn cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
             crate::keymap::bind(cx);
             cards(name)
                 .iter()
-                .map(|card| make(card, name == "menu-editors", cx))
+                .enumerate()
+                .map(|(ix, card)| make(card, name, ix, cx))
                 .collect::<Vec<_>>()
         },
     );
@@ -284,7 +352,7 @@ fn cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
         .flex_col()
         .gap(px(12.))
         // Room under the card for the long menu (the story is as tall as what it draws).
-        .when(name == "menu-editors", |d| d.min_h(px(380.)))
+        .when(matches!(name, "menu-editors" | "menu-logos"), |d| d.min_h(px(380.)))
         .children(rows)
         .probe()
         .into_any_element()
@@ -353,6 +421,41 @@ mod tests {
         }
     }
 
+
+    /// How many elements of a story are named `name` (a story has more than one card).
+    fn count(l: &Layout, name: &str) -> usize {
+        l.dump()
+            .entries
+            .iter()
+            .filter(|e| e.name().rsplit('/').next() == Some(name))
+            .count()
+    }
+
+    /// CP10.8: a card whose git is being read has the open row and no git rows; one that shows the
+    /// last state while the new one is read has them, in a section of its own marked as such.
+    #[core::prelude::v1::test]
+    fn the_stages_story_shows_a_card_without_git_and_one_with_the_last_state_dimmed() {
+        let mut cx = headless_app();
+        for theme in [ThemeChoice::T3Dark, ThemeChoice::T3Light] {
+            let l = open(&mut cx, "stages", theme);
+            assert_eq!(count(&l, "details-open"), 2, "{}", theme.label());
+            assert_eq!(count(&l, "details-branch"), 1, "only the card with a last state");
+            assert_eq!(count(&l, "details-git-refreshing"), 1);
+            assert_eq!(count(&l, "details-git"), 0);
+        }
+    }
+
+    /// CP10.8: with the editors' own logos the button and the menu draw pictures.
+    #[core::prelude::v1::test]
+    fn the_logos_stories_draw_the_editors_own_logos() {
+        let mut cx = headless_app();
+        for theme in [ThemeChoice::T3Dark, ThemeChoice::T3Light] {
+            let l = open(&mut cx, "logos", theme);
+            assert_eq!(count(&l, "details-editor-logo"), 1, "{}", theme.label());
+            let l = open(&mut cx, "menu-logos", theme);
+            assert!(count(&l, "details-editor-logo") >= 1, "the button's logo, {}", theme.label());
+        }
+    }
     /// The menu state: the chevron clicked, the menu open under the row with the three entries
     /// (Kit menu items, each with a name), inside the story, the default one with its key.
     #[core::prelude::v1::test]

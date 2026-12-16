@@ -546,6 +546,8 @@ impl ThreadHeader {
         match &info.git {
             // Not a repository (or no `git`): nothing to say.
             GitState::NoRepo => None,
+            // Git is still being read (CP10.8): the chip comes with it.
+            GitState::Pending => None,
             GitState::NoFolder => Some(
                 chip("header-git", palette)
                     .text_color(palette.warning_foreground.hsla())

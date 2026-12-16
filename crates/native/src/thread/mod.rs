@@ -43,7 +43,7 @@ pub mod work;
 pub use composer::{ComposerModel, ComposerView, ComposerViewEvent};
 pub use details::{DetailsEvent, ThreadDetails};
 pub use header::{HeaderEvent, ThreadHeader};
-pub use model::{ThreadEvent, ThreadModel};
+pub use model::{ThreadEvent, ThreadModel, remember_git};
 pub use view::ThreadView;
 
 /// Open a file in the right panel, at a line: what a file link in a message asks for. The right

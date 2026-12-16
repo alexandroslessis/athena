@@ -61,7 +61,10 @@ in brackets, else the program Windows opens the file with), every editor Athena 
 PyCharm, WebStorm, RustRover, CLion, GoLand, Rider, PhpStorm, Visual Studio), **System default**,
 and **Custom command** (a program and its arguments; `{file}` and `{line}` are filled in, for
 example `code -g {file}:{line}`). Athena finds editors where their installers put them, on the
-`PATH` and in the registry, and looks again when you open Settings or the **Open in** menu. An
+`PATH` and in the registry, and looks again when you open Settings or the **Open in** menu. The
+**Open in** button and its menu show each editor's own logo, read from its installed program (kept
+in `editor-icons` in the data folder; it is read again when the editor is updated); an editor
+whose icon cannot be read, or that starts through a script, shows a code symbol. An
 editor you chose that is no longer found stays chosen (listed as "not found", with a note under the
 row); until it is back, Athena opens what **Automatic** would. Files open at their line, except in
 Visual Studio, which opens the file.

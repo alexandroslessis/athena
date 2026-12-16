@@ -92,7 +92,12 @@ The menu at the thread's title (above the conversation) has **Rename thread**, *
   with the thread's folder, branch, model, and **Open in** to open the
   folder in your editor (`Ctrl+O`). The arrow beside it lists every editor found on this PC and
   File Explorer, to open the folder in another one this once (see
-  [Your editor](panes.md#your-editor)). Two rows at the bottom of the card count the thread:
+  [Your editor](panes.md#your-editor)). Each editor is shown with its own logo, the one of the
+  program installed on your PC; one whose icon cannot be read has a code symbol instead.
+  The card opens in two steps: the folder and **Open in** show at once, the branch, **Push** and
+  **Changes** a moment later, when git has answered (a second or two in a big repository). The
+  branch rows you saw last time in that folder stay on screen, faded, until the new ones arrive;
+  **Push** waits for them. Two rows at the bottom of the card count the thread:
   - **Context** is how full the model's window is: the size of the **last request's** prompt
     (`27k / 200k`), not a sum. If that prompt is bigger than the window Athena knows, the bar is
     full in the warning colour and the row says **over the window** in its tooltip; the number is

@@ -428,7 +428,7 @@ impl SessionTools {
         *self.mode.lock() = on.then_some(ApprovalMode::Yolo);
     }
 
-    /// Whether this session was put in YOLO mode (not Settings' own "off").
+    /// Whether this session was put in YOLO mode (not Settings' own "yolo").
     pub fn yolo(&self) -> bool {
         *self.mode.lock() == Some(ApprovalMode::Yolo)
     }
@@ -438,8 +438,13 @@ impl SessionTools {
         *self.mode.lock() = Some(mode);
     }
 
-    /// The mode in force: the session's own, else what Settings' `approvals.mode` says (smart →
-    /// Auto, off → Yolo, manual → Accept edits: the app asks about flagged commands only).
+    /// Whether the session has a mode of its own (a pick, `/yolo`, a subagent's).
+    pub fn has_mode(&self) -> bool {
+        self.mode.lock().is_some()
+    }
+
+    /// The mode in force: the session's own, else what Settings' `approvals.mode` says (the
+    /// composer's mode ids, `ApprovalStore::set_setting`).
     pub fn mode(&self) -> ApprovalMode {
         if let Some(mode) = *self.mode.lock() {
             return mode;
@@ -1002,7 +1007,7 @@ impl SessionTools {
             matches!(mode, ApprovalMode::Manual | ApprovalMode::Plan) || persistence || taint_ask;
         // Whether a flagged command asks comes from this session's mode alone: Settings'
         // `approvals.mode` only chose that mode for a session with none of its own (`mode()`), so
-        // "off" there no longer lets a thread the user put in Accept edits or Auto skip the gate.
+        // "yolo" there no longer lets a thread the user put in Accept edits or Auto skip the gate.
         let ask = mode != ApprovalMode::Yolo;
         // The lock is taken per call: holding it across the match would deadlock the arm below.
         let first = approval::gate(command, ask, store, &self.session_approved.lock());
@@ -1066,7 +1071,7 @@ impl SessionTools {
             request.description = format!("{} ({reason})", request.description);
         }
         // Smart approvals: the reviewer decides first; only an uncertain verdict reaches the user.
-        // Only in Auto: Settings' "smart" is the mode a thread starts in (`mode()` falls back to
+        // Only in Auto: Settings' "auto" is the mode a thread starts in (`mode()` falls back to
         // it), so a thread the user put in Accept edits asks, as that mode says.
         let guard = self.guard.lock().clone();
         let smart = !always_ask && mode == ApprovalMode::Auto;
@@ -1676,7 +1681,7 @@ pub(crate) mod tests {
                 bridge.asked.lock()
             );
         }
-        // Even with approvals switched off (the Settings "off" mode).
+        // Even with approvals switched off (the Settings "yolo" mode).
         let denied = AskBridge::new(approval::ApprovalChoice::Deny);
         let (_dir, tools) = guarded(denied.clone());
         tools.approvals.as_ref().unwrap().set_ask(false);
@@ -2055,7 +2060,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn accept_edits_asks_even_when_settings_default_is_smart() {
-        // Settings' "smart" (the default since v0.5.2) is the mode a thread starts in; a thread put
+        // Settings' "auto" (the default since v0.5.2) is the mode a thread starts in; a thread put
         // in Accept edits asks about a flagged command instead of the reviewer approving it.
         let bridge = AskBridge::new(approval::ApprovalChoice::Once);
         let (_dir, tools) = guarded(bridge.clone());
@@ -2071,7 +2076,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn a_threads_own_mode_wins_over_settings_off() {
-        // Settings' "off" is the mode a thread with no pick of its own runs in (Yolo); a thread
+        // Settings' "yolo" is the mode a thread with no pick of its own runs in (Yolo); a thread
         // the user put in a mode follows that mode instead.
         let bridge = AskBridge::new(approval::ApprovalChoice::Once);
         let (_dir, tools) = guarded(bridge.clone());
@@ -2187,7 +2192,7 @@ pub(crate) mod tests {
         );
         assert!(tools.take_taint_warnings().is_empty(), "taken once");
         assert!(bridge.asked.lock().is_empty());
-        // Also with Settings' approvals "off", where the gate itself lets everything through.
+        // Also with Settings' approvals "yolo", where the gate itself lets everything through.
         tools.approvals.as_ref().unwrap().set_ask(false);
         assert!(tools.check_command(FLAGGED).await.is_ok());
         assert_eq!(tools.take_taint_warnings().len(), 1);

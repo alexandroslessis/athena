@@ -147,7 +147,7 @@ pub struct FixtureDiffs {
     /// The patch each scope answers (the working tree's is also what a narrowed turn starts from).
     pub working: String,
     pub turn: String,
-    pub thread: String,
+    pub branch: String,
     /// The commit `HEAD` is at (`None`: not a repository, or a fixture whose turns have no known
     /// base: "this turn" then narrows the working tree to the turn's own files).
     pub head: Option<String>,
@@ -171,12 +171,12 @@ pub struct FixtureDiffs {
 
 impl FixtureDiffs {
     /// The sample repository: a working tree with every kind of change, a turn that touched two
-    /// files, a thread that touched three.
+    /// files, a branch that changed three.
     pub fn sample() -> Self {
         Self {
             working: working_tree(),
             turn: [rust_file(), python_file()].concat(),
-            thread: [rust_file(), python_file(), toml_file()].concat(),
+            branch: [rust_file(), python_file(), toml_file()].concat(),
             ..Self::default()
         }
     }
@@ -219,8 +219,7 @@ impl FixtureDiffs {
     fn answer(&self, request: &DiffRequest) -> DiffData {
         let (patch, revert, narrowed, note) = match request.scope {
             Scope::WorkingTree => (self.working.clone(), Revert::ToHead, false, None),
-            Scope::Branch => (self.working.clone(), Revert::None, false, None),
-            Scope::Thread => (self.thread.clone(), Revert::ToThreadStart, false, None),
+            Scope::Branch => (self.branch.clone(), Revert::None, false, None),
             Scope::Turn if request.turn.base.is_some() => {
                 (self.turn.clone(), Revert::None, false, None)
             }
@@ -261,7 +260,6 @@ impl FixtureDiffs {
         }
         let patch = match request.scope {
             Scope::WorkingTree => &mut self.working,
-            Scope::Thread => &mut self.thread,
             Scope::Turn | Scope::Branch => {
                 return Err("A file cannot be reverted from this scope.".into());
             }

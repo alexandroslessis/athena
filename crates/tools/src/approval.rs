@@ -1076,8 +1076,9 @@ pub struct CommandApproval {
     pub once_only: bool,
 }
 
-/// The approval policy every session shares: Settings' `approvals.mode` (manual, smart or off)
-/// and the patterns the user always allows (its permanent allowlist).
+/// The approval policy every session shares: Settings' `approvals.mode` (see
+/// [`ApprovalStore::set_setting`] for its values) and the patterns the user always allows (its
+/// permanent allowlist).
 ///
 /// The mode here is only the default: a session with no mode of its own runs in
 /// [`ApprovalStore::settings_mode`]; one the user put in a mode runs in that mode, whatever
@@ -1085,8 +1086,10 @@ pub struct CommandApproval {
 pub struct ApprovalStore {
     path: std::path::PathBuf,
     ask: std::sync::atomic::AtomicBool,
-    /// The `approvals.mode: smart`: a reviewer model judges flagged commands first.
+    /// Auto: a reviewer model judges flagged commands first.
     smart: std::sync::atomic::AtomicBool,
+    /// A default mode the two switches above cannot say (Manual, Plan).
+    fixed: parking_lot::Mutex<Option<crate::ApprovalMode>>,
     always: parking_lot::Mutex<std::collections::BTreeSet<String>>,
 }
 
@@ -1102,6 +1105,7 @@ impl ApprovalStore {
             path,
             ask: std::sync::atomic::AtomicBool::new(true),
             smart: std::sync::atomic::AtomicBool::new(false),
+            fixed: parking_lot::Mutex::new(None),
             always: parking_lot::Mutex::new(always),
         }
     }
@@ -1110,7 +1114,7 @@ impl ApprovalStore {
         self.ask.load(std::sync::atomic::Ordering::Relaxed)
     }
 
-    /// Off = the `approvals.mode: off`: a session with no mode of its own runs in Yolo (flagged
+    /// Off = `approvals.mode: yolo`: a session with no mode of its own runs in Yolo (flagged
     /// commands run without asking; hardline ones still never run).
     pub fn set_ask(&self, ask: bool) {
         self.ask.store(ask, std::sync::atomic::Ordering::Relaxed);
@@ -1125,11 +1129,29 @@ impl ApprovalStore {
         self.smart.load(std::sync::atomic::Ordering::Relaxed)
     }
 
+    /// Takes Settings' `approvals.mode` (Settings ▸ General ▸ Default mode for new threads), in
+    /// the composer's mode ids: `manual`, `accept_edits`, `plan`, `auto`, `yolo`. The older
+    /// `smart` and `off` still read as `auto` and `yolo`; the older `manual` (Accept edits) is
+    /// rewritten by the config record before it gets here (`athena_core::config`). Anything else
+    /// is Auto, the default.
+    pub fn set_setting(&self, value: &str) {
+        let mode = match value {
+            "manual" => Some(crate::ApprovalMode::Manual),
+            "plan" => Some(crate::ApprovalMode::Plan),
+            _ => None,
+        };
+        *self.fixed.lock() = mode;
+        self.set_ask(!matches!(value, "yolo" | "off"));
+        self.set_smart(!matches!(value, "manual" | "accept_edits" | "plan" | "yolo" | "off"));
+    }
+
     /// The mode a session with no mode of its own runs in: Settings' `approvals.mode` as this store
     /// holds it (smart: Auto, the default since v0.5.2; off: YOLO; manual: Accept edits, the app
     /// asks about flagged commands only).
     pub fn settings_mode(&self) -> crate::ApprovalMode {
-        if self.smart() {
+        if let Some(mode) = *self.fixed.lock() {
+            mode
+        } else if self.smart() {
             crate::ApprovalMode::Auto
         } else if !self.asks() {
             crate::ApprovalMode::Yolo
@@ -1191,7 +1213,7 @@ pub enum Gate {
 /// `ask` comes from the session's own mode (not Yolo), never from the store's [`ApprovalStore::asks`]:
 /// Settings' `approvals.mode` only picks the mode of a thread with none of its own
 /// ([`ApprovalStore::settings_mode`]), so a thread the user put in Accept edits asks about flagged
-/// commands even when Settings says "off".
+/// commands even when Settings says "yolo".
 pub fn gate(
     command: &str,
     ask: bool,
@@ -1230,6 +1252,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_settings_values_are_the_composers_mode_ids() {
+        use crate::ApprovalMode as A;
+        let dir = athena_testdir::tempdir().unwrap();
+        let store = ApprovalStore::new(dir.path());
+        for (value, mode) in [
+            ("manual", A::Manual),
+            ("plan", A::Plan),
+            ("accept_edits", A::AcceptEdits),
+            ("auto", A::Auto),
+            ("yolo", A::Yolo),
+            ("smart", A::Auto),
+            ("off", A::Yolo),
+            ("", A::Auto),
+        ] {
+            store.set_setting(value);
+            assert_eq!(store.settings_mode(), mode, "{value}");
+        }
+    }
+
+    #[test]
     fn the_gate_blocks_asks_and_remembers() {
         let dir = athena_testdir::tempdir().unwrap();
         let store = ApprovalStore::new(dir.path());
@@ -1259,7 +1301,7 @@ mod tests {
             gate("rm -rf ~", false, &reopened, &Default::default()),
             Gate::Blocked(_)
         ));
-        // The store's own switch (Settings' "off") does not decide: the caller's `ask` does.
+        // The store's own switch (Settings' "yolo") does not decide: the caller's `ask` does.
         reopened.set_ask(false);
         assert!(matches!(
             gate("git reset --hard", true, &reopened, &Default::default()),
@@ -1463,7 +1505,7 @@ pub fn parse_verdict(answer: &str) -> Verdict {
 /// The message for a command the reviewer denied.
 pub fn smart_denied_message(description: &str) -> String {
     format!(
-        "BLOCKED by smart approval: {description}. The command was assessed as genuinely dangerous. Do NOT retry."
+        "BLOCKED by the Auto mode reviewer: {description}. The command was assessed as genuinely dangerous. Do NOT retry."
     )
 }
 

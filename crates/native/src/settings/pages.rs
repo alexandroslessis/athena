@@ -23,6 +23,7 @@ use super::spec::{
     ButtonSpec, Control, FieldKind, FieldSpec, GroupSpec, Look, Opt, RowSpec, Tone,
 };
 use crate::model::CuratorRun;
+use crate::thread::composer::data::Mode;
 
 /// What the app remembers beside the core's settings (`native-ui.json`).
 #[derive(Clone, Debug, PartialEq)]
@@ -215,6 +216,18 @@ fn general(ctx: &Ctx) -> Vec<GroupSpec> {
             "agent",
             "Agent",
             vec![
+                RowSpec::new(cfg("approvals.mode"), "Default mode for new threads")
+                    .describe("What the agent does on its own and what it asks you first. A thread's own mode wins.")
+                    .note("Applies to threads started afterwards.")
+                    .select(
+                        Mode::ALL
+                            .iter()
+                            .map(|mode| Opt::new(mode.id(), mode.label()))
+                            .collect(),
+                        Mode::from_setting(&ctx.data.text("approvals.mode")).id(),
+                        "Auto",
+                    )
+                    .keywords("approval permissions manual plan accept edits auto yolo"),
                 RowSpec::new(cfg("agent.reasoning_effort"), "Reasoning effort")
                     .describe("How much the model thinks before it answers, for models that can. A thread's own pick wins.")
                     .note("Applies from the next turn.")

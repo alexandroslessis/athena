@@ -1,6 +1,6 @@
 //! The diff tab: the changed files of a scope as a list (flat or as a folder tree, status letter
 //! and `+N -M` for each) over an accordion of the files (each a header row that opens its unified
-//! or split diff, with syntax highlighting), a scope switch (this turn, this thread, the working
+//! or split diff, with syntax highlighting), a scope switch (this turn, the working
 //! tree against `HEAD`, the branch since it left its trunk), revert of a file after a
 //! confirmation, and "open in editor".
 //!
@@ -141,14 +141,6 @@ pub fn list_height_for(chosen: Option<f32>, rows: usize, area: f32) -> f32 {
 
 /// The language a file is drawn in when it is not highlighted (Kit skips syntax for it).
 const PLAIN: &str = "text";
-
-/// The scope a confirmation of `kind` was asked in.
-fn confirm_scope(kind: Revert) -> Scope {
-    match kind {
-        Revert::ToThreadStart => Scope::Thread,
-        _ => Scope::WorkingTree,
-    }
-}
 
 /// `bytes` for a person: "1.0 GiB", "12 MiB", "640 KiB".
 pub fn human_size(bytes: u64) -> String {
@@ -660,7 +652,7 @@ impl DiffPanel {
                 // content changed is dropped when its hunks are read again).
                 if let Some(confirm) = &self.confirm
                     && (!list.entries.iter().any(|e| e.path == confirm.path)
-                        || scope != confirm_scope(confirm.kind))
+                        || scope != Scope::WorkingTree)
                 {
                     self.confirm = None;
                 }
@@ -1212,7 +1204,7 @@ impl DiffPanel {
         };
         // The scope the confirmation was asked in (a scope switch clears it; this is a guard),
         // and one revert at a time.
-        if self.busy || request.scope != confirm_scope(confirm.kind) {
+        if self.busy || request.scope != Scope::WorkingTree {
             cx.notify();
             return;
         }
@@ -1766,14 +1758,8 @@ impl DiffPanel {
                 "It goes back to HEAD, staged changes too (a new file is deleted). This cannot be undone.",
                 "Discard changes",
             ),
-            _ => (
-                format!(
-                    "Put {} back as it was before this thread's first edit?",
-                    confirm.path
-                ),
-                "Its current version is kept as a checkpoint first.",
-                "Revert file",
-            ),
+            // No other scope reverts (`Revert::None` asks nothing).
+            Revert::None => return None,
         };
         Some(
             div()
@@ -1880,7 +1866,6 @@ impl DiffPanel {
                 Some(note) => note.clone(),
                 None => match shown.scope {
                     Scope::Turn => "The latest turn changed nothing.",
-                    Scope::Thread => "This thread has not changed any file.",
                     Scope::WorkingTree => "No changes against HEAD.",
                     Scope::Branch => "This branch has changed nothing since it left its trunk.",
                 }

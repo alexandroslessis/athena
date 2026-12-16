@@ -58,20 +58,6 @@ const NEW_STATES: [State; 1] = [at_rest("new-thread")];
 /// A long queued prompt, folded and opened (v0.5.3: it was clamped to two lines).
 const QUEUE_STATES: [State; 2] = [at_rest("queued-long"), at_rest("queued-open")];
 
-/// The line under the card (CP8.7).
-const BRANCH_STATES: [State; 3] = [
-    at_rest("branch"),
-    at_rest("detached"),
-    at_rest("branch-narrow"),
-];
-
-fn checkout(head: athena_core::git::Head) -> Option<athena_core::git::Checkout> {
-    Some(athena_core::git::Checkout {
-        head,
-        git_dir: "C:/no/such/repository/.git".into(),
-    })
-}
-
 const TEXT: &str = "Add a retry button to the turn footer and keep it disabled while a turn runs.";
 
 fn long_text() -> String {
@@ -111,8 +97,6 @@ fn frame_size(name: &str) -> (f32, f32) {
         "mode-menu" => (720., 280.),
         "narrow" => (352., 150.),
         "new-thread" => (720., 420.),
-        "branch" | "detached" => (720., 170.),
-        "branch-narrow" => (352., 170.),
         _ => (720., 150.),
     }
 }
@@ -131,18 +115,7 @@ fn cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
                 c
             };
             let draft = name == "new-thread";
-            use athena_core::git::Head;
             match name {
-                "branch" => backend.set_checkout("t1", checkout(Head::Branch("master".into()))),
-                "detached" => {
-                    backend.set_checkout("t1", checkout(Head::Detached("49e4600".into())))
-                }
-                "branch-narrow" => backend.set_checkout(
-                    "t1",
-                    checkout(Head::Branch(
-                        "feature/a-very-long-branch-name-that-cannot-fit-a-narrow-card".into(),
-                    )),
-                ),
                 "running" => backend.set_controls(
                     "t1",
                     controls(&|c| {
@@ -285,16 +258,6 @@ pub static COMPOSER_MENUS: Story = Story {
     size: (760., 600.),
     themes: Themes::T3,
     states: &MENU_STATES,
-    render: cell,
-};
-
-/// The branch checked out in the thread's folder, under the card.
-pub static COMPOSER_BRANCH: Story = Story {
-    name: "composer-branch",
-    title: "Composer: git branch",
-    size: (760., 600.),
-    themes: Themes::T3,
-    states: &BRANCH_STATES,
     render: cell,
 };
 

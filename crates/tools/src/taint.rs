@@ -100,6 +100,78 @@ impl Taint {
     }
 }
 
+// ---- the short form -------------------------------------------------------------------------
+
+/// Sources named in [`short_reason`] before it counts the rest.
+const SHORT_SOURCES: usize = 3;
+
+/// Longest name [`short_source`] gives, in characters.
+const MAX_SHORT_CHARS: usize = 48;
+
+/// What the Staging page says was read, in one short line: "Read a web page, notes.md and 4
+/// more" (newest first, at most three named). `None` with no sources. The approval question
+/// keeps the long form ([`Taint::reason`]); the page's tooltip shows the sources whole.
+pub fn short_reason(sources: &[String]) -> Option<String> {
+    let mut names: Vec<String> = Vec::new();
+    for source in sources.iter().rev() {
+        let name = short_source(source);
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    if names.is_empty() {
+        return None;
+    }
+    let more = names.len().saturating_sub(SHORT_SOURCES);
+    names.truncate(SHORT_SOURCES);
+    let list = names.join(", ");
+    Some(match more {
+        0 => format!("Read {list}"),
+        n => format!("Read {list} and {n} more"),
+    })
+}
+
+/// A source (as [`Taint::mark`] keeps it) by its shortest name: a file by its file name, a URL by
+/// its host, the other phrases shortened.
+pub fn short_source(source: &str) -> String {
+    if let Some(inner) = source.strip_prefix("a subagent that read ") {
+        return format!("a subagent: {}", short_source(inner));
+    }
+    let name = if let Some(rest) = source.strip_prefix("a file outside the working folder (") {
+        // A path cut by `mark` has lost its end (and the bracket): what is left is named.
+        file_name(rest.strip_suffix(')').unwrap_or(rest))
+    } else if let Some(server) = source.strip_prefix("results from MCP server ") {
+        format!("MCP server {server}")
+    } else if source == "the output of a command that fetched from the network" {
+        "a command's network output".to_string()
+    } else if source.starts_with("a web page (") {
+        "a web page".to_string()
+    } else if let Some(rest) = source
+        .strip_prefix("https://")
+        .or_else(|| source.strip_prefix("http://"))
+    {
+        rest.split(['/', '?', '#']).next().unwrap_or(rest).to_string()
+    } else if source.contains('\\') {
+        file_name(source)
+    } else {
+        source.to_string()
+    };
+    if name.chars().count() <= MAX_SHORT_CHARS {
+        return name;
+    }
+    let mut cut: String = name.chars().take(MAX_SHORT_CHARS - 1).collect();
+    cut.push('…');
+    cut
+}
+
+fn file_name(path: &str) -> String {
+    path.trim_end_matches(['/', '\\'])
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(path)
+        .to_string()
+}
+
 /// Longest source name kept, in characters.
 const MAX_SOURCE_CHARS: usize = 160;
 
@@ -256,6 +328,36 @@ fn update(data_dir: &Path, change: impl FnOnce(&mut serde_json::Map<String, Valu
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn the_short_form_names_files_and_hosts_and_counts_the_rest() {
+        let mut taint = Taint::default();
+        assert_eq!(short_reason(&taint.sources), None);
+        taint.mark(&outside_file_source(r"C:\Users\a\very\deep\folder\notes.md"));
+        assert_eq!(short_reason(&taint.sources).unwrap(), "Read notes.md");
+        let many = [
+            "a web page",
+            "a web page (browser)",
+            "results from MCP server notes",
+            "https://docs.example.org/a/b?c=1",
+            "a project skill (deploy)",
+            "a subagent that read a file outside the working folder (C:\\x\\y.txt)",
+            "the output of a command that fetched from the network",
+        ]
+        .map(String::from);
+        // Newest first, three named, the two web pages once.
+        assert_eq!(
+            short_reason(&many).unwrap(),
+            "Read a command's network output, a subagent: y.txt, a project skill (deploy) and 3 more"
+        );
+        assert_eq!(short_source("https://docs.example.org/a"), "docs.example.org");
+        // The long form of approvals is as it was.
+        assert_eq!(
+            taint.reason().unwrap(),
+            r"this turn read a file outside the working folder (C:\Users\a\very\deep\folder\notes.md)"
+        );
+        assert!(short_source(&"x".repeat(100)).chars().count() == MAX_SHORT_CHARS);
+    }
 
     #[test]
     fn a_source_taints_the_turn_and_the_next_turn_carries_it() {

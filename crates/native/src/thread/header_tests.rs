@@ -617,6 +617,43 @@ fn the_change_counts_use_the_success_and_error_colours() {
     check.assert();
 }
 
+#[core::prelude::v1::test]
+fn a_checkout_made_elsewhere_reads_the_header_again() {
+    // The repository's git folder, as the backend names it: only its `HEAD` matters.
+    let dir = athena_testdir::tempdir().unwrap();
+    let git_dir = dir.path().to_path_buf();
+    let mut rig = rig_with(MEDIUM, true, |_, b| {
+        b.set_header("t1", info(repo("main", 0, 0, 2, 10, 2)));
+        b.set_checkout(
+            "t1",
+            Some(athena_core::git::Checkout {
+                head: athena_core::git::Head::Branch("main".into()),
+                git_dir: git_dir.clone(),
+            }),
+        );
+    });
+    rig.settle();
+    assert_eq!(rig.backend.checkout_reads(), 1, "the git folder is asked once");
+    let reads = rig.backend.header_reads();
+    rig.backend
+        .set_header("t1", info(repo("other", 0, 0, 2, 10, 2)));
+    std::fs::write(git_dir.join("HEAD"), "ref: refs/heads/other\n").unwrap();
+    // The operating system tells the watcher on its own thread: wait for it, then for the writes
+    // of the checkout to settle.
+    rig.cx.allow_parking();
+    for _ in 0..200 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        rig.cx
+            .advance_clock(std::time::Duration::from_millis(200));
+        rig.settle();
+        if rig.backend.header_reads() > reads {
+            break;
+        }
+    }
+    assert!(rig.backend.header_reads() > reads, "HEAD changed");
+    assert_eq!(rig.backend.checkout_reads(), 1, "the same folder is not asked again");
+}
+
 // --- the header's data is read in the background -------------------------------------------------
 
 #[core::prelude::v1::test]

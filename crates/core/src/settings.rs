@@ -275,7 +275,14 @@ impl Core {
     /// front end that shows the approval mode refreshes after this.)
     pub fn apply_settings(&self) {
         let config = &self.config;
-        self.apply_approvals_mode(&config.value("approvals.mode"));
+        // Settings ▸ General ▸ Default mode for new threads (`ApprovalStore::set_setting`); a
+        // thread the user put in a mode follows that mode instead.
+        self.runtime.set_default_mode(
+            config
+                .value("approvals.mode")
+                .as_str()
+                .unwrap_or("auto"),
+        );
         // Variables the terminal keeps although their names look like secrets (`terminal.
         // env_passthrough`; everything with KEY/TOKEN/SECRET/PASSWORD/AUTH... is dropped).
         athena_tools::set_env_passthrough(
@@ -370,16 +377,6 @@ impl Core {
             .filter(|d| *d >= 1.0)
             .unwrap_or(crate::archive::DEFAULT_IDLE_DAYS);
         self.auto_archive(days);
-    }
-
-    /// The `approvals.mode` on the runtime's policy: the mode of a thread with none of its own
-    /// (`ApprovalStore::settings_mode`): manual → Accept edits, smart (the default) → Auto, off →
-    /// YOLO. A thread the user put in a mode follows that mode instead.
-    fn apply_approvals_mode(&self, mode: &Value) {
-        let approvals = self.runtime.approvals();
-        let mode = mode.as_str().unwrap_or("smart");
-        approvals.set_ask(mode != "off");
-        approvals.set_smart(mode == "smart");
     }
 
     /// The effort picked for this session, if any (not Settings' default). Kept by the session's

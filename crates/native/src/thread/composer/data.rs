@@ -194,7 +194,7 @@ pub enum Mode {
     /// File edits go through; flagged commands ask.
     AcceptEdits,
     /// A reviewer model judges risky commands; only an uncertain verdict asks (the default since
-    /// v0.5.2: Settings' `approvals.mode` "smart").
+    /// v0.5.2: Settings' `approvals.mode` "auto").
     Auto,
     /// Edits are refused; the model presents a plan.
     Plan,
@@ -235,7 +235,19 @@ impl Mode {
         }
     }
 
-    /// A stable name for ids and tests.
+    /// The mode a stored `approvals.mode` means (it holds [`Mode::id`]; `smart` and `off` are
+    /// the older words for Auto and YOLO); anything unknown or unset is Auto.
+    pub fn from_setting(value: &str) -> Mode {
+        match value {
+            "off" => Mode::Yolo,
+            _ => Mode::ALL
+                .into_iter()
+                .find(|mode| mode.id() == value)
+                .unwrap_or(Mode::Auto),
+        }
+    }
+
+    /// A stable name for ids and tests, and what Settings' `approvals.mode` holds.
     pub fn id(self) -> &'static str {
         match self {
             Mode::Manual => "manual",
@@ -574,6 +586,16 @@ mod tests {
             text: id.into(),
             shown: false,
         }
+    }
+
+    #[test]
+    fn a_stored_default_mode_is_the_mode_id() {
+        for mode in Mode::ALL {
+            assert_eq!(Mode::from_setting(mode.id()), mode);
+        }
+        assert_eq!(Mode::from_setting("smart"), Mode::Auto);
+        assert_eq!(Mode::from_setting("off"), Mode::Yolo);
+        assert_eq!(Mode::from_setting(""), Mode::Auto);
     }
 
     #[test]

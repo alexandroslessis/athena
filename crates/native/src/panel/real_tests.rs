@@ -236,22 +236,6 @@ fn the_three_scopes_read_a_real_repository() {
         ))
         .unwrap();
     assert!(gone.narrowed);
-
-    // This thread: it has not edited anything, so the runtime says so (no file, a note).
-    let thread = w
-        .backend
-        .diff(&request(&w, Scope::Thread, None, &[]))
-        .unwrap();
-    assert!(thread.patch.is_empty());
-    assert!(
-        thread
-            .note
-            .as_deref()
-            .is_some_and(|n| n.contains("hasn't edited")),
-        "{:?}",
-        thread.note
-    );
-    assert_eq!(thread.revert, Revert::None);
 }
 
 /// CP8.4, finding 30: a turn in a folder that already had uncommitted changes. Its base is a

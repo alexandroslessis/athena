@@ -12,14 +12,12 @@ see its changes. **Diff scope** at the top chooses what counts:
 | Scope | Shows |
 |---|---|
 | **This turn** | Changes since the latest turn began |
-| **This thread** | Changes made by this thread's edits |
 | **Working tree** | All uncommitted changes against HEAD (a git repository) |
 | **Branch** | Everything this branch changed since it left the default branch |
 
 You can view a file **Side by side** or as a **Unified view**, wrap long lines, or **Open in
-editor**. In the **Working tree** and **This thread** scopes, **Revert file** puts a file back (in
-**Working tree**: to HEAD, staged changes too, and a new file is deleted, which cannot be undone;
-in **This thread**: to how it was before the thread's first edit). Athena asks first.
+editor**. In the **Working tree** scope, **Revert file** puts a file back to HEAD, staged changes
+too (a new file is deleted, which cannot be undone). Athena asks first.
 
 The list of files sits over the diffs. Drag the border between them up or down to give either
 more room (the list keeps at least two rows, the diffs at least a few lines); Athena remembers the

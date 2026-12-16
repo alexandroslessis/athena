@@ -3,7 +3,6 @@
 
 pub mod agent_loop;
 pub mod budget;
-pub mod changes;
 mod commands;
 pub mod compress;
 pub mod context_pack;
@@ -2192,6 +2191,24 @@ impl Runtime {
         Ok(on)
     }
 
+    /// Takes Settings' `approvals.mode` (the default mode for new threads). A session already
+    /// loaded with no mode of its own keeps the mode it has been running in: the setting applies
+    /// to the sessions loaded afterwards.
+    pub fn set_default_mode(&self, value: &str) {
+        let before = self.approvals.settings_mode();
+        let loaded: Vec<_> = self.sessions.all().iter().filter_map(|h| h.open()).collect();
+        let followers: Vec<_> = loaded
+            .iter()
+            .filter(|open| !open.tools.has_mode())
+            .collect();
+        self.approvals.set_setting(value);
+        if self.approvals.settings_mode() != before {
+            for open in followers {
+                open.tools.set_mode(before);
+            }
+        }
+    }
+
     /// The session's approval mode (its own, else Settings'); see [`athena_tools::ApprovalMode`].
     /// A session that is not loaded has no pick of its own yet: it starts from Settings'.
     pub fn approval_mode(&self, session_id: &str) -> athena_tools::ApprovalMode {
@@ -2308,31 +2325,6 @@ impl Runtime {
         let cwd = PathBuf::from(&open.record.lock().cwd);
         let home = dirs::home_dir().context("no home directory")?;
         Ok(commands::diff(&self.checkpoints, &cwd, &home, args))
-    }
-
-    /// The review pane: what this session changed, per file.
-    pub fn changes(&self, session_id: &str) -> Result<changes::Changes> {
-        let open = self.open(session_id)?;
-        let (cwd, started_ms) = {
-            let record = open.record.lock();
-            (PathBuf::from(&record.cwd), record.created_at)
-        };
-        let home = dirs::home_dir().context("no home directory")?;
-        let files = changes::session_files(open.conversation.lock().messages(), &cwd);
-        let scope = changes::SessionScope { files, started_ms };
-        Ok(changes::changes(&self.checkpoints, &cwd, &home, &scope))
-    }
-
-    /// The review pane's Revert: one file back to how it was before the session's first edit.
-    pub fn revert_file(&self, session_id: &str, file: &str) -> Result<()> {
-        let open = self.idle_session(session_id)?;
-        let (cwd, started_ms) = {
-            let record = open.record.lock();
-            (PathBuf::from(&record.cwd), record.created_at)
-        };
-        let home = dirs::home_dir().context("no home directory")?;
-        changes::revert_file(&self.checkpoints, &cwd, &home, file, started_ms)
-            .map_err(anyhow::Error::msg)
     }
 
     /// The `/undo [N]`: removes the last N exchanges (default 1). Returns the conversation

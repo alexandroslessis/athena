@@ -1069,10 +1069,34 @@ fn the_old_approvals_choice_is_gone_from_the_sandbox_page() {
     let mut rig = rig(MEDIUM);
     rig.show(Section::Sandbox);
     let rows = rig.rows(Section::Sandbox);
-    assert!(rows.iter().all(|r| r.id != "cfg:approvals.mode"), "Manual / Smart / Off is the composer's now");
+    assert!(rows.iter().all(|r| r.id != "cfg:approvals.mode"), "the mode is the composer's and General's, not the sandbox's");
     assert!(rows.iter().any(|r| r.id == "cfg:terminal.sandbox"));
     let groups = rig.with(|v, _, cx| v.groups(Section::Sandbox, cx));
     assert!(groups.iter().all(|g| g.id != "approvals"));
+}
+
+#[test]
+fn general_offers_the_five_modes_as_the_default_for_new_threads() {
+    let mut rig = rig(MEDIUM);
+    rig.show(Section::General);
+    let row = rig
+        .rows(Section::General)
+        .into_iter()
+        .find(|r| r.id == "cfg:approvals.mode")
+        .expect("the row");
+    assert_eq!(row.title, "Default mode for new threads");
+    let Control::Select { options, value, .. } = row.control else {
+        panic!("a select");
+    };
+    let labels: Vec<&str> = options.iter().map(|o| o.label.as_str()).collect();
+    assert_eq!(labels, ["Manual", "Plan", "Accept edits", "Auto", "YOLO"]);
+    let values: Vec<&str> = options.iter().map(|o| o.value.as_str()).collect();
+    assert_eq!(values, ["manual", "plan", "accept_edits", "auto", "yolo"]);
+    assert_eq!(value, "auto", "Auto when nothing is set");
+    rig.layout()
+        .check()
+        .inside("row:cfg:approvals.mode", "settings-page")
+        .assert();
 }
 
 #[test]

@@ -239,6 +239,8 @@ pub struct RowSpec {
     pub id: String,
     pub title: String,
     pub description: String,
+    /// What a hover over the description says (the whole of what it names shortly).
+    pub description_tip: Option<String>,
     /// A line under the description in muted text (a note the core makes: "applies from the next
     /// turn", a warning about an entry).
     pub note: Option<String>,
@@ -260,6 +262,7 @@ impl RowSpec {
             id: id.into(),
             title: title.into(),
             description: String::new(),
+            description_tip: None,
             note: None,
             note_tip: None,
             badges: Vec::new(),
@@ -272,6 +275,12 @@ impl RowSpec {
 
     pub fn describe(mut self, text: impl Into<String>) -> Self {
         self.description = text.into();
+        self
+    }
+
+    /// Says more when the pointer rests on the description.
+    pub fn description_tip(mut self, text: impl Into<String>) -> Self {
+        self.description_tip = Some(text.into());
         self
     }
 

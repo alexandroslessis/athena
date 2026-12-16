@@ -6,21 +6,26 @@ it asks you first.
 ## The modes
 
 The mode button sits at the left of the message box's footer. Click it to open **Permissions**
-and pick one (or use the arrow keys while the menu is open). Each thread has its own mode. A
-thread starts in **Auto**. The mode you pick holds while Athena runs; after a restart (or after
-moving the thread to another project) the thread is back in **Auto**, so pick again if you want
-another mode. (To start every thread in **Accept edits** instead, set `"approvals": {"mode":
-"manual"}` in `desktop-config.json` in the [data folder](data-and-troubleshooting.md); `"off"`
-starts them in **YOLO**.) That setting only picks the mode a thread starts in: a thread you put in
-another mode follows that mode, so with `"off"` a thread in **Accept edits** or **Manual** still
-asks, and one in **Auto** still has the reviewer judge risky commands.
+and pick one (or use the arrow keys while the menu is open). Each thread has its own mode. The mode
+you pick holds while Athena runs; after a restart (or after moving the thread to another project)
+the thread is back in the default, so pick again if you want another mode.
+
+The default is **Auto**. **Settings ▸ General ▸ Default mode for new threads** changes it to any of
+the five below. It only picks the mode a thread starts in: threads open since Athena started keep
+the mode they are in, and a thread you put in another mode follows that mode. (In the file,
+`"approvals": {"mode": ...}` in `desktop-config.json` in the
+[data folder](data-and-troubleshooting.md), with `manual`, `accept_edits`, `plan`, `auto` or
+`yolo`. A file from an older Athena is converted once, the first time it is read: its `manual`
+meant Accept edits, `smart` Auto and `off` YOLO. If you go back to an Athena older than 0.5.6, it
+starts threads in **Accept edits** whatever the default says, also for **Manual** and **Plan**,
+which ask more than that.)
 
 | Mode | What it means |
 |---|---|
 | **Manual** | Always ask before making changes. |
 | **Plan** | Create a plan before making changes. The agent reads and thinks, and may write its plan (under `.athena\plans\` in the project), but does not change your files. |
 | **Accept edits** | Auto-approve edits, ask before risky commands. |
-| **Auto** | Edits go through; a reviewer model judges risky commands (the model of the **Approvals** side job in **Settings ▸ Models**). When it is unsure, or cannot be reached, you are asked. The mode a thread starts in. |
+| **Auto** | Edits go through; a reviewer model judges risky commands (the model of the **Approvals** side job in **Settings ▸ Models**). When it is unsure, or cannot be reached, you are asked. The default. |
 | **YOLO** | Never ask (commands that must never run still don't). |
 
 Whatever the mode, some things are always refused: the agent's file tools never write into

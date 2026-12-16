@@ -160,7 +160,6 @@ register_stories![
     composer::COMPOSER,
     composer::COMPOSER_MENUS,
     composer::COMPOSER_NEW,
-    composer::COMPOSER_BRANCH,
     composer::COMPOSER_QUEUE,
     composer::COMPOSER_DROP,
     composer::COMPOSER_MENTIONS,

@@ -34,8 +34,9 @@
 //! frame as [`ComposerViewEvent::App`]. t3code: `ComposerCommandMenu.tsx`,
 //! `ComposerAttachmentStrip.tsx`, `useComposerAttachmentIntake.ts` (paste and drop).
 //!
-//! Not copied: the speech button and the context row under the card (the checkout, the branch;
-//! the branch is in the header), the stash menu. The context meter is not here: it moved to the
+//! Not copied: the speech button and the context row under the card (the checkout and the branch:
+//! the branch is in the header and the thread details card, CP11.1), the stash menu. The context
+//! meter is not here: it moved to the
 //! thread details card, as in t3code (CP8.2, [`crate::thread::details`]).
 
 use crate::design::menu;
@@ -263,12 +264,6 @@ impl ComposerView {
             // The caret moving is no change of the text, but it moves the trigger.
             cx.observe(&input, |this, _, cx| this.sync_trigger(cx)),
             cx.subscribe_in(&search, window, Self::on_search_event),
-            // The window coming forward: a folder may have become a repository meanwhile.
-            cx.observe_window_activation(window, |this, window, cx| {
-                if window.is_window_active() {
-                    this.model.update(cx, |model, cx| model.refresh_head(cx));
-                }
-            }),
         ];
         let view = Self {
             model,
@@ -818,7 +813,8 @@ impl ComposerView {
             .collect()
     }
 
-    /// Picks a model; the picker closes.
+    /// Picks a model; the picker stays open, so the effort can be chosen next (CP11.1: t3code
+    /// lists the effort beside the models). The cursor stays in the search box.
     pub fn pick_model(
         &mut self,
         provider: &str,
@@ -828,13 +824,16 @@ impl ComposerView {
     ) {
         self.model
             .update(cx, |m, cx| m.pick_model(provider, model, cx));
-        self.close_menu(window, cx);
+        self.search
+            .update(cx, |search, cx| search.focus(window, cx));
+        cx.notify();
     }
 
-    /// Picks an effort (the picker stays open: t3code's lists effort beside the models).
-    pub fn pick_effort(&mut self, effort: &str, cx: &mut Context<Self>) {
+    /// Picks an effort; the picker closes (the last choice made in it).
+    pub fn pick_effort(&mut self, effort: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.model
             .update(cx, |m, cx| m.pick_effort(Some(effort), cx));
+        self.close_menu(window, cx);
     }
 
     /// Picks a mode; the menu closes.
@@ -842,40 +841,6 @@ impl ComposerView {
         self.model.update(cx, |m, cx| m.pick_mode(mode, cx));
         self.close_menu(window, cx);
     }
-}
-
-/// The line under the card: the branch checked out, at the right (t3code's footer). Shown only;
-/// there is nothing to press.
-fn branch_line(name: SharedString, palette: &Palette) -> AnyElement {
-    div()
-        .id("composer-branch")
-        .named(gpui_kit::Role::Status, format!("Git branch: {name}"))
-        .flex()
-        .justify_end()
-        .items_center()
-        .gap(px(6.))
-        .w_full()
-        .min_w_0()
-        .px(px(12.))
-        .pt(px(6.))
-        .text_size(text::XS.size())
-        .line_height(text::XS.line_height())
-        .text_color(palette.muted_foreground.hsla())
-        .child(
-            div()
-                .flex_shrink_0()
-                .child(icon(IconName::GitBranch).with_size(KitSize::Size(px(14.)))),
-        )
-        .child(
-            div()
-                .id("composer-branch-name")
-                .min_w_0()
-                .truncate()
-                .child(name.clone())
-                .probe_text(name),
-        )
-        .probe()
-        .into_any_element()
 }
 
 fn mode_icon(mode: Mode) -> IconName {
@@ -930,9 +895,6 @@ impl Render for ComposerView {
 
         let primary =
             self.primary_button(running, has_text, sending, editing.is_some(), &palette, cx);
-
-        let branch = self.model.read(cx).head().map(super::branch::label);
-        let branch = branch.map(|name| branch_line(name.into(), &palette));
 
         let footer = div()
             .id("composer-footer")
@@ -1056,7 +1018,7 @@ impl Render for ComposerView {
             .px(px(16.))
             // Under the text column, wherever it sits (CP8.10).
             .pr(px(16. + 2. * self.lane_shift))
-            .pb(px(if branch.is_some() { 8. } else { 16. }))
+            .pb(px(16.))
             .child(
                 div()
                     .flex()
@@ -1074,7 +1036,6 @@ impl Render for ComposerView {
                     })
                     .children(ask_panel)
                     .child(card)
-                    .children(branch),
             )
             .probe()
     }
@@ -1749,7 +1710,9 @@ impl ComposerView {
                 .text_size(text::SM.size())
                 .text_color(palette.foreground.hsla())
                 .hover(|s| s.bg(palette.accent.hsla()))
-                .on_click(move |_, _, cx| view.update(cx, |this, cx| this.pick_effort(id, cx)))
+                .on_click(move |_, window, cx| {
+                    view.update(cx, |this, cx| this.pick_effort(id, window, cx))
+                })
                 .child(label)
                 .when(selected, |d| {
                     d.child(icon(IconName::Check).with_size(KitSize::Size(px(14.))))

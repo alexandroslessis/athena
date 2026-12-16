@@ -350,11 +350,11 @@ fn an_answer_that_arrives_after_a_newer_read_is_dropped() {
     rig.cx.update(|cx| {
         panel.update(cx, |p, cx| {
             p.refresh(cx);
-            p.set_scope(Scope::Thread, cx);
+            p.set_scope(Scope::Branch, cx);
         })
     });
     rig.settle();
-    assert_eq!(rig.scope(), Scope::Thread);
+    assert_eq!(rig.scope(), Scope::Branch);
     assert_eq!(rig.paths(), ["Cargo.toml", "src/main.rs", "tools/greet.py"]);
 }
 
@@ -411,7 +411,7 @@ fn the_panel_lays_out_at_three_window_sizes() {
             "diff-toolbar",
             "diff-scopes",
             "diff-scope-turn",
-            "diff-scope-thread",
+            "diff-scope-branch",
             "diff-scope-tree",
             "diff-summary",
             "diff-tools",
@@ -533,10 +533,10 @@ fn the_folder_tree_nests_rows_and_closes_a_folder() {
 fn each_scope_lists_its_own_files_through_the_scope_buttons() {
     let mut rig = rig(MEDIUM, &[]);
     assert_eq!(rig.entries().len(), 7);
-    rig.click("diff-scope-thread");
+    rig.click("diff-scope-branch");
     assert_eq!(rig.paths(), ["Cargo.toml", "src/main.rs", "tools/greet.py"]);
     let reads = rig.backend.diffs().reads.clone();
-    assert_eq!(reads.last().unwrap().scope, Scope::Thread);
+    assert_eq!(reads.last().unwrap().scope, Scope::Branch);
     // This turn, with nothing known about it (the thread was opened from the store and its newest
     // footer names no file): an empty list with the note, not the whole working tree.
     rig.click("diff-scope-turn");
@@ -757,18 +757,9 @@ fn reverting_depends_on_the_scope_and_the_kind_of_change() {
     );
     rig.panel_do(|p, cx| p.ask_revert("docs/guide/intro.md", cx));
     assert!(rig.cx.update(|cx| panel.read(cx).confirm().is_none()));
-    // This thread: back to before the thread's first edit (checkpointed, so undoable).
-    rig.click("diff-scope-thread");
-    assert_eq!(state(&mut rig, "src/main.rs"), Ok(Revert::ToThreadStart));
-    rig.panel_do(|p, cx| p.ask_revert("src/main.rs", cx));
-    assert_eq!(
-        rig.cx
-            .update(|cx| panel.read(cx).confirm().cloned())
-            .unwrap()
-            .kind,
-        Revert::ToThreadStart
-    );
-    rig.panel_do(|p, cx| p.cancel_revert(cx));
+    // Branch: no revert.
+    rig.click("diff-scope-branch");
+    assert!(state(&mut rig, "src/main.rs").is_err());
     // This turn: no revert (it would go to HEAD, not to before the turn), and no buttons.
     rig.backend.diffs().head = Some("abc".into());
     rig.backend.emit(CoreEvent::TurnStarted {

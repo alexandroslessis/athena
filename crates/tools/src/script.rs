@@ -938,7 +938,7 @@ impl SessionTools {
             once_only: true,
         };
         let guard = self.guard.lock().clone();
-        // Only in Auto (a thread in Accept edits asks even when Settings' default is "smart").
+        // Only in Auto (a thread in Accept edits asks even when Settings' default is "auto").
         let smart = !always_ask && mode == ApprovalMode::Auto;
         if let Some(guard) = guard.filter(|_| smart) {
             match guard.assess(&request.command, &request.description).await {

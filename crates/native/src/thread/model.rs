@@ -48,6 +48,7 @@ use gpui_kit::{
 use super::scroller::TimelineScroller;
 use athena_core::{CoreEvent, Outcome};
 use serde_json::Value;
+use tokio::sync::mpsc;
 
 use super::data::{Attachment, FileChip, HistoryItem, HistoryPage, PAGE};
 use super::find::{FindState, Painted};
@@ -55,6 +56,7 @@ use super::header_data::{Exported, GitState, HeaderInfo};
 use super::tools::{ChangedFile, Detail, Status, SubTool, ToolCard, ToolKind, changed_files};
 use super::work::{Footer, ToolEntry, Usage, WorkGroup};
 use crate::model::Backend;
+use crate::model::backend::CompletionScope;
 use crate::panel::data::{DiffRequest, Scope, TurnContext, merge_turn_files};
 
 /// A row's markdown: text from history, or the `TextViewState` a turn streamed into.
@@ -374,6 +376,8 @@ pub struct ThreadModel {
     replaying: bool,
     /// What the header shows about the thread (folder, model, git), read in the background.
     header: HeaderRead,
+    /// The watch on the repository's `HEAD` ([`super::head`]), and the folder it was made for.
+    head_watch: Option<HeadWatch>,
     /// A save is being prepared (the menu's export entries wait).
     exporting: bool,
     /// Prompts the composer sent, by the core's admission id: the user's row is shown when the
@@ -435,6 +439,17 @@ enum Next {
     Again,
     Stop,
 }
+
+/// The watch behind the branch in the header and the details card; dropping it ends both.
+struct HeadWatch {
+    cwd: String,
+    /// `None` until the repository's git folder is known and watched.
+    _watcher: Option<notify::RecommendedWatcher>,
+    _told: Option<gpui_kit::Task<()>>,
+}
+
+/// How long the writes of one checkout are left to finish before the header is read.
+const HEAD_SETTLE: Duration = Duration::from_millis(150);
 
 /// The key of a folder in [`GitMemory`]: the path as the store has it, without edge spaces and
 /// with no difference between `\` and `/` or between upper and lower case (Windows paths).
@@ -545,6 +560,7 @@ impl ThreadModel {
             generation: 0,
             replaying: false,
             header: HeaderRead::default(),
+            head_watch: None,
             exporting: false,
             expected: Vec::new(),
             turn_base: None,
@@ -612,6 +628,7 @@ impl ThreadModel {
                                 wanted = Some(info.cwd.clone());
                             } else {
                                 cx.default_global::<GitMemory>().0.insert(key, info.git.clone());
+                                this.follow_head(&info.cwd, &info.git, cx);
                             }
                             this.header.git_refreshing = wanted.is_some();
                             this.header.info = Some(info);
@@ -655,6 +672,7 @@ impl ThreadModel {
                     cx.default_global::<GitMemory>()
                         .0
                         .insert(folder_key(&cwd), git.clone());
+                    this.follow_head(&cwd, &git, cx);
                     if let Some(info) = this.header.info.as_mut().filter(|i| i.cwd == cwd) {
                         info.git = git;
                     }
@@ -672,6 +690,65 @@ impl ThreadModel {
                     _ => break,
                 }
             }
+        })
+        .detach();
+    }
+
+    /// Keeps a watch on the `HEAD` of the repository `cwd` is in, so a checkout made elsewhere
+    /// shows without a turn or a refocus. A folder that is no repository has none; the git folder
+    /// is asked once per folder, off the UI thread.
+    fn follow_head(&mut self, cwd: &str, git: &GitState, cx: &mut Context<Self>) {
+        if !matches!(git, GitState::Repo(_)) {
+            self.head_watch = None;
+            return;
+        }
+        if self.head_watch.as_ref().is_some_and(|w| w.cwd == cwd) {
+            return;
+        }
+        // Marked at once: a second read meanwhile asks nothing more.
+        self.head_watch = Some(HeadWatch {
+            cwd: cwd.to_string(),
+            _watcher: None,
+            _told: None,
+        });
+        let (backend, scope) = (
+            self.backend.clone(),
+            CompletionScope::Thread(self.session.clone()),
+        );
+        let folder = cwd.to_string();
+        cx.spawn(async move |this, cx| {
+            let found = cx
+                .background_spawn(async move { backend.checkout(&scope) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(git_dir) = found.map(|c| c.git_dir) else {
+                    return;
+                };
+                if this.head_watch.as_ref().is_none_or(|w| w.cwd != folder) {
+                    return;
+                }
+                let (send, mut told) = mpsc::unbounded_channel::<()>();
+                let watcher = super::head::watch(&git_dir, move || {
+                    let _ = send.send(());
+                });
+                if watcher.is_none() {
+                    return;
+                }
+                let task = cx.spawn(async move |this, cx| {
+                    while told.recv().await.is_some() {
+                        cx.background_executor().timer(HEAD_SETTLE).await;
+                        while told.try_recv().is_ok() {}
+                        if this.update(cx, |this, cx| this.refresh_header(cx)).is_err() {
+                            break;
+                        }
+                    }
+                });
+                this.head_watch = Some(HeadWatch {
+                    cwd: folder,
+                    _watcher: watcher,
+                    _told: Some(task),
+                });
+            });
         })
         .detach();
     }

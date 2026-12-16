@@ -59,8 +59,9 @@ above:
 ## To choose a model
 
 - **For one thread:** the model button in the message box's footer ("Pick the model and the
-  reasoning effort"). Search with **Search models...**, pick a model, and pick a **Reasoning
-  effort** for models that think. A thread keeps its model until you pick another. On a new
+  reasoning effort"). Search with **Search models...**, pick a model (the list stays open) and then a
+  **Reasoning effort** for models that think (picking one closes it). `Esc` or a click outside
+  closes it too. A thread keeps its model until you pick another. On a new
   thread, the model you pick also becomes the default for new threads.
 - **For new threads:** **Settings ▸ Models ▸ Default model**.
 - `/model` in the message box opens the same picker.

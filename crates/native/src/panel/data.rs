@@ -27,9 +27,6 @@ pub enum Scope {
     /// The newest turn of the thread: what changed since the commit `HEAD` pointed at when the
     /// turn began (and what the turn's own edit cards named, when that commit is not known).
     Turn,
-    /// Everything this thread's own edits changed (the runtime's per-session review: the
-    /// checkpoint taken at the thread's first edit when checkpoints are on, else git).
-    Thread,
     /// The working tree against `HEAD`, whoever changed it.
     #[default]
     WorkingTree,
@@ -40,9 +37,8 @@ pub enum Scope {
 }
 
 impl Scope {
-    pub const ALL: [Scope; 4] = [
+    pub const ALL: [Scope; 3] = [
         Scope::Turn,
-        Scope::Thread,
         Scope::WorkingTree,
         Scope::Branch,
     ];
@@ -50,7 +46,6 @@ impl Scope {
     pub fn label(self) -> &'static str {
         match self {
             Scope::Turn => "This turn",
-            Scope::Thread => "This thread",
             Scope::WorkingTree => "Working tree",
             Scope::Branch => "Branch",
         }
@@ -60,7 +55,6 @@ impl Scope {
     pub fn hint(self) -> &'static str {
         match self {
             Scope::Turn => "Since the last turn began",
-            Scope::Thread => "This thread's edits",
             Scope::WorkingTree => "Uncommitted changes",
             Scope::Branch => "Branch vs. default branch",
         }
@@ -70,7 +64,6 @@ impl Scope {
     pub fn id(self) -> &'static str {
         match self {
             Scope::Turn => "turn",
-            Scope::Thread => "thread",
             Scope::WorkingTree => "tree",
             Scope::Branch => "branch",
         }
@@ -182,9 +175,6 @@ pub enum Revert {
     None,
     /// To `HEAD`: tracked files restored, untracked ones deleted. Nothing can bring it back.
     ToHead,
-    /// To how the file was before the thread's first edit; the core takes a checkpoint of the
-    /// file as it is first.
-    ToThreadStart,
 }
 
 /// A changed file's status, as git names it.
@@ -475,39 +465,6 @@ pub fn folders(entries: &[Entry]) -> HashSet<String> {
         .collect()
 }
 
-/// A patch for what the runtime's per-thread review knows (its files carry hunks without the
-/// git header): the header lines a parser needs, then the hunks.
-pub fn patch_from_changes(files: &[athena_runtime::changes::FileChange]) -> String {
-    let mut out = String::new();
-    for file in files {
-        let path = &file.path;
-        out.push_str(&format!("diff --git a/{path} b/{path}\n"));
-        if file.patch.starts_with("Binary files") {
-            out.push_str(&file.patch);
-            out.push('\n');
-            continue;
-        }
-        // Git's order: the mode line, then the two file headers.
-        if file.created {
-            out.push_str("new file mode 100644\n--- /dev/null\n");
-        } else if file.deleted {
-            out.push_str(&format!("deleted file mode 100644\n--- a/{path}\n"));
-        } else {
-            out.push_str(&format!("--- a/{path}\n"));
-        }
-        if file.deleted {
-            out.push_str("+++ /dev/null\n");
-        } else {
-            out.push_str(&format!("+++ b/{path}\n"));
-        }
-        out.push_str(&file.patch);
-        if !out.ends_with('\n') {
-            out.push('\n');
-        }
-    }
-    out
-}
-
 /// `path` made absolute under `cwd` (an absolute path is kept; `/` becomes `\`).
 pub fn absolute(cwd: &Path, path: &str) -> PathBuf {
     let path = PathBuf::from(path.replace('/', "\\"));
@@ -684,61 +641,6 @@ mod tests {
         parsed.retain(|path| names_file(r"C:\x\b\c.rs", path));
         assert_eq!(parsed.files.len(), 1);
         assert_eq!(parsed.entries[0].path, "b/c.rs");
-    }
-
-    #[test]
-    fn the_runtime_changes_become_a_patch_that_parses() {
-        use athena_runtime::changes::FileChange;
-        let files = [
-            FileChange {
-                path: "src/a.rs".into(),
-                added: 1,
-                removed: 1,
-                created: false,
-                deleted: false,
-                patch: "@@ -1 +1 @@\n-x\n+y\n".into(),
-            },
-            FileChange {
-                path: "new.txt".into(),
-                added: 1,
-                removed: 0,
-                created: true,
-                deleted: false,
-                patch: "@@ -0,0 +1 @@\n+hi\n".into(),
-            },
-            FileChange {
-                path: "gone.txt".into(),
-                added: 0,
-                removed: 1,
-                created: false,
-                deleted: true,
-                patch: "@@ -1 +0,0 @@\n-bye\n".into(),
-            },
-            FileChange {
-                path: "logo.png".into(),
-                added: 0,
-                removed: 0,
-                created: false,
-                deleted: false,
-                patch: "Binary files a/logo.png and b/logo.png differ".into(),
-            },
-        ];
-        let parsed = parse_patch(&patch_from_changes(&files));
-        assert!(parsed.unreadable.is_empty(), "{:?}", parsed.unreadable);
-        let letters: Vec<(String, char)> = parsed
-            .entries
-            .iter()
-            .map(|e| (e.path.clone(), e.status.letter()))
-            .collect();
-        assert_eq!(
-            letters,
-            vec![
-                ("gone.txt".to_string(), 'D'),
-                ("logo.png".to_string(), 'M'),
-                ("new.txt".to_string(), 'A'),
-                ("src/a.rs".to_string(), 'M'),
-            ]
-        );
     }
 
     #[test]

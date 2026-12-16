@@ -1005,7 +1005,12 @@ impl SettingsView {
                                         .line_height(px(18.))
                                         .text_color(palette.muted_foreground.hsla())
                                         .child(spec.description.clone())
-                                        .probe(),
+                                        .when_some(spec.description_tip.clone(), |d, tip| {
+                                            d.tooltip(move |window, cx| {
+                                                crate::design::tooltip::view(tip.clone().into(), None, window, cx)
+                                            })
+                                        })
+                                        .probe_text(spec.description.clone()),
                                 )
                             })
                             .when_some(spec.note.clone(), |d, note| {

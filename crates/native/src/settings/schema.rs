@@ -34,7 +34,8 @@ pub enum Kind {
 /// The kind of `key`, `None` for one the screens do not write.
 pub fn kind_of(key: &str) -> Option<Kind> {
     Some(match key {
-        "approvals.mode" => Kind::Choice(&["manual", "smart", "off"]),
+        // The composer's mode ids (`Mode::id`, `ApprovalStore::set_setting`).
+        "approvals.mode" => Kind::Choice(&["manual", "accept_edits", "plan", "auto", "yolo"]),
         "agent.reasoning_effort" => Kind::Choice(&["", "none", "minimal", "low", "medium", "high", "xhigh"]),
         // `Core::sends_images`: anything else is "auto".
         "agent.image_input_mode" => Kind::Choice(&["auto", "native", "text"]),
@@ -184,14 +185,16 @@ mod tests {
     fn a_key_the_screens_do_not_write_is_refused() {
         assert!(check("display.timestamps", &json!(true)).is_err());
         assert!(check("model", &json!("x")).is_err());
-        assert_eq!(kind_of("approvals.mode"), Some(Kind::Choice(&["manual", "smart", "off"])));
+        for value in ["manual", "accept_edits", "plan", "auto", "yolo"] {
+            assert_eq!(check("approvals.mode", &json!(value)), Ok(json!(value)), "{value}");
+        }
     }
 
     #[test]
     fn choices_and_flags_are_checked_with_a_message() {
-        assert_eq!(check("approvals.mode", &json!(" smart ")), Ok(json!("smart")));
+        assert_eq!(check("approvals.mode", &json!(" auto ")), Ok(json!("auto")));
         let refused = check("approvals.mode", &json!("never")).unwrap_err();
-        assert!(refused.contains("manual, smart, off"), "{refused}");
+        assert!(refused.contains("manual, accept_edits, plan, auto, yolo"), "{refused}");
         assert_eq!(check("agent.reasoning_effort", &json!("")), Ok(json!("")));
         assert!(check("terminal.sandbox", &json!("high")).is_err());
         assert!(check("checkpoints.enabled", &json!("yes")).is_err());

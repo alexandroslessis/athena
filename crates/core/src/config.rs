@@ -18,11 +18,11 @@ use serde_json::{Value, json};
 pub fn defaults() -> Value {
     json!({
         "agent": {"reasoning_effort": ""},
-        // The mode a thread starts in (`athena_tools::SessionTools::mode`): "smart" is Auto (a
-        // reviewer model judges flagged commands, file edits go through), the default since
-        // v0.5.2; "manual" is Accept edits (flagged commands ask), "off" YOLO. A value the user saved
-        // in `desktop-config.json` wins.
-        "approvals": {"mode": "smart"},
+        // The mode a thread starts in (`athena_tools::SessionTools::mode`), in the composer's mode
+        // ids: "manual", "accept_edits", "plan", "auto" (a reviewer model judges flagged commands,
+        // file edits go through; the default since v0.5.2) or "yolo". A value the user saved in
+        // `desktop-config.json` wins.
+        "approvals": {"mode": "auto"},
         // The providers a request moves to when the main one cannot serve it (daily quota used
         // up, server down, unknown model): `[{provider, model}, ...]`, in order, at most three
         // (`fallback.rs`). Empty: no fallback.
@@ -73,6 +73,51 @@ pub fn deep_merge(target: &mut Value, changes: &Value) {
     }
 }
 
+/// The record's format, kept in it as `config_version`. 2 (CP11.1): `approvals.mode` holds the
+/// composer's mode ids.
+const CONFIG_VERSION: u64 = 2;
+
+/// Brings a record from before `config_version` 2 to it: `approvals.mode` meant "manual" = Accept
+/// edits, "smart" = Auto, "off" = YOLO. The marker is what makes this run once, so a "manual"
+/// saved since stays Manual. `true` when the record had no marker (and so was changed).
+fn migrate(record: &mut Value) -> bool {
+    let Some(object) = record.as_object_mut() else {
+        return false;
+    };
+    if object
+        .get("config_version")
+        .and_then(Value::as_u64)
+        .is_some_and(|version| version >= CONFIG_VERSION)
+    {
+        return false;
+    }
+    if let Some(mode) = object.get_mut("approvals").and_then(|a| a.get_mut("mode")) {
+        let new = match mode.as_str() {
+            Some("manual") => Some("accept_edits"),
+            Some("smart") => Some("auto"),
+            Some("off") => Some("yolo"),
+            _ => None,
+        };
+        if let Some(new) = new {
+            *mode = json!(new);
+        }
+    }
+    object.insert("config_version".into(), json!(CONFIG_VERSION));
+    true
+}
+
+/// Writes `bytes` to a file of its own beside `path` and moves it over `path` (a reader sees the
+/// old file or the new one, never a part). The file of its own is removed when the move fails.
+fn replace_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".{}.tmp", std::process::id()));
+    let temp = path.with_file_name(name);
+    std::fs::write(&temp, bytes)?;
+    std::fs::rename(&temp, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&temp);
+    })
+}
+
 /// The config record: `desktop-config.json`, held in memory and written on every change.
 pub struct ConfigRecord {
     data_dir: PathBuf,
@@ -80,12 +125,24 @@ pub struct ConfigRecord {
 }
 
 impl ConfigRecord {
-    /// Reads the record from the data folder (empty when there is none).
+    /// Reads the record from the data folder (empty when there is none). A file from before
+    /// `config_version` 2 is rewritten to it here, once.
     pub fn load(data_dir: &Path) -> Self {
-        let record = std::fs::read(data_dir.join("desktop-config.json"))
+        let path = data_dir.join("desktop-config.json");
+        let stored: Option<Value> = std::fs::read(&path)
             .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_else(|| json!({}));
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+        let on_disk = stored.is_some();
+        let mut record = stored.unwrap_or_else(|| json!({}));
+        // With no file there is nothing to write yet: the first save carries the marker. The
+        // migrated file is written beside and moved over the old one, so the app and the editor
+        // agent starting at the same moment never read half a file (and save `{}` over it later).
+        if migrate(&mut record)
+            && on_disk
+            && let Err(error) = replace_file(&path, record.to_string().as_bytes())
+        {
+            tracing::warn!("saving the migrated settings failed: {error}");
+        }
         Self {
             data_dir: data_dir.to_path_buf(),
             record: Mutex::new(record),
@@ -207,7 +264,7 @@ mod tests {
         // Untouched defaults stay; the model is `config.json`'s and is neither stored nor shown.
         assert_eq!(config["memory"]["memory_char_limit"], 2200);
         assert!(config.get("model").is_none());
-        assert_eq!(record.value("approvals.mode"), "smart", "Auto by default");
+        assert_eq!(record.value("approvals.mode"), "auto", "Auto by default");
         // Without defaults: only what was saved.
         assert!(record.merged(false).unwrap().get("approvals").is_none());
         // It survives a restart.
@@ -215,6 +272,44 @@ mod tests {
             ConfigRecord::load(dir.path()).value("memory.write_approval"),
             true
         );
+    }
+
+    #[test]
+    fn old_mode_words_are_migrated_once_and_a_new_manual_stays_manual() {
+        for (old, new) in [("manual", "accept_edits"), ("smart", "auto"), ("off", "yolo"), ("plan", "plan")] {
+            let dir = athena_testdir::tempdir().unwrap();
+            let file = dir.path().join("desktop-config.json");
+            std::fs::write(&file, json!({"approvals": {"mode": old}, "future": {"knob": 3}}).to_string()).unwrap();
+            assert_eq!(ConfigRecord::load(dir.path()).value("approvals.mode"), new, "{old}");
+            let written: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+            assert_eq!(written["approvals"]["mode"], new, "rewritten in the file");
+            assert_eq!(written["config_version"], 2);
+            assert_eq!(written["future"]["knob"], 3, "unknown keys kept");
+            // Nothing is left beside it.
+            assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+        }
+        // Picked after the migration, or in a data folder that never had the old words.
+        let dir = athena_testdir::tempdir().unwrap();
+        ConfigRecord::load(dir.path()).set_value("approvals.mode", json!("manual"));
+        for _ in 0..2 {
+            assert_eq!(ConfigRecord::load(dir.path()).value("approvals.mode"), "manual");
+        }
+    }
+
+    #[test]
+    fn a_file_with_no_mode_gets_the_marker_and_an_unreadable_one_is_left_alone() {
+        let dir = athena_testdir::tempdir().unwrap();
+        let file = dir.path().join("desktop-config.json");
+        std::fs::write(&file, r#"{"checkpoints": {"enabled": false}}"#).unwrap();
+        let record = ConfigRecord::load(dir.path());
+        assert_eq!(record.value("approvals.mode"), "auto");
+        let written: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!(written, json!({"checkpoints": {"enabled": false}, "config_version": 2}));
+        // A file that is no JSON (a hand edit gone wrong) is not rewritten by loading it.
+        let broken = "{\"approvals\": {\"mode\": \"manual\"";
+        std::fs::write(&file, broken).unwrap();
+        assert_eq!(ConfigRecord::load(dir.path()).value("approvals.mode"), "auto");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), broken);
     }
 
     /// Keys nobody reads any more (the retired web page's `display.*` and `stt`) are not
@@ -227,11 +322,11 @@ mod tests {
         std::fs::write(
             dir.path().join("desktop-config.json"),
             r#"{"display": {"show_reasoning": false}, "stt": {"enabled": true},
-                "future": {"knob": 3}, "approvals": {"mode": "smart"}}"#,
+                "future": {"knob": 3}, "approvals": {"mode": "auto"}}"#,
         )
         .unwrap();
         let record = ConfigRecord::load(dir.path());
-        assert_eq!(record.value("approvals.mode"), "smart");
+        assert_eq!(record.value("approvals.mode"), "auto");
         record.set_value("checkpoints.enabled", json!(false));
         let again = ConfigRecord::load(dir.path());
         assert_eq!(again.value("future.knob"), 3);

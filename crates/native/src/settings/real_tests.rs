@@ -75,7 +75,7 @@ fn config(key: &str, value: serde_json::Value) -> Op {
 fn a_setting_reaches_the_runtime_and_is_there_after_a_restart() {
     let w = world();
     assert!(w.core.runtime().approvals().asks());
-    w.api.apply(&config("approvals.mode", json!("off"))).unwrap();
+    w.api.apply(&config("approvals.mode", json!("yolo"))).unwrap();
     w.api.apply(&config("budget.profile", json!("tokens"))).unwrap();
     w.api.apply(&config("budget.max_iterations", json!(42))).unwrap();
     w.api.apply(&config("checkpoints.enabled", json!(false))).unwrap();
@@ -87,7 +87,7 @@ fn a_setting_reaches_the_runtime_and_is_there_after_a_restart() {
     assert!(!w.core.runtime().approvals().asks());
     assert!(w.core.sends_images("mock", "m1"), "images go as images from the next turn");
     let data = w.api.read().unwrap();
-    assert_eq!(data.text("approvals.mode"), "off");
+    assert_eq!(data.text("approvals.mode"), "yolo");
     assert_eq!(data.text("budget.profile"), "tokens");
     assert_eq!(data.number("budget.max_iterations"), "42");
     assert!(!data.flag("checkpoints.enabled") && data.flag("memory.write_approval"));
@@ -100,6 +100,16 @@ fn a_setting_reaches_the_runtime_and_is_there_after_a_restart() {
     // Clearing an override puts the profile's own back.
     w.api.apply(&config("budget.max_iterations", json!(""))).unwrap();
     assert!(w.api.read().unwrap().get("budget.max_iterations").is_null());
+}
+
+#[test]
+fn the_default_mode_picked_in_general_is_what_a_new_thread_starts_in() {
+    use athena_tools::ApprovalMode as A;
+    let w = world();
+    for (value, mode) in [("plan", A::Plan), ("manual", A::Manual), ("accept_edits", A::AcceptEdits)] {
+        w.api.apply(&config("approvals.mode", json!(value))).unwrap();
+        assert_eq!(w.core.runtime().approvals().settings_mode(), mode, "{value}");
+    }
 }
 
 #[test]
@@ -124,7 +134,7 @@ fn a_value_the_core_refuses_is_refused_with_its_text_and_nothing_changes() {
     for (key, value, needle) in [
         ("budget.max_iterations", json!(0), "1 to 10000"),
         ("budget.profile", json!("fast"), "requests, balanced or tokens"),
-        ("approvals.mode", json!("never"), "manual, smart, off"),
+        ("approvals.mode", json!("never"), "manual, accept_edits, plan, auto, yolo"),
         ("terminal.sandbox", json!("high"), "off, low"),
         ("sessions.auto_archive_days", json!(0), "1 to 3650"),
         ("terminal.sandbox_grants", json!(["relative\\path"]), "absolute"),

@@ -553,6 +553,39 @@ fn a_single_waiting_item_opens_itself_and_a_stale_one_says_so() {
 }
 
 #[test]
+fn a_staged_row_says_what_was_read_shortly_and_keeps_the_paths_for_the_tooltip() {
+    let mut rig = rig(MEDIUM);
+    rig.show(Section::Staging);
+    let first = rig.row_of(Section::Staging, "staged:staging:0a1b2c3d4e5f").unwrap();
+    assert!(
+        first.description.starts_with("Read docs.fixture.example · thread \"Port the config loader\" · "),
+        "{}",
+        first.description
+    );
+    assert!(!first.description.contains("ago"), "{}", first.description);
+    assert_eq!(first.note, None, "no note repeats the sources");
+    let id = "staged:staging:1a1b2c3d4e5f";
+    let row = rig.row_of(Section::Staging, id).unwrap();
+    assert!(
+        row.description.starts_with(
+            "Read docs.fixture.example, preview-server-settings.toml, web search results and 4 more · thread \"Why does the build fail on the release"
+        ),
+        "{}",
+        row.description
+    );
+    assert!(!row.description.contains("C:\\"), "{}", row.description);
+    let tip = row.description_tip.unwrap();
+    assert!(tip.contains(r"C:\Users\fixture\Downloads\preview-server-settings.toml"), "{tip}");
+    assert_eq!(tip.lines().count(), 7);
+    rig.layout()
+        .check()
+        .inside(&format!("desc:{id}"), &format!("row:{id}"))
+        .assert();
+    let about = rig.row_of(Section::Staging, "staged.about").unwrap();
+    assert!(!about.description.contains(". "), "one sentence: {}", about.description);
+}
+
+#[test]
 fn review_results_list_this_runs_reviews_and_link_on() {
     let mut rig = rig(MEDIUM);
     rig.show(Section::Learning);

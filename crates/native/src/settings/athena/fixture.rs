@@ -117,6 +117,11 @@ fn staged(
     }
 }
 
+fn with_sources(mut staged: Staged, sources: &[&str]) -> Staged {
+    staged.waiting.item.sources = sources.iter().map(|s| s.to_string()).collect();
+    staged
+}
+
 const RELEASE_SKILL: &str = "---\nname: release-checklist\ndescription: Use when cutting a release. Tags, builds and checks the installer.\n---\n\n# Release checklist\n\nRun the steps **in order**.\n\n1. Tag the commit.\n2. Build the installer.\n\n```powershell\ncargo build --release\n```\n\nSee [the notes](https://docs.fixture.example/release).\n";
 
 const SKILL_DIFF: &str = "# new skill devops/deploy-preview\n--- /dev/null\n+++ b/deploy-preview/SKILL.md\n@@ -0,0 +1,6 @@\n+---\n+name: deploy-preview\n+description: Use when publishing a preview build of the site for review before it is merged into the main branch.\n+---\n+# Deploy preview\n+Run `make preview` and post the link.\n";
@@ -245,13 +250,24 @@ impl FixtureAthena {
                     "# MEMORY.md\n+ Releases are tagged from the main branch only.\n- The installer needs an elevated shell.\n",
                     Some("Port the config loader"),
                 ),
-                staged(
-                    Queue::Staging,
-                    "1a1b2c3d4e5f",
-                    "skill",
-                    "skill: create deploy-preview",
-                    SKILL_DIFF,
-                    Some("Why does the build fail?"),
+                with_sources(
+                    staged(
+                        Queue::Staging,
+                        "1a1b2c3d4e5f",
+                        "skill",
+                        "skill: create deploy-preview",
+                        SKILL_DIFF,
+                        Some("Why does the build fail on the release branch after the merge?"),
+                    ),
+                    &[
+                        r"a file outside the working folder (C:\Users\fixture\notes\release\2027\checklist-old.md)",
+                        "results from MCP server notes",
+                        "a web page",
+                        r"a file outside the working folder (C:\Users\fixture\projects\other\deploy.ps1)",
+                        "web search results",
+                        r"a file outside the working folder (C:\Users\fixture\Downloads\preview-server-settings.toml)",
+                        "https://docs.fixture.example/release",
+                    ],
                 ),
             ],
             learned: Learned {

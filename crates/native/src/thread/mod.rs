@@ -25,6 +25,7 @@ pub mod details;
 pub mod details_tip;
 pub mod diff;
 pub mod find;
+pub mod head;
 pub mod header;
 pub mod header_data;
 #[cfg(test)]

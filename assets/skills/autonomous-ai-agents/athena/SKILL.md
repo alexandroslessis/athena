@@ -44,7 +44,7 @@ when it is set. In PowerShell: `if ($env:ATHENA_HOME) { $env:ATHENA_HOME } else 
 |---|---|---|
 | `sessions.db` | Threads and messages (SQLite) | the app |
 | `config.json` | Endpoints (`providers`, each with its `context_length` and per-model `model_settings`, e.g. `{"qwen3:32b": {"context_length": 40960}}`), the default endpoint and model, the side-job models | Settings ▸ Providers / Models |
-| `desktop-config.json` | Every other setting, as dotted keys (`budget.profile`, `memory.write_approval`, ...) | Settings |
+| `desktop-config.json` | Every other setting, as dotted keys (`budget.profile`, `memory.write_approval`, `approvals.mode`: `manual`, `accept_edits`, `plan`, `auto` or `yolo`, ...) | Settings |
 | `native-ui.json` | Window, panels, theme, text size, density, editor, drafts | the window |
 | `model-overrides.json` | Which models take images (Settings ▸ Models ▸ Image input) | Settings |
 | `skills\<category>\<name>\SKILL.md` | The skill library (a git repository when Git is installed) | `skill_manage`, Settings ▸ Skills |

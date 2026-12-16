@@ -764,7 +764,7 @@ fn the_model_picker_lists_the_endpoints_models_searches_and_a_pick_is_the_thread
     rig.with_window(|window, cx| search.update(cx, |s, cx| s.set_value("llama", window, cx)));
     assert!(rig.present("model-option-0"));
     assert!(!rig.present("model-option-1"));
-    // Enter in the search takes the first match; the picker closes.
+    // Enter in the search takes the first match; the picker stays open, for the effort.
     rig.with_window(|window, cx| window.press("enter", cx));
     assert_eq!(
         rig.ops(),
@@ -776,8 +776,11 @@ fn the_model_picker_lists_the_endpoints_models_searches_and_a_pick_is_the_thread
             }
         }]
     );
-    assert!(!rig.present("model-panel"));
+    assert!(rig.present("model-panel"), "a model keeps the picker open");
     assert_eq!(rig.controls().model, "llama-3.3-70b");
+    // The cursor is still in the search box: Escape closes from there.
+    rig.with_window(|window, cx| window.press("escape", cx));
+    assert!(!rig.present("model-panel"));
     // A refused pick says so.
     rig.backend.fail_with(Some("unknown provider"));
     rig.click("model-chip");
@@ -789,7 +792,7 @@ fn the_model_picker_lists_the_endpoints_models_searches_and_a_pick_is_the_thread
 }
 
 #[core::prelude::v1::test]
-fn the_effort_picker_marks_the_current_effort_and_picks_stay_in_the_menu() {
+fn a_clicked_model_keeps_the_picker_open_and_an_effort_closes_it() {
     let mut rig = rig();
     rig.click("model-chip");
     for id in [
@@ -806,8 +809,15 @@ fn the_effort_picker_marks_the_current_effort_and_picks_stay_in_the_menu() {
         }]
     );
     assert_eq!(rig.controls().effort, "high");
-    assert!(rig.present("model-panel"), "the menu stays open for effort");
+    assert!(!rig.present("model-panel"), "an effort closes the menu");
     assert_eq!(rig.controls().effort_text(), "High");
+    // A model by click: the menu stays for the effort, and the next effort closes it.
+    rig.click("model-chip");
+    rig.click("model-option-2");
+    assert!(rig.present("model-panel"), "a model keeps the menu open");
+    assert_eq!(rig.controls().model, "qwen3-coder");
+    rig.click("effort-low");
+    assert!(!rig.present("model-panel"));
 }
 
 #[core::prelude::v1::test]
@@ -917,10 +927,6 @@ fn the_permissions_description_follows_the_keyboard() {
 }
 
 impl Rig {
-    fn head(&mut self) -> Option<athena_core::git::Head> {
-        let model = self.model.clone();
-        self.read(|cx| model.read(cx).head().cloned())
-    }
 }
 
 fn on_head(head: athena_core::git::Head) -> Option<athena_core::git::Checkout> {
@@ -931,63 +937,15 @@ fn on_head(head: athena_core::git::Head) -> Option<athena_core::git::Checkout> {
 }
 
 #[core::prelude::v1::test]
-fn the_branch_is_shown_under_the_card_and_follows_the_repository() {
+fn there_is_no_branch_line_under_the_card() {
     use athena_core::git::Head;
-    // Not a repository: no line.
-    let mut plain = rig();
-    assert!(!plain.present("composer-branch"));
-    assert_eq!(plain.backend.checkout_reads(), 1, "read once, when opened");
-
     let mut rig = rig_with(Target::Thread("t1".into()), (800., 600.), |backend| {
         backend.set_checkout("t1", on_head(Head::Branch("main".into())));
     });
-    let l = rig.layout();
-    l.check()
-        .inside("composer-branch", "composer-area")
-        .no_overflow("composer-branch-name")
-        .assert();
-    let (card, line, name) = (
-        l.bounds("composer"),
-        l.bounds("composer-branch"),
-        l.bounds("composer-branch-name"),
-    );
-    assert!(
-        line.top() >= card.bottom(),
-        "under the card: {card:?} {line:?}"
-    );
-    assert!(
-        card.right() - name.right() < px(24.) && name.right() <= card.right(),
-        "at the right: {card:?} {name:?}"
-    );
-    let before = l.bounds("composer-branch-name").size.width;
-    // Another branch, seen when the thread goes idle after a turn.
-    rig.backend
-        .set_checkout("t1", on_head(Head::Detached("1a2b3c4".into())));
-    let reads = rig.backend.checkout_reads();
-    rig.settle();
-    assert_eq!(rig.backend.checkout_reads(), reads, "nothing polls");
-    rig.emit(CoreEvent::Idle {
-        session_id: "t1".into(),
-    });
-    assert_eq!(rig.head(), Some(Head::Detached("1a2b3c4".into())));
-    assert!(rig.layout().bounds("composer-branch-name").size.width > before);
-    // The folder is no repository any more.
-    rig.backend.set_checkout("t1", None);
-    rig.model(|m, cx| m.refresh_head(cx));
     assert!(!rig.present("composer-branch"));
-}
-
-#[core::prelude::v1::test]
-fn a_long_branch_name_is_cut_inside_a_narrow_card() {
-    let long = "feature/".to_string() + &"very-long-".repeat(20);
-    let mut rig = rig_with(Target::Thread("t1".into()), (360., 600.), |backend| {
-        backend.set_checkout("t1", on_head(athena_core::git::Head::Branch(long.clone())));
-    });
     let l = rig.layout();
-    l.check()
-        .inside("composer-branch-name", "composer-area")
-        .assert();
-    assert!(l.bounds("composer-branch-name").right() <= l.bounds("composer").right());
+    let (card, area) = (l.bounds("composer"), l.bounds("composer-area"));
+    assert!(area.bottom() - card.bottom() < px(24.), "nothing under the card: {card:?} {area:?}");
 }
 
 #[core::prelude::v1::test]
@@ -1124,6 +1082,7 @@ fn picks_on_the_new_thread_screen_wait_for_the_thread_and_the_model_becomes_the_
     rig.click("mode-option-auto");
     rig.click("model-chip");
     rig.click("effort-low");
+    rig.click("model-chip");
     rig.click("model-option-3");
     // No thread yet: mode and effort are kept for it; the model is the default for new threads.
     let model = rig.model.clone();

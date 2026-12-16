@@ -25,14 +25,11 @@
 //! `QueuedRunsControl.tsx` (send now, edit, remove), `ComposerModelEffort.tsx`.
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::{AppContext as _, Context, Entity, EventEmitter, ImageFormat};
 use athena_core::CoreEvent;
-use athena_core::git::{Checkout, Head};
-use tokio::sync::mpsc;
 
 use super::ask::{Answer, Asks, Request};
 use super::attach::{self, Attachment, MAX_ATTACHMENTS};
@@ -165,13 +162,6 @@ pub struct ComposerModel {
     responding: HashSet<String>,
     /// The copy the send on its way is making, and how much it has to copy.
     copying: Option<Copying>,
-    /// What is checked out where this composer works (`None`: no repository, or not read yet).
-    head: Option<Head>,
-    /// A read of it is on its way, and whether to read once more when it lands.
-    head_reading: bool,
-    head_stale: bool,
-    /// The watch on the repository's `HEAD`, and the folder it is on.
-    watch: Option<HeadWatch>,
 }
 
 /// The files a send is copying into the thread's folder.
@@ -186,16 +176,6 @@ pub struct Copying {
 
 /// How often the composer looks at a running copy.
 pub const COPY_TICK: Duration = Duration::from_millis(100);
-
-/// The watch behind the branch line; dropping it ends both.
-struct HeadWatch {
-    git_dir: PathBuf,
-    _watcher: notify::RecommendedWatcher,
-    _told: gpui_kit::Task<()>,
-}
-
-/// How long the writes of one checkout are left to finish before the branch is read.
-const HEAD_SETTLE: Duration = Duration::from_millis(150);
 
 impl EventEmitter<ComposerEvent> for ComposerModel {}
 
@@ -236,13 +216,8 @@ impl ComposerModel {
             asks: Asks::default(),
             responding: HashSet::new(),
             copying: None,
-            head: None,
-            head_reading: false,
-            head_stale: false,
-            watch: None,
         };
         model.adopt_copy(cx);
-        model.refresh_head(cx);
         model.refresh(cx);
         model
     }
@@ -458,77 +433,6 @@ impl ComposerModel {
         .detach();
     }
 
-    /// What is checked out in the thread's (or the project's) folder, as last read.
-    pub fn head(&self) -> Option<&Head> {
-        self.head.as_ref()
-    }
-
-    /// Reads the checkout again, off the UI thread, and watches the repository it is in. One
-    /// read at a time; asked during one, it reads once more after.
-    pub fn refresh_head(&mut self, cx: &mut Context<Self>) {
-        if self.head_reading {
-            self.head_stale = true;
-            return;
-        }
-        self.head_reading = true;
-        let backend = self.backend.clone();
-        let scope = match &self.target {
-            Target::Thread(session) => CompletionScope::Thread(session.clone()),
-            Target::Draft(project) => CompletionScope::Project(project.clone()),
-        };
-        cx.spawn(async move |this, cx| {
-            let found = cx
-                .background_spawn(async move { backend.checkout(&scope) })
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                this.head_reading = false;
-                this.take_checkout(found, cx);
-                if std::mem::take(&mut this.head_stale) {
-                    this.refresh_head(cx);
-                }
-            });
-        })
-        .detach();
-    }
-
-    fn take_checkout(&mut self, found: Option<Checkout>, cx: &mut Context<Self>) {
-        let git_dir = found.as_ref().map(|c| c.git_dir.clone());
-        if self.watch.as_ref().map(|w| &w.git_dir) != git_dir.as_ref() {
-            self.watch = git_dir.and_then(|dir| Self::watch_head(dir, cx));
-        }
-        let head = found.map(|c| c.head);
-        if self.head != head {
-            let known = self.head.is_some();
-            self.head = head;
-            // The header's folder card shows the branch too.
-            if let Some(thread) = self.thread.clone().filter(|_| known) {
-                thread.update(cx, |thread, cx| thread.refresh_header(cx));
-            }
-            cx.notify();
-        }
-    }
-
-    fn watch_head(git_dir: PathBuf, cx: &mut Context<Self>) -> Option<HeadWatch> {
-        let (send, mut told) = mpsc::unbounded_channel::<()>();
-        let watcher = super::branch::watch(&git_dir, move || {
-            let _ = send.send(());
-        })?;
-        let task = cx.spawn(async move |this, cx| {
-            while told.recv().await.is_some() {
-                cx.background_executor().timer(HEAD_SETTLE).await;
-                while told.try_recv().is_ok() {}
-                if this.update(cx, |this, cx| this.refresh_head(cx)).is_err() {
-                    break;
-                }
-            }
-        });
-        Some(HeadWatch {
-            git_dir,
-            _watcher: watcher,
-            _told: task,
-        })
-    }
-
     /// Reads the controls again, in the background. One read at a time; an event during a read
     /// makes it read again when it lands.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
@@ -589,7 +493,8 @@ impl ComposerModel {
         }
     }
 
-    fn invalidate(&mut self, cx: &mut Context<Self>) {
+    /// Reads the controls again, also when a read is already under way (its answer is dropped).
+    pub fn invalidate(&mut self, cx: &mut Context<Self>) {
         self.generation += 1;
         self.refresh(cx);
     }
@@ -721,8 +626,6 @@ impl ComposerModel {
                 self.controls.running = false;
                 cx.notify();
                 self.invalidate(cx);
-                // The turn may have made the folder a repository, or moved it.
-                self.refresh_head(cx);
             }
             // Each request of a turn tells how big its prompt was: the context meter follows.
             CoreEvent::TurnEnded { .. }

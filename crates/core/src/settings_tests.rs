@@ -68,7 +68,7 @@ async fn the_config_record_reaches_the_runtime_with_no_gateway() {
     f.core.apply_settings();
     assert!(f.core.runtime().approvals().asks());
     assert!(f.core.runtime().approvals().smart());
-    f.core.config().set_value("approvals.mode", json!("manual"));
+    f.core.config().set_value("approvals.mode", json!("accept_edits"));
     f.core.config().set_value("budget.profile", json!("tokens"));
     f.core.apply_settings();
     assert!(f.core.runtime().approvals().asks());
@@ -80,7 +80,7 @@ async fn the_config_record_reaches_the_runtime_with_no_gateway() {
     // It is the record the file holds: a second core on the folder reads the same.
     assert_eq!(
         crate::config::ConfigRecord::load(&f.data).value("approvals.mode"),
-        "manual"
+        "accept_edits"
     );
 }
 

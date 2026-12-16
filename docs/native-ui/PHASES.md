@@ -668,14 +668,14 @@ because it is the riskiest change to the turn path.
    (so the effort can be chosen next), an effort closes it. Keyboard: Enter on a model behaves the
    same as a click.
 2. **No branch under the composer.** The branch line (`branch_line` in `composer/view.rs`, its
-   reading and `HEAD` watch in `crates/native/src/thread/composer/branch.rs`) goes. The watch is
+   reading and `HEAD` watch in `branch.rs` of `thread/composer/`) goes. The watch is
    kept only if CP11.3's selector needs it to refresh (the implementer moves it to the thread model
    then, else deletes it); the layout tests and stories that show the line change with it.
 3. **No "This thread" in the diff panel.** `Scope::Thread` (`crates/native/src/panel/data.rs`) goes
    with everything that serves only it: its branch in `crates/native/src/panel/backend.rs` (the
    `Runtime::changes` call and its revert), its empty text in `crates/native/src/panel/diff.rs`, its
    tests, its stories and snapshots. In the runtime, `Runtime::changes` and `Runtime::revert_file`
-   (`crates/runtime/src/changes.rs`) go too if nothing else calls them (only the panel does at
+   (`changes.rs` of the runtime) go too if nothing else calls them (only the panel does at
    `2edda2b`; the implementer checks the ACP agent and the curator again). A thread's saved
    `native-ui.json` scope of "thread" falls back to Working tree. The user guide's diff page.
 4. **The staging text, compact.** A staged row (`staged_row` in
@@ -689,10 +689,13 @@ because it is the riskiest change to the turn path.
 5. **The default mode in Settings.** `approvals.mode` exists (`crates/native/src/settings/schema.rs`:
    manual, smart, off) but no Settings page shows it, and it covers three of the composer's five
    modes (`Mode` in `crates/native/src/thread/composer/data.rs`). Settings ▸ General gets "Default
-   mode for new threads" with all five, in the composer's order and words; the key takes
-   `plan` and `accept-edits` as new values (the old three keep their meaning, so existing config
-   files read the same; `crates/tools/src/approval.rs` maps them). A thread's own mode still wins;
-   the setting applies to threads started afterwards. `docs/user/modes-and-approvals.md`.
+   mode for new threads" with all five, in the composer's order and words. *Changed by the user's
+   decision "Mode words" below:* the key takes exactly the composer's mode ids, `manual`,
+   `accept_edits`, `plan`, `auto`, `yolo` (`crates/tools/src/approval.rs` maps them); a file from
+   before is converted once (`config_version` 2: `manual` to `accept_edits`, `smart` to `auto`,
+   `off` to `yolo`), and `smart` and `off` are still read as Auto and YOLO but never written. A
+   thread's own mode still wins; the setting applies to threads started afterwards.
+   `docs/user/modes-and-approvals.md`.
 
 Tests: the picker's close behaviour (click and keyboard); a composer layout assertion with no branch
 line; the diff panel's scope list; the staged row's text (long paths, many sources); the schema and
@@ -997,6 +1000,9 @@ gets an agents section, and the `athena` skill names the folders.
 - **Q5** (CP11.9) A thread whose background work finishes while it is idle starts a turn on its own
   to report it (a setting, on by default).
 - **Q8** (CP11.2) The `.exe` icon reading of CP10.8 is dropped for t3code's bundled logos.
+- **Mode words** (CP11.1, later the same day): "the config and composer terminology should be the
+  same". `approvals.mode` holds the composer's mode ids (`manual`, `accept_edits`, `plan`, `auto`,
+  `yolo`), replacing step 5's `accept-edits` and the old words; older files are converted once.
 - **Python environments** (CP11.4): replicate Zed's implementation as closely as possible, written
   into this app (pet's locators copied, not depended on), not loaded from Zed.
 

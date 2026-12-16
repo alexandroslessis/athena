@@ -11,10 +11,6 @@
 //!   the working tree's patch is answered with `narrowed` set, and the panel keeps only the files
 //!   the turn's edit cards named. No revert here: "back to `HEAD`" would not be "back to before
 //!   the turn".
-//! - **This thread:** the runtime's own per-session review (`Runtime::changes`: the files this
-//!   thread's `write_file` / `patch` calls wrote, compared with the checkpoint taken at its first
-//!   edit when checkpoints are on, else with `HEAD`). Revert is `Runtime::revert_file`, which takes
-//!   a checkpoint of the file first (nothing in the app restores one yet: GAPS.md 3.2). Asking wakes the session in the runtime.
 //! - **Branch** (CP8.8): `review_stats("sinceBranch")`: since the merge-base with the default
 //!   branch, committed or not, untracked files included. No revert.
 //! - **Hunk revert:** the core has none (`git_review::revert` is per file); not offered.
@@ -22,8 +18,7 @@
 //! **Two steps (CP8.8).** The tab asks for the list first ([`read_list`]:
 //! `git_review::review_stats`, three `git` calls whatever the number of files, untracked files
 //! counted in-process) and for the hunks of the files it opens later ([`read_files`]:
-//! `git_review::review_files_patch`, compared with the same target). This thread's changes come
-//! whole from the runtime, so its list carries every file's section. [`read_diff`] (the whole
+//! `git_review::review_files_patch`, compared with the same target). [`read_diff`] (the whole
 //! patch) stays for the tests that compare the two.
 //!
 //! Paths in a patch are relative to the repository's root, not to the thread's folder (a thread
@@ -40,7 +35,7 @@ use super::fs::{self, Refused};
 use crate::settings::editor::{Editor, Plan, plan};
 use super::data::{
     DiffData, DiffList, DiffRequest, Entry, Revert, Scope, Status, absolute, find_program,
-    names_file, patch_from_changes,
+    names_file,
 };
 
 /// The thread's folder.
@@ -180,23 +175,6 @@ pub fn read_diff(core: &Core, request: &DiffRequest) -> Result<DiffData, String>
             },
             None => narrowed(&cwd, request),
         },
-        Scope::Thread => {
-            let changes = core
-                .runtime()
-                .changes(&request.session)
-                .map_err(|e| format!("{e:#}"))?;
-            let revert = match changes.source {
-                Some(athena_runtime::changes::ChangesSource::Session) => Revert::ToThreadStart,
-                _ => Revert::None,
-            };
-            Ok(DiffData {
-                patch: patch_from_changes(&changes.files),
-                note: changes.note,
-                skipped: 0,
-                revert,
-                narrowed: false,
-            })
-        }
     }
 }
 
@@ -248,8 +226,6 @@ pub fn read_list(core: &Core, request: &DiffRequest) -> Result<DiffList, String>
         });
     }
     match request.scope {
-        // The runtime's own review has every file's hunks already.
-        Scope::Thread => read_diff(core, request).map(DiffList::from_data),
         Scope::WorkingTree => stats(&cwd, "uncommitted", None, &|_| true, Revert::ToHead),
         Scope::Branch => {
             let mut list = stats(&cwd, "sinceBranch", None, &|_| true, Revert::None)?;
@@ -441,10 +417,6 @@ pub fn revert(
                 ))
             }
         }
-        Scope::Thread => core
-            .runtime()
-            .revert_file(&request.session, path)
-            .map_err(|e| format!("{e:#}")),
         Scope::Turn => Err("A file cannot be reverted from the turn's diff.".to_string()),
         Scope::Branch => Err("A file cannot be reverted from the branch's diff.".to_string()),
     }

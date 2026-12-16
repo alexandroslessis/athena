@@ -3446,7 +3446,7 @@ async fn smart_approvals_let_the_reviewer_decide_and_yolo_skips_asking() {
     );
     run_turn(&h, &session, "again").await;
     let sixth = h.requests.lock()[5].to_string();
-    assert!(sixth.contains("BLOCKED by smart approval"), "{sixth}");
+    assert!(sixth.contains("BLOCKED by the Auto mode reviewer"), "{sixth}");
     h.runtime.approvals().set_smart(false);
     assert!(h.runtime.toggle_yolo(&session).unwrap());
     run_turn(&h, &session, "once more").await;
@@ -5252,6 +5252,26 @@ async fn a_thread_in_accept_edits_asks_even_with_settings_off() {
     let events = run_turn(&h, &session, "clean up").await;
     assert_eq!(finished_status(&events), TurnStatus::Completed);
     assert_eq!(*asked.lock(), ["recursive delete"]);
+}
+
+#[tokio::test]
+async fn the_default_mode_applies_to_sessions_loaded_afterwards() {
+    use athena_tools::ApprovalMode;
+    let h = harness(Vec::new()).await;
+    h.runtime.set_default_mode("auto");
+    let picked = session_in(&h);
+    h.runtime.set_approval_mode(&picked, ApprovalMode::Yolo).unwrap();
+    // Loaded with no mode of its own.
+    let follower = session_in(&h);
+    h.runtime.diff_report(&follower, "").unwrap();
+    assert_eq!(h.runtime.loaded_approval_mode(&follower), Some(ApprovalMode::Auto));
+    h.runtime.set_default_mode("plan");
+    assert_eq!(h.runtime.approval_mode(&picked), ApprovalMode::Yolo, "its own wins");
+    assert_eq!(h.runtime.approval_mode(&follower), ApprovalMode::Auto, "started before");
+    let new = session_in(&h);
+    assert_eq!(h.runtime.approval_mode(&new), ApprovalMode::Plan);
+    h.runtime.set_default_mode("manual");
+    assert_eq!(h.runtime.approval_mode(&session_in(&h)), ApprovalMode::Manual);
 }
 
 #[tokio::test]

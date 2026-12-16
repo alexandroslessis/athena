@@ -32,8 +32,9 @@ OpenAI-compatible endpoint (a local server such as Ollama, LM Studio or llama.cp
   tokens" line where it happened, CP10.4; `Ctrl+F` finds in the whole thread, typed messages
   and replies, with "3 of 17", a case toggle, `Enter`/`F3` and the matches highlighted in the
   text, CP10.7),
-  a composer with modes (Manual, Plan, Accept edits, Auto, YOLO; a thread starts in Auto since
-  v0.5.2), attachments and a queue (a long queued prompt folds at ten lines with "Show more" /
+  a composer with modes (Manual, Plan, Accept edits, Auto, YOLO; a thread starts in Auto, or in the
+  mode Settings ▸ General sets as the default for new threads, CP11.1), a model picker that stays
+  open after a model so the effort can be chosen (CP11.1), attachments and a queue (a long queued prompt folds at ten lines with "Show more" /
   "Show less", as a sent one does, v0.5.3), a right panel with diff (its file list and diffs split by a
   border you drag, remembered since v0.5.2; `@` finds files of every folder of the thread's project, ignored ones after the others, `node_modules`/`target`/`.venv` only when the typed path goes into them, CP10.10), files (a tree that leaves out dot-files unless "Show hidden files" is on, kept in `native-ui.json`, and a right-click menu: new file and folder typed in the tree, rename, cut, copy, paste, duplicate, delete to the Recycle Bin after a question, reveal in Explorer, open in terminal, open in editor, copy path, mention in the message, collapse all; the writes are `athena_core::file_ops`, inside the folder, never through a link, CP10.11) and terminal, a command palette, themes (Delta is the dark default since v0.5.2; the "Thinking" shine
   is drawn with its own contrast so it shows in every theme), text

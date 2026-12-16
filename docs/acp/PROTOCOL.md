@@ -359,8 +359,8 @@ a free-text question without choices can only be skipped this way (say so in the
 ## 5. Modes and config options
 
 Modes (the session's approval modes, `crates/acp/src/acp/controls.rs`; the first is `auto`, a new
-thread starts in Settings' `approvals.mode`: `auto` by default since v0.5.2, `accept_edits` for
-"manual", `yolo` for "off"; t3code's in `manual`):
+thread starts in Settings' `approvals.mode`: `auto` by default since v0.5.2, else the one it names
+(`manual`, `accept_edits`, `plan`, `yolo`); t3code's in `manual`):
 ```json
 "modes":{"currentModeId":"auto","availableModes":[
   {"id":"auto","name":"Auto","description":"…"},{"id":"manual",…},{"id":"accept_edits",…},

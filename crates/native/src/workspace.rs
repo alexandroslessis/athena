@@ -867,6 +867,11 @@ impl Workspace {
                 let _ = this.update(cx, |this, _| this.settings_closing = None);
             }));
         }
+        // A setting may have changed what the composer shows (the default mode for new threads,
+        // the default model).
+        if let Some(composer) = self.model.read(cx).composer().cloned() {
+            composer.update(cx, |composer, cx| composer.invalidate(cx));
+        }
         self.settings_subscription = None;
         match self.settings_return.take() {
             Some(back) => window.focus(&back, cx),

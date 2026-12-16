@@ -243,7 +243,7 @@ pub trait Backend: Send + Sync + 'static {
     ) -> Result<Vec<Suggestion>, String> {
         Ok(Vec::new())
     }
-    /// What is checked out where the composer works: the thread's folder (a scratch folder has
+    /// What is checked out in the thread's folder (a scratch folder has
     /// nothing to say), or the project's. `None` outside a repository. Runs `git`: it blocks.
     fn checkout(&self, _scope: &CompletionScope) -> Option<athena_core::git::Checkout> {
         None
@@ -884,8 +884,7 @@ impl CoreBackend {
     }
 
     /// The mode a session runs in: its own while it is loaded in the runtime (a pick, `/yolo`),
-    /// else the one it starts from when it is loaded, Settings' (`SessionTools::mode`: smart
-    /// approvals are Auto, approvals off are YOLO, else Accept edits). Never a guess: an unloaded
+    /// else the one it starts from when it is loaded, Settings' default (`SessionTools::mode`). Never a guess: an unloaded
     /// session forgets an earlier pick, and so does this.
     fn mode_of(&self, session: Option<&str>) -> Mode {
         let runtime = self.core.runtime();

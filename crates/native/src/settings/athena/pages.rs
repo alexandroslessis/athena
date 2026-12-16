@@ -9,7 +9,7 @@ use super::super::spec::{
     Block, ButtonSpec, Control, FieldKind, FieldSpec, GroupSpec, Look, RowSpec, Tone,
 };
 use super::data::{
-    CoreStore, EntryRef, Overview, Queue, SkillDetail, SkillFolder, SkillRow, SkillsData, Staged,
+    CoreStore, EntryRef, Item, Overview, Queue, SkillDetail, SkillFolder, SkillRow, SkillsData, Staged,
 };
 use super::{Editing, Athena, NEW_SKILL, Text};
 use crate::model::ReviewNote;
@@ -896,15 +896,42 @@ pub fn staged_id(staged: &Staged) -> String {
     format!("staged:{queue}:{}", staged.waiting.item.id)
 }
 
+/// Longest thread title in a staged write's line, in characters.
+const STAGED_THREAD_CHARS: usize = 40;
+
+/// The one line under a staged write (CP11.1): what was read, by file name or host (the tooltip
+/// has them whole), the thread and the age.
+pub fn staged_line(item: &Item, thread: Option<&str>, now_ms: i64) -> String {
+    let why = athena_tools::taint::short_reason(&item.sources).unwrap_or_else(|| {
+        let mut chars = item.reason.chars();
+        chars.next().map_or_else(String::new, |first| {
+            first.to_uppercase().chain(chars).collect()
+        })
+    });
+    let mut about = vec![why];
+    if let Some(thread) = thread {
+        let title = display_line(thread);
+        let title = if title.chars().count() > STAGED_THREAD_CHARS {
+            let cut: String = title.chars().take(STAGED_THREAD_CHARS - 1).collect();
+            format!("{}…", cut.trim_end())
+        } else {
+            title
+        };
+        about.push(format!("thread \"{title}\""));
+    }
+    let age = relative_time(now_ms, item.created);
+    about.push(if age == "now" {
+        "just now".to_string()
+    } else {
+        age
+    });
+    about.join(" · ")
+}
+
 fn staged_row(ctx: &Ctx, staged: &Staged) -> RowSpec {
     let id = staged_id(staged);
     let item = &staged.waiting.item;
     let open = ctx.athena.open_staged.contains(&id);
-    let mut about = vec![format!("Held because {}", item.reason)];
-    if let Some(thread) = &staged.thread {
-        about.push(format!("thread \"{}\"", display_line(thread)));
-    }
-    about.push(age(ctx.now_ms, item.created));
     let mut row = RowSpec::new(&id, item.summary.clone())
         .badge(
             if item.kind == "memory" {
@@ -914,19 +941,15 @@ fn staged_row(ctx: &Ctx, staged: &Staged) -> RowSpec {
             },
             Tone::Neutral,
         )
-        .describe(format!("{}.", about.join(" · ")));
+        .describe(staged_line(item, staged.thread.as_deref(), ctx.now_ms));
+    if !item.sources.is_empty() {
+        row = row.description_tip(item.sources.join("\n"));
+    }
     if item.status == "stale" {
         row = row.badge("Stale", Tone::Warn);
     }
-    let mut notes = Vec::new();
-    if !item.sources.is_empty() {
-        notes.push(format!("Read in that turn: {}", item.sources.join(", ")));
-    }
     if let Some(error) = &item.error {
-        notes.push(format!("It could not be applied: {error}"));
-    }
-    if !notes.is_empty() {
-        row = row.note(notes.join("\n"));
+        row = row.note(format!("It could not be applied: {error}"));
     }
     if open {
         row.buttons(vec![
@@ -949,7 +972,7 @@ fn staging_page(ctx: &Ctx, items: &[Staged]) -> Vec<GroupSpec> {
             rows,
         )
         .empty(
-            "Nothing waits for you. Writes the agent makes after reading content you did not write, and writes you asked to approve, are held here.",
+            "Writes made after reading content you did not write, or that you asked to approve, wait here.",
         ),
     ];
     if !items.is_empty() {
@@ -957,7 +980,7 @@ fn staging_page(ctx: &Ctx, items: &[Staged]) -> Vec<GroupSpec> {
             "staged-about",
             "",
             vec![RowSpec::new("staged.about", "What applying does").describe(
-                "Apply writes exactly the change shown under the item, after checking it again (limits, security scan, whether the files are still as they were). Threads started afterwards see it.",
+                "Apply checks the change again and writes exactly what is shown; threads started afterwards see it.",
             )],
         ));
     }

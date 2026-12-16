@@ -59,7 +59,7 @@ The editor agent (`crates/acp`, `athena-acp.exe`, [docs/acp/](acp/README.md)):
   follows Settings' `approvals.mode`). `check_command` asks for every command in Manual/Plan;
   `check_edit` (write_file/patch) asks in Manual and refuses in Plan. The guards read only
   `SessionTools::mode()`, never the store's `asks()` / `smart()`: those are Settings' default, and
-  reading them let "off" (or "smart") override a thread the user put in Accept edits.
+  reading them let "yolo" (or "auto") override a thread the user put in Accept edits.
 - **Terminal output needs Zed's terminal card.** When the client announces
   `clientCapabilities._meta.terminal_output`, a `terminal` call is a terminal card
   (`_meta.terminal_info` on the call, `terminal_output` + `terminal_exit` on the result), else a

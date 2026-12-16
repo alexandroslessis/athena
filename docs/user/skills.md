@@ -108,6 +108,8 @@ If Athena runs with another data folder (`ATHENA_HOME`), it looks in no home fol
   at once; **Apply its proposals without asking** decides whether its proposals wait for you.
 - **Settings ▸ Staging** holds writes waiting for your yes: skill and memory changes the agent made
   after reading something you did not write (a web page, a cloned repository), and every memory
-  write while **Settings ▸ Maintenance ▸ Memory ▸ Ask before it saves** is on. Each shows its diff, with **Apply** and **Discard**.
+  write while **Settings ▸ Maintenance ▸ Memory ▸ Ask before it saves** is on. Each says in one line
+  what was read (files by name, web addresses by host; hover to see them whole), the thread and the
+  age, and shows its diff, with **Apply** and **Discard**.
 - **Settings ▸ Review results** shows what the background reviews learned since Athena started, the
   learned skills, and the history of skill changes.

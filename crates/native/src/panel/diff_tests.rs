@@ -278,7 +278,7 @@ fn the_chosen_scope_is_lifted_in_the_switcher() {
     rig.click("diff-scope-branch");
     assert_eq!(rig.scope(), Scope::Branch);
     check(&mut rig, "branch");
-    // At the narrowest window the four segments wrap inside the toolbar.
+    // At the narrowest window the segments wrap inside the toolbar.
     let mut small = rig_small();
     let l = small.layout();
     let mut c = l.check();
@@ -343,15 +343,15 @@ fn an_open_file_stays_open_across_refreshes_and_kit_is_left_alone_when_nothing_c
 fn a_load_answered_after_a_newer_read_is_dropped() {
     let mut rig = rig(MEDIUM, &[]);
     let panel = rig.panel();
-    // Open a file of the working tree and switch to this thread's changes before it lands.
+    // Open a file of the working tree and switch to the branch's changes before it lands.
     rig.cx.update(|cx| {
         panel.update(cx, |p, cx| {
             p.set_expanded("notes/old.md", true, cx);
-            p.set_scope(Scope::Thread, cx);
+            p.set_scope(Scope::Branch, cx);
         })
     });
     rig.settle();
-    assert_eq!(rig.scope(), Scope::Thread);
+    assert_eq!(rig.scope(), Scope::Branch);
     assert_eq!(rig.paths(), ["Cargo.toml", "src/main.rs", "tools/greet.py"]);
     let kit: Vec<String> = rig.kit_lines().into_iter().map(|(p, _)| p).collect();
     assert_eq!(
@@ -382,7 +382,7 @@ fn a_file_opened_while_another_scope_is_read_does_not_land_in_it() {
     let panel = rig.panel();
     rig.cx.update(|cx| {
         panel.update(cx, |p, cx| {
-            p.set_scope(Scope::Thread, cx);
+            p.set_scope(Scope::Branch, cx);
             p.set_expanded("notes/old.md", true, cx);
         })
     });

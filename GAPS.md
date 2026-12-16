@@ -17,7 +17,7 @@ These came out of the Phase 8 trial. Each has a default that is in place now; sa
 | # | Question | Today | Alternative |
 |---|---|---|---|
 | D1 | A project with no folder | Uses a scratch folder under the data folder | Plain chat with no workspace |
-| D2 | The chevron menus on the branch and Push rows | Not built (only the main action) | A branch list and a commit action |
+| D2 | The chevron menu on the Push row | Not built (only the main action; the branch row has its list since CP11.3) | A commit action |
 | D3 | The editor menu | Picking an editor opens the folder once | Make the pick the new default (as t3code does) |
 | D4 | Focus of the delete question | Opens on the confirming button, so Enter deletes | Focus Cancel instead |
 | D5 | Backup of `sessions.db` | Copies the file | Also run `PRAGMA integrity_check` on the copy |

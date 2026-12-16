@@ -34,6 +34,7 @@ use crate::{
     },
     thread::{
         ThreadDetails,
+        branch_menu::BranchMenu,
         change_kinds::Breakdown,
         details_tip,
         header_data::{ChangesRow, GitState, GitSummary, HeaderInfo},
@@ -262,6 +263,12 @@ fn make(card: &Card, state: &str, ix: usize, cx: &mut App) -> Entity<ThreadDetai
             thread.set_git_grace(std::time::Duration::ZERO);
         });
     }
+    if state == "running" {
+        backend.emit(athena_core::CoreEvent::TurnStarted {
+            session_id: "t1".into(),
+            admission_id: "a".into(),
+        });
+    }
     let composer = app.read(cx).composer().cloned();
     cx.new(|cx| ThreadDetails::new(app, thread, composer, cx))
 }
@@ -332,6 +339,107 @@ fn cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
         .probe()
         .into_any_element()
 }
+
+// --- the branch selector (CP11.3) ----------------------------------------------------------------
+
+const BRANCH_STATES: [State; 8] = [
+    on("open", Interaction::Click("details-branch")),
+    on("hover-label", Interaction::Hover("details-branch")),
+    on("hover-chevron", Interaction::Hover("details-branch-chevron")),
+    at_rest("running"),
+    at_rest("refused"),
+    at_rest("create"),
+    at_rest("confirm"),
+    at_rest("empty"),
+];
+
+/// Git's words for a checkout it refuses.
+const REFUSED: &str = "error: Your local changes to the following files would be overwritten by \
+checkout:\n    crates/native/src/thread/details.rs\nPlease commit your changes or stash them before \
+you switch branches.\nAborting";
+
+/// The list on its own, `create` with a name typed, `confirm` after deleting an unmerged branch,
+/// `empty` with no branch to list.
+fn menu_alone(state: &str, window: &mut Window, cx: &mut App) -> Entity<BranchMenu> {
+    let backend = FixtureBackend::new(fixture::snapshot());
+    if state == "confirm" {
+        backend.set_unmerged("fix/scroll-jump");
+    }
+    if state == "empty" {
+        backend.set_branches(athena_core::git::Branches::default());
+    }
+    let menu = cx.new(|cx| {
+        BranchMenu::new(Arc::clone(&backend) as _, "t1".to_string(), NOW_MS, window, cx)
+    });
+    match state {
+        "create" => {
+            let search = menu.read(cx).search().clone();
+            search.update(cx, |search, cx| search.set_value("sea", window, cx));
+        }
+        "confirm" => {
+            let branch = FixtureBackend::sample_branches().branches[2].clone();
+            menu.update(cx, |menu, cx| menu.delete(&branch, cx));
+        }
+        _ => {}
+    }
+    menu
+}
+
+fn branch_cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
+    let name = state.name;
+    let id = |kind: &str| gpui_kit::ElementId::Name(format!("branch-story-{kind}-{name}").into());
+    if matches!(name, "create" | "confirm" | "empty") {
+        let menu = window.use_keyed_state(id("menu"), cx, |window, cx| {
+            menu_alone(name, window, cx)
+        });
+        return div()
+            .id("details-frame")
+            .p(px(12.))
+            .child(menu.read(cx).clone())
+            .probe()
+            .into_any_element();
+    }
+    let card = window.use_keyed_state(id("card"), cx, |_, cx| {
+        crate::keymap::bind(cx);
+        let card = Card {
+            info: info(
+                "C:\\work\\athena",
+                repo("main", 2, 4, (233, 2), Breakdown::of([("src/a.rs", 233, 2)])),
+            ),
+            context: Some((27_000, 200_000)),
+            requests: None,
+        };
+        let details = make(&card, name, 0, cx);
+        if name == "refused" {
+            details.update(cx, |details, cx| details.show_branch_error(REFUSED, cx));
+        }
+        details
+    });
+    div()
+        .id("details-frame")
+        .flex()
+        .justify_end()
+        // The card keeps its own height: the room left for the open list is the frame's.
+        .items_start()
+        .p(px(12.))
+        .w(px(400.))
+        // Room under the row for the list.
+        .when(name == "open", |d| d.min_h(px(420.)))
+        .child(card.read(cx).clone())
+        .probe()
+        .into_any_element()
+}
+
+/// The branch row of the details card and its list: open, the hovered parts, a turn running, a
+/// refused checkout; the list creating, asking before a forced delete, and with no branch.
+pub static BRANCH_SELECTOR: Story = Story {
+    name: "branch-selector",
+    title: "Branch selector",
+    size: (424., 520.),
+    themes: Themes::T3,
+    states: &BRANCH_STATES,
+    render: branch_cell,
+};
 
 /// The thread details card: a branch ahead with changes and a calm context, a clean tree and a
 /// hot context; a long branch, a detached `HEAD`, a folder without git and a thread with nothing
@@ -573,5 +681,38 @@ mod tests {
             let alone = requests[2];
             assert!((alone.bounds.size.width.as_f32() - contexts[0].bounds.size.width.as_f32()).abs() < 0.5);
         }
+    }
+
+    #[core::prelude::v1::test]
+    fn each_state_of_the_branch_selector_shows_what_it_says() {
+        let mut cx = headless_app();
+        let state = |name: &str| BRANCH_STATES.iter().position(|s| s.name == name).unwrap();
+        let mut open = |name: &str| {
+            let window = open_story(&mut cx, &BRANCH_SELECTOR, state(name), ThemeChoice::T3Dark);
+            layout(&mut cx, window)
+        };
+        for name in ["open", "create", "confirm"] {
+            let l = open(name);
+            l.get("branch-menu").unwrap_or_else(|_| panic!("{name}"));
+            l.get("branch-row-0").unwrap_or_else(|_| panic!("{name}"));
+            let mut check = l.check();
+            check.inside("branch-row-0", "branch-list").inside("branch-list", "branch-menu");
+            check.assert();
+        }
+        // The open list is inside the frame the snapshot is cropped to.
+        let l = open("open");
+        let mut check = l.check();
+        check.inside("branch-menu", "details-frame");
+        check.assert();
+        // The card keeps its height: it is not stretched down to the frame's bottom.
+        let bottom = |id: &str| {
+            let b = l.get(id).unwrap_or_else(|_| panic!("{id}")).bounds;
+            (b.origin.y + b.size.height).as_f32()
+        };
+        assert!(bottom("thread-details") < bottom("branch-menu"), "the card is stretched");
+        open("running").get("details-branch-note").expect("running");
+        open("refused").get("details-branch-error").expect("refused");
+        open("confirm").get("branch-confirm").expect("confirm");
+        open("empty").get("branch-status").expect("nothing listed");
     }
 }

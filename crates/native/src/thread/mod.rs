@@ -17,6 +17,7 @@ use gpui_kit::Action;
 use serde::Deserialize;
 
 pub mod ansi;
+pub mod branch_menu;
 pub mod cards;
 pub mod change_kinds;
 pub mod composer;
@@ -28,6 +29,7 @@ pub mod find;
 pub mod head;
 pub mod header;
 pub mod header_data;
+pub mod selector;
 #[cfg(test)]
 mod header_tests;
 pub mod markdown;

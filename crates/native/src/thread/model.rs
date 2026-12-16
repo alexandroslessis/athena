@@ -513,6 +513,9 @@ pub enum ThreadEvent {
     ExportFailed(String),
     /// A live turn ended: the folder may have changed (the right panel's diff reads again).
     TurnEnded,
+    /// Another branch was checked out from the thread details: the folder's files changed (the
+    /// right panel's diff and file tree read again).
+    CheckoutChanged,
 }
 
 impl EventEmitter<ThreadEvent> for ThreadModel {}
@@ -692,6 +695,13 @@ impl ThreadModel {
             }
         })
         .detach();
+    }
+
+    /// The thread's folder was checked out on another branch here: the header reads it again,
+    /// and whoever shows the folder's files is told ([`ThreadEvent::CheckoutChanged`]).
+    pub fn checkout_changed(&mut self, cx: &mut Context<Self>) {
+        self.refresh_header(cx);
+        cx.emit(ThreadEvent::CheckoutChanged);
     }
 
     /// Keeps a watch on the `HEAD` of the repository `cwd` is in, so a checkout made elsewhere

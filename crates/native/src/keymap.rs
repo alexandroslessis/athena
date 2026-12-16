@@ -285,6 +285,7 @@ pub fn bind_all(cx: &mut App) {
     crate::thread::header::bind(cx);
     crate::thread::find::bind(cx);
     crate::thread::composer::view::bind(cx);
+    crate::thread::branch_menu::bind(cx);
     // After the global bindings: the terminal takes some of them back for the shell.
     crate::terminal::bind(cx);
 }

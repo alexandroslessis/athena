@@ -19,7 +19,8 @@
 //!   meanwhile, dimmed ([`REFRESHING_OPACITY`]) once the read has taken longer than
 //!   [`super::model::GIT_DIM_AFTER`] (the quick read after every turn and refocus would otherwise
 //!   blink the rows), and Push waits for the new one from the start.
-//! - **The branch** (name, commits ahead and behind), **Push** and **Changes** ("Uncommitted",
+//! - **The branch** (name, commits ahead and behind; CP11.3: a split row like "Open in" that
+//!   opens the branch list, [`super::branch_menu`], from either part), **Push** and **Changes** ("Uncommitted",
 //!   +N -M, the working tree's lines against `HEAD`), which opens the diff tab; hovering it shows
 //!   the lines by kind of file ([`super::details_tip`]). Push (`athena_core::git_review::push_upstream`) runs only
 //!   for a branch that has an upstream and commits ahead of it (else the row is disabled and says
@@ -27,8 +28,9 @@
 //!   forced, no tags, never publishing a new branch), and asks for a second click within
 //!   [`CONFIRM_WINDOW`] first: a push publishes, a mis-click must cost nothing. t3code has "Commit"
 //!   there, with a menu of commit and pull-request actions; this app has no commit action, so the row
-//!   stays Push and has no chevron. The branch row has none either (no branch picker): a row
-//!   without a menu is one rounded rectangle with one hover level. The data is the header's
+//!   stays Push and has no chevron: a row without a menu is one rounded rectangle with one hover
+//!   level. While a turn runs in the thread the branch row says so and opens nothing; a checkout
+//!   git refuses shows its message under the row. The data is the header's
 //!   ([`HeaderInfo`], read in the background by the thread model when the thread opens, when a
 //!   turn ends and when the window comes to the front): this view reads it, never git.
 //! - **Context**, a bar and `27k / 200k`: the last model request's prompt against the model's
@@ -46,7 +48,7 @@
 //! lit while its menu is open.
 //!
 //! Not here: t3code's "Add project script" (this app has no project scripts), servers,
-//! automations, relationships and pull requests, and the branch picker.
+//! automations, relationships and pull requests.
 //!
 //! Where it sits is the workspace's: an overlay over the top right of the thread area, shown when
 //! there is room for it beside the text column ([`fits_beside_lane`]: it never covers the text; it
@@ -79,9 +81,11 @@ use gpui_kit::{
     px, relative,
 };
 
+use super::branch_menu::{BranchMenu, BranchMenuEvent};
 use super::composer::data::{context_label, format_tokens};
 use super::header_data::{ChangesRow, GitState, GitSummary, HeaderInfo, PushState};
 use super::model::ThreadModel;
+use super::selector::{self, SplitIds};
 use crate::design::a11y::AccessibleExt as _;
 use crate::design::icons::{self, EditorLogo};
 use crate::design::{
@@ -107,8 +111,22 @@ fn row_text() -> gpui_kit::Pixels {
 }
 /// The chevron's glyph (`THREAD_DETAILS_PANEL_CHEVRON_CLASS`: `size-4`).
 const CHEVRON: f32 = 16.;
-/// The hover group of the "Open in" row (t3code: `group/details-split`).
-const SPLIT_GROUP: &str = "details-split";
+/// The parts of the "Open in" row (t3code: `group/details-split`).
+const OPEN_SPLIT: SplitIds = SplitIds {
+    split: "details-open-split",
+    chevron: "details-open-chevron",
+    hairline: "details-open-hairline",
+    group: "details-split",
+};
+/// The same parts of the branch row.
+const BRANCH_SPLIT: SplitIds = SplitIds {
+    split: "details-branch-split",
+    chevron: "details-branch-chevron",
+    hairline: "details-branch-hairline",
+    group: "details-branch-group",
+};
+/// The most a refused checkout's message takes before it scrolls.
+const ERROR_HEIGHT: f32 = 120.;
 /// How faint the git rows are while their state is read again (CP10.8).
 pub const REFRESHING_OPACITY: f32 = 0.5;
 /// How long a first click on Push waits for the second one that confirms it.
@@ -190,6 +208,13 @@ pub struct ThreadDetails {
     clicks: u64,
     /// The editor menu is open: its chevron stays lit.
     menu_open: bool,
+    /// The branch list, while it is open.
+    branch_menu: Option<Entity<BranchMenu>>,
+    branch_subscription: Option<Subscription>,
+    /// A checkout is running: the branch it goes to.
+    switching: Option<String>,
+    /// Why the last checkout did not happen.
+    branch_error: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -204,7 +229,13 @@ impl ThreadDetails {
     ) -> Self {
         let mut subscriptions = vec![
             cx.observe(&app, |_, _, cx| cx.notify()),
-            cx.observe(&thread, |_, _, cx| cx.notify()),
+            cx.observe(&thread, |this: &mut Self, thread, cx| {
+                // A turn that starts takes the list away.
+                if thread.read(cx).is_live() {
+                    this.branch_menu = None;
+                }
+                cx.notify();
+            }),
         ];
         if let Some(composer) = &composer {
             subscriptions.push(cx.observe(composer, |_, _, cx| cx.notify()));
@@ -216,8 +247,104 @@ impl ThreadDetails {
             armed: None,
             clicks: 0,
             menu_open: false,
+            branch_menu: None,
+            branch_subscription: None,
+            switching: None,
+            branch_error: None,
             _subscriptions: subscriptions,
         }
+    }
+
+    /// The branch list, while it is open.
+    pub fn branch_menu(&self) -> Option<&Entity<BranchMenu>> {
+        self.branch_menu.as_ref()
+    }
+
+    /// The branch a running checkout goes to.
+    pub fn switching(&self) -> Option<&str> {
+        self.switching.as_deref()
+    }
+
+    /// Why the last checkout did not happen.
+    pub fn branch_error(&self) -> Option<&str> {
+        self.branch_error.as_deref()
+    }
+
+    /// Shows `why` as a refused checkout's message (the gallery).
+    pub fn show_branch_error(&mut self, why: &str, cx: &mut Context<Self>) {
+        self.branch_error = Some(why.to_string());
+        cx.notify();
+    }
+
+    /// Opens or closes the branch list. It does not open while a turn runs in the thread or a
+    /// checkout is under way.
+    pub fn set_branch_menu(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !open {
+            self.branch_menu = None;
+            cx.notify();
+            return;
+        }
+        if self.branch_menu.is_some() || self.switching.is_some() || self.thread.read(cx).is_live() {
+            return;
+        }
+        let Some((backend, session)) = self.backend(cx) else {
+            return;
+        };
+        self.branch_error = None;
+        let now = self.app.read(cx).now_ms();
+        let menu = cx.new(|cx| BranchMenu::new(backend, session, now, window, cx));
+        self.branch_subscription =
+            Some(cx.subscribe(&menu, |this, _, event: &BranchMenuEvent, cx| {
+                this.branch_picked(event.clone(), cx);
+            }));
+        self.branch_menu = Some(menu);
+        cx.notify();
+    }
+
+    /// What the list asked: a checkout or a new branch, run in the background; the row says so
+    /// meanwhile and shows git's message if it refuses.
+    fn branch_picked(&mut self, event: BranchMenuEvent, cx: &mut Context<Self>) {
+        self.branch_menu = None;
+        cx.notify();
+        if event == BranchMenuEvent::Dismiss
+            || self.switching.is_some()
+            || self.thread.read(cx).is_live()
+        {
+            return;
+        }
+        let Some((backend, session)) = self.backend(cx) else {
+            return;
+        };
+        self.switching = Some(match &event {
+            BranchMenuEvent::Switch { name, .. } | BranchMenuEvent::Create { name, .. } => {
+                name.clone()
+            }
+            BranchMenuEvent::Dismiss => return,
+        });
+        cx.spawn(async move |this, cx| {
+            let made = cx
+                .background_spawn(async move {
+                    match event {
+                        BranchMenuEvent::Switch { name, remote } => {
+                            backend.switch_branch(&session, &name, remote)
+                        }
+                        BranchMenuEvent::Create { name, base } => {
+                            backend.create_branch(&session, &name, base.as_deref())
+                        }
+                        BranchMenuEvent::Dismiss => Ok(()),
+                    }
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.switching = None;
+                match made {
+                    Ok(()) => this.thread.update(cx, |thread, cx| thread.checkout_changed(cx)),
+                    Err(why) => this.branch_error = Some(why),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Whether a push is running.
@@ -545,49 +672,185 @@ impl ThreadDetails {
                     cx.notify();
                 });
             });
-        // t3code's split hairline (`THREAD_DETAILS_PANEL_SPLIT_SEPARATOR_CLASS`): 1 x 16 px of the
-        // border colour at 65% between the parts, shown only while the row is hovered or its menu
-        // is open, so a resting row reads as a plain row.
-        let hairline = palette.border.hsla().opacity(0.65);
-        div()
-            .id("details-open-split")
-            .group(SPLIT_GROUP)
-            .flex()
-            .items_center()
-            .w_full()
-            .h(px(ROW))
-            .rounded(radius::LG)
-            .hover(move |s| s.bg(fill))
-            .when(lit, move |d| d.bg(fill))
-            .child(label_part)
+        selector::split_row(
+            OPEN_SPLIT,
+            lit,
+            label_part,
+            "Choose editor",
+            chevron,
+            palette,
+            cx,
+        )
+    }
+
+    /// The branch row (CP11.3): a split row whose two parts open the branch list
+    /// ([`super::branch_menu`]). While a turn runs in the thread it says so and opens nothing
+    /// (the agent's files would change under it).
+    fn branch_row(
+        &self,
+        git: &GitSummary,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let detached = git.detached || git.branch.is_none();
+        let ink = if detached {
+            palette.warning_foreground
+        } else {
+            palette.foreground.with_alpha(204)
+        };
+        let blocked = self.thread.read(cx).is_live();
+        let label = match &self.switching {
+            Some(name) => format!("Switching to {name}…"),
+            None => git.branch_label(),
+        };
+        let name = if blocked {
+            format!("Branch {label} (not available: a turn is running)")
+        } else {
+            format!("Branch {label}")
+        };
+        let tooltip = if blocked {
+            "A turn is running in this thread: switch branches after it ends.".to_string()
+        } else {
+            git.tooltip()
+        };
+        let lit = self.branch_menu.is_some();
+        let fill = hover_fill(cx);
+        let mut part = row_frame("details-branch", palette)
+            .flex_1()
+            .text_color(ink.hsla())
+            .tooltip(tip(tooltip));
+        part = if blocked {
+            part.named(gpui_kit::Role::Button, name)
+        } else {
+            part.control(gpui_kit::Role::Button, name, palette.ring.hsla())
+                .rounded_r_none()
+                .cursor_pointer()
+                .hover(move |s| s.bg(fill))
+        };
+        let part = part
+            .child(row_icon(IconName::GitBranch, palette))
             .child(
                 div()
-                    .id("details-open-chevron")
-                    .relative()
+                    .id("details-branch-name")
                     .flex()
-                    .flex_shrink_0()
-                    .items_center()
-                    .justify_center()
-                    .w(px(ROW))
-                    .h_full()
-                    .rounded_r(radius::LG)
-                    .hover(move |s| s.bg(fill))
-                    .when(lit, move |d| d.bg(fill))
-                    .tooltip(tip("Choose editor"))
-                    .child(
-                        div()
-                            .id("details-open-hairline")
-                            .absolute()
-                            .left(px(-0.5))
-                            .top(px((ROW - 16.) / 2.))
-                            .w(px(1.))
-                            .h(px(16.))
-                            .when(lit, move |d| d.bg(hairline))
-                            .group_hover(SPLIT_GROUP, move |s| s.bg(hairline))
-                            .probe(),
-                    )
-                    .child(chevron)
+                    .flex_1()
+                    .min_w_0()
+                    .child(MiddleTruncate::new("name", label))
                     .probe(),
+            )
+            .when_some(git.sync_label().filter(|_| self.switching.is_none()), |row, sync| {
+                row.child(
+                    div()
+                        .id("details-sync")
+                        .flex_shrink_0()
+                        .text_color(palette.muted_foreground.hsla())
+                        .child(sync)
+                        .probe(),
+                )
+            })
+            .when(blocked, |row| {
+                row.child(
+                    div()
+                        .id("details-branch-note")
+                        .flex_shrink_0()
+                        .font_weight(FontWeight::NORMAL)
+                        .text_size(text::XS.size())
+                        .text_color(palette.muted_foreground.hsla())
+                        .child("turn running")
+                        .probe_text("turn running"),
+                )
+            })
+            .probe();
+        let chevron = div()
+            .text_color(palette.muted_foreground.hsla())
+            .when(blocked, |d| d.opacity(0.5))
+            .child(Icon::new(IconName::ChevronDown).with_size(KitSize::Size(px(CHEVRON))));
+        if blocked {
+            return div()
+                .id("details-branch-split")
+                .flex()
+                .items_center()
+                .w_full()
+                .h(px(ROW))
+                .child(part)
+                .child(
+                    div()
+                        .id("details-branch-chevron")
+                        .flex()
+                        .flex_shrink_0()
+                        .justify_center()
+                        .w(px(ROW))
+                        .child(chevron)
+                        .probe(),
+                )
+                .probe()
+                .into_any_element();
+        }
+        let row = selector::split_row(
+            BRANCH_SPLIT,
+            lit,
+            part,
+            "Switch branch",
+            chevron,
+            palette,
+            cx,
+        );
+        let this = cx.entity();
+        selector::popover(
+            "details-branch-popover",
+            lit,
+            row,
+            self.branch_menu.clone(),
+            move |open, window, cx| {
+                let open = *open;
+                this.update(cx, |this, cx| this.set_branch_menu(open, window, cx));
+            },
+        )
+        .into_any_element()
+    }
+
+    /// Why the last checkout did not happen, under the branch row, until dismissed or the list is
+    /// opened again.
+    fn branch_error_row(
+        &self,
+        why: &str,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let this = cx.entity();
+        let why = SharedString::from(why.to_string());
+        div()
+            .id("details-branch-error")
+            .flex()
+            .items_start()
+            .gap(px(6.))
+            .px(px(10.))
+            .py(px(4.))
+            .child(
+                div()
+                    .id("details-branch-error-text")
+                    .flex_1()
+                    .min_w_0()
+                    .max_h(px(ERROR_HEIGHT))
+                    .overflow_y_scroll()
+                    .text_size(text::XS.size())
+                    .line_height(text::XS.line_height())
+                    .text_color(palette.error_foreground.hsla())
+                    .child(why)
+                    // Git's message has lines: not `probe_text`, which shapes one.
+                    .probe(),
+            )
+            .child(
+                crate::design::Button::icon_only("details-branch-error-close", IconName::Close)
+                    .variant(crate::design::button::Variant::GhostMuted)
+                    .size(crate::design::button::Size::Xs)
+                    .tooltip("Dismiss")
+                    .on_click(move |_, _, cx| {
+                        this.update(cx, |this, cx| {
+                            this.branch_error = None;
+                            cx.notify();
+                        });
+                    }),
             )
             .probe()
             .into_any_element()
@@ -600,42 +863,10 @@ impl ThreadDetails {
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let detached = git.detached || git.branch.is_none();
-        let ink = if detached {
-            palette.warning_foreground
-        } else {
-            palette.foreground.with_alpha(204)
-        };
-        let branch = row_frame("details-branch", palette)
-            .named(gpui_kit::Role::Label, format!("Branch {}", git.branch_label()))
-            .text_color(ink.hsla())
-            .hover({
-                let fill = hover_fill(cx);
-                move |s| s.bg(fill)
-            })
-            .tooltip(tip(git.tooltip()))
-            .child(row_icon(IconName::GitBranch, palette))
-            .child(
-                div()
-                    .id("details-branch-name")
-                    .flex()
-                    .flex_1()
-                    .min_w_0()
-                    .child(MiddleTruncate::new("name", git.branch_label()))
-                    .probe(),
-            )
-            .when_some(git.sync_label(), |row, sync| {
-                row.child(
-                    div()
-                        .id("details-sync")
-                        .flex_shrink_0()
-                        .text_color(palette.muted_foreground.hsla())
-                        .child(sync)
-                        .probe(),
-                )
-            })
-            .probe()
-            .into_any_element();
+        let mut rows = vec![self.branch_row(git, palette, cx)];
+        if let Some(why) = self.branch_error.clone() {
+            rows.push(self.branch_error_row(&why, palette, cx));
+        }
 
         let state = git.push_state();
         let ready = matches!(state, PushState::Ready { .. });
@@ -706,7 +937,9 @@ impl ThreadDetails {
             .into_any_element();
 
         let changes = git.changes_row();
-        vec![branch, push, self.changes_row(&changes, palette, cx)]
+        rows.push(push);
+        rows.push(self.changes_row(&changes, palette, cx));
+        rows
     }
 
     fn changes_row(&self, row: &ChangesRow, palette: &Palette, cx: &mut Context<Self>) -> AnyElement {

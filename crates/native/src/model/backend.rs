@@ -72,6 +72,8 @@ use crate::thread::composer::data::{
 use crate::thread::composer::mention::{CommandOrigin, CommandSpec, Suggestion};
 use crate::thread::data::{Attachment, FileChip, HistoryItem, HistoryPage, items_from_entries, page};
 use crate::terminal::{fixture::FixturePty, session::Pty};
+use athena_core::git::{Branches, DeleteError};
+
 use crate::thread::change_kinds::Breakdown;
 use crate::thread::header_data::{Exported, GitState, GitSummary, HeaderInfo};
 use crate::thread::recording::Recording;
@@ -167,6 +169,32 @@ pub trait Backend: Send + Sync + 'static {
     /// session): what the model shows at once when it attaches the backend.
     fn editors_known(&self) -> Option<Vec<EditorChoice>> {
         Some(Vec::new())
+    }
+    /// The local and remote branches of the thread's repository, for the details card's branch
+    /// selector (CP11.3, `athena_core::git::branches`). Runs `git`: blocking.
+    fn branches(&self, _session: &str) -> Result<Branches, String> {
+        Err("Branches are not available here.".to_string())
+    }
+    /// Checks a branch out in the thread's folder (`athena_core::git::switch_branch`). Refused
+    /// while a turn runs in the thread. Blocking.
+    fn switch_branch(&self, _session: &str, _name: &str, _remote: bool) -> Result<(), String> {
+        Err("Switching branches is not available here.".to_string())
+    }
+    /// Makes a branch and checks it out, from `HEAD` or from the branch `base`
+    /// (`athena_core::git::create_branch`). Refused while a turn runs in the thread. Blocking.
+    fn create_branch(
+        &self,
+        _session: &str,
+        _name: &str,
+        _base: Option<&str>,
+    ) -> Result<(), String> {
+        Err("Creating a branch is not available here.".to_string())
+    }
+    /// Deletes a local branch (`athena_core::git::delete_branch`). Blocking.
+    fn delete_branch(&self, _session: &str, _name: &str, _force: bool) -> Result<(), DeleteError> {
+        Err(DeleteError::Failed(
+            "Deleting a branch is not available here.".to_string(),
+        ))
     }
     /// Pushes the thread's branch to the upstream it already has (that branch only, never forced,
     /// no tags; see `athena_core::git_review::push_upstream`); what happened, or why it failed. The thread details' "Push" row (CP8.2). Talks to the network:
@@ -828,6 +856,34 @@ pub struct CoreBackend {
 }
 
 impl CoreBackend {
+    /// The thread's folder, for the branch calls: one on disk, and not a scratch folder (git
+    /// would find whatever repository lies above the data folder, as in [`Backend::checkout`]).
+    fn repo_folder(&self, session: &str) -> Result<PathBuf, String> {
+        let record = self
+            .core
+            .runtime()
+            .store()
+            .session(session)
+            .map_err(|e| format!("{e:#}"))?
+            .ok_or_else(|| "That thread no longer exists.".to_string())?;
+        if record.cwd.trim().is_empty() || self.core.is_scratch_session(session, &record.cwd) {
+            return Err("This thread has no folder of its own.".to_string());
+        }
+        let folder = PathBuf::from(record.cwd);
+        if !folder.is_dir() {
+            return Err(format!("The folder {} is not on disk.", folder.display()));
+        }
+        Ok(folder)
+    }
+
+    /// [`Self::repo_folder`] for a checkout, which changes the files a running turn works in.
+    fn idle_repo_folder(&self, session: &str) -> Result<PathBuf, String> {
+        if self.is_running(session) {
+            return Err("A turn is running in this thread: switch after it ends.".to_string());
+        }
+        self.repo_folder(session)
+    }
+
     pub fn new(core: Arc<Core>) -> Self {
         Self {
             core,
@@ -1834,6 +1890,23 @@ impl Backend for CoreBackend {
         panel_backend::push(&self.core, session)
     }
 
+    fn branches(&self, session: &str) -> Result<Branches, String> {
+        athena_core::git::branches(&self.repo_folder(session)?)
+    }
+
+    fn switch_branch(&self, session: &str, name: &str, remote: bool) -> Result<(), String> {
+        athena_core::git::switch_branch(&self.idle_repo_folder(session)?, name, remote)
+    }
+
+    fn create_branch(&self, session: &str, name: &str, base: Option<&str>) -> Result<(), String> {
+        athena_core::git::create_branch(&self.idle_repo_folder(session)?, name, base)
+    }
+
+    fn delete_branch(&self, session: &str, name: &str, force: bool) -> Result<(), DeleteError> {
+        let folder = self.repo_folder(session).map_err(DeleteError::Failed)?;
+        athena_core::git::delete_branch(&folder, name, force)
+    }
+
     fn editors(&self, refresh: bool) -> Vec<EditorChoice> {
         crate::settings::editor::choices(&self.core.editors(refresh))
     }
@@ -1956,6 +2029,7 @@ pub struct FixtureBackend {
     /// and `push <session>`, and a failure the next push answers with.
     folder_ops: Mutex<Vec<String>>,
     push_failure: Mutex<Option<String>>,
+    branches: Mutex<FixtureBranches>,
     /// The editors "found on this machine" (Zed and VS Code unless a test or story sets others)
     /// and how many times they were looked for again.
     found_editors: Mutex<(Vec<EditorChoice>, usize)>,
@@ -2019,6 +2093,15 @@ pub enum ThreadOp {
     Branch { session: String, through_row: usize },
 }
 
+/// The fixture's branches and what was asked of them.
+#[derive(Default)]
+pub struct FixtureBranches {
+    list: Branches,
+    ops: Vec<String>,
+    failure: Option<String>,
+    unmerged: std::collections::HashSet<String>,
+}
+
 impl FixtureBackend {
     pub fn new(snapshot: Snapshot) -> Arc<Self> {
         Arc::new(Self {
@@ -2060,6 +2143,10 @@ impl FixtureBackend {
             editors_used: Mutex::default(),
             folder_ops: Mutex::default(),
             push_failure: Mutex::default(),
+            branches: Mutex::new(FixtureBranches {
+                list: Self::sample_branches(),
+                ..FixtureBranches::default()
+            }),
             found_editors: Mutex::new((vec![EditorChoice::zed(), EditorChoice::vs_code()], 0)),
             settings: Arc::new(crate::settings::fixture::FixtureSettings::sample()),
         })
@@ -2089,6 +2176,94 @@ impl FixtureBackend {
     /// How many times the editors were looked for again (the menu opening, Settings opening).
     pub fn editor_refreshes(&self) -> usize {
         self.found_editors.lock().unwrap_or_else(|e| e.into_inner()).1
+    }
+
+    /// The branches the fixture lists from now on (the default is [`Self::sample_branches`]).
+    pub fn set_branches(&self, branches: Branches) {
+        self.branches.lock().unwrap_or_else(|e| e.into_inner()).list = branches;
+    }
+
+    /// The branch calls that reached the fixture, in order (`switch t1 main`, `create t1 x`,
+    /// `delete t1 x`).
+    pub fn branch_ops(&self) -> Vec<String> {
+        self.branches.lock().unwrap_or_else(|e| e.into_inner()).ops.clone()
+    }
+
+    /// The next switch or create fails with `why`.
+    pub fn fail_switch(&self, why: &str) {
+        self.branches.lock().unwrap_or_else(|e| e.into_inner()).failure = Some(why.to_string());
+    }
+
+    /// `name` holds work of its own: only a forced delete removes it.
+    pub fn set_unmerged(&self, name: &str) {
+        self.branches
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .unmerged
+            .insert(name.to_string());
+    }
+
+    /// The sample list: two local branches with `main` current, one remote.
+    pub fn sample_branches() -> Branches {
+        let day = 86_400;
+        let now = crate::model::fixture::NOW_MS / 1000;
+        let branch = |name: &str, remote: bool, current: bool, ago: i64, subject: &str| {
+            athena_core::git::Branch {
+                name: name.to_string(),
+                remote,
+                current,
+                committed: now - ago,
+                subject: subject.to_string(),
+            }
+        };
+        Branches {
+            branches: vec![
+                branch("main", false, true, 7_200, "Keep the header in step with git"),
+                branch("feature/search", false, false, day, "Search the whole thread"),
+                branch("fix/scroll-jump", false, false, 9 * day, "Hold the reading position"),
+                branch("origin/release", true, false, 3 * day, "Version 0.5.5"),
+            ],
+            default_branch: Some("main".to_string()),
+        }
+    }
+
+    /// Checks `name` out in the thread's fixture header, as a real checkout would show.
+    fn check_out(&self, session: &str, name: &str) -> Result<(), String> {
+        if let Some(why) = self
+            .branches
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .failure
+            .take()
+        {
+            return Err(why);
+        }
+        {
+            let mut branches = self.branches.lock().unwrap_or_else(|e| e.into_inner());
+            for b in &mut branches.list.branches {
+                b.current = b.name == name;
+            }
+        }
+        let known = self
+            .headers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(session)
+            .cloned()
+            .or_else(|| self.default_header(session));
+        if let Some(mut info) = known {
+            if let GitState::Repo(git) = &mut info.git {
+                git.branch = Some(name.to_string());
+                git.detached = false;
+                (git.upstream, git.ahead, git.behind) = (None, 0, 0);
+            }
+            self.set_header(session, info);
+        }
+        Ok(())
+    }
+
+    fn log_branch(&self, op: String) {
+        self.branches.lock().unwrap_or_else(|e| e.into_inner()).ops.push(op);
     }
 
     /// The next push fails with `why`.
@@ -3239,6 +3414,38 @@ impl Backend for FixtureBackend {
             Some(why) => Err(why),
             None => Ok("Pushed the branch.".to_string()),
         }
+    }
+
+    fn branches(&self, session: &str) -> Result<Branches, String> {
+        self.log_branch(format!("list {session}"));
+        Ok(self.branches.lock().unwrap_or_else(|e| e.into_inner()).list.clone())
+    }
+
+    fn switch_branch(&self, session: &str, name: &str, remote: bool) -> Result<(), String> {
+        let kind = if remote { "switch-remote" } else { "switch" };
+        self.log_branch(format!("{kind} {session} {name}"));
+        let local = match name.split_once('/') {
+            Some((_, local)) if remote => local,
+            _ => name,
+        };
+        self.check_out(session, local)
+    }
+
+    fn create_branch(&self, session: &str, name: &str, base: Option<&str>) -> Result<(), String> {
+        let from = base.map(|b| format!(" from {b}")).unwrap_or_default();
+        self.log_branch(format!("create {session} {name}{from}"));
+        self.check_out(session, name)
+    }
+
+    fn delete_branch(&self, session: &str, name: &str, force: bool) -> Result<(), DeleteError> {
+        let force_word = if force { " force" } else { "" };
+        self.log_branch(format!("delete {session} {name}{force_word}"));
+        let mut branches = self.branches.lock().unwrap_or_else(|e| e.into_inner());
+        if !force && branches.unmerged.contains(name) {
+            return Err(DeleteError::NotMerged);
+        }
+        branches.list.branches.retain(|b| b.name != name);
+        Ok(())
     }
 
     fn set_editor(&self, editor: Editor) {

@@ -93,8 +93,8 @@ The menu at the thread's title (above the conversation) has **Rename thread**, *
   with the thread's folder, branch, model, and **Open in** to open the
   folder in your editor (`Ctrl+O`). The arrow beside it lists every editor found on this PC and
   File Explorer, to open the folder in another one this once (see
-  [Your editor](panes.md#your-editor)). Each editor is shown with its own logo, the one of the
-  program installed on your PC; one whose icon cannot be read has a code symbol instead.
+  [Your editor](panes.md#your-editor)). Each editor is shown with its logo; one without a logo has
+  a code symbol instead.
   The card opens in two steps: the folder and **Open in** show at once, the branch, **Push** and
   **Changes** a moment later, when git has answered (a second or two in a big repository). The
   branch rows you saw last time in that folder stay on screen, faded, until the new ones arrive;
@@ -107,6 +107,25 @@ The menu at the thread's title (above the conversation) has **Rename thread**, *
   - **Requests** is how many model requests the thread has made (`100`). The tooltip says what is
     counted: the thread's own requests, its subagents' and the background review's included.
     There is no maximum; the provider's daily limit is on the **Usage** page.
+- **Switching branches:** click the branch row of the details card (its name or its arrow). A list
+  opens with a filter field on top, your local branches and then the remote ones, most recently
+  committed first, each with the age and subject of its last commit; the current one has a tick. A
+  remote branch that a local one already follows is not listed twice. The button beside the field
+  (`Ctrl+Shift+I`) shows **All**, **Local** or **Remote** branches.
+  - `Enter` or a click checks the branch out. A remote branch gets a local branch of the same name
+    that follows it. If you already have a local branch of that name, that branch is checked out
+    as it is (its own commits stay; it is not moved to the remote's), and set to follow the remote
+    one only if it follows nothing yet.
+    Uncommitted changes go along with you; when git refuses because they would be overwritten,
+    nothing changes and git's message shows under the row (Athena never stashes or forces).
+  - Type a name no branch has to get **Create branch** `name`, from where you are now (spaces
+    become dashes). Its **from main** button (or `Ctrl+Enter`) starts it from the default branch
+    instead; such a branch does not follow the default branch.
+  - To delete a local branch other than the current one, use the bin on its row or
+    `Ctrl+Shift+Backspace`. If it holds commits no other branch has, Athena asks before it deletes it
+    anyway. Remote branches are not deleted.
+  - While a turn runs in the thread the row says **turn running** and cannot be opened: the agent's
+    files would change under it.
 - **What a turn used:** under the last reply of a turn Athena writes the turn's tokens. A turn of
   one request reads `12.3k in, 480 out` (the same number as **Context**); a longer one reads
   `6.3M sent in total over 37 requests, 76k out`, because every request sends the whole

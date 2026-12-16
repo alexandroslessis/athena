@@ -73,6 +73,7 @@ fn rig_full(
         crate::theme::apply_theme(ThemeChoice::T3Dark, cx);
         crate::keymap::bind(cx);
         super::header::bind(cx);
+        super::branch_menu::bind(cx);
     });
     let mut snapshot = fixture::snapshot();
     let backend = FixtureBackend::new(snapshot.clone());
@@ -1349,6 +1350,43 @@ mod core_backend {
         (core, record.id)
     }
 
+    #[core::prelude::v1::test]
+    fn the_switch_and_create_calls_refuse_a_folder_that_is_no_repository_of_the_threads() {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let config_dir = tempdir().unwrap();
+        let work = tempdir().unwrap();
+        let repo = work.path().join("repo");
+        std::fs::create_dir(&repo).unwrap();
+        for args in [
+            &["init", "-q", "-b", "main"][..],
+            &["config", "user.email", "t@example.invalid"],
+            &["config", "user.name", "t"],
+            &["commit", "-q", "--allow-empty", "-m", "one"],
+            &["branch", "other"],
+        ] {
+            assert!(athena_core::git::git(&repo, args).0, "{args:?}");
+        }
+        let (core, id) = core_with_thread(&repo, config_dir.path(), &runtime);
+        let backend = CoreBackend::new(core.clone());
+        assert_eq!(backend.branches(&id).unwrap().branches.len(), 2);
+        backend.switch_branch(&id, "other", false).unwrap();
+        backend.create_branch(&id, "third", Some("main")).unwrap();
+        assert_eq!(athena_core::git::git_line(&repo, &["symbolic-ref", "--short", "HEAD"]), "third");
+        backend.delete_branch(&id, "other", false).unwrap();
+        assert!(backend.branches("nope").is_err());
+        std::fs::remove_dir_all(&repo).unwrap();
+        assert!(backend.switch_branch(&id, "main", false).is_err());
+        drop(backend);
+        drop(core);
+        drop(runtime);
+        drop(work);
+        drop(config_dir);
+    }
+
     /// CP10.8: the record stage answers what the store has and leaves git for the second stage,
     /// which gives what the one-step read gave.
     #[core::prelude::v1::test]
@@ -2612,6 +2650,202 @@ mod details {
             }
             rig.press("escape");
         }
+    }
+
+    // --- the branch selector (CP11.3) ------------------------------------------------------------
+
+    fn menu_of(rig: &mut Rig) -> Option<Entity<crate::thread::branch_menu::BranchMenu>> {
+        let card = card_entity(rig);
+        rig.cx.update(|cx| card.read(cx).branch_menu().cloned())
+    }
+
+    /// The names of the list's rows, the create row as `+name`.
+    fn listed(rig: &mut Rig) -> Vec<String> {
+        use crate::thread::branch_menu::Entry;
+        let menu = menu_of(rig).expect("an open list");
+        rig.cx.update(|cx| {
+            menu.read(cx)
+                .rows(cx)
+                .into_iter()
+                .map(|row| match row {
+                    Entry::Branch(b) => b.name,
+                    Entry::Create(name) => format!("+{name}"),
+                })
+                .collect()
+        })
+    }
+
+    fn shown_branch(rig: &mut Rig) -> String {
+        let thread = rig.thread();
+        rig.cx.update(|cx| match thread.read(cx).header().map(|h| &h.git) {
+            Some(GitState::Repo(g)) => g.branch_label(),
+            other => format!("{other:?}"),
+        })
+    }
+
+    #[core::prelude::v1::test]
+    fn both_parts_of_the_branch_row_open_the_list_and_escape_closes_it() {
+        let mut rig = rig_card(LARGE, None);
+        for part in ["details-branch", "details-branch-chevron"] {
+            assert!(menu_of(&mut rig).is_none());
+            rig.click(part);
+            assert_eq!(
+                listed(&mut rig),
+                ["main", "feature/search", "fix/scroll-jump", "origin/release"],
+                "{part}"
+            );
+            let l = rig.layout();
+            l.get("branch-menu").expect("the list is drawn");
+            assert!(l.bounds("branch-menu").top() >= l.bounds("details-branch").bottom());
+            rig.press("escape");
+            assert!(menu_of(&mut rig).is_none(), "{part}: Escape");
+            assert!(rig.layout().get("branch-menu").is_err());
+        }
+        // A second click on the row closes it too.
+        rig.click("details-branch");
+        rig.click("details-branch");
+        assert!(menu_of(&mut rig).is_none());
+    }
+
+    #[core::prelude::v1::test]
+    fn the_filter_narrows_offers_to_create_and_cycles_local_and_remote() {
+        let mut rig = rig_card(LARGE, None);
+        rig.click("details-branch");
+        // The field has the keyboard.
+        rig.type_text("sea");
+        assert_eq!(listed(&mut rig), ["feature/search", "+sea"]);
+        rig.press("ctrl-shift-i");
+        assert_eq!(listed(&mut rig), ["feature/search", "+sea"], "local");
+        rig.press("ctrl-shift-i");
+        assert_eq!(listed(&mut rig), ["+sea"], "remote");
+        rig.press("ctrl-shift-i");
+        // A branch's whole name offers no new one.
+        rig.press("ctrl-a");
+        rig.type_text("main");
+        assert_eq!(listed(&mut rig), ["main"]);
+        assert_eq!(rig.backend.branch_ops(), ["list t1"]);
+    }
+
+    #[core::prelude::v1::test]
+    fn enter_checks_the_branch_out_and_the_card_and_the_diff_read_again() {
+        let mut rig = rig_card(LARGE, None);
+        ws_call(&mut rig, |ws, cx| ws.toggle_right_panel(cx));
+        resize(&mut rig, (2400., 1080.));
+        let before = rig.backend.diffs().reads.len();
+        rig.click("details-branch");
+        rig.press("down");
+        rig.press("enter");
+        assert_eq!(
+            rig.backend.branch_ops(),
+            ["list t1", "switch t1 feature/search"]
+        );
+        assert!(menu_of(&mut rig).is_none());
+        assert_eq!(shown_branch(&mut rig), "feature/search");
+        assert!(rig.backend.diffs().reads.len() > before, "the diff read again");
+        // The current branch: nothing to do.
+        rig.click("details-branch");
+        let ops = rig.backend.branch_ops().len();
+        rig.type_text("feature/search");
+        rig.press("enter");
+        assert_eq!(rig.backend.branch_ops().len(), ops);
+        assert!(menu_of(&mut rig).is_none());
+    }
+
+    #[core::prelude::v1::test]
+    fn a_refused_checkout_says_why_under_the_row_and_changes_nothing() {
+        let mut rig = rig_card(LARGE, None);
+        rig.backend.fail_switch(
+            "error: Your local changes to the following files would be overwritten by checkout:\n\ta.txt",
+        );
+        rig.click("details-branch");
+        rig.press("down");
+        rig.press("enter");
+        assert_eq!(shown_branch(&mut rig), "main");
+        let l = rig.layout();
+        l.get("details-branch-error").expect("the message");
+        let mut check = l.check();
+        check
+            .inside("details-branch-error", "thread-details")
+            .inside("details-branch-error", "details-git");
+        check.assert();
+        rig.click("details-branch-error-close");
+        assert!(rig.layout().get("details-branch-error").is_err());
+    }
+
+    #[core::prelude::v1::test]
+    fn a_new_branch_is_made_from_head_or_from_the_default() {
+        let mut rig = rig_card(LARGE, None);
+        rig.click("details-branch");
+        rig.type_text("try this");
+        assert_eq!(listed(&mut rig), ["+try-this"]);
+        rig.press("enter");
+        assert_eq!(shown_branch(&mut rig), "try-this");
+        rig.click("details-branch");
+        rig.type_text("second");
+        rig.press("ctrl-enter");
+        rig.click("details-branch");
+        rig.type_text("third");
+        rig.click("branch-from-default");
+        let ops = rig.backend.branch_ops();
+        assert!(ops.contains(&"create t1 try-this".to_string()), "{ops:?}");
+        assert!(ops.contains(&"create t1 second from main".to_string()), "{ops:?}");
+        assert!(ops.contains(&"create t1 third from main".to_string()), "{ops:?}");
+    }
+
+    #[core::prelude::v1::test]
+    fn delete_takes_other_local_branches_and_forces_only_after_a_confirm() {
+        let mut rig = rig_card(LARGE, None);
+        rig.backend.set_unmerged("fix/scroll-jump");
+        rig.click("details-branch");
+        // The current branch and a remote one are never deleted.
+        rig.press("ctrl-shift-backspace");
+        rig.press("up");
+        rig.press("ctrl-shift-backspace");
+        assert_eq!(rig.backend.branch_ops(), ["list t1"]);
+        rig.press("down");
+        rig.press("down");
+        rig.press("ctrl-shift-backspace");
+        assert_eq!(
+            listed(&mut rig),
+            ["main", "fix/scroll-jump", "origin/release"]
+        );
+        // The unmerged one asks first; Enter answers nothing meanwhile.
+        rig.press("ctrl-shift-backspace");
+        let menu = menu_of(&mut rig).unwrap();
+        let asked = rig.cx.update(|cx| menu.read(cx).confirming().map(str::to_string));
+        assert_eq!(asked.as_deref(), Some("fix/scroll-jump"));
+        rig.press("enter");
+        assert!(menu_of(&mut rig).is_some());
+        rig.click("branch-confirm-force");
+        assert_eq!(listed(&mut rig), ["main", "origin/release"]);
+        assert_eq!(
+            rig.backend.branch_ops(),
+            [
+                "list t1",
+                "delete t1 feature/search",
+                "delete t1 fix/scroll-jump",
+                "delete t1 fix/scroll-jump force",
+            ]
+        );
+    }
+
+    #[core::prelude::v1::test]
+    fn a_running_turn_keeps_the_branch_and_says_why() {
+        let mut rig = rig_card(LARGE, None);
+        rig.click("details-branch");
+        rig.backend.emit(CoreEvent::TurnStarted {
+            session_id: "t1".into(),
+            admission_id: "a".into(),
+        });
+        rig.settle();
+        assert!(menu_of(&mut rig).is_none(), "the open list goes");
+        let l = rig.layout();
+        let name = l.get("details-branch").unwrap().label.clone().unwrap();
+        assert_eq!(name, "Branch main (not available: a turn is running)");
+        l.get("details-branch-note").expect("turn running");
+        rig.click("details-branch");
+        assert!(menu_of(&mut rig).is_none());
+        assert!(rig.backend.branch_ops().iter().all(|op| op == "list t1"));
     }
 
 }

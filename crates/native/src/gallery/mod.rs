@@ -188,6 +188,7 @@ register_stories![
     thread::TOOLS_FOOTER,
     header::THREAD_HEADER,
     details::THREAD_DETAILS,
+    details::BRANCH_SELECTOR,
     panel::PANEL_DIFF,
     panel::PANEL_DIFF_DIVIDER,
     panel_files::PANEL_FILES,

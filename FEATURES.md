@@ -52,7 +52,11 @@ OpenAI-compatible endpoint (a local server such as Ollama, LM Studio or llama.cp
   with its tokens per second (Phase 10, CP10.1). The card opens in two steps (Phase 10, CP10.8):
   the folder, the **Open in** row and the context from the thread's record at once, the git rows
   when git answers (the folder's last state, faded, until then); every editor found shows its
-  logo, t3code's, in the button and the menu alike (a code symbol for one t3code has none for). **Check for updates** (Settings > About; nothing
+  logo, t3code's, in the button and the menu alike (a code symbol for one t3code has none for). **Branch selector** (CP11.3): the card's branch row is a split row that opens
+  a list as Zed's branch picker: a filter, local then remote branches with their last commit, checkout
+  (git decides about uncommitted changes and its message shows under the row), create from `HEAD` or
+  the default branch, delete (forced only after a confirm); closed while a turn runs in the thread.
+  **Check for updates** (Settings > About; nothing
   runs by itself): asks GitHub's latest release of the repository, shows its notes, downloads the
   installer into the data folder's `updates/` with a progress bar, checks it against the release's
   SHA-256 file (a mismatch or a failed download leaves nothing behind), and on a second question

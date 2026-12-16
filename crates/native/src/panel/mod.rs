@@ -294,10 +294,17 @@ impl RightPanel {
     fn subscribe_thread(&mut self, cx: &mut Context<Self>) {
         self.thread_subscription = self.thread.as_ref().map(|thread| {
             cx.subscribe(thread, |this, _, event: &ThreadEvent, cx| {
-                if matches!(event, ThreadEvent::TurnEnded) {
-                    this.diff.update(cx, |d, cx| d.invalidate(cx));
-                    // The turn may have made or removed files.
-                    this.files.update(cx, |f, cx| f.refresh_if_stale(cx));
+                match event {
+                    ThreadEvent::TurnEnded => {
+                        this.diff.update(cx, |d, cx| d.invalidate(cx));
+                        // The turn may have made or removed files.
+                        this.files.update(cx, |f, cx| f.refresh_if_stale(cx));
+                    }
+                    ThreadEvent::CheckoutChanged => {
+                        this.diff.update(cx, |d, cx| d.invalidate(cx));
+                        this.files.update(cx, |f, cx| f.refresh(cx));
+                    }
+                    _ => {}
                 }
             })
         });

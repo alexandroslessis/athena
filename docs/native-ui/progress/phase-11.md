@@ -364,3 +364,181 @@ Tests (`CARGO_TARGET_DIR=target/claude`):
   `thread-t3-dark` and `thread-navigator-t3-dark` (not reported as different, as in CP11.1); put
   back.
   Rerun: `native check: all ok` (tests, snapshots, names, docs).
+
+## CP11.3 — The branch selector in the thread details
+Model: Sonnet 5.5 (subagent)
+
+### What changed
+
+1. **Core** (`crates/core/src/git.rs`): `branches` (current first, then newest commit; then the
+   remote ones; a remote branch a local one tracks is left out, as Zed does; with the default
+   branch), `switch_branch`, `create_branch`, `delete_branch` (`DeleteError::NotMerged`). Every
+   call goes through `GIT_TIMEOUT`; a name starting with `-` is refused before git sees it, a new
+   name is checked with `git check-ref-format`, a refusal carries git's stderr with URL
+   credentials masked.
+2. **Backend seam** (`model/backend.rs`): the four calls, on the thread's folder (a scratch folder
+   is refused); switch and create are refused while a turn runs. The fixture logs them.
+3. **The row** (`thread/details.rs`): a split row like "Open in"; both parts open the list. While a
+   turn runs it says "turn running" and opens nothing; during a checkout "Switching to x…"; a
+   refused checkout's message is under it, with a dismiss button.
+4. **Reusable for CP11.4** (`thread/selector.rs`): `split_row` (now also "Open in"'s), `popover`,
+   `panel`. Nothing built for CP11.4 itself.
+5. **The list** (`thread/branch_menu.rs`): filter, All / Local / Remote (`Ctrl+Shift+I`, kept for
+   the run), Enter / click, "Create branch x" with a "from main" button (`Ctrl+Enter`), delete
+   (bin or `Ctrl+Shift+Backspace`), forced only from the question a not-merged refusal asks.
+6. **Refresh:** `ThreadModel::checkout_changed` reads the header again and emits
+   `ThreadEvent::CheckoutChanged`; the panel reads the diff and the file tree again.
+
+### Deviations from Zed
+
+- No code copied (`git_ui` is GPL); behaviour, words and keys only.
+- No `Ctrl+Alt+Shift+Backspace`: the plan allows a forced delete only after a second confirm.
+- The force-delete question is in the list, not a dialog.
+- "from <default>" uses the local default branch (else `origin`'s) with `--no-track`.
+- A remote branch whose name a local branch already has: that branch is switched to as it is and
+  set to track the remote one only when it tracks nothing (Zed sets the upstream in every case and
+  before the checkout; here after it, so a refused checkout changes nothing, and an upstream the
+  user chose is kept; changed in the review).
+
+Q3, Q4, Q6 and Q7 do not touch this checkpoint.
+
+### Tests
+
+- `cargo build --workspace --locked`: ok.
+- `cargo test -p athena_core`: 286 passed, 2 ignored (the first run failed
+  `usage_counts_generation_speed_and_the_quota`, the flaky test CP11.1 noted; the rerun passed).
+- `scripts/native/check.ps1`: layout tests, names and docs checks pass; snapshots as below. After
+  that run one layout assertion was added to `gallery/details.rs` (the open list is inside the
+  story's frame); `gallery::details` rerun: 8 passed.
+- New: core tests on scratch repositories (order, carried and refused switch, remote tracking,
+  create from HEAD and the default, delete and force, option-like names); the list's rows (unit);
+  card tests (open and Escape, filter, switch and the diff reading again, refused message, create,
+  delete and confirm, running turn); a real-core backend test; the `branch-selector` story test.
+
+### Snapshot differences (not accepted)
+
+In `C:\Users\alexandros\repos\athena-n11\target\claude\snapshots\`:
+
+- `thread-details-t3-light` (33905 px; expected: the branch row has a chevron): `thread-details-t3-light.diff.png`, `.actual.png`
+- `thread-details-t3-dark` (34075 px; the same): `thread-details-t3-dark.diff.png`, `.actual.png`
+- `branch-selector-t3-light` (new story; states open, hover-label, hover-chevron, running, refused, create, confirm, empty): `branch-selector-t3-light.actual.png`
+- `branch-selector-t3-dark` (new): `branch-selector-t3-dark.actual.png`
+
+No image was looked at by the implementer.
+
+### For the reviewer
+
+- The new story's images are unseen: check that the open list is not clipped and that the states
+  read well.
+- A turn that starts between the click and git's run: the backend asks `is_running` just before
+  the checkout, not under a lock.
+- Only this thread's turn blocks a switch (the plan's words); another thread running in the same
+  folder does not.
+- A checkout killed at `GIT_TIMEOUT` (a very large tree) can leave `index.lock` behind.
+- A clicked row while "Switching to…" is shown opens nothing but may take the focus until the next
+  click.
+- The diff and file tree are told only of checkouts made here; one made elsewhere refreshes the
+  header (the `HEAD` watch), as before.
+- The user guide's sentence on editor logos still spoke of the programs' own icons (left over from
+  CP11.2): corrected in the same paragraph.
+
+### Checklist for the user
+
+1. Open a thread in a repository: the details card's branch row has an arrow. Click the name or the
+   arrow: the list opens, the current branch ticked. `Esc` closes it.
+2. Pick another branch: the row, the header, the diff and the files follow.
+3. Change a file that differs between two branches, then switch: git's message appears under the
+   row and nothing changes.
+4. Type a new name: **Create branch** (and **from main**). Delete it again with the bin; a branch
+   with its own commits asks first.
+5. While the agent works: the row says **turn running** and does not open.
+
+### Visual check (Haiku 5.5)
+- thread-details-t3-light: expected — the branch row of each card has its chevron at the right end, aligned with "Open in"'s chevron; the diff marks only the chevrons and the long-branch row (top-left card, middle-left card), nothing else moved.
+- thread-details-t3-dark: expected — the same layout in dark; the chevron and the orange "detached HEAD" row read well on the dark card; no clipping.
+- branch-selector-t3-light: unexpected — the list box (left edge about 65px left of the trigger row, roughly x 25 to 300 against the trigger's 92 to 306) is offset from its trigger, and an empty second frame runs about 60px below the last row (y 262 to 320). The states themselves (current mark, filter, create, error, force delete, empty) read clearly.
+- branch-selector-t3-dark: unexpected — the same offset and the empty frame below the list as in the light theme; the states read clearly.
+
+### Review (Opus 5.5)
+
+Verdict: **accepted**, with the fixes below. `main` had not moved; no merge. `/code-review` was not
+run (it reviewed committed history last time, not the working tree); the pass below is by hand.
+
+Data safety:
+
+- **Fixed: an existing local branch's upstream was replaced.** Picking `origin/x` when a local `x`
+  exists switched to `x` (unchanged: no reset, no move, its commits kept; Zed does the same
+  `checkout`) and then always ran `git branch --set-upstream-to=origin/x x`, so a branch that
+  followed `upstream/x` was silently made to follow `origin/x`. Now the upstream is set only when
+  the branch follows nothing (`branch.x.merge` unset); a chosen upstream is kept. Zed sets it in
+  every case; this is the stricter reading of "a local branch is switched to unchanged". Tested
+  (a local branch with its own commit and another upstream: same tip, same upstream after the
+  switch). The user guide says so.
+- **Fixed: a checkout killed at 30 s.** `git switch` ran under `GIT_TIMEOUT` (30 s); a large
+  checkout on Windows can take longer, and a kill half way leaves the tree between two branches
+  and `.git/index.lock`. Switch and create now run under `CHECKOUT_TIMEOUT` (10 min; still
+  limited, so a hung git ends), and a timeout's message says to run `git status` and when to
+  delete `index.lock`. Every other git call keeps `GIT_TIMEOUT`. A deviation from the plan's
+  wording ("every git call with `GIT_TIMEOUT`") for the plan's intent.
+- Checked and right: a name starting with `-` is refused before git (switch, create, delete; the
+  list never offers one); new names go through `check-ref-format refs/heads/<name>`; delete passes
+  `--`; force only from the confirm a `NotMerged` refusal opens (`Ctrl+Shift+Backspace` never
+  forces); the current branch is not offered and git refuses it (and a branch checked out in
+  another worktree) anyway; a refused switch or create leaves `HEAD`, the files and the refs as
+  they were (tests: conflicting change, remote branch refused with no local branch left); every
+  call runs in `background_spawn`, never on a tokio worker or the UI thread; a scratch folder and
+  a missing folder are refused; a non-repository has no branch row (git rows only for
+  `GitState::Repo`), and `branches` errs outside one (tested).
+- Edges left as git has them: from a detached `HEAD` a switch goes ahead and git warns that
+  commits on no branch are left behind (reachable from the reflog; Zed does the same); on an
+  unborn branch the list is empty and create is whatever `git switch -c` says. Remote names with
+  a `/` in the remote's own name split at the first `/`, as Zed's.
+
+The implementer's doubts, judged:
+
+- A turn starting between the click and git (the backend's `is_running` is not under a lock):
+  real but a window of one `git switch`; the row is closed while a turn runs, and git's checkout
+  never drops uncommitted work. Left, noted for the user.
+- Another thread running a turn in the same folder does not block: the plan says "a turn running
+  in the thread". Left; a candidate for GAPS if it bites.
+- `index.lock` after a timeout: fixed as above (longer limit, message).
+
+The plan's five steps: (1) filter, local then remote by commit date, subject and age, current
+ticked, All / Local / Remote toggle (`Ctrl+Shift+I`): `branches`, `entries`; (2) `git switch`,
+remote makes a tracking branch, refusal's message under the row (`details-branch-error`), no
+stash or force; (3) "Create branch x" when the text names none, "from main" (`Ctrl+Enter`), delete
+for other local branches with the forced one behind a second confirm; (4) typed core calls in
+`git.rs`, blocking off the async workers, the row closed and saying "turn running" during a turn;
+(5) after a switch `ThreadModel::checkout_changed` re-reads the header and emits
+`CheckoutChanged`, on which the right panel re-reads the diff and the file tree (tested with the
+fixture). `selector.rs` (`split_row`, `popover`, `panel`) is generic and already used by "Open
+in", so CP11.4 can reuse it.
+
+The visual check's "unexpected", looked at full size:
+
+- The list's offset is by design: it is anchored at the row's right edge (`Anchor::TopRight`, as
+  "Open in"'s menu) and is 360 px wide, wider than the 280 px card, so it reaches left past the
+  card; the card sits at the window's right edge, where a left-anchored list would run off it.
+- **Fixed: the "empty second frame"** was the card itself, stretched to the story frame's
+  `min_h` (flex's default `align-items: stretch`). The frame is `items_start` now; a layout
+  assertion checks the card ends above the open list. Looked at again in both themes: the card
+  has its own height and the list lies over it.
+
+Ground rules: no dependency, no copied Zed code (GPL; behaviour and words only, said in
+`branch_menu.rs`'s header), no `sessions.db` change, views reach git only through `Backend`,
+t3code cited in `selector.rs`, names and docs checks pass.
+
+Tests (`CARGO_TARGET_DIR=target/claude`):
+
+- `cargo build --workspace --locked`: ok. `athena_core`: 286 passed, 2 ignored. `athena-acp`: 90
+  + 68 passed.
+- `scripts/native/check.ps1`, first run: the tests failed once on
+  `composer::real_tests::a_model_and_a_mode_picked_during_a_turn_apply_from_the_next_turn_on_a_real_core`
+  (the footer read "mock" once); not in this diff, passed 3 of 3 alone: flaky under load, noted.
+  Snapshots: `thread-details-t3-light` / `-dark` (33905 / 34075 px, the same as the
+  implementer's, called expected) and the new `branch-selector-t3-light` / `-dark` (after the
+  fix, looked at here): accepted with `UPDATE_SNAPSHOTS=1`. The update rewrote `thread-t3-dark`
+  and `thread-navigator-t3-dark` again; put back. Why: with `UPDATE_SNAPSHOTS=1` the test saves
+  every story's image without comparing, and those two render within the per-channel tolerance
+  (8) but not byte for byte, so their files change though nothing differs.
+- Rerun: `native check: all ok` (tests, snapshots, names, docs).

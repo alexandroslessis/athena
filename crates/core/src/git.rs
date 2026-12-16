@@ -194,6 +194,239 @@ pub fn checkout(cwd: &Path) -> Option<Checkout> {
     })
 }
 
+/// `git args` in `cwd`, for a command that changes something: its output, or what git said on
+/// stderr (credentials in URLs masked) so the user can be told why it refused. `english` asks for
+/// git's untranslated messages, for the one answer this module reads (a branch "not fully merged").
+fn git_checked(cwd: &Path, args: &[&str], english: bool) -> Result<String, String> {
+    git_checked_within(cwd, args, english, GIT_TIMEOUT)
+}
+
+/// How long a checkout (`git switch`) may run: it rewrites the working tree, which in a large
+/// repository on Windows (an antivirus scanning every file) can take longer than [`GIT_TIMEOUT`],
+/// and a checkout killed half way leaves the tree between two branches and `index.lock` behind.
+/// Still limited, so a git that hangs does not hold the card for ever.
+pub const CHECKOUT_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// [`git_checked`] for a command that rewrites the working tree: [`CHECKOUT_TIMEOUT`], and a
+/// timeout that says what may be left behind.
+fn git_checkout(cwd: &Path, args: &[&str]) -> Result<(), String> {
+    git_checked_within(cwd, args, false, CHECKOUT_TIMEOUT).map(drop).map_err(|why| {
+        if why.starts_with("git did not answer") {
+            format!(
+                "{why}. The checkout may be half done: run `git status` in the folder, and if \
+                 git says another git process seems to be running, delete `.git/index.lock`."
+            )
+        } else {
+            why
+        }
+    })
+}
+
+fn git_checked_within(
+    cwd: &Path,
+    args: &[&str],
+    english: bool,
+    limit: Duration,
+) -> Result<String, String> {
+    let mut command = Command::new("git");
+    command
+        .args(args)
+        .current_dir(cwd)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_OPTIONAL_LOCKS", "0");
+    if english {
+        command.env("LC_ALL", "C").env("LANGUAGE", "C");
+    }
+    match run_limited(&mut command, limit) {
+        Ran::Exited(true, out, _) => Ok(out),
+        Ran::Exited(false, out, err) => {
+            let why = [err.trim(), out.trim()]
+                .into_iter()
+                .find(|text| !text.is_empty())
+                .unwrap_or("git failed")
+                .to_string();
+            Err(crate::git_review::mask_credentials(&why))
+        }
+        Ran::TimedOut => Err(format!(
+            "git did not answer within {} s and was stopped",
+            limit.as_secs()
+        )),
+        Ran::NotStarted(reason) => Err(format!("git could not be started: {reason}")),
+    }
+}
+
+/// One branch of a repository, as the branch selector lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Branch {
+    /// `main`, `feature/x`; a remote one with its remote (`origin/feature/x`).
+    pub name: String,
+    /// A remote-tracking branch (`refs/remotes/`).
+    pub remote: bool,
+    /// The branch `HEAD` is on.
+    pub current: bool,
+    /// When its last commit was made (unix seconds) and that commit's subject.
+    pub committed: i64,
+    pub subject: String,
+}
+
+/// The branches of a repository.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Branches {
+    /// The local ones (the current one first, then by last commit, newest first), then the remote
+    /// ones (newest first). A remote branch that a local one tracks is left out, as in Zed.
+    pub branches: Vec<Branch>,
+    /// The repository's default branch (`main`), when it has one that exists.
+    pub default_branch: Option<String>,
+}
+
+/// Every local and remote-tracking branch of the repository `cwd` is in. Blocking.
+pub fn branches(cwd: &Path) -> Result<Branches, String> {
+    const FORMAT: &str = "--format=%(HEAD)%00%(refname)%00%(upstream)%00%(symref)%00\
+                          %(committerdate:unix)%00%(contents:subject)";
+    let out = git_checked(cwd, &["for-each-ref", FORMAT, "refs/heads", "refs/remotes"], false)?;
+    let mut found = Vec::new();
+    let mut tracked = std::collections::HashSet::new();
+    for line in out.lines() {
+        let fields: Vec<&str> = line.splitn(6, '\0').collect();
+        let [head, reference, upstream, symref, committed, subject] = fields[..] else {
+            continue;
+        };
+        // `origin/HEAD` names another branch.
+        if !symref.is_empty() {
+            continue;
+        }
+        let (name, remote) = if let Some(name) = reference.strip_prefix("refs/heads/") {
+            if !upstream.is_empty() {
+                tracked.insert(upstream.to_string());
+            }
+            (name, false)
+        } else if let Some(name) = reference.strip_prefix("refs/remotes/") {
+            (name, true)
+        } else {
+            continue;
+        };
+        found.push(Branch {
+            name: name.to_string(),
+            remote,
+            current: head == "*",
+            committed: committed.parse().unwrap_or(0),
+            subject: subject.to_string(),
+        });
+    }
+    found.retain(|b| !(b.remote && tracked.contains(&format!("refs/remotes/{}", b.name))));
+    found.sort_by(|a, b| {
+        (a.remote, !a.current, std::cmp::Reverse(a.committed), &a.name).cmp(&(
+            b.remote,
+            !b.current,
+            std::cmp::Reverse(b.committed),
+            &b.name,
+        ))
+    });
+    Ok(Branches {
+        branches: found,
+        default_branch: default_branch(cwd).filter(|name| default_ref(cwd, name).is_some()),
+    })
+}
+
+fn ref_exists(cwd: &Path, reference: &str) -> bool {
+    git(cwd, &["show-ref", "--verify", "--quiet", reference]).0
+}
+
+/// The full ref a new branch "from `name`" starts at: the local branch, else `origin`'s.
+fn default_ref(cwd: &Path, name: &str) -> Option<String> {
+    [
+        format!("refs/heads/{name}"),
+        format!("refs/remotes/origin/{name}"),
+    ]
+    .into_iter()
+    .find(|reference| ref_exists(cwd, reference))
+}
+
+/// A branch name may come from a repository or be typed: one that git would read as an option is
+/// never passed on.
+fn not_an_option(name: &str) -> Result<(), String> {
+    if name.is_empty() || name.starts_with('-') {
+        return Err(format!("\"{name}\" is not a valid branch name."));
+    }
+    Ok(())
+}
+
+/// Checks `name` out (`git switch`, so git decides about uncommitted changes: it carries them
+/// along, or refuses and changes nothing). A `remote` branch (`origin/x`) is checked out as the
+/// local branch `x`, made to track it if there is none. An existing `x` is switched to as it is:
+/// never moved or reset to the remote's commit (its own commits stay), and made to track the
+/// remote one only when it tracks nothing yet (Zed sets the upstream in every case; an upstream
+/// the user chose is not replaced here). The upstream is set after the checkout, so a refused
+/// checkout changes nothing. Blocking.
+pub fn switch_branch(cwd: &Path, name: &str, remote: bool) -> Result<(), String> {
+    not_an_option(name)?;
+    let gone = || format!("The branch {name} no longer exists.");
+    if !remote {
+        if !ref_exists(cwd, &format!("refs/heads/{name}")) {
+            return Err(gone());
+        }
+        return git_checkout(cwd, &["switch", "--no-guess", name]);
+    }
+    let upstream = format!("refs/remotes/{name}");
+    if !ref_exists(cwd, &upstream) {
+        return Err(gone());
+    }
+    let local = name.split_once('/').map(|(_, local)| local).ok_or_else(gone)?;
+    not_an_option(local)?;
+    if ref_exists(cwd, &format!("refs/heads/{local}")) {
+        git_checkout(cwd, &["switch", "--no-guess", local])?;
+        let tracks = format!("branch.{local}.merge");
+        if git(cwd, &["config", "--get", &tracks]).1.trim().is_empty() {
+            let set = format!("--set-upstream-to={upstream}");
+            git_checked(cwd, &["branch", &set, "--", local], false)?;
+        }
+        Ok(())
+    } else {
+        git_checkout(cwd, &["switch", "-c", local, "--track", &upstream])
+    }
+}
+
+/// Makes the branch `name` and checks it out, from `HEAD`, or from the branch `base` (the default
+/// branch: the local one, else `origin`'s; the new branch does not track it). Blocking.
+pub fn create_branch(cwd: &Path, name: &str, base: Option<&str>) -> Result<(), String> {
+    not_an_option(name)?;
+    // `refs/heads/` in front, so the name cannot be read as anything else.
+    if name == "HEAD" || !git(cwd, &["check-ref-format", &format!("refs/heads/{name}")]).0 {
+        return Err(format!("\"{name}\" is not a valid branch name."));
+    }
+    let mut args = vec!["switch", "--no-track", "-c", name];
+    let start;
+    if let Some(base) = base {
+        start = default_ref(cwd, base).ok_or_else(|| format!("The branch {base} no longer exists."))?;
+        args.push(&start);
+    }
+    git_checkout(cwd, &args)
+}
+
+/// Why a branch was not deleted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DeleteError {
+    /// It holds commits that are on no other branch: only a forced delete removes it.
+    NotMerged,
+    Failed(String),
+}
+
+/// Deletes the local branch `name` (`git branch -d`; with `force`, `-D`). git refuses the branch
+/// that is checked out. Blocking.
+pub fn delete_branch(cwd: &Path, name: &str, force: bool) -> Result<(), DeleteError> {
+    not_an_option(name).map_err(DeleteError::Failed)?;
+    let flag = if force { "-D" } else { "-d" };
+    git_checked(cwd, &["branch", flag, "--", name], true)
+        .map(drop)
+        .map_err(|why| {
+            if !force && why.to_lowercase().contains("not fully merged") {
+                DeleteError::NotMerged
+            } else {
+                DeleteError::Failed(why)
+            }
+        })
+}
+
 /// The changed-file list's cap.
 const FILE_CAP: usize = 200;
 /// Untracked files whose lines are counted (`_UNTRACKED_SCAN_CAP`), and the size past which one
@@ -555,6 +788,176 @@ mod tests {
         assert_eq!(linked.head, Head::Branch("trunk".into()));
         assert_ne!(linked.git_dir, unborn.git_dir);
         assert!(linked.git_dir.join("HEAD").is_file(), "{linked:?}");
+    }
+
+    /// A scratch repository on `main` with one commit of `a.txt`.
+    fn scratch() -> (athena_testdir::TestDir, PathBuf) {
+        let dir = athena_testdir::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        std::fs::create_dir(&repo).unwrap();
+        assert!(git(&repo, &["init", "-q", "-b", "main"]).0);
+        for (key, value) in [
+            ("user.email", "t@example.invalid"),
+            ("user.name", "t"),
+            ("core.autocrlf", "false"),
+        ] {
+            git(&repo, &["config", key, value]);
+        }
+        commit(&repo, "a.txt", "one\n", "first", 1_000_000_000);
+        (dir, repo)
+    }
+
+    fn commit(repo: &Path, file: &str, text: &str, subject: &str, when: i64) {
+        std::fs::write(repo.join(file), text).unwrap();
+        assert!(git(repo, &["add", file]).0);
+        let date = format!("@{when} +0000");
+        let status = Command::new("git")
+            .args(["commit", "-q", "-m", subject])
+            .current_dir(repo)
+            .env("GIT_COMMITTER_DATE", &date)
+            .env("GIT_AUTHOR_DATE", &date)
+            .creation_flags(CREATE_NO_WINDOW)
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+
+    fn current(repo: &Path) -> String {
+        git_line(repo, &["symbolic-ref", "--short", "HEAD"])
+    }
+
+    fn names(found: &Branches) -> Vec<&str> {
+        found.branches.iter().map(|b| b.name.as_str()).collect()
+    }
+
+    #[test]
+    fn branches_are_the_current_one_then_the_newest_then_the_remotes() {
+        let (_dir, repo) = scratch();
+        for (name, when) in [("old", 1_100_000_000), ("new", 1_300_000_000)] {
+            git(&repo, &["switch", "-q", "-c", name, "main"]);
+            commit(&repo, &format!("{name}.txt"), "x", &format!("{name} work"), when);
+        }
+        git(&repo, &["switch", "-q", "main"]);
+        // Remote-tracking refs made by hand: `origin/main` is tracked by `main`, `origin/other`
+        // by nothing, `origin/HEAD` only names another.
+        git(&repo, &["remote", "add", "origin", "."]);
+        git(&repo, &["update-ref", "refs/remotes/origin/main", "main"]);
+        git(&repo, &["update-ref", "refs/remotes/origin/other", "old"]);
+        git(&repo, &["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
+        git(&repo, &["branch", "-q", "--set-upstream-to=origin/main", "main"]);
+        let found = branches(&repo).unwrap();
+        assert_eq!(names(&found), ["main", "new", "old", "origin/other"]);
+        assert!(found.branches[0].current && !found.branches[1].current);
+        assert!(found.branches[3].remote && !found.branches[0].remote);
+        assert_eq!(found.branches[1].subject, "new work");
+        assert_eq!(found.branches[1].committed, 1_300_000_000);
+        assert_eq!(found.default_branch.as_deref(), Some("main"));
+        let outside = athena_testdir::tempdir().unwrap();
+        assert!(branches(outside.path()).is_err());
+    }
+
+    #[test]
+    fn a_switch_carries_changes_or_is_refused_and_changes_nothing() {
+        let (_dir, repo) = scratch();
+        git(&repo, &["switch", "-q", "-c", "other"]);
+        commit(&repo, "a.txt", "two\n", "second", 1_100_000_000);
+        git(&repo, &["switch", "-q", "main"]);
+        // An untouched new file goes along.
+        std::fs::write(repo.join("new.txt"), "n").unwrap();
+        switch_branch(&repo, "other", false).unwrap();
+        assert_eq!(current(&repo), "other");
+        assert!(repo.join("new.txt").is_file());
+        switch_branch(&repo, "main", false).unwrap();
+        // A change the other branch would overwrite: refused, nothing moved.
+        std::fs::write(repo.join("a.txt"), "mine\n").unwrap();
+        let why = switch_branch(&repo, "other", false).unwrap_err();
+        assert!(why.contains("a.txt"), "{why}");
+        assert_eq!(current(&repo), "main");
+        assert_eq!(std::fs::read_to_string(repo.join("a.txt")).unwrap(), "mine\n");
+        assert!(switch_branch(&repo, "nothing", false).is_err());
+    }
+
+    #[test]
+    fn a_remote_branch_makes_a_local_one_that_tracks_it() {
+        let (_dir, repo) = scratch();
+        git(&repo, &["switch", "-q", "-c", "there"]);
+        commit(&repo, "a.txt", "two\n", "second", 1_100_000_000);
+        git(&repo, &["switch", "-q", "main"]);
+        git(&repo, &["remote", "add", "origin", "."]);
+        git(&repo, &["update-ref", "refs/remotes/origin/topic/x", "there"]);
+        // Refused: no local branch is left behind.
+        std::fs::write(repo.join("a.txt"), "mine\n").unwrap();
+        assert!(switch_branch(&repo, "origin/topic/x", true).is_err());
+        assert_eq!(current(&repo), "main");
+        assert!(!ref_exists(&repo, "refs/heads/topic/x"));
+        std::fs::write(repo.join("a.txt"), "one\n").unwrap();
+        switch_branch(&repo, "origin/topic/x", true).unwrap();
+        assert_eq!(current(&repo), "topic/x");
+        let upstream = || git_line(&repo, &["rev-parse", "--symbolic-full-name", "@{u}"]);
+        assert_eq!(upstream(), "refs/remotes/origin/topic/x");
+        // A local branch of that name that tracks nothing is switched to and tracks it.
+        git(&repo, &["update-ref", "refs/remotes/origin/there", "there"]);
+        switch_branch(&repo, "origin/there", true).unwrap();
+        assert_eq!(current(&repo), "there");
+        assert_eq!(upstream(), "refs/remotes/origin/there");
+        // A local branch with commits of its own and another upstream: switched to as it is,
+        // never moved to the remote's commit, its upstream kept.
+        git(&repo, &["switch", "-q", "main"]);
+        git(&repo, &["switch", "-q", "-c", "mine"]);
+        commit(&repo, "m.txt", "m", "my work", 1_200_000_000);
+        let tip = git_line(&repo, &["rev-parse", "mine"]);
+        git(&repo, &["update-ref", "refs/remotes/upstream/mine", "main"]);
+        git(&repo, &["update-ref", "refs/remotes/origin/mine", "there"]);
+        git(&repo, &["remote", "add", "upstream", "."]);
+        git(&repo, &["branch", "-q", "--set-upstream-to=upstream/mine", "mine"]);
+        git(&repo, &["switch", "-q", "main"]);
+        switch_branch(&repo, "origin/mine", true).unwrap();
+        assert_eq!(current(&repo), "mine");
+        assert_eq!(git_line(&repo, &["rev-parse", "mine"]), tip);
+        assert_eq!(upstream(), "refs/remotes/upstream/mine");
+    }
+
+    #[test]
+    fn a_branch_is_created_from_head_or_from_the_default() {
+        let (_dir, repo) = scratch();
+        git(&repo, &["switch", "-q", "-c", "side"]);
+        commit(&repo, "side.txt", "s", "side", 1_100_000_000);
+        create_branch(&repo, "from-head", None).unwrap();
+        assert_eq!(current(&repo), "from-head");
+        assert!(repo.join("side.txt").is_file());
+        create_branch(&repo, "from-main", Some("main")).unwrap();
+        assert_eq!(current(&repo), "from-main");
+        assert!(!repo.join("side.txt").exists());
+        assert_eq!(git_line(&repo, &["config", "branch.from-main.merge"]), "");
+        for bad in ["", "-f", "--discard-changes", "a..b", "HEAD", "x y", "@{-1}"] {
+            assert!(create_branch(&repo, bad, None).is_err(), "{bad}");
+        }
+        assert!(create_branch(&repo, "side", None).is_err(), "already there");
+        assert!(create_branch(&repo, "y", Some("nothing")).is_err());
+        assert_eq!(current(&repo), "from-main");
+    }
+
+    #[test]
+    fn delete_refuses_unmerged_work_until_forced_and_never_reads_a_name_as_an_option() {
+        let (_dir, repo) = scratch();
+        git(&repo, &["branch", "merged"]);
+        git(&repo, &["switch", "-q", "-c", "work"]);
+        commit(&repo, "w.txt", "w", "work", 1_100_000_000);
+        git(&repo, &["switch", "-q", "main"]);
+        delete_branch(&repo, "merged", false).unwrap();
+        assert_eq!(delete_branch(&repo, "work", false), Err(DeleteError::NotMerged));
+        assert!(ref_exists(&repo, "refs/heads/work"));
+        delete_branch(&repo, "work", true).unwrap();
+        assert!(!ref_exists(&repo, "refs/heads/work"));
+        assert!(matches!(
+            delete_branch(&repo, "main", true),
+            Err(DeleteError::Failed(_))
+        ));
+        // A ref that looks like an option (only plumbing can make one).
+        git(&repo, &["update-ref", "refs/heads/-D", "main"]);
+        assert!(delete_branch(&repo, "-D", false).is_err());
+        assert!(switch_branch(&repo, "-D", false).is_err());
+        assert_eq!(current(&repo), "main");
     }
 
     #[test]

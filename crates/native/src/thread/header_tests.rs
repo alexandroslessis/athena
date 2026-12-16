@@ -2397,7 +2397,7 @@ mod details {
         assert_eq!(state(&repo), PushState::UpToDate);
     }
 
-    // --- CP10.8: two stages, and the editors' own logos -----------------------------------------
+    // --- CP10.8: two stages, and the editors' logos -----------------------------------------
 
     /// Holds the git stage of the open thread's reads (the record is shown, git does not arrive),
     /// for longer than the grace before the rows dim.
@@ -2567,76 +2567,51 @@ mod details {
     #[core::prelude::v1::test]
     fn opening_threads_does_not_look_for_editors_again() {
         let mut rig = rig_card(LARGE, None);
-        let (refreshes, icons) = (rig.backend.editor_refreshes(), rig.backend.icon_reads());
+        let refreshes = rig.backend.editor_refreshes();
         for id in ["t2", "t1", "t2", "t1"] {
             rig.open(id);
         }
         assert_eq!(rig.backend.editor_refreshes(), refreshes);
-        assert_eq!(rig.backend.icon_reads(), icons, "nor for their logos");
         assert!(refreshes == 0, "the first look at attach is not a refresh");
     }
 
-    /// A 16 px PNG in a folder of its own, for a logo.
-    fn logo_png(dir: &std::path::Path, id: &str) -> std::path::PathBuf {
-        let path = dir.join(format!("{id}.png"));
-        image::RgbaImage::from_pixel(16, 16, image::Rgba([200, 50, 50, 255]))
-            .save(&path)
-            .unwrap();
-        path
+    /// The editors whose logos the last frame drew.
+    fn logos_drawn(rig: &mut Rig) -> Vec<String> {
+        let l = rig.layout();
+        l.dump()
+            .entries
+            .iter()
+            .filter_map(|e| e.path.last()?.strip_prefix("logo:").map(str::to_string))
+            .collect()
     }
 
-    fn look_for_editors(rig: &mut Rig) {
-        let app = rig.app.clone();
-        rig.cx.update(|cx| app.update(cx, |m, cx| m.refresh_editors(cx)));
-        rig.settle();
-    }
-
-    /// CP10.8 (decision Q3): each editor the core finds has its own logo, drawn as a picture;
-    /// without one, the bundled logo (Zed, VS Code) or the code glyph.
+    /// CP11.2: each editor's button and its menu row draw the same logo, t3code's; an editor
+    /// without one (Sublime Text...) has no logo on either.
     #[core::prelude::v1::test]
-    fn every_editor_the_core_finds_shows_its_own_logo_or_falls_back() {
-        let dir = tempdir().unwrap();
+    fn the_button_and_the_menu_row_of_each_editor_draw_the_same_logo() {
         let mut rig = rig_card(LARGE, None);
-        for known in athena_core::editors::KNOWN {
-            let choice = crate::settings::editor::EditorChoice::known(known.id);
-            rig.backend.set_editors(vec![choice.clone()]);
-            // Its logo could be read: the open button shows the picture.
-            rig.backend.set_editor_icons(vec![(known.id.to_string(), logo_png(dir.path(), known.id))]);
-            look_for_editors(&mut rig);
-            let l = rig.layout();
-            assert!(
-                l.get("details-editor-logo").is_ok(),
-                "{}: its own logo on the button",
-                known.id
-            );
-            // Its logo could not be read: the button has no picture (the bundled logo for Zed and
-            // VS Code, the code glyph for the others), still the same row.
-            rig.backend.set_editor_icons(Vec::new());
-            look_for_editors(&mut rig);
-            let l = rig.layout();
-            assert!(l.get("details-editor-logo").is_err(), "{}: falls back", known.id);
-            assert!(l.get("details-open").is_ok());
+        let explorer = "file-explorer";
+        for id in athena_core::editors::ids() {
+            let choice = crate::settings::editor::EditorChoice::known(id);
+            let has_logo = choice.icon != crate::settings::editor::EditorIcon::Code;
+            rig.backend.set_editors(vec![choice]);
+            let app = rig.app.clone();
+            rig.cx.update(|cx| app.update(cx, |m, cx| m.refresh_editors(cx)));
+            rig.settle();
+            let button = logos_drawn(&mut rig);
+            assert_eq!(button.len(), usize::from(has_logo), "{id}: {button:?}");
+            rig.click("details-open-menu");
+            let mut open = logos_drawn(&mut rig);
+            // File Explorer's row is in every menu.
+            let at = open.iter().position(|p| p == explorer).expect("File Explorer's logo");
+            open.remove(at);
+            if has_logo {
+                assert_eq!(open, [id, id], "{id}: the button and its row");
+            } else {
+                assert!(open.is_empty(), "{id}: {open:?}");
+            }
+            rig.press("escape");
         }
     }
 
-    /// The menu's entries carry the logos of the editors that have one; File Explorer keeps its
-    /// bundled one.
-    #[core::prelude::v1::test]
-    fn the_menu_entries_carry_each_editors_logo_and_explorer_keeps_its_own() {
-        let dir = tempdir().unwrap();
-        let mut rig = rig_card(LARGE, None);
-        rig.backend.set_editors(vec![
-            crate::settings::editor::EditorChoice::known("idea"),
-            crate::settings::editor::EditorChoice::known("zed"),
-        ]);
-        rig.backend.set_editor_icons(vec![("idea".to_string(), logo_png(dir.path(), "idea"))]);
-        look_for_editors(&mut rig);
-        let app = rig.app.clone();
-        rig.cx.update(|cx| {
-            let model = app.read(cx);
-            assert!(model.editor_icon(&crate::settings::editor::Editor::app("idea")).is_some());
-            assert!(model.editor_icon(&crate::settings::editor::Editor::app("zed")).is_none());
-            assert!(model.editor_icon(&crate::settings::editor::Editor::System).is_none());
-        });
-    }
 }

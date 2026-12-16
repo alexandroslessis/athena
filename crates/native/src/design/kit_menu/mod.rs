@@ -13,9 +13,9 @@
 //! Kit's key binding `init` left out (Kit's applies), the two methods only Kit's own
 //! application menu bar and inputs called left out, and the right-click trigger no longer keeps a
 //! focused text field's selection while its menu is open (Kit's private window state; our text
-//! fields have menus of their own, `crate::menu::FieldMenu`); and (CP10.8) an item can draw a
-//! picture, a PNG file in its own colours, where its icon goes (`PopupMenuItem::picture`: Kit's
-//! `Icon` is a one-colour SVG mask), for the editors' own logos in the thread details' menu.
+//! fields have menus of their own, `crate::menu::FieldMenu`); and (CP11.2) an item can draw an
+//! editor's logo where its icon goes (`PopupMenuItem::picture`: Kit's `Icon` is a one-colour SVG
+//! mask and several logos have their own colours), in the thread details' menu.
 
 mod context_menu;
 mod dropdown_menu;

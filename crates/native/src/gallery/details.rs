@@ -11,9 +11,9 @@
 //! machine with many editors, the default one, Cursor, chosen in Settings), and `changes-tip` (the
 //! Changes tooltip, drawn beside the card). `usage` (CP10.1): the Requests row under the context
 //! row, a prompt above the window ("over the window") and requests with no context yet. `stages`,
-//! `logos` and `menu-logos` (CP10.8): a card whose git is still being read (the folder, editor and
-//! context rows only) and one whose last git state is shown dimmed while the new one is read; the
-//! editors' own logos on the button, and in the menu. t3code's two themes.
+//! and `menu-logos`: a card whose git is still being read (the folder, editor and context rows
+//! only) and one whose last git state is shown dimmed while the new one is read; and (CP11.2) the
+//! menu with every editor Athena finds, each with its logo. t3code's two themes.
 //!
 //! Each card lives in the story window's element state (`use_keyed_state`), so its model reads
 //! survive the frames the harness draws.
@@ -52,12 +52,11 @@ const fn on(name: &'static str, interaction: Interaction) -> State {
     State { name, interaction }
 }
 
-const STATES: [State; 14] = [
+const STATES: [State; 13] = [
     at_rest("default"),
     at_rest("edge"),
     at_rest("usage"),
     at_rest("stages"),
-    at_rest("logos"),
     on("menu-logos", Interaction::Click("details-open-menu")),
     on("hover-label", Interaction::Hover("details-open")),
     on("hover-chevron", Interaction::Hover("details-open-chevron")),
@@ -219,33 +218,9 @@ pub fn many_editors() -> Vec<EditorChoice> {
         .collect()
 }
 
-/// The editors' own logos of a story: a coloured disc each, as PNG files (the real ones are read
-/// from the programs, `athena_core::editor_icons`).
-fn story_logos() -> Vec<(String, std::path::PathBuf)> {
-    let dir = std::env::temp_dir().join("athena-gallery-editor-logos");
-    let _ = std::fs::create_dir_all(&dir);
-    [
-        ("zed", [30u8, 110, 240]),
-        ("vscode", [0, 120, 215]),
-        ("cursor", [40, 40, 40]),
-        ("windsurf", [0, 170, 150]),
-        ("vscode-insiders", [40, 170, 90]),
-        ("sublime", [255, 150, 30]),
-        ("idea", [235, 60, 120]),
-        ("visualstudio", [120, 80, 200]),
-    ]
-    .into_iter()
-    .map(|(id, [r, g, b])| {
-        let path = dir.join(format!("{id}.png"));
-        let disc = image::RgbaImage::from_fn(64, 64, |x, y| {
-            let (dx, dy) = (x as f32 - 31.5, y as f32 - 31.5);
-            let inside = (dx * dx + dy * dy).sqrt() < 28.;
-            image::Rgba([r, g, b, if inside { 255 } else { 0 }])
-        });
-        let _ = disc.save(&path);
-        (id.to_string(), path)
-    })
-    .collect()
+/// Every editor this app finds (`menu-logos`).
+pub fn every_editor() -> Vec<EditorChoice> {
+    athena_core::editors::ids().map(EditorChoice::known).collect()
 }
 
 /// The card of one description, over the fixture thread `t1`; `ix` is its place in the story.
@@ -253,11 +228,10 @@ fn make(card: &Card, state: &str, ix: usize, cx: &mut App) -> Entity<ThreadDetai
     let many = matches!(state, "menu-editors" | "menu-logos");
     let snapshot = fixture::snapshot();
     let backend = FixtureBackend::new(snapshot.clone());
-    if many {
+    if state == "menu-editors" {
         backend.set_editors(many_editors());
-    }
-    if matches!(state, "logos" | "menu-logos") {
-        backend.set_editor_icons(story_logos());
+    } else if state == "menu-logos" {
+        backend.set_editors(every_editor());
     }
     backend.set_header("t1", card.info.clone());
     let mut controls = FixtureBackend::default_controls();
@@ -352,7 +326,8 @@ fn cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
         .flex_col()
         .gap(px(12.))
         // Room under the card for the long menu (the story is as tall as what it draws).
-        .when(matches!(name, "menu-editors" | "menu-logos"), |d| d.min_h(px(380.)))
+        .when(name == "menu-editors", |d| d.min_h(px(380.)))
+        .when(name == "menu-logos", |d| d.min_h(px(640.)))
         .children(rows)
         .probe()
         .into_any_element()
@@ -447,13 +422,18 @@ mod tests {
 
     /// CP10.8: with the editors' own logos the button and the menu draw pictures.
     #[core::prelude::v1::test]
-    fn the_logos_stories_draw_the_editors_own_logos() {
+    fn the_menu_with_every_editor_shows_each_ones_logo() {
         let mut cx = headless_app();
         for theme in [ThemeChoice::T3Dark, ThemeChoice::T3Light] {
-            let l = open(&mut cx, "logos", theme);
-            assert_eq!(count(&l, "details-editor-logo"), 1, "{}", theme.label());
             let l = open(&mut cx, "menu-logos", theme);
-            assert!(count(&l, "details-editor-logo") >= 1, "the button's logo, {}", theme.label());
+            // Every editor with a logo, File Explorer, and the button's (Cursor, chosen).
+            let with_logo = every_editor()
+                .iter()
+                .filter(|c| c.icon != crate::settings::editor::EditorIcon::Code)
+                .count();
+            let drawn = l.dump().entries.iter().filter(|e| e.path.last().is_some_and(|p| p.starts_with("logo:")))
+                .count();
+            assert_eq!(drawn, with_logo + 2, "{}", theme.label());
         }
     }
     /// The menu state: the chevron clicked, the menu open under the row with the three entries

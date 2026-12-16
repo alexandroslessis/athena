@@ -49,7 +49,7 @@ fn the_open_button_names_the_editor_that_will_open() {
     );
     assert_eq!(
         found.iter().map(|c| c.icon).collect::<Vec<_>>(),
-        [EditorIcon::Zed, EditorIcon::VsCode, EditorIcon::Code]
+        [EditorIcon::Zed, EditorIcon::VsCode, EditorIcon::Cursor]
     );
     // Automatic: the first found (Zed's logo for Zed), else the file manager.
     let zed = default_choice(&Editor::Auto, &found);

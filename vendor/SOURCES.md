@@ -67,6 +67,17 @@ and `athena`'s dependency line were added: a plain re-resolution also re-pointed
 crates at other `windows-sys` versions (CP6.3 progress note); `cargo build --workspace --locked`
 accepts it. Upgrade on purpose.
 
+## Editor logos in `crates/native/assets/icons/` (CP11.2)
+
+`editor-*.svg`: the SVG of each component of t3code's `apps/web/src/components/Icons.tsx` (Zed,
+VS Code, VS Code Insiders, VSCodium, Cursor, File Explorer) and `JetBrainsIcons.tsx` (IntelliJ
+IDEA, PyCharm, WebStorm, Rider, CLion, GoLand, RustRover, PhpStorm), MIT, © T3 Tools Inc.
+(`licenses/MIT-t3code.txt`), read at `b387e3a1`. Changes: the JSX written as SVG (attribute names,
+fixed ids for the generated ones), `width` and `height` of 16 added, Cursor's theme classes
+replaced by a fill (the app tints it). Only the editors Athena finds are copied: Trae, Kiro,
+Antigravity, RubyMine, DataGrip, DataSpell and Aqua are not. It replaces CP8.2.5's hand-drawn VS
+Code and File Explorer glyphs.
+
 ## Themes and fonts bundled in `crates/native/assets/` (CP2.1)
 
 - `assets/themes/one/one.json` and `assets/themes/ayu/ayu.json`: Zed's One (its port of Atom's

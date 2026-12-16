@@ -52,7 +52,7 @@ OpenAI-compatible endpoint (a local server such as Ollama, LM Studio or llama.cp
   with its tokens per second (Phase 10, CP10.1). The card opens in two steps (Phase 10, CP10.8):
   the folder, the **Open in** row and the context from the thread's record at once, the git rows
   when git answers (the folder's last state, faded, until then); every editor found shows its
-  own logo, read from its installed program and cached in the data folder (`editor-icons`). **Check for updates** (Settings > About; nothing
+  logo, t3code's, in the button and the menu alike (a code symbol for one t3code has none for). **Check for updates** (Settings > About; nothing
   runs by itself): asks GitHub's latest release of the repository, shows its notes, downloads the
   installer into the data folder's `updates/` with a progress bar, checks it against the release's
   SHA-256 file (a mismatch or a failed download leaves nothing behind), and on a second question

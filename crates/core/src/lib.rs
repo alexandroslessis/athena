@@ -47,7 +47,6 @@ mod config_file;
 #[cfg(test)]
 mod context_tests;
 pub mod delegation;
-pub mod editor_icons;
 pub mod editors;
 pub mod endpoints;
 pub mod events;
@@ -178,10 +177,12 @@ impl Core {
     /// memory, switched-off tools), the auto-archive sweep when it is on, the scheduled curator
     /// when `background` (the desktop app and the native UI; not the ACP agent, which may run
     /// beside the desktop app on the same folder), and the skills switched off in Settings ▸
-    /// Skills. Blocking (files and the store): call it off the async workers.
+    /// Skills. It also deletes 0.5.5's editor-icon cache when it is still there
+    /// (`editors::remove_icon_cache`; nothing when it is gone). Blocking (files and the store): call it off the async workers.
     pub fn start(&self, background: bool) {
         self.apply_settings();
         self.sweep_archive();
+        editors::remove_icon_cache(&self.data_dir);
         if background {
             self.schedule_curator();
         }
@@ -207,15 +208,6 @@ impl Core {
         } else {
             editors::installed()
         }
-    }
-
-    /// The logo of the editor program `program` (an installed editor's `.exe`): a small PNG in the
-    /// data folder's `editor-icons/`, read from the program's own icon the first time and
-    /// whenever the program changes ([`editor_icons`]); `None` when it has no readable icon (a
-    /// shim, a program without one). Blocks (the Windows shell, files): call it off the
-    /// interface thread.
-    pub fn editor_icon(&self, program: &Path) -> Option<PathBuf> {
-        editor_icons::icon_png(&self.data_dir, program)
     }
 
     /// The config record (`desktop-config.json`): Settings' keys, read and written one dotted

@@ -150,12 +150,6 @@ pub trait Backend: Send + Sync + 'static {
     fn header_git(&self, _cwd: &str) -> GitState {
         GitState::NoRepo
     }
-    /// The logos of the installed editors found so far (`Backend::editors`), as `(editor id, PNG
-    /// file)`: each program's own icon, cached in the data folder (`athena_core::editor_icons`;
-    /// an editor whose icon cannot be read is left out). Reads icons from programs: blocking.
-    fn editor_icons(&self) -> Vec<(String, std::path::PathBuf)> {
-        Vec::new()
-    }
     /// Opens the thread's folder in `editor` (else the user's choice, Settings ▸ General); the
     /// name of what opened it ("Zed"). The thread details' "Open in" row (CP8.2). Starts a
     /// program: blocking.
@@ -1287,15 +1281,6 @@ impl Backend for CoreBackend {
         git_state(cwd)
     }
 
-    fn editor_icons(&self) -> Vec<(String, std::path::PathBuf)> {
-        let Some(apps) = athena_core::editors::cached() else {
-            return Vec::new();
-        };
-        apps.iter()
-            .filter_map(|app| Some((app.id.clone(), self.core.editor_icon(&app.program)?)))
-            .collect()
-    }
-
     /// Masked (`redact`), as a file that may be shared should be; the page's `/save` masks only
     /// when asked.
     fn export(
@@ -1927,9 +1912,6 @@ pub struct FixtureBackend {
     /// and how many git reads were asked.
     held_git: Mutex<HashMap<String, GitState>>,
     git_reads: Mutex<usize>,
-    /// The editors' logos the fixture hands over (Backend::editor_icons), and how often asked.
-    icons: Mutex<Vec<(String, PathBuf)>>,
-    icon_reads: Mutex<usize>,
     /// How many times each thread's controls were read.
     control_reads: Mutex<std::collections::HashMap<String, usize>>,
     exports: Mutex<Vec<(String, athena_core::export::Format)>>,
@@ -2053,8 +2035,6 @@ impl FixtureBackend {
             header_reads: Mutex::default(),
             held_git: Mutex::default(),
             git_reads: Mutex::default(),
-            icons: Mutex::default(),
-            icon_reads: Mutex::default(),
             control_reads: Mutex::default(),
             exports: Mutex::default(),
             controls: Mutex::default(),
@@ -2339,16 +2319,6 @@ impl FixtureBackend {
     /// How many git states were read (the second stage of the header, CP10.8).
     pub fn git_reads(&self) -> usize {
         *self.git_reads.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    /// The logos (editor id, PNG file) the fixture's editors have from now on.
-    pub fn set_editor_icons(&self, icons: Vec<(String, PathBuf)>) {
-        *self.icons.lock().unwrap_or_else(|e| e.into_inner()) = icons;
-    }
-
-    /// How many times the logos were read.
-    pub fn icon_reads(&self) -> usize {
-        *self.icon_reads.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// The exports asked for so far, as `(session, format)`.
@@ -3254,11 +3224,6 @@ impl Backend for FixtureBackend {
         let mut found = self.found_editors.lock().unwrap_or_else(|e| e.into_inner());
         found.1 += usize::from(refresh);
         found.0.clone()
-    }
-
-    fn editor_icons(&self) -> Vec<(String, PathBuf)> {
-        *self.icon_reads.lock().unwrap_or_else(|e| e.into_inner()) += 1;
-        self.icons.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     fn editors_known(&self) -> Option<Vec<EditorChoice>> {

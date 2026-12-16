@@ -213,3 +213,154 @@ Tests (after the fixes, `CARGO_TARGET_DIR=target/claude`):
   counts, all called expected by the visual check: accepted with `UPDATE_SNAPSHOTS=1`. The update
   also rewrote `thread-t3-dark` and `thread-navigator-t3-dark`, which were not reported as
   different; those were put back. Rerun: `native check: all ok` (tests, snapshots, names, docs).
+
+## CP11.2 — Icons
+Model: Sonnet 5.5 (subagent)
+
+### The taskbar icon's cause (found before changing it)
+
+**(a): the gradient was too faint.** Every frame of the 0.5.5 `athena.ico` was extracted and looked
+at: all seven have the gradient, but the whole ground goes from grey 43-45 at the top to 11-14 at
+the bottom, about 30 levels over the whole side. At 16 to 48 px on a dark taskbar that reads as a
+flat black square. Not (b): GPUI loads resource 1 with `LoadImageW(.., 0, 0, LR_DEFAULTSIZE)` (the
+system icon size, 32 px at 100%; no separate small icon), and every frame is drawn by the same
+function, so no size it could pick differs. (c), a stale icon cache on the user's machine, cannot
+be ruled out from here, but is not needed to explain it.
+
+### What changed
+
+1. **Icon.** `scripts/make-app-icon.py`: the frames up to 64 px go from the same two colours over
+   the middle half (stops 0.25 and 0.75) instead of the whole side; 128 and 256 are as before.
+   `athena.ico` made again (`mark.svg` unchanged).
+2. **Editor logos.** 14 SVGs from t3code (`crates/native/assets/icons/editor-*.svg`, converted from
+   the JSX; recorded in `vendor/SOURCES.md` and `THIRD_PARTY_NOTICES.md`). `details.rs`
+   `editor_logo` is the one choice for the button and the menu row; `design/icons.rs`
+   `editor_logo` draws it (`img` in its own colours; Zed and Cursor tinted masks). The kit menu's
+   `picture` takes that logo now. VSCodium has its own logo (it showed VS Code's).
+3. **The `.exe` icon reading is gone** (Q8): `core/src/editor_icons.rs`, `Core::editor_icon`, the
+   model's and backend's icon map, the `windows` features only it used. `Core::start` deletes
+   `editor-icons/` in the data folder (`editors::remove_icon_cache`): only `.png` / `.none` /
+   `.part` files in it, then the folder if empty; a link in its place is left alone.
+4. Stories: `logos` (and its discs) removed; `menu-logos` is now the menu with every editor Athena
+   finds (`athena_core::editors::ids`). Docs: user guide (panes), FEATURES, ARCHITECTURE, and the
+   PHASES.md line that named the deleted file's path.
+
+### Tests
+
+- `cargo build --workspace --locked`: ok.
+- `cargo test -p athena_core`: 281 passed, 2 ignored. New: the cache is deleted and nothing else; a
+  junction in its place is not followed.
+- `cargo test -p athena --lib` (inside `check.ps1`): 1038 passed, 4 ignored. New: each `.ico` frame
+  has the gradient (ends differ by 30+; up to 64 px the quarter points by 24+), every logo SVG
+  renders, button and menu row of every editor draw the same logo, the every-editor story.
+- `scripts/native/check.ps1`: fails on the snapshots (below). It also failed `check-docs` on that
+  PHASES.md path; fixed, `check-docs.ps1` then ok. `check-names` ok.
+
+### Snapshot differences (not accepted)
+
+Two, both expected (Zed's logo in its t3code form is unchanged, the other logos are new, the
+`logos` card is gone so the sheet is narrower, and the every-editor menu is taller):
+
+- `thread-details-t3-light` (8050x1206 -> 7438x1328): `C:\Users\alexandros\repos\athena-n11\target\claude\snapshots\thread-details-t3-light.diff.png`, `.actual.png`
+- `thread-details-t3-dark` (same sizes): `C:\Users\alexandros\repos\athena-n11\target\claude\snapshots\thread-details-t3-dark.diff.png`, `.actual.png`
+
+The implementer looked at the light actual once, scaled down, to make sure GPUI's `img` paints the
+embedded SVGs in the button and the menu (no test proves that): it does. The dark one was not
+looked at.
+
+### For the reviewer
+
+- The icon is still subtle: same two colours as the plan says, only steeper. If the user still sees
+  no gradient on the taskbar, the next step is a lighter top colour (the user's call, it leaves
+  Zed's colours). Nobody has seen the new icon on a real taskbar.
+- Only the logos of editors Athena finds were copied; the plan's list also names Trae, Kiro,
+  Antigravity, RubyMine, DataGrip, DataSpell and Aqua, which Athena does not look for.
+- Windsurf, Sublime Text, Notepad++ and Visual Studio show the code glyph (t3code has no logo),
+  so someone with those sees less than 0.5.5 showed. That follows Q8.
+- The JSX to SVG conversion was a one-off script (not committed). VS Code's two logos use a mask,
+  filters and `mix-blend-mode`; they render through resvg, which is not a browser.
+- Menu logos are 12 px (as CP10.8's pictures were), the button's 16 px.
+
+### Checklist for the user
+
+1. Start the new build: the taskbar and Alt+Tab icon is lighter at the top than at the bottom. If
+   the old one still shows, unpin and pin it again.
+2. Open a thread: **Open in** has your editor's logo. Its chevron: every row has a logo (Windsurf,
+   Sublime Text, Notepad++, Visual Studio: a code symbol), the same as the button's.
+3. Switch between the light and dark theme: Zed's and Cursor's logos stay readable.
+4. `%APPDATA%\athena\editor-icons` is gone after the first start.
+
+### Visual check (Haiku 5.5)
+
+- thread-details-t3-light: expected — the four "Open in Zed" cards keep their Zed logo at the left of the label, level with it; the "Open in Cursor" menu lists every editor with a logo at 12 px, dark on light, readable; the diff is red only over the menu and the narrower sheet (logos card gone).
+- thread-details-t3-dark: expected — same layout in the dark theme; logos are light on the dark ground and readable; the menu is drawn above the cards; the diff is red only over the menu and the narrower sheet.
+
+### Review (Opus 5.5)
+
+Verdict: **accepted**, with two small fixes. `main` had not moved; no merge.
+
+The taskbar icon's cause, checked:
+
+- Every frame of both `.ico`s was extracted (HEAD's and the new one) and its ground read down a
+  column: the 0.5.5 frames all have the gradient, grey 42-45 at the top to 11-14 at the bottom,
+  spread evenly over the side; the new frames up to 64 px are 44-45 down to a quarter, 27 in the
+  middle, 11 from three quarters on, and 128 / 256 are unchanged. The note's (a) is what the
+  pixels show.
+- (b) checked in `gpui-pre-windows` 0.3.12: `load_icon` is `LoadImageW(module, 1, IMAGE_ICON, 0,
+  0, LR_DEFAULTSIZE | LR_SHARED)` and `register_window_class` sets only `hIcon` (no `hIconSm`), so
+  Windows picks the system-size frame and scales it for the small icon; every frame has the same
+  gradient, so no choice of frame could lose it. Ruled out, as the note says.
+- (c) is still possible on the user's machine and the checklist's unpin / pin covers it. The
+  change keeps the same two colours (the plan's rule), so it is only steeper, not lighter: if the
+  user still sees a flat square, the next step is theirs (a lighter top), as the note says.
+- The test reads all seven frames from the embedded `.ico`, checks the size list, the ends (30+)
+  everywhere and the quarter points (24+) up to 64 px. 0.5.5's icon would fail it at 16 px.
+
+The logos:
+
+- All 14 SVGs compared with t3code at `b387e3a1` by script: every `d`, colour, stop, offset and
+  coordinate is in `Icons.tsx` / `JetBrainsIcons.tsx`; only ids, `width` / `height` and Cursor's
+  fill (it is tinted with t3code's two colours) differ, as `vendor/SOURCES.md` says. t3code's
+  files have no licence header to keep (and the repo's SVG assets carry none); MIT is recorded in
+  both `vendor/SOURCES.md` and `THIRD_PARTY_NOTICES.md` (with the owners of the marks named).
+- One choice: `thread::details::editor_logo` feeds both the button (`button_logo`) and the menu
+  row (`PopupMenuItem::picture`), both drawn by `design::icons::editor_logo`. Every id the core
+  knows maps to a logo or to the code glyph (`EditorIcon::of`); the details test walks
+  `editors::ids()` and checks the button and its row draw the same one.
+- Nothing left of the `.exe` reading: no `editor_icons`, `editor_icon`, `set_editor_icons`,
+  `icon_reads` or `details-editor-logo` outside the history (CHANGELOG, phase-10 note); the
+  `windows` GDI / WindowsAndMessaging features went with it; `image` and `sha2` are still used
+  elsewhere in the core.
+- The menu in both themes was looked at (crops of the two actuals): every row has its logo or the
+  code glyph, readable on both grounds, the Cursor logo matches the button's.
+
+The cache deletion (`editors::remove_icon_cache`): only `<data>/editor-icons`; `symlink_metadata`
+does not follow, so a junction or symlink there is not a directory and nothing is done (tested
+with a real junction); inside, only regular `.png` / `.none` / `.part` files are removed (a link
+inside is not a file type "file"), then `remove_dir`, which fails harmlessly when anything else is
+left; every error is ignored, so a missing or locked folder changes nothing. It runs in
+`Core::start`, which the app calls inside GPUI's `background_spawn` (not a tokio worker; the ACP
+agent does not call `start`). It runs on every start, not once: after the first it is one
+`symlink_metadata` that fails, which is fine.
+
+Fixes:
+
+- `Core::start`'s doc now says it deletes the old cache.
+- The junction test is `#[cfg(windows)]` (it runs `cmd /C mklink /J`).
+
+`/code-review high` ran, but reviewed the committed Phase 11 plan rather than this diff; its notes
+are about later checkpoints (CP11.1 mode words, CP11.4 activation in the agent's bash shell,
+CP11.6 shared checkpoints, CP11.5 Alt+1, CP11.8 schema text) and are left for those reviews. Its
+one note on CP11.2 (the logos are marks, not only MIT code) is covered: the notice names the
+owners.
+
+Tests (`CARGO_TARGET_DIR=target/claude`):
+
+- `cargo build --workspace --locked`: ok. `athena_core`: 281 passed, 2 ignored. `athena-acp`: 90 +
+  68 passed. `athena_tools` not touched, not run.
+- `scripts/native/check.ps1`: the same two differences as the implementer's
+  (`thread-details-t3-light` / `-dark`, 10690400 pixels, 8050x1206 to 7438x1328), called expected
+  by the visual check: accepted with `UPDATE_SNAPSHOTS=1`. The update also rewrote
+  `thread-t3-dark` and `thread-navigator-t3-dark` (not reported as different, as in CP11.1); put
+  back.
+  Rerun: `native check: all ok` (tests, snapshots, names, docs).

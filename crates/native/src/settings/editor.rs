@@ -122,12 +122,21 @@ impl Editor {
 pub enum EditorIcon {
     Zed,
     VsCode,
-    /// VS Code Insiders: VS Code's logo in its green.
     VsCodeInsiders,
+    VsCodium,
+    Cursor,
+    Idea,
+    PyCharm,
+    WebStorm,
+    Rider,
+    CLion,
+    GoLand,
+    RustRover,
+    PhpStorm,
     /// The folder of "File Explorer".
     FileExplorer,
-    /// An editor found on this machine that has no logo here (Cursor, Sublime Text, JetBrains...):
-    /// a code glyph.
+    /// An editor found on this machine that t3code has no logo for (Windsurf, Sublime Text,
+    /// Notepad++, Visual Studio): a code glyph.
     Code,
     /// An editor the user typed a command for: no logo of its own.
     Generic,
@@ -138,8 +147,18 @@ impl EditorIcon {
     pub fn of(id: &str) -> Self {
         match id {
             "zed" => EditorIcon::Zed,
-            "vscode" | "vscodium" => EditorIcon::VsCode,
+            "vscode" => EditorIcon::VsCode,
             "vscode-insiders" => EditorIcon::VsCodeInsiders,
+            "vscodium" => EditorIcon::VsCodium,
+            "cursor" => EditorIcon::Cursor,
+            "idea" => EditorIcon::Idea,
+            "pycharm" => EditorIcon::PyCharm,
+            "webstorm" => EditorIcon::WebStorm,
+            "rider" => EditorIcon::Rider,
+            "clion" => EditorIcon::CLion,
+            "goland" => EditorIcon::GoLand,
+            "rustrover" => EditorIcon::RustRover,
+            "phpstorm" => EditorIcon::PhpStorm,
             _ => EditorIcon::Code,
         }
     }

@@ -718,7 +718,7 @@ the approval policy for the two new values. Snapshots of each, both themes.
    Antigravity, File Explorer; `components/JetBrainsIcons.tsx`: PyCharm, IntelliJ IDEA, WebStorm,
    Rider, CLion, GoLand, RustRover, PhpStorm, RubyMine, DataGrip, DataSpell, Aqua), the same picture
    in the button and in the menu. Athena reads each program's own `.exe` icon (CP10.8,
-   `crates/core/src/editor_icons.rs`) and falls back to bundled logos, and the details button and its
+   `editor_icons.rs` of `athena_core`) and falls back to bundled logos, and the details button and its
    menu do not draw the same thing for Zed (`logo` and `editor_icon` in
    `crates/native/src/thread/details.rs`). Replicated: t3code's SVGs copied into
    `crates/native/assets/` (one file per editor, MIT, recorded in `vendor/SOURCES.md` and

@@ -15,8 +15,11 @@ use gpui_kit::{
     component::Icon,
     component::Sizable as _,
     component::Size as KitSize,
-    div, px,
+    div, img, px,
+    prelude::InteractiveElement as _,
 };
+
+use crate::dev::ProbeExt as _;
 
 icon_assets!(
     ExtraIcons,
@@ -131,9 +134,9 @@ pub fn project_glyph(name: &str) -> Option<IconName> {
     })
 }
 
-/// The logos of the editors the details card's "Open in" button names (CP8.2.5): single-colour
-/// glyphs (GPUI paints an SVG as a mask, in the text colour), tinted by the caller. Zed's is
-/// t3code's path (`licenses/MIT-t3code.txt`); VS Code's and File Explorer's are drawn here.
+/// The logos of the editors the details card's "Open in" button and its menu name: t3code's SVGs
+/// (`apps/web/src/components/Icons.tsx` and `JetBrainsIcons.tsx` at `b387e3a1`, MIT,
+/// `licenses/MIT-t3code.txt`), one file per editor. The names and logos belong to their owners.
 pub const EDITOR_ICONS: &[(&str, &str)] = &[
     (
         "icons/editor-zed.svg",
@@ -144,10 +147,85 @@ pub const EDITOR_ICONS: &[(&str, &str)] = &[
         include_str!("../../assets/icons/editor-vscode.svg"),
     ),
     (
+        "icons/editor-vscode-insiders.svg",
+        include_str!("../../assets/icons/editor-vscode-insiders.svg"),
+    ),
+    (
+        "icons/editor-vscodium.svg",
+        include_str!("../../assets/icons/editor-vscodium.svg"),
+    ),
+    (
+        "icons/editor-cursor.svg",
+        include_str!("../../assets/icons/editor-cursor.svg"),
+    ),
+    (
+        "icons/editor-idea.svg",
+        include_str!("../../assets/icons/editor-idea.svg"),
+    ),
+    (
+        "icons/editor-pycharm.svg",
+        include_str!("../../assets/icons/editor-pycharm.svg"),
+    ),
+    (
+        "icons/editor-webstorm.svg",
+        include_str!("../../assets/icons/editor-webstorm.svg"),
+    ),
+    (
+        "icons/editor-rider.svg",
+        include_str!("../../assets/icons/editor-rider.svg"),
+    ),
+    (
+        "icons/editor-clion.svg",
+        include_str!("../../assets/icons/editor-clion.svg"),
+    ),
+    (
+        "icons/editor-goland.svg",
+        include_str!("../../assets/icons/editor-goland.svg"),
+    ),
+    (
+        "icons/editor-rustrover.svg",
+        include_str!("../../assets/icons/editor-rustrover.svg"),
+    ),
+    (
+        "icons/editor-phpstorm.svg",
+        include_str!("../../assets/icons/editor-phpstorm.svg"),
+    ),
+    (
         "icons/editor-file-explorer.svg",
         include_str!("../../assets/icons/editor-file-explorer.svg"),
     ),
 ];
+
+/// An editor's logo, how it is drawn: a picture in its own colours, or, for a logo of one colour
+/// (Zed, Cursor: GPUI paints it as a mask), tinted with `tint`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EditorLogo {
+    /// One of [`EDITOR_ICONS`].
+    pub path: &'static str,
+    pub tint: Option<Hsla>,
+}
+
+/// The logo at `size` px: what the button and the menu row both draw.
+pub fn editor_logo(logo: EditorLogo, size: f32) -> AnyElement {
+    let drawn = match logo.tint {
+        Some(tint) => Icon::empty()
+            .path(logo.path)
+            .with_size(KitSize::Size(px(size)))
+            .text_color(tint)
+            .into_any_element(),
+        None => img(logo.path).size(px(size)).into_any_element(),
+    };
+    // The id names the editor of the file (`logo:zed`), so a layout test can tell which logo was
+    // drawn.
+    let name = logo.path.trim_start_matches("icons/editor-").trim_end_matches(".svg");
+    div()
+        .id(SharedString::from(format!("logo:{name}")))
+        .flex_shrink_0()
+        .size(px(size))
+        .child(drawn)
+        .probe()
+        .into_any_element()
+}
 
 /// Athena's mark (the glyph of the app icon, no background: `scripts/make-app-icon.py` makes it
 /// from `assets/athena/`), a single-colour mask like the logos above.
@@ -254,5 +332,61 @@ mod tests {
         assert!(assets.list("icons/").unwrap().iter().any(|p| p.as_ref() == MARK_PATH));
         // An unknown path is an error from the asset source, never a blank icon.
         assert!(assets.load("icons/not-an-icon.svg").is_err());
+    }
+
+    /// Every editor logo is an SVG GPUI's renderer can read (CP11.2: converted from t3code's
+    /// components), and draws something.
+    #[test]
+    fn every_editor_logo_renders() {
+        let renderer = gpui_kit::SvgRenderer::new(std::sync::Arc::new(AppAssets));
+        for (path, svg) in EDITOR_ICONS {
+            let image = renderer
+                .render_single_frame(svg.as_bytes(), 1.)
+                .unwrap_or_else(|e| panic!("{path}: {e}"));
+            let pixels = image.as_bytes(0).expect("a frame");
+            assert!(pixels.chunks_exact(4).any(|p| p[3] > 0), "{path} draws nothing");
+        }
+    }
+
+    /// The `.ico`'s frames: (side, PNG bytes).
+    fn icon_frames() -> Vec<(u32, &'static [u8])> {
+        const ICO: &[u8] = include_bytes!("../../assets/athena/athena.ico");
+        let u32_at = |i: usize| u32::from_le_bytes(ICO[i..i + 4].try_into().unwrap()) as usize;
+        (0..u16::from_le_bytes([ICO[4], ICO[5]]) as usize)
+            .map(|n| {
+                let entry = 6 + 16 * n;
+                let side = match ICO[entry] {
+                    0 => 256,
+                    w => u32::from(w),
+                };
+                let (size, at) = (u32_at(entry + 8), u32_at(entry + 12));
+                (side, &ICO[at..at + size])
+            })
+            .collect()
+    }
+
+    /// CP11.2: the app icon's gradient is there to see at every size: its two ends differ, and on
+    /// the small frames (the taskbar's) the change happens over the middle half.
+    #[test]
+    fn every_frame_of_the_app_icon_has_the_gradient() {
+        const LEAST: i32 = 30;
+        let frames = icon_frames();
+        assert_eq!(
+            frames.iter().map(|f| f.0).collect::<Vec<_>>(),
+            [16, 24, 32, 48, 64, 128, 256]
+        );
+        for (side, png) in frames {
+            let image = image::load_from_memory(png).expect("a PNG frame").to_rgba8();
+            // The ground's grey left of the glyph at `y`, and in the middle of the top and bottom
+            // edges.
+            let grey = |x: u32, y: u32| i32::from(image.get_pixel(x, y)[0]);
+            let ends = grey(side / 2, 1) - grey(side / 2, side - 2);
+            assert!(ends >= LEAST, "{side} px: the ends differ by {ends}");
+            if side <= 64 {
+                let x = (side / 12).max(1);
+                let middle = grey(x, side / 4) - grey(x, side * 3 / 4);
+                assert!(middle >= LEAST - 6, "{side} px: the quarters differ by {middle}");
+            }
+        }
     }
 }

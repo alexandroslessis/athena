@@ -20,6 +20,8 @@ Since v0.5.5 (CP10.9, decision Q2) the ground is a gradient in the colours of Ze
 the glyph is a little smaller and optically centred, both done here as the SVGs are rendered, so
 the SVGs and the welcome page's one-colour mark (mark.svg, from the master) stay as they are.
 The colours are the only thing taken from Zed's icon (see TOP and BOTTOM below), none of its art.
+CP11.2: across the whole side the two colours (30 levels of grey apart) read as a flat black square
+at the taskbar's sizes, so the frames up to SMALL px make the same change over the middle half.
 """
 
 import io
@@ -54,6 +56,11 @@ GLYPH = re.compile(r'transform="translate\(([\d.]+) ([\d.]+)\) scale\(([\d.]+) -
 TOP = "#2d2d2e"
 BOTTOM = "#0b0b0c"
 GLYPH_WHITE = "#fefefe"
+# The frames the taskbar and Alt+Tab draw (16 to 64 px) go from TOP to BOTTOM between these two
+# offsets and are solid outside them, so the change is twice as steep; the larger frames keep the
+# whole side.
+SMALL = 64
+SMALL_STOPS = (0.25, 0.75)
 # How big the glyph is, against the SVGs' (their glyph is 42 of the 64 units wide, which looked
 # large against Zed's): 0.86 leaves it 36 units, a little over half the icon.
 GLYPH_SCALE = 0.86
@@ -106,9 +113,10 @@ def glyph_placement(svg: str) -> tuple[float, float, float]:
 def rounded(svg: str, size: int, placement: tuple[float, float, float]) -> str:
     """The SVG with the gradient ground, rounded corners and the smaller, centred glyph."""
     r = f"{radius(size):.4g}"
+    start, end = SMALL_STOPS if size <= SMALL else (0.0, 1.0)
     ground = (
         '<defs><linearGradient id="ground" x1="0" y1="0" x2="0" y2="1">'
-        f'<stop offset="0" stop-color="{TOP}"/><stop offset="1" stop-color="{BOTTOM}"/>'
+        f'<stop offset="{start}" stop-color="{TOP}"/><stop offset="{end}" stop-color="{BOTTOM}"/>'
         "</linearGradient></defs>"
         f'<rect width="64" height="64" rx="{r}" ry="{r}" fill="url(#ground)"/>'
     )

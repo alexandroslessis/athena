@@ -286,6 +286,41 @@ pub fn name_of(id: &str) -> Option<&'static str> {
         .map(|(_, name)| name)
 }
 
+/// The ids of every editor this app knows how to find, found or not.
+pub fn ids() -> impl Iterator<Item = &'static str> {
+    KNOWN
+        .iter()
+        .map(|k| k.id)
+        .chain(JETBRAINS.iter().map(|j| j.id))
+        .chain(std::iter::once(VISUAL_STUDIO.0))
+}
+
+/// Deletes the folder where 0.5.5 cached the editors' own icons (`editor-icons/` in the data
+/// folder; CP11.2 bundles t3code's logos instead). Only that folder, only the files the cache
+/// wrote (`.png`, `.none`, `.part`), never through a link: a link in its place is left alone, and
+/// so is anything else found in it (the folder then stays). Blocking: files.
+pub(crate) fn remove_icon_cache(data_dir: &Path) {
+    let folder = data_dir.join("editor-icons");
+    // `symlink_metadata` does not follow: a symlink or junction is not a directory here.
+    if !std::fs::symlink_metadata(&folder).is_ok_and(|m| m.is_dir()) {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(&folder) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let ours = path
+            .extension()
+            .is_some_and(|e| ["png", "none", "part"].iter().any(|x| e.eq_ignore_ascii_case(x)));
+        if ours && entry.file_type().is_ok_and(|t| t.is_file()) {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+    // Fails, and keeps the folder, when something else is in it.
+    let _ = std::fs::remove_dir(&folder);
+}
+
 /// What a look at the machine reads: environment variables (`LOCALAPPDATA`, `ProgramFiles`,
 /// `ProgramFiles(x86)`, `PATH`) and the registry's App Paths. The disk is read as it is; tests
 /// point the variables into a temporary folder and give no registry.
@@ -820,6 +855,53 @@ mod tests {
             app(Launch::VisualStudio).args(&file, None),
             vec!["/Edit".to_string(), f]
         );
+    }
+
+    #[test]
+    fn the_old_icon_cache_is_deleted_and_nothing_else() {
+        let data = athena_testdir::tempdir().unwrap();
+        let cache = data.path().join("editor-icons");
+        std::fs::create_dir(&cache).unwrap();
+        for name in ["a-1.png", "b-2.none", "c-3.png.part"] {
+            std::fs::write(cache.join(name), b"x").unwrap();
+        }
+        let beside = data.path().join("native-ui.json");
+        std::fs::write(&beside, b"{}").unwrap();
+        remove_icon_cache(data.path());
+        assert!(!cache.exists());
+        assert!(beside.exists() && data.path().is_dir());
+        // Gone already: nothing happens.
+        remove_icon_cache(data.path());
+
+        // Something the cache did not write stays, and its folder with it.
+        std::fs::create_dir_all(cache.join("kept")).unwrap();
+        std::fs::write(cache.join("kept").join("x.png"), b"x").unwrap();
+        std::fs::write(cache.join("notes.txt"), b"x").unwrap();
+        std::fs::write(cache.join("a-1.png"), b"x").unwrap();
+        remove_icon_cache(data.path());
+        assert!(!cache.join("a-1.png").exists());
+        assert!(cache.join("notes.txt").exists() && cache.join("kept").join("x.png").exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_link_in_the_icon_caches_place_is_not_followed() {
+        let data = athena_testdir::tempdir().unwrap();
+        let elsewhere = data.path().join("elsewhere");
+        std::fs::create_dir(&elsewhere).unwrap();
+        std::fs::write(elsewhere.join("photo.png"), b"x").unwrap();
+        let link = data.path().join("editor-icons");
+        // A junction needs no privilege, unlike a symlink.
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&link)
+            .arg(&elsewhere)
+            .output()
+            .is_ok_and(|o| o.status.success());
+        assert!(made, "a junction for the test");
+        remove_icon_cache(data.path());
+        assert!(elsewhere.join("photo.png").exists() && link.exists());
+        std::fs::remove_dir(&link).unwrap();
     }
 
     #[test]

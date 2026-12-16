@@ -9,12 +9,10 @@
 //!   its logo and, for the default, `Ctrl+O`, which opens the folder in it from anywhere
 //!   (`editor.openFavorite`). A choice in the menu opens the folder in that editor this once; the
 //!   default is the one in Settings. Opening the menu looks for the editors again.
-//!   **Logos (CP10.8, decision Q3):** each editor is drawn with its own icon, the installed
-//!   program's, read once per run by `athena_core::editor_icons` and cached as a PNG in the data
-//!   folder (the model hands the file: [`crate::model::AppModel::editor_icon`]); drawn as a
-//!   picture in its own colours (`img`), never as the one-colour mask. An editor whose icon cannot
-//!   be read keeps the bundled logo (Zed, VS Code, VS Code Insiders, File Explorer) or the code
-//!   glyph.
+//!   **Logos (CP11.2, decision Q8):** t3code's own editor logos (`Icons.tsx`, `JetBrainsIcons.tsx`;
+//!   [`crate::design::icons::EDITOR_ICONS`]), in their own colours, those of one colour (Zed,
+//!   Cursor) in the theme's. [`editor_logo`] chooses for the button and the menu row alike; an
+//!   editor t3code has no logo for keeps the code glyph.
 //! - **Two stages (CP10.8):** the card draws from the thread model's header in two steps: the
 //!   record (folder, model, "Open in" and the editors) is there at once and git follows
 //!   ([`GitState::Pending`] until it arrives). The folder's last git state of this run is shown
@@ -85,6 +83,7 @@ use super::composer::data::{context_label, format_tokens};
 use super::header_data::{ChangesRow, GitState, GitSummary, HeaderInfo, PushState};
 use super::model::ThreadModel;
 use crate::design::a11y::AccessibleExt as _;
+use crate::design::icons::{self, EditorLogo};
 use crate::design::{
     MiddleTruncate, Palette, Panel, ToastSpec, toast,
     tokens::{radius, text},
@@ -326,20 +325,12 @@ impl ThreadDetails {
     }
 }
 
-/// VS Code's blue and File Explorer's folder yellow: the glyphs are single-colour masks, tinted.
-const EDITOR_BLUE: Hsla = Hsla { h: 0.57, s: 0.9, l: 0.55, a: 1. };
-const FOLDER_YELLOW: Hsla = Hsla { h: 0.12, s: 0.9, l: 0.6, a: 1. };
-/// VS Code Insiders' green.
-const INSIDERS_GREEN: Hsla = Hsla { h: 0.42, s: 0.7, l: 0.45, a: 1. };
-
 /// One entry of the editor menu.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MenuEntry {
     pub choice: EditorChoice,
     /// The default one shows the shortcut of "open in the default editor".
     pub default: bool,
-    /// The editor's own logo, a PNG file (CP10.8); `None`: the bundled logo or the code glyph.
-    pub picture: Option<std::path::PathBuf>,
 }
 
 /// What the "Open in" button says for the editor it opens: `Open in Zed`.
@@ -361,24 +352,42 @@ pub fn menu_entries(installed: &[EditorChoice], default: &EditorChoice) -> Vec<M
         .into_iter()
         .map(|choice| MenuEntry {
             default: choice.editor == default.editor,
-            picture: None,
             choice,
         })
         .collect()
 }
 
-/// A logo's glyph and tint; `None` for the editors drawn with a Lucide glyph instead.
-fn logo(icon: EditorIcon, palette: &Palette) -> Option<(&'static str, Hsla)> {
-    Some(match icon {
-        EditorIcon::Zed => ("icons/editor-zed.svg", palette.foreground.hsla()),
-        EditorIcon::VsCode => ("icons/editor-vscode.svg", EDITOR_BLUE),
-        EditorIcon::VsCodeInsiders => ("icons/editor-vscode.svg", INSIDERS_GREEN),
-        EditorIcon::FileExplorer => ("icons/editor-file-explorer.svg", FOLDER_YELLOW),
-        EditorIcon::Code | EditorIcon::Generic => return None,
-    })
+/// The logo of an editor, the one choice behind the button and the menu row; `None` for an
+/// editor without one (drawn with [`glyph`]). Zed's and Cursor's are one colour, tinted as
+/// t3code does (its `currentColor`; Cursor's `#26251E` and `#EDECEC`); the others have their own.
+pub fn editor_logo(icon: EditorIcon, palette: &Palette, dark: bool) -> Option<EditorLogo> {
+    let own = |path| Some(EditorLogo { path, tint: None });
+    match icon {
+        EditorIcon::Zed => Some(EditorLogo {
+            path: "icons/editor-zed.svg",
+            tint: Some(palette.foreground.hsla()),
+        }),
+        EditorIcon::Cursor => Some(EditorLogo {
+            path: "icons/editor-cursor.svg",
+            tint: Some(gpui_kit::rgb(if dark { 0xEDECEC } else { 0x26251E }).into()),
+        }),
+        EditorIcon::VsCode => own("icons/editor-vscode.svg"),
+        EditorIcon::VsCodeInsiders => own("icons/editor-vscode-insiders.svg"),
+        EditorIcon::VsCodium => own("icons/editor-vscodium.svg"),
+        EditorIcon::Idea => own("icons/editor-idea.svg"),
+        EditorIcon::PyCharm => own("icons/editor-pycharm.svg"),
+        EditorIcon::WebStorm => own("icons/editor-webstorm.svg"),
+        EditorIcon::Rider => own("icons/editor-rider.svg"),
+        EditorIcon::CLion => own("icons/editor-clion.svg"),
+        EditorIcon::GoLand => own("icons/editor-goland.svg"),
+        EditorIcon::RustRover => own("icons/editor-rustrover.svg"),
+        EditorIcon::PhpStorm => own("icons/editor-phpstorm.svg"),
+        EditorIcon::FileExplorer => own("icons/editor-file-explorer.svg"),
+        EditorIcon::Code | EditorIcon::Generic => None,
+    }
 }
 
-/// The glyph of an editor without a logo here: a code glyph for one found on this machine, the
+/// The glyph of an editor without a logo: a code glyph for one found on this machine, the
 /// "external" arrow for a custom command.
 fn glyph(icon: EditorIcon) -> IconName {
     match icon {
@@ -387,39 +396,12 @@ fn glyph(icon: EditorIcon) -> IconName {
     }
 }
 
-/// The logo as a Kit icon, for a menu item (the item sizes it): the bundled glyph or the code
-/// glyph; an editor's own logo (a picture) goes through [`PopupMenuItem::picture`] instead.
-fn editor_menu_icon(icon: EditorIcon, palette: &Palette) -> Icon {
-    match logo(icon, palette) {
-        Some((path, color)) => Icon::empty().path(path).text_color(color),
-        None => Icon::new(glyph(icon)).text_color(palette.muted_foreground.hsla()),
+/// The open button's logo, or the glyph of an editor without one.
+fn button_logo(icon: EditorIcon, palette: &Palette, dark: bool) -> AnyElement {
+    match editor_logo(icon, palette, dark) {
+        Some(logo) => icons::editor_logo(logo, 16.),
+        None => row_icon(glyph(icon), palette),
     }
-}
-
-/// A logo: the editor's own, a PNG drawn in its own colours (CP10.8), else the bundled one,
-/// tinted (Zed's and the others' glyphs are single-colour masks), else the code glyph.
-fn editor_icon(
-    icon: EditorIcon,
-    picture: Option<&std::path::Path>,
-    palette: &Palette,
-) -> AnyElement {
-    if let Some(picture) = picture {
-        return div()
-            .id("details-editor-logo")
-            .flex_shrink_0()
-            .size(px(16.))
-            .child(gpui_kit::img(picture.to_path_buf()).size(px(16.)))
-            .probe()
-            .into_any_element();
-    }
-    let Some((path, color)) = logo(icon, palette) else {
-        return row_icon(glyph(icon), palette);
-    };
-    div()
-        .flex_shrink_0()
-        .text_color(color)
-        .child(Icon::empty().path(path).with_size(KitSize::Size(px(16.))))
-        .into_any_element()
 }
 
 /// The context row's fill, 0 to 1 (drawn at least 6 px wide once it is above 0).
@@ -511,11 +493,8 @@ impl ThreadDetails {
         let label = open_label(choice);
         let fill = hover_fill(cx);
         let lit = self.menu_open;
-        let mut entries = menu_entries(installed, choice);
-        for entry in &mut entries {
-            entry.picture = self.app.read(cx).editor_icon(&entry.choice.editor).map(Into::into);
-        }
-        let picture = self.app.read(cx).editor_icon(&choice.editor).map(std::path::Path::to_path_buf);
+        let entries = menu_entries(installed, choice);
+        let dark = cx.design_theme().appearance.is_dark();
         let tint = ButtonCustomVariant::new(cx).foreground(palette.muted_foreground.hsla());
         let label_part = row_frame("details-open", palette)
             .control(gpui_kit::Role::Button, label.clone(), palette.ring.hsla())
@@ -530,7 +509,7 @@ impl ThreadDetails {
             .on_click(move |_, _, cx| {
                 open_this.update(cx, |this, cx| this.open_with(None, cx));
             })
-            .child(editor_icon(choice.icon, picture.as_deref(), palette))
+            .child(button_logo(choice.icon, palette, dark))
             .child(
                 div()
                     .id("details-open-label")
@@ -925,12 +904,16 @@ fn editor_menu(
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
     let palette = cx.design_theme().palette;
+    let dark = cx.design_theme().appearance.is_dark();
     entries.iter().fold(menu.min_w(px(WIDTH - 12.)), |menu, entry| {
         let (card, editor) = (card.clone(), entry.choice.editor.clone());
         let item = PopupMenuItem::new(entry.choice.name.clone());
-        let item = match &entry.picture {
-            Some(picture) => item.picture(picture.clone()),
-            None => item.icon(editor_menu_icon(entry.choice.icon, &palette)),
+        let item = match editor_logo(entry.choice.icon, &palette, dark) {
+            Some(logo) => item.picture(logo),
+            None => item.icon(
+                Icon::new(glyph(entry.choice.icon))
+                    .text_color(palette.muted_foreground.hsla()),
+            ),
         };
         let item = item
             .on_click(move |_, _, cx| {

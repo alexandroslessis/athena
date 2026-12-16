@@ -31,13 +31,12 @@ folder.
 | [syntect](https://github.com/trishume/syntect) | Code highlighting | MIT | (its crate) |
 | [Lucide](https://lucide.dev) icons, © Lucide Icons and Contributors; some derived from Feather, © Cole Bemis | The icons (through `gpui-kit-assets`) | ISC and MIT | `licenses/ISC-lucide.txt` |
 | [Inter](https://github.com/rsms/inter), © The Inter Project Authors | The interface font | SIL OFL 1.1 | `crates/native/assets/fonts/inter/OFL.txt` (installed: `notices/native/Inter-OFL.txt`) |
-| The Zed logo path (`crates/native/assets/icons/editor-zed.svg`), from t3code's `Icons.tsx`, © T3 Tools Inc. The Zed name and logo belong to Zed Industries, Inc. | The "Open in Zed" icon of the thread details card | MIT (t3code's file) | `licenses/MIT-t3code.txt` |
+| The editor logos (`crates/native/assets/icons/editor-*.svg`: Zed, VS Code, VS Code Insiders, VSCodium, Cursor, File Explorer, IntelliJ IDEA, PyCharm, WebStorm, Rider, CLion, GoLand, RustRover, PhpStorm), from t3code's `Icons.tsx` and `JetBrainsIcons.tsx`, © T3 Tools Inc. The names and logos belong to their owners (Zed Industries, Microsoft, the VSCodium project, Anysphere, JetBrains). | The "Open in" button and menu of the thread details card | MIT (t3code's files) | `licenses/MIT-t3code.txt` |
 | One theme, © 2014 GitHub Inc. (Zed's port of Atom's One) | A color theme | MIT | `crates/native/assets/themes/one/LICENSE` |
 | Ayu theme, © 2016 Ike Ku | A color theme | MIT | `crates/native/assets/themes/ayu/LICENSE` |
 | Delta theme (`crates/native/assets/themes/delta/delta.json`): interface colours sampled from Zed Industries' Delta; code and terminal colours from the One theme above | A color theme | None published: Delta is Zed Industries' product (delta.dev), not a released theme; the colours were sampled from its interface (`vendor/SOURCES.md`); the One colours are MIT | `crates/native/assets/themes/one/LICENSE` (the One colours) |
 
 The layout of the native app follows t3code (MIT, © T3 Tools Inc.) as structure, sizes and colour
-values; no code of it is included, except the short pieces of data named above and the rule that sorts
-changed files into code, tests, mocks, generated files and docs (`thread/change_kinds.rs`, written
-afresh from `changedFileKind.ts`'s lists). The icons of VS Code and File Explorer in the "Open in"
-button are drawn for this app (single-colour glyphs), not copied.
+values; no code of it is included, except the short pieces of data and the editor logos named above
+and the rule that sorts changed files into code, tests, mocks, generated files and docs
+(`thread/change_kinds.rs`, written afresh from `changedFileKind.ts`'s lists).

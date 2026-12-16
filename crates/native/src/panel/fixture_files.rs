@@ -216,6 +216,14 @@ pub struct FixtureFiles {
     pub opened: Vec<(String, String, Option<u32>)>,
     /// The next listing / read fails with this text.
     pub failure: Option<Refused>,
+    /// Every write asked of the tree (CP10.11), as a line: `new src a.rs`, `new-folder . gen`,
+    /// `rename a.rs b.rs`, `paste copy a.rs, b.rs -> dest`, `duplicate a.rs`, `delete a.rs`.
+    pub edits: Vec<String>,
+    /// Every "Copy path", "Reveal in File Explorer" and "Open in terminal": `abs a.rs`,
+    /// `reveal a.rs`, `terminal src`.
+    pub shown: Vec<String>,
+    /// The next write fails with this text.
+    pub edit_failure: Option<String>,
 }
 
 impl Default for FixtureFiles {
@@ -234,6 +242,9 @@ impl FixtureFiles {
             opened: Vec::new(),
             copied: Vec::new(),
             failure: None,
+            edits: Vec::new(),
+            shown: Vec::new(),
+            edit_failure: None,
         }
     }
 
@@ -298,6 +309,182 @@ impl FixtureFiles {
         self.opened
             .push((session.to_string(), path.to_string(), line));
         Ok("the fixture editor".to_string())
+    }
+}
+
+impl FixtureFiles {
+    fn refuse_edit(&mut self, line: String) -> Result<(), String> {
+        self.edits.push(line);
+        match self.edit_failure.take() {
+            Some(why) => Err(why),
+            None => Ok(()),
+        }
+    }
+
+    /// A new file or folder (a disk project makes it for real, with the core's rules; a virtual
+    /// one keeps files in memory, so a folder of it is only logged).
+    pub fn new_entry(&mut self, dir: &str, name: &str, folder: bool) -> Result<String, String> {
+        self.refuse_edit(format!("{} {dir} {name}", if folder { "new-folder" } else { "new" }))?;
+        match &mut self.source {
+            Source::Disk(root) => {
+                let made = if folder {
+                    athena_core::file_ops::new_folder(root, dir, name)
+                } else {
+                    athena_core::file_ops::new_file(root, dir, name)
+                };
+                made.map_err(|e| e.message())
+            }
+            Source::Virtual(project) => {
+                let name = athena_core::file_ops::checked_name(name).map_err(|e| e.message())?;
+                let rel = if dir.is_empty() { name } else { format!("{dir}/{name}") };
+                if project.files.contains_key(&rel) || project.is_dir(&rel) {
+                    return Err(format!("{rel} already exists there."));
+                }
+                if !folder {
+                    project.files.insert(rel.clone(), Vec::new());
+                }
+                Ok(rel)
+            }
+        }
+    }
+
+    pub fn rename(&mut self, path: &str, name: &str) -> Result<String, String> {
+        self.refuse_edit(format!("rename {path} {name}"))?;
+        match &mut self.source {
+            Source::Disk(root) => {
+                athena_core::file_ops::rename(root, path, name).map_err(|e| e.message())
+            }
+            Source::Virtual(project) => {
+                let name = athena_core::file_ops::checked_name(name).map_err(|e| e.message())?;
+                let parent = athena_core::file_ops::parent_rel(path).to_string();
+                let to = if parent.is_empty() { name } else { format!("{parent}/{name}") };
+                project.move_tree(path, &to)?;
+                Ok(to)
+            }
+        }
+    }
+
+    pub fn paste(&mut self, items: &[String], dest: &str, cut: bool) -> Result<Vec<String>, String> {
+        self.refuse_edit(format!(
+            "paste {} {} -> {dest}",
+            if cut { "cut" } else { "copy" },
+            items.join(", ")
+        ))?;
+        match &mut self.source {
+            Source::Disk(root) => {
+                athena_core::file_ops::paste(root, items, dest, cut).map_err(|e| e.message())
+            }
+            Source::Virtual(project) => {
+                let mut done = Vec::new();
+                for item in items {
+                    let name = item.rsplit('/').next().unwrap_or(item);
+                    let to = if dest.is_empty() { name.to_string() } else { format!("{dest}/{name}") };
+                    if cut {
+                        project.move_tree(item, &to)?;
+                    } else {
+                        project.copy_tree(item, &to);
+                    }
+                    done.push(to);
+                }
+                Ok(done)
+            }
+        }
+    }
+
+    pub fn duplicate(&mut self, path: &str) -> Result<String, String> {
+        self.refuse_edit(format!("duplicate {path}"))?;
+        match &mut self.source {
+            Source::Disk(root) => {
+                athena_core::file_ops::duplicate(root, path).map_err(|e| e.message())
+            }
+            Source::Virtual(project) => {
+                let to = format!("{path} copy");
+                project.copy_tree(path, &to);
+                Ok(to)
+            }
+        }
+    }
+
+    /// Delete: a disk project removes it for good (a test never fills the user's Recycle Bin);
+    /// the real call is the core's.
+    pub fn delete(&mut self, path: &str) -> Result<(), String> {
+        self.refuse_edit(format!("delete {path}"))?;
+        match &mut self.source {
+            Source::Disk(root) => athena_core::file_ops::delete_with(root, path, &|at| {
+                if at.is_dir() {
+                    std::fs::remove_dir_all(at)
+                } else {
+                    std::fs::remove_file(at)
+                }
+                .map_err(|e| e.to_string())
+            })
+            .map_err(|e| e.message()),
+            Source::Virtual(project) => {
+                let prefix = format!("{path}/");
+                project.files.retain(|k, _| k != path && !k.starts_with(&prefix));
+                Ok(())
+            }
+        }
+    }
+
+    /// The absolute path for "Copy path": the folder's own for a disk project, `C:\fixture\...`
+    /// for a virtual one.
+    pub fn abs(&mut self, path: &str) -> Result<String, String> {
+        self.shown.push(format!("abs {path}"));
+        match &self.source {
+            Source::Disk(root) => fs::locate(root, path)
+                .map(|at| fs::plain(&at.abs).to_string_lossy().into_owned())
+                .map_err(|r| r.message()),
+            Source::Virtual(project) => project
+                .normalize(path)
+                .map(|rel| format!("C:\\fixture\\{}", rel.replace('/', "\\")))
+                .map_err(|r| r.message()),
+        }
+    }
+
+    pub fn reveal(&mut self, path: &str) -> Result<(), String> {
+        self.shown.push(format!("reveal {path}"));
+        Ok(())
+    }
+
+    pub fn terminal_in(&mut self, dir: &str) {
+        self.shown.push(format!("terminal {dir}"));
+    }
+}
+
+impl VirtualProject {
+    /// Moves a file, or every file below a folder, to `to` (a name taken refuses).
+    fn move_tree(&mut self, from: &str, to: &str) -> Result<(), String> {
+        let prefix = format!("{from}/");
+        let keys: Vec<String> = self
+            .files
+            .keys()
+            .filter(|k| *k == from || k.starts_with(&prefix))
+            .cloned()
+            .collect();
+        if keys.is_empty() {
+            return Err(format!("{from} was not found."));
+        }
+        let taken = format!("{to}/");
+        if from != to && (self.files.contains_key(to) || self.files.keys().any(|k| k.starts_with(&taken))) {
+            return Err(format!("{to} already exists there."));
+        }
+        for key in keys {
+            let data = self.files.remove(&key).unwrap_or_default();
+            self.files.insert(format!("{to}{}", &key[from.len()..]), data);
+        }
+        Ok(())
+    }
+
+    fn copy_tree(&mut self, from: &str, to: &str) {
+        let prefix = format!("{from}/");
+        let copies: Vec<(String, Vec<u8>)> = self
+            .files
+            .iter()
+            .filter(|(k, _)| *k == from || k.starts_with(&prefix))
+            .map(|(k, v)| (format!("{to}{}", &k[from.len()..]), v.clone()))
+            .collect();
+        self.files.extend(copies);
     }
 }
 

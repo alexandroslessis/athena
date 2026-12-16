@@ -201,6 +201,10 @@ pub enum RightPanelEvent {
     OpenFinder,
     /// The diff tab's divider was dragged or reset: the workspace remembers the list's height.
     DiffListResized(Option<f32>),
+    /// "Show hidden files" in the Files tab was switched: the workspace remembers it.
+    ShowHidden(bool),
+    /// "Mention in the message": the reference (`@file:src/a.rs`) goes into the composer.
+    Mention(String),
 }
 
 pub struct RightPanel {
@@ -227,7 +231,7 @@ impl RightPanel {
         let files = cx.new(|cx| FilesPanel::new(app, window, cx));
         let subscriptions = vec![
             cx.subscribe(&diff, Self::on_diff_event),
-            cx.subscribe(&files, Self::on_files_event),
+            cx.subscribe_in(&files, window, Self::on_files_event),
             cx.subscribe(&terminals, |_, _, event: &GroupEvent, cx| match event {
                 GroupEvent::Notice(spec) => cx.emit(RightPanelEvent::Notice(spec.clone())),
                 // A label in the strip may have changed.
@@ -399,8 +403,9 @@ impl RightPanel {
 
     fn on_files_event(
         &mut self,
-        _: Entity<FilesPanel>,
+        _: &Entity<FilesPanel>,
         event: &FilesEvent,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match event {
@@ -408,6 +413,18 @@ impl RightPanel {
             FilesEvent::ViewDiff(path) => self.view_diff(path, cx),
             FilesEvent::OpenFinder => cx.emit(RightPanelEvent::OpenFinder),
             FilesEvent::Shown(_) => self.sync_diff_flag(cx),
+            FilesEvent::HiddenChanged(yes) => cx.emit(RightPanelEvent::ShowHidden(*yes)),
+            FilesEvent::Mention(reference) => cx.emit(RightPanelEvent::Mention(reference.clone())),
+            FilesEvent::OpenTerminal(dir) => self.open_terminal_in(dir, window, cx),
+        }
+    }
+
+    /// "Open in terminal" on a folder of the Files tab: a new panel terminal there, shown.
+    pub fn open_terminal_in(&mut self, dir: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_tab(Tab::Terminal, cx);
+        if let Some(group) = self.terminal_group(cx) {
+            let dir = dir.to_string();
+            group.update(cx, |g, cx| g.new_terminal_in(Some(dir), window, cx));
         }
     }
 

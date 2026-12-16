@@ -585,3 +585,36 @@ pub fn project_open(
     let at = fs::locate_file(&root, path).map_err(|r| r.message())?;
     launch_editor(core, &fs::plain(&at.abs), line, editor)
 }
+
+/// The absolute path of `path` in the thread's folder, for "Copy path" (the same rules as the
+/// view: inside the folder, no credentials, no link out).
+pub fn project_abs(core: &Core, session: &str, path: &str) -> Result<String, String> {
+    let root = project_root(core, session).map_err(|r| r.message())?;
+    let at = fs::locate(&root, path).map_err(|r| r.message())?;
+    Ok(fs::plain(&at.abs).to_string_lossy().into_owned())
+}
+
+/// Shows `path` in Explorer (selected in its folder; a folder opens), by the view's rules.
+pub fn project_reveal(core: &Core, session: &str, path: &str) -> Result<(), String> {
+    let root = project_root(core, session).map_err(|r| r.message())?;
+    let at = fs::locate(&root, path).map_err(|r| r.message())?;
+    let target = fs::plain(&at.abs);
+    // A folder opens in Explorer; anything else is shown selected in its folder.
+    let plan = if target.is_dir() {
+        athena_core::open_file::plan(&target.to_string_lossy())?
+    } else {
+        athena_core::open_file::reveal_plan(&target.to_string_lossy())?
+    };
+    athena_core::open_file::run(&plan)
+}
+
+/// A folder of the thread's folder (`dir`, empty for the folder itself) for a terminal to start
+/// in: the view's rules, and it must be a folder.
+pub fn project_folder(core: &Core, session: &str, dir: &str) -> Result<String, String> {
+    let root = project_root(core, session).map_err(|r| r.message())?;
+    let at = fs::locate(&root, dir).map_err(|r| r.message())?;
+    if !at.abs.is_dir() {
+        return Err(format!("{dir} is not a folder."));
+    }
+    Ok(fs::plain(&at.abs).to_string_lossy().into_owned())
+}

@@ -33,9 +33,13 @@
 //! `ProjectFilePicker.logic.ts` and `projectFilesQueryState.ts` (the finder's result cap),
 //! `FilePreviewPanel.tsx` (large and binary files), `decodeImagePreview.ts` (images).
 
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use athena_core::files;
+// The path rules live in the core (`athena_core::project_path`), shared with the writes of
+// `athena_core::file_ops`; their names stay here for this module and its tests.
+pub use athena_core::project_path::{keep_out, plain};
+use athena_core::project_path::{below, kept_out, links_stay_inside, odd_name, private};
 use ignore::Match;
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 
@@ -131,21 +135,6 @@ pub struct Located {
     pub root: PathBuf,
 }
 
-/// `path` with `.` and `..` folded away, without touching the disk.
-fn lexical(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for part in path.components() {
-        match part {
-            Component::ParentDir => {
-                out.pop();
-            }
-            Component::CurDir => {}
-            other => out.push(other.as_os_str()),
-        }
-    }
-    out
-}
-
 fn io_refusal(error: &std::io::Error, asked: &str) -> Refused {
     match error.kind() {
         std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory => {
@@ -156,121 +145,6 @@ fn io_refusal(error: &std::io::Error, asked: &str) -> Refused {
         }
         _ => Refused::Unreadable(format!("{asked} could not be read: {error}.")),
     }
-}
-
-/// Folders never shown even when a project holds them (canonical): the app's data folder.
-static KEPT_OUT: std::sync::RwLock<Vec<PathBuf>> = std::sync::RwLock::new(Vec::new());
-
-/// Keeps `folder` and everything in it out of every listing, read, index and editor launch of a
-/// project that holds it (a project whose folder is inside it still shows its own files): the
-/// app's data folder (`Core::data_dir`: sessions, settings, MCP tokens), as the runtime's path
-/// policy keeps the agent's file tools out of it.
-pub fn keep_out(folder: &Path) {
-    let Ok(canonical) = std::fs::canonicalize(folder) else {
-        return;
-    };
-    let mut kept = KEPT_OUT.write().unwrap_or_else(|e| e.into_inner());
-    if !kept.contains(&canonical) {
-        kept.push(canonical);
-    }
-}
-
-/// Whether `path` (canonical) is in a kept-out folder that does not also hold `root` (canonical).
-fn kept_out(path: &Path, root: &Path) -> bool {
-    KEPT_OUT
-        .read()
-        .unwrap_or_else(|e| e.into_inner())
-        .iter()
-        .any(|k| path.starts_with(k) && !root.starts_with(k))
-}
-
-/// Not to be shown: credentials, keys, git's own folder (`athena_core::files::is_private`) or a
-/// kept-out folder. `path` canonical.
-fn private(path: &Path, root: &Path) -> bool {
-    files::is_private(path) || kept_out(path, root)
-}
-
-/// A path component compared as Windows compares names (without case).
-fn name_key(part: Component<'_>) -> String {
-    let text = part.as_os_str().to_string_lossy();
-    if cfg!(windows) {
-        text.to_lowercase()
-    } else {
-        text.into_owned()
-    }
-}
-
-/// The components of `path` below `root`, compared lexically (no disk), or `None` when `path` is
-/// not below it. Both go through [`plain`] and [`lexical`] first.
-fn below(path: &Path, root: &Path) -> Option<Vec<std::ffi::OsString>> {
-    let path = lexical(&plain(path));
-    let root = lexical(&plain(root));
-    let mut parts = path.components();
-    for want in root.components() {
-        let got = parts.next()?;
-        if name_key(got) != name_key(want) {
-            return None;
-        }
-    }
-    Some(parts.map(|c| c.as_os_str().to_os_string()).collect())
-}
-
-/// Whether `name` is one Windows treats as something else than a file of that name: a device
-/// (`CON`, `NUL`, `COM1.txt`...), a stream of a file (`a.txt:stream`, `.env::$DATA`), or one whose
-/// trailing dots or spaces Windows drops (`.env.` opens `.env`).
-fn odd_name(name: &str) -> bool {
-    const DEVICES: [&str; 6] = ["con", "prn", "aux", "nul", "conin$", "conout$"];
-    if name.contains(':') || name.ends_with('.') && name != "." && name != ".." || name.ends_with(' ')
-    {
-        return true;
-    }
-    let stem = name.split('.').next().unwrap_or_default().trim_end().to_lowercase();
-    DEVICES.contains(&stem.as_str())
-        || (stem.len() == 4
-            && (stem.starts_with("com") || stem.starts_with("lpt"))
-            && stem.as_bytes()[3].is_ascii_digit())
-}
-
-/// Follows the links on the way from `root` down to `candidate` by reading them, never by opening
-/// what they point at, and says whether every one stays (lexically) inside `root`. A link that
-/// leads out, or to another machine (`\\host\share`: just opening it would send the user's
-/// Windows sign-in to that host), is not followed. Up to 16 links deep; more counts as out.
-/// `roots`: the folder as the session names it and as the disk does (a link's target may use
-/// either spelling, an 8.3 short name among them); one spelled some third way counts as out.
-fn links_stay_inside(roots: &[&Path], candidate: &Path, depth: usize) -> bool {
-    let Some((root, parts)) = roots
-        .iter()
-        .find_map(|root| below(candidate, root).map(|parts| (*root, parts)))
-    else {
-        return false;
-    };
-    if depth > 16 {
-        return false;
-    }
-    let mut at = plain(root);
-    for (n, part) in parts.iter().enumerate() {
-        at.push(part);
-        match std::fs::symlink_metadata(&at) {
-            Ok(meta) if meta.file_type().is_symlink() => {
-                let Ok(target) = std::fs::read_link(&at) else {
-                    return false;
-                };
-                let target = match at.parent() {
-                    Some(parent) if target.is_relative() => parent.join(target),
-                    _ => target,
-                };
-                let mut next = plain(&target);
-                for rest in &parts[n + 1..] {
-                    next.push(rest);
-                }
-                return links_stay_inside(roots, &next, depth + 1);
-            }
-            Ok(_) => {}
-            // Not there: nothing further can be a link.
-            Err(_) => return true,
-        }
-    }
-    true
 }
 
 /// Finds what `asked` names inside `root`, or says why it is not shown. `asked` may be relative to
@@ -329,16 +203,6 @@ pub fn locate(root: &Path, asked: &str) -> Result<Located, Refused> {
         abs,
         root: root_c,
     })
-}
-
-/// `path` without the verbatim prefix `canonicalize` gives on Windows (a program started on it,
-/// an editor, wants the plain `C:\...` form). A UNC share keeps its prefix.
-pub fn plain(path: &Path) -> PathBuf {
-    let text = path.to_string_lossy();
-    match text.strip_prefix(r"\\?\") {
-        Some(rest) if !rest.starts_with("UNC\\") => PathBuf::from(rest),
-        _ => path.to_path_buf(),
-    }
 }
 
 /// `a/b/c` from a relative path.

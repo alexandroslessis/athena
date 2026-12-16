@@ -33,7 +33,7 @@ OpenAI-compatible endpoint (a local server such as Ollama, LM Studio or llama.cp
   a composer with modes (Manual, Plan, Accept edits, Auto, YOLO; a thread starts in Auto since
   v0.5.2), attachments and a queue (a long queued prompt folds at ten lines with "Show more" /
   "Show less", as a sent one does, v0.5.3), a right panel with diff (its file list and diffs split by a
-  border you drag, remembered since v0.5.2; `@` finds files of every folder of the thread's project, ignored ones after the others, `node_modules`/`target`/`.venv` only when the typed path goes into them, CP10.10), files and terminal, a command palette, themes (Delta is the dark default since v0.5.2; the "Thinking" shine
+  border you drag, remembered since v0.5.2; `@` finds files of every folder of the thread's project, ignored ones after the others, `node_modules`/`target`/`.venv` only when the typed path goes into them, CP10.10), files (a tree that leaves out dot-files unless "Show hidden files" is on, kept in `native-ui.json`, and a right-click menu: new file and folder typed in the tree, rename, cut, copy, paste, duplicate, delete to the Recycle Bin after a question, reveal in Explorer, open in terminal, open in editor, copy path, mention in the message, collapse all; the writes are `athena_core::file_ops`, inside the folder, never through a link, CP10.11) and terminal, a command palette, themes (Delta is the dark default since v0.5.2; the "Thinking" shine
   is drawn with its own contrast so it shows in every theme), text
   sizes in pixels for the interface, the conversation and code (`Ctrl+=`, `Ctrl+-` and `Ctrl+0`
   change them all, as in Zed), and settings pages for providers, models, budget, tools, sandbox,

@@ -154,6 +154,9 @@ pub struct UiState {
     /// The height of the diff tab's file list, dragged by the divider under it (`None`: as tall as
     /// its rows, up to seven).
     pub diff_list: Option<f32>,
+    /// The Files tab shows dot-files and dot-folders too (its "Show hidden files" button,
+    /// CP10.11); off by default.
+    pub show_hidden: bool,
 }
 
 /// The text sizes (pixels of each kind's body text, [`crate::design::tokens::scale`]) and the
@@ -316,6 +319,7 @@ impl Default for UiState {
             text: TextPrefs::default(),
             settings_section: None,
             diff_list: None,
+            show_hidden: false,
         }
     }
 }
@@ -448,6 +452,9 @@ impl UiState {
                 .unwrap_or_default(),
             settings_section: part("settings_section").and_then(|v| v.as_str().map(str::to_string)),
             diff_list: part("diff_list").and_then(|v| v.as_f64()).map(|h| h as f32),
+            show_hidden: part("show_hidden")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
         }
         .sanitized()
     }
@@ -476,6 +483,24 @@ mod tests {
         assert_eq!(state, UiState::default().sanitized());
         assert!(state.sidebar.open && !state.right_panel.open && !state.drawer.open);
         assert!(!state.window.has_position());
+    }
+
+    #[test]
+    fn show_hidden_files_is_kept_and_off_by_default() {
+        let dir = tempdir().unwrap();
+        assert!(!UiState::load(dir.path()).show_hidden);
+        let mut state = UiState::default();
+        state.show_hidden = true;
+        state.save(dir.path()).unwrap();
+        assert!(UiState::load(dir.path()).show_hidden);
+        // Not a boolean: off, and the rest of the file is read.
+        std::fs::write(
+            UiState::path(dir.path()),
+            r#"{"show_hidden":"yes","sidebar":{"open":false,"size":300}}"#,
+        )
+        .unwrap();
+        let loaded = UiState::load(dir.path());
+        assert!(!loaded.show_hidden && !loaded.sidebar.open);
     }
 
     #[test]

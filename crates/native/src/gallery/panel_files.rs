@@ -137,6 +137,79 @@ pub static PANEL_FILES: Story = Story {
     render: cell,
 };
 
+// --- hidden files, a name being typed, the question (CP10.11) ---------------------------------------
+
+const EDIT_STATES: [State; 6] = [
+    at_rest("hidden-off"),
+    at_rest("hidden-on"),
+    at_rest("new-file"),
+    at_rest("rename"),
+    at_rest("cut"),
+    at_rest("delete"),
+];
+
+fn make_edit(name: &str, window: &mut Window, cx: &mut App) -> Entity<RightPanel> {
+    let app = app(cx);
+    let thread = app.read(cx).thread().cloned();
+    let project = sample_project();
+    let name = name.to_string();
+    cx.new(|cx| {
+        let mut panel = RightPanel::new(app, window, cx);
+        panel.set_thread(thread, cx);
+        panel.show_tab(Tab::Files, cx);
+        let files = panel.files().clone();
+        files.update(cx, |f, cx| {
+            let listing = |dir: &str| (dir.to_string(), project.list(dir, false).unwrap());
+            f.seed(
+                vec![listing(""), listing("src"), listing("docs")],
+                &["src", "docs"],
+                Some("src/lib.rs"),
+                cx,
+            );
+            match name.as_str() {
+                "hidden-on" => f.set_show_hidden(true, cx),
+                "new-file" => f.start_new("src", false, window, cx),
+                "rename" => f.start_rename("src/lib.rs", window, cx),
+                "cut" => f.act(Some("src/lib.rs"), crate::menu::TreeAction::Cut, window, cx),
+                "delete" => f.ask_delete("src/lib.rs", cx),
+                _ => {}
+            }
+        });
+        panel
+    })
+}
+
+fn edit_cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
+    let name = state.name;
+    let panel = window.use_keyed_state(
+        gpui_kit::ElementId::Name(format!("panel-files-edit-{name}").into()),
+        cx,
+        |window, cx| make_edit(name, window, cx),
+    );
+    div()
+        .id("panel-edit-frame")
+        .w(px(WIDTH))
+        .h(px(HEIGHT))
+        .child(
+            Panel::pane("right-panel", Edge::Left)
+                .size_full()
+                .child(panel.read(cx).clone()),
+        )
+        .probe()
+        .into_any_element()
+}
+
+/// The Files tab with "Show hidden files" off and on, a new file's name being typed, a rename, a
+/// cut entry (dimmed) and the question before a delete.
+pub static PANEL_FILES_EDIT: Story = Story {
+    name: "panel-files-edit",
+    title: "Right panel: files, hidden files and editing",
+    size: (WIDTH + 24., HEIGHT + 24.),
+    themes: Themes::T3,
+    states: &EDIT_STATES,
+    render: edit_cell,
+};
+
 // --- the finder -------------------------------------------------------------------------------------
 
 const FINDER_STATES: [State; 3] = [at_rest("results"), at_rest("none"), at_rest("indexing")];

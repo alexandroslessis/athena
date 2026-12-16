@@ -352,6 +352,10 @@ impl Workspace {
         right_panel.update(cx, |panel, cx| {
             panel.diff().update(cx, |diff, cx| diff.set_list_height(diff_list, cx))
         });
+        let show_hidden = state.show_hidden;
+        right_panel.update(cx, |panel, cx| {
+            panel.files().update(cx, |files, cx| files.set_show_hidden(show_hidden, cx))
+        });
         let subscriptions = vec![
             cx.subscribe_in(&right_panel, window, Self::on_panel_event),
             cx.subscribe(&drawer_terminals, |this, _, event: &GroupEvent, cx| {
@@ -459,7 +463,22 @@ impl Workspace {
                 self.state.diff_list = *height;
                 self.changed(cx);
             }
+            RightPanelEvent::ShowHidden(yes) => {
+                self.state.show_hidden = *yes;
+                self.changed(cx);
+            }
+            RightPanelEvent::Mention(reference) => self.mention(reference, window, cx),
         }
+    }
+
+    /// "Mention in the message" in the Files tab: the reference goes at the end of the open
+    /// thread's draft (a space before it when the text does not end in one) and the cursor into
+    /// the composer.
+    pub fn mention(&mut self, reference: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(composer) = self.composer_view.clone() else {
+            return;
+        };
+        composer.update(cx, |view, cx| view.mention(reference, window, cx));
     }
 
     /// Makes the view of the model's open thread, or drops it when none is open.

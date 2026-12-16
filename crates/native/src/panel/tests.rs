@@ -55,7 +55,22 @@ pub(super) fn rig_in_root(window: (f32, f32), footer_files: &[&str]) -> Rig {
     rig_with(window, footer_files, true)
 }
 
+/// [`rig`] with the saved UI state changed by `tweak` before the workspace starts (what the
+/// workspace hands the panels from `native-ui.json`).
+pub(super) fn rig_with_state(window: (f32, f32), tweak: impl FnOnce(&mut UiState)) -> Rig {
+    rig_made(window, &[], false, tweak)
+}
+
 fn rig_with(window: (f32, f32), footer_files: &[&str], in_root: bool) -> Rig {
+    rig_made(window, footer_files, in_root, |_| {})
+}
+
+fn rig_made(
+    window: (f32, f32),
+    footer_files: &[&str],
+    in_root: bool,
+    tweak: impl FnOnce(&mut UiState),
+) -> Rig {
     let mut cx = headless_app();
     cx.update(|cx| {
         crate::theme::apply_theme(ThemeChoice::T3Dark, cx);
@@ -87,6 +102,7 @@ fn rig_with(window: (f32, f32), footer_files: &[&str], in_root: bool) -> Rig {
     let mut state = UiState::default();
     state.sidebar.open = false;
     state.right_panel.open = true;
+    tweak(&mut state);
     let mut made = None;
     let slot = &mut made;
     let bounds = size(px(window.0), px(window.1));

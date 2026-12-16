@@ -1975,3 +1975,167 @@ baselines `composer-mentions-t3-{light,dark}` accepted after looking at the new 
 Results: `athena_core` 269, `athena_tools` 410, `turns` 261, `athena-acp` 68 (+90 unit), `athena
 --lib` 1011, all passed; `scripts/native/check.ps1` all ok after accepting the two baselines
 (layout, snapshots, names, docs).
+
+## CP10.11 — File tree, hidden files and the right-click menu
+
+Model: Sonnet 5.5 (subagent)
+
+What changed:
+
+- **Hidden files (Q4).** `panel/tree.rs` leaves out entries whose name starts with a dot unless
+  `Tree::set_show_hidden`; `list_dir` still reads everything. `__pycache__` stays (dimmed as
+  ignored). A file revealed by name (`Tree::reveal`: a link, the finder, and what a write
+  selects) keeps itself and the folders above it visible (`forced`), so what the user opened is not
+  lost to the filter. A folder with only hidden entries says "Only hidden files"; a project with
+  only hidden entries says so with the hint. Toolbar: an eye button "Show hidden files" (selected
+  when on); the choice is `UiState::show_hidden` in `native-ui.json` (default off; the workspace
+  hands it to the panel at start and saves it from `FilesEvent::HiddenChanged` →
+  `RightPanelEvent::ShowHidden`).
+- **The menu** (`menu::tree_items`, `TreeTarget`, `TreeAction`, `TreeMenu`; table in the module
+  header): New file, New folder, Reveal in File Explorer, Open in terminal, Open in editor, Cut,
+  Copy, Paste, Duplicate, Copy path, Copy relative path, Mention in the message, Rename, Delete,
+  Collapse all, by target (background, folder, file, ignored). Right press on a row or on the empty
+  part of the list; a row that is a link out, a note or the draft opens nothing. Labels are
+  sentence case, as the app's other menus ("Copy path"), not Zed's capitals.
+- **Typed in the tree.** New file/folder add a draft row (`RowKind::Draft`) first in the folder;
+  Rename turns the row's name into a field (stem selected). Enter commits through the backend, a
+  refused name is a toast and the field stays; Escape or a click elsewhere cancels. F2 renames,
+  Delete asks to delete, Escape cancels (`TreeRename`, `TreeDelete`, `TreeCancel`, bound in the
+  `FileTree` context; the arrow keys are the field's while typing).
+- **Delete** asks in a bar under the tree (the Diff tab's revert bar shape), then moves to the
+  Recycle Bin.
+- **Cut/Copy/Paste** use the tree's own clipboard (`Clip`), not the system's; a cut row is dimmed.
+- **Core** (`athena_core::file_ops`, `Core::file_new/rename/paste/duplicate/delete`, all blocking;
+  the app calls them from `background_spawn`): see the module header for the rules. The path
+  policy of the file view was **moved** from `panel/fs.rs` into `athena_core::project_path`
+  (`lexical`, `below`, `odd_name`, `links_stay_inside`, `plain`, `keep_out`/`kept_out`/`private`);
+  `fs.rs` imports them, behaviour unchanged (all its tests pass). Writes are stricter than reads:
+  no link or junction at all on the way or as the entry.
+- **Recycle Bin:** `SHFileOperationW` (`FO_DELETE`, `FOF_ALLOWUNDO | NOCONFIRMATION | NOERRORUI |
+  SILENT | WANTNUKEWARNING`). No new dependency (`windows` already has `Win32_UI_Shell`).
+- **Backend seam:** `project_new/rename/paste/duplicate/delete/abs/reveal`, `terminal_spawn_in`
+  (new terminal in a folder: `TerminalGroup::new_terminal_in`, `RightPanel::open_terminal_in`).
+  Mention: `FilesEvent::Mention` → `RightPanelEvent::Mention` → `Workspace::mention` →
+  `ComposerView::mention` (appends the `@file:`/`@folder:` reference as a chip with a space).
+- **Fixture:** `FixtureFiles` logs writes (`edits`, `shown`) and applies them (disk project: the
+  core's functions, with delete removing for good; virtual project: files in memory, a folder only
+  logged).
+- Docs: user guide `panes.md` (Files section) and `shortcuts.md`, FEATURES.md, ARCHITECTURE.md.
+  No schema change, no CHANGELOG entry.
+
+Tests: `file_ops` (11 + 1 ignored): new file/folder and taken names, bad names and credentials,
+outside paths for every write, rename (case change, taken, same name), duplicate naming, paste copy
+and move, into itself, credentials not copied, delete through a fake remover, junctions (entry, on
+the way, inside a copied folder), folder gone; the ignored one really recycles a file and a folder
+(`cargo test -p athena_core file_ops -- --ignored`, run once: it left one small file in the user's
+Recycle Bin). `tree.rs` (filter, revealed, only-hidden, draft); `ui_state` (show_hidden);
+`menu_tests` (items per target, each item's action); `files_tests` (toggle and saved choice,
+new/refused/rename/paste/duplicate/delete flows on a disk project, events, right click opens the
+menu, keys while typing); `real_tests` (writes through the real core).
+
+Results: `cargo build --workspace --locked` ok; `athena_core` file_ops 11 passed; `athena --lib`
+1036 (1032 before the gallery stories) passed; the check run's `athena` tests passed after the last edits.
+
+### Snapshot differences (not accepted)
+
+`scripts/native/check.ps1`: build, `athena` tests, names and docs checks ok; snapshots: 6 differences, all from this checkpoint:
+
+- `panel-files-t3-{light,dark}`: changed (about 10,700 pixels each): the new eye button in the toolbar, and `.env` / `.gitignore` no longer in the root. `target/claude/snapshots/panel-files-t3-light.diff.png`, `.actual.png`; same for `-dark`.
+- New, no baseline: `panel-files-edit-t3-{light,dark}` (hidden off/on, new file, rename, cut, delete question), `tree-menus-t3-{light,dark}` (file, folder, ignored, background menus): `target/claude/snapshots/<story>-t3-<theme>.actual.png`.
+
+Baselines are not accepted.
+
+### For the reviewer
+
+1. The policy move into `project_path.rs` is mechanical; check `fs.rs` still reads the same
+   (`pub use ... {keep_out, plain}`).
+2. Write policy vs read policy: writes refuse any link; the data folder is kept out via the shared
+   `KEPT_OUT` (set by `file_root`). Tree entries `.env` are listed but cannot be made, renamed,
+   duplicated, deleted or pasted (Sensitive); folder copy/move refuses a folder holding any.
+3. Names typed in the tree, not a bar; blur cancels (a failed commit keeps the field open).
+4. Ignored-entry item set is my choice (no New/Cut/Copy/Paste/Duplicate/Mention); the plan left it open.
+5. Copy/paste into a taken name makes `name copy`, a move refuses; plan said "refuse a name taken" for new/rename.
+6. `FOF_WANTNUKEWARNING`: when the bin cannot take an item, Windows asks before deleting for good;
+   not testable here. Long paths over MAX_PATH fail with the shell's code.
+7. New file is not opened after creation (the viewer is read-only).
+8. Delete on a file shown in the viewer is not noticed by the viewer (the menu is tree-mode only).
+9. Open in terminal always starts a new terminal (the 16 limit gives the existing toast).
+10. `RightPanel` now subscribes to the Files tab with `subscribe_in` (needs the window).
+11. Menu items use `Item::new` closures deferred with `window.defer` so the focus stays in the field.
+
+### User checklist
+
+1. Open a thread, the right panel's Files tab: `.github`, `.env`, `.gitignore` are not shown; click the eye button: they appear; restart the app: the choice is kept.
+2. Right-click a folder: New file; type `a.txt`, Enter: it appears first in the folder, selected. Try `CON`: a message, the field stays; Esc closes it.
+3. Right-click it: Rename (or F2), change the name, Enter.
+4. Copy a file, right-click a folder: Paste. Cut another and paste: the original is gone. Duplicate makes `name copy`.
+5. Delete (menu or Delete key): the question; Cancel keeps it; confirm: it is in the Recycle Bin.
+6. Reveal in File Explorer, Open in terminal (a new terminal in that folder), Copy path, Mention in the message (a chip in the composer).
+7. Right-click a dimmed `target` folder: only look/rename/delete items; right-click the empty area under the rows: New file, Paste.
+
+### Visual check (Haiku 5.5)
+
+Checked by crops at full resolution (one frame per crop, toolbar and tree rows, menus at 1x).
+
+- panel-files-t3-light: expected - eye button sits in the toolbar between the Ctrl+Shift+N chip and the collapse-all icon, unselected; root lists no `.env` or `.gitignore`; dimmed `target` and `debug.log` kept.
+- panel-files-t3-dark: expected - same eye button position and root listing as light; contrast of toolbar icons and rows is fine.
+- panel-files-edit-t3-light: expected - six frames: eye off, then eye on (pill background, `.env` and `.gitignore` listed after `tools`); "File name" draft row at the top of `src`; rename field on `lib.rs`; `lib.rs` dimmed after Cut; delete bar "Move lib.rs to the Recycle Bin?" with Cancel and red button under the tree, nothing clipped.
+- panel-files-edit-t3-dark: unexpected - the draft and rename field fill is pure black, darker than the panel behind it (minor; contrast of the text is fine). Otherwise as light.
+- tree-menus-t3-light: unexpected - New file (folder and background menus), Duplicate (file and folder) and Mention in the message (file and folder) have no icon while their neighbours do; background menu's Collapse all is disabled, unclear whether the tree has an expanded folder there. Otherwise expected: file, folder, ignored and background items in the listed order, separators in place, disabled Paste when the clipboard is empty.
+- tree-menus-t3-dark: unexpected - the same icon gaps (New file, Duplicate, Mention) and the disabled Collapse all in the background menu. Contrast and separators fine.
+
+Counts: 6 images, 3 expected, 3 unexpected (the two menu images and the dark edit image). No clipped text or overlaps seen.
+
+### Review (Opus 5.5)
+
+Verdict: sound design, the path policy move is mechanical (`fs.rs` reads the same and its tests
+pass); four holes in the writes fixed, the visual points fixed, baselines accepted.
+
+Findings and fixes (`athena_core::file_ops`, `project_path`):
+
+1. **Another spelling of a name slipped past the rules.** The checks ran on the path as asked, so
+   an 8.3 short name (`GIT~1/config` for `.git/config`) was not seen as git's folder, and
+   `paste(["SRC"], "src/deep")` was not seen as "into itself" (the copy recursed until the path
+   was too long). `walk` now takes the part that exists as the disk spells it (`canonicalize`, once
+   no link is on the way; a result outside the folder is `Linked`) and the rules compare that.
+   Test: `another_spelling_of_a_name_is_held_to_the_same_rules` (the short-name half runs where the
+   volume makes 8.3 names; it does here).
+2. **A rename or move could write over a file** taken between the check and the write: std's
+   `rename` replaces (`MOVEFILE_REPLACE_EXISTING`) and `copy` overwrites. Now `MoveFileExW` with no
+   flags and `CopyFileW(fail_if_exists)`; a folder copy makes its folder with `create_dir` first and
+   only cleans up what it made (before, a failed copy ran `remove_dir_all` on the destination even
+   when the name had been taken by someone else meanwhile).
+3. **An entry holding the app's data folder** (a project that is the home folder: `AppData`) could
+   be renamed, moved, duplicated or sent to the bin; the rule only refused paths *inside* it.
+   `project_path::holds_kept_out`, checked for every write that takes an entry whole. Test:
+   `an_entry_holding_the_app_data_folder_is_not_taken_whole`.
+4. `odd_name` missed the superscript ports (`COM¹`, `LPT³`); added (stricter for the viewer too).
+   `recycle` refuses a path with `*` or `?` (the shell expands them; no entry can have one).
+
+Left, with reasons:
+
+- **Check, then write:** a folder on the way swapped for a junction between the check and the call
+  is not closed (the module header says so): the window is a few calls, the writes are the user's
+  clicks, and the agent's tools have their own policy. Overwriting is closed (2).
+- **Delete of a folder holding a junction:** allowed (pnpm's `node_modules` is junctions). The
+  Recycle Bin moves the folder whole; when it cannot, `FOF_WANTNUKEWARNING` asks, and the shell's
+  permanent delete is expected to remove a reparse point without entering it (Explorer's behaviour since Vista); not tested here, as it needs a bin that refuses the item.
+- The implementer's doubts, decided: the tree's own clipboard stays (Explorer interop needs
+  `CF_HDROP`, out of scope; the system clipboard is not touched); the reduced menu on ignored
+  entries stays (look, copy path, rename, delete is what one right-clicks a `target` for); blur
+  cancels (safer than writing a half-typed name; Enter commits); `name copy` stays (Zed's naming,
+  which the plan follows); the permanent-delete question is Windows' own dialog. Moving a folder
+  that holds `.env` is refused though the name would survive: stricter than needed, harmless.
+- The ignored Recycle Bin test stays ignored and says so; no other test reaches `recycle` (the
+  fixture and the native tests delete through `delete_with` or test refusals only).
+
+Visual: New file, Duplicate and Mention had no icon because `FilePlus`, `Files` and `AtSign` were
+not in the app's Lucide set (`design/icons.rs`); added. The name field's fill was `background`
+(pure black in dark), now the panel's own surface (`panel_surface` over `background`). Collapse
+all was off in the background menu because the story said no folder was open; the story now has
+one open. Viewed in crops: the four menus with every icon and Collapse all on, the edit frames (the
+field matches the panel in dark), `panel-files` (the eye button, dot-files gone); baselines
+accepted for `panel-files-t3`, `panel-files-edit-t3`, `tree-menus-t3`.
+
+Tests: `athena_core` 282 passed (file_ops 13 + 1 ignored); `athena --lib` 1032 passed;
+`cargo build --workspace --locked` ok; `scripts/native/check.ps1` all ok (build, tests, snapshots, names, docs).

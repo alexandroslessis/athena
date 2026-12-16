@@ -7,6 +7,15 @@
 //! file, expand and collapse all), `fileTreeExpansion.ts`, `loadFileAncestors.ts` (opening the
 //! folders above a file so it can be shown), `useDirectoryEntries.ts` (folders loaded on demand).
 //! Reference: `sidebar-filetree.png`.
+//!
+//! **Hidden files (CP10.11, decision Q4):** the listing a folder answers holds every entry, and
+//! the tree leaves out the ones whose name starts with a dot (`.ruff_cache`, `.github`, `.env`'s
+//! kin that the listing lets through) unless [`Tree::set_show_hidden`] says otherwise. Only the
+//! dot is a reason: `__pycache__` and the like stay, dimmed as ignored entries are. A file that
+//! was asked for by name ([`Tree::reveal`]: a link in a message, the finder) keeps its hidden
+//! folders and itself on the screen until the tree is forgotten, so what the user opened is
+//! never lost to the filter. **A draft row** ([`Tree::begin_draft`]) is the line where the name
+//! of a new file or folder is typed, first in its folder.
 
 use std::collections::{HashMap, HashSet};
 
@@ -45,6 +54,10 @@ pub enum RowKind {
     Note {
         error: bool,
     },
+    /// The line where the name of a new file (`dir` false) or folder is typed; never selected.
+    Draft {
+        dir: bool,
+    },
 }
 
 impl Row {
@@ -55,6 +68,27 @@ impl Row {
     pub fn is_note(&self) -> bool {
         matches!(self.kind, RowKind::Note { .. })
     }
+
+    pub fn is_draft(&self) -> bool {
+        matches!(self.kind, RowKind::Draft { .. })
+    }
+
+    /// A row of a real entry: not a note, not the draft.
+    pub fn is_entry(&self) -> bool {
+        !self.is_note() && !self.is_draft()
+    }
+}
+
+/// Whether a name is one the tree hides by default: a dot-file or dot-folder.
+pub fn is_hidden_name(name: &str) -> bool {
+    name.starts_with('.')
+}
+
+/// Where a new entry's name is being typed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Draft {
+    dir: String,
+    folder: bool,
 }
 
 /// A key's meaning for the selection.
@@ -77,6 +111,11 @@ pub struct Tree {
     open: HashSet<String>,
     selected: Option<String>,
     rows: Vec<Row>,
+    /// Dot-files and dot-folders are shown too.
+    show_hidden: bool,
+    /// Hidden paths shown anyway: what was revealed (and the folders above it).
+    forced: HashSet<String>,
+    draft: Option<Draft>,
 }
 
 /// `a/b/c` -> `a/b` (`""` for a name at the top).
@@ -110,13 +149,58 @@ impl Tree {
         let path = self.selected.as_deref()?;
         self.rows
             .iter()
-            .position(|r| !r.is_note() && r.path == path)
+            .position(|r| r.is_entry() && r.path == path)
     }
 
     pub fn row_of(&self, path: &str) -> Option<usize> {
         self.rows
             .iter()
-            .position(|r| !r.is_note() && r.path == path)
+            .position(|r| r.is_entry() && r.path == path)
+    }
+
+    /// Whether dot-files and dot-folders are shown.
+    pub fn show_hidden(&self) -> bool {
+        self.show_hidden
+    }
+
+    /// Shows or hides the dot-files and dot-folders (what was listed stays listed).
+    pub fn set_show_hidden(&mut self, yes: bool) {
+        if self.show_hidden != yes {
+            self.show_hidden = yes;
+            self.rebuild();
+        }
+    }
+
+    /// The row of the draft, if one is on the screen.
+    pub fn draft_row(&self) -> Option<usize> {
+        self.rows.iter().position(Row::is_draft)
+    }
+
+    /// The folder (`""` for the project) and kind of the draft being typed.
+    pub fn draft(&self) -> Option<(&str, bool)> {
+        self.draft.as_ref().map(|d| (d.dir.as_str(), d.folder))
+    }
+
+    /// Starts a draft in folder `dir`, which opens (the folders to ask a listing of come back).
+    pub fn begin_draft(&mut self, dir: &str, folder: bool) -> Option<String> {
+        let ask = if dir.is_empty() { None } else { self.open_dir(dir) };
+        self.draft = Some(Draft {
+            dir: dir.to_string(),
+            folder,
+        });
+        self.rebuild();
+        ask
+    }
+
+    pub fn end_draft(&mut self) {
+        if self.draft.take().is_some() {
+            self.rebuild();
+        }
+    }
+
+    /// Whether an entry named `name` is on the screen (not hidden by the dot rule).
+    fn shown_name(&self, path: &str, name: &str) -> bool {
+        self.show_hidden || !is_hidden_name(name) || self.forced.contains(path)
     }
 
     pub fn is_open(&self, dir: &str) -> bool {
@@ -245,11 +329,13 @@ impl Tree {
         parts.pop();
         for part in parts {
             dir = join(&dir, part);
+            self.forced.insert(dir.clone());
             self.open.insert(dir.clone());
             if let Some(asked) = self.begin_load(&dir) {
                 ask.push(asked);
             }
         }
+        self.forced.insert(path.to_string());
         self.selected = Some(path.to_string());
         self.rebuild();
         ask
@@ -272,14 +358,17 @@ impl Tree {
 
     /// Everything forgotten (another thread).
     pub fn clear(&mut self) {
+        // What the user chose to see stays; what was listed and revealed is gone.
+        let show_hidden = self.show_hidden;
         *self = Self::default();
+        self.show_hidden = show_hidden;
     }
 
     /// Moves the selection as a key would. Returns the folder to ask a listing of when the key
     /// opened one.
     pub fn step(&mut self, step: Step) -> Option<String> {
         let selectable: Vec<usize> = (0..self.rows.len())
-            .filter(|&i| !self.rows[i].is_note())
+            .filter(|&i| self.rows[i].is_entry())
             .collect();
         if selectable.is_empty() {
             return None;
@@ -360,8 +449,24 @@ impl Tree {
             }
             Some(Load::Failed(why)) => rows.push(note(why.clone(), true)),
             Some(Load::Loaded(listing)) => {
+                if let Some(draft) = self.draft.as_ref().filter(|d| d.dir == dir) {
+                    rows.push(Row {
+                        path: join(dir, "\u{0}draft"),
+                        name: String::new(),
+                        depth,
+                        kind: RowKind::Draft { dir: draft.folder },
+                        ignored: false,
+                        escapes: false,
+                        link: false,
+                    });
+                }
+                let mut shown = 0;
                 for entry in &listing.entries {
                     let path = join(dir, &entry.name);
+                    if !self.shown_name(&path, &entry.name) {
+                        continue;
+                    }
+                    shown += 1;
                     let open = entry.dir && self.open.contains(&path);
                     rows.push(Row {
                         path: path.clone(),
@@ -386,8 +491,15 @@ impl Tree {
                         false,
                     ));
                 }
-                if listing.entries.is_empty() && !dir.is_empty() {
-                    rows.push(note("Empty".to_string(), false));
+                if shown == 0 && !dir.is_empty() && !self.draft.as_ref().is_some_and(|d| d.dir == dir) {
+                    rows.push(note(
+                        if listing.entries.is_empty() {
+                            "Empty".to_string()
+                        } else {
+                            "Only hidden files".to_string()
+                        },
+                        false,
+                    ));
                 }
             }
         }
@@ -588,5 +700,138 @@ mod tests {
         );
         assert!(tree.is_ignored("target"));
         assert!(!tree.is_ignored("other"));
+    }
+
+    /// `src/` (`.cache/`, `__pycache__/`, `.hidden.rs`, `main.rs`), `.github/`, `.env`, `README.md`.
+    fn with_dots() -> Tree {
+        let mut tree = Tree::new();
+        tree.begin("");
+        tree.apply(
+            "",
+            Ok(listing(&[
+                (".github", true),
+                ("src", true),
+                (".env", false),
+                ("README.md", false),
+            ])),
+        );
+        tree.toggle("src");
+        tree.apply(
+            "src",
+            Ok(listing(&[
+                (".cache", true),
+                ("__pycache__", true),
+                (".hidden.rs", false),
+                ("main.rs", false),
+            ])),
+        );
+        tree
+    }
+
+    #[core::prelude::v1::test]
+    fn dot_files_and_dot_folders_are_left_out_and_nothing_else_is() {
+        let mut tree = with_dots();
+        assert!(!tree.show_hidden());
+        assert_eq!(
+            paths(&tree),
+            ["src", "  __pycache__", "  main.rs", "README.md"],
+            "`__pycache__` stays (it is dimmed as ignored, not hidden)"
+        );
+        tree.set_show_hidden(true);
+        assert_eq!(
+            paths(&tree),
+            [
+                ".github",
+                "src",
+                "  .cache",
+                "  __pycache__",
+                "  .hidden.rs",
+                "  main.rs",
+                ".env",
+                "README.md"
+            ]
+        );
+        tree.set_show_hidden(false);
+        assert_eq!(paths(&tree).len(), 4);
+        // The entry is still known to the tree (the listing is whole): asking for it works.
+        assert!(tree.entry(".env").is_some());
+        // Forgetting what was listed keeps the choice.
+        tree.set_show_hidden(true);
+        tree.clear();
+        assert!(tree.show_hidden() && !tree.started());
+    }
+
+    #[core::prelude::v1::test]
+    fn a_revealed_file_keeps_its_hidden_folders_and_itself_visible() {
+        let mut tree = with_dots();
+        let ask = tree.reveal(".github/workflows/ci.yml");
+        assert_eq!(ask, [".github", ".github/workflows"]);
+        tree.apply(".github", Ok(listing(&[("workflows", true), (".gitkeep", false)])));
+        tree.apply(
+            ".github/workflows",
+            Ok(listing(&[("ci.yml", false), (".other.yml", false)])),
+        );
+        assert_eq!(
+            paths(&tree),
+            [
+                ".github",
+                "  workflows",
+                "    ci.yml",
+                "src",
+                "  __pycache__",
+                "  main.rs",
+                "README.md"
+            ],
+            "the way to the file, and the file; its hidden neighbours stay hidden"
+        );
+        assert_eq!(tree.selected_row(), Some(2));
+    }
+
+    #[core::prelude::v1::test]
+    fn a_folder_with_only_hidden_files_says_so_and_an_empty_one_says_empty() {
+        let mut tree = Tree::new();
+        tree.begin("");
+        tree.apply("", Ok(listing(&[("a", true), ("b", true)])));
+        tree.toggle("a");
+        tree.apply("a", Ok(listing(&[(".x", false)])));
+        tree.toggle("b");
+        tree.apply("b", Ok(listing(&[])));
+        assert_eq!(paths(&tree), ["a", "  Only hidden files", "b", "  Empty"]);
+        tree.set_show_hidden(true);
+        assert_eq!(paths(&tree), ["a", "  .x", "b", "  Empty"]);
+    }
+
+    #[core::prelude::v1::test]
+    fn the_draft_row_is_first_in_its_folder_opens_it_and_is_never_selected() {
+        let mut tree = sample();
+        // In a folder that is not listed yet: asked for, the draft shows once it lands.
+        assert_eq!(tree.begin_draft("src", false), Some("src".to_string()));
+        assert_eq!(paths(&tree), ["docs", "src", "  Loading...", "README.md"]);
+        tree.apply("src", Ok(listing(&[("gen", true), ("main.rs", false)])));
+        assert_eq!(
+            paths(&tree),
+            ["docs", "src", "  ", "  gen", "  main.rs", "README.md"]
+        );
+        assert_eq!(tree.draft(), Some(("src", false)));
+        assert_eq!(tree.draft_row(), Some(2));
+        // The keys walk past it, and a path is never its.
+        tree.step(Step::Down);
+        tree.step(Step::Down);
+        assert_eq!(tree.selected(), Some("src"));
+        tree.step(Step::Down);
+        assert_eq!(tree.selected(), Some("src/gen"));
+        assert_eq!(tree.row_of("src/gen"), Some(3));
+        // In the project itself it comes first of all; a folder's draft is for a folder.
+        tree.end_draft();
+        assert_eq!(tree.begin_draft("", true), None);
+        assert_eq!(paths(&tree)[0], "");
+        assert!(matches!(tree.rows()[0].kind, RowKind::Draft { dir: true }));
+        // An empty folder with a draft is not "Empty".
+        tree.end_draft();
+        tree.apply("docs", Ok(listing(&[])));
+        tree.begin_draft("docs", false);
+        assert!(!tree.rows().iter().any(|r| r.name == "Empty"));
+        tree.end_draft();
+        assert_eq!(tree.draft(), None);
     }
 }

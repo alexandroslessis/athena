@@ -29,10 +29,40 @@ A file-edit card in the conversation has **Open diff**, which opens this tab on 
 
 ## Files: browse the folder
 
-**Files** (`Alt+1`) is the thread's folder as a tree (files your `.gitignore` hides are left out).
-Click a file to read it with its syntax colours; pictures show as pictures. From a file you can
-**Copy contents**, **Copy path** or **Open in editor**; a file with uncommitted changes offers
-its diff.
+**Files** (`Alt+1`) is the thread's folder as a tree. Click a file to read it with its syntax
+colours; pictures show as pictures. From a file you can **Copy contents**, **Copy path** or
+**Open in editor**; a file with uncommitted changes offers its diff. What your `.gitignore` hides
+(`target`, `node_modules`...) is still listed, dimmed.
+
+**Hidden files.** Files and folders whose name starts with a dot (`.github`, `.env`,
+`.ruff_cache`) are left out of the tree. The eye button in the tab's toolbar, **Show hidden
+files**, brings them back (and hides them again); Athena remembers your choice. A file you open by
+a link or **Go to file** is always shown in the tree, with the folders above it.
+
+**The right-click menu.** Right-click a file or folder, or the empty part of the list (the
+project's own folder):
+
+- **New file** and **New folder** add a row at the top of the folder where you type the name;
+  `Enter` makes it, `Esc` (or a click elsewhere) drops it. A name that is taken, has a character
+  Windows does not allow (`\ / : * ? " < > |`), or is a reserved one (`CON`, `NUL`...) is refused
+  with a message.
+- **Rename** (`F2`) turns the name into a field, the part before the extension selected.
+- **Cut**, **Copy** and **Paste**, and **Duplicate**. A cut entry is dimmed until you paste it;
+  pasting a copy where the name is taken makes `name copy`, `name copy 2`... and never overwrites;
+  a move to a name that is taken is refused. These use the tree's own clipboard, not Windows's:
+  Explorer cannot paste what you copy here.
+- **Delete** (`Delete`) asks first, and moves the file or folder to the **Recycle Bin**, where you
+  can put it back.
+- **Reveal in File Explorer**, **Open in terminal** (a new terminal in the Terminal tab, in that
+  folder), **Open in editor** (files), **Copy path** (the full path) and **Copy relative path**.
+- **Mention in the message** puts an `@file:` or `@folder:` reference for it in the message box.
+- **Collapse all** closes every folder.
+
+Entries that your `.gitignore` hides get fewer items: nothing is made in them, cut, copied or
+mentioned, but they can be revealed, renamed and deleted. Everything here works inside the
+thread's folder only: a link or junction in it is never followed (it is shown, and refused for
+these changes), and credentials (`.env`, keys) and the `.git` folder are not touched. There is no
+undo besides the Recycle Bin.
 
 **Go to file** (`Ctrl+Shift+N`, `Ctrl+E` or `Ctrl+P`) finds a file by name: type part of the name,
 `Enter` opens it.

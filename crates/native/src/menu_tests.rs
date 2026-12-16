@@ -98,6 +98,179 @@ fn the_terminal_offers_copy_and_paste() {
     );
 }
 
+fn tree_labels(target: TreeTarget, can_paste: bool, any_open: bool) -> Vec<String> {
+    labels(&tree_items(TreeMenu {
+        target,
+        can_paste,
+        any_open,
+        run: Rc::new(|_, _, _| {}),
+    }))
+}
+
+#[test]
+fn the_tree_offers_what_fits_the_entry_clicked() {
+    // A file: it is opened, shown, moved about, copied and renamed; nothing is made in it.
+    assert_eq!(
+        tree_labels(TreeTarget::File, false, true),
+        [
+            "Open in editor",
+            "Reveal in File Explorer",
+            "---",
+            "Cut",
+            "Copy",
+            "Paste (off)",
+            "Duplicate",
+            "---",
+            "Copy path",
+            "Copy relative path",
+            "---",
+            "Mention in the message",
+            "---",
+            "Rename",
+            "Delete"
+        ]
+    );
+    // A folder: everything, with Paste on once something was cut or copied.
+    assert_eq!(
+        tree_labels(TreeTarget::Folder, true, true),
+        [
+            "New file",
+            "New folder",
+            "---",
+            "Reveal in File Explorer",
+            "Open in terminal",
+            "---",
+            "Cut",
+            "Copy",
+            "Paste",
+            "Duplicate",
+            "---",
+            "Copy path",
+            "Copy relative path",
+            "---",
+            "Mention in the message",
+            "---",
+            "Rename",
+            "Delete",
+            "---",
+            "Collapse all"
+        ]
+    );
+    // Collapse all is off with nothing open.
+    assert!(tree_labels(TreeTarget::Folder, false, false).contains(&"Collapse all (off)".to_string()));
+    // The empty part of the list is the project's own folder: made in, pasted into, shown, opened
+    // in a terminal; nothing of it is renamed, cut or deleted.
+    assert_eq!(
+        tree_labels(TreeTarget::Background, true, true),
+        [
+            "New file",
+            "New folder",
+            "---",
+            "Reveal in File Explorer",
+            "Open in terminal",
+            "---",
+            "Paste",
+            "---",
+            "Collapse all"
+        ]
+    );
+}
+
+#[test]
+fn an_ignored_entry_is_looked_at_renamed_and_deleted_but_nothing_is_made_in_or_taken_from_it() {
+    assert_eq!(
+        tree_labels(TreeTarget::Ignored { folder: true }, true, true),
+        [
+            "Reveal in File Explorer",
+            "Open in terminal",
+            "---",
+            "Copy path",
+            "Copy relative path",
+            "---",
+            "Rename",
+            "Delete",
+            "---",
+            "Collapse all"
+        ]
+    );
+    assert_eq!(
+        tree_labels(TreeTarget::Ignored { folder: false }, true, true),
+        [
+            "Open in editor",
+            "Reveal in File Explorer",
+            "---",
+            "Copy path",
+            "Copy relative path",
+            "---",
+            "Rename",
+            "Delete"
+        ]
+    );
+    // What Zed offers that Athena cannot do is not there, for anything.
+    for target in [
+        TreeTarget::File,
+        TreeTarget::Folder,
+        TreeTarget::Background,
+        TreeTarget::Ignored { folder: true },
+    ] {
+        let all = tree_labels(target, true, true).join("|");
+        for missing in ["Find in folder", "Compare", "Stage", "Git"] {
+            assert!(!all.contains(missing), "{target:?}: {missing}");
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn every_tree_item_runs_its_own_action(cx: &mut TestAppContext) {
+    init(cx);
+    let (window, _) = cx.update(|cx| {
+        gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| cx.new(|_| Nothing)).unwrap()
+    });
+    let mut cx = VisualTestContext::from_window(window, cx);
+    let ran: Rc<RefCell<Vec<TreeAction>>> = Rc::default();
+    let sink = ran.clone();
+    let items = tree_items(TreeMenu {
+        target: TreeTarget::Folder,
+        can_paste: true,
+        any_open: true,
+        run: Rc::new(move |action, _, _| sink.borrow_mut().push(action)),
+    });
+    cx.update(|window, cx| {
+        for item in &items {
+            if let Item::Entry { run, .. } = item {
+                run(window, cx);
+            }
+        }
+    });
+    assert_eq!(
+        *ran.borrow(),
+        [
+            TreeAction::NewFile,
+            TreeAction::NewFolder,
+            TreeAction::Reveal,
+            TreeAction::OpenTerminal,
+            TreeAction::Cut,
+            TreeAction::Copy,
+            TreeAction::Paste,
+            TreeAction::Duplicate,
+            TreeAction::CopyPath,
+            TreeAction::CopyRelativePath,
+            TreeAction::Mention,
+            TreeAction::Rename,
+            TreeAction::Delete,
+            TreeAction::CollapseAll,
+        ]
+    );
+}
+
+struct Nothing;
+
+impl Render for Nothing {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
 #[gpui_kit::test]
 fn a_text_field_offers_cut_copy_paste_and_select_all(cx: &mut TestAppContext) {
     cx.update(|cx| {

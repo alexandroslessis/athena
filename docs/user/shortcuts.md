@@ -103,7 +103,8 @@ reach the program running there). The drawer's and panels' keys, `F6`, and the t
 ## Elsewhere
 
 - **Files tab:** arrow keys, `Home` and `End` move in the tree; `Right` and `Left` open and close
-  a folder; `Enter` or `Space` opens a file.
+  a folder; `Enter` or `Space` opens a file; `F2` renames the selected row, `Delete` asks to move it
+  to the Recycle Bin; `Esc` leaves a name you are typing or the question.
 - **Go to file** and the **command palette:** `Up` and `Down` (or `Ctrl+N` and `Ctrl+P`) move,
   `Enter` opens, `Esc` closes.
 - **Settings:** `Ctrl+F` searches every page, `Esc` closes the settings.

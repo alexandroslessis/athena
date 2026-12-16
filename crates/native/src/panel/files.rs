@@ -26,32 +26,58 @@
 //! `useDirectoryEntries.ts`, `loadFileAncestors.ts`, `RightPanelTabs.tsx` (the Files tab).
 //! Reference: `sidebar-filetree.png`. Gallery story: `panel-files`.
 //!
+//! **CP10.11: hidden files and the right-click menu.** The tree leaves out dot-files and
+//! dot-folders unless the toolbar's "Show hidden files" button is on (kept in `native-ui.json`,
+//! [`FilesEvent::HiddenChanged`]; the listing still reads every entry, the tree filters:
+//! [`super::tree`]). A right click on a row or on the empty part of the list opens the app's menu
+//! ([`crate::menu::tree_items`]: New file, New folder, Reveal in File Explorer, Open in terminal,
+//! Open in editor, Cut, Copy, Paste, Duplicate, Copy path, Copy relative path, Mention in the
+//! message, Rename, Delete, Collapse all). The writes are `athena_core::file_ops`' through the
+//! backend (`project_new`, `project_rename`, `project_paste`, `project_duplicate`,
+//! `project_delete`), each on a background task, and the tree is listed again after each. **A name
+//! is typed in the tree itself** (as Zed's project panel does): "New file" and "New folder" add a
+//! row at the top of the folder with a field, "Rename" turns the row's name into one; Enter
+//! commits (a refused name is said in a notice and the field stays), Escape or leaving the field
+//! cancels. **Delete asks first**, in a bar under the tree, and goes to the Recycle Bin. The
+//! cut and copied entries are held by the tree (not the system's clipboard: Explorer cannot paste
+//! them, and what is on the system clipboard is not touched); a cut entry is dimmed. F2 renames
+//! the selected row and Delete asks to delete it.
+//!
 //! Not copied: the resizable tree column beside the file (the tree and the file share the panel by
-//! turns), drag-to-mention, the context menu, git status dots on folders, per-type colour icons.
+//! turns), drag-to-mention, git status dots on folders, per-type colour icons. Zed's project
+//! panel (the item set of the menu, and the name typed in the row) is a reference for what is
+//! offered only; none of its code is here.
 
 use std::ops::Range;
 
 use crate::design::a11y::AccessibleExt as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, ElementId, Entity, EventEmitter, FocusHandle,
-    Focusable, InteractiveElement as _, IntoElement, ParentElement as _, Render, ScrollStrategy,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
-    UniformListScrollHandle, Window, actions,
+    AnyElement, App, AppContext as _, ClipboardItem, Context, ElementId, Entity, EventEmitter,
+    FocusHandle, Focusable, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
+    MouseDownEvent, ParentElement as _, Render, ScrollStrategy, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, UniformListScrollHandle, Window,
+    actions,
     assets::IconName,
-    component::{Sizable as _, Size as KitSize},
+    component::{
+        Sizable as _, Size as KitSize,
+        input::{Input, InputEvent, InputState},
+    },
     div,
     prelude::FluentBuilder as _,
     px, uniform_list,
 };
+use std::rc::Rc;
 
 use super::tree::{Row, RowKind, Step, Tree};
 use super::viewer::{FileView, ViewEvent};
 use crate::design::{
     KbdGroup, Palette, ToastSpec,
-    button::{Size, Variant, icon_button},
+    button::{Button, Size, Variant, icon_button},
     icons::icon,
+    toast,
     tokens::{radius, text},
 };
+use crate::menu::{self, TreeAction, TreeMenu, TreeTarget};
 use crate::dev::ProbeExt as _;
 use crate::keymap;
 use crate::model::AppModel;
@@ -75,6 +101,12 @@ actions!(
         TreeCollapse,
         /// Enter and Space: open the file, or open or close the folder.
         TreeActivate,
+        /// F2: rename the selected row.
+        TreeRename,
+        /// Delete: ask to move the selected row to the Recycle Bin.
+        TreeDelete,
+        /// Escape: leave a name being typed, or the question.
+        TreeCancel,
     ]
 );
 
@@ -94,6 +126,9 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("left", TreeCollapse, context),
         KeyBinding::new("enter", TreeActivate, context),
         KeyBinding::new("space", TreeActivate, context),
+        KeyBinding::new("f2", TreeRename, context),
+        KeyBinding::new("delete", TreeDelete, context),
+        KeyBinding::new("escape", TreeCancel, context),
     ]);
 }
 
@@ -137,6 +172,42 @@ pub enum FilesEvent {
     OpenFinder,
     /// A file was shown (its canonical path): the panel can tell whether it has changes.
     Shown(String),
+    /// "Show hidden files" was switched (the workspace remembers it).
+    HiddenChanged(bool),
+    /// "Mention in the message": the reference text (`@file:src/a.rs`, `@folder:src/`).
+    Mention(String),
+    /// "Open in terminal" on this folder (a path below the project; empty is the project).
+    OpenTerminal(String),
+}
+
+/// What was cut or copied in the tree, waiting for a paste.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Clip {
+    pub items: Vec<String>,
+    /// Cut (a paste moves them) rather than copied.
+    pub cut: bool,
+}
+
+/// A name being typed in the tree.
+enum EditKind {
+    /// The draft row of the tree ([`Tree::draft`]) holds the folder and kind.
+    New,
+    Rename(String),
+}
+
+struct Edit {
+    kind: EditKind,
+    input: Entity<InputState>,
+    /// The write is in flight.
+    busy: bool,
+    _subscription: Subscription,
+}
+
+/// The question "move this to the Recycle Bin?".
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ask {
+    pub path: String,
+    pub folder: bool,
 }
 
 pub struct FilesPanel {
@@ -158,6 +229,11 @@ pub struct FilesPanel {
     /// Listings asked for, for the tests.
     lists: Vec<String>,
     last: Option<std::time::Instant>,
+    clip: Option<Clip>,
+    edit: Option<Edit>,
+    ask: Option<Ask>,
+    /// Writes in flight (the tree waits for them before it lists again).
+    writing: usize,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -188,6 +264,10 @@ impl FilesPanel {
             pending: 0,
             lists: Vec::new(),
             last: None,
+            clip: None,
+            edit: None,
+            ask: None,
+            writing: 0,
             _subscriptions: vec![subscription],
         }
     }
@@ -256,6 +336,9 @@ impl FilesPanel {
         self.lists.clear();
         self.reveal = None;
         self.pending = 0;
+        self.clip = None;
+        self.edit = None;
+        self.ask = None;
         self.mode = Mode::Tree;
         self.view.update(cx, |v, cx| v.set_session(session, cx));
         if self.visible {
@@ -430,7 +513,7 @@ impl FilesPanel {
 
     fn activate_row(&mut self, row: &Row, window: &mut Window, cx: &mut Context<Self>) {
         match row.kind {
-            RowKind::Note { .. } => {}
+            RowKind::Note { .. } | RowKind::Draft { .. } => {}
             RowKind::Dir { .. } => {
                 self.tree.select(&row.path);
                 if let Some(dir) = self.tree.toggle(&row.path) {
@@ -446,6 +529,11 @@ impl FilesPanel {
     }
 
     fn key(&mut self, step: Step, cx: &mut Context<Self>) {
+        // A name is being typed: the arrows, Home and End are the field's.
+        if self.edit.is_some() {
+            cx.propagate();
+            return;
+        }
         if let Some(dir) = self.tree.step(step) {
             self.list(dir, cx);
         }
@@ -461,6 +549,590 @@ impl FilesPanel {
         };
         if let Some(row) = self.tree.rows().get(ix).cloned() {
             self.activate_row(&row, window, cx);
+        }
+    }
+}
+
+
+// --- hidden files, the menu and the writes (CP10.11) --------------------------------------------------
+
+impl FilesPanel {
+    /// Whether dot-files and dot-folders are shown.
+    pub fn show_hidden(&self) -> bool {
+        self.tree.show_hidden()
+    }
+
+    /// Sets "Show hidden files" without telling anyone (the saved choice, when the app starts).
+    pub fn set_show_hidden(&mut self, yes: bool, cx: &mut Context<Self>) {
+        self.tree.set_show_hidden(yes);
+        cx.notify();
+    }
+
+    /// The toolbar's button.
+    pub fn toggle_hidden(&mut self, cx: &mut Context<Self>) {
+        let yes = !self.tree.show_hidden();
+        self.tree.set_show_hidden(yes);
+        cx.emit(FilesEvent::HiddenChanged(yes));
+        cx.notify();
+    }
+
+    /// Selects a row by its path (tests, and the menu's own paths).
+    pub fn tree_select(&mut self, path: &str, cx: &mut Context<Self>) {
+        self.tree.select(path);
+        cx.notify();
+    }
+
+    /// What was cut or copied.
+    pub fn clip(&self) -> Option<&Clip> {
+        self.clip.as_ref()
+    }
+
+    /// The question waiting for an answer.
+    pub fn asking(&self) -> Option<&Ask> {
+        self.ask.as_ref()
+    }
+
+    /// Whether a name is being typed in the tree.
+    pub fn editing(&self) -> bool {
+        self.edit.is_some()
+    }
+
+    /// The field a name is typed in.
+    pub fn edit_input(&self) -> Option<&Entity<InputState>> {
+        self.edit.as_ref().map(|e| &e.input)
+    }
+
+    /// Writes (new, rename, paste, duplicate, delete) in flight.
+    pub fn writing(&self) -> usize {
+        self.writing
+    }
+
+    fn notice(&mut self, kind: toast::Kind, title: &str, why: impl Into<String>, cx: &mut Context<Self>) {
+        cx.emit(FilesEvent::Notice(ToastSpec::new(kind, title.to_string()).description(why)));
+    }
+
+    /// The folder an action on `path` works in: the folder itself, or the one a file is in.
+    fn dir_of(&self, path: &str) -> String {
+        match self.tree.rows().iter().find(|r| r.is_entry() && r.path == path) {
+            Some(row) if row.is_dir() => path.to_string(),
+            _ => super::tree::parent_of(path).to_string(),
+        }
+    }
+
+    // --- the menu ---
+
+    /// A right press on row `ix` (`None`: the empty part of the list, the project's folder): the
+    /// tree's menu for what it is.
+    fn context_menu(
+        &mut self,
+        ix: Option<usize>,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // The press is the tree's: not the list's behind a row, not the panel's.
+        cx.stop_propagation();
+        if self.edit.is_some() || self.session.is_none() {
+            return;
+        }
+        let (path, target) = match ix {
+            None => (None, TreeTarget::Background),
+            Some(ix) => {
+                let Some(row) = self.tree.rows().get(ix).cloned() else {
+                    return;
+                };
+                // A note, the draft, or a link that leads out: nothing to do with it.
+                if !row.is_entry() || row.escapes {
+                    return;
+                }
+                let target = match (row.ignored, row.is_dir()) {
+                    (true, folder) => TreeTarget::Ignored { folder },
+                    (false, true) => TreeTarget::Folder,
+                    (false, false) => TreeTarget::File,
+                };
+                self.tree.select(&row.path);
+                (Some(row.path), target)
+            }
+        };
+        self.focus.focus(window, cx);
+        let panel = cx.weak_entity();
+        let items = menu::tree_items(TreeMenu {
+            target,
+            can_paste: self.clip.is_some(),
+            any_open: self.tree.any_open(),
+            run: Rc::new(move |action, window, cx| {
+                let (panel, path) = (panel.clone(), path.clone());
+                // After the menu has closed and given the focus back: a name typed in the tree
+                // takes the focus, and must keep it.
+                window.defer(cx, move |window, cx| {
+                    let _ = panel.update(cx, |this, cx| this.act(path.as_deref(), action, window, cx));
+                });
+            }),
+        });
+        menu::at_press(items, event, window, cx);
+        cx.notify();
+    }
+
+    /// What a choice of the menu does; `path` is the row it was opened on (none: the project).
+    pub fn act(
+        &mut self,
+        path: Option<&str>,
+        action: TreeAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let here = path.unwrap_or("");
+        match action {
+            TreeAction::NewFile => self.start_new(&self.dir_of(here), false, window, cx),
+            TreeAction::NewFolder => self.start_new(&self.dir_of(here), true, window, cx),
+            TreeAction::Reveal => self.reveal_in_explorer(here, cx),
+            TreeAction::OpenTerminal => cx.emit(FilesEvent::OpenTerminal(self.dir_of(here))),
+            TreeAction::OpenInEditor => self.open_in_editor(here, cx),
+            TreeAction::CopyPath => self.copy_abs_path(here, cx),
+            TreeAction::CopyRelativePath => {
+                cx.write_to_clipboard(ClipboardItem::new_string(here.to_string()));
+                self.notice(toast::Kind::Info, "Path copied", here.to_string(), cx);
+            }
+            TreeAction::Cut | TreeAction::Copy => {
+                if path.is_some() {
+                    self.clip = Some(Clip {
+                        items: vec![here.to_string()],
+                        cut: action == TreeAction::Cut,
+                    });
+                    cx.notify();
+                }
+            }
+            TreeAction::Paste => self.paste_into(&self.dir_of(here), cx),
+            TreeAction::Duplicate => self.duplicate(here, cx),
+            TreeAction::Rename => self.start_rename(here, window, cx),
+            TreeAction::Delete => self.ask_delete(here, cx),
+            TreeAction::Mention => self.mention(here, cx),
+            TreeAction::CollapseAll => self.collapse_all(cx),
+        }
+    }
+
+    /// The `@` reference of `path` goes to the composer.
+    fn mention(&mut self, path: &str, cx: &mut Context<Self>) {
+        use crate::thread::composer::mention::{Chip, ChipKind};
+        let folder = self
+            .tree
+            .rows()
+            .iter()
+            .any(|r| r.is_entry() && r.path == path && r.is_dir());
+        let chip = if folder {
+            Chip::of(ChipKind::Folder, &format!("{path}/"))
+        } else {
+            Chip::of(ChipKind::File, path)
+        };
+        cx.emit(FilesEvent::Mention(chip.text));
+    }
+
+    fn backend_call(&self, cx: &Context<Self>) -> Option<(String, std::sync::Arc<dyn crate::model::Backend>)> {
+        Some((self.session.clone()?, self.app.read(cx).backend()?))
+    }
+
+    fn reveal_in_explorer(&mut self, path: &str, cx: &mut Context<Self>) {
+        let Some((session, backend)) = self.backend_call(cx) else {
+            return;
+        };
+        let path = path.to_string();
+        cx.spawn(async move |this, cx| {
+            let shown = cx
+                .background_spawn(async move { backend.project_reveal(&session, &path) })
+                .await;
+            if let Err(why) = shown {
+                let _ = this.update(cx, |this, cx| {
+                    this.notice(toast::Kind::Error, "Could not open Explorer", why, cx)
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn open_in_editor(&mut self, path: &str, cx: &mut Context<Self>) {
+        let Some((session, backend)) = self.backend_call(cx) else {
+            return;
+        };
+        let path = path.to_string();
+        cx.spawn(async move |this, cx| {
+            let opened = {
+                let path = path.clone();
+                cx.background_spawn(async move { backend.project_open(&session, &path, None) })
+                    .await
+            };
+            let _ = this.update(cx, |this, cx| match opened {
+                Ok(name) => this.notice(toast::Kind::Info, &format!("Opened in {name}"), path, cx),
+                Err(why) => this.notice(toast::Kind::Error, "Could not open the file", why, cx),
+            });
+        })
+        .detach();
+    }
+
+    fn copy_abs_path(&mut self, path: &str, cx: &mut Context<Self>) {
+        let Some((session, backend)) = self.backend_call(cx) else {
+            return;
+        };
+        let path = path.to_string();
+        cx.spawn(async move |this, cx| {
+            let abs = cx
+                .background_spawn(async move { backend.project_abs(&session, &path) })
+                .await;
+            let _ = this.update(cx, |this, cx| match abs {
+                Ok(abs) => {
+                    cx.write_to_clipboard(ClipboardItem::new_string(abs.clone()));
+                    this.notice(toast::Kind::Info, "Path copied", abs, cx);
+                }
+                Err(why) => this.notice(toast::Kind::Error, "Could not copy the path", why, cx),
+            });
+        })
+        .detach();
+    }
+
+    // --- a name typed in the tree ---
+
+    fn make_edit(
+        &mut self,
+        kind: EditKind,
+        text: String,
+        select: Option<std::ops::Range<usize>>,
+        placeholder: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Edit {
+        let input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .context_menu(false)
+                .placeholder(placeholder)
+        });
+        input.update(cx, |input, cx| {
+            input.set_value(text, window, cx);
+            match select {
+                Some(range) => input.set_selected_range(range, cx),
+                None => input.select_all(window, cx),
+            }
+            input.focus(window, cx);
+        });
+        let subscription = cx.subscribe_in(
+            &input,
+            window,
+            |this, _, event: &InputEvent, window, cx| match event {
+                InputEvent::PressEnter { .. } => this.commit_edit(window, cx),
+                // A click elsewhere in the window leaves the name unsaved; the window losing the
+                // focus (Alt+Tab) or a menu opening on the field leaves it open.
+                InputEvent::Blur if window.is_window_active() && !menu::is_open(window, cx) => {
+                    this.cancel_edit(window, cx)
+                }
+                _ => {}
+            },
+        );
+        Edit {
+            kind,
+            input,
+            busy: false,
+            _subscription: subscription,
+        }
+    }
+
+    /// "New file" / "New folder" in folder `dir` (a path below the project, empty for the
+    /// project): the folder opens and its first row is a field for the name.
+    pub fn start_new(&mut self, dir: &str, folder: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.session.is_none() {
+            return;
+        }
+        self.drop_edit();
+        self.ask = None;
+        self.mode = Mode::Tree;
+        if let Some(asked) = self.tree.begin_draft(dir, folder) {
+            self.list(asked, cx);
+        }
+        let placeholder = if folder { "Folder name" } else { "File name" };
+        let edit = self.make_edit(EditKind::New, String::new(), None, placeholder, window, cx);
+        self.edit = Some(edit);
+        if let Some(ix) = self.tree.draft_row() {
+            self.scroll.scroll_to_item(ix, ScrollStrategy::Nearest);
+        }
+        cx.notify();
+    }
+
+    /// F2 / "Rename": the row's name becomes a field, the name without its extension selected.
+    pub fn start_rename(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.session.is_none() || path.is_empty() {
+            return;
+        }
+        let Some(ix) = self.tree.row_of(path) else {
+            return;
+        };
+        self.drop_edit();
+        self.ask = None;
+        let row = self.tree.rows()[ix].clone();
+        let stem = match row.name.rfind('.') {
+            Some(dot) if dot > 0 && !row.is_dir() => dot,
+            _ => row.name.len(),
+        };
+        self.tree.select(path);
+        let edit = self.make_edit(
+            EditKind::Rename(path.to_string()),
+            row.name.clone(),
+            Some(0..stem),
+            "Name",
+            window,
+            cx,
+        );
+        self.edit = Some(edit);
+        self.scroll.scroll_to_item(ix, ScrollStrategy::Nearest);
+        cx.notify();
+    }
+
+    /// Forgets the name being typed (and the draft row) without touching the focus.
+    fn drop_edit(&mut self) {
+        self.edit = None;
+        self.tree.end_draft();
+    }
+
+    /// Escape, or leaving the field: nothing is made or renamed.
+    pub fn cancel_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.edit.as_ref().is_none_or(|e| e.busy) {
+            return;
+        }
+        self.drop_edit();
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    /// Enter: makes the file or folder, or renames. A name the core refuses is said in a notice
+    /// and the field stays.
+    pub fn commit_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(edit) = self.edit.as_mut() else {
+            return;
+        };
+        if edit.busy {
+            return;
+        }
+        let name = edit.input.read(cx).value().trim().to_string();
+        let rename = match &edit.kind {
+            EditKind::Rename(path) => Some(path.clone()),
+            EditKind::New => None,
+        };
+        let unchanged = rename
+            .as_deref()
+            .is_some_and(|p| p.rsplit('/').next() == Some(name.as_str()));
+        if name.is_empty() || unchanged {
+            self.cancel_edit(window, cx);
+            return;
+        }
+        let draft = self.tree.draft().map(|(dir, folder)| (dir.to_string(), folder));
+        let Some((session, backend)) = self.backend_call(cx) else {
+            return;
+        };
+        if let Some(edit) = self.edit.as_mut() {
+            edit.busy = true;
+        }
+        let generation = self.generation;
+        self.writing += 1;
+        cx.spawn_in(window, async move |this, cx| {
+            let done = cx
+                .background_spawn(async move {
+                    match (&rename, &draft) {
+                        (Some(path), _) => backend.project_rename(&session, path, &name),
+                        (None, Some((dir, folder))) => {
+                            backend.project_new(&session, dir, &name, *folder)
+                        }
+                        (None, None) => Err("There is nowhere to make it.".to_string()),
+                    }
+                })
+                .await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.writing = this.writing.saturating_sub(1);
+                if generation != this.generation {
+                    return;
+                }
+                if let Some(edit) = this.edit.as_mut() {
+                    edit.busy = false;
+                }
+                match done {
+                    Ok(path) => {
+                        this.drop_edit();
+                        this.focus.focus(window, cx);
+                        this.after_write(Some(path), cx);
+                    }
+                    Err(why) => {
+                        this.notice(toast::Kind::Error, "Could not save the name", why, cx);
+                        if let Some(edit) = &this.edit {
+                            edit.input.update(cx, |input, cx| input.focus(window, cx));
+                        }
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    // --- the other writes ---
+
+    /// The tree lists again after a write: the project and every open folder, with the folders
+    /// above `select` opened and the entry selected and scrolled to.
+    fn after_write(&mut self, select: Option<String>, cx: &mut Context<Self>) {
+        let mut dirs = std::collections::BTreeSet::new();
+        if let Some(path) = &select {
+            dirs.extend(self.tree.reveal(path));
+            self.reveal = Some(path.clone());
+        }
+        dirs.extend(self.tree.invalidate());
+        for dir in dirs {
+            self.list(dir, cx);
+        }
+        self.scroll_to_reveal();
+        cx.notify();
+    }
+
+    /// Runs `write` (a backend call) on a background task; `then` gets what it answered.
+    fn write<T: Send + 'static>(
+        &mut self,
+        failure: &'static str,
+        write: impl FnOnce(&dyn crate::model::Backend, &str) -> Result<T, String> + Send + 'static,
+        then: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((session, backend)) = self.backend_call(cx) else {
+            return;
+        };
+        let generation = self.generation;
+        self.writing += 1;
+        cx.spawn(async move |this, cx| {
+            let done = cx
+                .background_spawn(async move { write(backend.as_ref(), &session) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.writing = this.writing.saturating_sub(1);
+                if generation != this.generation {
+                    return;
+                }
+                match done {
+                    Ok(value) => then(this, value, cx),
+                    Err(why) => {
+                        this.notice(toast::Kind::Error, failure, why, cx);
+                        // What was refused may have changed meanwhile: look again.
+                        this.after_write(None, cx);
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Ctrl+V / "Paste": what was cut or copied goes into folder `dest`.
+    pub fn paste_into(&mut self, dest: &str, cx: &mut Context<Self>) {
+        let Some(clip) = self.clip.clone() else {
+            return;
+        };
+        let dest = dest.to_string();
+        let target = dest.clone();
+        self.write(
+            if clip.cut { "Could not move" } else { "Could not paste" },
+            {
+                let clip = clip.clone();
+                move |backend, session| backend.project_paste(session, &clip.items, &dest, clip.cut)
+            },
+            move |this, pasted, cx| {
+                if clip.cut {
+                    this.clip = None;
+                }
+                this.tree.open_dir(&target);
+                this.after_write(pasted.first().cloned(), cx);
+            },
+            cx,
+        );
+    }
+
+    pub fn duplicate(&mut self, path: &str, cx: &mut Context<Self>) {
+        let path = path.to_string();
+        self.write(
+            "Could not duplicate",
+            move |backend, session| backend.project_duplicate(session, &path),
+            |this, copy, cx| this.after_write(Some(copy), cx),
+            cx,
+        );
+    }
+
+    /// Delete: asks first, in a bar under the tree.
+    pub fn ask_delete(&mut self, path: &str, cx: &mut Context<Self>) {
+        if path.is_empty() || self.session.is_none() {
+            return;
+        }
+        let folder = self
+            .tree
+            .rows()
+            .iter()
+            .any(|r| r.is_entry() && r.path == path && r.is_dir());
+        self.drop_edit();
+        self.ask = Some(Ask {
+            path: path.to_string(),
+            folder,
+        });
+        cx.notify();
+    }
+
+    pub fn cancel_ask(&mut self, cx: &mut Context<Self>) {
+        if self.ask.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// "Move to Recycle Bin" in the question.
+    pub fn confirm_delete(&mut self, cx: &mut Context<Self>) {
+        let Some(ask) = self.ask.take() else {
+            return;
+        };
+        let path = ask.path.clone();
+        self.write(
+            "Could not delete",
+            move |backend, session| backend.project_delete(session, &ask.path),
+            move |this, (), cx| {
+                // What was waiting to be pasted from there is gone with it.
+                let below = format!("{path}/");
+                if let Some(clip) = &mut this.clip {
+                    clip.items.retain(|i| *i != path && !i.starts_with(&below));
+                    if clip.items.is_empty() {
+                        this.clip = None;
+                    }
+                }
+                this.after_write(None, cx);
+            },
+            cx,
+        );
+        cx.notify();
+    }
+
+    /// F2.
+    fn key_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.edit.is_some() || !self.focus.contains_focused(window, cx) {
+            cx.propagate();
+            return;
+        }
+        if let Some(path) = self.tree.selected().map(str::to_string) {
+            self.start_rename(&path, window, cx);
+        }
+    }
+
+    /// Delete.
+    fn key_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.edit.is_some() || !self.focus.is_focused(window) {
+            cx.propagate();
+            return;
+        }
+        if let Some(path) = self.tree.selected().map(str::to_string) {
+            self.ask_delete(&path, cx);
+        }
+    }
+
+    /// Escape.
+    fn key_cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.edit.is_some() {
+            self.cancel_edit(window, cx);
+        } else if self.ask.is_some() {
+            self.cancel_ask(cx);
+        } else {
+            cx.propagate();
         }
     }
 }
@@ -523,6 +1195,13 @@ impl FilesPanel {
                     .probe(),
             )
             .child(
+                icon_button("files-hidden", IconName::Eye, "Show hidden files")
+                    .variant(Variant::GhostMuted)
+                    .size(Size::Xs)
+                    .selected(self.tree.show_hidden())
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_hidden(cx))),
+            )
+            .child(
                 icon_button(
                     "files-collapse",
                     IconName::ChevronsDownUp,
@@ -556,6 +1235,23 @@ impl FilesPanel {
             .pr(px(8.))
             .overflow_hidden();
         match &row.kind {
+            RowKind::Draft { dir } => {
+                let dir = *dir;
+                let input = self.edit.as_ref().map(|e| e.input.clone());
+                base.child(div().flex_shrink_0().size(px(14.)))
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_color(muted)
+                            .child(sized(
+                                if dir { IconName::FolderClosed } else { IconName::File },
+                                14.,
+                            )),
+                    )
+                    .child(self.name_field(input, if dir { "Folder name" } else { "File name" }, &palette))
+                    .probe()
+                    .into_any_element()
+            }
             RowKind::Note { error } => base
                 .pl(left + px(20.))
                 .text_size(text::XXS2.size())
@@ -570,13 +1266,30 @@ impl FilesPanel {
             kind => {
                 let is_dir = matches!(kind, RowKind::Dir { .. });
                 let open = matches!(kind, RowKind::Dir { open: true });
-                let dim = row.ignored || row.escapes;
+                let cut = self
+                    .clip
+                    .as_ref()
+                    .is_some_and(|c| c.cut && c.items.iter().any(|i| *i == row.path));
+                let dim = row.ignored || row.escapes || cut;
                 let name_color = if dim {
                     palette.foreground.hsla().opacity(0.5)
                 } else {
                     palette.foreground.hsla()
                 };
+                let renaming = match &self.edit {
+                    Some(Edit { kind: EditKind::Rename(path), input, .. }) if *path == row.path => {
+                        Some(input.clone())
+                    }
+                    _ => None,
+                };
                 base.cursor_pointer()
+                    // a11y: a right click, which only opens our menu (its entries have buttons or keys of their own).
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                            this.context_menu(Some(ix), event, window, cx)
+                        }),
+                    )
                     .named(gpui_kit::Role::TreeItem, super::fs::shown_name(&row.name))
                     .aria_selected(selected)
                     .when(is_dir, |d| d.aria_expanded(open))
@@ -617,8 +1330,9 @@ impl FilesPanel {
                             ))
                             .probe(),
                     )
-                    .child(
-                        div()
+                    .child(match renaming {
+                        Some(input) => self.name_field(Some(input), "Name", &palette),
+                        None => div()
                             .id(id2("file-name", ix))
                             .min_w_0()
                             .flex_1()
@@ -626,8 +1340,9 @@ impl FilesPanel {
                             .text_size(text::XS.size())
                             .text_color(name_color)
                             .child(SharedString::from(super::fs::shown_name(&row.name)))
-                            .probe(),
-                    )
+                            .probe()
+                            .into_any_element(),
+                    })
                     .when(row.escapes, |d| {
                         d.child(
                             div()
@@ -640,6 +1355,88 @@ impl FilesPanel {
                     .into_any_element()
             }
         }
+    }
+
+    /// The field a name is typed in, in a row: Zed's project panel look (an inset field with a
+    /// ring, filling the row's name), on the panel's own surface (the canvas, `background`, is
+    /// pure black in the dark theme and stood out darker than the panel around it).
+    fn name_field(
+        &self,
+        input: Option<Entity<InputState>>,
+        label: &'static str,
+        palette: &Palette,
+    ) -> AnyElement {
+        let Some(input) = input else {
+            return div().flex_1().into_any_element();
+        };
+        div()
+            .id("files-name-field")
+            .flex_1()
+            .min_w_0()
+            .h(px(22.))
+            .flex()
+            .items_center()
+            .rounded(radius::SM)
+            .border_1()
+            .border_color(palette.ring.hsla())
+            .bg(palette.panel_surface.over(palette.background).hsla())
+            .overflow_hidden()
+            .text_size(text::XS.size())
+            .child(div().flex_1().min_w_0().child(Input::new(&input).aria_label(label).appearance(false)))
+            .probe()
+            .into_any_element()
+    }
+
+    /// "Move X to the Recycle Bin?", under the tree (the diff tab's revert bar, the same shape).
+    fn ask_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let ask = self.ask.as_ref()?;
+        let palette = cx.design_theme().palette;
+        let name = ask.path.rsplit('/').next().unwrap_or(&ask.path).to_string();
+        Some(
+            div()
+                .id("files-confirm")
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .flex_shrink_0()
+                .p(px(10.))
+                .border_t_1()
+                .border_color(palette.border.hsla())
+                .bg(palette.warning_surface.hsla())
+                .text_size(text::XS.size())
+                .child(
+                    div()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(palette.foreground.hsla())
+                        .child(format!("Move {} to the Recycle Bin?", super::fs::shown_name(&name))),
+                )
+                .child(
+                    div().text_color(palette.muted_foreground.hsla()).child(if ask.folder {
+                        "The folder and everything in it. You can put it back from the Recycle Bin."
+                    } else {
+                        "You can put it back from the Recycle Bin."
+                    }),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(6.))
+                        .child(
+                            Button::new("files-confirm-cancel", "Cancel")
+                                .variant(Variant::Outline)
+                                .size(Size::Xs)
+                                .on_click(cx.listener(|this, _, _, cx| this.cancel_ask(cx))),
+                        )
+                        .child(
+                            Button::new("files-confirm-ok", "Move to Recycle Bin")
+                                .variant(Variant::Destructive)
+                                .size(Size::Xs)
+                                .on_click(cx.listener(|this, _, _, cx| this.confirm_delete(cx))),
+                        ),
+                )
+                .probe()
+                .into_any_element(),
+        )
     }
 
     fn message(
@@ -699,8 +1496,13 @@ impl FilesPanel {
                 .into_any_element();
         }
         if self.tree.rows().is_empty() {
+            let text = if self.tree.show_hidden() {
+                "This folder is empty."
+            } else {
+                "This folder has only hidden files. Turn on \"Show hidden files\" to see them."
+            };
             return self
-                .message("files-empty", "This folder is empty.".to_string(), &palette)
+                .message("files-empty", text.to_string(), &palette)
                 .probe()
                 .into_any_element();
         }
@@ -710,6 +1512,13 @@ impl FilesPanel {
             .id("files-list")
             .flex_1()
             .min_h_0()
+            // a11y: a right click, which only opens our menu (its entries have buttons or keys of their own).
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    this.context_menu(None, event, window, cx)
+                }),
+            )
             .child(
                 uniform_list("files-rows", count, move |range: Range<usize>, _, cx| {
                     panel.update(cx, |p, cx| {
@@ -740,6 +1549,9 @@ impl Render for FilesPanel {
             .on_action(cx.listener(|this, _: &TreeLast, _, cx| this.key(Step::Last, cx)))
             .on_action(cx.listener(|this, _: &TreeExpand, _, cx| this.key(Step::Expand, cx)))
             .on_action(cx.listener(|this, _: &TreeCollapse, _, cx| this.key(Step::Collapse, cx)))
+            .on_action(cx.listener(|this, _: &TreeRename, window, cx| this.key_rename(window, cx)))
+            .on_action(cx.listener(|this, _: &TreeDelete, window, cx| this.key_delete(window, cx)))
+            .on_action(cx.listener(|this, _: &TreeCancel, window, cx| this.key_cancel(window, cx)))
             .on_action(
                 cx.listener(|this, _: &TreeActivate, window, cx| {
                     if !this.focus.is_focused(window) {
@@ -756,7 +1568,10 @@ impl Render for FilesPanel {
             .text_color(palette.foreground.hsla());
         match self.mode {
             Mode::File => root.child(self.view.clone()),
-            Mode::Tree => root.child(self.toolbar(cx)).child(self.tree_body(cx)),
+            Mode::Tree => root
+                .child(self.toolbar(cx))
+                .child(self.tree_body(cx))
+                .children(self.ask_bar(cx)),
         }
     }
 }

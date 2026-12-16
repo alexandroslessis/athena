@@ -366,6 +366,21 @@ impl ComposerView {
         cx.notify();
     }
 
+    /// Puts `reference` (`@file:src/a.rs`) at the end of the draft as a chip, after a space unless
+    /// the text is empty or ends in one, with a space after it, and the cursor at the end of the
+    /// input (the Files tab's "Mention in the message").
+    pub fn mention(&mut self, reference: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let mut text = self.text(cx);
+        if !text.is_empty() && !text.ends_with(char::is_whitespace) {
+            text.push(' ');
+        }
+        text.push_str(reference);
+        text.push(' ');
+        self.set_text(&text, window, cx);
+        self.caret_to_end(cx);
+        self.focus_input(window, cx);
+    }
+
     /// The input changed by a call, not a key: the draft and the menus follow.
     pub(super) fn edited(&mut self, cx: &mut Context<Self>) {
         let text = self.text(cx);

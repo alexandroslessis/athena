@@ -927,6 +927,45 @@ fn the_files_tab_lists_reads_and_refuses_through_the_real_core_for_a_threads_fol
     assert!(b.project_open(&w.session, "../a.txt", None).is_err());
 }
 
+/// The Files tab's writes over the real core and a thread's folder (CP10.11): they go through
+/// the backend to `athena_core::file_ops` with the thread's folder as the root. Delete is not run
+/// here (it would fill the user's Recycle Bin: `file_ops`' ignored test does it once).
+#[test]
+fn the_files_tabs_writes_go_through_the_real_core_inside_the_threads_folder() {
+    let repo = athena_testdir::tempdir().unwrap();
+    let project = repo.path().join("project");
+    std::fs::create_dir_all(project.join("src")).unwrap();
+    std::fs::write(project.join("src").join("a.rs"), "a").unwrap();
+    std::fs::write(repo.path().join("outside.txt"), "o").unwrap();
+    let w = core_world(&project, "http://127.0.0.1:9/v1");
+    let b = &w.backend;
+    assert_eq!(b.project_new(&w.session, "src", "b.rs", false).unwrap(), "src/b.rs");
+    assert_eq!(b.project_new(&w.session, "", "docs", true).unwrap(), "docs");
+    assert!(project.join("src/b.rs").is_file() && project.join("docs").is_dir());
+    assert_eq!(b.project_rename(&w.session, "src/b.rs", "c.rs").unwrap(), "src/c.rs");
+    assert_eq!(
+        b.project_paste(&w.session, &["src/a.rs".to_string()], "docs", false).unwrap(),
+        ["docs/a.rs"]
+    );
+    assert_eq!(b.project_duplicate(&w.session, "src/a.rs").unwrap(), "src/a copy.rs");
+    // Refused: a name taken, outside the folder (by `..` and by its absolute path), a session
+    // that does not exist.
+    assert!(b.project_new(&w.session, "src", "a.rs", false).unwrap_err().contains("already exists"));
+    assert!(b.project_rename(&w.session, "../outside.txt", "x.txt").unwrap_err().contains("outside"));
+    let abs = repo.path().join("outside.txt").to_string_lossy().into_owned();
+    assert!(b.project_duplicate(&w.session, &abs).unwrap_err().contains("outside"));
+    assert!(b.project_delete(&w.session, "../outside.txt").unwrap_err().contains("outside"));
+    assert!(b.project_new("nope", "", "x", false).is_err());
+    assert!(repo.path().join("outside.txt").is_file());
+    // The absolute path and the folder for a terminal follow the view's rules.
+    let abs = b.project_abs(&w.session, "src/a.rs").unwrap();
+    assert!(abs.ends_with("src\\a.rs") && !abs.starts_with(r"\\\\?\\"), "{abs}");
+    assert!(b.project_abs(&w.session, "../outside.txt").is_err());
+    assert!(super::backend::project_folder(&w.core, &w.session, "src").unwrap().ends_with("src"));
+    assert!(super::backend::project_folder(&w.core, &w.session, "src/a.rs").is_err());
+    assert!(super::backend::project_folder(&w.core, &w.session, "..").is_err());
+}
+
 #[test]
 fn open_in_editor_uses_the_editor_the_settings_chose() {
     use crate::settings::editor::Editor;

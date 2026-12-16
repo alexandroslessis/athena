@@ -176,6 +176,17 @@ impl TerminalGroup {
 
     /// A new terminal, made the active one.
     pub fn new_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.new_terminal_in(None, window, cx);
+    }
+
+    /// A new terminal, made the active one, started in the folder `dir` of the thread's folder
+    /// (the Files tab's "Open in terminal"); `None`: the thread's folder.
+    pub fn new_terminal_in(
+        &mut self,
+        dir: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.started = true;
         if self.terminals.len() >= MAX_TERMINALS {
             cx.emit(GroupEvent::Notice(
@@ -194,7 +205,7 @@ impl TerminalGroup {
         let terminal = match (&self.app, &self.maker) {
             (Some(app), _) => {
                 let (app, session) = (app.clone(), self.session.clone());
-                cx.new(|cx| TerminalView::spawn(app, session, number, grid, window, cx))
+                cx.new(|cx| TerminalView::spawn(app, session, dir, number, grid, window, cx))
             }
             (None, Some(maker)) => {
                 let pty = maker(grid.0, grid.1);

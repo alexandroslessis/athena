@@ -230,10 +230,12 @@ impl Focusable for TerminalView {
 
 impl TerminalView {
     /// A terminal for thread `session` whose shell the backend starts now (in the background),
-    /// `cols` × `rows` until the view knows its size.
+    /// `cols` × `rows` until the view knows its size; in the folder `dir` of the thread's folder
+    /// when given (`Backend::terminal_spawn_in`), else in the thread's folder.
     pub fn spawn(
         app: Entity<AppModel>,
         session: String,
+        dir: Option<String>,
         number: usize,
         (cols, rows): (u16, u16),
         window: &mut Window,
@@ -244,8 +246,12 @@ impl TerminalView {
             view.life = Life::Failed("Athena is still starting.".into());
             return view;
         };
-        let spawning =
-            cx.background_spawn(async move { backend.terminal_spawn(&session, cols, rows) });
+        let spawning = cx.background_spawn(async move {
+            match dir {
+                Some(dir) => backend.terminal_spawn_in(&session, &dir, cols, rows),
+                None => backend.terminal_spawn(&session, cols, rows),
+            }
+        });
         view.tasks.push(cx.spawn(async move |this, cx| {
             let result = spawning.await;
             let _ = this.update(cx, |view, cx| match result {

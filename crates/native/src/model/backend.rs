@@ -394,6 +394,59 @@ pub trait Backend: Send + Sync + 'static {
     ) -> Result<String, String> {
         Err("Opening a file is not available here.".to_string())
     }
+    /// The Files tab's right-click menu (CP10.11): the absolute path of `path` (relative to the
+    /// thread's folder), for "Copy path". Same rules as the view.
+    fn project_abs(&self, _session: &str, _path: &str) -> Result<String, String> {
+        Err("Copying a path is not available here.".to_string())
+    }
+    /// "Reveal in File Explorer": shows `path` selected in its folder (a folder opens).
+    fn project_reveal(&self, _session: &str, _path: &str) -> Result<(), String> {
+        Err("Opening Explorer is not available here.".to_string())
+    }
+    /// A new empty file, or a folder, `name` in the folder `dir` of the thread's folder; its path
+    /// (`athena_core::file_ops`). Blocks.
+    fn project_new(
+        &self,
+        _session: &str,
+        _dir: &str,
+        _name: &str,
+        _folder: bool,
+    ) -> Result<String, String> {
+        Err("Writing files is not available here.".to_string())
+    }
+    /// Renames `path` to `name` in the same folder; its new path. Blocks.
+    fn project_rename(&self, _session: &str, _path: &str, _name: &str) -> Result<String, String> {
+        Err("Writing files is not available here.".to_string())
+    }
+    /// Pastes `items` into the folder `dest`: copied, or moved when `cut`; the new paths. Blocks.
+    fn project_paste(
+        &self,
+        _session: &str,
+        _items: &[String],
+        _dest: &str,
+        _cut: bool,
+    ) -> Result<Vec<String>, String> {
+        Err("Writing files is not available here.".to_string())
+    }
+    /// A copy of `path` beside it; its path. Blocks.
+    fn project_duplicate(&self, _session: &str, _path: &str) -> Result<String, String> {
+        Err("Writing files is not available here.".to_string())
+    }
+    /// Moves `path` to the Recycle Bin. Blocks.
+    fn project_delete(&self, _session: &str, _path: &str) -> Result<(), String> {
+        Err("Writing files is not available here.".to_string())
+    }
+    /// [`Self::terminal_spawn`] in the folder `dir` of the thread's folder ("Open in terminal" on
+    /// a folder of the tree); the same rules as the view.
+    fn terminal_spawn_in(
+        &self,
+        session: &str,
+        _dir: &str,
+        cols: u16,
+        rows: u16,
+    ) -> Result<Arc<dyn Pty>, String> {
+        self.terminal_spawn(session, cols, rows)
+    }
     /// Starts a shell of `cols` × `rows` in thread `session`'s folder (the terminal, CP6.3). The
     /// core picks the program (PowerShell 7, Windows PowerShell, else `COMSPEC`) and its
     /// environment (`athena_core::terminal`).
@@ -1726,6 +1779,65 @@ impl Backend for CoreBackend {
     ) -> Result<String, String> {
         let editor = self.editor.lock().unwrap_or_else(|e| e.into_inner()).clone();
         panel_backend::project_open(&self.core, session, path, line, &editor)
+    }
+
+    fn project_abs(&self, session: &str, path: &str) -> Result<String, String> {
+        panel_backend::project_abs(&self.core, session, path)
+    }
+
+    fn project_reveal(&self, session: &str, path: &str) -> Result<(), String> {
+        panel_backend::project_reveal(&self.core, session, path)
+    }
+
+    fn project_new(
+        &self,
+        session: &str,
+        dir: &str,
+        name: &str,
+        folder: bool,
+    ) -> Result<String, String> {
+        self.core
+            .file_new(session, dir, name, folder)
+            .map_err(|e| e.message())
+    }
+
+    fn project_rename(&self, session: &str, path: &str, name: &str) -> Result<String, String> {
+        self.core
+            .file_rename(session, path, name)
+            .map_err(|e| e.message())
+    }
+
+    fn project_paste(
+        &self,
+        session: &str,
+        items: &[String],
+        dest: &str,
+        cut: bool,
+    ) -> Result<Vec<String>, String> {
+        self.core
+            .file_paste(session, items, dest, cut)
+            .map_err(|e| e.message())
+    }
+
+    fn project_duplicate(&self, session: &str, path: &str) -> Result<String, String> {
+        self.core
+            .file_duplicate(session, path)
+            .map_err(|e| e.message())
+    }
+
+    fn project_delete(&self, session: &str, path: &str) -> Result<(), String> {
+        self.core.file_delete(session, path).map_err(|e| e.message())
+    }
+
+    fn terminal_spawn_in(
+        &self,
+        session: &str,
+        dir: &str,
+        cols: u16,
+        rows: u16,
+    ) -> Result<Arc<dyn Pty>, String> {
+        let folder = panel_backend::project_folder(&self.core, session, dir)?;
+        crate::terminal::session::spawn_core(&self.terminals, &folder, cols, rows)
     }
 
     fn open_folder(&self, session: &str, editor: Option<Editor>) -> Result<String, String> {
@@ -3066,6 +3178,57 @@ impl Backend for FixtureBackend {
                 crate::panel::fs::index_files(&root, crate::panel::fs::INDEX_LIMIT, emit)
             }
         }
+    }
+
+    fn project_abs(&self, _session: &str, path: &str) -> Result<String, String> {
+        self.project().abs(path)
+    }
+
+    fn project_reveal(&self, _session: &str, path: &str) -> Result<(), String> {
+        self.project().reveal(path)
+    }
+
+    fn project_new(
+        &self,
+        _session: &str,
+        dir: &str,
+        name: &str,
+        folder: bool,
+    ) -> Result<String, String> {
+        self.project().new_entry(dir, name, folder)
+    }
+
+    fn project_rename(&self, _session: &str, path: &str, name: &str) -> Result<String, String> {
+        self.project().rename(path, name)
+    }
+
+    fn project_paste(
+        &self,
+        _session: &str,
+        items: &[String],
+        dest: &str,
+        cut: bool,
+    ) -> Result<Vec<String>, String> {
+        self.project().paste(items, dest, cut)
+    }
+
+    fn project_duplicate(&self, _session: &str, path: &str) -> Result<String, String> {
+        self.project().duplicate(path)
+    }
+
+    fn project_delete(&self, _session: &str, path: &str) -> Result<(), String> {
+        self.project().delete(path)
+    }
+
+    fn terminal_spawn_in(
+        &self,
+        session: &str,
+        dir: &str,
+        cols: u16,
+        rows: u16,
+    ) -> Result<Arc<dyn Pty>, String> {
+        self.project().terminal_in(dir);
+        self.terminal_spawn(session, cols, rows)
     }
 
     fn project_open(

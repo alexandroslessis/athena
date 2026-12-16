@@ -77,6 +77,10 @@ icon_assets!(
         Link,
         Scissors,
         TextCursor,
+        // The Files tab's tree menu (CP10.11): New file, Duplicate, Mention in the message.
+        AtSign,
+        FilePlus,
+        Files,
         // A project's glyph icons (CP8.3, `athena_core::project_data::GLYPHS`; the rest of the
         // list is in Kit's bundle or above) and the edit dialog's buttons.
         Code,

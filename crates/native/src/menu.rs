@@ -13,6 +13,7 @@
 //! | a text field | Cut, Copy, Paste, Select all |
 //! | the terminal | Copy, Paste |
 //! | the diff view, with lines selected | Copy |
+//! | the Files tab's tree (CP10.11) | by what was clicked, see [`tree_items`] |
 //!
 //! The text fields and the file view's editor come with a menu of their own from GPUI Kit, a
 //! native Windows menu (with "Go to Definition" and "Show Code Actions" in the editor, which we
@@ -170,6 +171,142 @@ pub fn file_items(menu: FileMenu) -> Vec<Item> {
             IconName::ExternalLink,
             move |w, cx| run(w, cx),
         ));
+    }
+    items
+}
+
+/// What a choice of the Files tab's right-click menu asks the tree to do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TreeAction {
+    NewFile,
+    NewFolder,
+    Reveal,
+    OpenTerminal,
+    OpenInEditor,
+    CopyPath,
+    CopyRelativePath,
+    Cut,
+    Copy,
+    Paste,
+    Duplicate,
+    Rename,
+    Delete,
+    Mention,
+    CollapseAll,
+}
+
+/// What was right-clicked in the tree.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TreeTarget {
+    /// The empty part of the list below the rows: the project's folder itself.
+    Background,
+    File,
+    Folder,
+    /// A file or folder git ignores (dimmed in the tree): build output, caches, dependencies.
+    Ignored { folder: bool },
+}
+
+/// The Files tab's menu for one target. `run` does the chosen action on what was clicked.
+pub struct TreeMenu {
+    pub target: TreeTarget,
+    /// Something was cut or copied in the tree (Paste is off without it).
+    pub can_paste: bool,
+    /// A folder is open (Collapse all is off without one).
+    pub any_open: bool,
+    pub run: Rc<dyn Fn(TreeAction, &mut Window, &mut App)>,
+}
+
+/// The items of the Files tab's menu, as Zed's project panel offers them where Athena has what
+/// they need (Zed's: New File, New Folder, Reveal in File Explorer, Open in Terminal, Cut, Copy,
+/// Paste, Copy Path, Copy Relative Path, Rename, Duplicate, Delete, Collapse All; not offered:
+/// Find in Folder, Compare, the git items; ours: Open in editor, Mention in the message).
+///
+/// | Target | Items |
+/// |---|---|
+/// | the background (the project's folder) | New file, New folder, Reveal, Open in terminal, Paste, Collapse all |
+/// | a folder | New file, New folder, Reveal, Open in terminal, Cut, Copy, Paste, Duplicate, Copy path, Copy relative path, Mention, Rename, Delete, Collapse all |
+/// | a file | Open in editor, Reveal, Cut, Copy, Paste (into its folder), Duplicate, Copy path, Copy relative path, Mention, Rename, Delete |
+/// | an ignored entry | Open in editor (a file) or Open in terminal (a folder), Reveal, Copy path, Copy relative path, Rename, Delete, and for a folder Collapse all |
+///
+/// An ignored entry is something the tool made, not something written: nothing is made in it,
+/// cut, copied or mentioned from it (a `target` or `node_modules` in a message is not what the
+/// user means; the `@` menu enters them only when the path is typed), but it can be looked at,
+/// renamed and sent to the Recycle Bin (the usual reason to right-click one).
+pub fn tree_items(menu: TreeMenu) -> Vec<Item> {
+    let TreeMenu {
+        target,
+        can_paste,
+        any_open,
+        run,
+    } = menu;
+    let item = |label: &'static str, icon: IconName, action: TreeAction| {
+        let run = run.clone();
+        Item::new(label, icon, move |window, cx| run(action, window, cx))
+    };
+    let (folder, ignored) = match target {
+        TreeTarget::Background => (true, false),
+        TreeTarget::File => (false, false),
+        TreeTarget::Folder => (true, false),
+        TreeTarget::Ignored { folder } => (folder, true),
+    };
+    let background = target == TreeTarget::Background;
+    let mut groups: Vec<Vec<Item>> = Vec::new();
+    if folder && !ignored {
+        groups.push(vec![
+            item("New file", IconName::FilePlus, TreeAction::NewFile),
+            item("New folder", IconName::FolderPlus, TreeAction::NewFolder),
+        ]);
+    }
+    let mut look = Vec::new();
+    if !folder {
+        look.push(item("Open in editor", IconName::ExternalLink, TreeAction::OpenInEditor));
+    }
+    look.push(item("Reveal in File Explorer", IconName::FolderOpen, TreeAction::Reveal));
+    if folder {
+        look.push(item("Open in terminal", IconName::SquareTerminal, TreeAction::OpenTerminal));
+    }
+    groups.push(look);
+    if !ignored {
+        let mut clip = Vec::new();
+        if !background {
+            clip.push(item("Cut", IconName::Scissors, TreeAction::Cut));
+            clip.push(item("Copy", IconName::Copy, TreeAction::Copy));
+        }
+        clip.push(item("Paste", IconName::ClipboardPaste, TreeAction::Paste).enabled(can_paste));
+        if !background {
+            clip.push(item("Duplicate", IconName::Files, TreeAction::Duplicate));
+        }
+        groups.push(clip);
+    }
+    if !background {
+        groups.push(vec![
+            item("Copy path", IconName::Link, TreeAction::CopyPath),
+            item("Copy relative path", IconName::Link, TreeAction::CopyRelativePath),
+        ]);
+        if !ignored {
+            groups.push(vec![item(
+                "Mention in the message",
+                IconName::AtSign,
+                TreeAction::Mention,
+            )]);
+        }
+        groups.push(vec![
+            item("Rename", IconName::Pencil, TreeAction::Rename),
+            item("Delete", IconName::Trash, TreeAction::Delete),
+        ]);
+    }
+    if folder {
+        groups.push(vec![
+            item("Collapse all", IconName::ChevronsDownUp, TreeAction::CollapseAll)
+                .enabled(any_open),
+        ]);
+    }
+    let mut items = Vec::new();
+    for group in groups {
+        if !items.is_empty() {
+            items.push(Item::Separator);
+        }
+        items.extend(group);
     }
     items
 }

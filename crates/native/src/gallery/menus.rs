@@ -84,6 +84,58 @@ fn menu_cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
         .into_any_element()
 }
 
+const TREE_MENU_STATES: [State; 4] = [
+    at_rest("file"),
+    at_rest("folder"),
+    at_rest("ignored"),
+    at_rest("background"),
+];
+
+/// The Files tab's right-click menu for each kind of target (CP10.11), drawn in place; Paste is on
+/// in the folder's (something was copied), off elsewhere; a folder is open (Collapse all is on).
+pub const TREE_MENUS: Story = Story {
+    name: "tree-menus",
+    title: "Files tab right-click menus",
+    size: (256., 640.),
+    themes: Themes::T3,
+    states: &TREE_MENU_STATES,
+    render: tree_menu_cell,
+};
+
+fn tree_menu_cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
+    let name = state.name;
+    let held = window.use_keyed_state(
+        gpui_kit::ElementId::Name(format!("tree-menu-{name}").into()),
+        cx,
+        move |window, cx| {
+            let target = match name {
+                "file" => menu::TreeTarget::File,
+                "folder" => menu::TreeTarget::Folder,
+                "ignored" => menu::TreeTarget::Ignored { folder: true },
+                _ => menu::TreeTarget::Background,
+            };
+            let items = menu::tree_items(menu::TreeMenu {
+                target,
+                can_paste: name == "folder",
+                // A folder is open in each, so Collapse all is on where it shows.
+                any_open: true,
+                run: Rc::new(|_, _, _| {}),
+            });
+            Held(menu::build(items, None, window, cx))
+        },
+    );
+    let menu = held.read(cx).0.clone();
+    div()
+        .id("tree-menu-cell")
+        .flex()
+        .flex_col()
+        .items_start()
+        .p(px(12.))
+        .child(menu)
+        .probe()
+        .into_any_element()
+}
+
 const SELECTION_STATES: [State; 1] = [at_rest("across-lines")];
 
 pub const TOOL_SELECTION: Story = Story {

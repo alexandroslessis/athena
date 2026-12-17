@@ -14,10 +14,14 @@
   switch off the app is as before.
 - **Python environments, as in Zed.** In a Python project the thread details card has a Python row
   under the branch: the project's uv, venv, virtualenv and conda environments, in Zed's order and
-  names, found from their files only. Pick one and the agent's terminal activates it before its
-  next command (the result says so), and each new panel terminal does too. **Add Virtual
-  Environment** (`Ctrl+Shift+A` in the list) adds one by path, for the project or a subproject.
-  The choice is kept per project in `python-envs.json`.
+  names, found from their files only. Nothing is activated until you pick it: until then the first
+  one found shows as **Suggested**, not active. Once picked (or added by you for the project), it
+  applies wherever the agent runs Python: its terminal (the result says so), its background
+  commands, its `run_script` scripts (Python ones on the environment's own interpreter, all with
+  its variables and `PATH`) and its subagents;
+  each new panel terminal activates it too. **Add Virtual Environment** (`Ctrl+Shift+A` in the
+  list) adds one by path, for the project or a subproject. Your pick is kept per project and
+  subproject in `python-envs.json`.
 - **Switch branches from the thread details.** The branch row opens Zed's branch list: filter,
   local and remote branches with their last commit, switch (git's own message shows when it
   refuses), create a branch from `HEAD` or the default branch, delete (a branch with unmerged

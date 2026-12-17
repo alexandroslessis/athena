@@ -228,10 +228,21 @@ pub async fn spawn(
         (kind, _) => kind,
     };
     notes.extend(low.iter().flat_map(|low| low.notes.iter().cloned()));
+    // The thread's Python environment (`shell_python.rs`): activated at the top of the process's
+    // own command line, after the approval check of `command_line` (the lines are Athena's,
+    // quoted by `athena_core`).
+    let python = tools.shell.python();
+    let prefixed = |powershell: bool| match &python {
+        Some(activation) => format!(
+            "{}{command_line}",
+            crate::shell_python::background_prefix(activation, powershell)
+        ),
+        None => command_line.to_string(),
+    };
     let mut builder = match kind {
         ShellKind::GitBash(bash) => {
             let mut builder = command(bash, &cwd, &scratch);
-            builder.args(["--noprofile", "--norc", "-c", command_line]);
+            builder.args(["--noprofile", "--norc", "-c"]).arg(prefixed(false));
             builder
         }
         ShellKind::PowerShell => {
@@ -245,7 +256,7 @@ pub async fn spawn(
                     "Bypass",
                     "-EncodedCommand",
                 ])
-                .arg(encode_powershell(command_line));
+                .arg(encode_powershell(&prefixed(true)));
             builder
         }
     };
@@ -330,6 +341,22 @@ pub async fn spawn(
     });
     if !notes.is_empty() {
         value["sandbox"] = json!(notes.join("\n"));
+    }
+    // The activation's own output is dropped here (`background_prefix`); a picked environment
+    // whose interpreter was deleted is still told, so the process is not taken for running in it.
+    if let Some(activation) = &python {
+        if let Some(interpreter) = &activation.interpreter {
+            let there = tokio::fs::metadata(interpreter)
+                .await
+                .is_ok_and(|meta| meta.is_file());
+            if !there {
+                value["python"] = json!(format!(
+                    "The thread's Python environment, {}, has no interpreter at {} any more; this process runs without it. Ask the user to pick another in the thread details.",
+                    activation.name,
+                    display_path(interpreter)
+                ));
+            }
+        }
     }
     ToolOutput::ok(value)
 }

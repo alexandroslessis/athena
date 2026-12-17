@@ -2251,6 +2251,11 @@ impl Runtime {
         Ok(open.tools.set_python(activation))
     }
 
+    /// The Python environment set on a loaded session's shell (none when not loaded).
+    pub fn python_activation(&self, session_id: &str) -> Option<athena_tools::PythonActivation> {
+        self.loaded(session_id)?.tools.python()
+    }
+
     /// Why the thread's Python environment could not be activated in the agent's shell (a
     /// session not loaded has tried nothing).
     pub fn python_activation_error(&self, session_id: &str) -> Option<String> {

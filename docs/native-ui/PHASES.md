@@ -802,11 +802,14 @@ The steps follow that table:
    ones. At the bottom "Add Virtual Environment" (Zed's AddToolchain): pick an interpreter or a
    folder, it is resolved (pet's resolve, copied), then a name and Zed's three scopes (Global:
    "Available in all of your projects on this machine", Project, Subproject).
-5. **The default choice**, as Zed's active_toolchain.rs: with nothing chosen for the subproject, the
-   first added environment of a non-Global scope, else the first found one, is chosen **and kept**
-   (Zed writes it to its database; here to the side file), so it does not change on its own later.
-   Nothing found and nothing added: the row says "No virtual environment" and the menu offers only
-   Add.
+5. **The default choice**, as Zed's active_toolchain.rs **but only with the user's consent** (the
+   user, after the checkpoint, 2026-12-16; it overrides Zed here): with nothing picked for the
+   subproject, the first added environment of a Project or Subproject scope is active (the user
+   added it for this project); a Global one is active only where it is picked. The first found
+   one is only **suggested**: the row shows it as "Suggested: …", muted, not active, and nothing
+   of it runs until the user picks it (picking that row is a pick). Only the user's picks are
+   written to the side file, never a suggestion. Nothing found and nothing added: the row says
+   "No virtual environment" and the menu offers only Add.
 6. **Activation**, Zed's `activation_script`, for the shells this app runs (PowerShell, and `cmd`
    if the terminal panel offers it): for a uv or venv environment, `. <prefix>\Scripts\activate.ps1`
    (`activate.bat` for cmd); for conda, `<manager> activate <name>` with the manager from the
@@ -815,7 +818,13 @@ The steps follow that table:
    agent's persistent shell (`crates/tools/src/shell.rs`) runs it at session start and again when
    the choice changes (before the next command, so mid-turn nothing changes under a running
    command); the app's terminal panel (`crates/native/src/terminal/`) runs it in each new terminal,
-   as Zed's terminals do. The system prompt is not touched (rule 6); the next turn's environment
+   as Zed's terminals do. Once picked it applies wherever the agent runs Python (the user, after
+   the checkpoint): background processes run the activation at their start, `run_script` scripts
+   start with the variables it sets (its folders first on `PATH`, `VIRTUAL_ENV` or `CONDA_PREFIX`;
+   nothing of the environment runs first) and its Python scripts run on the environment's
+   interpreter (the user: "python scripts should use the env I picked"; with nothing picked,
+   uv's system Python as before, never a repository's `.venv`), subagents inherit their parent's;
+   the approvals and the `low` sandbox apply as before. The system prompt is not touched (rule 6); the next turn's environment
    note names the environment in one line.
 7. **Known limits**, carried over from Zed and written into the user guide: activating a venv in
    PowerShell needs scripts allowed (the agent's shell already starts with its own execution policy:
@@ -825,8 +834,9 @@ The steps follow that table:
 Tests: the copied locators' own tests brought over where they cover Windows; core tests on scratch
 folders (a uv project, a uv workspace member, a plain venv, a fake conda install with
 `environments.txt` and `conda-meta`, a root `.venv` file naming an environment, `CONDA_PREFIX`) for
-the list, its order and its names against Zed's rules; the default choice kept; added environments
-by scope; a shell test that after activation `python` and `VIRTUAL_ENV` are the chosen ones; the
+the list, its order and its names against Zed's rules; nothing activated without a pick in a
+project with a `.venv`, a pick kept per subproject; added environments by scope; the activation
+reaching background processes, `run_script` and subagents; a shell test that after activation `python` and `VIRTUAL_ENV` are the chosen ones; the
 row's visibility rule; the menu's and the add flow's stories, both themes. The user guide's thread
 details page.
 

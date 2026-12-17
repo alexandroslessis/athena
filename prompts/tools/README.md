@@ -17,7 +17,7 @@ schema in the same change.
 | `patch` | Fuzzy matching is exact, then whitespace/indentation/line-ending tolerant. Syntax checks as `write_file`. |
 | `search_files` | `group_by_file` (matches grouped per file as `N:text` / `N-text`, merged context). Walks with the `ignore` crate; gitignore/hidden/binary behavior is stated. |
 | `terminal` | No `pty`, `heartbeat`, `persist_on_release`; `notify` is boolean only (no line patterns); no automatic promotion to background above 600 s. Timeout restart behavior stated. |
-| `run_script` | One PowerShell, Python (through uv) or bash script, run once, approved as a whole (see `crates/tools/src/script.rs`). The description tells the model what asks the user. |
+| `run_script` | One PowerShell, Python (the thread's picked environment, else through uv) or bash script, run once, approved as a whole (see `crates/tools/src/script.rs`). The description tells the model what asks the user. |
 | `process_manage` | No `handoff`; no cross-conversation result retention. |
 | `web_search` | The keyless tier only, no backend choice yet. |
 | `web_extract` | Says so rather than guessing when a page cannot be read (no browser tools). |

@@ -448,6 +448,11 @@ impl SessionTools {
         self.shell.python_error()
     }
 
+    /// The thread's Python environment as set (a subagent gets its parent's).
+    pub fn python(&self) -> Option<PythonActivation> {
+        self.shell.python()
+    }
+
     /// Picks the session's mode.
     pub fn set_mode(&self, mode: ApprovalMode) {
         *self.mode.lock() = Some(mode);

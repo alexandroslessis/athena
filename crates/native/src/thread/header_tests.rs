@@ -2949,6 +2949,38 @@ mod details {
         );
     }
 
+    /// After CP11.4 (the user): a found environment nothing is picked over is a suggestion, shown
+    /// as not active; picking that same row is a pick.
+    #[core::prelude::v1::test]
+    fn a_suggestion_is_shown_as_not_active_and_picking_it_is_a_pick() {
+        let mut rig = rig_python(branch_info().git, |row, menu| {
+            let found = menu.found[0].clone();
+            row.active = None;
+            row.suggested = Some(found.clone());
+            menu.added.clear();
+            menu.active = None;
+            menu.suggested = Some(found);
+        });
+        assert_eq!(
+            python_label(&mut rig),
+            "Python environment Suggested: Python 3.12.7 (athena; uv)"
+        );
+        rig.click("details-python");
+        let menu = python_menu_of(&mut rig).unwrap();
+        assert_eq!(rig.cx.update(|cx| menu.read(cx).highlight()), 0, "at the suggested one");
+        let l = rig.layout();
+        l.get("python-row-0/python-suggested").expect("tagged");
+        let row = l.get("python-row-0").unwrap().label.clone().unwrap();
+        assert_eq!(row, "Python 3.12.7 (athena; uv), suggested, not active");
+        assert!(l.get("python-row-1/python-suggested").is_err());
+        rig.press("enter");
+        assert_eq!(python_label(&mut rig), "Python environment Python 3.12.7 (athena; uv)");
+        assert_eq!(
+            rig.backend.python_ops().last().map(String::as_str),
+            Some("choose t1 Python 3.12.7 (athena; uv)")
+        );
+    }
+
     #[core::prelude::v1::test]
     fn adding_resolves_a_path_names_it_with_a_scope_and_lists_it_first() {
         use crate::thread::python_menu::Step;

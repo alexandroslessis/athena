@@ -7,12 +7,15 @@
 //!   thread's folder and the root (Zed's manifest search), empty when that is the root.
 //! - **Finding** ([`list`]): pet's search over the subproject and each folder above it up to the
 //!   root, then Zed's order ([`sort`]) and names ([`toolchain_of`]).
-//! - **The choice** is kept per root and subproject in `python-envs.json` ([`store`]), with the
-//!   environments the user added (Zed's three scopes). With none chosen, the first one the user
-//!   added for this project, else the first one found, is chosen and kept (Zed's
-//!   `active_toolchain`), so it does not change under the user when a new one appears.
+//! - **The pick** is kept per root and subproject in `python-envs.json` ([`store`]), with the
+//!   environments the user added (Zed's three scopes). Only what the user picked or added for
+//!   this project is ever active; with neither, the first one found is shown as a suggestion and
+//!   activated nowhere (a departure from Zed's `active_toolchain`, which activates it: the
+//!   user's decision after CP11.4, [`api`]).
 //! - **Activation** ([`activation_lines`]): Zed's scripts per shell. The agent's shell runs them
-//!   (`athena_tools::shell_python`) and the terminal panel types them into each new terminal.
+//!   (`athena_tools::shell_python`: its `terminal`, background processes, subagents), the
+//!   terminal panel types them into each new terminal, and `run_script` gets the variables they
+//!   set ([`activation_env`]).
 //!
 //! Discovery and resolving read files only; nothing in an environment runs until it is
 //! activated (see the progress note of CP11.4, "What runs").
@@ -536,14 +539,55 @@ pub fn activation_lines(toolchain: &Toolchain, shell: Shell) -> Vec<String> {
 pub fn agent_activation(toolchain: &Toolchain) -> Option<athena_tools::PythonActivation> {
     let bash = activation_lines(toolchain, Shell::Bash);
     let powershell = activation_lines(toolchain, Shell::PowerShell);
-    if bash.is_empty() && powershell.is_empty() {
+    // `run_script`'s python runs the interpreter even when no shell line can activate it.
+    let interpreter = Some(PathBuf::from(&toolchain.path)).filter(|p| !p.as_os_str().is_empty());
+    if bash.is_empty() && powershell.is_empty() && interpreter.is_none() {
         return None;
     }
+    let (path, vars) = activation_env(toolchain);
     Some(athena_tools::PythonActivation {
         name: toolchain.name.clone(),
         bash,
         powershell,
+        path,
+        vars,
+        interpreter,
     })
+}
+
+/// What activating `toolchain` does to the environment, without running anything of it: the
+/// folders put in front of `PATH` and the variables set, as its `activate` scripts do on Windows
+/// (a venv's `Scripts\activate.ps1`: `VIRTUAL_ENV`, `Scripts` first; conda's `activate`:
+/// `CONDA_PREFIX`, `CONDA_DEFAULT_ENV` and its six folders first; conda's per-package
+/// `activate.d` scripts are not run). For `run_script`, whose scripts start as files with no
+/// activation step.
+pub fn activation_env(toolchain: &Toolchain) -> (Vec<PathBuf>, Vec<(String, String)>) {
+    let env = &toolchain.environment;
+    let Some(prefix) = env.prefix.clone() else {
+        return (Vec::new(), Vec::new());
+    };
+    let text = prefix.display().to_string();
+    match env.kind {
+        Some(Kind::Conda) => {
+            let path = vec![
+                prefix.clone(),
+                prefix.join(r"Library\mingw-w64\bin"),
+                prefix.join(r"Library\usr\bin"),
+                prefix.join(r"Library\bin"),
+                prefix.join("Scripts"),
+                prefix.join("bin"),
+            ];
+            let mut vars = vec![("CONDA_PREFIX".to_string(), text)];
+            if let Some(name) = &env.name {
+                vars.push(("CONDA_DEFAULT_ENV".to_string(), name.clone()));
+            }
+            (path, vars)
+        }
+        Some(Kind::Venv | Kind::VirtualEnv | Kind::Uv | Kind::UvWorkspace | Kind::Poetry) => {
+            (vec![prefix.join("Scripts")], vec![("VIRTUAL_ENV".to_string(), text)])
+        }
+        _ => (Vec::new(), Vec::new()),
+    }
 }
 
 /// A path as one key: backslashes, no trailing separator, lower case (Windows' paths are not

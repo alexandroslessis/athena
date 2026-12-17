@@ -545,6 +545,9 @@ impl Delegator {
         // The thread's mode holds for its subagents: Plan and Manual must not be escaped by
         // delegating (a child can't ask, so what would ask is refused), YOLO carries over.
         tools.set_mode(self.parent.tools.mode());
+        // The thread's Python environment (the user's pick) holds for its subagents: they work
+        // in the parent's folder (`workspace` above).
+        tools.set_python(self.parent.tools.python());
         // A child is as careful as its parent; what it reads on its own is reported back below.
         let inherited = self.parent.tools.taint();
         tools.inherit_taint(&inherited);

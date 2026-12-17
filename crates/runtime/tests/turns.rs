@@ -10990,6 +10990,9 @@ async fn the_threads_python_environment_is_active_for_the_turns_commands() {
         name: "Test env".into(),
         bash: vec!["export ATHENA_PY_TEST=1".into()],
         powershell: vec!["$env:ATHENA_PY_TEST = '1'".into()],
+        path: vec![],
+        vars: vec![],
+        interpreter: None,
     };
     // Not loaded yet and not asked to load: nothing set (a turn's start sets it).
     let fresh = h
@@ -11012,4 +11015,38 @@ async fn the_threads_python_environment_is_active_for_the_turns_commands() {
     assert!(results[0].contains("Test env, is active"), "{}", results[0]);
     assert!(!results[1].contains("\"python\""), "{}", results[1]);
     assert!(h.runtime.python_activation_error(&session.id).is_none());
+}
+
+/// After CP11.4 (the user): a subagent works in its parent's folder and its commands run in the
+/// parent thread's Python environment.
+#[tokio::test]
+async fn a_subagents_commands_run_in_the_threads_python_environment() {
+    let h = harness(vec![
+        tool_reply(&[("d1", "delegate_task", json!({"tasks": [{"goal": "check the env"}]}))]),
+        tool_reply(&[(
+            "c1",
+            "terminal",
+            json!({"command": "echo \"[$ATHENA_PY_TEST]\"; \"[$env:ATHENA_PY_TEST]\" 2>/dev/null || true"}),
+        )]),
+        text_reply("- checked"),
+        text_reply("Done."),
+    ])
+    .await;
+    let session = session_in(&h);
+    let activation = athena_tools::PythonActivation {
+        name: "Test env".into(),
+        bash: vec!["export ATHENA_PY_TEST=child-sees-it".into()],
+        powershell: vec!["$env:ATHENA_PY_TEST = 'child-sees-it'".into()],
+        path: vec![],
+        vars: vec![],
+        interpreter: None,
+    };
+    assert!(h.runtime.set_python_activation(&session, Some(activation), true).unwrap());
+    let events = run_turn(&h, &session, "delegate a check").await;
+    assert_eq!(finished_status(&events), TurnStatus::Completed);
+    let requests = h.requests.lock().clone();
+    // The child's second request carries its terminal result.
+    let child_result = requests[2].to_string();
+    assert!(child_result.contains("[child-sees-it]"), "{child_result}");
+    assert!(child_result.contains("Test env, is active"), "{child_result}");
 }

@@ -5,14 +5,16 @@
 //! - **Search**: a filter field ("Select a virtual environment for the project root…", or for the
 //!   subproject's path), the environments the user added first (each with a trash button), then
 //!   the ones found (`athena_core::python_env`, in Zed's order); each row the name and the
-//!   interpreter's path, relative to the root (`.\.venv\Scripts\python.exe`). The chosen one has a
-//!   check and is highlighted when the list opens. `Enter` or a click chooses (the card runs it:
-//!   [`PythonMenuEvent`]).
+//!   interpreter's path, relative to the root (`.\.venv\Scripts\python.exe`). The active one has a
+//!   check and is highlighted when the list opens; with none active, the suggested one (the first
+//!   found) is highlighted and tagged "Suggested", without a check. `Enter` or a click picks,
+//!   the suggested row too (the card runs it: [`PythonMenuEvent`]).
 //! - **Add Virtual Environment** (`Ctrl+Shift+A`, Zed's): a path (an interpreter or an
 //!   environment folder; typed, or Browse for a folder), resolved without running anything; then
 //!   its name (prefilled) and Zed's three scopes, the suggested one selected (Global, Project,
-//!   Subproject; Subproject only inside one). "Add" adds it to the list (it is not chosen, as in
-//!   Zed). `Escape` goes back to the list.
+//!   Subproject; Subproject only inside one). "Add" adds it to the list (not picked, as in Zed;
+//!   a Project or Subproject one is active where nothing is picked, a Global one only where it is
+//!   picked). `Escape` goes back to the list.
 //!
 //! Differences from Zed: Zed's path step is a file browser of the project; here a path field and
 //! the system's folder dialog. Zed offers Subproject always; here it is disabled outside one.
@@ -244,6 +246,7 @@ impl PythonPicker {
                     this.pending_placeholder = Some(menu.placeholder.clone());
                 }
                 if at_active {
+                    // At the active one, else the suggested one (Zed opens at the active).
                     this.highlight = this.active_index(cx).unwrap_or(0);
                     this.scroll.scroll_to_item(this.highlight);
                 }
@@ -257,7 +260,7 @@ impl PythonPicker {
         let Load::Ready(menu) = &self.load else {
             return None;
         };
-        let active = menu.active.as_ref()?;
+        let active = menu.active.as_ref().or(menu.suggested.as_ref())?;
         self.rows(cx).iter().position(|e| e.toolchain().same(active))
     }
 
@@ -471,16 +474,25 @@ impl PythonPicker {
         .detach();
     }
 
-    fn row(&self, ix: usize, entry: Entry, root: &str, active: Option<&Toolchain>, palette: &Palette, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+    #[allow(clippy::too_many_arguments)]
+    fn row(&self, ix: usize, entry: Entry, root: &str, active: Option<&Toolchain>, suggested: Option<&Toolchain>, palette: &Palette, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         let lit = ix == self.highlight;
         let muted = palette.muted_foreground.hsla();
         let toolchain = entry.toolchain().clone();
         let current = active.is_some_and(|a| a.same(&toolchain));
+        // Found, nothing picked: offered, not active (no check; a pick of it activates it).
+        let offered = !current && suggested.is_some_and(|s| s.same(&toolchain));
         let path = relative_path(root, &toolchain.path);
         let name = format!(
             "{}{}",
             toolchain.name,
-            if current { ", current" } else { "" }
+            if current {
+                ", current"
+            } else if offered {
+                ", suggested, not active"
+            } else {
+                ""
+            }
         );
         let fill = palette.accent.hsla();
         let this = cx.entity();
@@ -547,6 +559,17 @@ impl PythonPicker {
                             .probe(),
                     ),
             )
+            .when(offered, |row| {
+                row.child(
+                    div()
+                        .id("python-suggested")
+                        .flex_shrink_0()
+                        .text_size(text::XS.size())
+                        .text_color(muted)
+                        .child("Suggested")
+                        .probe_text("Suggested"),
+                )
+            })
             .when_some(
                 match &entry {
                     Entry::Added(_, scope) => Some(*scope),
@@ -603,9 +626,9 @@ impl PythonPicker {
     fn search_view(&mut self, palette: &Palette, cx: &mut Context<Self>) -> Vec<gpui_kit::AnyElement> {
         let muted = palette.muted_foreground.hsla();
         let entries = self.rows(cx);
-        let (root, active) = match &self.load {
-            Load::Ready(menu) => (menu.root.clone(), menu.active.clone()),
-            _ => (String::new(), None),
+        let (root, active, suggested) = match &self.load {
+            Load::Ready(menu) => (menu.root.clone(), menu.active.clone(), menu.suggested.clone()),
+            _ => (String::new(), None, None),
         };
         let status = match &self.load {
             Load::Loading => Some("Looking for environments…".to_string()),
@@ -616,7 +639,7 @@ impl PythonPicker {
         let rows: Vec<_> = entries
             .into_iter()
             .enumerate()
-            .map(|(ix, entry)| self.row(ix, entry, &root, active.as_ref(), palette, cx))
+            .map(|(ix, entry)| self.row(ix, entry, &root, active.as_ref(), suggested.as_ref(), palette, cx))
             .collect();
         let add = cx.entity();
         vec![

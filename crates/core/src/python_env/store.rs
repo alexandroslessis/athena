@@ -1,6 +1,11 @@
 //! `python-envs.json` in the data folder (AGENTS.md rule 4: a side file, not the store): the
-//! Python environment chosen for each root and subproject, and the ones the user added, each
-//! with its scope (Zed keeps both in its workspace database).
+//! Python environment the user picked for each root and subproject, and the ones the user added,
+//! each with its scope (Zed keeps both in its workspace database).
+//!
+//! Only the user's own picks are kept (`picked`): nothing Athena suggests is written here, so an
+//! entry is always consent to activate that environment there. The first CP11.4 build (never
+//! released) wrote the default it chose by itself under `chosen`, mixed with real picks; that key
+//! is not read, so such an entry activates nothing (the user picks again).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -41,9 +46,9 @@ impl Added {
 
 #[derive(Default, Serialize, Deserialize)]
 struct Record {
-    /// `<root key>|<subproject>` → the chosen environment.
+    /// `<root key>|<subproject>` → the environment the user picked there.
     #[serde(default)]
-    chosen: BTreeMap<String, Toolchain>,
+    picked: BTreeMap<String, Toolchain>,
     #[serde(default)]
     added: Vec<Added>,
 }
@@ -80,18 +85,20 @@ impl PythonEnvs {
         }
     }
 
-    pub fn chosen(&self, place: &Place) -> Option<Toolchain> {
-        self.lock().chosen.get(&key(place)).cloned()
+    /// What the user picked at `place` (never a suggestion).
+    pub fn picked(&self, place: &Place) -> Option<Toolchain> {
+        self.lock().picked.get(&key(place)).cloned()
     }
 
-    pub fn choose(&self, place: &Place, toolchain: Option<&Toolchain>) {
+    /// The user's pick at `place` (`None`: the pick is forgotten).
+    pub fn pick(&self, place: &Place, toolchain: Option<&Toolchain>) {
         let mut record = self.lock();
         match toolchain {
             Some(toolchain) => {
-                record.chosen.insert(key(place), toolchain.clone());
+                record.picked.insert(key(place), toolchain.clone());
             }
             None => {
-                record.chosen.remove(&key(place));
+                record.picked.remove(&key(place));
             }
         }
         self.save(&record);
@@ -127,7 +134,7 @@ impl PythonEnvs {
         added
     }
 
-    /// Removes an added environment offered at `place`; a choice of it there goes too.
+    /// Removes an added environment offered at `place`; a pick of it there goes too.
     pub fn remove(&self, place: &Place, toolchain: &Toolchain, scope: Scope) -> bool {
         let mut record = self.lock();
         let before = record.added.len();
@@ -137,8 +144,8 @@ impl PythonEnvs {
         let removed = record.added.len() != before;
         if removed {
             let key = key(place);
-            if record.chosen.get(&key).is_some_and(|c| c.same(toolchain)) {
-                record.chosen.remove(&key);
+            if record.picked.get(&key).is_some_and(|c| c.same(toolchain)) {
+                record.picked.remove(&key);
             }
             self.save(&record);
         }

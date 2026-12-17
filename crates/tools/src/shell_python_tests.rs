@@ -64,6 +64,9 @@ fn activation_of(env: &Path) -> PythonActivation {
             ". '{}'",
             scripts.join("activate.ps1").display()
         )],
+        path: vec![scripts.clone()],
+        vars: vec![("VIRTUAL_ENV".into(), env.display().to_string())],
+        interpreter: None,
     }
 }
 
@@ -103,6 +106,9 @@ async fn a_failed_activation_is_told_and_the_command_still_runs() {
         name: "Python 3.11 (gone; Conda)".into(),
         bash: vec![],
         powershell: vec!["no-such-conda-program activate gone".into()],
+        path: vec![],
+        vars: vec![],
+        interpreter: None,
     }));
     let result = run(&shell, "'still ran'").await;
     assert!(result.output.contains("still ran"), "{result:?}");
@@ -144,4 +150,96 @@ async fn git_bash_activates_once_and_starts_over_when_the_environment_changes() 
     let third = run(&shell, "echo \"[$VIRTUAL_ENV] [$ATHENA_BEFORE]\"").await;
     assert!(third.output.contains("[] []"), "{third:?}");
     shell.shutdown().await;
+}
+
+/// After CP11.4 (the user): a background process starts in the thread's environment, in
+/// whichever shell it runs in.
+#[tokio::test]
+async fn a_background_process_runs_in_the_environment() {
+    let (dir, tools) = crate::tests::tools_in();
+    tools.shell.set_sandbox_override(Some(Sandbox::Off));
+    tools.set_mode(crate::ApprovalMode::Yolo);
+    let env = fake_venv(dir.path());
+    tools.set_python(Some(activation_of(&env)));
+    let command = match tools.shell.kind() {
+        ShellKind::GitBash(_) => "python; echo \"[$VIRTUAL_ENV]\"",
+        ShellKind::PowerShell => "python; \"[$env:VIRTUAL_ENV]\"",
+    };
+    let started = crate::shell::terminal(
+        &tools,
+        serde_json::json!({"command": command, "background": true}),
+        None,
+    )
+    .await;
+    let id = started.value["session_id"].as_str().expect("started").to_string();
+    let waited = crate::process::process_manage(
+        &tools,
+        serde_json::json!({"action": "wait", "session_id": id, "timeout": 60}),
+    )
+    .await;
+    let output = waited.value["new_output"].as_str().unwrap_or_default().to_string();
+    assert!(output.contains("fake python in"), "{:?}", waited.value);
+    let shown = match tools.shell.kind() {
+        ShellKind::GitBash(_) => env.display().to_string().replace('\\', "/"),
+        ShellKind::PowerShell => env.display().to_string(),
+    };
+    assert!(output.contains(&format!("[{shown}]")), "{:?}", waited.value);
+    assert!(started.value.get("python").is_none(), "{:?}", started.value);
+}
+
+/// A background process whose picked environment lost its interpreter says so in its start
+/// result (the activation's own failure is not shown there).
+#[tokio::test]
+async fn a_background_process_tells_when_the_picked_interpreter_is_gone() {
+    let (dir, tools) = crate::tests::tools_in();
+    tools.shell.set_sandbox_override(Some(Sandbox::Off));
+    tools.set_mode(crate::ApprovalMode::Yolo);
+    let env = dir.path().join("gone");
+    let mut activation = activation_of(&env);
+    activation.interpreter = Some(env.join("Scripts").join("python.exe"));
+    tools.set_python(Some(activation));
+    let started = crate::shell::terminal(
+        &tools,
+        serde_json::json!({"command": "echo hi", "background": true}),
+        None,
+    )
+    .await;
+    let note = started.value["python"].as_str().unwrap_or_default();
+    assert!(note.contains("Python 3.12.1 (venv)") && note.contains("any more"), "{:?}", started.value);
+    let id = started.value["session_id"].as_str().expect("started").to_string();
+    let _ = crate::process::process_manage(
+        &tools,
+        serde_json::json!({"action": "wait", "session_id": id, "timeout": 60}),
+    )
+    .await;
+}
+
+/// `run_script` starts with what the activation sets (nothing of the environment runs first):
+/// `VIRTUAL_ENV`, and the environment's `Scripts` first on `PATH`.
+#[tokio::test]
+async fn a_script_runs_with_the_environments_variables() {
+    let (dir, tools) = crate::tests::tools_in();
+    tools.shell.set_sandbox_override(Some(Sandbox::Off));
+    tools.set_mode(crate::ApprovalMode::Yolo);
+    let env = fake_venv(dir.path());
+    tools.set_python(Some(activation_of(&env)));
+    let ran = crate::script::run_script(
+        &tools,
+        serde_json::json!({"language": "powershell", "code": "python\n\"[$env:VIRTUAL_ENV]\""}),
+        None,
+    )
+    .await;
+    let text = ran.value.to_string();
+    assert!(!ran.is_error, "{text}");
+    assert!(text.contains("fake python in"), "{text}");
+    assert!(text.contains(&format!("[{}]", env.display()).replace('\\', "\\\\")), "{text}");
+    // Without one: nothing set.
+    tools.set_python(None);
+    let plain = crate::script::run_script(
+        &tools,
+        serde_json::json!({"language": "powershell", "code": "\"[$env:VIRTUAL_ENV]\""}),
+        None,
+    )
+    .await;
+    assert!(plain.value.to_string().contains("[]"), "{:?}", plain.value);
 }

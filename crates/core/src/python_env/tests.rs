@@ -348,33 +348,96 @@ fn session_in(f: &Fixture, cwd: &Path) -> String {
     record.id
 }
 
+/// The user's decision after CP11.4: a found environment is only suggested. In a repository with a
+/// `.venv`, nothing is active, nothing is written, the panel's terminals get no lines and a
+/// turn's start hands the agent's shell nothing, until the user picks it.
 #[tokio::test(flavor = "multi_thread")]
-async fn the_default_is_kept_when_a_better_one_appears_later() {
+async fn nothing_is_activated_without_a_pick_in_a_project_with_a_venv() {
+    let f = fixture();
+    let root = f.folders.root.clone();
+    write(&root.join("pyproject.toml"), "[project]\nname = \"proj\"\n");
+    venv(&root.join(".venv"), "3.12.1", Some("proj"), true);
+    let session = session_in(&f, &root);
+    let row = f.core.python_row(&session).unwrap();
+    assert!(row.visible);
+    assert_eq!(row.active, None);
+    assert_eq!(row.suggested.as_ref().unwrap().name, "Python 3.12.1 (proj; uv)");
+    let menu = f.core.python_menu(&session).unwrap();
+    assert_eq!(menu.active, None);
+    assert_eq!(menu.suggested.as_ref().unwrap().name, "Python 3.12.1 (proj; uv)");
+    assert!(f.core.python_terminal_lines(&session, "pwsh.exe").is_empty());
+    assert!(!f.core.data_dir().join("python-envs.json").exists(), "a suggestion is not written");
+    // A turn's start (it loads the session) sets nothing on the agent's shell.
+    let record = f.core.runtime().store().session(&session).unwrap().unwrap();
+    f.core.apply_python(&record);
+    assert!(f.core.runtime().python_activation(&session).is_none());
+
+    // Picking the suggested row is a pick: active, kept, in the shell and the terminals.
+    f.core.python_choose(&session, Some(&menu.found[0])).unwrap();
+    let row = f.core.python_row(&session).unwrap();
+    assert_eq!(row.active.as_ref().unwrap().name, "Python 3.12.1 (proj; uv)");
+    assert_eq!(row.suggested, None);
+    assert_eq!(f.core.runtime().python_activation(&session).unwrap().name, "Python 3.12.1 (proj; uv)");
+    assert_eq!(f.core.python_terminal_lines(&session, "pwsh.exe").len(), 1);
+    let again = super::store::PythonEnvs::load(f.core.data_dir());
+    assert_eq!(again.picked(&Place::of(&root, &[])).unwrap().name, "Python 3.12.1 (proj; uv)");
+    // Forgetting the pick: suggested again, and the shell drops it.
+    f.core.python_choose(&session, None).unwrap();
+    assert_eq!(f.core.python_row(&session).unwrap().active, None);
+    assert!(f.core.runtime().python_activation(&session).is_none());
+}
+
+/// The first CP11.4 build wrote the default it chose itself under `chosen`: not read as a pick.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_entry_the_first_build_chose_by_itself_is_not_a_pick() {
+    let f = fixture();
+    let root = f.folders.root.clone();
+    venv(&root.join(".venv"), "3.12.1", None, false);
+    let toolchain = super::list(&Place::of(&root, &[]), &Search::isolated(&f.folders.home, &[]))
+        .into_iter()
+        .next()
+        .unwrap();
+    let key = format!("{}|", Place::of(&root, &[]).root_key());
+    let old = serde_json::json!({ "chosen": { key: toolchain }, "added": [] });
+    std::fs::write(f.core.data_dir().join("python-envs.json"), old.to_string()).unwrap();
+    let envs = super::store::PythonEnvs::load(f.core.data_dir());
+    assert!(envs.picked(&Place::of(&root, &[])).is_none());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pick_is_kept_per_subproject_when_a_better_one_appears_later() {
     let f = fixture();
     let root = f.folders.root.clone();
     venv(&root.join("venv"), "3.11.4", None, false);
     write(&root.join("main.py"), "");
+    f.core
+        .create_project("proj", vec![root.display().to_string()], None)
+        .unwrap();
     let session = session_in(&f, &root);
-    let row = f.core.python_row(&session).unwrap();
-    assert!(row.visible);
-    assert_eq!(row.active.as_ref().unwrap().name, "Python 3.11.4 (venv)");
-    // A uv environment would sort first now; the kept choice stays.
+    let menu = f.core.python_menu(&session).unwrap();
+    assert_eq!(menu.suggested.as_ref().unwrap().name, "Python 3.11.4 (venv)");
+    f.core.python_choose(&session, Some(&menu.found[0])).unwrap();
+    // A uv environment would sort first now; the pick stays.
     write(&root.join("pyproject.toml"), "[project]\nname = \"proj\"\n");
     venv(&root.join(".venv"), "3.12.1", Some("proj"), true);
     let menu = f.core.python_menu(&session).unwrap();
     assert_eq!(menu.found[0].name, "Python 3.12.1 (proj; uv)");
     assert_eq!(menu.active.unwrap().name, "Python 3.11.4 (venv)");
-    // Kept in the side file, across a restart of the app.
-    let again = super::store::PythonEnvs::load(f.core.data_dir());
-    let place = Place::of(&root, &[]);
-    assert_eq!(again.chosen(&place).unwrap().name, "Python 3.11.4 (venv)");
-    // A choice replaces it.
+    // A subproject has its own pick: none there yet, only a suggestion.
+    let sub = root.join("svc");
+    write(&sub.join("pyproject.toml"), "[project]\nname = \"svc\"\n");
+    let in_sub = session_in(&f, &sub);
+    let row = f.core.python_row(&in_sub).unwrap();
+    assert!(row.visible);
+    assert_eq!(row.active, None);
+    assert_eq!(row.suggested.unwrap().name, "Python 3.12.1 (proj; uv)");
+    // Another pick replaces the first.
     f.core.python_choose(&session, Some(&menu.found[0])).unwrap();
     assert_eq!(f.core.python_row(&session).unwrap().active.unwrap().name, "Python 3.12.1 (proj; uv)");
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn added_environments_are_offered_by_scope_and_removed_with_their_choice() {
+async fn added_environments_are_offered_by_scope_and_removed_with_their_pick() {
     let f = fixture();
     let root = f.folders.root.clone();
     let sub = root.join("svc");
@@ -401,7 +464,9 @@ async fn added_environments_are_offered_by_scope_and_removed_with_their_choice()
     assert_eq!(own.scope, Scope::Subproject);
     assert!(own.in_subproject);
 
-    f.core.python_add(&in_sub, shared.toolchain, "Shared", Scope::Global).unwrap();
+    // A Global one the user added is offered everywhere but active nowhere until picked.
+    let shared = f.core.python_add(&in_sub, shared.toolchain, "Shared", Scope::Global).unwrap();
+    assert_eq!(f.core.python_menu(&in_sub).unwrap().active, None);
     f.core.python_add(&in_sub, tools.toolchain, "Tools", Scope::Project).unwrap();
     let own = f.core.python_add(&in_sub, own.toolchain, "Svc own", Scope::Subproject).unwrap();
     assert!(f.core.python_add(&in_sub, own.clone(), " ", Scope::Global).is_err());
@@ -409,31 +474,57 @@ async fn added_environments_are_offered_by_scope_and_removed_with_their_choice()
     let menu = f.core.python_menu(&in_sub).unwrap();
     let added: Vec<(&str, Scope)> = menu.added.iter().map(|(t, s)| (t.name.as_str(), *s)).collect();
     assert_eq!(added, [("Shared", Scope::Global), ("Tools", Scope::Project), ("Svc own", Scope::Subproject)]);
-    // The default is the first one added for this project (not a global one).
+    // Added by the user for this project: active with no pick (not the global one), and in the
+    // loaded shell at once.
     assert_eq!(menu.active.as_ref().unwrap().name, "Tools");
+    assert_eq!(menu.suggested, None);
     let elsewhere = f.core.python_menu(&in_other).unwrap();
     let names: Vec<&str> = elsewhere.added.iter().map(|(t, _)| t.name.as_str()).collect();
     assert_eq!(names, ["Shared", "Tools"]);
 
     f.core.python_choose(&in_sub, Some(&own)).unwrap();
     assert!(f.core.python_remove(&in_sub, &own, Scope::Subproject).unwrap());
-    // The choice went with it; the default is picked again.
+    // The pick went with it; the one added for the project is active again.
     assert_eq!(f.core.python_row(&in_sub).unwrap().active.unwrap().name, "Tools");
+    // A picked Global one is active where picked; removed, nothing found is activated instead.
+    f.core.python_choose(&in_other, Some(&shared)).unwrap();
+    let tools = f.core.python_menu(&in_other).unwrap().added[1].0.clone();
+    assert!(f.core.python_remove(&in_other, &tools, Scope::Project).unwrap());
+    assert_eq!(f.core.python_row(&in_other).unwrap().active.unwrap().name, "Shared");
+    assert!(f.core.python_remove(&in_other, &shared, Scope::Global).unwrap());
+    let row = f.core.python_row(&in_other).unwrap();
+    assert_eq!(row.active, None);
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_terminal_gets_the_chosen_environments_lines_for_its_shell() {
+async fn a_terminal_gets_the_picked_environments_lines_for_its_shell() {
     let f = fixture();
     let root = f.folders.root.clone();
     venv(&root.join(".venv"), "3.12.1", None, false);
     let session = session_in(&f, &root);
+    let row = f.core.python_row(&session).unwrap();
+    assert!(row.visible);
+    // Suggested only: no lines.
     assert!(f.core.python_terminal_lines(&session, "pwsh.exe").is_empty());
-    assert!(f.core.python_row(&session).unwrap().visible);
+    f.core.python_choose(&session, row.suggested.as_ref()).unwrap();
     let lines = f.core.python_terminal_lines(&session, "pwsh.exe");
     assert_eq!(lines, [format!(". '{}'", root.join(".venv").join("Scripts").join("activate.ps1").display())]);
     assert!(f.core.python_terminal_lines(&session, "cmd.exe")[0].ends_with("activate.bat\""));
     assert!(f.core.python_terminal_lines(&session, "nu.exe").is_empty());
     f.core.python_choose(&session, None).unwrap();
-    // `None` drops the choice; the row picks the default again when read.
     assert!(f.core.python_terminal_lines(&session, "pwsh.exe").is_empty());
+}
+
+#[test]
+fn run_scripts_get_what_activation_sets() {
+    let f = folders();
+    let venv_dir = f.root.join(".venv");
+    venv(&venv_dir, "3.12.1", None, false);
+    let toolchain = super::resolve(&venv_dir, &Search::isolated(&f.home, &[])).unwrap();
+    let (path, vars) = super::activation_env(&toolchain);
+    assert_eq!(path, [venv_dir.join("Scripts")]);
+    assert_eq!(vars, [("VIRTUAL_ENV".to_string(), venv_dir.display().to_string())]);
+    // `run_script`'s python runs the environment's own interpreter.
+    let activation = super::agent_activation(&toolchain).unwrap();
+    assert_eq!(activation.interpreter, Some(PathBuf::from(&toolchain.path)));
 }

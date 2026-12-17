@@ -60,10 +60,14 @@ OpenAI-compatible endpoint (a local server such as Ollama, LM Studio or llama.cp
   has a Python row under the branch with the thread's environment (Zed's names, Zed's order: the
   root's `.venv` file, nearness, uv workspace, uv, venv, virtualenv, conda, `CONDA_PREFIX`), found by
   Microsoft's python-environment-tools locators copied in (uv, venv, virtualenv, conda; files only,
-  nothing runs); the choice is kept per project folder and subproject in `python-envs.json` (the
-  default is picked once and kept); environments can be added by path with Zed's three scopes and
-  removed. The agent's shell (Git Bash or PowerShell, `low` too) activates the chosen one before its
-  next command and says so in that command's result; each new panel terminal activates it.
+  nothing runs); only an environment the user picked, or added for the project or subproject, is
+  active (a found one is shown as "Suggested", not active, and nothing of it runs); the pick is kept
+  per project folder and subproject in `python-envs.json`; environments can be added by path with
+  Zed's three scopes and removed. The agent's shell (Git Bash or PowerShell, `low` too) activates
+  the active one before its next command and says so in that command's result; its background
+  processes activate it at their start, `run_script` scripts start with its variables and `PATH`
+  and Python ones run on its interpreter (with nothing picked: uv's system Python, never a `.venv`),
+  subagents inherit it; each new panel terminal activates it.
   **Session tabs** (CP11.5, Zed's pane tab bar; off by default, Settings ▸ General ▸ "Show threads
   as tabs", kept in `native-ui.json`): open threads as tabs above the thread, with the sidebar's
   status mark; a sidebar click opens the preview tab (italics), replaced by the next until a message

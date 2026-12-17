@@ -14,8 +14,17 @@
 //! after a kill or a stopped turn.
 //!
 //! **Languages.** `powershell` is Windows PowerShell (by its full path under `%SystemRoot%`);
-//! `python` is the interpreter `uv python find --system` names (never the `python` on PATH, which
-//! on Windows is often the Microsoft Store stub, never a repository's `.venv`, never a download);
+//! `python` is the interpreter of the Python environment the user picked (or added) for the
+//! thread in the details card (CP11.4, the user's decision: "python scripts should use the env I
+//! picked"), so its packages are there; it is run directly, uv is not needed then, and an
+//! interpreter that is gone is a plain error naming it (never a silent fallback). With nothing
+//! picked it is the interpreter `uv python find --system` names (never the `python` on PATH, which
+//! on Windows is often the Microsoft Store stub, never a repository's `.venv` the user did not
+//! pick, never a download). A suggested environment is not picked. With a picked environment
+//! every script also starts with its variables (`VIRTUAL_ENV` or `CONDA_PREFIX`, its folders
+//! first on `PATH`: a conda interpreter needs `Library\bin` for its DLLs), so a `python` a
+//! PowerShell or bash script calls is the environment's too. No inline script dependencies
+//! (`# /// script` blocks are not read: the script runs with what the interpreter has);
 //! `bash` needs Git for Windows' `bash.exe` (run without `BASH_ENV` and exported functions). A
 //! missing interpreter is a plain error, before anyone is asked.
 //!
@@ -184,30 +193,54 @@ found. Use language=powershell.";
 
 /// What to start, besides the script file.
 struct Launch {
-    /// For Python, `uv.exe` until [`python_via_uv`] has named the interpreter.
+    /// For Python, `uv.exe` until [`python_via_uv`] has named the interpreter (unless `picked`).
     program: PathBuf,
     /// Arguments before the script's path (for PowerShell, the whole command line instead).
     prefix: Vec<OsString>,
+    /// Python: `program` is the interpreter of the environment the user picked for the thread.
+    picked: bool,
 }
 
-fn launch_for(tools: &SessionTools, language: Language) -> Result<Launch, &'static str> {
+fn launch_for(tools: &SessionTools, language: Language) -> Result<Launch, String> {
     match language {
         Language::PowerShell => Ok(Launch {
             program: powershell_exe(),
             prefix: Vec::new(),
+            picked: false,
         }),
         Language::Python => {
-            let uv = uv_for(&tools.home).ok_or(NO_UV)?;
+            let prefix = ["-X", "utf8"].map(OsString::from).to_vec();
+            // The thread's picked environment (only a pick or an addition reaches the shell).
+            if let Some(activation) = tools.shell.python() {
+                if let Some(interpreter) = activation.interpreter {
+                    if !interpreter.is_file() {
+                        return Err(format!(
+                            "The Python environment picked for this thread, {}, has no interpreter at {} any more. \
+                             Ask the user to pick another in the thread details, or use language=powershell.",
+                            activation.name,
+                            display_path(&interpreter)
+                        ));
+                    }
+                    return Ok(Launch {
+                        program: interpreter,
+                        prefix,
+                        picked: true,
+                    });
+                }
+            }
+            let uv = uv_for(&tools.home).ok_or(NO_UV.to_string())?;
             Ok(Launch {
                 program: uv,
-                prefix: ["-X", "utf8"].map(OsString::from).to_vec(),
+                prefix,
+                picked: false,
             })
         }
         Language::Bash => {
-            let bash = bash_for(tools.shell.kind(), shell::detect_shell()).ok_or(NO_BASH)?;
+            let bash = bash_for(tools.shell.kind(), shell::detect_shell()).ok_or(NO_BASH.to_string())?;
             Ok(Launch {
                 program: bash,
                 prefix: ["--noprofile", "--norc"].map(OsString::from).to_vec(),
+                picked: false,
             })
         }
     }
@@ -665,6 +698,7 @@ pub(crate) async fn run_script(
     // The change snapshot (checkpoints) is taken by `SessionTools::call` before this runs.
 
     let program = match language {
+        Language::Python if launch.picked => launch.program.clone(),
         Language::Python => match python_via_uv(&launch.program, &dir.path).await {
             Ok(python) => python,
             Err(message) => {
@@ -707,6 +741,11 @@ pub(crate) async fn run_script(
     };
     if let Some(low) = &low {
         low.apply(&mut command);
+    }
+    // The thread's Python environment: the variables its activation sets, nothing of it run
+    // (`shell_python::apply_env`).
+    if let Some(activation) = tools.shell.python() {
+        crate::shell_python::apply_env(&mut command, &activation);
     }
     let spec = Spec { stdin_piped: false, kill_on_drop: true };
     let spawned = sandbox::spawn(&mut command, spec, level);
@@ -1506,6 +1545,86 @@ mod tests {
         let text = seen.value["output"].as_str().unwrap();
         assert!(!text.contains("abc123secret"), "{text}");
         assert!(text.to_lowercase().contains("windows"), "{text}");
+    }
+
+    /// A real venv made from uv's system Python (offline: `-m venv --without-pip`), for the picked
+    /// environment tests; `None` when this machine has no uv or no Python.
+    async fn real_venv(tools: &SessionTools, at: &Path) -> Option<PathBuf> {
+        let uv = uv_for(&tools.home)?;
+        std::fs::create_dir_all(tools.scratch_dir()).ok()?;
+        let python = python_via_uv(&uv, tools.scratch_dir()).await.ok()?;
+        let status = std::process::Command::new(&python)
+            .args(["-m", "venv", "--without-pip"])
+            .arg(at)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .ok()?;
+        let interpreter = at.join("Scripts").join("python.exe");
+        (status.success() && interpreter.is_file()).then_some(interpreter)
+    }
+
+    fn picked(name: &str, env: &Path, interpreter: PathBuf) -> crate::PythonActivation {
+        crate::PythonActivation {
+            name: name.into(),
+            bash: vec![],
+            powershell: vec![],
+            path: vec![env.join("Scripts")],
+            vars: vec![("VIRTUAL_ENV".into(), env.display().to_string())],
+            interpreter: Some(interpreter),
+        }
+    }
+
+    /// The user's decision after CP11.4: python scripts run on the picked environment's
+    /// interpreter (a folder name with a space and a non-ASCII letter on the way).
+    #[tokio::test]
+    async fn python_runs_on_the_picked_environments_interpreter() {
+        let (dir, tools) = guarded(AskBridge::new(ApprovalChoice::Deny));
+        tools.set_mode(ApprovalMode::Yolo);
+        let env = dir.path().join("my envs").join("pick\u{e9} env");
+        let Some(interpreter) = real_venv(&tools, &env).await else {
+            return; // no uv or no Python here
+        };
+        tools.set_python(Some(picked("Python (pick\u{e9} env; venv)", &env, interpreter)));
+        let ran = run(&tools, "python", "import sys, os\nprint(sys.prefix)\nprint(os.environ.get('VIRTUAL_ENV'))", Some(120)).await;
+        assert!(!ran.is_error, "{:?}", ran.value);
+        let output = ran.value["output"].as_str().unwrap().to_lowercase();
+        let want = env.display().to_string().to_lowercase();
+        let lines: Vec<&str> = output.lines().collect();
+        assert_eq!(lines, [want.as_str(), want.as_str()], "{:?}", ran.value);
+        assert_eq!(scripts_left(&tools), 0);
+    }
+
+    /// Nothing picked: a repository's own `.venv` is never what runs a python script.
+    #[tokio::test]
+    async fn with_nothing_picked_a_python_script_never_runs_the_repositorys_venv() {
+        let (_dir, tools) = guarded(AskBridge::new(ApprovalChoice::Deny));
+        tools.set_mode(ApprovalMode::Yolo);
+        let venv = tools.cwd().join(".venv");
+        if real_venv(&tools, &venv).await.is_none() {
+            return;
+        }
+        let ran = run(&tools, "python", "import sys\nprint(sys.prefix)", Some(120)).await;
+        assert!(!ran.is_error, "{:?}", ran.value);
+        let prefix = ran.value["output"].as_str().unwrap().to_lowercase();
+        assert!(!prefix.contains(".venv"), "{prefix}");
+    }
+
+    /// A picked interpreter that is gone: a plain error naming it, before anyone is asked; no
+    /// silent fallback to another Python.
+    #[tokio::test]
+    async fn a_picked_interpreter_that_is_gone_is_a_plain_error() {
+        let bridge = AskBridge::new(ApprovalChoice::Deny);
+        let (dir, tools) = guarded(bridge.clone());
+        let env = dir.path().join("gone");
+        tools.set_python(Some(picked("Python 3.12 (gone; venv)", &env, env.join("Scripts").join("python.exe"))));
+        let error = run(&tools, "python", "print(1)", None).await;
+        assert!(error.is_error);
+        let text = error.value["error"].as_str().unwrap();
+        assert!(text.contains("Python 3.12 (gone; venv)") && text.contains("any more"), "{text}");
+        assert!(bridge.asked.lock().is_empty());
+        assert_eq!(scripts_left(&tools), 0);
     }
 
     #[tokio::test]

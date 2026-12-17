@@ -209,8 +209,8 @@ pub trait Backend: Send + Sync + 'static {
     fn python_menu(&self, _session: &str) -> Result<PythonMenu, String> {
         Err("Python environments are not available here.".to_string())
     }
-    /// Chooses the thread's Python environment (`None`: none); the agent's shell activates it
-    /// before its next command. Blocking.
+    /// The user's pick of the thread's Python environment (`None`: the pick is forgotten); the
+    /// agent's shell activates it before its next command. Blocking.
     fn python_choose(&self, _session: &str, _toolchain: Option<&Toolchain>) -> Result<(), String> {
         Err("Python environments are not available here.".to_string())
     }
@@ -218,7 +218,8 @@ pub trait Backend: Send + Sync + 'static {
     fn python_resolve(&self, _session: &str, _path: &str) -> Result<PythonResolved, String> {
         Err("Python environments are not available here.".to_string())
     }
-    /// Adds a resolved environment with a name and a scope (it is not chosen).
+    /// Adds a resolved environment with a name and a scope (not picked; one for this project is
+    /// active where nothing is picked).
     fn python_add(
         &self,
         _session: &str,
@@ -2349,6 +2350,7 @@ impl FixtureBackend {
         let row = PythonRow {
             visible: true,
             active: Some(uv.clone()),
+            suggested: None,
             warning: None,
         };
         let menu = PythonMenu {
@@ -2358,6 +2360,7 @@ impl FixtureBackend {
             added: vec![(tools, PythonScope::Project)],
             found: vec![uv.clone(), conda, base],
             active: Some(uv),
+            suggested: None,
         };
         (row, menu)
     }
@@ -3643,6 +3646,10 @@ impl Backend for FixtureBackend {
         python.ops.push(format!("choose {session} {name}"));
         python.row.active = toolchain.cloned();
         python.menu.active = toolchain.cloned();
+        if toolchain.is_some() {
+            python.row.suggested = None;
+            python.menu.suggested = None;
+        }
         Ok(())
     }
 

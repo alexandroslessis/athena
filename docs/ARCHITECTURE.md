@@ -386,7 +386,7 @@ Data folder (`%APPDATA%\athena`, or `ATHENA_HOME`):
 | `config.json` | `athena_core` `providers.rs`, `endpoints.rs`, `aux_models.rs` (providers with their context windows, default model, side-job models) |
 | `desktop-config.json` | `athena_core` `config.rs` (the config record Settings writes, dotted keys) |
 | `native-ui.json` | `crates/native` `ui_state.rs` (window, panels, theme, text size, drafts, notifications, editor, the session tabs: `thread_tabs` and `tabs`, CP11.5) |
-| `python-envs.json` | `athena_core` `python_env/store.rs`: the Python environment chosen per project root and subproject, and the ones added by path with their scope (CP11.4); a file that does not parse reads as empty |
+| `python-envs.json` | `athena_core` `python_env/store.rs`: the Python environment the user picked per project root and subproject (never a suggestion: only picks are written), and the ones added by path with their scope (CP11.4); a file that does not parse reads as empty |
 | `generation-stats.json` | `athena_core` `usage.rs` (tokens/s per session) |
 | `branches.json` | `athena_core` `branch.rs` (child → parent session) |
 | `archived-sessions.json` | `athena_core` `archive.rs` (archived sessions, last auto-archive sweep) |

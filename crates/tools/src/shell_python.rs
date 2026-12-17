@@ -14,7 +14,24 @@
 //!
 //! The model learns of it from the next `terminal` result's `python` field, once per change
 //! ("activated ..." or why it failed); the system prompt and past messages are not touched
-//! (AGENTS.md rule 6). Background processes (`process.rs`) start without it.
+//! (AGENTS.md rule 6).
+//!
+//! The same environment reaches the agent's other ways of running Python (the user, after
+//! CP11.4: a picked environment applies wherever the agent runs Python):
+//!
+//! - **Background processes** (`process.rs`): the activation lines run at the top of the
+//!   process's own command line, in the shell it starts in ([`background_prefix`]); the
+//!   activation's output and failure are dropped there (the foreground `terminal` reports a
+//!   failure, and the card shows it), but an interpreter that is gone is told in the start
+//!   result's `python` field.
+//! - **`run_script`** (`script.rs`): no activation step; the script starts with the variables the
+//!   activation sets ([`apply_env`]: its folders first on `PATH`, `VIRTUAL_ENV` or
+//!   `CONDA_PREFIX`), so nothing of the environment runs before the script itself; its
+//!   `language = python` scripts run on the environment's interpreter (see `script.rs`).
+//! - **Subagents** (`athena_runtime`'s `delegate.rs`) work in their parent's folder and get the
+//!   parent's activation for their own shell, with all of the above.
+//!
+//! Only an environment the user picked or added reaches here (`athena_core::python_env::api`).
 
 use std::path::{Path, PathBuf};
 
@@ -29,6 +46,13 @@ pub struct PythonActivation {
     pub bash: Vec<String>,
     /// Lines for PowerShell (`. '...\Scripts\activate.ps1'`).
     pub powershell: Vec<String>,
+    /// Folders the activation puts in front of `PATH`, for `run_script` (which sets them
+    /// instead of running the lines: nothing of the environment runs before the script).
+    pub path: Vec<PathBuf>,
+    /// Variables the activation sets (`VIRTUAL_ENV`, `CONDA_PREFIX`), for `run_script` too.
+    pub vars: Vec<(String, String)>,
+    /// The environment's interpreter: `run_script`'s `language = python` runs it.
+    pub interpreter: Option<PathBuf>,
 }
 
 #[derive(Default)]
@@ -76,6 +100,7 @@ impl Python {
         true
     }
 
+    /// The environment's activation (for background processes, scripts and subagents too).
     pub(crate) fn current(&self) -> Option<PythonActivation> {
         self.state.lock().activation.clone()
     }
@@ -118,6 +143,12 @@ impl Python {
         }
         state.note_pending = false;
         Some(match (&state.activation, &state.error) {
+            // An environment no shell line activates (a conda one without a name Athena can
+            // pass): only `run_script`'s python uses it.
+            (Some(activation), None) if activation.bash.is_empty() && activation.powershell.is_empty() => format!(
+                "The thread's Python environment, {}, cannot be activated in a shell; run_script's python scripts use its interpreter.",
+                activation.name
+            ),
             (Some(activation), None) => format!(
                 "The thread's Python environment, {}, is active in this shell (`python` and `pip` are its own).",
                 activation.name
@@ -152,9 +183,44 @@ pub(crate) fn read_failure(log: &Path) -> Option<String> {
 /// The bash step that activates: the lines, output to `log`, the log removed when they succeed.
 pub(crate) fn bash_script(activation: &PythonActivation, log: &str) -> String {
     format!(
-        "{{\n{}\n}} </dev/null >{log} 2>&1\nif [ $? -eq 0 ]; then rm -f {log}; fi\n",
+        "{{\n:\n{}\n}} </dev/null >{log} 2>&1\nif [ $? -eq 0 ]; then rm -f {log}; fi\n",
         activation.bash.join("\n")
     )
+}
+
+/// The lines in front of a background process's command line (`powershell`: else Git Bash):
+/// the activation with its output dropped and its failure ignored, then the command runs.
+pub(crate) fn background_prefix(activation: &PythonActivation, powershell: bool) -> String {
+    if powershell {
+        format!(
+            "try {{ . {{\n{}\n}} *>&1 | Out-Null }} catch {{ }}\n$global:LASTEXITCODE = $null\n",
+            activation.powershell.join("\n")
+        )
+    } else {
+        format!(
+            "{{\n:\n{}\n}} </dev/null >/dev/null 2>&1\n",
+            activation.bash.join("\n")
+        )
+    }
+}
+
+/// Puts what the activation sets on `command` (for `run_script`): its folders in front of the
+/// command's `PATH`, its variables, and no `PYTHONHOME` (the activate scripts drop it too).
+pub(crate) fn apply_env(command: &mut tokio::process::Command, activation: &PythonActivation) {
+    let path = command
+        .as_std()
+        .get_envs()
+        .find(|(name, _)| name.eq_ignore_ascii_case("PATH"))
+        .map(|(name, value)| (name.to_os_string(), value.map(|v| v.to_os_string()).unwrap_or_default()));
+    let (name, old) = path.unwrap_or_else(|| ("PATH".into(), std::env::var_os("PATH").unwrap_or_default()));
+    let dirs = activation.path.iter().cloned().chain(std::env::split_paths(&old));
+    if let Ok(joined) = std::env::join_paths(dirs) {
+        command.env(name, joined);
+    }
+    for (name, value) in &activation.vars {
+        command.env(name, value);
+    }
+    command.env_remove("PYTHONHOME");
 }
 
 /// The PowerShell lines at the top of a command's script: the activation, its failure (the
@@ -181,7 +247,28 @@ mod tests {
             name: name.into(),
             bash: vec!["true".into()],
             powershell: vec!["$null".into()],
+            path: Vec::new(),
+            vars: Vec::new(),
+            interpreter: None,
         }
+    }
+
+    #[test]
+    fn run_scripts_get_the_folders_first_on_path_and_the_variables() {
+        let mut command = tokio::process::Command::new("x");
+        command.env_clear().env("Path", r"C:\Windows").env("PYTHONHOME", r"C:\Python");
+        let mut act = activation("a");
+        act.path = vec![PathBuf::from(r"C:\env\Scripts")];
+        act.vars = vec![("VIRTUAL_ENV".into(), r"C:\env".into())];
+        apply_env(&mut command, &act);
+        let envs: Vec<(String, Option<String>)> = command
+            .as_std()
+            .get_envs()
+            .map(|(k, v)| (k.to_string_lossy().into_owned(), v.map(|v| v.to_string_lossy().into_owned())))
+            .collect();
+        assert!(envs.contains(&("Path".into(), Some(r"C:\env\Scripts;C:\Windows".into()))), "{envs:?}");
+        assert!(envs.contains(&("VIRTUAL_ENV".into(), Some(r"C:\env".into()))), "{envs:?}");
+        assert!(!envs.iter().any(|(k, _)| k == "PYTHONHOME"), "{envs:?}");
     }
 
     #[test]

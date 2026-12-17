@@ -35,8 +35,10 @@
 //!   turn ends and when the window comes to the front): this view reads it, never git.
 //! - **The Python environment** (CP11.4, Zed's toolchain selector), under the branch (under "Open
 //!   in" outside a repository), shown when the thread's root looks like a Python project
-//!   (`athena_core::python_env::is_python_project`): the chosen environment's name, or "No virtual
-//!   environment"; a split row that opens [`super::python_menu`]. A choice applies to the agent's
+//!   (`athena_core::python_env::is_python_project`): the active environment's name (one the user
+//!   picked, or added for this project); with none, the first one found in muted text as
+//!   "Suggested: …" (not active: nothing of it runs until it is picked), or "No virtual
+//!   environment"; a split row that opens [`super::python_menu`]. A pick applies to the agent's
 //!   shell before its next command (also during a turn: it does not touch the files) and to the
 //!   terminals opened after it. When the agent's shell could not activate it, a warning line under
 //!   the row gives the shell's message.
@@ -145,6 +147,9 @@ const PYTHON_SPLIT: SplitIds = SplitIds {
 pub const NO_PYTHON: &str = "No virtual environment";
 /// The Python row's tooltip (Zed's status bar button's).
 pub const PYTHON_TIP: &str = "Select Virtual Environment";
+/// The row's words for a found environment nothing is picked over (it is not active).
+pub const PYTHON_SUGGESTED: &str = "Suggested: ";
+const PYTHON_SUGGESTED_TIP: &str = "Not active: pick it to use it in the agent's shell and terminals";
 /// The most a refused checkout's message takes before it scrolls.
 const ERROR_HEIGHT: f32 = 120.;
 /// How faint the git rows are while their state is read again (CP10.8).
@@ -352,6 +357,7 @@ impl ThreadDetails {
         let PythonMenuEvent::Chose(toolchain) = event;
         if let Some(row) = &mut self.python {
             row.active = Some(toolchain.clone());
+            row.suggested = None;
             row.warning = None;
         }
         cx.notify();
@@ -981,10 +987,11 @@ impl ThreadDetails {
         let Some(row) = self.python.clone().filter(|row| row.visible) else {
             return Vec::new();
         };
-        let label = row
-            .active
-            .as_ref()
-            .map_or(NO_PYTHON.to_string(), |t| t.name.clone());
+        let label = match (&row.active, &row.suggested) {
+            (Some(active), _) => active.name.clone(),
+            (None, Some(suggested)) => format!("{PYTHON_SUGGESTED}{}", suggested.name),
+            (None, None) => NO_PYTHON.to_string(),
+        };
         let lit = self.python_menu.is_some();
         let fill = hover_fill(cx);
         let part = row_frame("details-python", palette)
@@ -1000,9 +1007,12 @@ impl ThreadDetails {
             .when(row.active.is_none(), |d| {
                 d.text_color(palette.muted_foreground.hsla())
             })
-            .tooltip(tip(match &row.active {
-                Some(active) => format!("{PYTHON_TIP}\n{}", active.path),
-                None => PYTHON_TIP.to_string(),
+            .tooltip(tip(match (&row.active, &row.suggested) {
+                (Some(active), _) => format!("{PYTHON_TIP}\n{}", active.path),
+                (None, Some(suggested)) => {
+                    format!("{PYTHON_SUGGESTED_TIP}\n{}", suggested.path)
+                }
+                (None, None) => PYTHON_TIP.to_string(),
             }))
             .child(row_icon(IconName::Package, palette))
             .child(

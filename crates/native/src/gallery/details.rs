@@ -448,9 +448,11 @@ fn branch_cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
 
 // --- the Python environment selector (CP11.4) ------------------------------------------------------
 
-const PYTHON_STATES: [State; 8] = [
+const PYTHON_STATES: [State; 10] = [
     at_rest("row"),
     at_rest("none"),
+    at_rest("suggested"),
+    on("open-suggested", Interaction::Click("details-python")),
     at_rest("warning"),
     on("open", Interaction::Click("details-python")),
     on("hover-chevron", Interaction::Hover("details-python-chevron")),
@@ -519,9 +521,18 @@ fn python_cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
             name,
             0,
             |backend| {
-                let (mut row, menu) = FixtureBackend::sample_python();
+                let (mut row, mut menu) = FixtureBackend::sample_python();
                 match name {
                     "none" => row.active = None,
+                    // Nothing picked or added: the first found one, not active.
+                    "suggested" | "open-suggested" => {
+                        let found = menu.found[0].clone();
+                        row.active = None;
+                        row.suggested = Some(found.clone());
+                        menu.added.clear();
+                        menu.active = None;
+                        menu.suggested = Some(found);
+                    }
                     "warning" => {
                         row.warning = Some(
                             "The term 'conda' is not recognized as the name of a cmdlet, \
@@ -552,15 +563,16 @@ fn python_cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
         .items_start()
         .p(px(12.))
         .w(px(424.))
-        .when(matches!(name, "open" | "filtered"), |d| d.min_h(px(440.)))
+        .when(matches!(name, "open" | "filtered" | "open-suggested"), |d| d.min_h(px(440.)))
         .child(card.read(cx).clone())
         .probe()
         .into_any_element()
 }
 
 /// The Python row of the details card and its list (Zed's toolchain selector): an environment
-/// chosen, none, an activation the agent's shell could not run; the list open (the added one
-/// first, the chosen one checked), the hovered chevron, a filter typed; the add flow's path that
+/// picked, none, a found one only suggested (muted, not active) and its list (the suggested row
+/// tagged, no check), an activation the agent's shell could not run; the list open (the added one
+/// first, the active one checked), the hovered chevron, a filter typed; the add flow's path that
 /// holds nothing, and its name and scope step.
 pub static PYTHON_SELECTOR: Story = Story {
     name: "python-selector",
@@ -872,6 +884,9 @@ mod tests {
             let none = open("none").get("details-python").unwrap().label.clone().unwrap();
             assert_eq!(none, "Python environment No virtual environment");
             open("warning").get("details-python-warning").expect("warning");
+            let suggested = open("suggested").get("details-python").unwrap().label.clone().unwrap();
+            assert_eq!(suggested, "Python environment Suggested: Python 3.12.7 (athena; uv)");
+            open("open-suggested").get("python-row-0/python-suggested").expect("tagged");
             for name in ["open", "filtered"] {
                 let l = open(name);
                 l.get("python-menu").unwrap_or_else(|_| panic!("{name}"));

@@ -801,6 +801,187 @@ failed only for the two new `python-selector` stories, accepted after a full-siz
 warning, open list, filtered, add-path, add-name; light and dark); every other baseline the update
 rewrote was restored; the rerun is "native check: all ok".
 
+### Follow-up: activate only after a pick
+
+Model: Opus 5.5 (subagent). The user's decision after the review (it overrides plan steps 5 and 6
+where they differ): an environment is activated only once the user picked it (or added it); once
+picked it applies wherever the agent runs Python.
+
+**Consent.**
+
+- `python-envs.json` holds only the user's picks, under a new key `picked`. The first build wrote
+  its self-chosen default under `chosen`, mixed with real picks and indistinguishable from them;
+  that key is no longer read, so such an entry activates nothing (the user picks again; the
+  version was never released). Nothing Athena suggests is written.
+- Active at a place (root and subproject) = the user's pick there, else the first environment
+  the user **added** with a Project or Subproject scope offered there. A **Global** added one is
+  listed everywhere but active only where it is picked (the plan's scopes: Global means
+  "available in all of your projects", not chosen for this one; Zed's default skips Global ones
+  too).
+- With nothing active, the first found one is **suggested**: the row reads "Suggested: <name>",
+  muted, tooltip "Not active: pick it to use it in the agent's shell and terminals"; in the list
+  it is highlighted on open and tagged "Suggested", without the check. Nothing of it runs.
+- Picking the suggested row is a pick (the list emits the same choice for every row; the core
+  stores it). Picks are kept per root and subproject; a subproject with no pick of its own shows
+  its own suggestion.
+- Removing an added environment also drops a pick of it at that place; then the next added
+  Project/Subproject one is active, else none (a found one is only suggested again). Adding or
+  removing updates a loaded session's shell at once.
+
+**Where the picked environment applies** (only the active one; nothing for a suggestion):
+
+1. **The `terminal` tool's persistent shell**: unchanged (Git Bash runs the activation once before
+   the next command, PowerShell and `low` at the top of each command; the result's `python` field
+   says so once).
+2. **Background processes** (`terminal` with `background: true`, `process.rs`): the same
+   activation lines are put in front of the process's own command line, in the shell it starts
+   in (Git Bash `{ source '…/activate'; } >/dev/null 2>&1`, PowerShell `try { . { …activate.ps1 }
+   *>&1 | Out-Null } catch {}`); output dropped, a failure ignored there (the foreground terminal
+   and the card's warning report failures). The approval check runs on the agent's command as
+   before, then the prefix is added; the `low` sandbox and the PowerShell switch for `low` are
+   unchanged.
+3. **`run_script`** (`script.rs`): no activation step and nothing of the environment runs before
+   the script: the process starts with the variables activation sets (`shell_python::apply_env`;
+   computed in core by `python_env::activation_env`): the environment's folders first on `PATH`
+   (venv: `Scripts`; conda: the prefix, `Library\mingw-w64\bin`, `Library\usr\bin`,
+   `Library\bin`, `Scripts`, `bin`), `VIRTUAL_ENV` or `CONDA_PREFIX`/`CONDA_DEFAULT_ENV`, no
+   `PYTHONHOME`. Conda's per-package `activate.d` scripts are not run. Approvals, the script
+   guard and `low` are unchanged. `language = python`: see "Python scripts on the picked
+   interpreter" below.
+4. **Subagents** (`athena_runtime` `delegate.rs`): a child's tools get the parent's activation
+   (`tools.set_python(parent.tools.python())`); a child works in the parent's folder (its
+   `workspace` is the parent's cwd), so the pick holds there. Its terminal, background processes
+   and scripts follow 1 to 3. If a later checkpoint lets a subagent work in another folder
+   (CP11.10), whether the parent's pick applies there is a decision.
+5. **Panel terminals**: each new terminal types the active environment's lines (none for a
+   suggestion).
+
+**Tests (new or changed).** Core: `nothing_is_activated_without_a_pick_in_a_project_with_a_venv`
+(row and menu suggest, active none, no `python-envs.json`, no terminal lines, a turn's start sets
+nothing on the shell; then picking the suggested row activates it, is kept, and forgetting drops
+it), `an_entry_the_first_build_chose_by_itself_is_not_a_pick`,
+`a_pick_is_kept_per_subproject_when_a_better_one_appears_later`,
+`added_environments_are_offered_by_scope_and_removed_with_their_pick` (Global not active until
+picked; removal falls back to the next added one, then none),
+`a_terminal_gets_the_picked_environments_lines_for_its_shell`, `run_scripts_get_what_activation_sets`.
+Tools: `a_background_process_runs_in_the_environment`, `a_script_runs_with_the_environments_variables`,
+`run_scripts_get_the_folders_first_on_path_and_the_variables`. Runtime:
+`a_subagents_commands_run_in_the_threads_python_environment`. Native:
+`a_suggestion_is_shown_as_not_active_and_picking_it_is_a_pick`; the story test checks the two new
+states.
+
+**Runs** (`CARGO_TARGET_DIR=target/claude`): `cargo build --workspace --locked` ok; `athena_core`
+312 passed; `athena_tools` 429 passed (the usually red `msys_programs_do_not_start_at_low` passed
+this time); `athena_runtime` 263 + 264 passed; `athena-acp` 90 + 68 passed;
+`scripts/native/check.ps1`: layout tests (`athena --lib`), names and docs checks pass;
+`FAILED (snapshots)` only for the changed story below.
+
+**Snapshot differences (not accepted).** `python-selector` has two new states, `suggested` (the
+row in grey, "Suggested: Python 3.12.7 (athena; uv)") and `open-suggested` (the list, the first
+row tagged "Suggested", no check), so the strip is wider (7116x928 to 8916x928) and every pixel
+after the second state moves:
+
+- `C:\Users\alexandros\repos\athena-n11\target\claude\snapshots\python-selector-t3-light.diff.png`, `.actual.png`
+- `C:\Users\alexandros\repos\athena-n11\target\claude\snapshots\python-selector-t3-dark.diff.png`, `.actual.png`
+
+No other story differs. No image was looked at by the implementer.
+
+**For the reviewer.** The suggested row's grey and the list's "Suggested" tag are unseen. The
+approval card still shows only the agent's command, not that a picked environment's activation
+runs first (the review's earlier note; now only for an environment the user picked). Open
+decision: a subagent in another folder (CP11.10). `apply_env` puts the variables on the script's process, so a `run_script` bash
+script sees Windows paths converted by Git Bash at start, as for any `PATH` entry.
+
+### Visual check (Haiku 5.5)
+
+Checked at the strip's downscaled size (about 0.29x), so fine detail and pixel-level overlap are
+not confirmed.
+
+- `python-selector-t3-light.actual`: expected — the third panel's trigger reads "Suggested:
+  Pyth...7 (athena; uv)" in grey, left of the Open in Zed chevron, not active; the list's first row
+  is tagged "Suggested" on the right, no check. Existing states unchanged.
+- `python-selector-t3-light.diff`: expected — the first two panels are faded (unchanged); red marks
+  from the third panel on, where the wider strip shifts the states.
+- `python-selector-t3-dark.actual`: expected — same layout in dark; the grey suggestion and the
+  "Suggested" tag are readable against the dark surface.
+- `python-selector-t3-dark.diff`: expected — the same shift pattern as light; the first two panels
+  unchanged.
+
+
+#### Python scripts on the picked interpreter
+
+The user's decision on the open point above: "python scripts should use the env I picked".
+
+- `run_script` with `language = python` runs the active environment's own interpreter (the
+  toolchain's `path`, carried as `PythonActivation::interpreter`) directly, with `-X utf8`, with
+  the variables and `PATH` above (a conda interpreter, `<prefix>\python.exe`, finds its DLLs in
+  `Library\bin` through them). uv is not needed then. Only a pick or an addition is active, so a
+  suggestion never runs.
+- Nothing picked: as before, `uv python find --system`; never a repository's `.venv`.
+- A picked interpreter that is gone: a plain error naming the environment and the path ("…has
+  no interpreter at … any more. Ask the user to pick another…"), before any approval; no
+  fallback to another Python.
+- A conda environment no shell line can activate (no name Athena can pass) still carries its
+  interpreter, so Python scripts use it; the terminal's one-time note says it cannot be
+  activated in a shell. (Before, such an environment reached nothing.)
+- run_script never read inline script dependencies (`# /// script`); unchanged. Approvals, the
+  script guard and `low` (the interpreter starts at Low integrity like any script) are unchanged.
+- Paths with spaces and non-ASCII letters: the interpreter and the script are passed as separate
+  arguments, never through a shell; the test's environment is under `my envs\pické env`.
+- The tool's description (`prompts/tools/run_script.json`) now says "python (the thread's picked
+  environment, else a system Python via uv)" (3 bytes shorter than before; the tool-block size
+  budgets hold). The text is the same for every session and turn (no
+  per-session wording), so the prompt-caching rule holds; it changes once with the build.
+
+Tests: `python_runs_on_the_picked_environments_interpreter` (a real venv made offline from uv's
+Python with `-m venv --without-pip`; `sys.prefix` and `VIRTUAL_ENV` are the venv),
+`with_nothing_picked_a_python_script_never_runs_the_repositorys_venv`,
+`a_picked_interpreter_that_is_gone_is_a_plain_error` (nothing asked, nothing left);
+`run_scripts_get_what_activation_sets` checks the interpreter. Both real-Python tests skip when
+the machine has no uv or Python (this one has both).
+
+Runs: `cargo build --workspace --locked` ok; `athena_prompts` 37, `athena_core` 312,
+`athena_runtime` 263 + 264 (after the description was shortened: the first, longer wording broke
+the tool-block budgets, `the_whole_tool_block_stays_small` and two `turns` size tests),
+`athena-acp` 90 + 68 passed; `athena_tools` 431 passed, 1 failed (the known
+`msys_programs_do_not_start_at_low`). `scripts/native/check.ps1`: the first run could not
+replace `target\claude\debug\athena.exe` (an instance was running; the user stopped it); the
+rerun: layout tests, names and docs pass, snapshots differ only for `python-selector` as listed
+above (unchanged by this step; not accepted).
+
+### Follow-up review (Opus 5.5)
+
+Verdict: **accepted**, one small fix. Consent, checked path by path: only `picked` (the user's
+pick) or a Project/Subproject environment the user added is active (`python_active`); the old
+`chosen` key is not read and is dropped on the next save; suggestions are never written; row,
+menu, resolve and list only read files; the shell, background processes, `run_script` (variables
+and interpreter), subagents (the parent's activation) and panel terminals all take
+`python_active`/the shell's activation, so nothing found runs without a pick. Picks are keyed by
+root folder and subproject; a repository can only move a thread to a place with no pick (a new
+`pyproject.toml`), never into another's. Global added ones are active only where picked. Approvals
+check the agent's command or script before the prefix/interpreter, `low` unchanged; env set on the
+child `Command` only; the tool description is constant.
+
+Residual, by design (same trust as Zed, and as the pick itself): a picked environment is used by
+path, so if its folder is later replaced (a checkout that rewrites `.venv\Scripts\activate.ps1`,
+or a repository conda environment whose `conda-meta\history` names its manager), that content runs.
+
+Fix: a background process's activation failure stays silent (its output is dropped so it does
+not pollute the process's output; the foreground terminal and the card report failures), but a
+picked interpreter that is gone is now told in the start result's `python` field (test
+`a_background_process_tells_when_the_picked_interpreter_is_gone`); the user guide's known limits
+and the conda line (scripts still use its interpreter) corrected.
+
+Snapshots: `suggested` and `open-suggested` looked at full size, both themes, cropped: the grey
+"Suggested: Pyth…7 (athena; uv)" (the name is elided in the middle at this width; the tooltip
+names the path), the list's "Suggested" tag without a check; the other states only shifted.
+Accepted.
+
+Runs: build ok; `athena_core` 311 + 1 flaky (`usage_counts_generation_speed_and_the_quota`, not
+touched, passes alone); `athena_tools` 432, the known `msys_programs_do_not_start_at_low` red;
+`athena_runtime` 263 + 264; `athena-acp` 90 + 68; `scripts/native/check.ps1`: first run differed only in `python-selector` (both themes); those two
+`.actual.png` copied over their baselines (no other file rewritten); rerun "native check: all ok".
+
 ## CP11.5 — Session tabs at the top
 Model: Opus 5.5 (subagent)
 
@@ -1081,13 +1262,20 @@ Start the new build (`target/release` after the merge, or the installer once rel
    branch ticked. Pick another: the row, header, diff and files follow. Type a new name: **Create
    branch** / **from main**; delete it with the bin. While the agent works the row says **turn
    running**.
-8. A project with a `.venv` (uv or `python -m venv`): the details card has a Python row. Click it,
-   pick the environment, then ask the agent to run `python -c "import sys; print(sys.prefix)"`:
-   it prints that environment's folder; a new panel terminal shows its name in the prompt.
-   **Add Virtual Environment** (`Ctrl+Shift+A`) adds one by path; the bin removes it.
-9. Conda, against your real install: your conda environments are listed in that menu; pick one
-   and ask the agent to run `python -c "import sys; print(sys.prefix)"`: it prints the conda
-   environment's folder (no `conda init` needed). Say if the result says the activation failed.
+8. A project with a `.venv` (uv or `python -m venv`) where you have picked nothing: the details
+   card's Python row says **Suggested: Python …** in grey. Ask the agent to run
+   `python -c "import sys; print(sys.prefix)"`: it prints a folder that is *not* the `.venv` (or
+   `python` is not found), and a new panel terminal does not activate it. Now click the row and
+   pick the suggested environment (the row tagged **Suggested**): the row turns to its plain name
+   with a check in the list. Ask again: it prints the `.venv`'s folder, and so does the same line
+   run as a background command, in a `run_script` PowerShell script, and as a `run_script`
+   Python script (`import sys; print(sys.prefix)`); a new panel terminal
+   shows its name in the prompt. **Add Virtual Environment** (`Ctrl+Shift+A`) adds one by path;
+   the bin removes it.
+9. Conda, against your real install: your conda environments are listed in that menu, none of
+   them active until you pick one. Pick one and ask the agent to run
+   `python -c "import sys; print(sys.prefix)"`: it prints the conda environment's folder (no
+   `conda init` needed). Say if the result says the activation failed.
 10. Settings ▸ General ▸ Threads ▸ **Show threads as tabs** is off; with it off nothing changes
     (no bar, a double click on a thread renames it). Turn it on: a bar above the conversation,
     the title bar unmoved, the open thread in an italic tab.

@@ -542,6 +542,11 @@ impl ShellSession {
         self.python.error()
     }
 
+    /// The thread's Python environment, as set.
+    pub fn python(&self) -> Option<PythonActivation> {
+        self.python.current()
+    }
+
     pub(crate) fn scratch_dir(&self) -> &Path {
         &self.scratch_dir
     }

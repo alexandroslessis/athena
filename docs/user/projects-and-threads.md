@@ -154,25 +154,39 @@ The menu at the thread's title (above the conversation) has **Rename thread**, *
   `requirements.txt`, `setup.py`, `uv.lock`, a `.venv`, or `.py` files), the details card has a row
   under the branch (under **Open in** when the folder is not a git repository) with the thread's
   Python environment, named as Zed names it (`Python 3.12.7 (myproj; uv)`), or **No virtual
-  environment**. Click it (its name or its arrow) to choose another; the choice is kept for the
-  project's folder (and the subproject, the nearest folder with a `pyproject.toml` above the
-  thread's), so it does not change when a new environment appears. The first time, Athena picks one
-  for you: the first you added for the project, else the first it found.
+  environment**. Click it (its name or its arrow) to pick one; your pick is kept for the project's
+  folder (and the subproject, the nearest folder with a `pyproject.toml` above the thread's), so it
+  does not change when a new environment appears.
+  - **Nothing is activated until you pick it.** When you have picked nothing, the row shows the
+    first environment Athena found as **Suggested: …**, in grey: it is not active, and nothing of
+    it runs in the agent's terminal, its scripts or your terminals. Pick it (the same row in the
+    list, or `Enter` on it) to use it. An environment you added yourself for this project or
+    subproject counts as your choice: the first one is active where you have picked nothing.
   - The list has a filter (**Select a virtual environment for the project root…**), the
     environments you added first, then those Athena found: uv projects and workspaces, `.venv`,
     `venv` and other virtual environments in the project and the folders directly inside it, and
     conda environments (from `CONDA_PREFIX`, `conda` on the `PATH`, the usual install folders such
     as `%USERPROFILE%\miniconda3`, `~\.conda\environments.txt` and `.condarc`). Each row has the
-    interpreter's path; the chosen one has a check. `Enter` or a click chooses.
+    interpreter's path; the active one has a check, a suggested one says **Suggested** and has no
+    check. `Enter` or a click picks.
   - **Add Virtual Environment** (`Ctrl+Shift+A` in the list): give the path of a Python interpreter
     or of an environment folder (or **Browse…** for a folder), then its name and where it is
     offered: **Global** (all your projects), **Project** (anywhere in this project) or
-    **Subproject** (only in the subproject you are in). The bin on its row removes it. `Escape`
-    goes back to the list.
-  - **What it changes:** the agent's terminal runs in the chosen environment from its next command
+    **Subproject** (only in the subproject you are in). A Project or Subproject one is active
+    there unless you picked another; a Global one is listed everywhere but active only where you
+    pick it. The bin on its row removes it (and your pick of it); then the next one you added for
+    the project is active, else none. `Escape` goes back to the list.
+  - **What it changes:** wherever the agent runs Python, from its next command: its terminal
     (`python`, `pip` and `VIRTUAL_ENV` are the environment's; the command's result tells the agent
-    once), and each terminal you open in the panel activates it. Finding the environments only
-    reads files: nothing in them runs until one is activated.
+    once), the commands it starts in the background, the scripts it runs with `run_script` (they
+    start with the environment's `VIRTUAL_ENV` or `CONDA_PREFIX` and its folders first on the
+    `PATH`), and its subagents. Each terminal you open in the panel activates it too. The
+    approvals and the `low` sandbox apply as before. Finding the environments only reads files:
+    nothing in them runs until you pick one. The agent's Python scripts (`run_script`) run on
+    the picked environment's own interpreter, so its packages are there; with nothing picked they
+    run on a Python of your machine that uv finds, never on the project's `.venv`. If the picked
+    environment's interpreter has been deleted, the script fails with a message naming it: pick
+    another.
   - **Known limits:** a venv is activated with its PowerShell script, `activate.ps1` in its
     `Scripts` folder. The agent's PowerShell runs it whatever your execution policy is, but the
     panel's terminal runs with your own policy: if it forbids scripts (`Restricted`), the
@@ -180,9 +194,10 @@ The menu at the thread's title (above the conversation) has **Rename thread**, *
     conda's own shell hook (`conda shell.powershell hook`, so `conda init powershell` is not
     needed), which loads conda's PowerShell module and so needs the same policy; a conda
     environment Athena cannot name (one made by path, outside the install) is listed but never
-    activated. When the agent's terminal could not activate the environment, the row shows a
-    warning with the shell's message. Background commands the agent starts run without the
-    environment.
+    activated in a shell (once picked, the agent's Python scripts still run on its interpreter).
+    When the agent's terminal could not activate the environment, the row shows a warning with
+    the shell's message; a background command does not report an activation failure, only an
+    interpreter that is gone.
 - **What a turn used:** under the last reply of a turn Athena writes the turn's tokens. A turn of
   one request reads `12.3k in, 480 out` (the same number as **Context**); a longer one reads
   `6.3M sent in total over 37 requests, 76k out`, because every request sends the whole

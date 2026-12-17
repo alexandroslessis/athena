@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.6 (2026-12-16)
+## 0.5.6 (2026-12-17)
 
 - **Threads as tabs (off at first).** **Settings ▸ General ▸ Show threads as tabs** puts a bar of
   tabs above the conversation, as Zed keeps files. A thread clicked in the sidebar opens in the

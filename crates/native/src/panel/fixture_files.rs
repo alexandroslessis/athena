@@ -442,6 +442,12 @@ impl FixtureFiles {
         }
     }
 
+    /// Records the ask; nothing is started.
+    pub fn open_default(&mut self, path: &str) -> Result<(), String> {
+        self.shown.push(format!("open-default {path}"));
+        Ok(())
+    }
+
     pub fn reveal(&mut self, path: &str) -> Result<(), String> {
         self.shown.push(format!("reveal {path}"));
         Ok(())

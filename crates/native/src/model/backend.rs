@@ -467,6 +467,11 @@ pub trait Backend: Send + Sync + 'static {
     fn project_reveal(&self, _session: &str, _path: &str) -> Result<(), String> {
         Err("Opening Explorer is not available here.".to_string())
     }
+    /// "Open in default app": what Windows does with `path`, a file or folder of the thread's
+    /// folder. Blocks.
+    fn project_open_default(&self, _session: &str, _path: &str) -> Result<(), String> {
+        Err("Opening files is not available here.".to_string())
+    }
     /// A new empty file, or a folder, `name` in the folder `dir` of the thread's folder; its path
     /// (`athena_core::file_ops`). Blocks.
     fn project_new(
@@ -1881,6 +1886,10 @@ impl Backend for CoreBackend {
 
     fn project_reveal(&self, session: &str, path: &str) -> Result<(), String> {
         panel_backend::project_reveal(&self.core, session, path)
+    }
+
+    fn project_open_default(&self, session: &str, path: &str) -> Result<(), String> {
+        panel_backend::project_open_default(&self.core, session, path)
     }
 
     fn project_new(
@@ -3512,6 +3521,10 @@ impl Backend for FixtureBackend {
 
     fn project_reveal(&self, _session: &str, path: &str) -> Result<(), String> {
         self.project().reveal(path)
+    }
+
+    fn project_open_default(&self, _session: &str, path: &str) -> Result<(), String> {
+        self.project().open_default(path)
     }
 
     fn project_new(

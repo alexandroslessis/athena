@@ -942,12 +942,31 @@ fn the_files_tabs_writes_go_through_the_real_core_inside_the_threads_folder() {
     assert!(b.project_new("nope", "", "x", false).is_err());
     assert!(repo.path().join("outside.txt").is_file());
     // The absolute path and the folder for a terminal follow the view's rules.
+    let abs_outside = abs;
     let abs = b.project_abs(&w.session, "src/a.rs").unwrap();
     assert!(abs.ends_with("src\\a.rs") && !abs.starts_with(r"\\\\?\\"), "{abs}");
     assert!(b.project_abs(&w.session, "../outside.txt").is_err());
     assert!(super::backend::project_folder(&w.core, &w.session, "src").unwrap().ends_with("src"));
     assert!(super::backend::project_folder(&w.core, &w.session, "src/a.rs").is_err());
     assert!(super::backend::project_folder(&w.core, &w.session, "..").is_err());
+    // "Open in default app": the same rules, and the opener is the test's (nothing is started).
+    let asked = std::cell::RefCell::new(Vec::new());
+    let open = |path: &str| {
+        super::backend::open_default_in(&project, path, |target| {
+            asked.borrow_mut().push(target.to_string());
+            Ok(())
+        })
+    };
+    open("src/a.rs").unwrap();
+    open("src").unwrap();
+    open("").unwrap();
+    for refused in ["../outside.txt", abs_outside.as_str(), "missing.txt", "src/a.rs:stream"] {
+        assert!(open(refused).is_err(), "{refused}");
+    }
+    let asked = asked.into_inner();
+    assert_eq!(asked.len(), 3, "{asked:?}");
+    assert!(asked[0].ends_with("src\\a.rs") && !asked[0].starts_with(r"\\?\"), "{asked:?}");
+    assert!(asked[1].ends_with("src\\") && asked[2].ends_with("project\\"), "{asked:?}");
 }
 
 #[test]

@@ -30,8 +30,8 @@
 //! dot-folders unless the toolbar's "Show hidden files" button is on (kept in `native-ui.json`,
 //! [`FilesEvent::HiddenChanged`]; the listing still reads every entry, the tree filters:
 //! [`super::tree`]). A right click on a row or on the empty part of the list opens the app's menu
-//! ([`crate::menu::tree_items`]: New file, New folder, Reveal in File Explorer, Open in terminal,
-//! Open in editor, Cut, Copy, Paste, Duplicate, Copy path, Copy relative path, Mention in the
+//! ([`crate::menu::tree_items`]: New file, New folder, Reveal in File Explorer, Open in default
+//! app (Zed's, `Ctrl+Shift+Enter`), Open in terminal, Open in editor, Cut, Copy, Paste, Duplicate, Copy path, Copy relative path, Mention in the
 //! message, Rename, Delete, Collapse all). The writes are `athena_core::file_ops`' through the
 //! backend (`project_new`, `project_rename`, `project_paste`, `project_duplicate`,
 //! `project_delete`), each on a background task, and the tree is listed again after each. **A name
@@ -105,6 +105,8 @@ actions!(
         TreeRename,
         /// Delete: ask to move the selected row to the Recycle Bin.
         TreeDelete,
+        /// Ctrl+Shift+Enter (Zed's): open the selected row in its default app.
+        TreeOpenDefault,
         /// Escape: leave a name being typed, or the question.
         TreeCancel,
     ]
@@ -128,6 +130,7 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("space", TreeActivate, context),
         KeyBinding::new("f2", TreeRename, context),
         KeyBinding::new("delete", TreeDelete, context),
+        KeyBinding::new("ctrl-shift-enter", TreeOpenDefault, context),
         KeyBinding::new("escape", TreeCancel, context),
     ]);
 }
@@ -689,6 +692,7 @@ impl FilesPanel {
             TreeAction::NewFile => self.start_new(&self.dir_of(here), false, window, cx),
             TreeAction::NewFolder => self.start_new(&self.dir_of(here), true, window, cx),
             TreeAction::Reveal => self.reveal_in_explorer(here, cx),
+            TreeAction::OpenDefault => self.open_default(here, cx),
             TreeAction::OpenTerminal => cx.emit(FilesEvent::OpenTerminal(self.dir_of(here))),
             TreeAction::OpenInEditor => self.open_in_editor(here, cx),
             TreeAction::CopyPath => self.copy_abs_path(here, cx),
@@ -746,6 +750,24 @@ impl FilesPanel {
             if let Err(why) = shown {
                 let _ = this.update(cx, |this, cx| {
                     this.notice(toast::Kind::Error, "Could not open Explorer", why, cx)
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn open_default(&mut self, path: &str, cx: &mut Context<Self>) {
+        let Some((session, backend)) = self.backend_call(cx) else {
+            return;
+        };
+        let path = path.to_string();
+        cx.spawn(async move |this, cx| {
+            let opened = cx
+                .background_spawn(async move { backend.project_open_default(&session, &path) })
+                .await;
+            if let Err(why) = opened {
+                let _ = this.update(cx, |this, cx| {
+                    this.notice(toast::Kind::Error, "Could not open in the default app", why, cx)
                 });
             }
         })
@@ -1114,6 +1136,17 @@ impl FilesPanel {
         }
         if let Some(path) = self.tree.selected().map(str::to_string) {
             self.start_rename(&path, window, cx);
+        }
+    }
+
+    /// Ctrl+Shift+Enter.
+    fn key_open_default(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.edit.is_some() || !self.focus.is_focused(window) {
+            cx.propagate();
+            return;
+        }
+        if let Some(path) = self.tree.selected().map(str::to_string) {
+            self.open_default(&path, cx);
         }
     }
 
@@ -1570,6 +1603,9 @@ impl Render for FilesPanel {
             .on_action(cx.listener(|this, _: &TreeRename, window, cx| this.key_rename(window, cx)))
             .on_action(cx.listener(|this, _: &TreeDelete, window, cx| this.key_delete(window, cx)))
             .on_action(cx.listener(|this, _: &TreeCancel, window, cx| this.key_cancel(window, cx)))
+            .on_action(cx.listener(|this, _: &TreeOpenDefault, window, cx| {
+                this.key_open_default(window, cx)
+            }))
             .on_action(
                 cx.listener(|this, _: &TreeActivate, window, cx| {
                     if !this.focus.is_focused(window) {

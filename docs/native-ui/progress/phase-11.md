@@ -1287,3 +1287,79 @@ Start the new build (`target/release` after the merge, or the installer once rel
     `Ctrl+Shift+T`, `Alt+2`; `Alt+1` still opens the project files; in a terminal they go to the
     shell. Many tabs in a narrow window scroll sideways; drag one elsewhere. Restart: the same
     tabs come back. Switch tabs off: the bar goes.
+
+## Open in default app
+
+Model: Sonnet 5.5 (subagent)
+
+User's request between the two windows (2026-12-17): the file tree's right-click menu offers "Open
+in default app", as Zed does. For 0.5.7.
+
+**What Zed does** (`dae18d9`, `project_panel`, behaviour only):
+- Label "Open in Default App", action `workspace::OpenWithSystem`, straight after the reveal item in
+  the same group, before "Open in Terminal".
+- Shown for every entry of a local project, files, folders and the worktree root; not in a
+  read-only project's menu or for remote ones.
+- Windows key `Ctrl+Shift+Enter` in the project panel's context (`default-windows.json`).
+- Acts on the one selected entry only (marked entries are ignored).
+- `cx.open_with_system(abs_path)`: on Windows `ShellExecuteW` with verb `open`, on a background
+  task; a failure is only logged.
+- Programs and scripts: no special case; Windows does what it associates with the type.
+
+**What Athena does:** the same, labelled "Open in default app" (the menu's sentence case), also on
+ignored entries; `Ctrl+Shift+Enter` in `FileTree`. `athena_core::open_file::open_default`
+(`ShellExecuteExW`, verb `open`, its own COM thread), reached through `Backend::project_open_default`,
+with the path checked by the view's rules (`fs::locate`: inside the folder, no credentials, no link
+out). A failure is an error toast. `.exe`, `.bat`, `.cmd` and the like **run**, as in Zed; `.ps1`
+normally opens in an editor (whatever is associated). The `file:` links of a reply keep their rule
+(programs are only shown).
+
+**Differences from Zed:** a failure is shown; a folder is passed with a trailing `\` and a file with
+no extension beside a same-named `.exe`/`.bat`/`.cmd`/`.com`/`.pif`/`.lnk` is refused, because the
+shell can otherwise run the neighbour.
+
+### For the reviewer
+
+- No confirmation before a program runs (Zed has none): is that wanted for agent-written files?
+- `system_open` is not covered by tests (it would start a program); try it on a file, a folder, a
+  name with spaces and a comma, and a type with no association.
+- The extensionless-neighbour guard is Athena's own.
+- The tree menu shows no key hints (no item of it does).
+- The tree-menu stories' baselines change (one more item).
+
+### Review (Opus 5.5)
+
+**Verdict: accepted, with doc fixes.**
+
+- **Zed fidelity** (checked in `project_panel.rs` and `default-windows.json`): label, place
+  (straight after Reveal, before Open in terminal), every entry including the project's folder,
+  `Ctrl+Shift+Enter` in the tree's context on the one selected row, `ShellExecute` verb `open` with
+  `SW_SHOWDEFAULT`: all match. No other `ctrl-shift-enter` binding in `crates/native`.
+- **Path check:** `fs::locate` (as Reveal and Open in editor use) refuses `..`, absolute paths
+  outside, links or junctions that leave the folder (read before followed, then the canonical
+  path checked again), credentials, and names with `:` (streams), a trailing dot or space, or a
+  device name; the canonical path removes 8.3 names and case differences, and `plain` drops `\\?\`.
+  A UNC project stays a UNC path, which the shell opens like any other.
+- **The neighbour guard** is right and complete for the shell's case: with no extension the shell
+  tries `.pif .com .exe .bat .lnk .cmd` (that order) before the bare name, and only for a file; a
+  folder is passed with a trailing `\`, which stops the same thing. A dot-file such as
+  `.gitignore` can be over-refused only when a `.gitignore.exe` sits beside it: harmless.
+- **Programs and shortcuts:** they run, as in Zed, with no question (decided as Zed). The user
+  guide now also says that a `.lnk` or `.url` opens its target, which can be outside the project.
+- **Threading:** `ShellExecuteExW` on a thread of its own, joined, COM initialised STA and
+  uninitialised only when that succeeded (`S_FALSE` included), `SEE_MASK_NOASYNC` so the launch is
+  done before the thread ends; called from a GPUI background task, never the UI thread or a tokio
+  worker; a failure is an error toast. No handle is asked for (`SEE_MASK_NOCLOSEPROCESS` unset),
+  so nothing leaks. The opener is a parameter: the tests start nothing.
+- **Fixed:** the plan's status row and decisions (`PHASES.md`: the questions are all decided; this
+  addition recorded), the `.lnk`/`.url` sentence in `docs/user/panes.md`, a run-on in
+  `shortcuts.md`, an over-long header line in `panel/files.rs`.
+- **Snapshots:** `tree-menus-t3-light` and `-dark` looked at full size: the new item and its
+  `AppWindow` icon line up with their neighbours, spacing unchanged, nothing clipped; baselines
+  accepted (1044 to 1104 high). No other baseline changed.
+- **Checks:** workspace build; `athena_core`, `athena`, `athena-acp` tests green (the known
+  intermittent `usage_counts_generation_speed_and_the_quota` failed once, passed on the re-run);
+  `scripts/native/check.ps1` green.
+- **For the user to try:** right-click a file, a folder and the empty part of the tree, "Open in
+  default app": the file opens in its app, the folder in Explorer; a file with no association
+  shows Windows' "open with" question; `Ctrl+Shift+Enter` on a selected row does the same.

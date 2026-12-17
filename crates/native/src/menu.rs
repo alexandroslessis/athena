@@ -182,6 +182,7 @@ pub enum TreeAction {
     NewFile,
     NewFolder,
     Reveal,
+    OpenDefault,
     OpenTerminal,
     OpenInEditor,
     CopyPath,
@@ -224,10 +225,10 @@ pub struct TreeMenu {
 ///
 /// | Target | Items |
 /// |---|---|
-/// | the background (the project's folder) | New file, New folder, Reveal, Open in terminal, Paste, Collapse all |
-/// | a folder | New file, New folder, Reveal, Open in terminal, Cut, Copy, Paste, Duplicate, Copy path, Copy relative path, Mention, Rename, Delete, Collapse all |
-/// | a file | Open in editor, Reveal, Cut, Copy, Paste (into its folder), Duplicate, Copy path, Copy relative path, Mention, Rename, Delete |
-/// | an ignored entry | Open in editor (a file) or Open in terminal (a folder), Reveal, Copy path, Copy relative path, Rename, Delete, and for a folder Collapse all |
+/// | the background (the project's folder) | New file, New folder, Reveal, Open in default app, Open in terminal, Paste, Collapse all |
+/// | a folder | New file, New folder, Reveal, Open in default app, Open in terminal, Cut, Copy, Paste, Duplicate, Copy path, Copy relative path, Mention, Rename, Delete, Collapse all |
+/// | a file | Open in editor, Reveal, Open in default app, Cut, Copy, Paste (into its folder), Duplicate, Copy path, Copy relative path, Mention, Rename, Delete |
+/// | an ignored entry | Open in editor (a file) or Open in terminal (a folder), Reveal, Open in default app, Copy path, Copy relative path, Rename, Delete, and for a folder Collapse all |
 ///
 /// An ignored entry is something the tool made, not something written: nothing is made in it,
 /// cut, copied or mentioned from it (a `target` or `node_modules` in a message is not what the
@@ -263,6 +264,8 @@ pub fn tree_items(menu: TreeMenu) -> Vec<Item> {
         look.push(item("Open in editor", IconName::ExternalLink, TreeAction::OpenInEditor));
     }
     look.push(item("Reveal in File Explorer", IconName::FolderOpen, TreeAction::Reveal));
+    // Zed's place for it: straight after Reveal, for files, folders and the project's own folder.
+    look.push(item("Open in default app", IconName::AppWindow, TreeAction::OpenDefault));
     if folder {
         look.push(item("Open in terminal", IconName::SquareTerminal, TreeAction::OpenTerminal));
     }

@@ -53,6 +53,12 @@ project's own folder):
   can put it back.
 - **Reveal in File Explorer**, **Open in terminal** (a new terminal in the Terminal tab, in that
   folder), **Open in editor** (files), **Copy path** (the full path) and **Copy relative path**.
+- **Open in default app** (`Ctrl+Shift+Enter` on the selected row) opens the file with the app
+  Windows uses for it, as a double click in Explorer would; a folder opens in Explorer. A program
+  or script (`.exe`, `.bat`...) does what Windows associates with it, which for many of them means
+  it **runs**, so choose it only for files you trust. (A `.ps1` usually opens in an editor.) A
+  shortcut (`.lnk`, `.url`) opens what it points to, which can be outside the project or a web
+  page.
 - **Mention in the message** puts an `@file:` or `@folder:` reference for it in the message box.
 - **Collapse all** closes every folder.
 

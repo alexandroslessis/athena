@@ -21,7 +21,7 @@ Checkpoint by checkpoint history is in the git log (`native p<N> cp<x>: ...`), a
 | 8 | First run, polish, accessibility, the user's trial | done 2026-12-09 (trial ended: "these are fine, leave as is") |
 | 9 | Athena: rename, one app, docs, user guide, installer | done 2026-12-10 (CP9.1 to CP9.5 built and reviewed; released as v0.5.0) |
 | 10 | The backlog from real use (after v0.5.3) | done 2026-12-16 (CP10.1 to CP10.12 built and reviewed; CP10.1 to CP10.7 released as v0.5.4, CP10.8 to CP10.12 as v0.5.5) |
-| 11 | The second backlog (after v0.5.5) | window 1 done 2026-12-16 (CP11.1 to CP11.5 built and reviewed, for v0.5.6); window 2 (CP11.6 to CP11.10, v0.5.7) to do; Q1, Q2, Q5, Q8 decided; Q3, Q4, Q6, Q7 open |
+| 11 | The second backlog (after v0.5.5) | window 1 done 2026-12-16 (CP11.1 to CP11.5 built and reviewed, for v0.5.6); window 2 (CP11.6 to CP11.10, v0.5.7) to do; every question decided (Q3, Q4, Q6, Q7 on 2026-12-17) |
 
 The finished app ships as **v0.5**.
 
@@ -630,7 +630,7 @@ it needs a schema change stops and asks.
 
 **Status: draft, revised 2026-12-16.** The user answered Q1, Q2, Q5 and Q8 (decisions at the end)
 and asked for CP11.4 to replicate Zed's Python environments as closely as possible. Q3, Q4, Q6 and
-Q7 are still open; each has the answer the plan assumes until then.
+Q7 were answered on 2026-12-17 (decisions at the end).
 
 **Two release windows**, run as Phase 10's were (a window's last checkpoint is treated as a phase's
 last: the visual check of every screen it changed, both themes, the docs, the user checklist, the
@@ -1015,19 +1015,21 @@ gets an agents section, and the `athena` skill names the folders.
   `yolo`), replacing step 5's `accept-edits` and the old words; older files are converted once.
 - **Python environments** (CP11.4): replicate Zed's implementation as closely as possible, written
   into this app (pet's locators copied, not depended on), not loaded from Zed.
+- 2026-12-17 (all the assumed answers accepted): **Q3** (CP11.8) yes, a tool argument for the
+  orchestrator plus a Settings default, no composer control. **Q4** (CP11.10) yes, the listed
+  folders, and agents usable both as a thread's agent and as a subagent type. **Q6** (CP11.5) as
+  built (Zed's preview tab). **Q7** (CP11.9) yes, background subagents and background processes.
+- 2026-12-17: a subagent working in another folder gets only a Python environment picked for that
+  folder (window 2).
+- 2026-12-17: switching branches is also to be blocked while another thread on the same folder is
+  running (to be done in window 2, not yet).
+- 2026-12-17: the file tree's menu gets Zed's "Open in default app" (`Ctrl+Shift+Enter`), for
+  0.5.7, outside the checkpoints; programs and scripts run as in Zed, with no question
+  (progress/phase-11.md, "Open in default app").
 
 ### Open questions for Phase 11 (for the user)
 
-Each has the answer the plan assumes.
-
-- **Q3** (CP11.8) A subagent's model is set by asking the orchestrator (a tool argument) plus a
-  Settings default; no control in the composer. *Assumed: yes.*
-- **Q4** (CP11.10) The well-known agent folders listed in CP11.10 step 1, and agents usable both
-  as a thread's agent and as a subagent type. *Assumed: both.*
-- **Q6** (CP11.5) Tabs use Zed's preview tab (a sidebar click replaces the italic tab; sending
-  keeps it). *Assumed: yes.*
-- **Q7** (CP11.9) "Background tasks" means both background subagents and background processes.
-  *Assumed: both.*
+None: all answered (decisions above).
 
 ---
 

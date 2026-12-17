@@ -78,6 +78,8 @@ icon_assets!(
         // The right-click menus and the file view's "Copy path" (CP8.6).
         ClipboardPaste,
         Link,
+        // The tree menu's "Open in default app".
+        AppWindow,
         Scissors,
         TextCursor,
         // The Files tab's tree menu (CP10.11): New file, Duplicate, Mention in the message.

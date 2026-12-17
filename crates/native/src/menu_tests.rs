@@ -115,6 +115,7 @@ fn the_tree_offers_what_fits_the_entry_clicked() {
         [
             "Open in editor",
             "Reveal in File Explorer",
+            "Open in default app",
             "---",
             "Cut",
             "Copy",
@@ -138,6 +139,7 @@ fn the_tree_offers_what_fits_the_entry_clicked() {
             "New folder",
             "---",
             "Reveal in File Explorer",
+            "Open in default app",
             "Open in terminal",
             "---",
             "Cut",
@@ -167,6 +169,7 @@ fn the_tree_offers_what_fits_the_entry_clicked() {
             "New folder",
             "---",
             "Reveal in File Explorer",
+            "Open in default app",
             "Open in terminal",
             "---",
             "Paste",
@@ -182,6 +185,7 @@ fn an_ignored_entry_is_looked_at_renamed_and_deleted_but_nothing_is_made_in_or_t
         tree_labels(TreeTarget::Ignored { folder: true }, true, true),
         [
             "Reveal in File Explorer",
+            "Open in default app",
             "Open in terminal",
             "---",
             "Copy path",
@@ -198,6 +202,7 @@ fn an_ignored_entry_is_looked_at_renamed_and_deleted_but_nothing_is_made_in_or_t
         [
             "Open in editor",
             "Reveal in File Explorer",
+            "Open in default app",
             "---",
             "Copy path",
             "Copy relative path",
@@ -248,6 +253,7 @@ fn every_tree_item_runs_its_own_action(cx: &mut TestAppContext) {
             TreeAction::NewFile,
             TreeAction::NewFolder,
             TreeAction::Reveal,
+            TreeAction::OpenDefault,
             TreeAction::OpenTerminal,
             TreeAction::Cut,
             TreeAction::Copy,

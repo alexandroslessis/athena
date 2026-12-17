@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.7
+
+- **Open in default app.** The file tree's right-click menu (and `Ctrl+Shift+Enter` on the selected
+  row) opens a file with the app Windows uses for it, as Zed does; a folder opens in Explorer. A
+  program or script does what Windows associates with it, which can mean it runs.
+
 ## 0.5.6 (2026-12-17)
 
 - **Threads as tabs (off at first).** **Settings ▸ General ▸ Show threads as tabs** puts a bar of

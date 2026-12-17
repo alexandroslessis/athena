@@ -6,6 +6,13 @@
 //!
 //! A link never runs a program: an executable or script (anything Windows would run rather than
 //! open) is shown selected in Explorer instead, and a folder opens in Explorer.
+//!
+//! **Except when the user asks for it:** "Open in default app" of the Files tab's tree
+//! ([`open_default`]) is Zed's command of that name and does what Windows associates with the
+//! file, a program or script included (the user picked that file in a menu; a link in a reply is
+//! not that). It asks the shell itself (`ShellExecuteExW`, verb `open`, as Zed's
+//! `open_with_system`), not `explorer.exe`: a path is one argument there (explorer splits on
+//! commas) and a failure is reported.
 
 use std::path::{Path, PathBuf};
 
@@ -103,6 +110,83 @@ fn file_path(link: &str) -> Option<PathBuf> {
     path.is_absolute().then_some(path)
 }
 
+/// Extensions the shell tries on a path that has none: opening `README` beside a `README.bat`
+/// can run the `.bat`.
+const APPENDED: [&str; 6] = ["pif", "com", "exe", "bat", "lnk", "cmd"];
+
+/// The string the shell is given for `path` (absolute, already checked by the caller), so that it
+/// opens what was picked and nothing beside it: a folder ends in `\` (else `tools` can run
+/// `tools.bat`), and a file without an extension with such a neighbour is refused.
+fn shell_target(path: &Path) -> Result<String, String> {
+    let meta = std::fs::metadata(path).map_err(|_| format!("{} doesn't exist", path.display()))?;
+    let target = native(path);
+    if meta.is_dir() {
+        return Ok(format!("{}\\", target.trim_end_matches('\\')));
+    }
+    if path.extension().is_none() {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let beside = APPENDED
+            .iter()
+            .find(|ext| path.with_file_name(format!("{name}.{ext}")).exists());
+        if let Some(ext) = beside {
+            return Err(format!(
+                "Windows could run {name}.{ext} instead of {name}, so it is not opened."
+            ));
+        }
+    }
+    Ok(target)
+}
+
+/// "Open in default app" on `path`, with [`system_open`] as `opener` (tests give their own, so
+/// nothing is started). Blocks.
+pub fn open_default(
+    path: &Path,
+    opener: impl FnOnce(&str) -> Result<(), String>,
+) -> Result<(), String> {
+    opener(&shell_target(path)?)
+}
+
+/// The shell's `open` on `target`, on a thread of its own with COM initialised (the shell's
+/// handlers need it) that ends once the launch is under way (`SEE_MASK_NOASYNC`). Blocks.
+#[cfg(windows)]
+pub fn system_open(target: &str) -> Result<(), String> {
+    use windows::Win32::System::Com::{
+        COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
+    };
+    use windows::Win32::UI::Shell::{SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW};
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWDEFAULT;
+    use windows::core::{HSTRING, PCWSTR, w};
+
+    let file = HSTRING::from(target);
+    std::thread::spawn(move || {
+        // SAFETY: the strings outlive the call, `info` is sized as declared, and COM is
+        // uninitialised only when this thread initialised it.
+        unsafe {
+            let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+            let mut info = SHELLEXECUTEINFOW {
+                cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+                fMask: SEE_MASK_NOASYNC,
+                lpVerb: w!("open"),
+                lpFile: PCWSTR(file.as_ptr()),
+                nShow: SW_SHOWDEFAULT.0,
+                ..Default::default()
+            };
+            let opened = ShellExecuteExW(&mut info).map_err(|e| e.message());
+            if com.is_ok() {
+                CoUninitialize();
+            }
+            opened
+        }
+    })
+    .join()
+    .unwrap_or_else(|_| Err("Opening it failed.".to_string()))
+}
+
+#[cfg(not(windows))]
+pub fn system_open(_target: &str) -> Result<(), String> {
+    Err("Athena opens files in their default app on Windows only.".to_string())
+}
+
 /// explorer.exe reads `/` as its own switch delimiter: a forward-slash path with a
 /// space (the page's tree paths are `C:/…`, `/api/fs/list`'s shape) makes it fall
 /// back to the Documents folder instead. Hand it backslashes only.
@@ -176,6 +260,35 @@ mod tests {
             Some(PathBuf::from(r"C:\x"))
         );
         assert_eq!(file_path(r"C:\x\y.txt"), Some(PathBuf::from(r"C:\x\y.txt")));
+    }
+
+    #[test]
+    fn open_default_hands_the_shell_only_what_was_picked() {
+        let dir = athena_testdir::tempdir().unwrap();
+        let script = dir.path().join("my script.ps1");
+        let bare = dir.path().join("README");
+        let folder = dir.path().join("tools");
+        std::fs::write(&script, "exit").unwrap();
+        std::fs::write(&bare, "hi").unwrap();
+        std::fs::create_dir(&folder).unwrap();
+        let asked = |path: &Path| {
+            let mut got = None;
+            open_default(path, |target| {
+                got = Some(target.to_string());
+                Ok(())
+            })
+            .map(|()| got.unwrap())
+        };
+        // A script is opened as Windows associates it, not only shown.
+        assert_eq!(asked(&script), Ok(native(&script)));
+        assert_eq!(asked(&bare), Ok(native(&bare)));
+        assert_eq!(asked(&folder), Ok(format!("{}\\", native(&folder))));
+        assert!(asked(&dir.path().join("missing.txt")).is_err());
+        std::fs::write(dir.path().join("README.bat"), "exit").unwrap();
+        assert!(asked(&bare).unwrap_err().contains("README.bat"));
+        // The shell's refusal reaches the caller.
+        let refused = open_default(&script, |_| Err("no app".to_string()));
+        assert_eq!(refused, Err("no app".to_string()));
     }
 
     #[test]

@@ -288,6 +288,9 @@ fn the_keys_walk_the_tree_open_folders_and_open_files() {
     );
     rig.dispatch(TreeFirst);
     assert_eq!(selected(&mut rig).as_deref(), Some("assets"));
+    // Ctrl+Shift+Enter opens the selected row in its default app (the fixture only notes it).
+    rig.dispatch(super::files::TreeOpenDefault);
+    assert!(rig.backend.project().shown.contains(&"open-default assets".to_string()));
     rig.dispatch(TreeUp);
     assert_eq!(selected(&mut rig).as_deref(), Some("assets"));
     // Enter on a folder toggles it, on a file opens it.
@@ -1089,6 +1092,14 @@ fn mention_reveal_copy_path_and_open_in_terminal_reach_their_owners() {
     on_files(&mut rig, |p, window, cx| {
         p.act(Some("Cargo.toml"), TreeAction::CopyPath, window, cx)
     });
+    on_files(&mut rig, |p, window, cx| p.act(Some("src"), TreeAction::OpenDefault, window, cx));
+    on_files(&mut rig, |p, window, cx| {
+        p.act(Some("Cargo.toml"), TreeAction::OpenDefault, window, cx)
+    });
+    let shown = rig.backend.project().shown.clone();
+    for asked in ["open-default src", "open-default Cargo.toml"] {
+        assert!(shown.contains(&asked.to_string()), "{shown:?}");
+    }
     let shown = rig.backend.project().shown.clone();
     assert!(shown.contains(&"reveal src".to_string()) && shown.contains(&"abs Cargo.toml".to_string()));
     let copied = rig

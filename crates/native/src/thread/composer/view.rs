@@ -74,10 +74,10 @@ use super::strip;
 use super::suggest::{self, Key};
 use crate::design::{
     Button,
-    button::{Size, Variant, icon_button},
+    button::{Size, Variant, contrast, icon_button},
     icons::icon,
     toast::{Kind, ToastSpec},
-    tokens::{Palette, radius, text},
+    tokens::{Color, Palette, radius, text},
 };
 use crate::dev::ProbeExt as _;
 use crate::model::backend::AttachmentSource;
@@ -110,6 +110,12 @@ pub const LABEL_MIN: f32 = 36.;
 /// The model picker's size.
 const PICKER_WIDTH: f32 = 560.;
 const PICKER_HEIGHT: f32 = 340.;
+/// A model's row in the picker.
+const MODEL_ROW: f32 = 32.;
+/// The rows left above the current model when the picker opens on it (CP11.9).
+const MODEL_ROWS_ABOVE: usize = 3;
+/// The models listed after a current one that is past the list's cut.
+const MODELS_AFTER: usize = 50;
 
 gpui_kit::actions!(
     athena_composer,
@@ -185,6 +191,13 @@ pub struct ComposerView {
     /// The highlighted row of the drawer.
     pub(super) highlight: usize,
     pub(super) list_scroll: ScrollHandle,
+    /// The model picker: the model (provider, id) the arrows or the pointer chose (`None`: the
+    /// current one, or the first match of a search; not a row number, which would name another
+    /// model once the list is read again behind an open picker), whether the list is still to be
+    /// scrolled to it, and the list's scroll.
+    model_highlight: Option<(String, String)>,
+    model_reveal: bool,
+    model_scroll: ScrollHandle,
     /// A paste is on its way into the input: its references become chips when its change lands
     /// (a paste that changes nothing leaves this set until the next edit, which then makes chips
     /// of the references in the text: harmless).
@@ -278,6 +291,9 @@ impl ComposerView {
             dismissed: None,
             highlight: 0,
             list_scroll: ScrollHandle::new(),
+            model_highlight: None,
+            model_reveal: false,
+            model_scroll: ScrollHandle::new(),
             pasting: false,
             nav: Nav::default(),
             ask_for: None,
@@ -526,11 +542,17 @@ impl ComposerView {
         cx: &mut Context<Self>,
     ) {
         match event {
-            InputEvent::Change => cx.notify(),
-            // Enter takes the first match, as t3code's picker does.
+            InputEvent::Change => {
+                // A new search highlights its first match; an emptied one the current model.
+                self.model_highlight = None;
+                self.model_reveal = true;
+                cx.notify();
+            }
+            // Enter takes the highlighted model, as t3code's picker does.
             InputEvent::PressEnter { .. } => {
-                if let Some(first) = self.matches(cx).first().cloned() {
-                    self.pick_model(&first.provider, &first.model, window, cx);
+                let matches = self.matches(cx);
+                if let Some(row) = matches.get(self.highlighted_model(&matches, cx)).cloned() {
+                    self.pick_model(&row.provider, &row.model, window, cx);
                 }
             }
             _ => {}
@@ -711,6 +733,8 @@ impl ComposerView {
         }
         match menu {
             Menu::Model => {
+                self.model_highlight = None;
+                self.model_reveal = true;
                 self.model.update(cx, |m, cx| m.load_choices(cx));
                 self.search
                     .update(cx, |search, cx| search.set_value("", window, cx));
@@ -802,12 +826,76 @@ impl ComposerView {
         };
         let controls = model.controls();
         let query = self.search.read(cx).value().to_string();
-        choices
-            .filter(&query, Some((&controls.provider, &controls.model)))
+        let found = choices.filter(&query);
+        // The list is cut at `MODELS_SHOWN`, but never at or before the current model: the picker
+        // opens on it, with the models after it a Down away.
+        let current = found
+            .iter()
+            .position(|e| e.provider == controls.provider && e.model == controls.model);
+        found
             .into_iter()
-            .take(MODELS_SHOWN)
+            .take(MODELS_SHOWN.max(current.map_or(0, |at| at + 1 + MODELS_AFTER)))
             .cloned()
             .collect()
+    }
+
+    /// The picker's highlighted row, which Enter takes: the one the arrows or the pointer chose,
+    /// else the current model's while nothing is searched, else the first.
+    fn highlighted_model(&self, matches: &[ModelEntry], cx: &App) -> usize {
+        let row_of = |provider: &str, model: &str| {
+            matches
+                .iter()
+                .position(|e| e.provider == provider && e.model == model)
+        };
+        if let Some((provider, model)) = &self.model_highlight
+            && let Some(row) = row_of(provider, model)
+        {
+            return row;
+        }
+        if !self.search.read(cx).value().is_empty() {
+            return 0;
+        }
+        let controls = self.model.read(cx).controls();
+        row_of(&controls.provider, &controls.model).unwrap_or(0)
+    }
+
+    /// Up or Down in the model picker: the highlight moves round the list and stays in view.
+    fn step_model(&mut self, by: isize, cx: &mut Context<Self>) {
+        let matches = self.matches(cx);
+        if matches.is_empty() {
+            return;
+        }
+        let from = self.highlighted_model(&matches, cx) as isize;
+        let to = (from + by).rem_euclid(matches.len() as isize) as usize;
+        self.model_highlight = Some((matches[to].provider.clone(), matches[to].model.clone()));
+        self.model_scroll.scroll_to_item(to);
+        cx.notify();
+    }
+
+    /// Scrolls the picker's list to the highlighted row once there are rows: on opening to the
+    /// current model, after typing to the top. The rows are one height, so the place is computed
+    /// rather than read from a list that may not have been laid out yet.
+    fn reveal_model(&mut self, cx: &App) {
+        if !self.model_reveal || self.menu != Some(Menu::Model) {
+            return;
+        }
+        // The list can be here before the thread's own model is: which row is the current one is
+        // not known yet.
+        if self.model_highlight.is_none()
+            && self.search.read(cx).value().is_empty()
+            && !self.model.read(cx).loaded()
+        {
+            return;
+        }
+        let matches = self.matches(cx);
+        if matches.is_empty() {
+            return;
+        }
+        let row = self.highlighted_model(&matches, cx);
+        let above = row.saturating_sub(MODEL_ROWS_ABOVE) as f32 * MODEL_ROW;
+        self.model_scroll
+            .set_offset(gpui_kit::point(px(0.), px(-above)));
+        self.model_reveal = false;
     }
 
     /// Picks a model; the picker stays open, so the effort can be chosen next (CP11.1: t3code
@@ -850,6 +938,22 @@ fn mode_icon(mode: Mode) -> IconName {
     }
 }
 
+/// The Stop button's ground, icon and hover: the theme's `error` (CP11.9), so that it is not the
+/// send button's twin. The icon is white while white stands out enough on it (3:1, WCAG's bar for
+/// an icon), else black (a theme's pale error colour).
+pub fn stop_colors(palette: &Palette) -> (Color, Color, Color) {
+    let ground = palette.error.over(palette.background);
+    let white = Color::rgb(0xffffff);
+    let ink = if contrast(white, ground) >= 3. {
+        white
+    } else {
+        Color::rgb(0x000000)
+    };
+    // The send button's hover: the ground at 90% over the window's.
+    let hover = ground.with_alpha(230).over(palette.background);
+    (ground, ink, hover)
+}
+
 // --- drawing --------------------------------------------------------------------------------------
 
 impl Render for ComposerView {
@@ -876,6 +980,7 @@ impl Render for ComposerView {
         // Attachments alone can be sent; not while one is still being read.
         let has_text = (sendable(&self.input.read(cx).value()) || has_attachments) && !preparing;
         let strip = self.attachment_strip(&palette, cx);
+        self.reveal_model(cx);
         let copy = self.copy_line(&palette, cx);
         let drawer = self.suggest_drawer(&palette, window, cx);
         let ask_panel = self.ask_panel(&palette, dark, cx);
@@ -1176,6 +1281,9 @@ impl ComposerView {
                 palette.muted_foreground.hsla(),
                 palette.foreground.hsla().opacity(0.12),
             )
+        } else if stop {
+            let (bg, fg, hover) = stop_colors(palette);
+            (bg.hsla(), fg.hsla(), hover.hsla())
         } else {
             (
                 palette.message_action.hsla(),
@@ -1186,9 +1294,25 @@ impl ComposerView {
         let view = cx.entity();
         let tip: SharedString = tip.to_string().into();
         let tip_view = tip.clone();
-        // The button's ground is the ring's colour (`primary`): its ring is drawn in the icon's.
-        let ring = palette.message_action_foreground.hsla();
+        // The button's ground is a strong colour (`primary`, or `error` for Stop): its ring is
+        // drawn in the icon's.
+        let ring = if stop {
+            fg
+        } else {
+            palette.message_action_foreground.hsla()
+        };
+        // The ground is the box around the button, so that the layout checks can read its colour
+        // (the Kit's button is not a probed element).
         div()
+            .id(if stop {
+                "composer-stop-ground"
+            } else {
+                "composer-send-ground"
+            })
+            .flex_shrink_0()
+            .rounded_full()
+            .bg(bg)
+            .when(!disabled, |d| d.hover(move |s| s.bg(hover)))
             .child(
                 base::Button::new(id)
                     .tab_stop(true)
@@ -1202,9 +1326,7 @@ impl ComposerView {
                     .w(px(32.))
                     .h(px(32.))
                     .rounded_full()
-                    .bg(bg)
                     .text_color(fg)
-                    .when(!disabled, |b| b.hover(move |s| s.bg(hover)))
                     .accessibility_label(tip)
                     .tooltip(move |window, cx| {
                         crate::design::tooltip::view(tip_view.clone(), None, window, cx)
@@ -1224,6 +1346,7 @@ impl ComposerView {
                             .text_color(fg),
                     ),
             )
+            .probe()
             .into_any_element()
     }
 
@@ -1635,6 +1758,7 @@ impl ComposerView {
             Choices::Ready(_) => None,
         };
         let current = (controls.provider.clone(), controls.model.clone());
+        let highlight = self.highlighted_model(&matches, cx);
         let rows = matches
             .into_iter()
             .enumerate()
@@ -1648,6 +1772,7 @@ impl ComposerView {
                 let selected = (provider.clone(), model.clone()) == current;
                 let view = cx.entity();
                 let (pick_provider, pick_model) = (provider.clone(), model.clone());
+                let hovered = (provider.clone(), model.clone());
                 div()
                     .id(ElementId::Name(format!("model-option-{ix}").into()))
                     .control(
@@ -1659,14 +1784,22 @@ impl ComposerView {
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .h(px(32.))
+                    .h(px(MODEL_ROW))
                     .px(px(12.))
                     .flex_shrink_0()
                     .rounded(menu::LIST.row_radius())
                     .cursor_pointer()
                     .text_size(text::SM.size())
                     .text_color(palette.foreground.hsla())
-                    .hover(|s| s.bg(palette.accent.hsla()))
+                    // One lit row: the arrows' and the pointer's (a moved pointer's only, so a
+                    // list scrolled by the keys does not hand it to the row passing under).
+                    .when(ix == highlight, |d| d.bg(palette.accent.hsla()))
+                    .on_mouse_move(cx.listener(move |this, _, _, cx| {
+                        if this.model_highlight.as_ref() != Some(&hovered) {
+                            this.model_highlight = Some(hovered.clone());
+                            cx.notify();
+                        }
+                    }))
                     .on_click(move |_, window, cx| {
                         view.update(cx, |this, cx| {
                             this.pick_model(&pick_provider, &pick_model, window, cx)
@@ -1754,6 +1887,14 @@ impl ComposerView {
                     .child(
                         div()
                             .id("model-search")
+                            .capture_action(cx.listener(|this, _: &MoveUp, _, cx| {
+                                this.step_model(-1, cx);
+                                cx.stop_propagation();
+                            }))
+                            .capture_action(cx.listener(|this, _: &MoveDown, _, cx| {
+                                this.step_model(1, cx);
+                                cx.stop_propagation();
+                            }))
                             .field_menu(&self.search)
                             .px(px(8.))
                             .py(px(6.))
@@ -1774,6 +1915,7 @@ impl ComposerView {
                             .min_h_0()
                             .p(menu::LIST.inset)
                             .overflow_y_scroll()
+                            .track_scroll(&self.model_scroll)
                             .children(rows)
                             .when_some(status, |d, status| {
                                 d.child(

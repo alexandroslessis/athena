@@ -10,15 +10,20 @@
 //! before any button is touched.
 //!
 //! What it shows, left to right:
-//! - **The project** (monogram and name; its tooltip gives the thread's folder; a click starts a
-//!   new thread in the project, as in t3code) and a slash.
-//! - **The thread's title**, in place editable: double click (or the menu's "Rename thread") turns
-//!   it into a field; Enter or leaving the field commits, Escape cancels, an empty title is refused
-//!   with a warning and an unchanged one does nothing (t3code's `resolveRenameCommit`). A commit
-//!   is the sidebar's rename: [`Op::Rename`] through the app model, so the two cannot disagree.
-//!   A chevron beside it opens **the thread's actions menu** (rename, pin, branch from the latest
-//!   reply, export as Markdown or HTML, copy the id, archive); a right click anywhere on the header
-//!   opens the same menu. Entries that cannot be used now are disabled ([`menu_entries`]).
+//! - **The project** (monogram and name, muted; hovered it takes the full colour and a ground; its
+//!   tooltip says a click starts a new thread in it, as in t3code, and gives the thread's folder)
+//!   and a slash.
+//! - **The thread's title**, one button with a chevron that shows while it is hovered, has the
+//!   keyboard or its menu is open (its room is always kept, so nothing shifts). A click (or Enter or
+//!   Space) opens **the thread's actions menu** under it (rename, pin, branch from the latest reply,
+//!   export as Markdown or HTML, copy the id, archive); a right click anywhere on the header opens
+//!   the same menu. Entries that cannot be used now are disabled ([`menu_entries`]). A double click
+//!   (or the menu's "Rename thread") turns the title into a field; Enter or leaving the field
+//!   commits, Escape cancels, an empty title is refused with a warning and an unchanged one does
+//!   nothing (t3code's `resolveRenameCommit`). A commit is the sidebar's rename: [`Op::Rename`]
+//!   through the app model, so the two cannot disagree. The first click of a double click opens the
+//!   menu and the second closes it and renames (t3code's `handleTitleDoubleClick`); a single click
+//!   on the title while its menu is open only closes it.
 //! - **The git branch and status** of the thread's folder: the branch (or "detached HEAD"), ahead
 //!   and behind arrows, `+N -M` for the uncommitted lines, a tooltip with the counts. Nothing for
 //!   a folder that is not a repository; "folder missing" for one that is gone. Since CP8.2 this
@@ -39,36 +44,39 @@
 //! save dialog picks.
 //!
 //! t3code: `apps/web/src/components/chat/ChatHeader.tsx` (the breadcrumb, `resolveRenameCommit`,
-//! the rename field, the title's menu and its double click), `hooks/useThreadActionMenu.ts`,
+//! the rename field, the title button with its hover chevron, its menu at the button's lower left
+//! corner and its double click, the project button), `hooks/useThreadActionMenu.ts`,
 //! `components/GitActionsControl.tsx` (the branch and change counts). References:
 //! `app-thread-dark.png` (the breadcrumb), `app-thread-options.png` (the menu),
 //! `sidebar-thread-details.png` (branch and "Changes +N -M"), `button-sidebar_toggle-hover.png`
 //! (the toggles). Gallery story: `thread-header`.
 //!
-//! Not copied: the menu opens from a chevron that is always visible (t3code's appears on hover and
-//! the whole title is the button); the git state is a chip in the bar while the details card is
-//! hidden (t3code has only the card);
+//! Not copied: the title button has a ground while hovered (t3code's has none); the git state is a
+//! chip in the bar while the details card is hidden (t3code has only the card);
 //! the parent-thread crumb and the guest-share indicator (we have neither); the menu lacks
 //! "Find in thread", "Settle", "Snooze", "Regenerate title", "Mark unread", "Project settings" and
 //! "Delete" (the sidebar's confirmed flow is the way to delete).
 
-use crate::design::kit_menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
+use crate::design::kit_menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use crate::menu::FieldMenu as _;
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use crate::design::a11y::AccessibleExt as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, ClickEvent, ClipboardItem, Context, Entity, EventEmitter,
-    FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window,
+    AnyElement, App, AppContext as _, Bounds, ClickEvent, ClipboardItem, Context, Entity, EntityId,
+    EventEmitter, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Window,
     assets::IconName,
+    base::ElementExt as _,
     component::{
         Icon, Sizable as _, Size as KitSize,
-        button::{Button as KitButton, ButtonVariants as _},
         input::{Input, InputEvent, InputState},
     },
-    div,
+    div, point,
     prelude::FluentBuilder as _,
     px,
 };
@@ -99,6 +107,11 @@ const PROJECT_NAME_ROOM: f32 = 110.;
 const CHIP_MAX: f32 = 160.;
 /// The title field's width while renaming.
 const FIELD_WIDTH: f32 = 260.;
+/// The room around the project's and the title's own text for the hover ground. The same is taken
+/// back as a negative margin, so neither moves for it.
+const CRUMB_PAD: f32 = 4.;
+/// The chevron beside the title.
+const CHEVRON: f32 = 14.;
 
 gpui_kit::actions!(
     athena_thread_header,
@@ -156,6 +169,15 @@ pub struct ThreadHeader {
     /// (set by the frame).
     git_chip: bool,
     picker: SavePicker,
+    /// The title button's Tab stop.
+    title_focus: FocusHandle,
+    /// Where the title button was last drawn: its menu opens under it.
+    title_bounds: Rc<Cell<Bounds<Pixels>>>,
+    /// The menu the title opened last (it may be gone since).
+    title_menu: Option<EntityId>,
+    /// The title's menu was up when the press on the title began: that press closes it, so its
+    /// click must not open it again.
+    title_pressed_open: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -188,6 +210,10 @@ impl ThreadHeader {
             colors: BTreeMap::new(),
             git_chip: true,
             picker: SavePicker::Dialog,
+            title_focus: cx.focus_handle().tab_index(0).tab_stop(true),
+            title_bounds: Rc::default(),
+            title_menu: None,
+            title_pressed_open: false,
             _subscriptions: subscriptions,
         }
     }
@@ -377,6 +403,61 @@ impl ThreadHeader {
                 self.app
                     .update(cx, |app, cx| app.apply(Op::Archive { id }, cx));
             }
+        }
+    }
+
+    /// Whether the menu the title opened is still up.
+    fn title_menu_open(&self, window: &Window, cx: &App) -> bool {
+        self.title_menu.is_some_and(|id| {
+            crate::menu::open_menu(window, cx).is_some_and(|menu| menu.entity_id() == id)
+        })
+    }
+
+    /// Opens the thread's actions under the title.
+    fn open_title_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let state = self.menu_state(cx);
+        let header = cx.entity();
+        let items = menu_entries(&state)
+            .into_iter()
+            .map(|entry| match entry {
+                MenuEntry::Separator => crate::menu::Item::Separator,
+                MenuEntry::Item {
+                    action,
+                    label,
+                    enabled,
+                } => {
+                    let header = header.clone();
+                    crate::menu::Item::new(
+                        label,
+                        icon_of(action, state.pinned),
+                        move |window, cx| header.update(cx, |h, cx| h.run(action, window, cx)),
+                    )
+                    .enabled(enabled)
+                }
+            })
+            .collect();
+        let button = self.title_bounds.get();
+        let at = point(button.left(), button.bottom() + px(4.));
+        if crate::menu::show(items, at, window, cx)
+            && let Some(menu) = crate::menu::open_menu(window, cx)
+        {
+            self.title_menu = Some(menu.entity_id());
+            // The chevron goes dark with the menu, however it closed.
+            cx.observe_release(&menu, |_, _, cx| cx.notify()).detach();
+        }
+        cx.notify();
+    }
+
+    /// A click on the title (or Enter, Space): the menu; the second of a double click renames.
+    fn title_clicked(&mut self, event: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // A press dragged off the title leaves its mark behind: a key is not that press's click.
+        let pointer = matches!(event, ClickEvent::Mouse(_));
+        let was_open = std::mem::take(&mut self.title_pressed_open) && pointer;
+        if event.click_count() >= 2 {
+            crate::menu::close(window, cx);
+            self.start_rename(window, cx);
+        } else if !was_open {
+            self.open_title_menu(window, cx);
         }
     }
 
@@ -655,7 +736,7 @@ impl ThreadHeader {
 }
 
 impl Render for ThreadHeader {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = cx.design_theme().palette;
         let appearance = cx.design_theme().appearance;
         let Some(crumbs) = self.crumbs(cx) else {
@@ -665,6 +746,10 @@ impl Render for ThreadHeader {
         let chips = Chips::for_room(self.room);
         let info = self.thread.read(cx).header().cloned();
         let folder = info.as_ref().map(|i| i.cwd.clone()).unwrap_or_default();
+
+        // The title is lit and shows its chevron while its menu is up, and for the keyboard.
+        let menu_open = self.title_menu_open(window, cx);
+        let keyboard = window.last_input_was_keyboard() && self.title_focus.is_focused(window);
 
         // The project crumb: monogram and name; a click starts a thread in the project.
         let project = {
@@ -687,11 +772,17 @@ impl Render for ThreadHeader {
                 .items_center()
                 .gap(px(6.))
                 .min_w_0()
-                .max_w(px(PROJECT_MAX))
+                .h(px(24.))
+                .max_w(px(PROJECT_MAX + 2. * CRUMB_PAD))
+                .px(px(CRUMB_PAD))
+                .mx(px(-CRUMB_PAD))
                 .rounded(radius::SM)
                 .cursor_pointer()
                 .text_color(palette.muted_foreground.hsla())
-                .hover(move |s| s.text_color(palette.foreground.hsla()))
+                .hover(move |s| {
+                    s.bg(palette.accent.hsla())
+                        .text_color(palette.foreground.hsla())
+                })
                 .tooltip(tip(hint))
                 .on_click(move |_, _, cx| {
                     app.update(cx, |app, cx| app.new_thread(&project_id, cx));
@@ -720,7 +811,7 @@ impl Render for ThreadHeader {
             .child("/")
             .probe();
 
-        // The title: text with a chevron menu, or the field while renaming.
+        // The title: a button with a chevron (the actions menu), or the field while renaming.
         let title: AnyElement = match &self.rename {
             Some(rename) => div()
                 .id("header-title-field")
@@ -747,62 +838,81 @@ impl Render for ThreadHeader {
                 )
                 .probe()
                 .into_any_element(),
-            None => {
-                let menu_header = this.clone();
-                let rename_header = this.clone();
-                div()
-                    .id("header-title-wrap")
-                    .flex()
-                    .items_center()
-                    .gap(px(2.))
-                    .flex_1()
-                    // The title keeps a fair share before the project crumb gives up its width
-                    // ([`title_min_width`]: CP4.3 review, a long title was cut to a bare "...").
-                    .min_w(px(title_min_width(
-                        &crumbs.title,
-                        self.room - chips.reserved(),
-                    )))
-                    .child(
-                        div()
-                            .id("header-title")
-                            .named(
-                                gpui_kit::Role::Button,
-                                format!("Thread title: {}", crumbs.title),
-                            )
-                            .min_w_0()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(palette.foreground.hsla())
-                            .tooltip(tip(crumbs.title.clone()))
-                            .on_click(move |event: &ClickEvent, window, cx| {
-                                if event.click_count() == 2 {
-                                    rename_header.update(cx, |h, cx| h.start_rename(window, cx));
-                                }
-                            })
-                            .child(crumbs.title.clone())
-                            .probe_text(crumbs.title),
-                    )
-                    .child(
-                        div()
-                            .id("header-actions-slot")
-                            .flex_shrink_0()
-                            .child(
-                                KitButton::new("header-actions")
-                                    .ghost()
-                                    .xsmall()
-                                    .icon(IconName::ChevronDown)
-                                    .accessibility_label("Thread actions")
-                                    .dropdown_menu(move |menu, _, cx| {
-                                        build_menu(&menu_header, menu, cx)
-                                    }),
-                            )
-                            .probe(),
-                    )
-                    .probe()
-                    .into_any_element()
-            }
+            None => div()
+                .id("header-title-wrap")
+                .flex()
+                .items_center()
+                .flex_1()
+                // The title keeps a fair share before the project crumb gives up its width
+                // ([`title_min_width`]: CP4.3 review, a long title was cut to a bare "...").
+                .min_w(px(title_min_width(
+                    &crumbs.title,
+                    self.room - chips.reserved(),
+                )))
+                .child(
+                    div()
+                        .id("header-title")
+                        .control(
+                            gpui_kit::Role::Button,
+                            format!("Thread title: {}", crumbs.title),
+                            palette.ring.hsla(),
+                        )
+                        // Probed before the focus is tracked, so the dump sees the focus.
+                        .probe()
+                        .track_focus(&self.title_focus)
+                        .group("header-title")
+                        .flex()
+                        .items_center()
+                        .gap(px(4.))
+                        .min_w_0()
+                        .h(px(24.))
+                        .px(px(CRUMB_PAD))
+                        .ml(px(-CRUMB_PAD))
+                        .rounded(radius::SM)
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(palette.accent.hsla()))
+                        .when(menu_open, |d| d.bg(palette.accent.hsla()))
+                        .tooltip(tip(crumbs.title.clone()))
+                        .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
+                            this.title_pressed_open = this.title_menu_open(window, cx);
+                        }))
+                        .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
+                            this.title_clicked(event, window, cx);
+                        }))
+                        .on_prepaint({
+                            let bounds = self.title_bounds.clone();
+                            move |drawn, _, _| bounds.set(drawn)
+                        })
+                        .child(
+                            div()
+                                .id("header-title-text")
+                                .min_w_0()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(palette.foreground.hsla())
+                                .child(crumbs.title.clone())
+                                .probe_text(crumbs.title.clone()),
+                        )
+                        .child(
+                            div()
+                                .id("header-title-chevron")
+                                .flex_shrink_0()
+                                .size(px(CHEVRON))
+                                .text_color(palette.muted_foreground.hsla())
+                                .opacity(0.)
+                                .group_hover("header-title", |s| s.opacity(1.))
+                                .when(menu_open || keyboard, |d| d.opacity(1.))
+                                .child(
+                                    Icon::new(IconName::ChevronDown)
+                                        .with_size(KitSize::Size(px(CHEVRON))),
+                                )
+                                .probe(),
+                        ),
+                )
+                .probe()
+                .into_any_element(),
         };
 
         let context_header = this;
@@ -833,7 +943,7 @@ impl Render for ThreadHeader {
                     .flatten(),
                 |row, chip| row.child(chip),
             )
-            // A right click anywhere on the header opens the same menu as the chevron.
+            // A right click anywhere on the header opens the same menu as the title.
             .context_menu(move |menu, _, cx| build_menu(&context_header, menu, cx));
         div()
             .id("thread-header")

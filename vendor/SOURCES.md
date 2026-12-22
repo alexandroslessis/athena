@@ -87,6 +87,12 @@ replaced by a fill (the app tints it). Only the editors Athena finds are copied:
 Antigravity, RubyMine, DataGrip, DataSpell and Aqua are not. It replaces CP8.2.5's hand-drawn VS
 Code and File Explorer glyphs.
 
+## The Python logo, `crates/native/assets/icons/python.svg` (CP11.9)
+
+Zed's `assets/icons/file_icons/python.svg` (the one-colour outline of its file icons), GPL-3.0-or-later,
+© Zed Industries, Inc., read at `dae18d9b7141c2860032fcdd03e1221b0771da8e`, unchanged. The app
+tints it. The Python logo is a trademark of the Python Software Foundation.
+
 ## Themes and fonts bundled in `crates/native/assets/` (CP2.1)
 
 - `assets/themes/one/one.json` and `assets/themes/ayu/ayu.json`: Zed's One (its port of Atom's

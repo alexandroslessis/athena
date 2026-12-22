@@ -417,27 +417,18 @@ pub struct ModelChoices {
 }
 
 impl ModelChoices {
-    /// The entries whose model or provider contains every word of `query` (any case), the current
-    /// model first. All of them for an empty query.
-    pub fn filter(&self, query: &str, current: Option<(&str, &str)>) -> Vec<&ModelEntry> {
+    /// The entries whose model or provider contains every word of `query` (any case), in the
+    /// endpoints' order (the current model stays where it is, CP11.9: the picker scrolls to it).
+    /// All of them for an empty query.
+    pub fn filter(&self, query: &str) -> Vec<&ModelEntry> {
         let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
-        let mut found: Vec<&ModelEntry> = self
-            .entries
+        self.entries
             .iter()
             .filter(|entry| {
                 let haystack = format!("{} {}", entry.provider_name, entry.model).to_lowercase();
                 words.iter().all(|word| haystack.contains(word))
             })
-            .collect();
-        if let Some((provider, model)) = current
-            && let Some(at) = found
-                .iter()
-                .position(|e| e.provider == provider && e.model == model)
-        {
-            let entry = found.remove(at);
-            found.insert(0, entry);
-        }
-        found
+            .collect()
     }
 }
 
@@ -689,7 +680,7 @@ mod tests {
     }
 
     #[test]
-    fn the_model_filter_matches_words_in_any_order_and_puts_the_current_one_first() {
+    fn the_model_filter_matches_words_in_any_order_and_keeps_the_endpoints_order() {
         let choices = ModelChoices {
             entries: vec![
                 entry("or", "aion-labs/aion-2.0"),
@@ -697,13 +688,15 @@ mod tests {
                 entry("local", "qwen3-coder"),
             ],
         };
-        assert_eq!(choices.filter("", None).len(), 3);
-        assert_eq!(choices.filter("NOVA lite", None).len(), 1);
-        assert_eq!(choices.filter("local coder", None)[0].model, "qwen3-coder");
-        assert!(choices.filter("zzz", None).is_empty());
-        let shown = choices.filter("", Some(("local", "qwen3-coder")));
-        assert_eq!(shown[0].model, "qwen3-coder");
-        assert_eq!(shown.len(), 3);
+        assert_eq!(choices.filter("NOVA lite").len(), 1);
+        assert_eq!(choices.filter("local coder")[0].model, "qwen3-coder");
+        assert!(choices.filter("zzz").is_empty());
+        // Whatever the thread's model is, the list is in the endpoints' order (CP11.9).
+        let shown: Vec<&str> = choices.filter("").iter().map(|e| e.model.as_str()).collect();
+        assert_eq!(
+            shown,
+            ["aion-labs/aion-2.0", "amazon/nova-lite-v1", "qwen3-coder"]
+        );
     }
 
     #[test]

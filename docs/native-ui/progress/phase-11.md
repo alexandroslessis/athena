@@ -1950,3 +1950,206 @@ Tests: `cargo build --workspace --locked` ok; `athena_core` 325 passed, 2 ignore
 `athena_tools` 433 (with a Git Bash running); `athena_runtime --test turns` 264; `athena-acp` 90 and 68;
 `athena` 1053, 4 ignored; clippy: no lint left on a changed line; `check.ps1`: all ok with the accepted
 snapshots. Not run: `a11y-check.ps1`, the live checks, the installer.
+
+## CP11.9 — Small interface fixes
+Model: Sonnet 5.6, effort high (subagent)
+
+### What changed
+
+1. **A red Stop button** (`thread/composer/view.rs`, `stop_colors`): the theme's `error` over the
+   background, a white mark (black where white would fail 3:1), a slightly lighter or darker hover.
+   With text to send it is still the normal send/Queue button. The ground is drawn by a probed
+   wrapper (`composer-stop-ground` / `composer-send-ground`), since a kit button can't be probed.
+2. **The model picker keeps its order.** `ModelChoices::filter` no longer lifts the current model.
+   On opening (and on each new search) the list scrolls so the current model is the fourth row and
+   the keyboard starts there; Up and Down move a highlight (wrapping), `Enter` picks it, the pointer
+   moves it too. A current model past the list's cut extends the list to it.
+3. **Select buttons** (`settings/render.rs`): the 160 px minimum is gone; each hugs its label (up to
+   340 px), right edges lined up. In the narrow (stacked) layout they stay as wide as the column.
+4. **The Python logo** on the details card's Python row: Zed's `file_icons/python.svg`, unchanged,
+   in `crates/native/assets/icons/`, recorded in `vendor/SOURCES.md` and `THIRD_PARTY_NOTICES.md`.
+5. **Title bar** (`thread/header.rs`, t3code `ChatHeader.tsx`): the title and its chevron are one
+   button: a ground on hover, the chevron on hover, keyboard focus or while the menu is up (its room
+   is always kept, so nothing moves). A click opens the thread's menu under it, a second closes it,
+   a double click renames; `Enter`/`Space` open it from the keyboard. The project's name is muted,
+   lit on hover, and starts a new thread there (tooltip), as before.
+6. **Ignored files** are left out of the Files tree with the dot-files until the eye is on
+   (`panel/tree.rs`); shown, they are dimmed. A file opened by a link, **Go to file** or made in the
+   tree is shown with its folders, its ignored neighbours are not. A folder asked for by path inside
+   an ignored one is now marked ignored too (`panel/fs.rs`, `inside_ignored`). Tooltip: **Show
+   hidden and ignored files**. `@` is unchanged (it already found both).
+7. Docs: `docs/user/` (panes, projects-and-threads, providers-and-models, getting-started),
+   FEATURES.
+
+### Tests
+
+- Composer: Stop's ground is `error` and the send button's is not; `error`'s ink is readable on
+  every bundled theme; the picker's order, opening position, highlight and keys; a current model
+  past the cut.
+- Settings: three selects of different lengths, right edges equal, a short one under 100 px, a
+  longer choice widens its button.
+- Icons: the Python logo loads, is listed and renders; the Python row holds it.
+- Header: hovering title or project lights it and moves nothing; click, second click, double click;
+  `Tab` to the title, `Enter`/`Space`; the project's name by click and by `Enter`.
+- Files: the tree with root, nested and ignored-folder rules; a revealed file in an ignored folder;
+  the eye. `@` finding an ignored file is the existing `athena_core` test
+  `ignored_files_are_found_after_tracked_ones_and_heavy_folders_are_not_entered`.
+- Gallery: `thread-header` gains `title-hover`, `title-focus`, `project-hover`; `composer-menus`
+  gains `model-picker-scrolled`; `panel-files-edit` `hidden-off`/`hidden-on` now show the rule.
+- `cargo build --workspace --locked`: ok.
+- `athena` 1061 passed, 4 ignored (`cargo test -p athena`, inside `check.ps1`);
+  `athena_core --lib paths` 12 passed, 1 ignored. `athena_core` and the other shared crates are
+  unchanged, so their suites and `athena-acp` were not run.
+- `scripts/native/check.ps1`: build and tests passed; FAILED on the snapshots below (none
+  accepted) and on one path in `THIRD_PARTY_NOTICES.md` that named a file of Zed's as if it were
+  ours. The row is reworded; `check-docs` and `check-names`, run again alone, are ok.
+- Not run: clippy, `a11y-check.ps1` (Windows UI Automation), the live checks in `scripts/perf/`,
+  the installer build.
+
+### Snapshot differences (not accepted)
+
+26 changed images (13 stories, both themes), each with `<name>.diff.png` and `<name>.actual.png`
+in `C:\Users\alexandros\repos\athena-n11\target\claude\snapshots\`. Names end in
+`-t3-light` and `-t3-dark`. The images were not looked at: "expected" is from what the code
+changed.
+
+| Story | Pixels (light / dark) | Expected cause |
+|---|---|---|
+| `composer` | 3120 / 3120 | red Stop (`running`) |
+| `composer-queue` | 6240 / 6240 | red Stop |
+| `composer-asks` | 28080 / 28080 | red Stop |
+| `composer-reason` | 9360 / 9360 | red Stop |
+| `composer-menus` | size 3736 to 5228 wide | the new state `model-picker-scrolled`; the picker's order and highlight |
+| `thread-header` | size 3540 to 8856 wide | three new states; no chevron at rest; the title button |
+| `app-frame-tabs` | 62 / 62 | probably the chevron gone from the title bar |
+| `settings` | 103581 / 181797 | select widths |
+| `settings-modal` | 4476 / 6999 | select widths |
+| `settings-modal-narrow` | 1994 / 1978 | select widths or the title bar behind: to check |
+| `python-selector` | 4448 / 4424 | the Python logo |
+| `panel-files` | 91052 / 91039 | ignored entries left out |
+| `panel-files-edit` | 412394 / 412369 | ignored entries left out (`hidden-on` shows them dimmed) |
+
+### For the reviewer
+
+- **The title button differs from t3code** where the plan asks: it has a hover ground (and keeps it
+  while the menu is up), and opens our own menu (`crate::menu`) under it; the right click still
+  opens the kit context menu. A double click opens the menu with its first click and closes it with
+  its second, then renames (nothing waits out a double-click time). t3code ignores a double click on
+  the chevron; ours renames there too.
+- **Selects in the narrow (stacked) settings layout** keep the column's width; "hugs its label" is
+  applied to the side-by-side layout.
+- **The picker's highlight** replaces the row's hover ground (pointer and keys share one). `Tab`
+  still walks the rows.
+- **The Stop colour** is the theme's `error` over the background; its mark is white unless that
+  fails 3:1 (checked on every bundled theme).
+- **Ignored entries:** a folder with only ignored or dot entries says "Only hidden or ignored
+  files"; an empty project folder now says "This folder is empty." (it said it had only hidden
+  files). The finder and `@` are unchanged.
+- `testing.rs`: `model-list` joined the scrolling lists `no_overflow` lets run past their edges.
+- Review focus from the plan: click against double click (`title_clicked`,
+  `title_pressed_open`), and keyboard access (title, project, picker, selects).
+- Native files were not run through rustfmt whole (not clean at the base).
+
+### Checklist for the user
+
+Rebuild and restart your app first.
+
+1. Send a long message: the square button in the message box is red. Type something while it runs:
+   the button is the usual queue button. Delete the text and press the red one: the turn stops.
+2. Open the model button: the list is in the endpoints' order, scrolled to your model. Press `Down`,
+   then `Enter`: the next model is picked. Search, then check the order stays.
+3. **Settings ▸ General**: the default permission mode, reasoning and image buttons are each as wide
+   as their text, right edges in line.
+4. Open a thread of a Python project: the details card's Python row has the Python logo.
+5. Point at the thread's title: it lights and a small arrow shows; nothing moves. Click: the menu.
+   Click again: it closes. Double-click: rename. Point at the project's name and click: a new thread
+   there.
+6. **Files** tab of a repository with `target` or `node_modules`: they are not listed. Press the eye
+   (**Show hidden and ignored files**): they appear dimmed. Press it again. Click a link in a reply
+   to a file inside an ignored folder: it shows in the tree.
+7. In the message box type `@` and the name of an ignored file: it is offered.
+
+### Visual check (Sonnet 5.6)
+
+- `composer-t3-light`: expected — Stop (4th state, bottom right) is red with a clear mark; send and queue keep their colour.
+- `composer-queue-t3-light`: expected — Stop red, bottom right of both states.
+- `composer-asks-t3-light`: expected — only the Stop buttons (bottom right of each card) turned red.
+- `composer-reason-t3-light`: expected — only the Stop buttons turned red.
+- `composer-menus-t3-light`: expected — own order; new second state scrolled with fixture-model-23 fourth and highlighted.
+- `thread-header-t3-light`: unexpected — title buttons, hover and focus states are right and chevrons are gone at rest, but chips move against the baseline: after "halo" (top left) 8 px right; in the long-title row (top, second column) about 6 px left, with the project name truncated differently. Other rows do not move.
+- `app-frame-tabs-t3-light`: expected — the only change is the chevron gone after the title "ayo" in the title bar.
+- `settings-t3-light`: expected — selects hug their labels, right edges line up; some row descriptions gain width and rewrap to fewer lines, so content below moves up.
+- `settings-modal-t3-light`: expected — the Theme select is narrower, right edge unmoved.
+- `settings-modal-narrow-t3-light`: expected — only the Theme select: left edge 2 px further right, right edge unmoved; the title bar behind is unchanged.
+- `python-selector-t3-light`: expected — Python logo on the Python row; nothing else differs.
+- `panel-files-t3-light`: expected — node_modules, target and debug.log left out of the tree (first state).
+- `panel-files-edit-t3-light`: expected — ignored entries left out; `hidden-on` (second state) shows them dimmed.
+- `composer-t3-dark`: expected — Stop (4th state, bottom right) is red with a clear mark; send and queue keep their colour.
+- `composer-queue-t3-dark`: expected — Stop red, bottom right of both states.
+- `composer-asks-t3-dark`: expected — only the Stop buttons (bottom right of each card) turned red.
+- `composer-reason-t3-dark`: expected — only the Stop buttons turned red.
+- `composer-menus-t3-dark`: unexpected — second state (`model-picker-scrolled`) is NOT scrolled: list shows 01 to 09, no highlight or tick, though the button says fixture-model-23; light shows 20 to 28 with 23 fourth.
+- `thread-header-t3-dark`: unexpected — title buttons, hover and focus states are right and chevrons are gone at rest, but chips move against the baseline: after "halo" (top left) 8 px right; in the long-title row (top, second column) about 6 px left, with the project name truncated differently. Other rows do not move.
+- `app-frame-tabs-t3-dark`: expected — the only change is the chevron gone after the title "ayo" in the title bar.
+- `settings-t3-dark`: expected — selects hug their labels, right edges line up; some row descriptions gain width and rewrap to fewer lines, so content below moves up.
+- `settings-modal-t3-dark`: expected — the Theme select is narrower, right edge unmoved.
+- `settings-modal-narrow-t3-dark`: expected — only the Theme select: left edge 2 px further right, right edge unmoved; the title bar behind is unchanged.
+- `python-selector-t3-dark`: expected — Python logo on the Python row; nothing else differs.
+- `panel-files-t3-dark`: expected — node_modules, target and debug.log left out of the tree (first state).
+- `panel-files-edit-t3-dark`: expected — ignored entries left out; `hidden-on` (second state) shows them dimmed.
+
+### Review (Opus 5.6)
+
+**The three "unexpected" images, all real, all fixed:**
+
+- `composer-menus-t3-dark`, `model-picker-scrolled` not scrolled: a bug, not a flake of the picture.
+  The app's model list can be ready before the thread's own model has been read; `reveal_model` then
+  scrolled to the first row and never again. It now waits for the first read of the controls. New
+  test `a_picker_opened_before_the_threads_model_is_known_still_opens_on_it` (fails without the fix).
+- `thread-header`, both themes, chips moved: the title's estimated width counted the button's left
+  padding although its negative margin takes it back (4 px after "halo"), and the project's 180 px
+  maximum now included its new padding, so a long name had 8 px less. Both are as before.
+
+**Also fixed:**
+
+- The picker's highlight was a row number: the list read again behind an open picker (every ten
+  minutes, or an endpoint saved) left it on another model, which `Enter` then picked. It is the
+  model now (test `the_pickers_highlight_stays_on_its_model_when_the_list_is_read_again`).
+- With the current model past the 200-model cut the list ended on it, so Down went round to the
+  first. Fifty more follow it.
+- A press on the title dragged off it while its menu was up left a mark that swallowed the next
+  `Enter`. Only a pointer's click reads it.
+- The header tests' double click draws a frame between its two clicks, as the app does.
+- Stale comments ("Show hidden files", `menu::open_menu`), a broken "double-click" in the user guide.
+
+**Review focus:**
+
+- *Click and double click.* The menu opens on the first click and is gone by the second, which
+  renames; a click with the menu up only closes it. The short flash of the menu stays: the only way
+  round it is to hold every single click for the system's double-click time (about half a second),
+  and t3code does the same.
+- *Keyboard.* Stop, the model chip, the selects, the eye, the project and the title are Tab stops;
+  the picker takes the arrows and `Enter`; `Enter` or `Space` on the title opens its menu, whose
+  first entry is Rename, and `Esc` gives the title the keyboard back.
+
+**The implementer's deviations, accepted:** the title's ground on hover and with its menu up (the
+plan asks for "lit on hover"); renaming by a double click on the chevron too (one button);
+`model-list` among the scrolling lists of `testing.rs`; "This folder is empty."; full-width selects in
+the stacked layout.
+
+**Left, in GAPS.md:** 3.20, a committed file that matches a `.gitignore` pattern is now left out of
+the tree (the plan's rule reads the patterns; the eye, a link or Go to file shows it); 3.21, a race in
+CP11.8's code (a list read begun before a project edit lands after it), found by reading, not reproduced.
+
+The Python logo is byte for byte Zed's at the recorded commit; both licence entries are there. `@`
+with dot and ignored files: the `athena_core` tests `git_is_never_listed_or_entered` (`.gitignore`) and
+`ignored_files_are_found_after_tracked_ones_and_heavy_folders_are_not_entered`.
+
+Snapshots: 26 accepted, no other baseline touched. The four of `composer-menus` and `thread-header`
+changed with the fixes; their dark ones were looked at (against the baseline only the chevrons at
+rest are gone; the picker opens on fixture-model-23). The other 22 have the same number of changed
+pixels as the images the visual check called expected.
+
+Tests: `cargo build --workspace --locked` ok; `athena` 1063 passed, 4 ignored; `check.ps1`: all ok with
+the accepted snapshots. `athena_core` and the shared crates are unchanged, so their suites and
+`athena-acp` were not run. Not run: clippy, `a11y-check.ps1`, the live checks, the installer.

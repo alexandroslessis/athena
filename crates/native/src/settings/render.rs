@@ -315,7 +315,8 @@ impl SettingsView {
         div()
             .id(id(format!("select:{}", row.id)))
             .flex_shrink_0()
-            .min_w(px(if stacked { 0. } else { 160. }))
+            // As wide as its choice (CP11.9; a column of buttons lines up on the right, the
+            // control's side). Stacked under its label it keeps the column's width.
             .max_w(px(if stacked { 10_000. } else { 340. }))
             .when(stacked, |d| d.w_full())
             .child(

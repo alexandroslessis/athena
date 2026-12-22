@@ -27,7 +27,7 @@ use crate::{
     theme::DesignTheme as _,
     thread::composer::{
         ComposerModel, ComposerView, Menu, Target,
-        data::{Controls, Mode, QueuedItem},
+        data::{Controls, Mode, ModelChoices, ModelEntry, QueuedItem},
         view::hero,
     },
 };
@@ -47,8 +47,10 @@ const STATES: [State; 5] = [
     at_rest("queued"),
 ];
 
-const MENU_STATES: [State; 3] = [
+const MENU_STATES: [State; 4] = [
     at_rest("model-picker"),
+    // Opened on a current model far down the list (CP11.9).
+    at_rest("model-picker-scrolled"),
     at_rest("mode-menu"),
     at_rest("narrow"),
 ];
@@ -93,7 +95,7 @@ fn frame_size(name: &str) -> (f32, f32) {
         "queued" => (720., 300.),
         "queued-long" => (720., 520.),
         "queued-open" => (720., 680.),
-        "model-picker" => (720., 480.),
+        "model-picker" | "model-picker-scrolled" => (720., 480.),
         "mode-menu" => (720., 280.),
         "narrow" => (352., 150.),
         "new-thread" => (720., 420.),
@@ -158,6 +160,21 @@ fn cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
                 "mode-menu" => {
                     backend.set_controls("t1", controls(&|c| c.mode = Mode::AcceptEdits))
                 }
+                "model-picker-scrolled" => {
+                    backend.set_choices(ModelChoices {
+                        entries: (1..=40)
+                            .map(|n| ModelEntry {
+                                provider: "fixture".into(),
+                                provider_name: "Fixture".into(),
+                                model: format!("fixture-model-{n:02}"),
+                            })
+                            .collect(),
+                    });
+                    backend.set_controls(
+                        "t1",
+                        controls(&|c| c.model = "fixture-model-23".into()),
+                    )
+                }
                 "narrow" => backend.set_controls(
                     "t1",
                     controls(&|c| {
@@ -182,7 +199,7 @@ fn cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
             let key = if draft { "new:prj_structure" } else { "t1" };
             let view = ComposerView::new(model, key.to_string(), text, window, cx);
             match name {
-                "model-picker" => {
+                "model-picker" | "model-picker-scrolled" => {
                     let model = view.model().clone();
                     model.update(cx, |m, cx| m.load_choices(cx));
                 }
@@ -196,8 +213,9 @@ fn cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
         },
     );
     match name {
-        "model-picker" => {
-            let opened = window.use_keyed_state("composer-story-opened", cx, |_, _| false);
+        "model-picker" | "model-picker-scrolled" => {
+            let key = gpui_kit::ElementId::Name(format!("composer-story-opened-{name}").into());
+            let opened = window.use_keyed_state(key, cx, |_, _| false);
             if !*opened.read(cx) {
                 opened.update(cx, |o, _| *o = true);
                 view.update(cx, |v, cx| v.toggle_menu(Menu::Model, window, cx));

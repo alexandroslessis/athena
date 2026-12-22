@@ -491,16 +491,40 @@ fn what_was_typed_while_the_send_was_on_its_way_is_not_cleared() {
 // --- running: stop, queue, steer ----------------------------------------------------------------
 
 #[core::prelude::v1::test]
+fn the_stop_button_is_readable_on_every_bundled_theme() {
+    use crate::design::button::contrast;
+    for def in crate::theme::Themes::new(Vec::new()).all() {
+        let (ground, ink, hover) = super::view::stop_colors(&def.palette);
+        assert!(contrast(ink, ground) >= 3., "{}: {ink:?} on {ground:?}", def.name);
+        // Hover lightens or darkens a little; the icon stays visible.
+        assert!(contrast(ink, hover) >= 2.5, "{}: {ink:?} on {hover:?}", def.name);
+        assert_ne!(ground, def.palette.message_action, "{}", def.name);
+    }
+}
+
+#[core::prelude::v1::test]
 fn while_a_turn_runs_an_empty_composer_offers_stop_and_stop_stops_it() {
     let mut rig = running_rig(Vec::new());
     assert!(rig.present("composer-stop"));
     assert!(!rig.present("composer-send"));
+    // Stop is red: the theme's error colour (CP11.9).
+    let palette = rig.cx.update(|cx| cx.design_theme().palette);
+    rig.layout()
+        .check()
+        .background("composer-stop-ground", palette.error.hsla())
+        .assert();
     rig.click("composer-stop");
     assert_eq!(rig.ops(), [ComposerOp::Stop("t1".into())]);
     // With text to send the same place is the queue button.
     rig.set_text("and then");
     assert!(rig.present("composer-send"));
     assert!(!rig.present("composer-stop"));
+    // Queue keeps the send button's colour (the pointer is moved off it first).
+    rig.with_window(|window, cx| window.pointer_move(point(px(1.), px(1.)), None, cx));
+    rig.layout()
+        .check()
+        .background("composer-send-ground", palette.message_action.hsla())
+        .assert();
     // A failing stop says so.
     rig.backend.fail_with(Some("no such turn"));
     rig.set_text("");
@@ -789,6 +813,176 @@ fn the_model_picker_lists_the_endpoints_models_searches_and_a_pick_is_the_thread
         rig.notices(),
         [(Kind::Error, "Could not change the model".to_string())]
     );
+}
+
+/// Forty models, the thread's the thirty-first.
+fn many_models() -> Rig {
+    rig_with(
+        Target::Thread("t1".into()),
+        (800., 600.),
+        |b: &FixtureBackend| {
+            b.set_choices(data::ModelChoices {
+                entries: (0..40)
+                    .map(|n| data::ModelEntry {
+                        provider: "fixture".into(),
+                        provider_name: "Fixture".into(),
+                        model: format!("model-{n:02}"),
+                    })
+                    .collect(),
+            });
+            b.set_controls("t1", controls(|c| c.model = "model-30".into()));
+        },
+    )
+}
+
+/// The row is wholly inside the picker's list, so it is seen.
+fn in_view(rig: &mut Rig, row: usize) -> bool {
+    let layout = rig.layout();
+    let list = layout.bounds("model-list");
+    let row = layout.bounds(&format!("model-option-{row}"));
+    row.top() >= list.top() && row.bottom() <= list.bottom()
+}
+
+/// The row lit as the one Enter takes.
+fn lit(rig: &mut Rig) -> Vec<usize> {
+    let accent = rig.cx.update(|cx| cx.design_theme().palette.accent);
+    let layout = rig.layout();
+    (0..40)
+        .filter(|n| {
+            layout
+                .check()
+                .background(&format!("model-option-{n}"), accent.hsla())
+                .failures()
+                .is_empty()
+        })
+        .collect()
+}
+
+#[core::prelude::v1::test]
+fn the_picker_keeps_its_order_and_opens_on_the_current_model() {
+    let mut rig = many_models();
+    rig.click("model-chip");
+    // The order is the endpoints': the current model is not moved to the top.
+    let layout = rig.layout();
+    for (row, name) in [(0, "model-00"), (30, "model-30"), (39, "model-39")] {
+        let entry = layout.get(&format!("model-option-{row}")).unwrap();
+        assert_eq!(entry.label.as_deref(), Some(format!("{name}, Fixture").as_str()));
+    }
+    // The list is scrolled to it, and the keyboard starts there.
+    assert!(in_view(&mut rig, 30));
+    assert!(!in_view(&mut rig, 0));
+    assert_eq!(lit(&mut rig), [30]);
+    rig.with_window(|window, cx| window.press("down", cx));
+    assert_eq!(lit(&mut rig), [31]);
+    rig.with_window(|window, cx| window.press("up", cx));
+    rig.with_window(|window, cx| window.press("up", cx));
+    assert_eq!(lit(&mut rig), [29]);
+    // The arrows go round, and the list follows.
+    for _ in 0..11 {
+        rig.with_window(|window, cx| window.press("down", cx));
+    }
+    assert_eq!(lit(&mut rig), [0]);
+    assert!(in_view(&mut rig, 0));
+    rig.with_window(|window, cx| window.press("up", cx));
+    assert_eq!(lit(&mut rig), [39]);
+    assert!(in_view(&mut rig, 39));
+    rig.with_window(|window, cx| window.press("enter", cx));
+    assert_eq!(rig.controls().model, "model-39");
+    // Opened again: it is on the new current one.
+    rig.with_window(|window, cx| window.press("escape", cx));
+    rig.click("model-chip");
+    assert!(in_view(&mut rig, 39));
+    assert_eq!(lit(&mut rig), [39]);
+    // A search (typed) highlights its first match; emptied, the current model again.
+    rig.with_window(|window, cx| window.input("model-1", cx));
+    assert_eq!(lit(&mut rig), [0]);
+    rig.with_window(|window, cx| window.press("ctrl-a", cx));
+    rig.with_window(|window, cx| window.press("backspace", cx));
+    assert_eq!(lit(&mut rig), [39]);
+    assert!(in_view(&mut rig, 39));
+}
+
+#[core::prelude::v1::test]
+fn a_current_model_past_the_pickers_cut_is_still_listed() {
+    let count = data::MODELS_SHOWN + 30;
+    let mut rig = rig_with(
+        Target::Thread("t1".into()),
+        (800., 600.),
+        move |b: &FixtureBackend| {
+            b.set_choices(data::ModelChoices {
+                entries: (0..count)
+                    .map(|n| data::ModelEntry {
+                        provider: "fixture".into(),
+                        provider_name: "Fixture".into(),
+                        model: format!("model-{n:03}"),
+                    })
+                    .collect(),
+            });
+            let current = format!("model-{:03}", data::MODELS_SHOWN + 10);
+            b.set_controls("t1", controls(|c| c.model = current));
+        },
+    );
+    rig.click("model-chip");
+    assert!(in_view(&mut rig, data::MODELS_SHOWN + 10));
+    // The ones after it are there too: Down goes on, not round to the first.
+    rig.with_window(|window, cx| window.press("down", cx));
+    assert!(in_view(&mut rig, data::MODELS_SHOWN + 11));
+}
+
+/// The app's model list is usually read long before a thread's own model: a picker opened in
+/// between still ends up on the current model once that is known.
+#[core::prelude::v1::test]
+fn a_picker_opened_before_the_threads_model_is_known_still_opens_on_it() {
+    let mut rig = many_models();
+    // The list is read now, and shared by every composer of this backend.
+    rig.click("model-chip");
+    rig.with_window(|window, cx| window.press("escape", cx));
+    let backend = rig.backend.clone();
+    let model = rig
+        .cx
+        .update(|cx| cx.new(|cx| ComposerModel::new(Target::Thread("t1".into()), backend, None, cx)));
+    let window = open_window(&mut rig.cx, size(px(800.), px(600.)), |window, cx| {
+        let composer = cx.new(|cx| ComposerView::new(model.clone(), "t1".into(), None, window, cx));
+        composer.update(cx, |c, cx| {
+            assert!(!c.model().read(cx).loaded());
+            c.toggle_menu(super::Menu::Model, window, cx);
+        });
+        cx.new(|cx| Shell {
+            _events: cx.subscribe(&composer, |_, _, _: &ComposerViewEvent, _| {}),
+            composer,
+        })
+    });
+    rig.window = window.into();
+    rig.settle();
+    assert_eq!(lit(&mut rig), [30]);
+    assert!(in_view(&mut rig, 30));
+}
+
+/// The list read again behind an open picker (a model pulled meanwhile): the highlight stays on
+/// the model it was on, so Enter takes that one.
+#[core::prelude::v1::test]
+fn the_pickers_highlight_stays_on_its_model_when_the_list_is_read_again() {
+    let mut rig = many_models();
+    rig.click("model-chip");
+    rig.with_window(|window, cx| window.press("down", cx));
+    assert_eq!(lit(&mut rig), [31]);
+    let entry = |model: String| data::ModelEntry {
+        provider: "fixture".into(),
+        provider_name: "Fixture".into(),
+        model,
+    };
+    rig.backend.set_choices(data::ModelChoices {
+        entries: std::iter::once(entry("a-new-one".into()))
+            .chain((0..40).map(|n| entry(format!("model-{n:02}"))))
+            .collect(),
+    });
+    let backend: std::sync::Arc<dyn crate::model::Backend> = rig.backend.clone();
+    rig.cx
+        .update(|cx| crate::model::models::invalidate(&backend, cx));
+    rig.settle();
+    assert_eq!(lit(&mut rig), [32]);
+    rig.with_window(|window, cx| window.press("enter", cx));
+    assert_eq!(rig.controls().model, "model-31");
 }
 
 #[core::prelude::v1::test]

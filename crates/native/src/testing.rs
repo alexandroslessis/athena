@@ -222,6 +222,8 @@ impl Checks<'_> {
                                 | "finder-results"
                                 // The session tabs scroll sideways (CP11.5).
                                 | "tab-scroll"
+                                // The model picker's list (scrolled to the current model, CP11.9).
+                                | "model-list"
                         )
                     })
             })

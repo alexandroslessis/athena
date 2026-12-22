@@ -1112,6 +1112,41 @@ fn general_offers_the_five_modes_as_the_default_for_new_threads() {
         .assert();
 }
 
+/// CP11.9: a select is as wide as its choice (no 160 px floor), and a page's selects end on one
+/// line, the control's side.
+#[test]
+fn a_select_is_as_wide_as_its_choice_and_they_line_up_on_the_right() {
+    // Tall enough for the whole page: a row below the fold is not drawn inside the window.
+    let mut rig = rig((1100., 1400.));
+    rig.show(Section::General);
+    let rows = ["cfg:approvals.mode", "cfg:agent.reasoning_effort", "cfg:agent.image_input_mode"];
+    let measure = |rig: &mut Rig| {
+        let layout = rig.layout();
+        let mut check = layout.check();
+        for row in rows {
+            // The label fits, and the button is what the box holds.
+            check
+                .no_overflow(&format!("trigger:{row}"))
+                .inside(&format!("trigger:{row}"), &format!("select:{row}"));
+        }
+        check.assert();
+        rows.map(|row| layout.bounds(&format!("trigger:{row}")))
+    };
+    // "Auto", "Model default", "When the model sees images".
+    let [mode, effort, images] = measure(&mut rig);
+    assert!(mode.size.width < gpui_kit::px(100.), "{:?}", mode.size.width);
+    assert!(mode.size.width < effort.size.width);
+    assert!(effort.size.width < images.size.width);
+    for other in [effort, images] {
+        assert!((mode.right() - other.right()).abs() < gpui_kit::px(1.), "{mode:?} {other:?}");
+    }
+    // A longer choice widens its button, which still ends where the others do.
+    rig.press("cfg:approvals.mode", Press::Pick("accept_edits".into()));
+    let [longer, effort, _] = measure(&mut rig);
+    assert!(longer.size.width > mode.size.width);
+    assert!((longer.right() - effort.right()).abs() < gpui_kit::px(1.));
+}
+
 #[test]
 fn the_curators_last_run_reads_in_words_with_the_exact_time_on_hover() {
     let mut rig = rig(MEDIUM);

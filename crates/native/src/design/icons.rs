@@ -229,6 +229,24 @@ pub fn editor_logo(logo: EditorLogo, size: f32) -> AnyElement {
         .into_any_element()
 }
 
+/// The Python logo in one colour (the details card's Python row, CP11.9): Zed's outline
+/// (`assets/icons/file_icons/python.svg` at `dae18d9`, GPL-3.0-or-later), a single-colour mask like
+/// the logos above. The logo is the Python Software Foundation's trademark.
+pub const PYTHON_PATH: &str = "icons/python.svg";
+const PYTHON_SVG: &str = include_str!("../../assets/icons/python.svg");
+
+/// The Python logo at `size` px in `color`; its id (`logo:python`) is for the layout checks.
+pub fn python_logo(size: f32, color: Hsla) -> AnyElement {
+    div()
+        .id("logo:python")
+        .flex_shrink_0()
+        .size(px(size))
+        .text_color(color)
+        .child(Icon::empty().path(PYTHON_PATH).with_size(KitSize::Size(px(size))))
+        .probe()
+        .into_any_element()
+}
+
 /// Athena's mark (the glyph of the app icon, no background: `scripts/make-app-icon.py` makes it
 /// from `assets/athena/`), a single-colour mask like the logos above.
 pub const MARK_PATH: &str = "icons/athena-mark.svg";
@@ -244,8 +262,8 @@ pub fn brand_mark(size: f32, color: Hsla) -> AnyElement {
         .into_any_element()
 }
 
-/// GPUI Kit's default icons plus [`ExtraIcons`], [`EDITOR_ICONS`] and [`MARK_PATH`]: the app's
-/// asset source.
+/// GPUI Kit's default icons plus [`ExtraIcons`], [`EDITOR_ICONS`], [`PYTHON_PATH`] and
+/// [`MARK_PATH`]: the app's asset source.
 pub struct AppAssets;
 
 impl AssetSource for AppAssets {
@@ -255,6 +273,9 @@ impl AssetSource for AppAssets {
         }
         if path == MARK_PATH {
             return Ok(Some(Cow::Borrowed(MARK_SVG.as_bytes())));
+        }
+        if path == PYTHON_PATH {
+            return Ok(Some(Cow::Borrowed(PYTHON_SVG.as_bytes())));
         }
         if let Some(bytes) = ExtraIcons.load(path)? {
             return Ok(Some(bytes));
@@ -271,8 +292,10 @@ impl AssetSource for AppAssets {
                 .filter(|(name, _)| name.starts_with(path))
                 .map(|(name, _)| SharedString::from(*name)),
         );
-        if MARK_PATH.starts_with(path) {
-            paths.push(SharedString::from(MARK_PATH));
+        for own in [MARK_PATH, PYTHON_PATH] {
+            if own.starts_with(path) {
+                paths.push(SharedString::from(own));
+            }
         }
         paths.sort();
         paths.dedup();
@@ -331,6 +354,8 @@ mod tests {
             assert!(assets.load(path).unwrap().is_some(), "{path}");
         }
         assert!(assets.load(MARK_PATH).unwrap().is_some());
+        assert!(assets.load(PYTHON_PATH).unwrap().is_some());
+        assert!(assets.list("icons/").unwrap().iter().any(|p| p.as_ref() == PYTHON_PATH));
         assert!(assets.list("icons/").unwrap().iter().any(|p| p.as_ref() == MARK_PATH));
         // An unknown path is an error from the asset source, never a blank icon.
         assert!(assets.load("icons/not-an-icon.svg").is_err());
@@ -341,7 +366,8 @@ mod tests {
     #[test]
     fn every_editor_logo_renders() {
         let renderer = gpui_kit::SvgRenderer::new(std::sync::Arc::new(AppAssets));
-        for (path, svg) in EDITOR_ICONS {
+        // The Python logo of the details card too.
+        for (path, svg) in EDITOR_ICONS.iter().chain([&(PYTHON_PATH, PYTHON_SVG)]) {
             let image = renderer
                 .render_single_frame(svg.as_bytes(), 1.)
                 .unwrap_or_else(|e| panic!("{path}: {e}"));

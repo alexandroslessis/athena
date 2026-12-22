@@ -83,7 +83,7 @@ A thread is one conversation with the agent, in one folder.
 4. When the agent wants to run something risky, or has a question, a panel opens above the message
    box. See [Modes and approvals](modes-and-approvals.md).
 5. While it works you can type the next message: `Enter` queues it for after the turn, and
-   `Ctrl+Enter` sends it into the running turn at once. The square button (**Stop generating**)
+   `Ctrl+Enter` sends it into the running turn at once. The red square button (**Stop generating**)
    stops the turn.
    A queued message waits above the message box with **Send now**, **Edit** and **Remove from
    queue**; a long one is folded at ten lines like a sent message, and **Show more** shows it

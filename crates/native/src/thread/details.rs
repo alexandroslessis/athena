@@ -1013,7 +1013,7 @@ impl ThreadDetails {
                 }
                 (None, None) => PYTHON_TIP.to_string(),
             }))
-            .child(row_icon(IconName::Package, palette))
+            .child(icons::python_logo(16., palette.muted_foreground.hsla()))
             .child(
                 div()
                     .id("details-python-name")

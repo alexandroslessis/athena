@@ -26,10 +26,11 @@
 //! `useDirectoryEntries.ts`, `loadFileAncestors.ts`, `RightPanelTabs.tsx` (the Files tab).
 //! Reference: `sidebar-filetree.png`. Gallery story: `panel-files`.
 //!
-//! **CP10.11: hidden files and the right-click menu.** The tree leaves out dot-files and
-//! dot-folders unless the toolbar's "Show hidden files" button is on (kept in `native-ui.json`,
-//! [`FilesEvent::HiddenChanged`]; the listing still reads every entry, the tree filters:
-//! [`super::tree`]). A right click on a row or on the empty part of the list opens the app's menu
+//! **CP10.11: hidden files and the right-click menu.** The tree leaves out dot-files,
+//! dot-folders and (CP11.9) what git ignores unless the toolbar's "Show hidden and ignored files"
+//! button is on (kept in `native-ui.json`, [`FilesEvent::HiddenChanged`]; the listing still reads
+//! every entry, the tree filters: [`super::tree`]); shown, the ignored ones are dimmed. A right
+//! click on a row or on the empty part of the list opens the app's menu
 //! ([`crate::menu::tree_items`]: New file, New folder, Reveal in File Explorer, Open in default
 //! app (Zed's, `Ctrl+Shift+Enter`), Open in editor, Cut, Copy, Paste, Duplicate, Copy path, Copy relative path, Mention in the
 //! message, Rename, Delete, Collapse all). The writes are `athena_core::file_ops`' through the
@@ -178,7 +179,7 @@ pub enum FilesEvent {
     OpenFinder,
     /// A file was shown (its canonical path): the panel can tell whether it has changes.
     Shown(String),
-    /// "Show hidden files" was switched (the workspace remembers it).
+    /// "Show hidden and ignored files" was switched (the workspace remembers it).
     HiddenChanged(bool),
     /// "Mention in the message": the reference text (`@file:src/a.rs`, `@folder:src/`).
     Mention(String),
@@ -561,12 +562,13 @@ impl FilesPanel {
 // --- hidden files, the menu and the writes (CP10.11) --------------------------------------------------
 
 impl FilesPanel {
-    /// Whether dot-files and dot-folders are shown.
+    /// Whether dot-files and ignored entries are shown.
     pub fn show_hidden(&self) -> bool {
         self.tree.show_hidden()
     }
 
-    /// Sets "Show hidden files" without telling anyone (the saved choice, when the app starts).
+    /// Sets "Show hidden and ignored files" without telling anyone (the saved choice, when the
+    /// app starts).
     pub fn set_show_hidden(&mut self, yes: bool, cx: &mut Context<Self>) {
         self.tree.set_show_hidden(yes);
         cx.notify();
@@ -1228,7 +1230,7 @@ impl FilesPanel {
                     .probe(),
             )
             .child(
-                icon_button("files-hidden", IconName::Eye, "Show hidden files")
+                icon_button("files-hidden", IconName::Eye, "Show hidden and ignored files")
                     .variant(Variant::GhostMuted)
                     .size(Size::Xs)
                     .selected(self.tree.show_hidden())
@@ -1544,10 +1546,10 @@ impl FilesPanel {
                 .into_any_element();
         }
         if self.tree.rows().is_empty() {
-            let text = if self.tree.show_hidden() {
+            let text = if self.tree.show_hidden() || self.tree.root_empty() {
                 "This folder is empty."
             } else {
-                "This folder has only hidden files. Turn on \"Show hidden files\" to see them."
+                "This folder has only hidden or ignored files. Turn on \"Show hidden and ignored files\" to see them."
             };
             return self
                 .message("files-empty", text.to_string(), &palette)

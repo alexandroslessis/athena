@@ -488,7 +488,8 @@ const TITLE_CLAIM_MAX: f32 = 240.;
 /// t3code's title is `min-w-10 flex-1` beside a project that shrinks: the same order, with a share
 /// instead of 40 px, since a 40 px title showed a bare ellipsis beside a long project name.
 pub fn title_min_width(title: &str, room: f32) -> f32 {
-    // About 7.5 px a character at the header's size and weight, plus the chevron and its gap.
+    // About 7.5 px a character at the header's size and weight, plus the chevron, its gap and the
+    // title button's right padding (the left one is taken back by its margin).
     let needs = title.chars().count() as f32 * 7.5 + 22.;
     let claim = (room * TITLE_SHARE).clamp(TITLE_MIN, TITLE_CLAIM_MAX);
     needs.min(claim).max(TITLE_MIN)

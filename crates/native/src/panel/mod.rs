@@ -143,7 +143,7 @@ pub enum RightPanelEvent {
     OpenFinder,
     /// The diff tab's divider was dragged or reset: the workspace remembers the list's height.
     DiffListResized(Option<f32>),
-    /// "Show hidden files" in the Files tab was switched: the workspace remembers it.
+    /// "Show hidden and ignored files" in the Files tab was switched: the workspace remembers it.
     ShowHidden(bool),
     /// "Mention in the message": the reference (`@file:src/a.rs`) goes into the composer.
     Mention(String),

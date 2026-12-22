@@ -61,8 +61,9 @@ last name there). The fields are the ones above:
 ## To choose a model
 
 - **For one thread:** the model button in the message box's footer ("Pick the model and the
-  reasoning effort"). Search with **Search models...**, pick a model (the list stays open) and then a
-  **Reasoning effort** for models that think (picking one closes it). `Esc` or a click outside
+  reasoning effort"). The list is in your endpoints' order and opens on the thread's model. Search
+  with **Search models...**, move with the arrow keys, pick a model with `Enter` or a click (the
+  list stays open) and then a **Reasoning effort** for models that think (picking one closes it). `Esc` or a click outside
   closes it too. A thread keeps its model until you pick another. On a new
   thread, the model you pick also becomes the default for new threads.
 - **For new threads:** **Settings ▸ Models ▸ Default model**.

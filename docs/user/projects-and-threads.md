@@ -92,7 +92,9 @@ the threads you open stay as tabs in a bar above the conversation, as Zed keeps 
 - The tabs, their order and the one you were on come back when Athena starts again. Switching tabs
   off takes the bar away and keeps them for the next time.
 
-The menu at the thread's title (above the conversation) has **Rename thread**, **Pin thread**,
+**The title bar** names the open thread. Click the project's name to start a new thread in that
+project. Click the thread's title (a small arrow shows when you point at it) for its menu;
+double-click the title to rename it. The menu (also a right click there) has **Rename thread**, **Pin thread**,
 **Branch from latest reply**, **Export as Markdown…**, **Export as HTML…**, **Copy thread ID** and
 **Archive thread**. **Settings ▸ Data ▸ Export all…** saves every thread as Markdown.
 

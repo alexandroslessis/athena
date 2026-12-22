@@ -8,11 +8,12 @@
 //! folders above a file so it can be shown), `useDirectoryEntries.ts` (folders loaded on demand).
 //! Reference: `sidebar-filetree.png`.
 //!
-//! **Hidden files (CP10.11, decision Q4):** the listing a folder answers holds every entry, and
-//! the tree leaves out the ones whose name starts with a dot (`.ruff_cache`, `.github`, `.env`'s
-//! kin that the listing lets through) unless [`Tree::set_show_hidden`] says otherwise. Only the
-//! dot is a reason: `__pycache__` and the like stay, dimmed as ignored entries are. A file that
-//! was asked for by name ([`Tree::reveal`]: a link in a message, the finder) keeps its hidden
+//! **Hidden files (CP10.11, decision Q4; ignored ones since CP11.9):** the listing a folder
+//! answers holds every entry, and the tree leaves out the ones whose name starts with a dot
+//! (`.ruff_cache`, `.github`, `.env`'s kin that the listing lets through) and the ones git
+//! ignores (`target`, `node_modules`, `__pycache__`) unless [`Tree::set_show_hidden`] says
+//! otherwise; shown, the ignored ones are dimmed. A file that was asked for by name
+//! ([`Tree::reveal`]: a link in a message, the finder, a file made or renamed here) keeps its
 //! folders and itself on the screen until the tree is forgotten, so what the user opened is
 //! never lost to the filter. **A draft row** ([`Tree::begin_draft`]) is the line where the name
 //! of a new file or folder is typed, first in its folder.
@@ -158,12 +159,12 @@ impl Tree {
             .position(|r| r.is_entry() && r.path == path)
     }
 
-    /// Whether dot-files and dot-folders are shown.
+    /// Whether dot-files and ignored entries are shown.
     pub fn show_hidden(&self) -> bool {
         self.show_hidden
     }
 
-    /// Shows or hides the dot-files and dot-folders (what was listed stays listed).
+    /// Shows or hides the dot-files and ignored entries (what was listed stays listed).
     pub fn set_show_hidden(&mut self, yes: bool) {
         if self.show_hidden != yes {
             self.show_hidden = yes;
@@ -198,9 +199,11 @@ impl Tree {
         }
     }
 
-    /// Whether an entry named `name` is on the screen (not hidden by the dot rule).
-    fn shown_name(&self, path: &str, name: &str) -> bool {
-        self.show_hidden || !is_hidden_name(name) || self.forced.contains(path)
+    /// Whether `entry`, at `path`, is on the screen (not left out as a dot-file or ignored).
+    fn is_shown(&self, path: &str, entry: &Entry) -> bool {
+        self.show_hidden
+            || (!is_hidden_name(&entry.name) && !entry.ignored)
+            || self.forced.contains(path)
     }
 
     pub fn is_open(&self, dir: &str) -> bool {
@@ -210,6 +213,11 @@ impl Tree {
     /// Whether the project's own listing has arrived.
     pub fn root_loaded(&self) -> bool {
         matches!(self.loads.get(""), Some(Load::Loaded(_)))
+    }
+
+    /// Whether the project's own listing arrived with nothing in it.
+    pub fn root_empty(&self) -> bool {
+        matches!(self.loads.get(""), Some(Load::Loaded(listing)) if listing.entries.is_empty())
     }
 
     /// The root listing was refused or failed: why.
@@ -463,7 +471,7 @@ impl Tree {
                 let mut shown = 0;
                 for entry in &listing.entries {
                     let path = join(dir, &entry.name);
-                    if !self.shown_name(&path, &entry.name) {
+                    if !self.is_shown(&path, entry) {
                         continue;
                     }
                     shown += 1;
@@ -496,7 +504,7 @@ impl Tree {
                         if listing.entries.is_empty() {
                             "Empty".to_string()
                         } else {
-                            "Only hidden files".to_string()
+                            "Only hidden or ignored files".to_string()
                         },
                         false,
                     ));
@@ -728,6 +736,74 @@ mod tests {
         tree
     }
 
+    /// CP11.9: what git ignores is left out with the dot-files, at every depth, until the eye is
+    /// on; a file asked for by name is shown with the folders to it.
+    #[core::prelude::v1::test]
+    fn ignored_entries_are_left_out_until_shown_and_a_revealed_one_is_not() {
+        let ignored = |name: &str, dir: bool| Entry {
+            ignored: true,
+            ..entry(name, dir)
+        };
+        let mut tree = Tree::new();
+        tree.begin("");
+        tree.apply(
+            "",
+            Ok(Listing {
+                entries: vec![
+                    entry("src", true),
+                    ignored("target", true),
+                    ignored("debug.log", false),
+                    entry("main.rs", false),
+                ],
+                hidden: 0,
+            }),
+        );
+        tree.toggle("src");
+        tree.apply(
+            "src",
+            Ok(Listing {
+                entries: vec![ignored("__pycache__", true), ignored("x.log", false)],
+                hidden: 0,
+            }),
+        );
+        assert_eq!(
+            paths(&tree),
+            ["src", "  Only hidden or ignored files", "main.rs"]
+        );
+        tree.set_show_hidden(true);
+        assert_eq!(
+            paths(&tree),
+            ["src", "  __pycache__", "  x.log", "target", "debug.log", "main.rs"]
+        );
+        // Shown, they are still marked (the view dims them).
+        assert!(tree.rows().iter().filter(|r| r.ignored).count() == 4);
+        tree.set_show_hidden(false);
+        // A link or the finder asks for a file in an ignored folder.
+        assert_eq!(tree.reveal("target/debug/out.txt"), ["target", "target/debug"]);
+        let answer = |names: &[(&str, bool)]| Listing {
+            entries: names.iter().map(|(n, d)| ignored(n, *d)).collect(),
+            hidden: 0,
+        };
+        tree.apply("target", Ok(answer(&[("debug", true), ("other.bin", false)])));
+        tree.apply(
+            "target/debug",
+            Ok(answer(&[("out.txt", false), ("other.txt", false)])),
+        );
+        assert_eq!(
+            paths(&tree),
+            [
+                "src",
+                "  Only hidden or ignored files",
+                "target",
+                "  debug",
+                "    out.txt",
+                "main.rs"
+            ],
+            "the way to the file and the file; its ignored neighbours stay out"
+        );
+        assert_eq!(tree.selected_row(), Some(4));
+    }
+
     #[core::prelude::v1::test]
     fn dot_files_and_dot_folders_are_left_out_and_nothing_else_is() {
         let mut tree = with_dots();
@@ -735,7 +811,7 @@ mod tests {
         assert_eq!(
             paths(&tree),
             ["src", "  __pycache__", "  main.rs", "README.md"],
-            "`__pycache__` stays (it is dimmed as ignored, not hidden)"
+            "`__pycache__` stays here: nothing says git ignores it"
         );
         tree.set_show_hidden(true);
         assert_eq!(
@@ -796,7 +872,10 @@ mod tests {
         tree.apply("a", Ok(listing(&[(".x", false)])));
         tree.toggle("b");
         tree.apply("b", Ok(listing(&[])));
-        assert_eq!(paths(&tree), ["a", "  Only hidden files", "b", "  Empty"]);
+        assert_eq!(
+            paths(&tree),
+            ["a", "  Only hidden or ignored files", "b", "  Empty"]
+        );
         tree.set_show_hidden(true);
         assert_eq!(paths(&tree), ["a", "  .x", "b", "  Empty"]);
     }

@@ -132,13 +132,10 @@ fn the_tab_reads_only_the_root_and_a_folder_only_when_it_is_opened() {
             "crates",
             "data",
             "docs",
-            "node_modules",
             "outside",
             "src",
-            "target",
             "tools",
             "Cargo.toml",
-            "debug.log",
             "README.md"
         ]
     );
@@ -149,7 +146,8 @@ fn the_tab_reads_only_the_root_and_a_folder_only_when_it_is_opened() {
     click_row(&mut rig, "src");
     click_row(&mut rig, "src");
     assert_eq!(lists(&mut rig), ["", "src"]);
-    // What git ignores is marked.
+    // What git ignores is left out until the eye is on, and then marked.
+    rig.click("files-hidden");
     let files = files_panel(&mut rig);
     let ignored: Vec<String> = rig.cx.update(|cx| {
         files
@@ -186,7 +184,7 @@ fn a_hidden_panel_reads_nothing_and_another_thread_starts_over() {
     click_row(&mut rig, "src");
     rig.open("t1");
     // The tree and the file were forgotten; the tab reads the root again for the new thread.
-    assert_eq!(rows(&mut rig).len(), 12);
+    assert_eq!(rows(&mut rig).len(), 9);
     assert_eq!(lists(&mut rig), [""]);
     assert_eq!(mode(&mut rig), Mode::Tree);
 }
@@ -336,6 +334,11 @@ fn a_real_folders_gitignore_files_shape_the_tree() {
     go_files(&mut rig);
     click_row(&mut rig, "src");
     click_row(&mut rig, "src/gen");
+    // Ignored by the root's, a nested and an ignored folder's rules: left out of the tree.
+    let names = rows(&mut rig);
+    assert!(!names.iter().any(|n| n.trim() == "a.tmp" || n == "target"), "{names:?}");
+    assert!(names.contains(&"    keep.tmp".to_string()), "{names:?}");
+    rig.click("files-hidden");
     let files = files_panel(&mut rig);
     let flags: Vec<(String, bool)> = rig.cx.update(|cx| {
         files
@@ -351,6 +354,7 @@ fn a_real_folders_gitignore_files_shape_the_tree() {
         flags,
         [
             ("deep".to_string(), false),
+            (".gitignore".to_string(), false),
             ("a.tmp".to_string(), true),
             ("b.rs".to_string(), false),
             ("keep.tmp".to_string(), false),
@@ -790,13 +794,15 @@ fn error_toasts(rig: &mut Rig) -> Vec<String> {
 }
 
 #[core::prelude::v1::test]
-fn dot_files_are_left_out_of_the_tree_until_show_hidden_files_is_on_and_the_choice_is_kept() {
+fn dot_files_and_ignored_ones_are_left_out_of_the_tree_until_the_eye_is_on_and_the_choice_is_kept() {
     let mut rig = files_rig(MEDIUM);
     go_files(&mut rig);
     let names = rows(&mut rig);
     assert!(!names.contains(&".env".to_string()) && !names.contains(&".gitignore".to_string()));
-    // `node_modules` and `target` stay (ignored, dimmed), whatever their dots.
-    assert!(names.contains(&"node_modules".to_string()));
+    // What git ignores is left out too (CP11.9).
+    for ignored in ["node_modules", "target", "debug.log"] {
+        assert!(!names.contains(&ignored.to_string()), "{ignored}: {names:?}");
+    }
     // The listing itself still holds them: the filter is the tree's.
     assert_eq!(lists(&mut rig), [""]);
     assert!(!rig.state(|s| s.show_hidden));
@@ -804,6 +810,9 @@ fn dot_files_are_left_out_of_the_tree_until_show_hidden_files_is_on_and_the_choi
     rig.click("files-hidden");
     let names = rows(&mut rig);
     assert!(names.contains(&".env".to_string()) && names.contains(&".gitignore".to_string()));
+    for ignored in ["node_modules", "target", "debug.log"] {
+        assert!(names.contains(&ignored.to_string()), "{ignored}: {names:?}");
+    }
     assert_eq!(lists(&mut rig), [""], "nothing was read again");
     assert!(rig.state(|s| s.show_hidden), "kept in native-ui.json's state");
     rig.click("files-hidden");
@@ -834,6 +843,16 @@ fn a_file_opened_by_name_keeps_the_hidden_folder_it_is_in_on_the_screen() {
     assert!(
         !rows(&mut rig).contains(&".env".to_string()),
         "only what was asked for"
+    );
+    // A link into an ignored folder: the file is shown, its folders with it, nothing beside them.
+    open_link(&mut rig, "node_modules/left-pad/index.js", None);
+    let names = rows(&mut rig);
+    for shown in ["node_modules", "  left-pad", "    index.js"] {
+        assert!(names.contains(&shown.to_string()), "{shown}: {names:?}");
+    }
+    assert!(
+        !names.contains(&"target".to_string()) && !names.contains(&"debug.log".to_string()),
+        "{names:?}"
     );
 }
 

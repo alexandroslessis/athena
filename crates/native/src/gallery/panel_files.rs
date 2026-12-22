@@ -199,8 +199,8 @@ fn edit_cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
         .into_any_element()
 }
 
-/// The Files tab with "Show hidden files" off and on, a new file's name being typed, a rename, a
-/// cut entry (dimmed) and the question before a delete.
+/// The Files tab with "Show hidden and ignored files" off and on, a new file's name being typed, a
+/// rename, a cut entry (dimmed) and the question before a delete.
 pub static PANEL_FILES_EDIT: Story = Story {
     name: "panel-files-edit",
     title: "Right panel: files, hidden files and editing",

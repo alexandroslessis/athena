@@ -2,7 +2,9 @@
 //! that differ, each bar 700 px wide with the panel toggles and the caption buttons as in the
 //! app. `default`: a clean repository, a dirty one ahead and behind, no repository. `edge`: a
 //! title, project and branch far too long, a detached head with a missing folder, the title being
-//! renamed, and the narrow bar where the chips have left. t3code's two themes; references:
+//! renamed, and the narrow bar where the chips have left. `title-hover`, `title-focus` and
+//! `project-hover` (CP11.9): one bar with the pointer on the title (lit, its chevron), the keyboard
+//! on it, and the pointer on the project. t3code's two themes; references:
 //! `app-thread-dark.png` (the breadcrumb), `button-sidebar_toggle-hover.png` (the toggles).
 //!
 //! The headers live in the story window's element state (`use_keyed_state`), so their background
@@ -37,7 +39,22 @@ const fn at_rest(name: &'static str) -> State {
     }
 }
 
-const STATES: [State; 2] = [at_rest("default"), at_rest("edge")];
+const STATES: [State; 5] = [
+    at_rest("default"),
+    at_rest("edge"),
+    State {
+        name: "title-hover",
+        interaction: Interaction::Hover("header-title"),
+    },
+    State {
+        name: "title-focus",
+        interaction: Interaction::Focus("header-title"),
+    },
+    State {
+        name: "project-hover",
+        interaction: Interaction::Hover("header-project"),
+    },
+];
 
 /// One bar of a story.
 struct Bar {
@@ -74,6 +91,13 @@ fn info(model: &str, git: GitState) -> HeaderInfo {
 
 fn bars(state: &str) -> Vec<Bar> {
     match state {
+        "title-hover" | "title-focus" | "project-hover" => vec![Bar {
+            title: "Fix the sidebar width",
+            project: "athena",
+            info: info("qwen/qwen3-coder", repo("main", 0, 0, 0, 0, 0)),
+            room: MODEL_ROOM,
+            renaming: false,
+        }],
         "default" => vec![
             Bar {
                 title: "halo",

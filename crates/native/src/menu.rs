@@ -446,7 +446,7 @@ pub fn close(window: &mut Window, cx: &mut App) {
     layer.update(cx, |this, cx| this.close_menu(&menu, window, cx));
 }
 
-/// The open menu (tests).
+/// The open menu (whoever opened it can tell it is still theirs; tests).
 pub fn open_menu(window: &Window, cx: &App) -> Option<Entity<PopupMenu>> {
     Some(layer(window, cx)?.read(cx).open.as_ref()?.menu.clone())
 }

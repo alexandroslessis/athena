@@ -30,7 +30,7 @@ use crate::model::{
 };
 use crate::sidebar::data::{Op, Snapshot};
 use crate::testing::{Layout, draw, headless_app, layout, open_window};
-use crate::theme::ThemeChoice;
+use crate::theme::{DesignTheme as _, ThemeChoice};
 use crate::ui_state::UiState;
 use crate::workspace::Workspace;
 
@@ -97,17 +97,15 @@ fn rig_full(
     let mut state = UiState::default();
     state.sidebar.open = sidebar_open;
     state.details = details;
-    let handle = open_window(
-        &mut cx,
-        size(px(window.0), px(window.1)),
-        move |window, cx| cx.new(|cx| Workspace::with_model(state, None, root, window, cx)),
-    );
-    let workspace = cx
-        .update_window(handle.into(), |root, _, _| {
-            root.downcast::<Workspace>()
-                .expect("the root is the workspace")
-        })
-        .unwrap();
+    // In a Kit root, as in the app: the menu the title opens is one of its layers.
+    let mut made = None;
+    let slot = &mut made;
+    let handle = open_window(&mut cx, size(px(window.0), px(window.1)), |window, cx| {
+        let workspace = cx.new(|cx| Workspace::with_model(state, None, root, window, cx));
+        *slot = Some(workspace.clone());
+        cx.new(|cx| gpui_kit::component::Root::new(workspace, window, cx))
+    });
+    let workspace = made.expect("the workspace");
     let mut rig = Rig {
         cx,
         window: handle.into(),
@@ -201,13 +199,43 @@ impl Rig {
         self.settle();
     }
 
-    fn double_click(&mut self, name: &str) {
+    fn hover(&mut self, name: &str) {
         let at = self.layout().bounds(name).center();
         self.cx
-            .update_window(self.window, |_, window, cx| {
-                window.pointer_move(at, None, cx);
-                // The test helpers always say "one click": the second press says two.
-                for click_count in 1..=2 {
+            .update_window(self.window, |_, window, cx| window.pointer_move(at, None, cx))
+            .unwrap();
+        self.settle();
+    }
+
+    fn menu_open(&mut self) -> bool {
+        self.cx
+            .update_window(self.window, |_, window, cx| crate::menu::is_open(window, cx))
+            .unwrap()
+    }
+
+    /// Tabs until the keyboard is on the title.
+    fn focus_title(&mut self) {
+        for _ in 0..40 {
+            self.press("tab");
+            if self.title_focused() {
+                return;
+            }
+        }
+        panic!("Tab never reached the title");
+    }
+
+    fn title_focused(&mut self) -> bool {
+        self.layout().get("header-title").unwrap().focused == Some(true)
+    }
+
+    fn double_click(&mut self, name: &str) {
+        let at = self.layout().bounds(name).center();
+        // The test helpers always say "one click": the second press says two. A frame is drawn
+        // between the clicks, as in the app, so what the first one opened is on the screen.
+        for click_count in 1..=2 {
+            self.cx
+                .update_window(self.window, |_, window, cx| {
+                    window.pointer_move(at, None, cx);
                     window.dispatch_event(
                         MouseDownEvent {
                             button: MouseButton::Left,
@@ -229,10 +257,10 @@ impl Rig {
                         .to_platform_input(),
                         cx,
                     );
-                }
-            })
-            .unwrap();
-        self.settle();
+                })
+                .unwrap();
+            self.settle();
+        }
     }
 
     fn ops(&self) -> Vec<Op> {
@@ -335,7 +363,11 @@ fn the_header_sits_in_the_title_bar_at_three_sizes_with_the_sidebar_open_or_coll
             );
             assert!(b("header-sep").right() <= b("header-title").left(), "{ctx}");
             assert!(
-                b("header-title").right() <= b("header-actions-slot").left() + px(0.5),
+                b("header-title-text").right() <= b("header-title-chevron").left() + px(0.5),
+                "{ctx}"
+            );
+            assert!(
+                b("header-title-chevron").right() <= b("header-title").right() + px(0.5),
                 "{ctx}"
             );
             assert!(
@@ -445,7 +477,7 @@ fn settings_and_usage_sit_before_the_toggles_and_the_title_gives_way_first() {
             b("panel-toggles").right() <= b("caption-buttons").left() + px(0.5),
             "{ctx}"
         );
-        let title = l.get("header-title").unwrap();
+        let title = l.get("header-title-text").unwrap();
         assert!(
             title.text_width.unwrap() > title.bounds.size.width,
             "{ctx}: the title is cut, not the buttons"
@@ -527,8 +559,9 @@ fn very_long_titles_names_and_branches_never_overflow() {
             );
             assert!(claim >= 60. || room < 400., "{ctx}: {claim} in {room}");
 
+            // 180 px for the monogram and the name, as before, and 4 px of hover ground each side.
             assert!(
-                b("header-project").size.width.as_f32() <= 180. + 0.5,
+                b("header-project").size.width.as_f32() <= 188. + 0.5,
                 "{ctx}"
             );
             assert!(
@@ -537,7 +570,7 @@ fn very_long_titles_names_and_branches_never_overflow() {
             );
             // The 300-character title shows an ellipsis, not the whole: the text needs more
             // than the room it was given.
-            let title = l.get("header-title").unwrap();
+            let title = l.get("header-title-text").unwrap();
             assert!(
                 title.text_width.unwrap() > title.bounds.size.width,
                 "{ctx}: the long title is cut with an ellipsis"
@@ -778,7 +811,7 @@ fn a_thread_whose_details_cannot_be_read_still_has_its_title_and_menu() {
         .update(|cx| thread.read(cx).header_error().map(str::to_string));
     assert_eq!(error.as_deref(), Some("That thread no longer exists."));
     let l = rig.layout();
-    assert!(l.get("header-title").is_ok() && l.get("header-actions").is_ok());
+    assert!(l.get("header-title").is_ok() && l.get("header-title-chevron").is_ok());
     l.check().inside("thread-header", "titlebar").assert();
 }
 
@@ -789,6 +822,7 @@ fn a_double_click_on_the_title_opens_the_field_and_enter_renames_like_the_sideba
     let mut rig = rig(MEDIUM, true);
     rig.double_click("header-title");
     assert!(rig.header(|h, _, _| h.renaming()));
+    assert!(!rig.menu_open(), "the second click took the first one's menu down");
     let l = rig.layout();
     assert!(l.get("header-title-field").is_ok() && l.get("header-title").is_err());
     l.check()
@@ -1055,18 +1089,90 @@ fn a_failed_branch_is_a_notice_in_the_thread() {
     );
 }
 
-/// A click on the chevron opens the dropdown with the entries.
+/// CP11.9: the title is one button. Hovering it lights it and shows its chevron, and neither the
+/// title, its text nor the project moves for it; the project lights the same way.
 #[core::prelude::v1::test]
-fn the_chevron_opens_the_menu() {
+fn hovering_the_title_or_the_project_lights_it_and_moves_nothing() {
     let mut rig = rig(MEDIUM, true);
-    let before = rig.layout().dump().entries.len();
-    rig.click("header-actions");
+    let rest = rig.layout();
+    assert!(!rest.get("header-title-chevron").unwrap().visible, "no chevron at rest");
+    let palette = rig.cx.update(|cx| cx.design_theme().palette);
+    let names = ["header-project", "header-sep", "header-title", "header-title-text", "header-title-chevron"];
+    let at_rest = names.map(|name| rest.bounds(name));
+    for hovered in ["header-title", "header-project"] {
+        rig.hover(hovered);
+        let l = rig.layout();
+        assert_eq!(names.map(|name| l.bounds(name)), at_rest, "{hovered}: nothing shifts");
+        l.check().background(hovered, palette.accent.hsla()).assert();
+        assert_eq!(
+            l.get("header-title-chevron").unwrap().visible,
+            hovered == "header-title"
+        );
+    }
+    rig.layout()
+        .check()
+        .text_color("header-project", palette.foreground.hsla())
+        .assert();
+}
+
+/// The project's name starts a new thread in it, by a click and by the keyboard.
+#[core::prelude::v1::test]
+fn the_projects_name_starts_a_new_thread_in_it() {
+    let draft = |rig: &mut Rig| matches!(rig.selected(), Selection::Draft(_));
+    let mut rig = rig(MEDIUM, true);
+    rig.click("header-project");
+    assert!(draft(&mut rig), "the new-thread screen");
+    rig.open("t1");
+    // The keyboard: Tab to the name (before the title), then Enter.
+    for _ in 0..40 {
+        rig.press("tab");
+        if rig.layout().get("header-project").unwrap().focused == Some(true) {
+            break;
+        }
+    }
+    rig.press("enter");
+    assert!(draft(&mut rig), "Enter on the focused name");
+}
+
+/// A click on the title opens the thread's actions under it; another closes them without opening
+/// them again.
+#[core::prelude::v1::test]
+fn a_click_on_the_title_opens_the_menu_and_a_second_closes_it() {
+    let mut rig = rig(MEDIUM, true);
+    rig.click("header-title");
+    assert!(rig.menu_open());
     let l = rig.layout();
-    let text = l.dump().to_text();
-    assert!(
-        l.dump().entries.len() > before,
-        "the dropdown adds elements: {text}"
-    );
+    let (title, menu) = (l.bounds("header-title"), l.bounds("context-menu"));
+    assert!((menu.left() - title.left()).abs() <= px(1.), "{menu:?} under {title:?}");
+    assert!((menu.top() - title.bottom() - px(4.)).abs() <= px(1.), "{menu:?} under {title:?}");
+    assert!(l.get("header-title-chevron").unwrap().visible, "the chevron while the menu is up");
+    assert!(!rig.header(|h, _, _| h.renaming()));
+    rig.click("header-title");
+    assert!(!rig.menu_open(), "the second click closes it");
+    rig.click("header-title");
+    assert!(rig.menu_open(), "and the third opens it again");
+    rig.press("escape");
+    assert!(!rig.menu_open());
+}
+
+/// The keyboard reaches the title: Enter opens the menu, whose first entry (Rename) opens the
+/// field, and Escape gives the keyboard back to the title.
+#[core::prelude::v1::test]
+fn the_keyboard_opens_the_titles_menu_and_uses_it() {
+    let mut rig = rig(MEDIUM, true);
+    rig.focus_title();
+    assert!(rig.layout().get("header-title-chevron").unwrap().visible);
+    rig.press("enter");
+    assert!(rig.menu_open());
+    rig.press("escape");
+    assert!(!rig.menu_open());
+    assert!(rig.title_focused(), "the keyboard is back on the title");
+    rig.press("space");
+    assert!(rig.menu_open());
+    rig.press("down");
+    rig.press("enter");
+    assert!(rig.header(|h, _, _| h.renaming()), "Rename thread, from the keyboard");
+    assert!(rig.layout().get("header-title-field").is_ok());
 }
 
 // --- export --------------------------------------------------------------------------------------
@@ -2913,6 +3019,8 @@ mod details {
         let mut rig = rig_python(branch_info().git, |_, _| {});
         assert_eq!(python_label(&mut rig), "Python environment Python 3.12.7 (athena; uv)");
         let l = rig.layout();
+        // Its icon is the Python logo (CP11.9).
+        l.check().inside("logo:python", "details-python").assert();
         let mut check = l.check();
         check.inside("details-python", "details-git");
         check.assert();

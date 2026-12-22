@@ -144,8 +144,8 @@ pub struct UiState {
     /// The height of the diff tab's file list, dragged by the divider under it (`None`: as tall as
     /// its rows, up to seven).
     pub diff_list: Option<f32>,
-    /// The Files tab shows dot-files and dot-folders too (its "Show hidden files" button,
-    /// CP10.11); off by default.
+    /// The Files tab shows dot-files and ignored entries too (its "Show hidden and ignored
+    /// files" button, CP10.11 and CP11.9); off by default.
     pub show_hidden: bool,
     /// Open threads as tabs over the thread (Settings ▸ General ▸ "Show threads as tabs",
     /// CP11.5); off by default.

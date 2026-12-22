@@ -294,6 +294,16 @@ impl Ignores {
     }
 }
 
+/// Whether `dir` (canonical), or a folder above it below `root`, is ignored.
+fn inside_ignored(root: &Path, dir: &Path) -> bool {
+    dir.ancestors()
+        .take_while(|a| *a != root && a.starts_with(root))
+        .any(|a| {
+            a.parent()
+                .is_some_and(|parent| Ignores::for_dir(root, parent).ignored(a, true))
+        })
+}
+
 // --- a folder's entries ---------------------------------------------------------------------------
 
 /// One entry of a folder.
@@ -352,6 +362,9 @@ pub struct Listing {
 pub fn list_dir(root: &Path, rel: &str, inherit_ignored: bool) -> Result<Listing, Refused> {
     let at = locate(root, rel)?;
     let read = std::fs::read_dir(&at.abs).map_err(|e| io_refusal(&e, rel))?;
+    // A folder asked for by path (a link into `target`) may be listed before its parent said it
+    // is ignored: what is in it must still count as ignored.
+    let inherit_ignored = inherit_ignored || inside_ignored(&at.root, &at.abs);
     let ignores = if inherit_ignored {
         Ignores::default()
     } else {
@@ -958,9 +971,12 @@ pub(crate) mod tests {
         let dir = project();
         let inside = list_dir(dir.path(), "target", true).unwrap();
         assert_eq!(names(&inside), [("debug".to_string(), true, true)]);
-        // Without the flag nothing in it matches a pattern (the folder's own name did).
+        // Without the flag too: the folder asked for is itself ignored (CP11.9), though no
+        // pattern matches its entries.
         let plain = list_dir(dir.path(), "target", false).unwrap();
-        assert!(!plain.entries[0].ignored);
+        assert!(plain.entries[0].ignored);
+        let deeper = list_dir(dir.path(), "target/debug", false).unwrap();
+        assert!(deeper.entries.iter().all(|e| e.ignored));
     }
 
     #[core::prelude::v1::test]

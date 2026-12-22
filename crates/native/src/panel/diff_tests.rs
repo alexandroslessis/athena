@@ -67,7 +67,7 @@ impl Rig {
         self.settle();
     }
 
-    fn press(&mut self, keys: &str) {
+    pub(super) fn press(&mut self, keys: &str) {
         self.cx
             .update_window(self.window, |_, window, cx| window.press(keys, cx))
             .unwrap();

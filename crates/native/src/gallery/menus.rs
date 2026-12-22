@@ -1,6 +1,6 @@
 //! The right-click menus and the selection in tool content (CP8.6). `context-menus`: the menu as
 //! each target gets it (`crate::menu`): selected text, a message with a selection, the file view
-//! and a text field with nothing selected (their greyed entries), the terminal.
+//! and a text field with nothing selected (their greyed entries).
 //! `tool-selection`: a selection across a card's command and its output, and into a diff-like
 //! second line (`crate::select`). t3code's two themes.
 //!
@@ -31,12 +31,11 @@ const fn at_rest(name: &'static str) -> State {
     }
 }
 
-const MENU_STATES: [State; 5] = [
+const MENU_STATES: [State; 4] = [
     at_rest("selection"),
     at_rest("message"),
     at_rest("file"),
     at_rest("field"),
-    at_rest("terminal"),
 ];
 
 pub const CONTEXT_MENUS: Story = Story {
@@ -59,8 +58,7 @@ fn items(name: &str, cx: &mut App) -> Vec<Item> {
             copy_path: nothing.clone(),
             open_in_editor: Some(nothing),
         }),
-        "field" => menu::field_items(false, true, true, cx.focus_handle()),
-        _ => menu::terminal_items(None, nothing),
+        _ => menu::field_items(false, true, true, cx.focus_handle()),
     }
 }
 

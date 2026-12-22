@@ -21,7 +21,6 @@ mod panel_files;
 mod settings;
 mod sidebar;
 mod tabs;
-mod terminal;
 mod usage;
 mod welcome;
 #[cfg(all(test, feature = "snapshots"))]
@@ -206,8 +205,6 @@ register_stories![
     athena::ATHENA_LEARNED,
     usage::USAGE_PAGE,
     welcome::WELCOME_PAGE,
-    terminal::TERMINAL,
-    terminal::PANEL_TERMINAL,
 ];
 
 /// One story in one state, on the theme's background: the root view of a snapshot window, and

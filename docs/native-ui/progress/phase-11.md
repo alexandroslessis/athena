@@ -1363,3 +1363,177 @@ shell can otherwise run the neighbour.
 - **For the user to try:** right-click a file, a folder and the empty part of the tree, "Open in
   default app": the file opens in its app, the folder in Explorer; a file with no association
   shows Windows' "open with" question; `Ctrl+Shift+Enter` on a selected row does the same.
+
+## CP11.6 — Remove the terminal pane
+Model: Sonnet 5.6, effort high (subagent)
+
+### What changed
+
+1. **Deleted:** the native crate's terminal module and its gallery story, `athena_core`'s terminal
+   module, their tests, and the four `terminal*` / `panel-terminal*` baselines. With them: the
+   panel's Terminal tab and its chooser entry; the whole bottom drawer (it held only terminals:
+   its title bar toggle, drag handle, sizes and `MAIN_MIN_HEIGHT`; `TOGGLES_WIDTH` 137 to 105);
+   the `Backend` terminal methods and the fixture's scripted shells; the app's end-the-shells at
+   quit; the tree menu's "Open in terminal"; the terminal's right-click menu; the `/terminal` app
+   command (it only ran `terminal.toggle`); `python_terminal_lines`, `Shell::Cmd` and
+   `Shell::of_program` (cmd was only ever the panel's shell); the four `terminal_*` theme tokens
+   and the Zed theme `players` mapping that filled two of them.
+2. **Keys:** `terminal.toggle` and the terminal key contexts are gone; `Ctrl+J`, ``Ctrl+` `` and
+   `Alt+F12` are free.
+3. **Crates:** `portable-pty` and `alacritty_terminal` are out, and core's
+   `Win32_System_Diagnostics_ToolHelp` feature. `Cargo.lock` only loses packages (the other changed
+   lines drop version suffixes that are no longer ambiguous). `THIRD_PARTY_NOTICES.md` and
+   `vendor/SOURCES.md` follow. `cargo tree` shows neither crate nor `vte`.
+4. **Old `native-ui.json`:** the `drawer` entry is ignored and not written back; every other
+   setting is kept (`an_old_file_with_the_terminal_drawer_open_keeps_everything_else`). The right
+   panel's tab was never stored, so there is no terminal tab entry to drop.
+5. **Docs:** the user guide, README, FEATURES, GAPS, TESTING, PITFALLS, ARCHITECTURE,
+   CONVENTIONS, the athena skill, AGENTS.md, the native UI README and PHASES.md.
+
+### Tests
+
+- New: the old-file test above; `the_strip_and_the_chooser_offer_files_and_diff_only`; the three
+  freed keys change nothing (`workspace_tests.rs`, `keymap.rs`). Drawer and terminal tests removed
+  or trimmed. `settings_and_usage_sit_before_the_toggles_...` changed: with the toggle's 32 px
+  back, Usage now stays at 640 x 480 with the default sidebar; a case with the sidebar dragged to
+  300 px still covers it being dropped.
+- `cargo build --workspace --all-targets --locked`: ok, no warnings (one unlocked build first).
+- `cargo test --locked`: `athena` 1039 passed, 4 ignored; `athena_core` 308 passed; `athena_tools`
+  433 passed; `athena_runtime --test turns` 264 passed; `athena-acp` 90 and 68 passed.
+- `athena_tools`' `sandbox::tests::msys_programs_do_not_start_at_low` failed in runs started from
+  PowerShell with no Git Bash running and passed with one running (docs/PITFALLS.md, "Git Bash
+  does not start at Low"): the test assumes an unsandboxed MSYS program is up. `crates/tools` is
+  untouched.
+- `check-names.ps1` and `check-docs.ps1`: ok. `scripts/native/check.ps1`: FAILED on the snapshots
+  below (and, on that run, on the header test above, fixed after it; `cargo test -p athena` then
+  passed. The snapshots were not rendered again after that test-only and comment edit).
+- Not run: `a11y-check.ps1`, the live checks in `scripts/perf/`, clippy, the installer build.
+
+### Snapshot differences (not accepted)
+
+25 images, all in `C:\Users\alexandros\repos\athena-n11\target\claude\snapshots\`, each as
+`<name>.diff.png` and `<name>.actual.png`:
+
+| Names | What should differ |
+|---|---|
+| `tokens-swatches-light`, `-dark` | four terminal tokens gone |
+| `panel-t3-light`, `-dark` | the sample pane's title "Terminal" is now "Output" |
+| `tooltip-t3-light`, `-dark` | the sample is "Toggle right panel (Ctrl+Alt+B)" |
+| `context-menus-t3-light`, `-dark` | the terminal's menu is gone (narrower image) |
+| `tree-menus-t3-light`, `-dark` | no "Open in terminal" (1104 to 1044 high) |
+| `title-bar-t3-light`, `-dark`; `thread-header-t3-light`, `-dark` | no drawer toggle |
+| `app-frame-t3-light`, `-t3-dark`, `-delta` | no toggle; "panels open" has no drawer (many more pixels differ in t3 dark, whose drawer was black) |
+| `app-frame-tabs-t3-light`, `-dark` | no toggle |
+| `settings-modal-t3-light`, `-dark`; `settings-modal-narrow-t3-light`, `-dark` | no toggle behind the modal; the Code text hint no longer says "terminal" |
+| `composer-commands-t3-light`, `-dark` | no `/terminal` row |
+
+### For the reviewer
+
+- The "+" chooser now offers only Files and Diff, which are always in the strip, so it does
+  nothing the strip does not. Kept because the plan removes only the terminal's entry; removing
+  the button and chooser is a small follow-up if wanted. `Tabs` lost `close` and `activate`.
+- Judgements beyond the plan's list, all "served only them": `Shell::Cmd` / `of_program`, the
+  theme tokens and `players`, `/terminal`.
+- `design::panel::Edge::Top` is now used only by the gallery's `panel` story. Left in.
+- Check that nothing of the agent's shell went: `crates/tools` has no change; in
+  `python_env/` only the panel's lines and the cmd branches went.
+- `IconName::Terminal` / `SquareTerminal` stay (builtin commands, command cards).
+- Native files were not run through rustfmt (the crate is not clean at the base).
+
+### Checklist for the user
+
+Rebuild and restart your app first.
+
+1. The title bar has Settings, Usage, a divider and the right panel toggle (and details with a
+   thread open): no bottom drawer button.
+2. Press `Ctrl+J`, ``Ctrl+` `` and `Alt+F12`: nothing happens.
+3. Open the right panel: **Diff** and **Files** only; **+** offers Files and Diff.
+4. Right-click a folder in Files: no "Open in terminal".
+5. Type `/term` in the message box: no `terminal` command is offered.
+6. Ask the agent to run `dir`: the command card still runs and shows its output.
+7. In a Python project with a picked environment, ask the agent to print `sys.prefix`: it is the
+   environment's folder.
+8. Your sidebar width, theme, text sizes and tabs are as before, also if the drawer was open when
+   you last closed the app.
+
+### Visual check (Sonnet 5.6)
+
+The actuals (10:58 to 11:02) are older than the last edits to `workspace.rs` and `thread/header_tests.rs` (11:07), the test-only and comment edit noted under Tests.
+
+- `tokens-swatches-light`: expected — fourth column: the four terminal swatches are gone, the two scrollbar ones move up.
+- `tokens-swatches-dark`: expected — fourth column: the four terminal swatches are gone, the two scrollbar ones move up.
+- `panel-t3-light`: expected — third sample's title reads "Output"; nothing else differs.
+- `panel-t3-dark`: expected — third sample's title reads "Output"; nothing else differs.
+- `tooltip-t3-light`: expected — second tooltip's text is now the right panel one; same place.
+- `tooltip-t3-dark`: expected — second tooltip's text is now the right panel one; same place.
+- `context-menus-t3-light`: expected — the fifth (terminal) menu at the right is gone; the other four are unchanged.
+- `context-menus-t3-dark`: expected — the fifth (terminal) menu at the right is gone; the other four are unchanged.
+- `tree-menus-t3-light`: expected — "Open in terminal" gone from the three folder menus; the rows below move up, separators intact.
+- `tree-menus-t3-dark`: expected — "Open in terminal" gone from the three folder menus; the rows below move up, separators intact.
+- `title-bar-t3-light`: expected — drawer button gone left of the right panel toggle in all five bars.
+- `title-bar-t3-dark`: expected — drawer button gone left of the right panel toggle in all five bars.
+- `thread-header-t3-light`: expected — drawer button gone in all rows; the long first row re-truncates into the freed width.
+- `thread-header-t3-dark`: expected — drawer button gone in all rows; the long first row re-truncates into the freed width.
+- `app-frame-t3-light`: expected — top right: Settings, Usage and divider shift right, drawer button gone; "panels open": no drawer, the empty-state text centres in the full height.
+- `app-frame-t3-dark`: expected — top right: Settings, Usage and divider shift right, drawer button gone; "panels open": no drawer, the empty-state text centres in the full height.
+- `app-frame-delta`: expected — top right: Settings, Usage and divider shift right, drawer button gone; "panels open": no drawer, the empty-state text centres in the full height.
+- `app-frame-tabs-t3-light`: expected — top right: Settings, Usage, divider and details shift right, drawer button gone.
+- `app-frame-tabs-t3-dark`: expected — top right: Settings, Usage, divider and details shift right, drawer button gone.
+- `settings-modal-t3-light`: expected — drawer button gone behind the modal; the Code text hint no longer says "terminal".
+- `settings-modal-t3-dark`: expected — drawer button gone behind the modal; the Code text hint no longer says "terminal".
+- `settings-modal-narrow-t3-light`: expected — drawer button gone behind the modal (the hint is below the fold).
+- `settings-modal-narrow-t3-dark`: expected — drawer button gone behind the modal (the hint is below the fold).
+- `composer-commands-t3-light`: expected — `/terminal` row gone; the popup is one row shorter, still anchored above the composer.
+- `composer-commands-t3-dark`: expected — `/terminal` row gone; the popup is one row shorter, still anchored above the composer.
+
+### Review (Opus 5.6)
+
+Verdict: **accepted**, with the small fixes below. `main` had not moved; no merge. `/code-review high`
+reported no findings; the pass below is by hand, over the whole diff.
+
+The review focus:
+
+- **The agent's shell is whole.** `crates/tools`, `crates/runtime`, `crates/agent` and `crates/acp`
+  have no change, and `cargo tree -p athena_tools` (packages and features) is the same as at the
+  base. The agent's activation is built from `Shell::Bash` and `Shell::PowerShell` only
+  (`python_env/mod.rs`), the two shells its commands run in; `Shell::Cmd` and `of_program` had no
+  caller but the panel's terminal.
+- **Leftovers.** Searched code, comments, docs, scripts, the installer and the `athena` skill for the
+  drawer, the tab, the keys, the crates, the removed names and the deleted paths. One stale comment
+  was left (below). What still says "drawer" is the composer's (approvals, `@` and `/`), t3code's
+  reference images, or the notes that the pane was removed.
+- **Crates.** `cargo tree --workspace --target all -e all` has no `portable-pty`,
+  `alacritty_terminal` or `vte`; `Cargo.lock` only loses packages.
+- **Old `native-ui.json`.** `UiState::load` reads each known key on its own, so `drawer` is never
+  looked at and the next save leaves it out; the test covers both and every other setting. The
+  panel's tab was never stored (checked in the base's `ui_state.rs`), so there is no tab entry.
+
+The extras beyond the plan, all kept: `Shell::Cmd` / `of_program`, the four theme tokens, the Zed
+`players` mapping (it only filled two of those tokens; a theme file that has `players` still loads,
+the key is ignored) and `/terminal` served only the pane. Usage staying at 640 x 480 is the header
+rule unchanged with 32 px more room, not a new rule; `TOGGLES_WIDTH` 105 adds up and is asserted.
+
+Fixed (comments and layout of the code only, no behaviour):
+
+- `keyboard_tests.rs`: its header still said the terminal keeps Tab and is left with F6.
+- `panel/mod.rs`: `show_tab` was documented as for stories; the strip's clicks use it now.
+- `keymap.rs`: redundant parentheses left by the dropped `Terminal` condition. Stray blank lines in
+  `panel/mod.rs`, `workspace_tests.rs` and `menu_tests.rs`.
+
+`msys_programs_do_not_start_at_low` does not depend on this diff: on an untouched copy of the base
+commit it fails with no Git Bash running and passes with one. The test assumes an unsandboxed MSYS
+program is up (docs/PITFALLS.md); left as it is, outside this checkpoint.
+
+Snapshots: `check.ps1` was run again after the last edits. The differences are the same 25, and each
+`.actual.png` is byte for byte the image the visual check judged expected, so all 25 are accepted.
+
+Tests: `cargo build --workspace --all-targets --locked` ok; `athena` 1039 passed, `athena_core` 308,
+`athena_tools` 433 (with a Git Bash running), `athena_runtime --test turns` 264, `athena-acp` 90 and
+68; `check.ps1`: all ok with the accepted snapshots. Not run: `a11y-check.ps1`, the live checks, the installer.
+
+Left for the user:
+
+- **The "+" button and its chooser** offer only Files and Diff, which are always in the strip. The
+  plan removes only the terminal's entry, so they stay; removing them is a small follow-up if wanted.
+- `Edge::Top` of `design::panel` is used only by the gallery now. Kept: a pane's edge is part of the
+  design layer, and it costs nothing.

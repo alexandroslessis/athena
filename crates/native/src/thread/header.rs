@@ -2,8 +2,8 @@
 //! breadcrumb in the topbar, next to the panel toggles and the caption buttons (`app-thread-dark.png`:
 //! the project's monogram and name, a slash, the thread's title), not a row of the thread area, so
 //! this is the title bar's middle ([`crate::titlebar::TitleBar::header`]), and the panel toggles
-//! it already has are the toggles (they live in the workspace: they work the right panel and the
-//! drawer there, and show their shortcuts in their tooltips, from [`crate::keymap`]). Since CP10.9 the
+//! it already has are the toggles (they live in the workspace: they work the right panel there,
+//! and show their shortcuts in their tooltips, from [`crate::keymap`]). Since CP10.9 the
 //! workspace also puts **Settings and Usage** at the right of the bar, before a thin divider and the
 //! toggles, with a thread open or not (so Settings stays reachable on the welcome page and the empty
 //! window); the frame subtracts their width from the room it tells this header, so the title is cut

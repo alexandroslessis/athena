@@ -152,7 +152,7 @@ pub static ICON_BUTTON: Story = Story {
     themes: Themes::T3,
     states: &ICON_STATES,
     render: |state, _, _| {
-        button::icon_button("button", IconName::PanelBottom, "Toggle terminal drawer")
+        button::icon_button("button", IconName::PanelBottom, "Toggle bottom panel")
             .variant(Variant::Ghost)
             .size(Size::Sm)
             .selected(state.name == "selected")
@@ -301,7 +301,7 @@ pub static PANEL: Story = Story {
         let panel = match state.name {
             "card" => Panel::card("panel").title("Details"),
             "pane-left" => Panel::pane("panel", Edge::Left).title("Changes"),
-            _ => Panel::pane("panel", Edge::Top).title("Terminal"),
+            _ => Panel::pane("panel", Edge::Top).title("Output"),
         };
         div()
             .w(px(260.))
@@ -381,8 +381,8 @@ pub static TOOLTIP: Story = Story {
     states: &TOOLTIP_STATES,
     render: |state, _, _| match state.name {
         "text" => Tooltip::new("Toggle sidebar").into_any_element(),
-        _ => Tooltip::new("Toggle terminal drawer")
-            .shortcut("Ctrl+J")
+        _ => Tooltip::new("Toggle right panel")
+            .shortcut("Ctrl+Alt+B")
             .into_any_element(),
     },
 };

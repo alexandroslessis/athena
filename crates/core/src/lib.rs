@@ -77,7 +77,6 @@ mod settings_tests;
 pub mod skills;
 pub mod staging;
 pub mod stream;
-pub mod terminal;
 pub mod toolsets;
 pub mod transcript;
 pub mod turns;

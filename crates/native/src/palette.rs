@@ -696,7 +696,6 @@ mod tests {
                 "New thread",
                 "Toggle sidebar",
                 "Toggle right panel",
-                "Toggle terminal drawer",
                 "Go to file",
                 "Cycle theme",
                 "Focus next region",

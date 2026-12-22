@@ -15,8 +15,7 @@
 //! most recent order, `Ctrl+W` closes the tab, `Ctrl+Shift+T` reopens the last closed one (all
 //! four in [`crate::keymap::COMMANDS`]), and `Alt+2` to `Alt+9` show the second to the ninth tab
 //! (here, [`KEYS`]). `Alt+1` is not taken: it is "Show project files" (JetBrains' key, CP8.2), so
-//! the first tab has no `Alt` key. In a terminal the four commands' keys and `Alt+2` to `Alt+9`
-//! go to the shell, and `Ctrl+Shift+T` stays the terminal's "New terminal".
+//! the first tab has no `Alt` key.
 //!
 //! t3code: none (t3code has no tabs; Zed's `workspace` `pane.rs` and `ui` `tab.rs` / `tab_bar.rs`
 //! were read for the behaviour and the sizes, not copied: they are GPL).

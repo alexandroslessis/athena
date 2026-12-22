@@ -71,7 +71,6 @@ use crate::thread::composer::data::{
 };
 use crate::thread::composer::mention::{CommandOrigin, CommandSpec, Suggestion};
 use crate::thread::data::{Attachment, FileChip, HistoryItem, HistoryPage, items_from_entries, page};
-use crate::terminal::{fixture::FixturePty, session::Pty};
 use athena_core::git::{Branches, DeleteError};
 use athena_core::python_env::api::{PythonMenu, PythonResolved, PythonRow};
 use athena_core::python_env::{Scope as PythonScope, Toolchain};
@@ -505,30 +504,6 @@ pub trait Backend: Send + Sync + 'static {
     fn project_delete(&self, _session: &str, _path: &str) -> Result<(), String> {
         Err("Writing files is not available here.".to_string())
     }
-    /// [`Self::terminal_spawn`] in the folder `dir` of the thread's folder ("Open in terminal" on
-    /// a folder of the tree); the same rules as the view.
-    fn terminal_spawn_in(
-        &self,
-        session: &str,
-        _dir: &str,
-        cols: u16,
-        rows: u16,
-    ) -> Result<Arc<dyn Pty>, String> {
-        self.terminal_spawn(session, cols, rows)
-    }
-    /// Starts a shell of `cols` × `rows` in thread `session`'s folder (the terminal, CP6.3). The
-    /// core picks the program (PowerShell 7, Windows PowerShell, else `COMSPEC`) and its
-    /// environment (`athena_core::terminal`).
-    fn terminal_spawn(
-        &self,
-        _session: &str,
-        _cols: u16,
-        _rows: u16,
-    ) -> Result<Arc<dyn Pty>, String> {
-        Err("There is no terminal here.".to_string())
-    }
-    /// Ends every shell and what each started (the app is quitting).
-    fn terminals_close_all(&self) {}
     /// The editor "open in editor" starts from now on (Settings ▸ General, CP7.1; the model calls
     /// it when the backend is attached and whenever the user picks another).
     fn set_editor(&self, _editor: Editor) {}
@@ -891,9 +866,6 @@ pub struct CoreBackend {
     picked: PickedRoutes,
     /// The base each session's latest turn started from (shared with the hooks).
     bases: TurnBases,
-    /// The terminals' shells (a standalone type: `Core` does not hold them). The app shares it so
-    /// it can end every shell after its event loop returns.
-    terminals: Arc<athena_core::terminal::Terminals>,
     /// The editor "open in editor" starts (Settings ▸ General).
     editor: Mutex<Editor>,
     /// The largest attachments taken.
@@ -903,18 +875,6 @@ pub struct CoreBackend {
 }
 
 impl CoreBackend {
-    /// Types the thread's Python environment's activation into a new terminal (CP11.4, as Zed's
-    /// terminal does): one line, run by the shell when it is ready (the input waits in the
-    /// console). Nothing when none is chosen or the shell has no script for it.
-    fn activate_python(&self, session: &str, pty: &dyn Pty) {
-        let lines = self.core.python_terminal_lines(session, &pty.name());
-        if lines.is_empty() {
-            return;
-        }
-        let joiner = if pty.name().to_lowercase().starts_with("cmd") { " & " } else { "; " };
-        pty.write(format!("{}\r", lines.join(joiner)).as_bytes());
-    }
-
     /// The thread's folder, for the branch calls: one on disk, and not a scratch folder (git
     /// would find whatever repository lies above the data folder, as in [`Backend::checkout`]).
     fn repo_folder(&self, session: &str) -> Result<PathBuf, String> {
@@ -952,21 +912,12 @@ impl CoreBackend {
             editor: Mutex::default(),
             limits: Mutex::default(),
             copies: Default::default(),
-            terminals: Arc::new(athena_core::terminal::Terminals::new(env!(
-                "CARGO_PKG_VERSION"
-            ))),
         }
     }
 
     /// Takes attachments up to `limits` instead of the defaults.
     pub fn set_attach_limits(&self, limits: attach::Limits) {
         *self.limits.lock().unwrap_or_else(|e| e.into_inner()) = limits;
-    }
-
-    /// Uses `terminals` for the shells (the app keeps a handle to end them at quit).
-    pub fn with_terminals(mut self, terminals: Arc<athena_core::terminal::Terminals>) -> Self {
-        self.terminals = terminals;
-        self
     }
 
     /// The provider a prompt of `session` goes to: `--dev-provider`'s, else the session's own.
@@ -1932,19 +1883,6 @@ impl Backend for CoreBackend {
         self.core.file_delete(session, path).map_err(|e| e.message())
     }
 
-    fn terminal_spawn_in(
-        &self,
-        session: &str,
-        dir: &str,
-        cols: u16,
-        rows: u16,
-    ) -> Result<Arc<dyn Pty>, String> {
-        let folder = panel_backend::project_folder(&self.core, session, dir)?;
-        let pty = crate::terminal::session::spawn_core(&self.terminals, &folder, cols, rows)?;
-        self.activate_python(session, pty.as_ref());
-        Ok(pty)
-    }
-
     fn open_folder(&self, session: &str, editor: Option<Editor>) -> Result<String, String> {
         let editor = editor
             .unwrap_or_else(|| self.editor.lock().unwrap_or_else(|e| e.into_inner()).clone());
@@ -2032,28 +1970,6 @@ impl Backend for CoreBackend {
         )))
     }
 
-    fn terminal_spawn(
-        &self,
-        session: &str,
-        cols: u16,
-        rows: u16,
-    ) -> Result<Arc<dyn Pty>, String> {
-        let record = self
-            .core
-            .runtime()
-            .store()
-            .session(session)
-            .map_err(|e| format!("{e:#}"))?
-            .ok_or_else(|| "This thread is not in the store.".to_string())?;
-        let pty = crate::terminal::session::spawn_core(&self.terminals, &record.cwd, cols, rows)?;
-        self.activate_python(session, pty.as_ref());
-        Ok(pty)
-    }
-
-    fn terminals_close_all(&self) {
-        self.terminals.close_all();
-    }
-
     fn answer(&self, prompt_id: &str, answer: &Answer) -> Result<bool, String> {
         use athena_tools::approval::ApprovalChoice;
         Ok(match answer {
@@ -2125,12 +2041,6 @@ pub struct FixtureBackend {
     diffs: Mutex<crate::panel::fixture::FixtureDiffs>,
     /// The Files tab's project: what it answers, and what was asked of it.
     project: Mutex<crate::panel::fixture_files::FixtureFiles>,
-    /// The terminals' scripted shells, in the order they were started.
-    ptys: Mutex<Vec<Arc<FixturePty>>>,
-    /// A terminal start that fails with this message.
-    terminal_failure: Mutex<Option<String>>,
-    /// Terminals start as scripted, silent shells.
-    quiet_terminals: std::sync::atomic::AtomicBool,
     /// The editor the model handed over, and each editor a file was opened with.
     editor: Mutex<Editor>,
     editors_used: Mutex<Vec<Editor>>,
@@ -2258,9 +2168,6 @@ impl FixtureBackend {
             answered_asks: Mutex::default(),
             diffs: Mutex::new(crate::panel::fixture::FixtureDiffs::sample()),
             project: Mutex::new(crate::panel::fixture_files::FixtureFiles::sample()),
-            ptys: Mutex::default(),
-            terminal_failure: Mutex::default(),
-            quiet_terminals: std::sync::atomic::AtomicBool::new(false),
             editor: Mutex::default(),
             editors_used: Mutex::default(),
             folder_ops: Mutex::default(),
@@ -2475,25 +2382,6 @@ impl FixtureBackend {
     /// The Files tab's fake project (what it answers, what was asked of it).
     pub fn project(&self) -> std::sync::MutexGuard<'_, crate::panel::fixture_files::FixtureFiles> {
         self.project.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    /// The terminals' scripted shells started so far.
-    pub fn ptys(&self) -> Vec<Arc<FixturePty>> {
-        self.ptys.lock().unwrap_or_else(|e| e.into_inner()).clone()
-    }
-
-    /// Terminals start silent (no greeting, no echo: stories put their own content in).
-    pub fn quiet_terminals(&self) {
-        self.quiet_terminals
-            .store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-
-    /// Makes the next terminal starts fail with `message` (`None`: they work).
-    pub fn fail_terminals(&self, message: Option<&str>) {
-        *self
-            .terminal_failure
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) = message.map(str::to_string);
     }
 
     /// The models a fixture offers: two providers, a handful of models.
@@ -3559,17 +3447,6 @@ impl Backend for FixtureBackend {
         self.project().delete(path)
     }
 
-    fn terminal_spawn_in(
-        &self,
-        session: &str,
-        dir: &str,
-        cols: u16,
-        rows: u16,
-    ) -> Result<Arc<dyn Pty>, String> {
-        self.project().terminal_in(dir);
-        self.terminal_spawn(session, cols, rows)
-    }
-
     fn project_open(
         &self,
         session: &str,
@@ -3710,38 +3587,6 @@ impl Backend for FixtureBackend {
 
     fn settings(&self) -> Option<Arc<dyn SettingsApi>> {
         Some(self.settings.clone())
-    }
-
-    fn terminal_spawn(
-        &self,
-        _session: &str,
-        cols: u16,
-        rows: u16,
-    ) -> Result<Arc<dyn Pty>, String> {
-        if let Some(why) = self
-            .terminal_failure
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
-        {
-            return Err(why);
-        }
-        let pty = if self.quiet_terminals.load(std::sync::atomic::Ordering::Relaxed) {
-            FixturePty::scripted(cols, rows)
-        } else {
-            FixturePty::interactive(cols, rows)
-        };
-        self.ptys
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push(pty.clone());
-        Ok(pty)
-    }
-
-    fn terminals_close_all(&self) {
-        for pty in self.ptys() {
-            pty.close();
-        }
     }
 
     fn answer(&self, prompt_id: &str, answer: &Answer) -> Result<bool, String> {

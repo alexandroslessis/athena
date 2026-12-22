@@ -18,14 +18,14 @@ and so on). The native UI's phase notes 0 to 8, cited the same way, are at the s
 ┌──────────────────────────── athena.exe ───────────────────────────────────────────┐
 │                                                                                   │
 │  main thread: GPUI app ── window ── Workspace                                     │
-│    sidebar · thread view + composer · right panel (diff, files, terminal)         │
+│    sidebar · thread view + composer · right panel (diff, files)                   │
 │    settings modal · command palette · toasts      (crates/native, design layer)   │
 │        │ calls through the one `Backend` seam         ▲ CoreEvents (one channel)  │
 │        ▼                                              │                           │
 │  tokio runtime (4 workers, "athena-runtime")                                      │
 │   athena_core::Core ── the application layer, typed calls, no JSON:               │
 │     │  sessions, turns and their queue, questions (approvals, clarify), settings, │
-│     │  providers, skills, memory, staging, usage, git, files, terminal …          │
+│     │  providers, skills, memory, staging, usage, git, files …                    │
 │     ▼                                                                             │
 │   athena_runtime::Runtime ── sessions, turns, subagents, compression, review, MCP │
 │     ├─ athena_agent (the agent's steps) ── athena_llm (OpenAI-compatible HTTP) ───┼──► model endpoint
@@ -50,8 +50,8 @@ second program that builds its own `Runtime`.
 
 | Crate | Package | Role |
 |---|---|---|
-| `crates/native` | `athena` | The app (`athena.exe`) and `athena-gallery.exe`: windows, views, design layer, themes, terminal, settings, the first-run page. No backend logic; it calls `athena_core` through `model/` (the `Backend` trait with `CoreBackend`, and `FixtureBackend` for `--fixture`, tests and the gallery). Modules: [native-ui/README.md](native-ui/README.md) |
-| `crates/core` | `athena_core` | The application layer: `Core` over the runtime; typed `CoreEvent`s (`events.rs`); the questions (`questions.rs`, the runtime's `UserBridge`); sessions, projects, branch, archive and workspace moves and their side files; turns (`turns.rs`: submit, the queue, titles); the `/` menu (`commands.rs`); attachments; files, git and the review pane (`files.rs`, `git.rs`, `git_review.rs`); the Files tab's writes (`file_ops.rs`: new, rename, paste, duplicate, delete to the Recycle Bin) over the path rules shared with the file view (`project_path.rs`); the editors installed (`editors.rs`); terminals (`terminal.rs`); export; the config record and Settings put on the runtime (`config.rs`, `settings.rs`); providers, endpoints, auxiliary models and the fallback chain; usage and the request ledger's numbers; toolsets, skills, memory, staging, learning; maintenance and the curator; the app lock (`lock.rs`) |
+| `crates/native` | `athena` | The app (`athena.exe`) and `athena-gallery.exe`: windows, views, design layer, themes, settings, the first-run page. No backend logic; it calls `athena_core` through `model/` (the `Backend` trait with `CoreBackend`, and `FixtureBackend` for `--fixture`, tests and the gallery). Modules: [native-ui/README.md](native-ui/README.md) |
+| `crates/core` | `athena_core` | The application layer: `Core` over the runtime; typed `CoreEvent`s (`events.rs`); the questions (`questions.rs`, the runtime's `UserBridge`); sessions, projects, branch, archive and workspace moves and their side files; turns (`turns.rs`: submit, the queue, titles); the `/` menu (`commands.rs`); attachments; files, git and the review pane (`files.rs`, `git.rs`, `git_review.rs`); the Files tab's writes (`file_ops.rs`: new, rename, paste, duplicate, delete to the Recycle Bin) over the path rules shared with the file view (`project_path.rs`); the editors installed (`editors.rs`); export; the config record and Settings put on the runtime (`config.rs`, `settings.rs`); providers, endpoints, auxiliary models and the fallback chain; usage and the request ledger's numbers; toolsets, skills, memory, staging, learning; maintenance and the curator; the app lock (`lock.rs`) |
 | `crates/runtime` | `athena_runtime` | Sessions and turns over the agent: `Runtime`. `lib.rs` (API), `session.rs`, `session_actor.rs` (each session's actor), `agent_loop.rs` and `ops.rs` (the loop and its checks), `delegate.rs` + `subagents.rs`, `compress.rs`, `review.rs` (agentic review), `signals.rs` (learning signals), `skill_outcomes.rs`, `review_once.rs` (the evidence review), `review_schedule.rs`, `curator.rs` + `curator/`, `mcp.rs` (an MCP client, stdio and HTTP), `commands.rs`, `guards.rs`, `ledger.rs` + `governor.rs` (request accounting), `budget.rs` (budget profiles), `preinject.rs`, `context_pack.rs`, `deferred.rs`, `fallback.rs`, `turnlock.rs` |
 | `crates/agent` | `athena_agent` | The agent's steps (adapted from Goose): stream a reply (`inference.rs`, with the fallback chain), run tool calls (`tool.rs`); the loop that drives them is the runtime's `agent_loop.rs`. `events.rs` has `AgentEvent` |
 | `crates/llm` | `athena_llm` | Messages, the OpenAI-compatible provider, retries (adapted from Goose). `observer.rs` reports every model POST (purpose, session, provider) to the request ledger; `discovery.rs` lists an endpoint's `/models` and fills gaps from `canonical/` (a trimmed, compiled-in model catalogue: PITFALLS, "The model catalog") |
@@ -76,8 +76,8 @@ second program that builds its own `Runtime`.
    Settings on the runtime and starts the auto-archive sweep and the curator's schedule. `true`
    because this app is the one on the folder; the editor agent passes `false`.
 5. With no endpoint configured the workspace shows the welcome page (`onboarding.rs`).
-6. On close, the terminals' shells are ended with everything they started (no orphans) and the
-   store's writer is drained.
+6. On close, the store's writer is drained (the tokio runtime gets two seconds for its blocking
+   tasks).
 
 The app logs warnings and errors to stderr (fixed at WARN in `crates/native/src/lib.rs`
 `log_to_stderr`; `RUST_LOG` does not change it). The editor agent logs to stderr and
@@ -122,7 +122,6 @@ core modules under `crates/core/src/`.
 | `@` mentions, `/` commands, attachments, drops | `thread/composer/mention.rs`, `suggest.rs`, `attach.rs`, `drop.rs` | `paths.rs`, `commands.rs`, `attachments.rs` | `composer/tests/input.rs` |
 | Approvals and questions | `thread/composer/ask.rs`, `panel.rs`, `notify.rs` | `questions.rs` (`CoreBridge`); tools `approval.rs` | `tests/asking.rs`, `scripts/perf/native-approval-check.ps1` |
 | Right panel: diff, files, finder | `panel/` | `git_review.rs`, `files.rs`, `file_ops.rs`, `project_path.rs`, `open_file.rs` | `panel/*_tests.rs`, `panel/real_tests.rs` |
-| Terminal drawer and tab | `terminal/` | `terminal.rs` (shells over a pseudo-console) | `terminal/*tests.rs` |
 | Settings: General to About | `settings/` (`pages.rs`, `spec.rs`, `render.rs`, `backend.rs`) | `config.rs`, `settings.rs`, `providers.rs`, `endpoints.rs`, `aux_models.rs`, `fallback.rs`, `toolsets.rs`, `maintenance.rs`, `archive.rs`, `export.rs` | `settings/tests.rs`, `real_tests.rs` |
 | Settings: Memory, Skills, Staging, Review results | `settings/athena/` | `memory.rs`, `skills.rs`, `staging.rs`, `learning.rs`; `athena_memory`, tools `skills.rs` | `settings/athena/tests.rs` |
 | Settings: Usage | `settings/usage/` | `usage.rs` (reads `Store::usage_rows_since` and the ledger) | `settings/usage/tests.rs` |
@@ -394,7 +393,7 @@ Data folder (`%APPDATA%\athena`, or `ATHENA_HOME`):
 | `app.lock` | `athena_core` `lock.rs`: held open by the running app (not by the editor agent); a second app says "Athena is already open" and exits |
 | `projects.json` | `athena_core` `project_data.rs`: each project's icon (a glyph name or a picture file) and the sessions put in a project by choice (a folderless project, or a move onto one); written atomically, a file that does not parse is read as empty and never overwritten |
 | `project-icons/<project>-<hash>.png` | `athena_core` `project_data.rs`: project pictures, re-encoded to 64 px from a local file the user picked (2 MB, PNG/JPEG/GIF/WebP/BMP at most); swept when replaced or the project is removed |
-| `scratch/<session>/` | `athena_runtime` `create_scratch_session`: the working folder of a thread with no project folder (a folderless project, "No project"); tools, the terminal, the Files tab and checkpoints work there; never deleted by us |
+| `scratch/<session>/` | `athena_runtime` `create_scratch_session`: the working folder of a thread with no project folder (a folderless project, "No project"); tools, the agent's commands, the Files tab and checkpoints work there; never deleted by us |
 | `requests.json` | `athena_runtime::ledger` (model requests per provider, day and purpose; the provider's learned limit) |
 | `memory.db` (+ `-wal`, `-shm`) | `athena_memory` (`db.rs`, `sync.rs`): the memory entries, own schema version; a damaged one is moved aside to `memory.db.corrupt-<time>` |
 | `index.db` rows for memory | `athena_tools` (`index.rs`): `memory_doc` = the user's own entries (`memory` / `user`, scope `global`) plus the live `project` / `archive` rows of `memory.db` (`project:<n>` / `archive:<n>`, scope `project:<key>` or `global`); a cache, rebuilt from the files and `memory.db`; retrieved per turn under `requests` into the user message's `<context>` block (`preinject.rs`), never the system prompt |

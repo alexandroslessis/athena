@@ -27,7 +27,6 @@ folder.
 |---|---|---|---|
 | [GPUI Kit](https://github.com/longbridge/gpui-kit) (`gpui-kit`, `gpui-base`, `gpui-component`, `gpui-kit-assets`), © Longbridge | The component library | Apache-2.0 | `licenses/Apache-2.0.txt` |
 | [GPUI](https://github.com/zed-industries/zed) as the `gpui-pre*` snapshot crates, © Zed Industries, Inc. | The UI framework | Apache-2.0 | `licenses/Apache-2.0.txt` |
-| [Alacritty](https://github.com/alacritty/alacritty) (`alacritty_terminal`, `vte`) | The terminal emulator | Apache-2.0 (`vte`: Apache-2.0 OR MIT) | `licenses/Apache-2.0.txt` |
 | [AccessKit](https://github.com/AccessKit/accesskit) | The accessibility tree | Apache-2.0 OR MIT | `licenses/Apache-2.0.txt` |
 | [syntect](https://github.com/trishume/syntect) | Code highlighting | MIT | (its crate) |
 | [Lucide](https://lucide.dev) icons, © Lucide Icons and Contributors; some derived from Feather, © Cole Bemis | The icons (through `gpui-kit-assets`) | ISC and MIT | `licenses/ISC-lucide.txt` |

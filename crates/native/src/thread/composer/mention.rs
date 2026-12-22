@@ -434,8 +434,6 @@ pub enum AppCommand {
     Model,
     /// Opens the settings.
     Settings,
-    /// Shows or hides the terminal drawer.
-    Terminal,
     /// Summarizes the thread's conversation now (`/compact [what to keep]`): the composer's model
     /// runs it through the backend, as a turn of its own.
     Compact,
@@ -448,7 +446,6 @@ impl AppCommand {
             "new" => Self::New,
             "model" => Self::Model,
             "settings" => Self::Settings,
-            "terminal" => Self::Terminal,
             "compact" => Self::Compact,
             _ => return None,
         })
@@ -460,7 +457,6 @@ impl AppCommand {
         match self {
             Self::New => Some("chat.new"),
             Self::Settings => Some("settings.open"),
-            Self::Terminal => Some("terminal.toggle"),
             Self::Model | Self::Compact => None,
         }
     }
@@ -483,7 +479,6 @@ pub fn app_commands() -> Vec<CommandSpec> {
         app("new", "Start a new thread here"),
         app("model", "Pick the model and the reasoning effort"),
         app("settings", "Open the settings"),
-        app("terminal", "Show or hide the terminal"),
         CommandSpec {
             hint: Some(COMPACT_HINT.to_string()),
             ..app("compact", COMPACT_DESCRIPTION)

@@ -219,8 +219,7 @@ pub struct FixtureFiles {
     /// Every write asked of the tree (CP10.11), as a line: `new src a.rs`, `new-folder . gen`,
     /// `rename a.rs b.rs`, `paste copy a.rs, b.rs -> dest`, `duplicate a.rs`, `delete a.rs`.
     pub edits: Vec<String>,
-    /// Every "Copy path", "Reveal in File Explorer" and "Open in terminal": `abs a.rs`,
-    /// `reveal a.rs`, `terminal src`.
+    /// Every "Copy path" and "Reveal in File Explorer": `abs a.rs`, `reveal a.rs`.
     pub shown: Vec<String>,
     /// The next write fails with this text.
     pub edit_failure: Option<String>,
@@ -451,10 +450,6 @@ impl FixtureFiles {
     pub fn reveal(&mut self, path: &str) -> Result<(), String> {
         self.shown.push(format!("reveal {path}"));
         Ok(())
-    }
-
-    pub fn terminal_in(&mut self, dir: &str) {
-        self.shown.push(format!("terminal {dir}"));
     }
 }
 

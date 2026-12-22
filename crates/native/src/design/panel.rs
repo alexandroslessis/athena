@@ -1,7 +1,7 @@
 //! `Panel`: a surface. Two kinds. A **card** is a floating glass box (the palette, a toast, the
 //! small panel at the top right of t3code's thread): `panel_surface` over the canvas, a 1 px
-//! `panel_edge`, 12 px corners. A **pane** is a full-height region (the right panel, the bottom
-//! drawer): the same surface with a border on one side only and no corners. Either can have a
+//! `panel_edge`, 12 px corners. A **pane** is a region of the window (the right panel): the same
+//! surface with a border on one side only and no corners. Either can have a
 //! header row (a title and an action) with a divider under it.
 //!
 //! t3code: the `dropdown-glass` utility in `apps/web/src/index.css` (background: the popover at
@@ -31,7 +31,7 @@ pub const HEADER_HEIGHT: f32 = 40.;
 pub enum Edge {
     /// Left (the right panel).
     Left,
-    /// Top (the bottom drawer).
+    /// Top (a region under another).
     Top,
 }
 

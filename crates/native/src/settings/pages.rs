@@ -314,8 +314,8 @@ pub(crate) const TEXT_ROWS: [(&str, crate::design::tokens::scale::Kind, &str, &s
             "text.code",
             Kind::Code,
             "Code text",
-            "Code blocks, paths, commands, the terminal and the diff.",
-            "font size scale zoom bigger smaller monospace terminal diff",
+            "Code blocks, paths, commands and the diff.",
+            "font size scale zoom bigger smaller monospace diff",
         ),
     ]
 };

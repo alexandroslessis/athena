@@ -25,11 +25,10 @@ says when it takes effect ("Applies from the next turn").
   pixels, set with **-** and **+** and applied at once. **Interface text** (14 px by default, 11 to
   20) is the sidebar, the title bar, menus, buttons and the settings; **Conversation text** (14 px,
   11 to 24) is the messages and the message box, whose text is a pixel larger; **Code text** (13 px,
-  10 to 20) is code blocks, paths, commands, the terminal and the diff. **Reset** puts the three
+  10 to 20) is code blocks, paths, commands and the diff. **Reset** puts the three
   defaults back.
 - **`Ctrl+=`** (or `Ctrl++`) and **`Ctrl+-`** make every text a pixel larger or smaller at once,
-  each within its range, as in Zed; **`Ctrl+0`** resets them. They work everywhere, the terminal
-  included, and are remembered like the settings.
+  each within its range, as in Zed; **`Ctrl+0`** resets them. They work everywhere and are remembered like the settings.
 - **Density:** **Comfortable** (the default) or **Compact**, for how close rows and messages sit.
 
 The fonts are fixed: Inter for the interface, Consolas for code.

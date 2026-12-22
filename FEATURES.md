@@ -36,7 +36,7 @@ OpenAI-compatible endpoint (a local server such as Ollama, LM Studio or llama.cp
   mode Settings ▸ General sets as the default for new threads, CP11.1), a model picker that stays
   open after a model so the effort can be chosen (CP11.1), attachments and a queue (a long queued prompt folds at ten lines with "Show more" /
   "Show less", as a sent one does, v0.5.3), a right panel with diff (three scopes: This turn, Working tree, Branch, CP11.1; its file list and diffs split by a
-  border you drag, remembered since v0.5.2; `@` finds files of every folder of the thread's project, ignored ones after the others, `node_modules`/`target`/`.venv` only when the typed path goes into them, CP10.10), files (a tree that leaves out dot-files unless "Show hidden files" is on, kept in `native-ui.json`, and a right-click menu: new file and folder typed in the tree, rename, cut, copy, paste, duplicate, delete to the Recycle Bin after a question, reveal in Explorer, open in default app (Zed's command, `Ctrl+Shift+Enter`), open in terminal, open in editor, copy path, mention in the message, collapse all; the writes are `athena_core::file_ops`, inside the folder, never through a link, CP10.11) and terminal, a command palette, themes (Delta is the dark default since v0.5.2; the "Thinking" shine
+  border you drag, remembered since v0.5.2; `@` finds files of every folder of the thread's project, ignored ones after the others, `node_modules`/`target`/`.venv` only when the typed path goes into them, CP10.10), files (a tree that leaves out dot-files unless "Show hidden files" is on, kept in `native-ui.json`, and a right-click menu: new file and folder typed in the tree, rename, cut, copy, paste, duplicate, delete to the Recycle Bin after a question, reveal in Explorer, open in default app (Zed's command, `Ctrl+Shift+Enter`), open in editor, copy path, mention in the message, collapse all; the writes are `athena_core::file_ops`, inside the folder, never through a link, CP10.11), a command palette, themes (Delta is the dark default since v0.5.2; the "Thinking" shine
   is drawn with its own contrast so it shows in every theme), text
   sizes in pixels for the interface, the conversation and code (`Ctrl+=`, `Ctrl+-` and `Ctrl+0`
   change them all, as in Zed), and settings pages for providers, models, budget, tools, sandbox,
@@ -67,7 +67,7 @@ OpenAI-compatible endpoint (a local server such as Ollama, LM Studio or llama.cp
   the active one before its next command and says so in that command's result; its background
   processes activate it at their start, `run_script` scripts start with its variables and `PATH`
   and Python ones run on its interpreter (with nothing picked: uv's system Python, never a `.venv`),
-  subagents inherit it; each new panel terminal activates it.
+  subagents inherit it.
   **Session tabs** (CP11.5, Zed's pane tab bar; off by default, Settings ▸ General ▸ "Show threads
   as tabs", kept in `native-ui.json`): open threads as tabs above the thread, with the sidebar's
   status mark; a sidebar click opens the preview tab (italics), replaced by the next until a message

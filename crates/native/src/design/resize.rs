@@ -1,4 +1,4 @@
-//! The thin border a user drags to resize something: the frame's sidebar, right panel and drawer
+//! The thin border a user drags to resize something: the frame's sidebar and right panel
 //! (`workspace.rs`) and the split between the diff tab's file list and its diff (`panel/diff.rs`).
 //!
 //! A handle is an invisible band (`BAND` px, absolutely placed by its owner over the border) with a

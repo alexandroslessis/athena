@@ -1,5 +1,5 @@
 //! The Python environment calls of [`Core`] (CP11.4): the details card's row and menu, the add
-//! flow, and the activation in the agent's shell and the terminal panel. Blocking (files, the
+//! flow, and the activation in the agent's shell. Blocking (files, the
 //! search, the store): call them off the async workers and off the UI thread.
 //!
 //! **Active only with the user's consent** (the user, after CP11.4): an environment is active at
@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context as _, Result};
 
 use super::store::Added;
-use super::{Place, Scope, Search, Shell, Toolchain};
+use super::{Place, Scope, Search, Toolchain};
 use crate::Core;
 
 /// What the details card's Python row shows.
@@ -242,21 +242,6 @@ impl Core {
             self.apply_python_to(session, self.python_active(&place).as_ref());
         }
         Ok(removed)
-    }
-
-    /// The lines a new terminal of `session` running `program` (`pwsh.exe`, `powershell.exe`,
-    /// `cmd.exe`) types to activate the thread's active environment; none when nothing is
-    /// active (a suggestion is never activated).
-    pub fn python_terminal_lines(&self, session: &str, program: &str) -> Vec<String> {
-        let Some(shell) = Shell::of_program(program) else {
-            return Vec::new();
-        };
-        let Ok(Some(place)) = self.python_place(session) else {
-            return Vec::new();
-        };
-        self.python_active(&place)
-            .map(|toolchain| super::activation_lines(&toolchain, shell))
-            .unwrap_or_default()
     }
 
     /// At a turn's start: the thread's active environment in the agent's shell (nothing is

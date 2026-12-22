@@ -1,7 +1,7 @@
 //! Keyboard navigation (CP8.1), headless, over the whole frame under Kit's `Root` (which owns Tab
 //! and the focus traps, as in the app): Tab goes round every control and comes back, each stop has
-//! a name, Enter presses the focused one, the terminal keeps Tab and is left with F6, and only
-//! the modal questions (and the palette) hold the focus.
+//! a name, Enter presses the focused one, and only the modal questions (and the palette) hold the
+//! focus.
 
 use gpui_kit::{
     AnyWindowHandle, AppContext as _, Entity, FocusHandle, HeadlessAppContext,
@@ -39,7 +39,6 @@ fn rig_sized(state: UiState, window: (f32, f32)) -> Rig {
         crate::settings::bind(cx);
         crate::thread::header::bind(cx);
         crate::thread::composer::view::bind(cx);
-        crate::terminal::bind(cx);
     });
     let mut made = None;
     let slot = &mut made;
@@ -297,23 +296,6 @@ fn the_details_cards_editor_menu_opens_from_the_keyboard_and_gives_the_focus_bac
         assert!(menu_items(&mut rig).is_empty(), "Escape closes it");
         assert_eq!(rig.focus_id(), chevron, "the focus is back on the chevron");
     }
-}
-
-#[core::prelude::v1::test]
-fn the_terminal_keeps_tab_and_f6_leaves_it() {
-    let mut rig = rig(UiState::default());
-    rig.open_thread();
-    rig.keys("ctrl-j");
-    let terminal = rig.name();
-    assert!(terminal.starts_with("Terminal "), "{terminal}");
-    let inside = rig.focus_id();
-    rig.keys("tab");
-    rig.keys("shift-tab");
-    assert_eq!(rig.focus_id(), inside, "Tab is the shell's");
-    rig.keys("f6");
-    assert_ne!(rig.focus_id(), inside, "F6 leaves the terminal");
-    rig.keys("shift-f6");
-    assert_eq!(rig.focus_id(), inside, "and Shift+F6 comes back");
 }
 
 #[core::prelude::v1::test]

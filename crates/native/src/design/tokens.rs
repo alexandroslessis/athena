@@ -334,14 +334,6 @@ palette! {
     code_background,
     /// Text in code.
     code_foreground,
-    /// Terminal canvas (`--terminal-background`).
-    terminal_background,
-    /// Terminal text.
-    terminal_foreground,
-    /// Terminal cursor.
-    terminal_cursor,
-    /// Terminal selection (alpha).
-    terminal_selection,
     /// The idle scrollbar thumb (`--app-scrollbar-thumb`).
     scrollbar_thumb,
     /// The scrollbar thumb under the pointer.
@@ -425,10 +417,6 @@ impl Palette {
             // card 90% over the canvas.
             code_background: Color::rgb(0xffffff),
             code_foreground: foreground,
-            terminal_background: Color::rgb(0xfcfcfc),
-            terminal_foreground: foreground,
-            terminal_cursor: Color::rgb(0x26384e),
-            terminal_selection: Color::rgba(0x253f6333),
             scrollbar_thumb: Color::rgb(0xd9d9d9),
             scrollbar_thumb_hover: Color::rgb(0xbfbfbf),
         }
@@ -515,10 +503,6 @@ impl Palette {
             // card 90% over the canvas.
             code_background: Color::rgb(0x0f0f0f),
             code_foreground: foreground,
-            terminal_background: Color::rgb(0x000000),
-            terminal_foreground: foreground,
-            terminal_cursor: Color::rgb(0xb4cbff),
-            terminal_selection: Color::rgba(0xb4cbff40),
             // white at 36% and 45%.
             scrollbar_thumb: Color::rgba(0xffffff5c),
             scrollbar_thumb_hover: Color::rgba(0xffffff73),
@@ -612,7 +596,7 @@ pub mod control {
 ///
 /// **Three sizes, one per kind of text** ([`Kind`]): the interface (sidebar, title bar, headers,
 /// buttons, menus, settings), the conversation (messages and the composer) and code (code blocks,
-/// paths, commands, the terminal, the diff and file views). Each is the size of its body text in
+/// paths, commands, the diff and file views). Each is the size of its body text in
 /// pixels; every other size of that kind (a 12 px caption at the default 14) scales with it.
 /// `Ctrl+=` / `Ctrl+-` move all three by one pixel at once, within each one's [`Bounds`], as Zed's
 /// font size keys do; `Ctrl+0` puts the defaults back.
@@ -626,7 +610,7 @@ pub mod scale {
         Ui,
         /// The conversation: messages and the composer.
         Chat,
-        /// Code, paths and the terminal.
+        /// Code, paths and command output.
         Code,
     }
 

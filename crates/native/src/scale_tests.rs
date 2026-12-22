@@ -117,7 +117,6 @@ fn the_frame_and_the_settings_fit_a_full_hd_screen_at_every_scale() {
         cx.update(|cx| crate::theme::apply_theme(ThemeChoice::T3Dark, cx));
         let mut state = UiState::default();
         state.right_panel.open = true;
-        state.drawer.open = true;
         let window: AnyWindowHandle =
             open_window(&mut cx, size(px(width), px(height)), |window, cx| {
                 cx.new(|cx| Workspace::new(state, None, window, cx))

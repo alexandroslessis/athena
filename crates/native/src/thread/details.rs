@@ -39,8 +39,7 @@
 //!   picked, or added for this project); with none, the first one found in muted text as
 //!   "Suggested: …" (not active: nothing of it runs until it is picked), or "No virtual
 //!   environment"; a split row that opens [`super::python_menu`]. A pick applies to the agent's
-//!   shell before its next command (also during a turn: it does not touch the files) and to the
-//!   terminals opened after it. When the agent's shell could not activate it, a warning line under
+//!   shell before its next command (also during a turn: it does not touch the files). When the agent's shell could not activate it, a warning line under
 //!   the row gives the shell's message.
 //! - **Context**, a bar and `27k / 200k`: the last model request's prompt against the model's
 //!   window, from the composer model's controls. It moved here from the composer's footer.
@@ -149,7 +148,7 @@ pub const NO_PYTHON: &str = "No virtual environment";
 pub const PYTHON_TIP: &str = "Select Virtual Environment";
 /// The row's words for a found environment nothing is picked over (it is not active).
 pub const PYTHON_SUGGESTED: &str = "Suggested: ";
-const PYTHON_SUGGESTED_TIP: &str = "Not active: pick it to use it in the agent's shell and terminals";
+const PYTHON_SUGGESTED_TIP: &str = "Not active: pick it to use it in the agent's shell";
 /// The most a refused checkout's message takes before it scrolls.
 const ERROR_HEIGHT: f32 = 120.;
 /// How faint the git rows are while their state is read again (CP10.8).

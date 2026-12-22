@@ -1048,7 +1048,7 @@ fn delete_asks_first_and_goes_to_the_core_only_when_confirmed() {
 }
 
 #[core::prelude::v1::test]
-fn mention_reveal_copy_path_and_open_in_terminal_reach_their_owners() {
+fn mention_reveal_copy_path_and_open_reach_their_owners() {
     let (mut rig, dir) = disk_rig();
     let (seen, _subscription) = events(&mut rig);
     click_row(&mut rig, "src");
@@ -1057,37 +1057,15 @@ fn mention_reveal_copy_path_and_open_in_terminal_reach_their_owners() {
     on_files(&mut rig, |p, window, cx| {
         p.act(Some("Cargo.toml"), TreeAction::Mention, window, cx)
     });
-    on_files(&mut rig, |p, window, cx| {
-        p.act(Some("src/gen"), TreeAction::OpenTerminal, window, cx)
-    });
-    // A file's terminal is its folder's.
-    on_files(&mut rig, |p, window, cx| {
-        p.act(Some("Cargo.toml"), TreeAction::OpenTerminal, window, cx)
-    });
     let seen_events: Vec<String> = seen
         .borrow()
         .iter()
         .filter_map(|e| match e {
             FilesEvent::Mention(r) => Some(format!("mention {r}")),
-            FilesEvent::OpenTerminal(d) => Some(format!("terminal {d:?}")),
             _ => None,
         })
         .collect();
-    assert_eq!(
-        seen_events,
-        [
-            "mention @folder:src/",
-            "mention @file:Cargo.toml",
-            "terminal \"src/gen\"",
-            "terminal \"\""
-        ]
-    );
-    // The panel starts a terminal there, and says so to the backend.
-    assert!(
-        rig.backend.project().shown.contains(&"terminal src/gen".to_string()),
-        "{:?}",
-        rig.backend.project().shown
-    );
+    assert_eq!(seen_events, ["mention @folder:src/", "mention @file:Cargo.toml"]);
     on_files(&mut rig, |p, window, cx| p.act(Some("src"), TreeAction::Reveal, window, cx));
     on_files(&mut rig, |p, window, cx| {
         p.act(Some("Cargo.toml"), TreeAction::CopyPath, window, cx)

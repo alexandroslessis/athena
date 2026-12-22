@@ -11,10 +11,10 @@ GPUI interface**. One app, one repository:
 
 - **The app:** `crates/native`, package `athena`, binary `athena.exe`. A native window on GPUI,
   through GPUI Kit, in the shape of t3code (sidebar of projects and threads, conversation,
-  composer, right panel with diff / files / terminal, command palette, settings modal). Its plan
+  composer, right panel with diff / files, command palette, settings modal). Its plan
   and reference: [docs/native-ui/README.md](docs/native-ui/README.md).
 - **The application layer:** `crates/core`, `athena_core`. Typed Rust calls and one event stream
-  that every front end uses: sessions, turns, questions, git review, files, terminal, settings,
+  that every front end uses: sessions, turns, questions, git review, files, settings,
   skills, memory, staging, usage. The interface never calls the runtime directly.
 - **The backend:** the agent runtime (`crates/runtime`), tools (`crates/tools`), memory
   (`crates/memory`), the SQLite store (`crates/store`), prompts (`crates/prompts`), and the provider
@@ -153,8 +153,8 @@ More: docs/PITFALLS.md, "Shell and tooling (Windows)".
 
 | Path | What |
 |---|---|
-| `crates/native/` | The app (`athena.exe`) and `athena-gallery.exe` (every component and screen with fake data). `src/app.rs`, `workspace.rs`, `titlebar.rs`, `palette.rs`, `keymap.rs`, `ui_state.rs` (`native-ui.json`): the frame. `sidebar/`, `thread/` (timeline, tool cards, header, `composer/`), `panel/` (diff, files, finder), `terminal/`, `settings/` (the modal; `athena/` holds Memory, Skills, Staging and Review results; `usage/`), `onboarding.rs`, `model/` (the one place that calls `athena_core`, or a fixture with `--fixture`), `design/` (tokens, components, motion, a11y), `theme/`, `gallery/` and `snapshots/` (stories and baselines), `dev/` and `testing.rs` (the element dump and layout checks) |
-| `crates/core/` | `athena_core`: `Core`, typed events, questions (the runtime's `UserBridge`), sessions and turns, settings and the config record, providers and endpoints, git review, files, terminal, attachments, skills, memory, staging, usage, the side files, the app lock |
+| `crates/native/` | The app (`athena.exe`) and `athena-gallery.exe` (every component and screen with fake data). `src/app.rs`, `workspace.rs`, `titlebar.rs`, `palette.rs`, `keymap.rs`, `ui_state.rs` (`native-ui.json`): the frame. `sidebar/`, `thread/` (timeline, tool cards, header, `composer/`), `panel/` (diff, files, finder), `settings/` (the modal; `athena/` holds Memory, Skills, Staging and Review results; `usage/`), `onboarding.rs`, `model/` (the one place that calls `athena_core`, or a fixture with `--fixture`), `design/` (tokens, components, motion, a11y), `theme/`, `gallery/` and `snapshots/` (stories and baselines), `dev/` and `testing.rs` (the element dump and layout checks) |
+| `crates/core/` | `athena_core`: `Core`, typed events, questions (the runtime's `UserBridge`), sessions and turns, settings and the config record, providers and endpoints, git review, files, attachments, skills, memory, staging, usage, the side files, the app lock |
 | `crates/runtime/` | Sessions, turns (the agent loop), subagents, compression, review, curator, signals, the MCP client, the request ledger and governor |
 | `crates/tools/` | The agent's tools (terminal, files, search, scripts, skills, web, vision, checkpoints...), the path policy, approvals, the shell sandbox, taint and staging |
 | `crates/memory/` | The memory store (`memory.db` plus the exported `MEMORY.md` and `USER.md`), tiers, notes, retrieval, the memory tool |

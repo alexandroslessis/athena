@@ -11,7 +11,7 @@ and task by task; the names in **bold** are what the app shows.
 | [Projects and threads](projects-and-threads.md) | Projects with and without folders, the sidebar, pin, rename, archive, move, delete, retry, branch, the message navigator, project instructions |
 | [Skills](skills.md) | Using, writing and editing skills; where they live; the curator, staging and review results |
 | [Memory](memory.md) | What the agent remembers, and how to read, change and delete it |
-| [Diff, files and terminal](panes.md) | The right panel's tabs, the terminal drawer, your editor |
+| [Diff and files](panes.md) | The right panel's tabs, your editor |
 | [Settings](settings.md) | Theme, text size and density, and a map of every settings page |
 | [Keyboard shortcuts](shortcuts.md) | Every key |
 | [Using Athena from an editor](editors.md) | Zed and t3code over ACP (`athena-acp.exe`) |

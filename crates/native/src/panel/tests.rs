@@ -861,19 +861,45 @@ fn a_file_link_opens_the_files_tab_on_that_file_and_the_diff_is_one_click_away()
 }
 
 #[core::prelude::v1::test]
-fn the_tab_model_keeps_diff_first_and_only_the_open_tabs() {
+fn the_tab_model_keeps_diff_first_and_both_tabs_open() {
     let mut tabs = super::Tabs::default();
     assert_eq!(
         (tabs.open(), tabs.active()),
         (&[Tab::Diff, Tab::Files][..], Tab::Diff)
     );
-    assert!(tabs.activate(Tab::Files));
-    tabs.show(Tab::Diff);
     tabs.show(Tab::Files);
-    assert_eq!(tabs.open().len(), 2, "no duplicates");
-    tabs.close(Tab::Diff);
-    tabs.close(Tab::Files);
-    assert_eq!(tabs.open().len(), 2, "Diff and Files stay");
+    assert_eq!(tabs.active(), Tab::Files);
+    assert_eq!(tabs.open(), [Tab::Diff, Tab::Files]);
+}
+
+/// The strip is Diff, Files and "+"; the chooser offers Files then Diff, and there is no terminal
+/// surface any more (CP11.6): `T` does nothing.
+#[core::prelude::v1::test]
+fn the_strip_and_the_chooser_offer_files_and_diff_only() {
+    let mut rig = rig(MEDIUM, &[]);
+    let l = rig.layout();
+    let mut check = l.check();
+    check
+        .same_row("panel-tab-diff", "panel-tab-new")
+        .same_row("panel-tab-files", "panel-tab-new")
+        .inside("panel-tab-new", "panel-tabs");
+    check.assert();
+    assert!(l.get("panel-tab-terminal").is_err());
+    rig.click("panel-tab-new");
+    let l = rig.layout();
+    let mut check = l.check();
+    check
+        .inside("surface-files", "surface-chooser")
+        .inside("surface-diff", "surface-chooser");
+    check.assert();
+    assert!(l.bounds("surface-files").bottom() <= l.bounds("surface-diff").top());
+    assert!(l.get("surface-terminal").is_err());
+    let right = rig.right();
+    rig.press("t");
+    assert!(rig.cx.update(|cx| right.read(cx).is_choosing()), "no surface has the letter T");
+    rig.press("f");
+    assert!(!rig.cx.update(|cx| right.read(cx).is_choosing()));
+    assert_eq!(rig.cx.update(|cx| right.read(cx).tabs().active()), Tab::Files);
 }
 
 // --- big diffs ----------------------------------------------------------------------------------------------

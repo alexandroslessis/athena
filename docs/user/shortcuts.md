@@ -16,7 +16,6 @@ The same list is always in the app: **Settings ▸ Keybindings**, and **Show all
 | New thread | `Ctrl+N` | |
 | Toggle sidebar | `Ctrl+B` | |
 | Toggle right panel | `Ctrl+Alt+B` | |
-| Toggle terminal drawer | `` Ctrl+` `` | `Alt+F12`, `Ctrl+J` |
 | Go to file | `Ctrl+Shift+N` | `Ctrl+E`, `Ctrl+P` |
 | Cycle theme | `Ctrl+Alt+Shift+A` | |
 | Focus next region | `F6` | |
@@ -38,7 +37,7 @@ The same list is always in the app: **Settings ▸ Keybindings**, and **Show all
 The command palette (`Ctrl+K`) finds threads, projects and actions by name. **Show project files**
 and **Show changes** open the right panel on the Files or the Diff tab; pressed again while that
 tab shows, they close it. `Ctrl+F` finds in the part of the window you are in: in the sidebar it
-filters the threads, in **Settings** it searches the settings, in a terminal it goes to the shell,
+filters the threads, in **Settings** it searches the settings,
 anywhere else it finds in the open thread.
 
 ## Tabs
@@ -54,8 +53,7 @@ keys do nothing.
 | `Ctrl+Shift+T` | Reopen the tab you closed last, where it was |
 | `Alt+2` to `Alt+9` | The second to the ninth tab |
 
-`Alt+1` stays **Show project files**, so the first tab has no `Alt` key. In a terminal these keys
-go to the shell, and `Ctrl+Shift+T` opens a new terminal there.
+`Alt+1` stays **Show project files**, so the first tab has no `Alt` key.
 
 ## Finding in a thread
 
@@ -103,22 +101,6 @@ With the sidebar focused (click it, or `F6` until it is):
 | `Delete` | Delete the thread, or remove the project (both ask first) |
 | `Ctrl+F` | Filter threads |
 | `Esc` | Leave the filter, a rename or a question |
-
-## In the terminal
-
-While a terminal has the focus, most keys go to the shell (so `Ctrl+P`, `Ctrl+E` and the like
-reach the program running there). The drawer's and panels' keys, `F6`, and the text size keys
-(`Ctrl+=`, `Ctrl+-`, `Ctrl+0`, as in Windows Terminal) stay the app's.
-
-| Key | What it does |
-|---|---|
-| `Ctrl+C` | Copy when text is selected, else interrupt the program |
-| `Ctrl+Shift+C` | Copy |
-| `Ctrl+V`, `Ctrl+Shift+V` | Paste |
-| `Shift+PageUp`, `Shift+PageDown` | Scroll a page |
-| `Ctrl+Shift+Home`, `Ctrl+Shift+End` | Scroll to the top or the bottom |
-| `Ctrl+Shift+T` | New terminal |
-| `Ctrl+Shift+W` | Close the terminal |
 
 ## Elsewhere
 

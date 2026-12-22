@@ -397,7 +397,7 @@ IME with a real IME, Win+. emoji, paste, the feel of the menus.
 **Mentions, commands, attachments.** `thread/composer/tests/input.rs` (same rig, a child of `tests.rs`): the `@` drawer
 (opens on `@`, filters with the word, arrows wrap, Enter/Tab/Escape/click, chips deleted as a unit, copy/paste and drafts bring the
 chips back, an old plain draft loads as it was), the `/` drawer (catalog + reports + app commands, argument hint, a local answer is a
-`RowKind::Command` row and sends nothing, a skill is sent shown as what was typed, `/new` `/settings` `/terminal` reach the frame,
+`RowKind::Command` row and sends nothing, a skill is sent shown as what was typed, `/new` `/settings` reach the frame,
 `/model` opens the picker, `/compact [focus]` goes to `Backend::compact` and its status lines show as notices, refused while a turn
 runs, nothing to compact on the new-thread screen), attachments (picked/pasted/dropped through the real `FileDrop` events and the clipboard, the paperclip
 through a fake `FilePicker`, duplicates, the count limit, the core's size and type sentences as toasts, sent with the prompt, kept when
@@ -464,26 +464,6 @@ delegated task with a subagent, a failing read) and checks the events against
 temporary folders are scrubbed so it is deterministic) and that the cards the live events build equal
 the ones the stored transcript builds. The gallery's `thread-tools-*` stories replay slices of that
 recording through the model.
-
-**The terminal.** `terminal/tests.rs` is the scripted session with no window: byte streams through the
-emulator (`alacritty_terminal`) checked on the screen the view draws: SGR 16 / 256 / true colour and every attribute,
-cursor movement and erasing, wide and emoji characters, the alternate screen, scrolling regions, a full-screen program's
-screen (`fixture::tui_demo`: box drawing, inverse status bar, mouse reporting), resize with reflow, the program's
-questions answered (ConPTY's `ESC[6n` at start, colours), titles, the bell, OSC 52 refused, printed text never
-coming back as input (`printed_text_cannot_type_into_the_shell`), selection text (wrapped lines,
-wide characters, trailing blanks), damage-only row rebuilds, and the volume tests (1,000,000 lines through the emulator
-with the scrollback bound; the pump fed 200,000 lines while a "frame" takes the lock every 16 ms; a flood past the
-channel replays the history). The numbers print with `--nocapture`. `terminal/view_tests.rs` drives the workspace
-over the fixture's scripted shell (`terminal/fixture.rs`): the drawer and the right panel's Terminal tab at three sizes
-(cell-grid alignment, toolbar, list, `no_overflow`), keys (what reaches the shell, what the app keeps), Ctrl+C, paste,
-mouse selection, mouse reports, the wheel and the "lines below" indicator, debounced resize, Ctrl+click on a path,
-several terminals and thread switches, the "+" chooser, the bell, the IME. **`terminal/real_tests.rs` is the live
-check:** a real `Core` on a `athena_testdir` folder starts a real shell through `Backend::terminal_spawn`, runs a
-command, sees a resize (`$Host.UI.RawUI.WindowSize`), runs Git for Windows' `less` when installed (its first and
-second pages on the alternate screen, the shell's screen back after `q`), waits on computed markers, never on time
-(`Term::sync`: a marker command resent until its output shows, since a program that just quit may eat input), and checks with
-`tasklist` that the shell and a hidden `ping` it started are gone after close and after `terminals_close_all` (the
-app's quit). `athena_core::terminal`'s own test does the same at the core level.
 
 **The settings screen.** `settings/tests.rs` drives the workspace over the fixture backend's `FixtureSettings` (fake data that validates with the same `schema::check` as the core and records every `Op`): the screen at 640 / 1100 / 1920 (rail or list, rows with label and control on one line or stacked, long paths and refusals inside their rows), the search, every control kind reaching the right operation, a refusal shown under the row with nothing changed, the masked key, the confirmations, the curator's run followed through `CuratorStarted` / `CuratorFinished`, the import's dry run, `Ctrl+,` / Escape / the palette / the footer, the arrow keys, and the editor reaching the backend. **`settings/real_tests.rs` is the live check:** a real `Core` on a `athena_testdir` folder (each setting round-trips through the core and survives a restart, refusals carry the core's text, endpoints, fallbacks, archived threads, the allowlist, the curator, export, testing an endpoint against wiremock). It does not store an API key (Credential Manager is the user's); `panel/real_tests.rs` checks the panel's open-in-editor obeys the chosen editor. Story: `settings` (ten states).
 
@@ -584,10 +564,9 @@ light / dark switches, for a person to judge hover, press and focus by hand (the
 - `keymap.rs`: the JetBrains defaults, and **`no_two_actions_share_a_key_in_the_same_context`**, which registers every binding of the
   app (`keymap::bind_all`, Kit's included) in a headless app and fails on two actions with one key sequence in one key context;
   **`no_text_field_or_list_takes_a_commands_key`** fails when a narrower context (a text field, a list) binds a command's key, apart
-  from the terminal's pass-through and the palette's and finder's `Ctrl+N` / `Ctrl+P`.
-  `workspace_tests.rs`: the JetBrains keys at work (``Ctrl+` ``, `Alt+F12`, `Alt+1`, `Alt+0`, `Ctrl+Shift+A`, `Ctrl+Alt+S`) and the pane
-  borders having no hover fill. `terminal/view_tests.rs` checks every key of every command is either reserved for the app in the
-  terminal or passed to the shell.
+  from the palette's and finder's `Ctrl+N` / `Ctrl+P`.
+  `workspace_tests.rs`: the JetBrains keys at work (`Alt+1`, `Alt+0`, `Ctrl+Shift+A`, `Ctrl+Alt+S`) and the pane
+  borders having no hover fill.
 - `athena_core` `settings_tests::the_context_is_the_last_prompt_not_the_sum_of_a_turns_requests`: the context is the turn loop's last
   request, not the sum and not the review's row (finding 17).
 
@@ -642,7 +621,7 @@ light / dark switches, for a person to judge hover, press and focus by hand (the
 
 - `menu_tests.rs`: what each right-click target offers; drags in a card's output (past the visible
   lines, under live output), the menu with pointer and keys, Copy message, a field's menu, a rename
-  under the menu, the approval command, the terminal, the file view and "Copy contents". These need
+  under the menu, the approval command, the file view and "Copy contents". These need
   Kit's `TestAppContext` under a real `Root` (`gpui_kit::open_window` after `menu::init`): the menu
   layer is a root plugin and also follows the drag. The headless app (`testing::open_window`) has no
   `Root`, so no menu opens there.
@@ -686,8 +665,7 @@ All headless, in `cargo test -p athena` unless said:
   `.control(` / `.named(`, or has `// a11y: <why>` above it. A new clickable `div` takes
   `design::a11y::AccessibleExt`.
 - `keyboard_tests.rs` (the frame under Kit's `Root`, as in the app): Tab and Shift+Tab go round
-  every control and back, each stop named; Enter presses the focused one; the terminal keeps Tab
-  and F6 leaves it; a question and the palette hold the focus and give it back.
+  every control and back, each stop named; Enter presses the focused one; a question and the palette hold the focus and give it back.
 - `scale_tests.rs`: no story gets a cut label at 100% or 150% that it does not have at 200%; the
   frame and every settings page fit a maximised 1920 x 1080 screen at 100/150/200%. Pictures to
   look at (not baselines): `cargo test -p athena --features snapshots -- --ignored
@@ -697,8 +675,7 @@ All headless, in `cargo test -p athena` unless said:
   `ui_state.rs` (the old percentages read as the pixels they drew with, the round trip, the bounds,
   `Ctrl+=` / `Ctrl+-` stepping), `workspace_tests.rs` (`the_text_size_keys_change_every_size_and_are_kept`:
   the keys, the open settings following, the debounced write; the frame at the smallest and largest
-  sizes), `settings/tests.rs` (the steppers, Reset, the bounds, every page at both ends) and
-  `terminal/view_tests.rs` (the keys reach the app from the terminal).
+  sizes), `settings/tests.rs` (the steppers, Reset, the bounds, every page at both ends).
 - `scripts/native/a11y-check.ps1` (not in `check.ps1`: it opens a window of our own instance):
   starts `athena --fixture` from `target\claude` with its data in `target\native-test` and
   reads the tree Windows UI Automation gets from that process; fails on a nameless control.

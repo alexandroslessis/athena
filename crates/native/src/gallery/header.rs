@@ -203,11 +203,6 @@ fn cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
                 .gap(px(4.))
                 .pr(px(8.))
                 .child(
-                    icon_button("drawer", IconName::PanelBottom, "Toggle terminal drawer")
-                        .variant(Variant::Ghost)
-                        .size(button::Size::Sm),
-                )
-                .child(
                     icon_button("right", IconName::PanelRight, "Toggle right panel")
                         .variant(Variant::Ghost)
                         .size(button::Size::Sm),

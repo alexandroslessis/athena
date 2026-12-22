@@ -43,9 +43,6 @@ macro_rules! zed_style {
                 #[serde(rename = $key, deserialize_with = "lenient_string")]
                 $field: Option<String>,
             )*
-            /// The multiplayer colours; the first is the local user's (caret and selection).
-            #[serde(deserialize_with = "lenient_players")]
-            pub players: Vec<Player>,
         }
 
         impl Style {
@@ -83,40 +80,12 @@ zed_style! {
     panel_background: "panel.background",
     scrollbar_thumb_background: "scrollbar.thumb.background",
     scrollbar_thumb_hover_background: "scrollbar.thumb.hover_background",
-    terminal_background: "terminal.background",
-    terminal_foreground: "terminal.foreground",
     error: "error",
     error_background: "error.background",
     warning: "warning",
     warning_background: "warning.background",
     success: "success",
     info: "info",
-}
-
-/// One of a theme's players: the colours of a caret and its selection.
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(default)]
-pub struct Player {
-    /// The caret.
-    #[serde(deserialize_with = "lenient_string")]
-    pub cursor: Option<String>,
-    /// The selection behind the text.
-    #[serde(deserialize_with = "lenient_string")]
-    pub selection: Option<String>,
-}
-
-/// `players` as a list; anything else (or a broken entry) counts as no players.
-fn lenient_players<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Player>, D::Error> {
-    let value = Value::deserialize(deserializer)?;
-    Ok(value
-        .as_array()
-        .map(|players| {
-            players
-                .iter()
-                .map(|p| serde_json::from_value(p.clone()).unwrap_or_default())
-                .collect()
-        })
-        .unwrap_or_default())
 }
 
 /// One theme of a family, with its colours as tokens.
@@ -216,8 +185,6 @@ pub const MAPPING: &[(&str, &str)] = &[
     ("sidebar_accent", "element.hover"),
     ("code_background", "element.background"),
     ("code_foreground", "text"),
-    ("terminal_background", "terminal.background"),
-    ("terminal_foreground", "terminal.foreground"),
     ("scrollbar_thumb", "scrollbar.thumb.background"),
     ("scrollbar_thumb_hover", "scrollbar.thumb.hover_background"),
 ];
@@ -244,15 +211,6 @@ pub fn map_style(appearance: Appearance, style: &Style) -> Palette {
                     palette.set(token, icon_muted);
                 }
             }
-        }
-    }
-    // The terminal's caret and selection come from the first player, like the editor's.
-    if let Some(player) = style.players.first() {
-        if let Some(color) = player.cursor.as_deref().and_then(Color::parse) {
-            palette.terminal_cursor = color;
-        }
-        if let Some(color) = player.selection.as_deref().and_then(Color::parse) {
-            palette.terminal_selection = color;
         }
     }
     // The surfaces menus, popovers and drawers stand on are opaque, whatever the theme says: a
@@ -501,10 +459,6 @@ mod tests {
             "number"
         );
         assert_eq!(sparse.palette.border, defaults.border, "unparsable colour");
-        assert_eq!(
-            sparse.palette.terminal_cursor, defaults.terminal_cursor,
-            "players"
-        );
         // A theme with no `style` at all is its appearance's defaults (the hover is derived).
         let bare = theme(&family, "Bare Light");
         assert_eq!(bare.palette.background, Palette::light().background);

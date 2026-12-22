@@ -1,8 +1,8 @@
-# Diff, files and terminal
+# Diff and files
 
-The right panel (`Ctrl+Alt+B`, or its button in the title bar) shows the thread's folder three
-ways: **Diff**, **Files** and **Terminal**. The **+** at the end of its tab strip ("Open a
-surface") opens any of them. Drag the panel's edge to make it wider; Athena remembers the size.
+The right panel (`Ctrl+Alt+B`, or its button in the title bar) shows the thread's folder two
+ways: **Diff** and **Files**. The **+** at the end of its tab strip ("Open a
+surface") offers both. Drag the panel's edge to make it wider; Athena remembers the size.
 
 ## Diff: what changed
 
@@ -51,8 +51,8 @@ project's own folder):
   Explorer cannot paste what you copy here.
 - **Delete** (`Delete`) asks first, and moves the file or folder to the **Recycle Bin**, where you
   can put it back.
-- **Reveal in File Explorer**, **Open in terminal** (a new terminal in the Terminal tab, in that
-  folder), **Open in editor** (files), **Copy path** (the full path) and **Copy relative path**.
+- **Reveal in File Explorer**, **Open in editor** (files), **Copy path** (the full path) and
+  **Copy relative path**.
 - **Open in default app** (`Ctrl+Shift+Enter` on the selected row) opens the file with the app
   Windows uses for it, as a double click in Explorer would; a folder opens in Explorer. A program
   or script (`.exe`, `.bat`...) does what Windows associates with it, which for many of them means
@@ -72,19 +72,6 @@ undo besides the Recycle Bin.
 `Enter` opens it.
 
 A file path in the conversation is a link: clicking it opens the file here, at the line it names.
-
-## Terminal
-
-The terminal is a real shell (PowerShell 7 if you have it, else Windows PowerShell) in the
-thread's folder. It is yours, not the agent's: the agent runs its commands with its own tool, and
-they show as cards in the conversation.
-
-- **The drawer** at the bottom (`` Ctrl+` ``, `Alt+F12` or `Ctrl+J`) and the **Terminal** tab of the
-  right panel each have their own terminals, one set per thread.
-- `Ctrl+Shift+T` opens another terminal, `Ctrl+Shift+W` closes one. Closing the tab leaves its
-  shells running; the **+** brings them back.
-- Copy with `Ctrl+Shift+C` (or `Ctrl+C` with text selected), paste with `Ctrl+V`.
-- When Athena closes, it ends the shells and everything they started.
 
 ## Your editor
 

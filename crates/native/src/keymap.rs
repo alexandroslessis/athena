@@ -20,7 +20,6 @@
 //! | New thread | `Ctrl+N` | t3code; Zed's agent panel |
 //! | Toggle sidebar | `Ctrl+B` | Zed left dock |
 //! | Toggle right panel | `Ctrl+Alt+B` | Zed right dock |
-//! | Toggle terminal drawer | ``Ctrl+` ``, `Alt+F12`, `Ctrl+J` | Zed default; JetBrains "Terminal"; t3code |
 //! | Show project files | `Alt+1`, `Ctrl+Shift+E` | JetBrains "Project"; Zed default |
 //! | Show changes | `Alt+0`, `Ctrl+Shift+G` | JetBrains "Git" window; Zed default |
 //! | Open in editor | `Ctrl+O` | t3code `editor.openFavorite` |
@@ -60,7 +59,6 @@ gpui_kit::actions!(
     [
         ToggleSidebar,
         ToggleRightPanel,
-        ToggleDrawer,
         OpenCommandPalette,
         OpenActionPalette,
         OpenFileFinder,
@@ -144,16 +142,8 @@ pub const COMMANDS: &[CommandDef] = &[
         &["ctrl-alt-b"],
         ToggleRightPanel
     ),
-    command!(
-        "terminal.toggle",
-        "Toggle terminal drawer",
-        "View",
-        &["ctrl-`", "alt-f12", "ctrl-j"],
-        ToggleDrawer
-    ),
     // After the panel toggles: the palette's first rows (and its gallery story, which shows the
-    // first five actions) stay the ones they were. `Ctrl+P` and `Ctrl+E` are bound globally; the
-    // terminal lets them through to the shell while it has the focus (a context binding there).
+    // first five actions) stay the ones they were.
     command!(
         "files.find",
         "Go to file",
@@ -307,8 +297,7 @@ pub fn bind(cx: &mut App) {
 }
 
 /// Registers every key binding of the app in the order the app needs: the commands first, the
-/// contexts after them, the terminal last (it takes some global keys back for the shell). The app
-/// and the test that looks for clashes both call this.
+/// contexts after them. The app and the test that looks for clashes both call this.
 pub fn bind_all(cx: &mut App) {
     bind(cx);
     crate::palette::bind(cx);
@@ -322,8 +311,6 @@ pub fn bind_all(cx: &mut App) {
     crate::thread::branch_menu::bind(cx);
     crate::thread::python_menu::bind(cx);
     crate::tabs::bind(cx);
-    // After the global bindings: the terminal takes some of them back for the shell.
-    crate::terminal::bind(cx);
 }
 
 /// The command called `id`.
@@ -348,7 +335,7 @@ pub fn shortcut_labels(command: &CommandDef) -> Vec<String> {
 }
 
 /// A tooltip for the control that runs command `id`: `text` and the shortcut in parentheses
-/// (`Toggle terminal drawer (Ctrl+J)`), from the keymap, so a rebinding changes the tooltip too.
+/// (`Toggle right panel (Ctrl+Alt+B)`), from the keymap, so a rebinding changes the tooltip too.
 /// Just `text` for a command without a shortcut.
 pub fn tooltip(id: &str, text: &str) -> String {
     match find(id).and_then(shortcut_label) {
@@ -409,7 +396,10 @@ mod tests {
     #[core::prelude::v1::test]
     fn the_defaults_follow_the_jetbrains_keymap() {
         let labels = |id: &str| shortcut_labels(find(id).unwrap());
-        assert_eq!(labels("terminal.toggle"), ["Ctrl+`", "Alt+F12", "Ctrl+J"]);
+        // The terminal pane is gone (CP11.6); its three keys stay free.
+        assert!(find("terminal.toggle").is_none());
+        let free = ["ctrl-`", "alt-f12", "ctrl-j"];
+        assert!(COMMANDS.iter().all(|c| c.keys.iter().all(|k| !free.contains(k))));
         assert_eq!(labels("files.show"), ["Alt+1", "Ctrl+Shift+E"]);
         assert_eq!(labels("changes.show"), ["Alt+0", "Ctrl+Shift+G"]);
         assert_eq!(labels("commandPalette.actions"), ["Ctrl+Shift+A", "Ctrl+Shift+P"]);
@@ -436,12 +426,12 @@ mod tests {
         assert_eq!(labels("tabs.reopen"), ["Ctrl+Shift+T"]);
         // The first key is the one shown.
         assert_eq!(
-            shortcut_label(find("terminal.toggle").unwrap()).as_deref(),
-            Some("Ctrl+`")
+            shortcut_label(find("files.show").unwrap()).as_deref(),
+            Some("Alt+1")
         );
         assert_eq!(
-            tooltip("terminal.toggle", "Toggle terminal drawer"),
-            "Toggle terminal drawer (Ctrl+`)"
+            tooltip("files.show", "Show project files"),
+            "Show project files (Alt+1)"
         );
     }
 
@@ -485,9 +475,8 @@ mod tests {
         assert!(seen.len() > COMMANDS.len());
     }
 
-    /// CP8.2: a command's key bound again in a narrower context (a text field, the finder, the
-    /// terminal) is taken there before the command sees it. Lists every such shadowing; the only
-    /// ones allowed are the terminal's (its pass-through to the shell, on purpose).
+    /// CP8.2: a command's key bound again in a narrower context (a text field, the finder) is
+    /// taken there before the command sees it. Lists every such shadowing.
     #[test]
     fn no_text_field_or_list_takes_a_commands_key() {
         let mut cx = crate::testing::headless_app();
@@ -509,7 +498,8 @@ mod tests {
                         .collect::<Vec<_>>()
                         .join(" ");
                     let context = format!("{:?}", binding.predicate()?);
-                    (ours.contains(&keys) && !context.contains("Terminal"))
+                    ours
+                        .contains(&keys)
                         .then(|| format!("{keys} in {context}: {}", binding.action().name()))
                 })
                 .collect()

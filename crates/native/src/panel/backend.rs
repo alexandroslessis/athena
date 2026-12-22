@@ -596,14 +596,3 @@ pub(crate) fn open_default_in(
     let at = fs::locate(root, path).map_err(|r| r.message())?;
     athena_core::open_file::open_default(&fs::plain(&at.abs), opener)
 }
-
-/// A folder of the thread's folder (`dir`, empty for the folder itself) for a terminal to start
-/// in: the view's rules, and it must be a folder.
-pub fn project_folder(core: &Core, session: &str, dir: &str) -> Result<String, String> {
-    let root = project_root(core, session).map_err(|r| r.message())?;
-    let at = fs::locate(&root, dir).map_err(|r| r.message())?;
-    if !at.abs.is_dir() {
-        return Err(format!("{dir} is not a folder."));
-    }
-    Ok(fs::plain(&at.abs).to_string_lossy().into_owned())
-}

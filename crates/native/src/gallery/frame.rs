@@ -55,11 +55,6 @@ pub static TITLE_BAR: Story = Story {
             .gap(px(4.))
             .pr(px(8.))
             .child(
-                icon_button("drawer", IconName::PanelBottom, "Toggle terminal drawer")
-                    .variant(Variant::Ghost)
-                    .size(button::Size::Sm),
-            )
-            .child(
                 icon_button("right", IconName::PanelRight, "Toggle right panel")
                     .variant(Variant::Ghost)
                     .size(button::Size::Sm),
@@ -125,7 +120,7 @@ fn palette_cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement 
 
 const FRAME_STATES: [State; 2] = [at_rest("default"), at_rest("panels-open")];
 
-/// The whole frame, fake data, closed and with the right panel and drawer open.
+/// The whole frame, fake data, with the right panel closed and open.
 pub static APP_FRAME: Story = Story {
     name: "app-frame",
     title: "App frame",
@@ -136,7 +131,6 @@ pub static APP_FRAME: Story = Story {
         let mut ui = UiState::default();
         if state.name == "panels-open" {
             ui.right_panel.open = true;
-            ui.drawer.open = true;
         }
         let frame = cx.new(|cx| Workspace::new(ui, None, window, cx));
         div()

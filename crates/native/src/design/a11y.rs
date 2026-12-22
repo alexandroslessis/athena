@@ -60,7 +60,7 @@ impl<E: StatefulInteractiveElement> AccessibleExt for E {}
 /// go round its buttons: wrap its box with `focus_trap(.., &modal.handle)`), and when it closes
 /// the focus goes back to its owner (the list or screen that asked: the control that was pressed
 /// may be gone with what was deleted). The only focus traps of the app besides the palette and
-/// the finder; the terminal and the text editors keep Tab and are left with F6.
+/// the finder; the text editors keep Tab and are left with F6.
 pub struct Modal {
     /// The trap's container.
     pub handle: FocusHandle,

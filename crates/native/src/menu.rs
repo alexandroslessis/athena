@@ -11,7 +11,6 @@
 //! | a user's or the assistant's message | Copy (with a selection), Copy message (its markdown) |
 //! | the file view | Copy, Select all (the source), Copy path, Open in editor |
 //! | a text field | Cut, Copy, Paste, Select all |
-//! | the terminal | Copy, Paste |
 //! | the diff view, with lines selected | Copy |
 //! | the Files tab's tree (CP10.11) | by what was clicked, see [`tree_items`] |
 //! | a session tab (CP11.5) | Close, Close Others, Close to the Right, Close All, Pin or Unpin; see [`crate::tabs::bar::menu_items`] |
@@ -183,7 +182,6 @@ pub enum TreeAction {
     NewFolder,
     Reveal,
     OpenDefault,
-    OpenTerminal,
     OpenInEditor,
     CopyPath,
     CopyRelativePath,
@@ -219,16 +217,16 @@ pub struct TreeMenu {
 }
 
 /// The items of the Files tab's menu, as Zed's project panel offers them where Athena has what
-/// they need (Zed's: New File, New Folder, Reveal in File Explorer, Open in Terminal, Cut, Copy,
+/// they need (Zed's: New File, New Folder, Reveal in File Explorer, Cut, Copy,
 /// Paste, Copy Path, Copy Relative Path, Rename, Duplicate, Delete, Collapse All; not offered:
-/// Find in Folder, Compare, the git items; ours: Open in editor, Mention in the message).
+/// Open in Terminal, Find in Folder, Compare, the git items; ours: Open in editor, Mention in the message).
 ///
 /// | Target | Items |
 /// |---|---|
-/// | the background (the project's folder) | New file, New folder, Reveal, Open in default app, Open in terminal, Paste, Collapse all |
-/// | a folder | New file, New folder, Reveal, Open in default app, Open in terminal, Cut, Copy, Paste, Duplicate, Copy path, Copy relative path, Mention, Rename, Delete, Collapse all |
+/// | the background (the project's folder) | New file, New folder, Reveal, Open in default app, Paste, Collapse all |
+/// | a folder | New file, New folder, Reveal, Open in default app, Cut, Copy, Paste, Duplicate, Copy path, Copy relative path, Mention, Rename, Delete, Collapse all |
 /// | a file | Open in editor, Reveal, Open in default app, Cut, Copy, Paste (into its folder), Duplicate, Copy path, Copy relative path, Mention, Rename, Delete |
-/// | an ignored entry | Open in editor (a file) or Open in terminal (a folder), Reveal, Open in default app, Copy path, Copy relative path, Rename, Delete, and for a folder Collapse all |
+/// | an ignored entry | Open in editor (a file), Reveal, Open in default app, Copy path, Copy relative path, Rename, Delete, and for a folder Collapse all |
 ///
 /// An ignored entry is something the tool made, not something written: nothing is made in it,
 /// cut, copied or mentioned from it (a `target` or `node_modules` in a message is not what the
@@ -266,9 +264,6 @@ pub fn tree_items(menu: TreeMenu) -> Vec<Item> {
     look.push(item("Reveal in File Explorer", IconName::FolderOpen, TreeAction::Reveal));
     // Zed's place for it: straight after Reveal, for files, folders and the project's own folder.
     look.push(item("Open in default app", IconName::AppWindow, TreeAction::OpenDefault));
-    if folder {
-        look.push(item("Open in terminal", IconName::SquareTerminal, TreeAction::OpenTerminal));
-    }
     groups.push(look);
     if !ignored {
         let mut clip = Vec::new();
@@ -330,14 +325,6 @@ pub fn field_items(copyable: bool, editable: bool, filled: bool, focus: FocusHan
         dispatch("Paste", IconName::ClipboardPaste, Box::new(Paste)).enabled(editable),
         Item::Separator,
         dispatch("Select all", IconName::TextCursor, Box::new(SelectAll)).enabled(filled),
-    ]
-}
-
-/// The terminal's menu.
-pub fn terminal_items(selected: Option<String>, paste: Run) -> Vec<Item> {
-    vec![
-        copy_of("Copy", selected),
-        Item::new("Paste", IconName::ClipboardPaste, move |w, cx| paste(w, cx)),
     ]
 }
 

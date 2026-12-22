@@ -86,18 +86,6 @@ fn the_file_view_offers_only_what_works_on_what_it_shows() {
     assert_eq!(labels(&refused), ["Copy (off)", "---", "Copy path"]);
 }
 
-#[test]
-fn the_terminal_offers_copy_and_paste() {
-    assert_eq!(
-        labels(&terminal_items(None, nothing())),
-        ["Copy (off)", "Paste"]
-    );
-    assert_eq!(
-        labels(&terminal_items(Some("ls".into()), nothing())),
-        ["Copy", "Paste"]
-    );
-}
-
 fn tree_labels(target: TreeTarget, can_paste: bool, any_open: bool) -> Vec<String> {
     labels(&tree_items(TreeMenu {
         target,
@@ -140,7 +128,6 @@ fn the_tree_offers_what_fits_the_entry_clicked() {
             "---",
             "Reveal in File Explorer",
             "Open in default app",
-            "Open in terminal",
             "---",
             "Cut",
             "Copy",
@@ -160,8 +147,8 @@ fn the_tree_offers_what_fits_the_entry_clicked() {
     );
     // Collapse all is off with nothing open.
     assert!(tree_labels(TreeTarget::Folder, false, false).contains(&"Collapse all (off)".to_string()));
-    // The empty part of the list is the project's own folder: made in, pasted into, shown, opened
-    // in a terminal; nothing of it is renamed, cut or deleted.
+    // The empty part of the list is the project's own folder: made in, pasted into, shown;
+    // nothing of it is renamed, cut or deleted.
     assert_eq!(
         tree_labels(TreeTarget::Background, true, true),
         [
@@ -170,7 +157,6 @@ fn the_tree_offers_what_fits_the_entry_clicked() {
             "---",
             "Reveal in File Explorer",
             "Open in default app",
-            "Open in terminal",
             "---",
             "Paste",
             "---",
@@ -186,7 +172,6 @@ fn an_ignored_entry_is_looked_at_renamed_and_deleted_but_nothing_is_made_in_or_t
         [
             "Reveal in File Explorer",
             "Open in default app",
-            "Open in terminal",
             "---",
             "Copy path",
             "Copy relative path",
@@ -254,7 +239,6 @@ fn every_tree_item_runs_its_own_action(cx: &mut TestAppContext) {
             TreeAction::NewFolder,
             TreeAction::Reveal,
             TreeAction::OpenDefault,
-            TreeAction::OpenTerminal,
             TreeAction::Cut,
             TreeAction::Copy,
             TreeAction::Paste,
@@ -914,7 +898,7 @@ fn the_file_views_menu_selects_all_and_copies_and_copy_contents_copies_the_file(
     );
 }
 
-// --- renames, the approval panel, the terminal ----------------------------------------------------
+// --- renames, the approval panel ----------------------------------------------------
 
 fn app_model(cx: &mut TestAppContext) -> (Entity<AppModel>, std::sync::Arc<FixtureBackend>) {
     let snapshot = fixture::snapshot();
@@ -964,45 +948,26 @@ fn a_rename_survives_its_fields_menu_and_is_kept_when_the_menu_is_left(cx: &mut 
 struct Framed {
     app: Entity<AppModel>,
     backend: std::sync::Arc<FixtureBackend>,
-    workspace: Entity<crate::workspace::Workspace>,
 }
 
-/// The app's frame over the fixture, the side panels and the drawer closed.
+/// The app's frame over the fixture, the side panels closed.
 fn frame_of_the_app(cx: &mut TestAppContext) -> (VisualTestContext, Framed) {
     let (app, backend) = app_model(cx);
     let root = app.clone();
     let mut state = crate::ui_state::UiState::default();
     state.sidebar.open = false;
     state.right_panel.open = false;
-    state.drawer.open = false;
-    let made: Rc<RefCell<Option<Entity<crate::workspace::Workspace>>>> = Rc::default();
-    let keep = made.clone();
     let cx = open(cx, move |window, cx| {
-        let workspace =
-            cx.new(|cx| crate::workspace::Workspace::with_model(state, None, root, window, cx));
-        *keep.borrow_mut() = Some(workspace.clone());
-        workspace
+        cx.new(|cx| crate::workspace::Workspace::with_model(state, None, root, window, cx))
     });
-    let workspace = made.borrow().clone().expect("the workspace");
-    (
-        cx,
-        Framed {
-            app,
-            backend,
-            workspace,
-        },
-    )
+    (cx, Framed { app, backend })
 }
 
 #[gpui_kit::test]
 fn the_approval_panels_command_can_be_selected_and_copied(cx: &mut TestAppContext) {
     init(cx);
     let (mut cx, framed) = frame_of_the_app(cx);
-    let Framed {
-        app,
-        backend,
-        workspace: _,
-    } = framed;
+    let Framed { app, backend } = framed;
     cx.update(|_, cx| app.update(cx, |m, cx| m.open("t1", cx)));
     frame(&mut cx);
     backend.ask(CoreEvent::ApprovalRequested {
@@ -1027,31 +992,4 @@ fn the_approval_panels_command_can_be_selected_and_copied(cx: &mut TestAppContex
     right_click(&mut cx, from);
     keys(&mut cx, "down enter");
     assert_eq!(clipboard(&mut cx), "rm -r");
-}
-
-#[gpui_kit::test]
-fn the_terminals_right_click_pastes(cx: &mut TestAppContext) {
-    init(cx);
-    let (mut cx, framed) = frame_of_the_app(cx);
-    let Framed {
-        app,
-        backend,
-        workspace,
-    } = framed;
-    cx.update(|_, cx| app.update(cx, |m, cx| m.open("t1", cx)));
-    frame(&mut cx);
-    cx.update(|_, cx| workspace.update(cx, |w, cx| w.toggle_drawer(cx)));
-    frame(&mut cx);
-    frame(&mut cx);
-    let pty = backend.ptys().last().cloned().expect("a shell");
-    pty.emit(b"ready> ");
-    frame(&mut cx);
-    pty.clear_written();
-    let at = bounds(&mut cx, "terminal-area").center();
-    set_clipboard(&mut cx, "echo hi");
-    right_click(&mut cx, at);
-    assert!(menu_up(&mut cx));
-    // Nothing is selected, so Copy is greyed out.
-    keys(&mut cx, "down enter");
-    assert_eq!(pty.written(), b"echo hi");
 }

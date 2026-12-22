@@ -1,5 +1,5 @@
 //! `Tooltip`: the small popover that names a control, with its shortcut in parentheses after the
-//! text ("Toggle terminal drawer (Ctrl+J)"). [`Tooltip`] is the bubble as an element (what the
+//! text ("Toggle right panel (Ctrl+Alt+B)"). [`Tooltip`] is the bubble as an element (what the
 //! gallery and the tests show); [`view`] is what a control hands to GPUI's `.tooltip(..)`, which
 //! positions it at the pointer and shows it after its delay. GPUI Kit's own tooltip (a `Root`
 //! overlay) is not used: this one is a popover-coloured box with t3code's measurements.
@@ -8,7 +8,7 @@
 //! bg-popover text-xs`, `px-2 py-1`, `max-w-80`) and the call sites that append
 //! `shortcutLabelForCommand` in parentheses (`AppSidebarLayout.tsx`). Reference:
 //! `button-sidebar_toggle-hover.png` (a rounded popover under the hovered button, "Toggle terminal
-//! drawer (Ctrl+J)"). Gallery story: `tooltip`.
+//! drawer (Ctrl+J)", t3code's own label). Gallery story: `tooltip`.
 //!
 //! Not copied: the glass blur and the scale/fade transition.
 
@@ -36,7 +36,7 @@ impl Tooltip {
         Self { text: text.into() }
     }
 
-    /// Adds the shortcut: `Toggle terminal drawer (Ctrl+J)`.
+    /// Adds the shortcut: `Toggle right panel (Ctrl+Alt+B)`.
     pub fn shortcut(mut self, shortcut: impl AsRef<str>) -> Self {
         self.text = format!("{} ({})", self.text, shortcut.as_ref()).into();
         self

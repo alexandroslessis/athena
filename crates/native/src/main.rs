@@ -1,6 +1,6 @@
 //! `athena`: the native Windows UI on GPUI Kit (`docs/native-ui/`). From CP2.2 it
-//! opens the app frame ([`athena_native::app`]): title bar, sidebar, main area, a right panel and a
-//! drawer that open on demand, the command palette (`Ctrl+K`), toasts and the themes. The
+//! opens the app frame ([`athena_native::app`]): title bar, sidebar, main area, a right panel that opens
+//! on demand, the command palette (`Ctrl+K`), toasts and the themes. The
 //! throwaway window of CP0.1 is still there with `--spike`.
 //!
 //! Flags of the app:

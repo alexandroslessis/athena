@@ -13,9 +13,8 @@
 //!   activated nowhere (a departure from Zed's `active_toolchain`, which activates it: the
 //!   user's decision after CP11.4, [`api`]).
 //! - **Activation** ([`activation_lines`]): Zed's scripts per shell. The agent's shell runs them
-//!   (`athena_tools::shell_python`: its `terminal`, background processes, subagents), the
-//!   terminal panel types them into each new terminal, and `run_script` gets the variables they
-//!   set ([`activation_env`]).
+//!   (`athena_tools::shell_python`: its `terminal`, background processes, subagents), and
+//!   `run_script` gets the variables they set ([`activation_env`]).
 //!
 //! Discovery and resolving read files only; nothing in an environment runs until it is
 //! activated (see the progress note of CP11.4, "What runs").
@@ -375,29 +374,14 @@ pub fn suggested_scope(place: &Place, path: &Path) -> Scope {
     }
 }
 
-/// The shells an environment is activated in.
+/// The shells an environment is activated in: the two the agent's commands run in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shell {
     PowerShell,
-    Cmd,
     Bash,
 }
 
 impl Shell {
-    /// The shell a terminal runs, by its program's name (`pwsh.exe`, `powershell.exe`, `cmd.exe`).
-    pub fn of_program(name: &str) -> Option<Shell> {
-        let name = name.to_lowercase();
-        if name.starts_with("pwsh") || name.starts_with("powershell") {
-            Some(Shell::PowerShell)
-        } else if name.starts_with("cmd") {
-            Some(Shell::Cmd)
-        } else if name.starts_with("bash") {
-            Some(Shell::Bash)
-        } else {
-            None
-        }
-    }
-
     /// Zed's `try_quote`: `None` when the text cannot be passed safely.
     fn quote(self, text: &str) -> Option<String> {
         if text.chars().any(|c| c.is_control()) {
@@ -419,9 +403,6 @@ impl Shell {
                 Some(quoted)
             }
             Shell::Bash => Some(format!("'{}'", text.replace('\'', r"'\''"))),
-            // cmd has no escape for these inside quotes.
-            Shell::Cmd if text.contains(['"', '%', '!']) => None,
-            Shell::Cmd => Some(format!("\"{text}\"")),
         }
     }
 
@@ -429,7 +410,6 @@ impl Shell {
     fn activate_keyword(self) -> &'static str {
         match self {
             Shell::PowerShell => ". ",
-            Shell::Cmd => "",
             Shell::Bash => "source ",
         }
     }
@@ -493,20 +473,6 @@ pub fn activation_lines(toolchain: &Toolchain, shell: Shell) -> Vec<String> {
                     }
                     lines.push(format!("{stem} activate {quoted_name}"));
                 }
-                Shell::Cmd => {
-                    // cmd's `conda activate` is `condabin\conda.bat` (what `conda init cmd.exe`
-                    // puts on the PATH); by its path when the install has it.
-                    let bat = env
-                        .manager
-                        .as_ref()
-                        .and_then(|m| m.executable.parent()?.parent().map(|i| i.join("condabin").join("conda.bat")))
-                        .filter(|bat| bat.is_file());
-                    let program = match bat.and_then(|bat| shell.quote(&bat.display().to_string())) {
-                        Some(bat) => format!("call {bat}"),
-                        None => stem.clone(),
-                    };
-                    lines.push(format!("{program} activate {quoted_name}"));
-                }
             }
         }
         Some(Kind::Venv | Kind::VirtualEnv | Kind::Uv | Kind::UvWorkspace | Kind::Poetry) => {
@@ -515,7 +481,6 @@ pub fn activation_lines(toolchain: &Toolchain, shell: Shell) -> Vec<String> {
             };
             let script = match shell {
                 Shell::PowerShell => "activate.ps1",
-                Shell::Cmd => "activate.bat",
                 Shell::Bash => "activate",
             };
             let path = prefix.join("Scripts").join(script);

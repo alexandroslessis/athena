@@ -20,7 +20,7 @@ from a project, or removing the project, never deletes anything on disk.
 
 **A project with no folder** is fine for work that is not about a folder (research, writing,
 questions). Each of its threads gets its own working folder inside Athena's data folder
-(`scratch\<thread>` in `%APPDATA%\athena`), where the agent's files, the terminal and the Files tab
+(`scratch\<thread>` in `%APPDATA%\athena`), where the agent's files, its commands and the Files tab
 work. Deleting such a thread deletes its scratch folder with it.
 
 A folder can be in more than one project. A thread stays in the project it was started in, even
@@ -159,7 +159,7 @@ The menu at the thread's title (above the conversation) has **Rename thread**, *
   does not change when a new environment appears.
   - **Nothing is activated until you pick it.** When you have picked nothing, the row shows the
     first environment Athena found as **Suggested: …**, in grey: it is not active, and nothing of
-    it runs in the agent's terminal, its scripts or your terminals. Pick it (the same row in the
+    it runs in the agent's terminal or its scripts. Pick it (the same row in the
     list, or `Enter` on it) to use it. An environment you added yourself for this project or
     subproject counts as your choice: the first one is active where you have picked nothing.
   - The list has a filter (**Select a virtual environment for the project root…**), the
@@ -180,7 +180,7 @@ The menu at the thread's title (above the conversation) has **Rename thread**, *
     (`python`, `pip` and `VIRTUAL_ENV` are the environment's; the command's result tells the agent
     once), the commands it starts in the background, the scripts it runs with `run_script` (they
     start with the environment's `VIRTUAL_ENV` or `CONDA_PREFIX` and its folders first on the
-    `PATH`), and its subagents. Each terminal you open in the panel activates it too. The
+    `PATH`), and its subagents. The
     approvals and the `low` sandbox apply as before. Finding the environments only reads files:
     nothing in them runs until you pick one. The agent's Python scripts (`run_script`) run on
     the picked environment's own interpreter, so its packages are there; with nothing picked they
@@ -188,13 +188,11 @@ The menu at the thread's title (above the conversation) has **Rename thread**, *
     environment's interpreter has been deleted, the script fails with a message naming it: pick
     another.
   - **Known limits:** a venv is activated with its PowerShell script, `activate.ps1` in its
-    `Scripts` folder. The agent's PowerShell runs it whatever your execution policy is, but the
-    panel's terminal runs with your own policy: if it forbids scripts (`Restricted`), the
-    activation fails there with PowerShell's message. Conda environments are activated through
-    conda's own shell hook (`conda shell.powershell hook`, so `conda init powershell` is not
-    needed), which loads conda's PowerShell module and so needs the same policy; a conda
-    environment Athena cannot name (one made by path, outside the install) is listed but never
-    activated in a shell (once picked, the agent's Python scripts still run on its interpreter).
+    `Scripts` folder, which the agent's PowerShell runs whatever your execution policy is. Conda
+    environments are activated through conda's own shell hook (`conda shell.powershell hook`, so
+    `conda init powershell` is not needed). A conda environment Athena cannot name (one made by
+    path, outside the install) is listed but never activated in a shell (once picked, the agent's
+    Python scripts still run on its interpreter).
     When the agent's terminal could not activate the environment, the row shows a warning with
     the shell's message; a background command does not report an activation failure, only an
     interpreter that is gone.

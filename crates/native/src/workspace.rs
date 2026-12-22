@@ -1,8 +1,8 @@
 //! The app frame: the window's regions and what they do. A sidebar at the left (resizable,
 //! collapsible), a content column to its right with the title bar on top and below it the main
-//! area, a right panel (resizable, closed by default) and a bottom drawer under the main area
-//! (closed by default); the command palette and the toast stack float over everything. All the
-//! sizes are remembered in `native-ui.json` ([`crate::ui_state`]).
+//! area and a right panel (resizable, closed by default); the command palette and the toast stack
+//! float over everything. All the sizes are remembered in `native-ui.json`
+//! ([`crate::ui_state`]). (CP6.3's bottom drawer of terminals was removed in CP11.6.)
 //!
 //! Sizes are decided in one pure function, [`frame_layout`]: from the window's size and the
 //! remembered state it gives each region's size, so the rules (the sidebar between 208 and 640
@@ -19,18 +19,15 @@
 //! project yet, no open thread) or the open thread ([`crate::thread::ThreadView`], Phase 4); the
 //! right panel is [`crate::panel::RightPanel`] (Phase 6: its tab strip and the diff tab; "Open
 //! diff" and a file link, [`crate::thread::OpenDiffTab`] and [`crate::thread::OpenFileInPanel`],
-//! open it); the drawer holds the open thread's terminals ([`crate::terminal::group`], CP6.3: a
-//! hub of groups, one per thread, kept while other threads are shown and while the drawer is
-//! closed). Opening the drawer gives the focus to its terminal; closing it while the terminal has
-//! the focus gives the focus back to the frame.
+//! open it).
 //!
 //! t3code: `apps/web/src/components/AppSidebarLayout.tsx` (the frame, the sidebar width limits:
 //! `threadSidebarWidth.ts`), `components/ui/sidebar.tsx` (`Sidebar`, `SidebarRail`: the drag
-//! handle), `RightPanelTabs.tsx` / `rightPanelLayout.ts` (the right panel), `ThreadTerminalDrawer.tsx`
-//! (the drawer), `shortcuts/*` (what the toggles are bound to). Reference: `app-empty-dark.png`
-//! (the frame: a 254 px sidebar with its toggle, brand, search row and thread rows, the topbar
-//! across the rest), `app-sidebar_collapsed.png` (the sidebar collapsed: the toggle moves to the
-//! topbar), `app-terminal-open.png` (the drawer), `sidebar-right.png` (the right panel).
+//! handle), `RightPanelTabs.tsx` / `rightPanelLayout.ts` (the right panel), `shortcuts/*` (what
+//! the toggles are bound to). Reference: `app-empty-dark.png` (the frame: a 254 px sidebar with
+//! its toggle, brand, search row and thread rows, the topbar across the rest),
+//! `app-sidebar_collapsed.png` (the sidebar collapsed: the toggle moves to the topbar),
+//! `sidebar-right.png` (the right panel).
 
 use std::{
     collections::HashMap,
@@ -63,7 +60,6 @@ use crate::{
     palette::{self, Item, Kind, Mode, Palette, PaletteEvent},
     settings::{Section, SettingsEvent, SettingsView, pages::Native},
     panel::{RightPanel, RightPanelEvent, finder::{FileFinder, FinderEvent}},
-    terminal::group::{GroupEvent, Surface, TerminalHub},
     sidebar::{Sidebar, SidebarEvent, data::Snapshot, empty},
     theme::{self, DesignTheme as _, Themes},
     thread::{
@@ -77,19 +73,17 @@ use crate::{
 
 /// The middle never gets narrower than this (docs/PITFALLS.md: the CP0.1 report).
 pub const MAIN_MIN_WIDTH: f32 = 320.;
-/// The main area never gets lower than this when the drawer is open.
-pub const MAIN_MIN_HEIGHT: f32 = 160.;
 /// How wide the invisible band that grabs a border is.
 pub const HANDLE: f32 = crate::design::resize::BAND;
 /// How often the frame looks for a click on a notification.
 const CLICK_POLL: Duration = Duration::from_millis(250);
 /// The title bar's right-hand block: Settings and Usage (two 28 px buttons), a 1 px divider, the
-/// drawer and right panel toggles (two more), 4 px gaps between the six pieces and 8 px of
-/// padding; with a thread open a further toggle (thread details) and another gap.
-pub(crate) const TOGGLES_WIDTH: f32 = 137.;
+/// right panel toggle (one more), 4 px gaps between the four pieces and 8 px of padding; with a
+/// thread open a further toggle (thread details) and another gap.
+pub(crate) const TOGGLES_WIDTH: f32 = 105.;
 pub(crate) const DETAILS_TOGGLE_WIDTH: f32 = 32.;
 /// The Usage button and its gap. It is the first thing to go when a thread's header is left with
-/// under [HEADER_NEEDS]: only at the smallest window with the sidebar open or a wider sidebar. Usage
+/// under [HEADER_NEEDS]: only at the smallest window with a wider sidebar. Usage
 /// is also a page of Settings, /usage and the palette, and Settings itself never goes.
 pub(crate) const USAGE_BUTTON_WIDTH: f32 = 32.;
 /// What a thread's header needs at least: the project's monogram alone (see the header's
@@ -112,8 +106,6 @@ pub struct FrameLayout {
     pub right: f32,
     /// The main area's width.
     pub main: f32,
-    /// The drawer's height, 0 when closed or when the window is too low for it.
-    pub drawer: f32,
 }
 
 /// Decides the regions' sizes for a window of `window` size (logical pixels) from `state`.
@@ -122,10 +114,8 @@ pub struct FrameLayout {
 /// - The right panel takes what is left over the middle minimum; if even its minimum does not fit,
 ///   the sidebar gives up width down to its own minimum first; if it still does not fit, the panel
 ///   is not shown (its state is kept: it comes back when the window is wide enough).
-/// - The drawer is clamped so the main area keeps [`MAIN_MIN_HEIGHT`], and is not shown below
-///   its minimum.
 pub fn frame_layout(window: Size<Pixels>, state: &UiState) -> FrameLayout {
-    let (w, h) = (window.width.as_f32(), window.height.as_f32());
+    let w = window.width.as_f32();
     let mut sidebar = if state.sidebar.open {
         state
             .sidebar
@@ -153,22 +143,10 @@ pub fn frame_layout(window: Size<Pixels>, state: &UiState) -> FrameLayout {
                 .min(room);
         }
     }
-    let mut drawer = 0.;
-    if state.drawer.open {
-        let room = h - titlebar::HEIGHT - MAIN_MIN_HEIGHT;
-        if room >= ui_state::drawer::MIN {
-            drawer = state
-                .drawer
-                .size
-                .clamp(ui_state::drawer::MIN, ui_state::drawer::MAX)
-                .min(room);
-        }
-    }
     FrameLayout {
         sidebar,
         right,
         main: w - sidebar - right,
-        drawer,
     }
 }
 
@@ -225,8 +203,6 @@ pub enum Pane {
     Sidebar,
     /// The right panel's left edge.
     Right,
-    /// The drawer's top edge.
-    Drawer,
 }
 
 /// The payload of a border drag.
@@ -255,8 +231,7 @@ pub struct Workspace {
     /// The file finder (`Ctrl+P`) while open.
     finder: Option<Entity<FileFinder>>,
     finder_subscription: Option<Subscription>,
-    /// The settings screen while open: it takes the place of the thread, the right panel and the
-    /// drawer (CP7.1).
+    /// The settings screen while open: it takes the place of the thread and the right panel (CP7.1).
     settings: Option<Entity<SettingsView>>,
     settings_subscription: Option<Subscription>,
     /// What had the focus when the settings opened.
@@ -304,10 +279,6 @@ pub struct Workspace {
     active_override: Option<bool>,
     /// The right panel: the tab strip and the diff (Phase 6).
     right_panel: Entity<RightPanel>,
-    /// The drawer's terminals, per thread (CP6.3).
-    drawer_terminals: Entity<TerminalHub>,
-    /// The drawer was opened or closed since the last frame: the focus follows at the next one.
-    drawer_toggled: bool,
     /// The session tabs' sideways scroll (CP11.5, `workspace_tabs.rs`).
     tab_scroll: gpui_kit::ScrollHandle,
     /// The tabs kept from the last run were shown (once the list is read), or there was no need.
@@ -355,7 +326,6 @@ impl Workspace {
         let tabs_on = state.thread_tabs;
         sidebar.update(cx, |s, _| s.set_tabs(tabs_on));
         let right_panel = cx.new(|cx| RightPanel::new(model.clone(), window, cx));
-        let drawer_terminals = cx.new(|_| TerminalHub::new(model.clone(), Surface::Drawer));
         // The panel reads only while it is open: it is open from the start when it was left open.
         let open = state.right_panel.open;
         right_panel.update(cx, |panel, cx| panel.set_visible(open, cx));
@@ -369,11 +339,6 @@ impl Workspace {
         });
         let subscriptions = vec![
             cx.subscribe_in(&right_panel, window, Self::on_panel_event),
-            cx.subscribe(&drawer_terminals, |this, _, event: &GroupEvent, cx| {
-                if let GroupEvent::Notice(spec) = event {
-                    this.push_toast(spec.clone(), cx);
-                }
-            }),
             cx.subscribe_in(&sidebar, window, Self::on_sidebar_event),
             cx.subscribe_in(&model, window, Self::on_model_event),
             // The palette's list, the title and the open thread follow the model.
@@ -427,8 +392,6 @@ impl Workspace {
             clicks: None,
             active_override: None,
             right_panel,
-            drawer_terminals,
-            drawer_toggled: false,
             tab_scroll: gpui_kit::ScrollHandle::new(),
             tabs_restored: false,
             tabs_last: Selection::None,
@@ -1348,78 +1311,6 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Opens or closes the bottom drawer (the focus goes to its terminal, or back to the frame,
-    /// at the next frame).
-    pub fn toggle_drawer(&mut self, cx: &mut Context<Self>) {
-        self.state.drawer.open = !self.state.drawer.open;
-        self.drawer_toggled = true;
-        self.changed(cx);
-    }
-
-    /// The drawer's terminal hub.
-    pub fn drawer_terminals(&self) -> &Entity<TerminalHub> {
-        &self.drawer_terminals
-    }
-
-    /// The open thread's id, when a thread (not a draft) is open.
-    fn open_thread_id(&self, cx: &App) -> Option<String> {
-        match self.model.read(cx).selected() {
-            Selection::Thread(id) => Some(id.clone()),
-            _ => None,
-        }
-    }
-
-    /// The drawer's content: the open thread's terminals (the first starts now), or a note.
-    fn drawer_body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let toggled = std::mem::take(&mut self.drawer_toggled);
-        let Some(session) = self.open_thread_id(cx) else {
-            let palette = cx.design_theme().palette;
-            return div()
-                .id("drawer-body")
-                .flex()
-                .size_full()
-                .items_center()
-                .justify_center()
-                .text_size(text::SM.size())
-                .text_color(palette.muted_foreground.hsla())
-                .child("Open a thread to use its terminal.")
-                .probe()
-                .into_any_element();
-        };
-        let group = self
-            .drawer_terminals
-            .update(cx, |hub, cx| hub.group(&session, cx));
-        group.update(cx, |g, cx| {
-            g.ensure_started(window, cx);
-            if toggled {
-                g.focus_active(window, cx);
-            }
-        });
-        div()
-            .id("drawer-body")
-            .size_full()
-            .child(group)
-            .probe()
-            .into_any_element()
-    }
-
-    /// The drawer was just closed: if one of its terminals had the focus, the frame takes it.
-    fn drawer_closed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !std::mem::take(&mut self.drawer_toggled) {
-            return;
-        }
-        let focused_terminal = self.drawer_terminals.read(cx).groups().any(|(_, group)| {
-            group
-                .read(cx)
-                .terminals()
-                .iter()
-                .any(|t| t.read(cx).focus_handle(cx).is_focused(window))
-        });
-        if focused_terminal {
-            window.focus(&self.focus, cx);
-        }
-    }
-
     /// Moves a border to the pointer at `pointer` (window coordinates) in a window of `window`
     /// size: sets that one size, within its limits, and nothing else.
     pub fn drag_border(
@@ -1429,7 +1320,7 @@ impl Workspace {
         window: Size<Pixels>,
         cx: &mut Context<Self>,
     ) {
-        let (w, h) = (window.width.as_f32(), window.height.as_f32());
+        let w = window.width.as_f32();
         let frame = frame_layout(window, &self.state);
         match pane {
             Pane::Sidebar => {
@@ -1446,13 +1337,6 @@ impl Workspace {
                     ui_state::right_panel::MAX.min(room.max(ui_state::right_panel::MIN)),
                 );
             }
-            Pane::Drawer => {
-                let room = h - titlebar::HEIGHT - MAIN_MIN_HEIGHT;
-                self.state.drawer.size = (h - pointer.y.as_f32()).clamp(
-                    ui_state::drawer::MIN,
-                    ui_state::drawer::MAX.min(room.max(ui_state::drawer::MIN)),
-                );
-            }
         }
         self.changed(cx);
     }
@@ -1462,7 +1346,6 @@ impl Workspace {
         match pane {
             Pane::Sidebar => self.state.sidebar.size = ui_state::sidebar::DEFAULT,
             Pane::Right => self.state.right_panel.size = ui_state::right_panel::DEFAULT,
-            Pane::Drawer => self.state.drawer.size = ui_state::drawer::DEFAULT,
         }
         self.changed(cx);
     }
@@ -1576,7 +1459,6 @@ impl Workspace {
                     // review: nothing behind gets keys).
                     .on_action(|_: &ToggleSidebar, _, _| {})
                     .on_action(|_: &ToggleRightPanel, _, _| {})
-                    .on_action(|_: &ToggleDrawer, _, _| {})
                     .on_action(|_: &OpenFileFinder, _, _| {})
                     .on_action(|_: &ShowFilesTab, _, _| {})
                     .on_action(|_: &ShowChangesTab, _, _| {})
@@ -1770,7 +1652,6 @@ impl Workspace {
             "files.find" => self.open_finder(window, cx),
             "sidebar.toggle" => self.toggle_sidebar(cx),
             "rightPanel.toggle" => self.toggle_right_panel(cx),
-            "terminal.toggle" => self.toggle_drawer(cx),
             "appearance.cycle" => self.cycle_theme(cx),
             "workspace.focusNext" => window.focus_next(cx),
             "workspace.focusPrevious" => window.focus_prev(cx),
@@ -1868,17 +1749,6 @@ impl Workspace {
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_details(cx))),
                 )
             })
-            .child(
-                icon_button(
-                    "toggle-drawer",
-                    IconName::PanelBottom,
-                    keymap::tooltip("terminal.toggle", "Toggle terminal drawer"),
-                )
-                .variant(Variant::Ghost)
-                .size(button::Size::Sm)
-                .selected(s.drawer.open)
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_drawer(cx))),
-            )
             .child(
                 icon_button(
                     "toggle-right",
@@ -2091,11 +1961,10 @@ impl Workspace {
         &self,
         id: &'static str,
         pane: Pane,
-        vertical: bool,
         cx: &mut Context<Self>,
     ) -> gpui_kit::Stateful<gpui_kit::Div> {
         let this = cx.weak_entity();
-        crate::design::resize::handle(id, ResizeDrag(pane), vertical, move |_, cx| {
+        crate::design::resize::handle(id, ResizeDrag(pane), false, move |_, cx| {
             let _ = this.update(cx, |this, cx| this.reset_border(pane, cx));
         })
     }
@@ -2211,21 +2080,6 @@ impl Render for Workspace {
                         )),
                 )
         });
-        let drawer = if frame.drawer > 0. {
-            let body = self.drawer_body(window, cx);
-            Some(
-                div()
-                    .id("drawer-slot")
-                    .flex_shrink_0()
-                    .h(px(frame.drawer))
-                    .w_full()
-                    .child(Panel::pane("drawer", Edge::Top).size_full().child(body)),
-            )
-        } else {
-            self.drawer_closed(window, cx);
-            None
-        };
-
         let toasts = (!self.toasts.is_empty()).then(|| {
             let this = cx.entity();
             div()
@@ -2396,7 +2250,6 @@ impl Render for Workspace {
             .line_height(text::SM.line_height())
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
             .on_action(cx.listener(|this, _: &ToggleRightPanel, _, cx| this.toggle_right_panel(cx)))
-            .on_action(cx.listener(|this, _: &ToggleDrawer, _, cx| this.toggle_drawer(cx)))
             .on_action(cx.listener(|this, _: &OpenCommandPalette, window, cx| {
                 this.open_palette(Mode::All, window, cx)
             }))
@@ -2503,7 +2356,6 @@ impl Render for Workspace {
                                         .flex_1()
                                         .min_w_0()
                                         .child(self.main_area(cx))
-                                        .when_some(drawer, |d, drawer| d.child(drawer))
                                         .probe(),
                                 )
                                 .when_some(right, |d, right| d.child(right))
@@ -2516,7 +2368,7 @@ impl Render for Workspace {
                 d.child(
                     // Below the 40 px top row: up there the sidebar header is a drag zone, and
                     // Windows' hit test answers "caption" before any element sees the press.
-                    self.handle("sidebar-handle", Pane::Sidebar, false, cx)
+                    self.handle("sidebar-handle", Pane::Sidebar, cx)
                         .top(px(titlebar::HEIGHT))
                         .bottom_0()
                         .left(px(frame.sidebar) - handle_edge)
@@ -2526,21 +2378,11 @@ impl Render for Workspace {
             })
             .when(frame.right > 0., |d| {
                 d.child(
-                    self.handle("right-handle", Pane::Right, false, cx)
+                    self.handle("right-handle", Pane::Right, cx)
                         .top(px(titlebar::HEIGHT))
                         .bottom_0()
                         .left(px(w - frame.right) - handle_edge)
                         .w(px(HANDLE))
-                        .probe(),
-                )
-            })
-            .when(frame.drawer > 0., |d| {
-                d.child(
-                    self.handle("drawer-handle", Pane::Drawer, true, cx)
-                        .left(px(frame.sidebar))
-                        .right(px(frame.right))
-                        .top(px(h - frame.drawer) - handle_edge)
-                        .h(px(HANDLE))
                         .probe(),
                 )
             })

@@ -23,7 +23,6 @@ keyring = { version = "3.6.3", features = ["windows-native"] }
 sha2 = "0.10"
 # The update check and download (`update.rs`): GitHub's API over HTTPS. The workspace's reqwest.
 reqwest.workspace = true
-portable-pty = "0.9"
 # The Python environment search (`python_env/pet/`, copied from python-environment-tools):
 # `pyproject.toml`, `.condarc`, uv workspace members and the version lines. All already in
 # Cargo.lock (athena_tools uses the first three).
@@ -45,9 +44,9 @@ tokio.workspace = true
 tracing.workspace = true
 uuid = { workspace = true, features = ["v4"] }
 
-# Ending a terminal's process tree (`terminal.rs`, `kill_descendants`): the workspace's `windows`.
+# The editors installed on this machine (`editors.rs` reads the registry): the workspace's `windows`.
 [target.'cfg(windows)'.dependencies]
-windows = { workspace = true, features = ["Win32_System_Diagnostics_ToolHelp", "Win32_System_Registry"] }
+windows = { workspace = true, features = ["Win32_System_Registry"] }
 
 [dev-dependencies]
 athena_testdir.workspace = true

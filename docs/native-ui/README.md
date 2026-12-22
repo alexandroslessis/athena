@@ -24,7 +24,7 @@ v0.5.5; Phase 11's first window (CP11.1 to CP11.5) is built for v0.5.6 (2026-12-
 "What if t3code had been built by the Zed team." A native Windows app in Rust:
 
 - **t3code's structure:** projects and their threads in a left sidebar, the conversation in the
-  middle, a composer at the bottom, a right panel with tabs (diff, files, terminal), a command
+  middle, a composer at the bottom, a right panel with tabs (diff, files), a command
   palette, settings in a large modal with its own navigation. Same density and restraint, same
   shadcn-style controls (zinc neutrals, 8 px radius, Lucide icons).
 - **Zed's qualities:** instant (no spinner for anything local, no layout shift, smooth scrolling of
@@ -47,8 +47,7 @@ OpenAI-compatible endpoint. Nothing hosted, no accounts.
 | Data | One data folder, `%APPDATA%\athena`; `sessions.db` schema frozen; new data in side files (`native-ui.json`, `projects.json`, ...) | Changing the schema is a decision of its own (AGENTS.md). |
 | Platform | Windows only | Nothing here is tested elsewhere. |
 
-Other choices that hold across the app: the terminal emulator is `alacritty_terminal` (pinned) with
-our own renderer; fuzzy matching is a crates.io matcher; logging is `tracing`; Inter is bundled and
+Other choices that hold across the app: fuzzy matching is a crates.io matcher; logging is `tracing`; Inter is bundled and
 Consolas is used for code (`theme/fonts.rs`); themes are Zed theme JSON files read by our own
 code (`theme/zed.rs`) and mapped onto t3code's tokens (`design/tokens.rs`), with t3code's light and
 the bundled Delta as the light and dark defaults (t3code's dark until v0.5.2) and the user's folder
@@ -64,7 +63,7 @@ athena.exe
     Sidebar (projects, threads)                      sidebar/
     ThreadView (timeline, header, details card)      thread/
     Composer (input, menus, approvals, questions)    thread/composer/
-    RightPanel (tabs: diff, files, terminal)         panel/  terminal/
+    RightPanel (tabs: diff, files)                   panel/
     Settings modal and first-run welcome page        settings/  onboarding.rs
     design layer over GPUI Kit                       design/  theme/
          | calls (async, on the tokio runtime)        ^ typed events (channel)
@@ -72,7 +71,7 @@ athena.exe
     app model: the one place that calls the core     model/
          |
   tokio runtime: athena_core::Core
-    sessions, turns, approvals and questions, git review, files, terminal (PTY), attachments,
+    sessions, turns, approvals and questions, git review, files, attachments,
     settings, skills, memory, staging, curator, usage, commands, export
          |
     athena_runtime, athena_tools, athena_memory, athena_store, athena_prompts, athena_llm, athena_agent
@@ -139,18 +138,18 @@ header (`//! t3code: \`apps/web/src/components/Sidebar.tsx\` (...)`). Paths belo
 | Moving things (ring, shine, dots) | `index.css`, `lib/visibleAnimation.ts` | `design/motion.rs` |
 | Composer | `components/chat/ChatComposer.tsx`, `components/chat/ComposerCommandMenu.tsx`, `components/chat/ComposerBanner.tsx`, `components/chat/ComposerAttachmentStrip.tsx`, `components/chat/ComposerPendingUserInputPanel.tsx`, `components/ContextChip.tsx` | `thread/composer/` (`view.rs`, `model.rs`, `mention.rs`, `suggest.rs`, `attach.rs`, `strip.rs`, `drop.rs`, `ask.rs`, `panel.rs`), `notify.rs` |
 | Right panel, diff, files | `components/RightPanelTabs.tsx`, `rightPanelStore.ts`, `components/DiffPanel.tsx`, `components/diffs/DiffFileTree.tsx`, `components/files/FilePreviewPanel.tsx`, `components/files/ProjectFilePicker.tsx` | `panel/` (`mod.rs`, `diff.rs`, `files.rs`, `tree.rs`, `viewer.rs`, `finder.rs`, `fs.rs`) |
-| Terminal drawer | `components/ThreadTerminalDrawer.tsx` | `terminal/` (`emulator.rs` over `alacritty_terminal`, `session.rs`, `view.rs`, `group.rs`) |
 | Command palette | `components/CommandPalette.tsx` | `palette.rs` |
 | Settings, usage | `components/AppRouteModal.tsx`, `routes/_chat.settings.tsx`, `components/settings/SettingsSidebarNav.tsx`, `components/settings/settingsLayout.tsx`, `components/usage/` | `settings/` (`mod.rs`, `pages.rs`, `spec.rs`, `render.rs`; `settings/usage/`; About's update row: `updates.rs`, its state in `model/update.rs`) |
 | Empty and first-run states | `components/NoProjectsHero.tsx`, `components/NoActiveThreadState.tsx`, `components/onboarding/` | `onboarding.rs`, `sidebar/empty.rs` |
 | Tokens | `index.css`, `components/ui/button.tsx` | `design/tokens.rs` |
 
-**What Athena keeps from t3code:** the frame, sidebar, thread view, composer, right panel tabs, the
-terminal drawer, command palette, settings modal, usage page, toasts and shortcuts, the control
+**What Athena keeps from t3code:** the frame, sidebar, thread view, composer, right panel tabs,
+command palette, settings modal, usage page, toasts and shortcuts, the control
 sizes, `--radius: 0.5rem`, the zinc palette as the default light and dark theme, Lucide icons.
 
 **What it leaves out:** other providers and accounts, pull requests and issues, the browser and
-device panels, voice, share links, worktree-per-thread environments.
+device panels, voice, share links, worktree-per-thread environments, and the user's own terminal
+(t3code's drawer and tab were built in CP6.3 and removed in CP11.6).
 
 **What it adds** (no t3code counterpart): the Memory, Skills, Staging and Review results pages
 (`settings/athena/`), budgets and the request ledger, fallbacks, auxiliary models, toolsets and

@@ -101,10 +101,9 @@ fn width(layout: &Layout, name: &str) -> f32 {
     layout.bounds(name).size.width.as_f32()
 }
 
-fn state_with(right: bool, drawer: bool, sidebar: bool) -> UiState {
+fn state_with(right: bool, sidebar: bool) -> UiState {
     let mut s = UiState::default();
     s.right_panel.open = right;
-    s.drawer.open = drawer;
     s.sidebar.open = sidebar;
     s
 }
@@ -118,23 +117,16 @@ fn grab(layout: &Layout, handle: &str) -> Point<Pixels> {
 #[core::prelude::v1::test]
 fn the_regions_always_fill_the_window_and_respect_their_limits() {
     for window in SIZES {
-        for (right, drawer, sidebar) in [
-            (false, false, true),
-            (true, false, true),
-            (true, true, true),
-            (true, true, false),
-            (false, true, false),
-        ] {
+        for (right, sidebar) in [(false, true), (true, true), (true, false), (false, false)] {
             // Stored sizes far outside the limits must not matter.
             for stored in [1., 50., 256., 5000.] {
-                let mut state = state_with(right, drawer, sidebar);
+                let mut state = state_with(right, sidebar);
                 state.sidebar.size = stored;
                 state.right_panel.size = stored;
-                state.drawer.size = stored;
                 let state = state.sanitized();
                 let f = frame_layout(win(window), &state);
                 let ctx =
-                    format!("{window:?} r{right} d{drawer} s{sidebar} stored {stored}: {f:?}");
+                    format!("{window:?} r{right} s{sidebar} stored {stored}: {f:?}");
                 assert!(
                     (f.sidebar + f.right + f.main - window.0).abs() < 0.01,
                     "fill: {ctx}"
@@ -151,11 +143,6 @@ fn the_regions_always_fill_the_window_and_respect_their_limits() {
                             .contains(&f.right),
                     "right: {ctx}"
                 );
-                assert!(
-                    f.drawer == 0.
-                        || (ui_state::drawer::MIN..=ui_state::drawer::MAX).contains(&f.drawer),
-                    "drawer: {ctx}"
-                );
                 assert_eq!(f.sidebar == 0., !sidebar, "a collapsed sidebar is 0: {ctx}");
             }
         }
@@ -164,7 +151,7 @@ fn the_regions_always_fill_the_window_and_respect_their_limits() {
 
 #[core::prelude::v1::test]
 fn a_narrow_window_takes_width_from_the_sidebar_first_then_hides_the_right_panel() {
-    let state = state_with(true, false, true);
+    let state = state_with(true, true);
     let f = frame_layout(win(LARGE), &state);
     assert_eq!((f.sidebar, f.right), (256., 420.));
     // Medium has room for both at their sizes: 256 + 420 + 320 <= 1100.
@@ -179,17 +166,6 @@ fn a_narrow_window_takes_width_from_the_sidebar_first_then_hides_the_right_panel
     assert_eq!((f.sidebar, f.right, f.main), (220., 280., 320.));
     // The state is untouched: the panel is still "open" and comes back with its width.
     assert!(state.right_panel.open);
-}
-
-#[core::prelude::v1::test]
-fn the_drawer_leaves_the_main_area_its_minimum_height() {
-    let state = state_with(false, true, true);
-    assert_eq!(frame_layout(win(LARGE), &state).drawer, 280.);
-    // 480 high: 480 - 40 - 160 = 280 left for the drawer.
-    assert_eq!(frame_layout(win(SMALL), &state).drawer, 280.);
-    // Lower than that it shrinks, then hides under its minimum.
-    assert_eq!(frame_layout(win((800., 400.)), &state).drawer, 200.);
-    assert_eq!(frame_layout(win((800., 300.)), &state).drawer, 0.);
 }
 
 #[core::prelude::v1::test]
@@ -256,12 +232,12 @@ fn the_saved_window_is_restored_where_it_was_and_never_off_screen() {
 fn the_frame_lays_out_at_small_medium_and_large_sizes() {
     let mut cx = headless_app();
     for window in SIZES {
-        for (right, drawer) in [(false, false), (true, true)] {
-            let state = state_with(right, drawer, true);
+        for right in [false, true] {
+            let state = state_with(right, true);
             let handle = open(&mut cx, window, state.clone());
             let layout = layout(&mut cx, handle);
             let f = frame_layout(win(window), &state);
-            let ctx = format!("{window:?} right {right} drawer {drawer}");
+            let ctx = format!("{window:?} right {right}");
             let mut check = layout.check();
             check
                 .same_row("sidebar", "content")
@@ -318,19 +294,6 @@ fn the_frame_lays_out_at_small_medium_and_large_sizes() {
                     "closed by default: {ctx}"
                 );
             }
-            if drawer {
-                assert_eq!(
-                    layout.bounds("drawer").size.height.as_f32(),
-                    f.drawer,
-                    "{ctx}"
-                );
-                assert_eq!(layout.bounds("drawer").bottom().as_f32(), window.1, "{ctx}");
-                let mut check = layout.check();
-                check.inside("drawer", "main-column");
-                check.assert();
-            } else {
-                assert!(layout.get("drawer").is_err(), "{ctx}");
-            }
         }
     }
 }
@@ -379,21 +342,22 @@ fn the_sidebar_collapses_and_its_toggle_moves_to_the_title_bar() {
 }
 
 #[core::prelude::v1::test]
-fn the_shortcuts_toggle_the_right_panel_and_the_drawer() {
+fn the_shortcut_toggles_the_right_panel_and_the_old_terminal_keys_do_nothing() {
     let mut cx = headless_app();
     let handle = open(&mut cx, MEDIUM, UiState::default());
     assert!(layout(&mut cx, handle).get("right-panel").is_err());
     press(&mut cx, handle, "ctrl-alt-b");
     assert!(layout(&mut cx, handle).get("right-panel").is_ok());
-    press(&mut cx, handle, "ctrl-j");
-    assert!(layout(&mut cx, handle).get("drawer").is_ok());
-    with(&mut cx, handle, |ws, _, _| {
-        assert!(ws.state().right_panel.open && ws.state().drawer.open)
-    });
+    with(&mut cx, handle, |ws, _, _| assert!(ws.state().right_panel.open));
     press(&mut cx, handle, "ctrl-alt-b");
-    press(&mut cx, handle, "ctrl-j");
-    let l = layout(&mut cx, handle);
-    assert!(l.get("right-panel").is_err() && l.get("drawer").is_err());
+    assert!(layout(&mut cx, handle).get("right-panel").is_err());
+    // The terminal pane is gone (CP11.6): its keys are free.
+    let before = with(&mut cx, handle, |ws, _, _| ws.state().clone());
+    for key in ["ctrl-`", "alt-f12", "ctrl-j"] {
+        press(&mut cx, handle, key);
+        assert!(layout(&mut cx, handle).get("drawer").is_err(), "{key}");
+        assert_eq!(with(&mut cx, handle, |ws, _, _| ws.state().clone()), before, "{key}");
+    }
 }
 
 // --- dragging the borders (the CP0.1 pane test, for this frame) ------------------------------
@@ -404,23 +368,18 @@ fn the_shortcuts_toggle_the_right_panel_and_the_drawer() {
 fn dragging_a_border_past_its_limit_leaves_the_other_panes_alone() {
     let mut cx = headless_app();
     for window in [MEDIUM, LARGE] {
-        let handle = open(&mut cx, window, state_with(true, true, true));
+        let handle = open(&mut cx, window, state_with(true, true));
         let sizes = |cx: &mut HeadlessAppContext| {
             let l = layout(cx, handle);
             (
                 width(&l, "sidebar"),
                 width(&l, "main"),
                 width(&l, "right-panel"),
-                l.bounds("drawer").size.height.as_f32(),
                 l,
             )
         };
-        let (sidebar0, _, right0, drawer0, l) = sizes(&mut cx);
-        assert_eq!(
-            (sidebar0, right0, drawer0),
-            (256., 420., 280.),
-            "{window:?}"
-        );
+        let (sidebar0, _, right0, l) = sizes(&mut cx);
+        assert_eq!((sidebar0, right0), (256., 420.), "{window:?}");
 
         // The right panel's border far to the left: only the panel grows, to its maximum or what
         // the middle's minimum allows.
@@ -430,9 +389,8 @@ fn dragging_a_border_past_its_limit_leaves_the_other_panes_alone() {
             grab(&l, "right-handle"),
             point(px(0.), px(300.)),
         );
-        let (sidebar, main, right, drawer, l) = sizes(&mut cx);
+        let (sidebar, main, right, l) = sizes(&mut cx);
         assert_eq!(sidebar, 256., "{window:?}: the sidebar did not move");
-        assert_eq!(drawer, 280.);
         let room = window.0 - 256. - MAIN_MIN_WIDTH;
         assert_eq!(right, ui_state::right_panel::MAX.min(room), "{window:?}");
         assert!(main >= MAIN_MIN_WIDTH);
@@ -445,7 +403,7 @@ fn dragging_a_border_past_its_limit_leaves_the_other_panes_alone() {
             grab(&l, "right-handle"),
             point(px(window.0 + 400.), px(300.)),
         );
-        let (sidebar, main, right, _, l) = sizes(&mut cx);
+        let (sidebar, main, right, l) = sizes(&mut cx);
         assert_eq!(
             (sidebar, right),
             (256., ui_state::right_panel::MIN),
@@ -460,7 +418,7 @@ fn dragging_a_border_past_its_limit_leaves_the_other_panes_alone() {
             grab(&l, "sidebar-handle"),
             point(px(window.0 + 400.), px(300.)),
         );
-        let (sidebar, main, right_after, _, l) = sizes(&mut cx);
+        let (sidebar, main, right_after, l) = sizes(&mut cx);
         assert_eq!(
             right_after, right,
             "{window:?}: the right panel kept its width"
@@ -478,37 +436,15 @@ fn dragging_a_border_past_its_limit_leaves_the_other_panes_alone() {
             grab(&l, "sidebar-handle"),
             point(px(-400.), px(300.)),
         );
-        let (sidebar, _, right_after, _, l) = sizes(&mut cx);
+        let (sidebar, _, right_after, _) = sizes(&mut cx);
         assert_eq!((sidebar, right_after), (ui_state::sidebar::MIN, right));
-
-        // The drawer's border: up to its maximum or the main area's minimum, down to its own.
-        drag(
-            &mut cx,
-            handle,
-            grab(&l, "drawer-handle"),
-            point(px(300.), px(-400.)),
-        );
-        let (sidebar_now, _, right_now, drawer, l) = sizes(&mut cx);
-        assert_eq!((sidebar_now, right_now), (sidebar, right));
-        assert_eq!(
-            drawer,
-            ui_state::drawer::MAX.min(window.1 - titlebar::HEIGHT - MAIN_MIN_HEIGHT)
-        );
-        drag(
-            &mut cx,
-            handle,
-            grab(&l, "drawer-handle"),
-            point(px(300.), px(window.1 + 400.)),
-        );
-        let (_, _, _, drawer, _) = sizes(&mut cx);
-        assert_eq!(drawer, ui_state::drawer::MIN);
     }
 }
 
 #[core::prelude::v1::test]
 fn resetting_a_border_restores_its_default() {
     let mut cx = headless_app();
-    let mut state = state_with(true, false, true);
+    let mut state = state_with(true, true);
     state.sidebar.size = 400.;
     let handle = open(&mut cx, LARGE, state);
     assert_eq!(width(&layout(&mut cx, handle), "sidebar"), 400.);
@@ -844,22 +780,14 @@ fn cycling_the_theme_repaints_and_is_remembered() {
     assert_ne!(before, after);
 }
 
-/// CP8.2, finding 21: Zed's JetBrains keymap. `Ctrl+`` and `Alt+F12` toggle the terminal drawer as
-/// `Ctrl+J` does; `Alt+1` is the files tool window and `Alt+0` the changes one (pressed again while
+/// CP8.2, finding 21: Zed's JetBrains keymap. `Alt+1` is the files tool window and `Alt+0` the changes one (pressed again while
 /// they show, they close the panel); `Ctrl+Shift+A` and `Ctrl+Shift+P` open the actions; `Ctrl+E`
 /// and `Ctrl+Shift+N` the file finder (there is no thread open in this frame: it opens nothing but
 /// the key is bound); `Ctrl+Alt+S` the settings.
 #[core::prelude::v1::test]
-fn the_jetbrains_keys_work_the_drawer_the_tool_windows_the_actions_and_the_settings() {
+fn the_jetbrains_keys_work_the_tool_windows_the_actions_and_the_settings() {
     let mut cx = headless_app();
     let handle = open(&mut cx, MEDIUM, UiState::default());
-    // The drawer: all three keys.
-    for key in ["ctrl-`", "alt-f12", "ctrl-j"] {
-        press(&mut cx, handle, key);
-        assert!(layout(&mut cx, handle).get("drawer").is_ok(), "{key} opens");
-        press(&mut cx, handle, key);
-        assert!(layout(&mut cx, handle).get("drawer").is_err(), "{key} closes");
-    }
     // The files tool window: opens the panel on Files, closes it when pressed again; the changes
     // window likewise; from one to the other the panel stays open.
     let tab = |cx: &mut HeadlessAppContext| {
@@ -897,9 +825,9 @@ fn the_jetbrains_keys_work_the_drawer_the_tool_windows_the_actions_and_the_setti
 #[core::prelude::v1::test]
 fn a_border_is_not_highlighted_when_the_pointer_is_over_it_and_still_drags() {
     let mut cx = headless_app();
-    let handle = open(&mut cx, LARGE, state_with(true, true, true));
+    let handle = open(&mut cx, LARGE, state_with(true, true));
     let l = layout(&mut cx, handle);
-    for name in ["sidebar-handle", "right-handle", "drawer-handle"] {
+    for name in ["sidebar-handle", "right-handle"] {
         let before = l.color_of(name);
         let at = grab(&l, name);
         cx.update_window(handle, |_, window, cx| window.pointer_move(at, None, cx))
@@ -927,7 +855,7 @@ fn settings_and_usage_are_in_the_title_bar_not_the_sidebar() {
     let mut cx = headless_app();
     for window in SIZES {
         for sidebar in [true, false] {
-            let handle = open(&mut cx, window, state_with(false, false, sidebar));
+            let handle = open(&mut cx, window, state_with(false, sidebar));
             let l = layout(&mut cx, handle);
             let ctx = format!("{window:?} sidebar {sidebar}");
             assert!(l.get("sidebar-footer").is_err(), "{ctx}: no bottom bar");
@@ -939,14 +867,13 @@ fn settings_and_usage_are_in_the_title_bar_not_the_sidebar() {
                 .inside("toggles-divider", "panel-toggles")
                 .inside("panel-toggles", "titlebar")
                 .same_row("open-settings", "toggle-right")
-                .same_row("open-usage", "toggle-drawer");
+                .same_row("open-usage", "toggle-right");
             check.assert();
             let b = |name: &str| l.bounds(name);
-            // Left to right: Settings, Usage, the divider, the drawer, the right panel.
+            // Left to right: Settings, Usage, the divider, the right panel.
             assert!(b("open-settings").right() <= b("open-usage").left(), "{ctx}");
             assert!(b("open-usage").right() <= b("toggles-divider").left(), "{ctx}");
-            assert!(b("toggles-divider").right() <= b("toggle-drawer").left(), "{ctx}");
-            assert!(b("toggle-drawer").right() <= b("toggle-right").left(), "{ctx}");
+            assert!(b("toggles-divider").right() <= b("toggle-right").left(), "{ctx}");
             assert_eq!(b("toggles-divider").size.width.as_f32(), 1., "{ctx}");
             // The block is as wide as the frame budgets for it (a thread's header reads this).
             assert_eq!(width(&l, "panel-toggles"), TOGGLES_WIDTH, "{ctx}");
@@ -958,7 +885,7 @@ fn settings_and_usage_are_in_the_title_bar_not_the_sidebar() {
     }
 }
 
-/// CP8.9, finding 8: the frame with a thread, the right panel and the drawer open fits at the
+/// CP8.9, finding 8: the frame with a thread and the right panel open fits at the
 /// smallest and the largest text sizes (v0.5.1: each kind's bounds), in both densities, and the
 /// text really is that size.
 #[core::prelude::v1::test]
@@ -972,7 +899,6 @@ fn the_frame_fits_at_the_smallest_and_the_largest_text_size() {
                 let mut cx = headless_app();
                 let mut state = UiState::default();
                 state.right_panel.open = true;
-                state.drawer.open = true;
                 state.text = ui_state::TextPrefs { density, ..sizes };
                 let handle = open(&mut cx, window, state);
                 with(&mut cx, handle, |ws, _, cx| {

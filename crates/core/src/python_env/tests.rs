@@ -214,10 +214,6 @@ fn activation_lines_follow_zed_per_shell() {
         [format!(". '{}'", scripts.join("activate.ps1").display())]
     );
     assert_eq!(
-        activation_lines(&uv, Shell::Cmd),
-        [format!("\"{}\"", scripts.join("activate.bat").display())]
-    );
-    assert_eq!(
         activation_lines(&uv, Shell::Bash),
         [format!("source '{}'", scripts.join("activate").display().to_string().replace('\\', "/"))]
     );
@@ -235,10 +231,6 @@ fn activation_lines_follow_zed_per_shell() {
             "conda activate 'it''s'".to_string(),
         ]
     );
-    assert_eq!(
-        activation_lines(conda, Shell::Cmd),
-        [format!("call \"{}\" activate \"it's\"", install.join("condabin").join("conda.bat").display())]
-    );
     // A conda environment without a name, or without a manager, is never activated (Zed: never
     // `activate base` instead).
     let mut nameless = conda.clone();
@@ -247,10 +239,6 @@ fn activation_lines_follow_zed_per_shell() {
     let mut unmanaged = conda.clone();
     unmanaged.environment.manager = None;
     assert!(activation_lines(&unmanaged, Shell::PowerShell).is_empty());
-    // A name cmd cannot quote.
-    let mut odd = conda.clone();
-    odd.environment.name = Some("100%".into());
-    assert!(activation_lines(&odd, Shell::Cmd).is_empty());
     // PowerShell's other single quotes are doubled too (each ends a '...' string there), and `$`
     // and backticks stay literal inside single quotes.
     let mut curly = conda.clone();
@@ -349,7 +337,7 @@ fn session_in(f: &Fixture, cwd: &Path) -> String {
 }
 
 /// The user's decision after CP11.4: a found environment is only suggested. In a repository with a
-/// `.venv`, nothing is active, nothing is written, the panel's terminals get no lines and a
+/// `.venv`, nothing is active, nothing is written and a
 /// turn's start hands the agent's shell nothing, until the user picks it.
 #[tokio::test(flavor = "multi_thread")]
 async fn nothing_is_activated_without_a_pick_in_a_project_with_a_venv() {
@@ -365,20 +353,18 @@ async fn nothing_is_activated_without_a_pick_in_a_project_with_a_venv() {
     let menu = f.core.python_menu(&session).unwrap();
     assert_eq!(menu.active, None);
     assert_eq!(menu.suggested.as_ref().unwrap().name, "Python 3.12.1 (proj; uv)");
-    assert!(f.core.python_terminal_lines(&session, "pwsh.exe").is_empty());
     assert!(!f.core.data_dir().join("python-envs.json").exists(), "a suggestion is not written");
     // A turn's start (it loads the session) sets nothing on the agent's shell.
     let record = f.core.runtime().store().session(&session).unwrap().unwrap();
     f.core.apply_python(&record);
     assert!(f.core.runtime().python_activation(&session).is_none());
 
-    // Picking the suggested row is a pick: active, kept, in the shell and the terminals.
+    // Picking the suggested row is a pick: active, kept, in the agent's shell.
     f.core.python_choose(&session, Some(&menu.found[0])).unwrap();
     let row = f.core.python_row(&session).unwrap();
     assert_eq!(row.active.as_ref().unwrap().name, "Python 3.12.1 (proj; uv)");
     assert_eq!(row.suggested, None);
     assert_eq!(f.core.runtime().python_activation(&session).unwrap().name, "Python 3.12.1 (proj; uv)");
-    assert_eq!(f.core.python_terminal_lines(&session, "pwsh.exe").len(), 1);
     let again = super::store::PythonEnvs::load(f.core.data_dir());
     assert_eq!(again.picked(&Place::of(&root, &[])).unwrap().name, "Python 3.12.1 (proj; uv)");
     // Forgetting the pick: suggested again, and the shell drops it.
@@ -494,25 +480,6 @@ async fn added_environments_are_offered_by_scope_and_removed_with_their_pick() {
     assert!(f.core.python_remove(&in_other, &shared, Scope::Global).unwrap());
     let row = f.core.python_row(&in_other).unwrap();
     assert_eq!(row.active, None);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_terminal_gets_the_picked_environments_lines_for_its_shell() {
-    let f = fixture();
-    let root = f.folders.root.clone();
-    venv(&root.join(".venv"), "3.12.1", None, false);
-    let session = session_in(&f, &root);
-    let row = f.core.python_row(&session).unwrap();
-    assert!(row.visible);
-    // Suggested only: no lines.
-    assert!(f.core.python_terminal_lines(&session, "pwsh.exe").is_empty());
-    f.core.python_choose(&session, row.suggested.as_ref()).unwrap();
-    let lines = f.core.python_terminal_lines(&session, "pwsh.exe");
-    assert_eq!(lines, [format!(". '{}'", root.join(".venv").join("Scripts").join("activate.ps1").display())]);
-    assert!(f.core.python_terminal_lines(&session, "cmd.exe")[0].ends_with("activate.bat\""));
-    assert!(f.core.python_terminal_lines(&session, "nu.exe").is_empty());
-    f.core.python_choose(&session, None).unwrap();
-    assert!(f.core.python_terminal_lines(&session, "pwsh.exe").is_empty());
 }
 
 #[test]

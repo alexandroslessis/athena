@@ -31,7 +31,7 @@
 //! [`FilesEvent::HiddenChanged`]; the listing still reads every entry, the tree filters:
 //! [`super::tree`]). A right click on a row or on the empty part of the list opens the app's menu
 //! ([`crate::menu::tree_items`]: New file, New folder, Reveal in File Explorer, Open in default
-//! app (Zed's, `Ctrl+Shift+Enter`), Open in terminal, Open in editor, Cut, Copy, Paste, Duplicate, Copy path, Copy relative path, Mention in the
+//! app (Zed's, `Ctrl+Shift+Enter`), Open in editor, Cut, Copy, Paste, Duplicate, Copy path, Copy relative path, Mention in the
 //! message, Rename, Delete, Collapse all). The writes are `athena_core::file_ops`' through the
 //! backend (`project_new`, `project_rename`, `project_paste`, `project_duplicate`,
 //! `project_delete`), each on a background task, and the tree is listed again after each. **A name
@@ -182,8 +182,6 @@ pub enum FilesEvent {
     HiddenChanged(bool),
     /// "Mention in the message": the reference text (`@file:src/a.rs`, `@folder:src/`).
     Mention(String),
-    /// "Open in terminal" on this folder (a path below the project; empty is the project).
-    OpenTerminal(String),
 }
 
 /// What was cut or copied in the tree, waiting for a paste.
@@ -693,7 +691,6 @@ impl FilesPanel {
             TreeAction::NewFolder => self.start_new(&self.dir_of(here), true, window, cx),
             TreeAction::Reveal => self.reveal_in_explorer(here, cx),
             TreeAction::OpenDefault => self.open_default(here, cx),
-            TreeAction::OpenTerminal => cx.emit(FilesEvent::OpenTerminal(self.dir_of(here))),
             TreeAction::OpenInEditor => self.open_in_editor(here, cx),
             TreeAction::CopyPath => self.copy_abs_path(here, cx),
             TreeAction::CopyRelativePath => {

@@ -941,14 +941,11 @@ fn the_files_tabs_writes_go_through_the_real_core_inside_the_threads_folder() {
     assert!(b.project_delete(&w.session, "../outside.txt").unwrap_err().contains("outside"));
     assert!(b.project_new("nope", "", "x", false).is_err());
     assert!(repo.path().join("outside.txt").is_file());
-    // The absolute path and the folder for a terminal follow the view's rules.
+    // The absolute path follows the view's rules.
     let abs_outside = abs;
     let abs = b.project_abs(&w.session, "src/a.rs").unwrap();
     assert!(abs.ends_with("src\\a.rs") && !abs.starts_with(r"\\\\?\\"), "{abs}");
     assert!(b.project_abs(&w.session, "../outside.txt").is_err());
-    assert!(super::backend::project_folder(&w.core, &w.session, "src").unwrap().ends_with("src"));
-    assert!(super::backend::project_folder(&w.core, &w.session, "src/a.rs").is_err());
-    assert!(super::backend::project_folder(&w.core, &w.session, "..").is_err());
     // "Open in default app": the same rules, and the opener is the test's (nothing is started).
     let asked = std::cell::RefCell::new(Vec::new());
     let open = |path: &str| {

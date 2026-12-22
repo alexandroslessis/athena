@@ -547,9 +547,7 @@ fn the_apps_commands_go_to_the_frame_and_the_model_picker_opens() {
     assert_eq!(rig.text(), "");
     rig.type_text("/settings");
     rig.press("enter");
-    rig.type_text("/terminal");
-    rig.press("enter");
-    assert_eq!(rig.app_ids(), ["chat.new", "settings.open", "terminal.toggle"]);
+    assert_eq!(rig.app_ids(), ["chat.new", "settings.open"]);
     rig.type_text("/model");
     rig.press("enter");
     assert_eq!(rig.open_menu(), Some(Menu::Model));

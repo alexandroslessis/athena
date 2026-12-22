@@ -6,7 +6,7 @@ code and mention it.
 
 ## Where new code goes
 
-- **A capability the interface needs** (git, files, terminal, settings, skills, memory, usage...):
+- **A capability the interface needs** (git, files, settings, skills, memory, usage...):
   a typed call on `athena_core::Core` in `crates/core/src/<area>.rs`, plain functions taking what
   they need (a `&Path` data folder, a store handle) and returning typed values. When the interface
   must react later, add a `CoreEvent`. The native UI reaches it only through the one `Backend` seam

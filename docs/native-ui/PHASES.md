@@ -100,7 +100,8 @@ thread.
 
 ## Phase 6: Right panel
 
-Tabs for the diff, the files and the terminal (`panel/`, `terminal/`): the diff over GPUI Kit's
+Tabs for the diff, the files and the terminal (`panel/`, and a terminal module that CP11.6
+removed): the diff over GPUI Kit's
 diff view with scopes and revert, the file tree with `.gitignore` rules, file and picture views and
 the `Ctrl+P` finder, and a terminal on `alacritty_terminal` with our own renderer, per-thread
 groups and a drawer.
@@ -850,8 +851,8 @@ The steps follow that table:
    activation when the name cannot be quoted safely (Zed's rule: never fall back to `base`). The
    agent's persistent shell (`crates/tools/src/shell.rs`) runs it at session start and again when
    the choice changes (before the next command, so mid-turn nothing changes under a running
-   command); the app's terminal panel (`crates/native/src/terminal/`) runs it in each new terminal,
-   as Zed's terminals do. Once picked it applies wherever the agent runs Python (the user, after
+   command); the app's terminal panel ran it in each new terminal, as Zed's terminals do (until CP11.6
+   removed the panel). Once picked it applies wherever the agent runs Python (the user, after
    the checkpoint): background processes run the activation at their start, `run_script` scripts
    start with the variables it sets (its folders first on `PATH`, `VIRTUAL_ENV` or `CONDA_PREFIX`;
    nothing of the environment runs first) and its Python scripts run on the environment's
@@ -904,8 +905,8 @@ First, because every later change to the panel, the keys and the snapshots gets 
 agent's own shell stays**: `crates/tools/src/shell.rs`, `crates/tools/src/process.rs` and the
 `terminal` tool are not the terminal pane.
 
-1. Delete `crates/native/src/terminal/`, `crates/native/src/gallery/terminal.rs` and
-   `crates/core/src/terminal.rs` with their tests, stories and snapshots; then what served only
+1. Delete the terminal module of the native crate (src/terminal), its gallery story file and
+   the core's terminal module, with their tests, stories and snapshots; then what served only
    them: `Tab::Terminal` and its chooser entry (`crates/native/src/panel/mod.rs`), the drawer
    (`crates/native/src/workspace.rs`), the `Backend` methods, the tree menu's "Open in terminal",
    the panel terminal's Python activation in `crates/core/src/python_env/api.rs` (the activation of

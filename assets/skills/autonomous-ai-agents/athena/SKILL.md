@@ -108,8 +108,8 @@ data folder is flagged for approval. So:
 
 | Crate (package) | Role |
 |---|---|
-| `crates/native` (`athena`) | The window: views, design layer, themes, terminal, settings screen, first-run page; `athena-gallery.exe` shows every screen with fake data. Calls the core only through `crates/native/src/model/`. |
-| `crates/core` (`athena_core`) | The application layer: typed calls and one event stream (`CoreEvent`) for sessions, turns, questions, settings, endpoints, git, files, terminals, skills, memory, staging, usage. |
+| `crates/native` (`athena`) | The window: views, design layer, themes, settings screen, first-run page; `athena-gallery.exe` shows every screen with fake data. Calls the core only through `crates/native/src/model/`. |
+| `crates/core` (`athena_core`) | The application layer: typed calls and one event stream (`CoreEvent`) for sessions, turns, questions, settings, endpoints, git, files, skills, memory, staging, usage. |
 | `crates/runtime` (`athena_runtime`) | Sessions and turns: the agent loop (`agent_loop.rs`), subagents, compression, review, curator, request ledger, MCP client. |
 | `crates/tools` (`athena_tools`) | Every tool the agent has, the path policy, approvals, sandbox, staging, the skills store and its index. |
 | `crates/memory` (`athena_memory`) | The memory store, its tiers and the threat scan. |

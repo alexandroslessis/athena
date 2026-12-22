@@ -1,6 +1,6 @@
 //! `native-ui.json`: the native app's remembered layout, in the data folder beside `sessions.db`
 //! (AGENTS.md ground rule 4: a side file, never the store's schema). Window position and size,
-//! whether it was maximised, the sidebar, right panel and bottom drawer (open or not, and their
+//! whether it was maximised, the sidebar and right panel (open or not, and their
 //! sizes), the height of the diff tab's file list, the theme, and (Phase 3) the sidebar list's
 //! closed folders and project colours. Later phases add per-thread drafts here, and CP11.5 the
 //! session tabs: `thread_tabs` (the Settings switch, off by default) and `tabs` (the open tabs in
@@ -50,16 +50,6 @@ pub mod right_panel {
     pub const MIN: f32 = 280.;
     /// Widest.
     pub const MAX: f32 = 720.;
-}
-
-/// Bottom drawer height limits and default.
-pub mod drawer {
-    /// Default.
-    pub const DEFAULT: f32 = 280.;
-    /// Lowest.
-    pub const MIN: f32 = 120.;
-    /// Tallest.
-    pub const MAX: f32 = 640.;
 }
 
 /// The diff tab's file list (the divider between it and the diff, dragged): its height's limits.
@@ -114,7 +104,7 @@ impl WindowState {
 pub struct PaneState {
     /// Open or collapsed.
     pub open: bool,
-    /// Width (sidebar, right panel) or height (drawer) when open.
+    /// Width when open.
     pub size: f32,
 }
 
@@ -130,8 +120,6 @@ pub struct UiState {
     pub right_panel: PaneState,
     /// The first-run welcome page was passed (`onboarding.rs`).
     pub welcome_done: bool,
-    /// The bottom drawer (closed by default).
-    pub drawer: PaneState,
     /// The theme's name (`None`: follow the system's light or dark).
     pub theme: Option<String>,
     /// The sidebar's list: the folders the user closed and the projects' colours (Phase 3).
@@ -183,7 +171,7 @@ pub struct TextPrefs {
     /// The conversation: messages and the composer.
     #[serde(rename = "chat_px")]
     pub chat: u32,
-    /// Code, paths and the terminal.
+    /// Code, paths and command output.
     #[serde(rename = "code_px")]
     pub code: u32,
     pub density: crate::design::tokens::scale::Density,
@@ -313,10 +301,6 @@ impl Default for UiState {
                 open: false,
                 size: right_panel::DEFAULT,
             },
-            drawer: PaneState {
-                open: false,
-                size: drawer::DEFAULT,
-            },
             theme: None,
             sidebar_list: Default::default(),
             drafts: Drafts::default(),
@@ -389,7 +373,6 @@ impl UiState {
             right_panel::MAX,
             right_panel::DEFAULT,
         );
-        fix(&mut self.drawer, drawer::MIN, drawer::MAX, drawer::DEFAULT);
         self.diff_list = self
             .diff_list
             .filter(|h| h.is_finite())
@@ -399,7 +382,7 @@ impl UiState {
 
     /// Reads `<data_dir>/native-ui.json`. Missing or unreadable gives the defaults; a file whose
     /// top level is not an object too; fields of the wrong type fall back one by one (each part of
-    /// the file is read on its own, so a bad `drawer` does not reset the `window`).
+    /// the file is read on its own, so a bad `sidebar` does not reset the `window`).
     pub fn load(data_dir: &Path) -> Self {
         let defaults = Self::default();
         let Ok(bytes) = std::fs::read(Self::path(data_dir)) else {
@@ -438,7 +421,6 @@ impl UiState {
             window,
             sidebar: read("sidebar", &defaults.sidebar),
             right_panel: read("right_panel", &defaults.right_panel),
-            drawer: read("drawer", &defaults.drawer),
             theme: part("theme").and_then(|v| v.as_str().map(str::to_string)),
             sidebar_list: part("sidebar_list")
                 .and_then(|v| serde_json::from_value(v).ok())
@@ -498,7 +480,7 @@ mod tests {
         let dir = tempdir().unwrap();
         let state = UiState::load(dir.path());
         assert_eq!(state, UiState::default().sanitized());
-        assert!(state.sidebar.open && !state.right_panel.open && !state.drawer.open);
+        assert!(state.sidebar.open && !state.right_panel.open);
         assert!(!state.window.has_position());
     }
 
@@ -579,15 +561,47 @@ mod tests {
             open: true,
             size: 500.,
         };
-        state.drawer = PaneState {
-            open: true,
-            size: 200.,
-        };
         state.theme = Some("One Dark".into());
         state.save(dir.path()).unwrap();
         assert_eq!(UiState::load(dir.path()), state);
         // No temporary file is left behind.
         assert!(!dir.path().join("native-ui.json.tmp").exists());
+    }
+
+    /// CP11.6: a file written before the terminal pane was removed, with the drawer open, loads:
+    /// the entry is dropped (here and at the next save) and every other setting is kept.
+    #[test]
+    fn an_old_file_with_the_terminal_drawer_open_keeps_everything_else() {
+        let dir = tempdir().unwrap();
+        let mut state = UiState::default();
+        state.sidebar = PaneState {
+            open: false,
+            size: 300.,
+        };
+        state.right_panel = PaneState {
+            open: true,
+            size: 500.,
+        };
+        state.theme = Some("One Dark".into());
+        state.welcome_done = true;
+        state.notifications = false;
+        state.text.code = 15;
+        state.settings_section = Some("usage".into());
+        state.thread_tabs = true;
+        state.tabs.show("t1", true);
+        state.show_hidden = true;
+        state.save(dir.path()).unwrap();
+        let text = std::fs::read_to_string(UiState::path(dir.path())).unwrap();
+        let mut old: Value = serde_json::from_str(&text).unwrap();
+        old["drawer"] = serde_json::json!({"open": true, "size": 300});
+        std::fs::write(UiState::path(dir.path()), old.to_string()).unwrap();
+
+        let loaded = UiState::load(dir.path());
+        assert_eq!(loaded, state);
+        loaded.save(dir.path()).unwrap();
+        let text = std::fs::read_to_string(UiState::path(dir.path())).unwrap();
+        assert!(!text.contains("drawer"), "{text}");
+        assert_eq!(UiState::load(dir.path()), state);
     }
 
     #[test]
@@ -620,7 +634,6 @@ mod tests {
             r#"{"window":{"x":10,"y":20,"width":1000,"height":700,"maximized":false},
                 "sidebar":{"open":false,"size":"wide"},
                 "right_panel":7,
-                "drawer":{"open":true,"size":300},
                 "theme":42}"#,
         )
         .unwrap();
@@ -636,13 +649,6 @@ mod tests {
             }
         );
         assert_eq!(state.right_panel, UiState::default().right_panel);
-        assert_eq!(
-            state.drawer,
-            PaneState {
-                open: true,
-                size: 300.
-            }
-        );
         assert_eq!(state.theme, None);
     }
 
@@ -653,8 +659,7 @@ mod tests {
             UiState::path(dir.path()),
             r#"{"window":{"x":1e30,"y":0,"width":3,"height":99999999},
                 "sidebar":{"open":true,"size":5},
-                "right_panel":{"open":true,"size":99999},
-                "drawer":{"open":true,"size":-4}}"#,
+                "right_panel":{"open":true,"size":99999}}"#,
         )
         .unwrap();
         let state = UiState::load(dir.path());
@@ -666,7 +671,6 @@ mod tests {
         assert_eq!(state.window.height, 16_000.);
         assert_eq!(state.sidebar.size, sidebar::MIN);
         assert_eq!(state.right_panel.size, right_panel::MAX);
-        assert_eq!(state.drawer.size, drawer::MIN);
     }
 
     #[test]

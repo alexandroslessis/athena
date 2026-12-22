@@ -7,7 +7,7 @@ else that serves `/v1/chat/completions`. Nothing is hosted, there are no account
 conversations stay in a folder on your disk.
 
 It is built for coding and agent work in your own projects: a desktop alternative to a terminal
-coding agent, with the conversation, the diff, the files and a terminal side by side.
+coding agent, with the conversation, the diff and the files side by side.
 
 Status: version 0.5.0 (2026-12-10). Windows 10/11 x64 only. The interface is native (Rust and
 [GPUI](https://www.gpui.rs), through [GPUI Kit](https://github.com/longbridge/gpui-kit)); there is
@@ -39,8 +39,8 @@ source (see "Install").
   skill updates, and a curator tidies the skill library. Writes that come from content the agent
   merely read wait in a staging area for your yes.
 - **Panes.** A right panel with the **diff** of what the agent changed (this turn, this thread,
-  the working tree or the branch; revert a file), a **Files** tab (tree, viewer, `Ctrl+P`
-  finder) and a **terminal**, plus a terminal drawer at the bottom, all on the thread's folder.
+  the working tree or the branch; revert a file) and a **Files** tab (tree, viewer, `Ctrl+P`
+  finder), both on the thread's folder.
 - **Models and cost.** Several endpoints, per-model settings, separate models for background jobs
   (titles, compression, review), a provider fallback chain, request limits per provider, and a
   usage page with tokens, requests and prices.
@@ -98,14 +98,13 @@ Copy the data folder to back everything up. One Athena window uses a data folder
    file anywhere on the thread) attaches files and images.
 4. Watch the tool cards in the conversation and answer approvals in the panel above the message
    box.
-5. Open the right panel (`Ctrl+Alt+B`): Diff shows what changed, Files browses the folder,
-   Terminal is a shell in it.
+5. Open the right panel (`Ctrl+Alt+B`): Diff shows what changed, Files browses the folder.
 6. Open Settings (`Ctrl+,`) for providers, models, tools, budget, memory, skills and usage.
 
 The [user guide](docs/user/README.md) has each of these in detail: [getting started](docs/user/getting-started.md),
 [providers and models](docs/user/providers-and-models.md), [modes and approvals](docs/user/modes-and-approvals.md),
 [projects and threads](docs/user/projects-and-threads.md), [skills](docs/user/skills.md),
-[memory](docs/user/memory.md), [diff, files and terminal](docs/user/panes.md), [settings](docs/user/settings.md),
+[memory](docs/user/memory.md), [diff and files](docs/user/panes.md), [settings](docs/user/settings.md),
 [keyboard shortcuts](docs/user/shortcuts.md), [using Athena from an editor](docs/user/editors.md) and
 [data, backup and troubleshooting](docs/user/data-and-troubleshooting.md). Athena's agent knows
 itself too: ask it to set something up and it loads its bundled `athena` skill.

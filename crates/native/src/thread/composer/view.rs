@@ -156,7 +156,7 @@ pub enum ComposerViewEvent {
     Draft { key: String, text: String },
     /// A notice to show as a toast.
     Notice(ToastSpec),
-    /// An app command the user typed (`/new`, `/settings`, `/terminal`): the frame's command id
+    /// An app command the user typed (`/new`, `/settings`): the frame's command id
     /// (`keymap::COMMANDS`).
     App(&'static str),
 }

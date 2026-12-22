@@ -118,6 +118,18 @@ impl Size {
         }
     }
 
+    /// How far inside its box a ghost button's first glyph starts: the 1 px border and the padding,
+    /// or for an icon button (`icon_only`) half of what the box leaves around the centred icon. A
+    /// button that begins a row is pulled out by this much to line up with the text above
+    /// (CP11.10).
+    pub fn inset(self, icon_only: bool) -> f32 {
+        if icon_only {
+            (self.height() - self.icon()).as_f32() / 2.
+        } else {
+            1. + self.padding_x().as_f32()
+        }
+    }
+
     /// Horizontal padding inside the 1 px border (`px-[calc(--spacing(n)-1px)]`).
     fn padding_x(self) -> Pixels {
         px(match self {

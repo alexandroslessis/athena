@@ -182,6 +182,18 @@ impl Rig {
     }
 }
 
+/// A head's hover fill and focus ring reach `edge::BLEED` past the lane on both sides (CP11.10):
+/// the head is within the lane plus that.
+fn within_bleed(layout: &Layout, head: &str, lane: &str) {
+    let (h, l) = (layout.bounds(head), layout.bounds(lane));
+    let slack = px(super::edge::BLEED + 0.5);
+    assert!(
+        h.left() >= l.left() - slack && h.right() <= l.right() + slack,
+        "{head} at {h:?} reaches past {lane} at {l:?}"
+    );
+    assert!(h.top() >= l.top() - px(0.5) && h.bottom() <= l.bottom() + px(0.5));
+}
+
 fn text_delta(text: &str) -> CoreEvent {
     CoreEvent::TextDelta {
         session_id: "s".into(),
@@ -630,6 +642,7 @@ fn a_recorded_turn_replays_into_its_rows() {
                 RowKind::Notice { .. } => "notice".to_string(),
                 RowKind::Command { .. } => "command".to_string(),
                 RowKind::Compaction { .. } => "compaction".to_string(),
+                RowKind::Taint { .. } => "taint".to_string(),
             })
             .collect()
     });
@@ -1257,6 +1270,7 @@ fn the_core_backend_reads_a_stored_thread_a_page_at_a_time() {
 
 mod activity;
 mod find;
+mod left_edge;
 mod timeline;
 mod tools;
 

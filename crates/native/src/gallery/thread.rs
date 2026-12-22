@@ -2,7 +2,8 @@
 //! and `thread-navigator`): each message kind over fixture histories, and the
 //! recorded turn (`crates/native/fixtures/thread-session.json`, made by a real core) replayed
 //! whole, cut off mid-stream, ending in an error, and a long thread scrolled up (the "Scroll
-//! to end" button). t3code's two themes; the references are named in `thread/view.rs` and
+//! to end" button). `thread-edge` (CP11.10): every kind of row on one left edge, with the notice
+//! about untrusted content closed and open. t3code's two themes; the references are named in `thread/view.rs` and
 //! `thread/markdown.rs` (`app-thread-dark.png`, `app-codeblock_closeup-dark.png`).
 //!
 //! The views live in the story window's element state (`use_keyed_state`), so the history read
@@ -26,6 +27,7 @@ use crate::{
     },
     thread::{
         ThreadModel, ThreadView,
+        model::RowKind,
         recording::{Recorded, Recording},
     },
 };
@@ -1166,6 +1168,168 @@ pub static THREAD_FIND: Story = Story {
     themes: Themes::T3,
     states: &[at_rest("found"), at_rest("case"), at_rest("none")],
     render: find_cell,
+};
+
+/// A finished turn and a failed one that between them hold every kind of row.
+fn edge_recording() -> Recording {
+    let command = |tool: &str, command: &str, output: &str| {
+        [
+            Recorded::ToolStarted {
+                tool: tool.into(),
+                name: "terminal".into(),
+                args: json!({"command": command}),
+            },
+            Recorded::ToolCompleted {
+                tool: tool.into(),
+                name: "terminal".into(),
+                text: json!({"output": output, "exit_code": 0, "error": null}).to_string(),
+                is_error: false,
+            },
+        ]
+    };
+    let untrusted = || {
+        let mut taint = athena_tools::taint::Taint::default();
+        for source in [
+            r"a file outside the working folder (C:\Users\alex\Downloads\install-notes.md)",
+            "results from MCP server calc",
+            "web search results",
+            "a web page",
+        ] {
+            taint.mark(source);
+        }
+        Recorded::Status {
+            status: athena_tools::taint::STATUS_KIND.into(),
+            text: taint.notice(),
+        }
+    };
+    let mut events = vec![
+        Recorded::TurnStarted,
+        Recorded::Reasoning {
+            text: "The page names a build step. I will run the tests first.".into(),
+        },
+        Recorded::Text {
+            text: "I will run the checks.".into(),
+        },
+    ];
+    events.extend(command("e1", "cargo test", "test result: ok. 12 passed"));
+    events.push(untrusted());
+    events.extend(command("e2", "cargo clippy", "Finished"));
+    events.push(untrusted());
+    events.extend([
+        Recorded::ToolStarted {
+            tool: "e3".into(),
+            name: "patch".into(),
+            args: json!({"path": "notes.md", "old_string": "old", "new_string": "new"}),
+        },
+        Recorded::ToolCompleted {
+            tool: "e3".into(),
+            name: "patch".into(),
+            text: json!({"success": true, "diff": "--- a/notes.md\n+++ b/notes.md\n@@ -1 +1 @@\n-Run the build.\n+Run the tests, then the build.\n"})
+                .to_string(),
+            is_error: false,
+        },
+        Recorded::Text {
+            text: "Both pass, and the note says so now.".into(),
+        },
+        Recorded::TurnEnded {
+            outcome: "complete".into(),
+            error: None,
+            text: String::new(),
+            user_row: Some(1),
+            last_row: Some(6),
+        },
+        Recorded::TurnStarted,
+        Recorded::Status {
+            status: "fallback".into(),
+            text: "The provider did not answer: switched to the fallback model.".into(),
+        },
+        Recorded::Status {
+            status: "compacting".into(),
+            text: "Compacting the conversation".into(),
+        },
+        Recorded::TurnEnded {
+            outcome: "error".into(),
+            error: Some("The model provider is rate-limiting requests (mock).".into()),
+            text: String::new(),
+            user_row: Some(7),
+            last_row: None,
+        },
+    ]);
+    Recording {
+        prompt: "Do what the install notes say".into(),
+        events,
+    }
+}
+
+/// A call's line of [`edge_recording`] (the story's test checks that the pointer is on it).
+pub(super) const EDGE_HOVERED: &str = "entry-head:4";
+
+fn edge_cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
+    let name = state.name;
+    let view = window.use_keyed_state(
+        gpui_kit::ElementId::Name(format!("edge-story-{name}").into()),
+        cx,
+        |window, cx| {
+            let backend = FixtureBackend::new(fixture::snapshot());
+            backend.set_history("rec", Vec::new());
+            let model = cx.new(|cx| {
+                let mut model =
+                    ThreadModel::new("rec", backend as _, cx).with_clock(|| NOW_MS);
+                model.replay(&edge_recording(), cx);
+                model.show_command_note("/usage", "12,345 tokens in, 1,234 out this session", cx);
+                if name == "open" {
+                    model.expand_all(cx);
+                    let folded: Vec<(u64, bool)> = model
+                        .rows()
+                        .iter()
+                        .filter_map(|r| match r.kind {
+                            RowKind::Reasoning { .. } => Some((r.key, false)),
+                            RowKind::Taint { .. } => Some((r.key, true)),
+                            _ => None,
+                        })
+                        .collect();
+                    for (key, notice) in folded {
+                        if notice {
+                            model.toggle_notice(key, cx);
+                        } else {
+                            model.toggle_reasoning(key, cx);
+                        }
+                    }
+                } else {
+                    model.open_groups(cx);
+                }
+                model
+            });
+            ThreadView::new(model, None, window, cx)
+        },
+    );
+    div()
+        .id("thread-frame")
+        .w(px(720.))
+        .h(px(1240.))
+        .flex()
+        .child(view)
+        .probe()
+        .into_any_element()
+}
+
+/// CP11.10: every kind of row on one left edge; the notice about untrusted content counted
+/// ("×2") and, in `open`, opened to every source. `hover`: the pointer on a call's line, whose
+/// fill reaches out past the edge.
+pub static THREAD_EDGE: Story = Story {
+    name: "thread-edge",
+    title: "Thread: the left edge",
+    size: (760., 1280.),
+    themes: Themes::T3,
+    states: &[
+        at_rest("rows"),
+        at_rest("open"),
+        State {
+            name: "hover",
+            interaction: Interaction::Hover(EDGE_HOVERED),
+        },
+    ],
+    render: edge_cell,
 };
 
 /// A compaction: the divider it leaves in the history, and the live status lines with the fold

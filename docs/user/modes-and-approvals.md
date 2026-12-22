@@ -54,6 +54,14 @@ In **Manual** and **Plan** only **Allow once** and **Deny** are offered. When se
 the panel shows "1 of 2" and takes them in turn. You can keep typing in the message box meanwhile;
 what you send is queued behind the waiting turn.
 
+**In YOLO** nothing is asked, but once the thread has read a web page, an MCP tool's results or a
+file outside the project, each command or write that would have asked leaves a short note in the
+conversation: **Ran after untrusted content. Read a web page**. **Details** lists what was read. When
+the same note comes again in one turn it is not repeated; the line counts it ("×3").
+
+The command, the diff, the two lines and the details can be selected. Right-click any of them for
+**Copy** (what you selected, else the whole part) and **Copy all**.
+
 When the window is not in front, Athena flashes its taskbar button and shows a Windows
 notification while a thread waits for you, and shows one when a turn finishes or fails (switch
 them off in **Settings ▸ General ▸ Notifications**).

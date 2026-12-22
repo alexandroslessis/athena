@@ -599,8 +599,8 @@ window, writing the summary on the target's provider instead of the session's (a
 keeps its own provider, with the target behind it in place of the session model); then the runner re-checks. Still too big: the target is skipped, never sent an over-limit request.
 Compression is the one allowed exception to prompt caching. A target with an unknown window is not checked.
 
-**The notice.** `AgentEvent::Status { kind: "fallback", text }` -> `CoreEvent::Status`, the one kind the thread keeps as
-a line in the conversation (the same one the taint warnings use). Text: which provider could not serve and why,
+**The notice.** `AgentEvent::Status { kind: "fallback", text }` -> `CoreEvent::Status`, a line the thread keeps in the
+conversation (as it keeps every status; the notice about untrusted content has a kind of its own, `taint`). Text: which provider could not serve and why,
 `switched to B (model) for the rest of this turn`, that the conversation is now sent to B, that its prompt cache
 starts empty (the next request reads everything again), and that the next message tries A again. If the whole
 chain fails, the error shown is the first provider's own, followed by `Fallback chain: a: ...; b: ...`.

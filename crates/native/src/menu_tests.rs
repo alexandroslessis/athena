@@ -33,7 +33,8 @@ use crate::testing::Layout;
 use crate::theme::ThemeChoice;
 use crate::thread::ThreadView;
 use crate::thread::data::{HistoryItem, PAGE};
-use crate::thread::model::ThreadModel;
+use crate::thread::model::{RowKind, ThreadModel};
+use crate::thread::recording::Recorded;
 
 fn nothing() -> Run {
     Rc::new(|_, _| {})
@@ -297,12 +298,20 @@ fn open<V: Render + 'static>(
     cx: &mut TestAppContext,
     build: impl FnOnce(&mut Window, &mut gpui_kit::App) -> Entity<V> + 'static,
 ) -> VisualTestContext {
+    open_sized(cx, 700., build)
+}
+
+fn open_sized<V: Render + 'static>(
+    cx: &mut TestAppContext,
+    height: f32,
+    build: impl FnOnce(&mut Window, &mut gpui_kit::App) -> Entity<V> + 'static,
+) -> VisualTestContext {
     let (window, _) = cx.update(|cx| {
         gpui_kit::open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds {
                     origin: Point::default(),
-                    size: size(px(800.), px(700.)),
+                    size: size(px(800.), px(height)),
                 })),
                 ..Default::default()
             },
@@ -419,6 +428,14 @@ fn thread(
     cx: &mut TestAppContext,
     items: Vec<HistoryItem>,
 ) -> (VisualTestContext, Entity<ThreadModel>) {
+    thread_sized(cx, items, 700.)
+}
+
+fn thread_sized(
+    cx: &mut TestAppContext,
+    items: Vec<HistoryItem>,
+    height: f32,
+) -> (VisualTestContext, Entity<ThreadModel>) {
     init(cx);
     let backend = FixtureBackend::new(fixture::snapshot());
     backend.set_history("s", items);
@@ -426,7 +443,7 @@ fn thread(
         cx.new(|cx| ThreadModel::with_page_size("s", backend, PAGE, cx).with_clock(|| NOW_MS))
     });
     let root = model.clone();
-    let cx = open(cx, move |window, cx| {
+    let cx = open_sized(cx, height, move |window, cx| {
         cx.new(|cx| ThreadView::new(root, None, window, cx))
     });
     (cx, model)
@@ -634,9 +651,15 @@ fn right_click_on_a_selection_offers_copy_with_the_pointer_and_the_keys(cx: &mut
     let (mut cx, model) = thread(cx, Vec::new());
     command_call(&mut cx, &model);
     output(&mut cx, &model, "line 01\nline 02\nline 03");
-    // Nothing selected: no menu.
+    // Nothing selected: Copy takes the whole card (CP11.10).
     let on = at_row(&mut cx, "line 02", 2);
+    set_clipboard(&mut cx, "NOTHING COPIED");
     right_click(&mut cx, on);
+    assert!(menu_up(&mut cx));
+    keys(&mut cx, "down enter");
+    assert_eq!(clipboard(&mut cx), "$ make all\nline 01\nline 02\nline 03");
+    // Outside a body and with nothing selected there is no menu.
+    right_click(&mut cx, point(px(780.), px(660.)));
     assert!(!menu_up(&mut cx));
 
     let from = at_row(&mut cx, "line 01", 0);
@@ -663,10 +686,11 @@ fn right_click_on_a_selection_offers_copy_with_the_pointer_and_the_keys(cx: &mut
     assert!(!menu_up(&mut cx));
     assert_eq!(clipboard(&mut cx), "line 01\nline 02");
 
-    // The pointer: a press on the item copies what was selected.
+    // The pointer: a press on the first item (Copy) copies what was selected.
     set_clipboard(&mut cx, "NOTHING COPIED");
     right_click(&mut cx, on);
-    let item = bounds(&mut cx, "context-menu").center();
+    let menu = bounds(&mut cx, "context-menu");
+    let item = point(menu.center().x, menu.top() + menu.size.height * 0.25);
     click(&mut cx, item);
     assert!(!menu_up(&mut cx));
     assert_eq!(clipboard(&mut cx), "line 01\nline 02");
@@ -992,4 +1016,369 @@ fn the_approval_panels_command_can_be_selected_and_copied(cx: &mut TestAppContex
     right_click(&mut cx, from);
     keys(&mut cx, "down enter");
     assert_eq!(clipboard(&mut cx), "rm -r");
+    set_clipboard(&mut cx, "NOTHING COPIED");
+    right_click(&mut cx, from);
+    keys(&mut cx, "down down enter");
+    assert_eq!(clipboard(&mut cx), "rm -r build");
+}
+
+#[gpui_kit::test]
+fn the_approval_panels_reason_note_and_details_have_copy_and_copy_all(cx: &mut TestAppContext) {
+    init(cx);
+    let (mut cx, framed) = frame_of_the_app(cx);
+    let Framed { app, backend } = framed;
+    cx.update(|_, cx| app.update(cx, |m, cx| m.open("t1", cx)));
+    frame(&mut cx);
+    let description = athena_tools::approval_text::explain(
+        &["recursive delete", "force push"],
+        Some("this turn read a web page"),
+        Some("Removes the build folder"),
+    );
+    let said = athena_tools::approval_text::Explanation::parse(&description);
+    backend.ask(CoreEvent::ApprovalRequested {
+        session_id: "t1".into(),
+        prompt_id: "p".into(),
+        command: "rm -r build".into(),
+        description,
+        choices: vec!["once", "deny"],
+    });
+    frame(&mut cx);
+    frame(&mut cx);
+    let toggle = bounds(&mut cx, "approval-details-toggle").center();
+    click(&mut cx, toggle);
+    frame(&mut cx);
+    let details = said.details.clone().expect("more behind Details");
+    for row in [said.reason.clone(), said.note.clone().expect("a note"), details] {
+        let part = &row[..6];
+        let (from, to) = across(&mut cx, &row, part);
+        let (picked, whole) = copies(&mut cx, from, to);
+        assert_eq!((picked.as_str(), whole.as_str()), (part, row.as_str()));
+    }
+    assert!(there(&mut cx, "approval-details"), "selecting closed nothing");
+}
+
+#[gpui_kit::test]
+fn the_approval_panels_file_path_copies_whole(cx: &mut TestAppContext) {
+    init(cx);
+    let (mut cx, framed) = frame_of_the_app(cx);
+    let Framed { app, backend } = framed;
+    cx.update(|_, cx| app.update(cx, |m, cx| m.open("t1", cx)));
+    frame(&mut cx);
+    let path = format!("src/{}/lib.rs", "deep/".repeat(60));
+    backend.ask(CoreEvent::ApprovalRequested {
+        session_id: "t1".into(),
+        prompt_id: "p".into(),
+        command: format!("write_file {path}"),
+        description: "file edit".into(),
+        choices: vec!["once", "deny"],
+    });
+    frame(&mut cx);
+    frame(&mut cx);
+    let at = bounds(&mut cx, "approval-path").center();
+    set_clipboard(&mut cx, "NOTHING COPIED");
+    right_click(&mut cx, at);
+    keys(&mut cx, "down enter");
+    assert_eq!(clipboard(&mut cx), path);
+}
+
+// --- every body (CP11.10) -----------------------------------------------------------------------
+
+/// Drags from `from` to `to` over a body, copies what was selected with the menu's Copy, then the
+/// whole block with Copy all, and with nothing selected Copy takes the whole block too. Returns
+/// (the selection, the whole block).
+#[track_caller]
+fn copies(cx: &mut VisualTestContext, from: Point<Pixels>, to: Point<Pixels>) -> (String, String) {
+    click(cx, point(px(795.), px(5.)));
+    drag(cx, from, to);
+    let picked = cx
+        .update(|window, cx| selected_anywhere(window, cx))
+        .unwrap_or_else(|| panic!("nothing selected from {from:?} to {to:?}"));
+
+    set_clipboard(cx, "NOTHING COPIED");
+    right_click(cx, from);
+    assert!(menu_up(cx), "a menu at {from:?}");
+    keys(cx, "down enter");
+    assert_eq!(clipboard(cx), picked, "Copy takes the selection");
+
+    set_clipboard(cx, "NOTHING COPIED");
+    right_click(cx, from);
+    keys(cx, "down down enter");
+    let whole = clipboard(cx);
+
+    click(cx, point(px(795.), px(5.)));
+    set_clipboard(cx, "NOTHING COPIED");
+    right_click(cx, from);
+    keys(cx, "down enter");
+    // A field or a markdown state may keep its selection over a press elsewhere.
+    let after = clipboard(cx);
+    assert!(after == whole || after == picked, "{after:?}");
+    (picked, whole)
+}
+
+/// The two ends of the bytes `part` of the selectable row `row`.
+#[track_caller]
+fn across(cx: &mut VisualTestContext, row: &str, part: &str) -> (Point<Pixels>, Point<Pixels>) {
+    let start = row.find(part).expect("the part is in the row");
+    (at_row(cx, row, start), at_row(cx, row, start + part.len()))
+}
+
+#[gpui_kit::test]
+fn every_body_of_the_thread_selects_and_has_copy_and_copy_all(cx: &mut TestAppContext) {
+    let (mut cx, model) = thread_sized(cx, Vec::new(), 3000.);
+    let session = || "s".to_string();
+    let recorded = |event: Recorded| event.to_core("s");
+    emit(
+        &mut cx,
+        &model,
+        CoreEvent::TurnStarted {
+            session_id: session(),
+            admission_id: "a".into(),
+        },
+    );
+    emit(
+        &mut cx,
+        &model,
+        CoreEvent::ReasoningDelta {
+            session_id: session(),
+            text: "Weighing the options before acting".into(),
+        },
+    );
+    let call = |cx: &mut VisualTestContext, id: &str, name: &str, args, result: String| {
+        emit(
+            cx,
+            &model,
+            CoreEvent::ToolStarted {
+                session_id: session(),
+                tool_id: id.into(),
+                name: name.into(),
+                args,
+            },
+        );
+        emit(
+            cx,
+            &model,
+            CoreEvent::ToolCompleted {
+                session_id: session(),
+                tool_id: id.into(),
+                name: name.into(),
+                text: result,
+                is_error: false,
+            },
+        );
+        // Words between the calls: each is a row of its own, not a line of one scrolling list.
+        emit(
+            cx,
+            &model,
+            CoreEvent::TextDelta {
+                session_id: session(),
+                text: "Next.".into(),
+            },
+        );
+    };
+    call(
+        &mut cx,
+        "g",
+        "look_up",
+        json!({"alpha": "first value"}),
+        "plain result text".into(),
+    );
+    call(
+        &mut cx,
+        "c",
+        "terminal",
+        json!({"command": "make all"}),
+        // As the terminal answers: its folder and a note come with the output.
+        json!({"output": "line 01\nline 02", "exit_code": 0, "error": null, "cwd": "C:/w",
+            "note": "Ran without a sandbox."})
+        .to_string(),
+    );
+    call(
+        &mut cx,
+        "e",
+        "patch",
+        json!({"path": "notes.md", "old_string": "old words", "new_string": "new words"}),
+        json!({"success": true, "diff": "--- a/notes.md\n+++ b/notes.md\n@@ -1 +1 @@\n-old words\n+new words\n"})
+            .to_string(),
+    );
+    // A delegated task with a line of its own activity and its summary.
+    emit(
+        &mut cx,
+        &model,
+        CoreEvent::ToolStarted {
+            session_id: session(),
+            tool_id: "d".into(),
+            name: "delegate_task".into(),
+            args: json!({"tasks": [{"goal": "Find the deltas"}]}),
+        },
+    );
+    let child = |phase: &str, extra: serde_json::Value| {
+        let mut payload = json!({
+            "goal": "Find the deltas", "task_count": 1, "task_index": 0,
+            "subagent_id": "sa-0", "delegation_id": "d", "depth": 1,
+        });
+        for (k, v) in extra.as_object().expect("an object") {
+            payload[k] = v.clone();
+        }
+        recorded(Recorded::Subagent {
+            phase: phase.into(),
+            payload,
+        })
+    };
+    emit(&mut cx, &model, child("subagent.start", json!({"status": "running"})));
+    emit(
+        &mut cx,
+        &model,
+        child(
+            "subagent.tool",
+            json!({"tool_name": "read_file", "tool_preview": "notes.md", "tool_count": 1}),
+        ),
+    );
+    emit(
+        &mut cx,
+        &model,
+        child(
+            "subagent.complete",
+            json!({"status": "completed", "summary": "They land in the view."}),
+        ),
+    );
+    emit(
+        &mut cx,
+        &model,
+        CoreEvent::ToolCompleted {
+            session_id: session(),
+            tool_id: "d".into(),
+            name: "delegate_task".into(),
+            text: json!({"results": [{"task_index": 0, "status": "completed",
+                "summary": "They land in the view."}]})
+            .to_string(),
+            is_error: false,
+        },
+    );
+    emit(
+        &mut cx,
+        &model,
+        CoreEvent::Status {
+            session_id: session(),
+            kind: "fallback".into(),
+            text: "Switched to the fallback model".into(),
+        },
+    );
+    let mut taint = athena_tools::taint::Taint::default();
+    taint.mark("a web page");
+    emit(
+        &mut cx,
+        &model,
+        CoreEvent::Status {
+            session_id: session(),
+            kind: athena_tools::taint::STATUS_KIND.into(),
+            text: taint.notice(),
+        },
+    );
+    cx.update(|_, cx| {
+        model.update(cx, |m, cx| m.show_command_note("/usage", "Session usage so far", cx))
+    });
+    emit(
+        &mut cx,
+        &model,
+        recorded(Recorded::TurnEnded {
+            outcome: "error".into(),
+            error: Some("The provider failed badly.".into()),
+            text: String::new(),
+            user_row: None,
+            last_row: None,
+        }),
+    );
+    let (reasoning, note) = cx.update(|_, cx| {
+        let mut found = (0, 0);
+        model.update(cx, |m, cx| {
+            m.expand_all(cx);
+            for row in m.rows() {
+                match row.kind {
+                    RowKind::Reasoning { .. } => found.0 = row.key,
+                    RowKind::Taint { .. } => found.1 = row.key,
+                    _ => {}
+                }
+            }
+            m.toggle_reasoning(found.0, cx);
+            m.toggle_notice(found.1, cx);
+        });
+        found
+    });
+    frame(&mut cx);
+    frame(&mut cx);
+    let cards = |cx: &mut VisualTestContext| {
+        cx.update(|window, _| {
+            Layout::of(window)
+                .dump()
+                .entries
+                .iter()
+                .filter_map(|e| e.path.last())
+                .filter(|n| n.starts_with("entry-body:") || n.starts_with("subtask-body:"))
+                .count()
+        })
+    };
+    let open = cards(&mut cx);
+    assert_eq!(open, 5, "four cards and the task are open");
+
+    // A generic card: its arguments and its result.
+    let args = "{\n  \"alpha\": \"first value\"\n}";
+    let (from, to) = across(&mut cx, args, "first value");
+    let (picked, whole) = copies(&mut cx, from, to);
+    assert_eq!(picked, "first value");
+    assert!(whole.contains(args) && whole.ends_with("plain result text"), "{whole:?}");
+    let (from, to) = across(&mut cx, "plain result text", "result");
+    assert_eq!(copies(&mut cx, from, to).0, "result");
+    // A command and its output.
+    let (from, to) = across(&mut cx, "line 02", "line");
+    let (picked, whole) = copies(&mut cx, from, to);
+    assert_eq!(picked, "line");
+    assert_eq!(whole, "$ make all\nline 01\nline 02");
+    // A diff.
+    let (from, to) = across(&mut cx, "new words", "new");
+    let (picked, whole) = copies(&mut cx, from, to);
+    assert_eq!(picked, "new");
+    assert_eq!(whole, "notes.md\n@@ -1 +1 @@\n-old words\n+new words");
+    // A subagent's lines.
+    let (from, to) = across(&mut cx, "read_file  notes.md", "read_file");
+    let (picked, whole) = copies(&mut cx, from, to);
+    assert_eq!(picked, "read_file");
+    assert_eq!(whole, "Find the deltas\nread_file  notes.md\nThey land in the view.");
+    let (from, to) = across(&mut cx, "They land in the view.", "land");
+    assert_eq!(copies(&mut cx, from, to).0, "land");
+    // Thinking (markdown).
+    let text = bounds(&mut cx, &format!("reasoning-content:{reasoning}"));
+    let line = text.top() + px(10.);
+    let (picked, whole) = copies(
+        &mut cx,
+        point(text.left() + px(1.), line),
+        point(text.left() + px(90.), line),
+    );
+    assert!(
+        "Weighing the options before acting".starts_with(&picked),
+        "{picked:?}"
+    );
+    assert_eq!(whole, "Weighing the options before acting");
+    // Notices, the error, a command's answer.
+    for (row, part) in [
+        ("Switched to the fallback model", "fallback"),
+        ("The provider failed badly.", "failed"),
+    ] {
+        let (from, to) = across(&mut cx, row, part);
+        assert_eq!(copies(&mut cx, from, to), (part.into(), row.into()));
+    }
+    let (from, to) = across(&mut cx, "Session usage so far", "usage");
+    let (picked, whole) = copies(&mut cx, from, to);
+    assert_eq!((picked.as_str(), whole.as_str()), ("usage", "Session usage so far"));
+    // The notice about untrusted content: its line and what Details shows.
+    let short = "Ran after untrusted content. Read a web page";
+    let whole_note = format!("{short}\nWhat was read, newest first:\n- a web page");
+    let (from, to) = across(&mut cx, short, "untrusted");
+    assert_eq!(copies(&mut cx, from, to), ("untrusted".into(), whole_note.clone()));
+    let details = "What was read, newest first:\n- a web page";
+    let (from, to) = across(&mut cx, details, "newest");
+    assert_eq!(copies(&mut cx, from, to), ("newest".into(), whole_note));
+    assert!(there(&mut cx, &format!("taint-body:{note}")));
+
+    assert_eq!(cards(&mut cx), open, "selecting toggled no card");
+    assert!(there(&mut cx, &format!("reasoning-body:{reasoning}")), "nor thinking");
 }

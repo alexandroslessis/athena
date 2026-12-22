@@ -813,14 +813,17 @@ The editor agent (`crates/acp`, `athena-acp.exe`, [docs/acp/](acp/README.md)):
   Accept edits and Auto, is never smart-approved and its answer is not remembered; the question
   carries the reason in its description ("recursive delete (this turn read a web page)"). The
   path policy rule that an `Outside` write asks in Accept edits and Auto already existed, so the only
-  addition there is the reason text. In Yolo nothing blocks: the action runs and
-  `take_taint_warnings()` hands the line "ran after reading untrusted content: <sources>" to
-  `GuardedTools`, which emits it after the call. A command that touches a persistence place asks in
-  Yolo as before, with the reason added, and gives no warning.
-- **The warning rides on a status event with `kind: "fallback"`** (`AgentEvent::Status`,
-  `crates/agent/src/events.rs`): there is no "notice" event, so the warning borrows the kind the
-  fallback-model switch already uses rather than inventing a new event. It is not stored (it is gone
-  after a reload) and is also logged (`warn`). Zed (ACP) shows it as a thought.
+  addition there is the reason text. In Yolo nothing blocks: the action runs, the line "ran after
+  reading untrusted content: <sources>" is logged, and `take_taint_warnings()` hands the notice
+  (`Taint::notice`) to `GuardedTools`, which emits it after the call. A command that touches a
+  persistence place asks in Yolo as before, with the reason added, and gives no notice.
+- **The notice is a status event with `kind: "taint"`** (`athena_tools::taint::STATUS_KIND`,
+  CP11.10). Its text is one string with two parts, as an approval's is: a short line, an empty line,
+  then what was read, newest first (`taint::split_notice`). The app shows the short line with
+  "Details", and counts the repeats of one turn on one row (keyed by the sources, not by the short
+  line, which can be the same for different lists); the row does not end the run of calls it comes
+  in. Athena in Zed shows both parts as a thought, as any status. It is not stored (it is gone after
+  a reload); the log keeps the one-line warning.
 
 ## The staging area
 
@@ -1310,7 +1313,7 @@ The editor agent (`crates/acp`, `athena-acp.exe`, [docs/acp/](acp/README.md)):
     `~`, `/c/..`, `/etc`.., `..\`) that resolves outside the working folder flags the script (reads
     count like writes). A URL, a regular expression or a bare relative name is not a path here.
   - Tainted sessions: a flagged script always asks (never smart-approved), Yolo runs it and the
-    transcript gets the usual "ran after reading untrusted content" line. A script that fetches
+    transcript gets the usual notice about untrusted content. A script that fetches
     from the network (`curl`, `Invoke-WebRequest`, Python `requests`/`urllib`...) or names an outside
     path taints the session afterwards (`script::fetch_source`).
 - **Added by the review** (each with a test in `script_guard_corpus.rs` / `script.rs`):

@@ -73,7 +73,8 @@ pub enum CoreEvent {
         is_error: bool,
     },
     /// A line for the conversation's status row: `kind` names it (`compacting`, `compacted`,
-    /// `fallback`, `quota`, the taint notices), `text` is what it says.
+    /// `fallback`, `quota`, `taint`), `text` is what it says (a `taint` one is a short line and
+    /// what was read, `athena_tools::taint::split_notice`).
     Status {
         session_id: String,
         kind: String,

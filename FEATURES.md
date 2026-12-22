@@ -32,7 +32,10 @@ OpenAI-compatible endpoint (a local server such as Ollama, LM Studio or llama.cp
   older part a jump needs; a context compaction leaves a lasting "Context compacted: 231k to 40k
   tokens" line where it happened, CP10.4; `Ctrl+F` finds in the whole thread, typed messages
   and replies, with "3 of 17", a case toggle, `Enter`/`F3` and the matches highlighted in the
-  text, CP10.7),
+  text, CP10.7; every row starts on one left edge; every body (cards and their arguments, output
+  and diffs, reasoning, subagent lines, notes, errors) can be selected and has a right-click
+  menu with Copy and Copy all; in YOLO the note after untrusted content is one short line with
+  "Details" for every source, counted when it repeats in a turn, CP11.10),
   a composer with modes (Manual, Plan, Accept edits, Auto, YOLO; a thread starts in Auto, or in the
   mode Settings ▸ General sets as the default for new threads, CP11.1), a model picker that stays
   open after a model so the effort can be chosen (CP11.1; the list keeps the endpoints' order and opens on the current model, CP11.9), a red Stop button while a turn runs (CP11.9), attachments and a queue (a long queued prompt folds at ten lines with "Show more" /

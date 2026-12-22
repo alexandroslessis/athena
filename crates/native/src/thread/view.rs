@@ -25,6 +25,10 @@
 //! time) read from the store's marker, so it stays; its live status lines carry the fold icon
 //! ([`COMPACTION_ICON`]) instead of the emoji the core's words used to have.
 //!
+//! CP11.10: every row starts on the lane's left edge ([`super::edge`]); a notice about untrusted
+//! content is a short line with the whole behind "Details"; every body (thinking, notices, errors, a
+//! command's answer, the cards) can be selected and has a right-click menu with Copy and Copy all.
+//!
 //! CP10.7: find in the thread. `Ctrl+F` opens the find bar ([`super::find`]) over the timeline's
 //! top, its right edge on the text column's; each message row drawn while it is open gets its
 //! matches highlighted (`ThreadModel::paint_find`, [`find_colors`]).
@@ -58,6 +62,7 @@ use super::cards;
 use super::composer::ComposerView;
 use super::composer::attach::format_size;
 use super::data::{FileChip, reasoning_label};
+use super::edge::{self, ICON_BOX, ICON_GAP};
 use super::find::{self, FindBar, FindBarEvent};
 use super::markdown;
 use super::model::{Body, FOLD_LINES, Row, RowKind, ThreadModel, ThreadPhase, Thumb, folds};
@@ -66,6 +71,7 @@ use super::scroller::Timeline;
 use crate::design::{
     Button, EmptyState,
     button::{self, Variant, icon_button},
+    details::details_toggle,
     icons::icon,
     motion,
     tokens::{Palette, text},
@@ -853,7 +859,13 @@ fn render_row(
             error,
             text,
             compaction,
-        } => notice_row(row, *error, *compaction, text, cx),
+        } => notice_row(model, row, *error, *compaction, text, cx),
+        RowKind::Taint {
+            short,
+            full,
+            count,
+            open,
+        } => taint_row(model, row, short, full.as_ref(), *count, *open, cx),
         RowKind::Compaction {
             tokens_before,
             tokens_after,
@@ -861,7 +873,7 @@ fn render_row(
             let now_ms = model.read(cx).now_ms();
             compaction_row(row, *tokens_before, *tokens_after, now_ms, cx)
         }
-        RowKind::Command { command, text } => command_row(row, command, text, cx),
+        RowKind::Command { command, text } => command_row(model, row, command, text, cx),
     };
     div()
         .id(("row", key))
@@ -885,7 +897,14 @@ fn render_row(
                             .id("activity")
                             .flex()
                             .pt(px(8.))
-                            .child(motion::dots("activity-dots", color))
+                            // The first dot on the edge (CP11.10).
+                            .child(
+                                div()
+                                    .id("activity-dots-box")
+                                    .ml(px(-motion::DOTS_PAD))
+                                    .child(motion::dots("activity-dots", color))
+                                    .probe(),
+                            )
                             .probe(),
                     )
                 })
@@ -941,6 +960,8 @@ fn message_actions(
         .items_center()
         .gap(px(8.))
         .when(align_end, |d| d.justify_end().pr(px(4.)))
+        // Under a reply they start at the edge: the first button's glyph, not its box (CP11.10).
+        .when(!align_end, |d| d.ml(px(-button::Size::Xs.inset(true))))
         .text_size(text::XS.size())
         .line_height(text::XS.line_height())
         .text_color(palette.muted_foreground.hsla())
@@ -1360,7 +1381,18 @@ fn reasoning_row(
                 .line_height(text::SM.line_height())
                 .text_color(ink)
                 .hover(|s| s.text_color(palette.foreground.hsla()))
-                .child(icon(IconName::Brain).with_size(KitSize::Size(px(14.))))
+                .on_click(move |_, _, cx| {
+                    toggle.update(cx, |m, cx| m.toggle_reasoning(key, cx));
+                })
+                .child(
+                    div()
+                        .id(("reasoning-icon", key as usize))
+                        .w(px(ICON_BOX))
+                        .mr(px(ICON_GAP - 6.))
+                        .flex_shrink_0()
+                        .child(icon(IconName::Brain).with_size(KitSize::Size(px(14.))))
+                        .probe(),
+                )
                 .child(if live {
                     // t3code's shine sweeps the label while the model thinks.
                     motion::shimmer(
@@ -1381,25 +1413,28 @@ fn reasoning_row(
                     })
                     .with_size(KitSize::Size(px(14.))),
                 )
-                .on_click(move |_, _, cx| {
-                    toggle.update(cx, |m, cx| m.toggle_reasoning(key, cx));
-                })
                 .probe(),
         )
         .when(open, |d| {
+            let whole = model.clone();
             d.child(
-                div()
-                    .id(("reasoning-body", key as usize))
-                    .pl(px(20.))
-                    .border_l_1()
-                    .border_color(palette.border.hsla())
-                    .ml(px(6.))
-                    .text_color(muted)
-                    .child(
-                        body_view(body, held.as_ref(), ("reasoning-text", key as usize), cx)
-                            .text_color(muted),
-                    )
-                    .probe(),
+                crate::menu::copyable(
+                    div()
+                        .id(("reasoning-body", key as usize))
+                        .map(|d| edge::rail(d, palette.border.hsla()))
+                        .text_color(muted)
+                        .child(
+                            div()
+                                .id(("reasoning-content", key as usize))
+                                .child(
+                                    body_view(body, held.as_ref(), ("reasoning-text", key as usize), cx)
+                                        .text_color(muted),
+                                )
+                                .probe(),
+                        ),
+                    move |cx| whole.read(cx).copy_text(key, cx),
+                )
+                .probe(),
             )
         })
         .probe()
@@ -1408,12 +1443,21 @@ fn reasoning_row(
 
 /// What a `/command` answered, as t3code shows a command's output (`CommandOutputPanel.tsx`): a
 /// quiet card with the command above its text, in the mono font so a table stays a table.
-fn command_row(row: &Row, command: &SharedString, text_: &SharedString, cx: &App) -> AnyElement {
+fn command_row(
+    model: &Entity<ThreadModel>,
+    row: &Row,
+    command: &SharedString,
+    text_: &SharedString,
+    cx: &App,
+) -> AnyElement {
     let palette = cx.design_theme().palette;
     let dark = cx.design_theme().appearance.is_dark();
     let mono = cx.theme().mono_font_family.clone();
     let key = row.key as usize;
-    div()
+    let block = cards::card_block(model, "command", row.key, cx);
+    let whole = model.clone();
+    let row_key = row.key;
+    let card = div()
         .id(("command-note", key))
         .flex()
         .flex_col()
@@ -1450,7 +1494,11 @@ fn command_row(row: &Row, command: &SharedString, text_: &SharedString, cx: &App
                 .line_height(text::XS.line_height())
                 .text_color(palette.muted_foreground.hsla())
                 .child(icon(IconName::Terminal).with_size(KitSize::Size(px(12.))))
-                .child(div().font_family(mono.clone()).child(command.clone()))
+                .child(
+                    div()
+                        .font_family(mono.clone())
+                        .child(block.text("command", command.clone())),
+                )
                 .probe(),
         )
         .child(
@@ -1461,9 +1509,10 @@ fn command_row(row: &Row, command: &SharedString, text_: &SharedString, cx: &App
                 .text_size(text::XS.size())
                 .line_height(px(18.))
                 .text_color(palette.foreground.hsla())
-                .child(text_.clone())
+                .child(block.text("text", text_.clone()))
                 .probe(),
-        )
+        );
+    crate::menu::copyable(card, move |cx| whole.read(cx).copy_text(row_key, cx))
         .probe()
         .into_any_element()
 }
@@ -1471,6 +1520,7 @@ fn command_row(row: &Row, command: &SharedString, text_: &SharedString, cx: &App
 /// A line about the turn. A failure has the alert icon; a compaction's status line (CP10.4) the
 /// fold icon ([`COMPACTION_ICON`]): the core's words carry no emoji.
 fn notice_row(
+    model: &Entity<ThreadModel>,
     row: &Row,
     error: bool,
     compaction: bool,
@@ -1490,7 +1540,10 @@ fn notice_row(
     } else {
         None
     };
-    div()
+    let block = cards::card_block(model, "notice", row.key, cx);
+    let whole = model.clone();
+    let row_key = row.key;
+    let line = div()
         .id(("notice", row.key as usize))
         .flex()
         .items_start()
@@ -1502,6 +1555,9 @@ fn notice_row(
             d.child(
                 div()
                     .id(("notice-icon", row.key as usize))
+                    .w(px(ICON_BOX))
+                    .mr(px(ICON_GAP - 6.))
+                    .flex_shrink_0()
                     .pt(px(3.))
                     .child(
                         icon(glyph)
@@ -1511,7 +1567,87 @@ fn notice_row(
                     .probe(),
             )
         })
-        .child(div().min_w_0().child(text_.clone()))
+        .child(
+            div()
+                .id(("notice-text", row.key as usize))
+                .flex_1()
+                .min_w_0()
+                .child(block.text("text", text_.clone()))
+                .probe(),
+        );
+    crate::menu::copyable(line, move |cx| whole.read(cx).copy_text(row_key, cx))
+        .probe()
+        .into_any_element()
+}
+
+/// Yolo ran something after untrusted content (CP11.10): the short line, "×N" for the repeats of
+/// one turn, and "Details" for the whole with every source.
+fn taint_row(
+    model: &Entity<ThreadModel>,
+    row: &Row,
+    short: &SharedString,
+    full: Option<&SharedString>,
+    count: u32,
+    open: bool,
+    cx: &App,
+) -> AnyElement {
+    let palette = cx.design_theme().palette;
+    let key = row.key as usize;
+    let block = cards::card_block(model, "notice", row.key, cx);
+    let (toggle, whole) = (model.clone(), model.clone());
+    let row_key = row.key;
+    let head = div()
+        .id(("taint-head", key))
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_x(px(8.))
+        .child(
+            div()
+                .id(("taint-text", key))
+                .min_w_0()
+                .child(block.text("text", short.clone()))
+                .probe(),
+        )
+        .when(count > 1, |d| {
+            d.child(
+                div()
+                    .id(("taint-count", key))
+                    .flex_shrink_0()
+                    .child(format!("\u{00D7}{count}"))
+                    .probe(),
+            )
+        })
+        .when(full.is_some(), |d| {
+            d.child(
+                details_toggle(("taint-details", key), open, &palette)
+                    .on_click(move |_, _, cx| {
+                        toggle.update(cx, |m, cx| m.toggle_notice(row_key, cx));
+                    })
+                    .probe(),
+            )
+        })
+        .probe();
+    let note = div()
+        .id(("taint", key))
+        .flex()
+        .flex_col()
+        .gap(px(2.))
+        .text_size(text::SM.size())
+        .line_height(text::SM.line_height())
+        .text_color(palette.muted_foreground.hsla())
+        .child(head)
+        .when_some(full.filter(|_| open), |d, full| {
+            d.child(
+                div()
+                    .id(("taint-body", key))
+                    .text_size(text::XS.size())
+                    .line_height(text::XS.line_height())
+                    .child(block.text("details", full.clone()))
+                    .probe(),
+            )
+        });
+    crate::menu::copyable(note, move |cx| whole.read(cx).copy_text(row_key, cx))
         .probe()
         .into_any_element()
 }

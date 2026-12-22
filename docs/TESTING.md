@@ -629,6 +629,16 @@ light / dark switches, for a person to judge hover, press and focus by hand (the
 - The clipboard in tests is the test platform's. Never write the real one from a test or script.
 - `panel/fs.rs` `copy_contents_takes_the_whole_text_or_says_why_not`; `thread/tests.rs`
   `a_copy_button_changes_colour_while_it_is_held_down`. Stories `context-menus`, `tool-selection`.
+- **Every body of the conversation** (CP11.10): `every_body_of_the_thread_selects_and_has_copy_and_copy_all` drags in each kind
+  of body, then takes Copy, Copy all and Copy with nothing selected, and counts the open cards after it (selecting toggles
+  none). A new kind of row or card body gets a line there.
+
+### The left edge
+
+- `thread/tests/left_edge.rs` (CP11.10): `every_kind_of_row_starts_on_one_left_edge` holds one of each row and measures its first
+  glyph, icon or box against its lane (a new `RowKind` does not compile without a name there; give it an assertion too);
+  `a_hover_fill_reaches_past_the_edge_and_is_not_cut` at three widths; the collapse of the notice about untrusted content.
+- Story `thread-edge` (`rows`, `open`, `hover`), both t3code themes.
 
 ### Tool cards and activity indicators
 

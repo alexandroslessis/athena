@@ -50,6 +50,7 @@ use super::ask::{
 };
 use super::view::ComposerView;
 use crate::design::a11y::AccessibleExt as _;
+use crate::design::details::details_toggle;
 use crate::design::{
     Button, MiddleTruncate,
     button::{Size, Variant},
@@ -265,24 +266,32 @@ impl ComposerView {
             (false, true) => Some("Holds characters outside ASCII: check for lookalike letters"),
             _ => None,
         };
+        // Each part has its own menu (CP11.10): Copy and Copy all of that part.
         let detail: AnyElement = match &subject {
-            Subject::Command(command) => div()
-                .id("approval-command")
-                .mx(px(16.))
-                .mt(px(8.))
-                .max_h(px(COMMAND_MAX))
-                .overflow_y_scroll()
-                .px(px(8.))
-                .py(px(6.))
-                .rounded(radius::MD)
-                .bg(palette.code_background.hsla())
-                .text_color(palette.code_foreground.hsla())
-                .font_family(mono.clone())
-                .text_size(text::XS.size())
-                .line_height(px(20.))
-                .child(block.text("command", visible(command).0))
+            Subject::Command(command) => {
+                let words = visible(command).0;
+                let shown = words.clone();
+                crate::menu::copyable(
+                    div()
+                        .id("approval-command")
+                        .mx(px(16.))
+                        .mt(px(8.))
+                        .max_h(px(COMMAND_MAX))
+                        .overflow_y_scroll()
+                        .px(px(8.))
+                        .py(px(6.))
+                        .rounded(radius::MD)
+                        .bg(palette.code_background.hsla())
+                        .text_color(palette.code_foreground.hsla())
+                        .font_family(mono.clone())
+                        .text_size(text::XS.size())
+                        .line_height(px(20.))
+                        .child(block.text("command", shown)),
+                    move |_| Some(words.clone()),
+                )
                 .probe()
-                .into_any_element(),
+                .into_any_element()
+            }
             Subject::Edit { tool, path } => {
                 let diff = edit.as_ref().and_then(|card| match &card.detail {
                     crate::thread::tools::Detail::Edit { diff, from_args, .. } => {
@@ -290,6 +299,8 @@ impl ComposerView {
                     }
                     _ => None,
                 });
+                let shown_path = visible(path).0;
+                let whole_path = shown_path.clone();
                 div()
                     .id("approval-edit")
                     .flex()
@@ -297,7 +308,8 @@ impl ComposerView {
                     .gap(px(6.))
                     .mx(px(16.))
                     .mt(px(8.))
-                    .child(
+                    // The path is cut in the middle, so it cannot be selected: its menu copies it whole.
+                    .child(crate::menu::copyable(
                         div()
                             .flex()
                             .items_center()
@@ -322,9 +334,10 @@ impl ComposerView {
                                     .min_w_0()
                                     .font_family(mono.clone())
                                     .text_color(palette.foreground.hsla())
-                                    .child(MiddleTruncate::new("approval-path", visible(path).0)),
+                                    .child(MiddleTruncate::new("approval-path", shown_path)),
                             ),
-                    )
+                        move |_| Some(whole_path.clone()),
+                    ))
                     .when(diff.is_none(), |col| {
                         col.child(
                             div()
@@ -336,24 +349,28 @@ impl ComposerView {
                         )
                     })
                     .when_some(diff, |col, (diff, from_args)| {
+                        let whole = diff.clone();
                         col.child(
-                            div()
-                                .id("approval-diff")
-                                .rounded(radius::MD)
-                                .border_1()
-                                .border_color(palette.border.hsla())
-                                .overflow_hidden()
-                                .text_size(text::XS.size())
-                                .child(diff_lines_selectable(
-                                    "approval-diff-lines".into(),
-                                    &block,
-                                    &diff,
-                                    DIFF_LINES,
-                                    from_args,
-                                    palette,
-                                    &mono,
-                                ))
-                                .probe(),
+                            crate::menu::copyable(
+                                div()
+                                    .id("approval-diff")
+                                    .rounded(radius::MD)
+                                    .border_1()
+                                    .border_color(palette.border.hsla())
+                                    .overflow_hidden()
+                                    .text_size(text::XS.size())
+                                    .child(diff_lines_selectable(
+                                        "approval-diff-lines".into(),
+                                        &block,
+                                        &diff,
+                                        DIFF_LINES,
+                                        from_args,
+                                        palette,
+                                        &mono,
+                                    )),
+                                move |_| Some(whole.plain()),
+                            )
+                            .probe(),
                         )
                     })
                     .probe()
@@ -364,7 +381,9 @@ impl ComposerView {
         // both short, and the rest behind "Details" (`athena_tools::approval_text`).
         let explanation = approval.explanation();
         let line = |id: &'static str, label: &'static str, key: &'static str, top: f32, words: &str| {
-            div()
+            let shown = visible(words).0;
+            let whole = shown.clone();
+            let row = div()
                 .id(id)
                 .mx(px(16.))
                 .mt(px(top))
@@ -375,8 +394,8 @@ impl ComposerView {
                 .line_height(text::XS.line_height())
                 .text_color(palette.muted_foreground.hsla())
                 .child(div().flex_shrink_0().child(label))
-                .child(div().min_w_0().child(block.text(key, visible(words).0)))
-                .probe()
+                .child(div().min_w_0().child(block.text(key, shown)));
+            crate::menu::copyable(row, move |_| Some(whole.clone())).probe()
         };
         let note = explanation
             .note
@@ -388,40 +407,18 @@ impl ComposerView {
         let details = explanation.details.as_deref().map(|words| {
             let open = self.nav.details_open;
             let view = cx.entity();
-            // Reads as a control, not as more muted text (review): the foreground colour, medium
-            // weight, and a hover fill like the question's choices; the 4 px pad is pulled back so
-            // the word still lines up with the lines above.
-            let hover_fill = palette.muted.hsla().opacity(0.3);
-            let toggle = div()
-                .id("approval-details-toggle")
-                .control(gpui_kit::Role::Button, "Details", palette.ring.hsla())
-                .aria_expanded(open)
-                .flex()
-                .items_center()
-                .gap(px(2.))
-                .ml(px(-4.))
-                .px(px(4.))
-                .rounded(radius::SM)
-                .cursor_pointer()
-                .text_size(text::XS.size())
-                .line_height(text::XS.line_height())
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(palette.foreground.hsla())
-                .hover(move |s| s.bg(hover_fill))
+            let toggle = details_toggle("approval-details-toggle", open, palette)
                 .on_click(move |_, _, cx| {
                     view.update(cx, |this, cx| {
                         this.nav.details_open = !this.nav.details_open;
                         cx.notify();
                     })
                 })
-                .child("Details")
-                .child(
-                    icon(if open { IconName::ChevronDown } else { IconName::ChevronRight })
-                        .with_size(KitSize::Size(px(12.))),
-                )
                 .probe();
             let body = open.then(|| {
-                div()
+                let shown = visible(words).0;
+                let whole = shown.clone();
+                let details = div()
                     .id("approval-details")
                     .mx(px(16.))
                     .mt(px(2.))
@@ -430,8 +427,8 @@ impl ComposerView {
                     .text_size(text::XS.size())
                     .line_height(text::XS.line_height())
                     .text_color(palette.muted_foreground.hsla())
-                    .child(block.text("details", visible(words).0))
-                    .probe()
+                    .child(block.text("details", shown));
+                crate::menu::copyable(details, move |_| Some(whole.clone())).probe()
             });
             div()
                 .flex()

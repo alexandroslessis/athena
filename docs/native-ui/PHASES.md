@@ -21,7 +21,7 @@ Checkpoint by checkpoint history is in the git log (`native p<N> cp<x>: ...`), a
 | 8 | First run, polish, accessibility, the user's trial | done 2026-12-09 (trial ended: "these are fine, leave as is") |
 | 9 | Athena: rename, one app, docs, user guide, installer | done 2026-12-10 (CP9.1 to CP9.5 built and reviewed; released as v0.5.0) |
 | 10 | The backlog from real use (after v0.5.3) | done 2026-12-16 (CP10.1 to CP10.12 built and reviewed; CP10.1 to CP10.7 released as v0.5.4, CP10.8 to CP10.12 as v0.5.5) |
-| 11 | The second backlog (after v0.5.5) | window 1 done 2026-12-16 (CP11.1 to CP11.5, released as v0.5.6 on 2026-12-17); replanned 2026-12-22 with the user's new list: windows 2 to 6 (CP11.6 to CP11.26, v0.5.8 to v0.5.12) to do; every question decided |
+| 11 | The second backlog (after v0.5.5) | window 1 done 2026-12-16 (CP11.1 to CP11.5, released as v0.5.6 on 2026-12-17); window 2 done 2026-12-22 (CP11.6 to CP11.10, for v0.5.8, not released yet); replanned 2026-12-22 with the user's new list: windows 3 to 6 (CP11.11 to CP11.26, v0.5.9 to v0.5.12) to do; every question decided |
 
 The finished app ships as **v0.5**.
 
@@ -633,7 +633,8 @@ first checkpoint). As in Phase 10, no checkpoint changes the `sessions.db` schem
 goes to side files in the data folder, and additive store methods are fine; a checkpoint that finds
 it needs a schema change stops and asks.
 
-**Status.** Window 1 is released. On 2026-12-22 the user gave a new list of 25 items; it was
+**Status.** Window 1 is released; window 2 is built and reviewed (2026-12-22) and waits for the user's
+yes to release. On 2026-12-22 the user gave a new list of 25 items; it was
 investigated (read-only) at `60b9d7d`, and the checkpoints not yet started were planned again around
 it. Nothing of them had been built: the worktree `athena-n11` held no code beyond `main`. v0.5.7 went
 out on its own on 2026-12-17 with the file tree's "Open in default app", so window 2 is v0.5.8.
@@ -646,7 +647,7 @@ The next window starts from the merged `main`, in the same worktree and branch.
 | Window | Release | Checkpoints | Theme |
 |---|---|---|---|
 | 1 | v0.5.6 (released 2026-12-17) | CP11.1 to CP11.5 | The interface: small fixes, icons, branch and Python env selectors, session tabs |
-| 2 | v0.5.8 | CP11.6 to CP11.10 | Fixes: the terminal pane goes; retry, project removal, provider names; the interface's small faults; the conversation's alignment |
+| 2 | v0.5.8 (built 2026-12-22, not released) | CP11.6 to CP11.10 | Fixes: the terminal pane goes; retry, project removal, provider names; the interface's small faults; the conversation's alignment |
 | 3 | v0.5.9 | CP11.11 to CP11.16 | Every day: "/" and skills, the queue, request retries, the folder menu, the taskbar count |
 | 4 | v0.5.10 | CP11.17 to CP11.20 | Threads: edit and send again, staged changes, imports |
 | 5 | v0.5.11 | CP11.21 to CP11.23 | Subagents: live, able to ask, each on its own model |
@@ -672,11 +673,11 @@ CP11.26.
 | 11.3 | 1 | The branch selector in the thread details (done, reviewed) | M | Sonnet | Opus |
 | 11.4 | 1 | The Python environment selector (uv and conda), replicating Zed's (done, reviewed) | L | Opus | Opus |
 | 11.5 | 1 | Session tabs at the top (Zed's tab bar; off by default) (done, reviewed) | M | Opus | Opus |
-| 11.6 | 2 | Remove the terminal pane and its crates | M | Sonnet 5.6 (high) | Opus 5.6 (high) |
-| 11.7 | 2 | Retry after a failed first turn; provider names on the usage page | S-M | Sonnet 5.6 (xhigh) | Opus 5.6 (high) |
-| 11.8 | 2 | Removing a project; no branch switch under a running thread | M | Sonnet 5.6 (xhigh) | Opus 5.6 (high) |
-| 11.9 | 2 | Small interface fixes: red Stop, picker order, select widths, Python logo, title bar, ignored files | M | Sonnet 5.6 (high) | Opus 5.6 (medium) |
-| 11.10 | 2 | The conversation: one left edge, short notices, copy anywhere | M | Sonnet 5.6 (xhigh) | Opus 5.6 (high) |
+| 11.6 | 2 | Remove the terminal pane and its crates, and the panel's "+" (done, reviewed) | M | Sonnet 5.6 (high) | Opus 5.6 (high) |
+| 11.7 | 2 | Retry after a failed first turn; provider names on the usage page (done, reviewed) | S-M | Sonnet 5.6 (xhigh) | Opus 5.6 (high) |
+| 11.8 | 2 | Removing a project; no branch switch under a running thread (done, reviewed) | M | Sonnet 5.6 (xhigh) | Opus 5.6 (high) |
+| 11.9 | 2 | Small interface fixes: red Stop, picker order, select widths, Python logo, title bar, ignored files (done, reviewed) | M | Sonnet 5.6 (high) | Opus 5.6 (medium) |
+| 11.10 | 2 | The conversation: one left edge, short notices, copy anywhere (done, reviewed) | M | Sonnet 5.6 (xhigh) | Opus 5.6 (high) |
 | 11.11 | 3 | "/" anywhere, skills as chips with a preview | M-L | Opus 5.6 (high) | Opus 5.6 (high) |
 | 11.12 | 3 | Skills picked up at once, and shown when loaded | M | Sonnet 5.6 (xhigh) | Opus 5.6 (high) |
 | 11.13 | 3 | The queue: two lines, and Steer as in Zed | S-M | Sonnet 5.6 (high) | Opus 5.6 (high) |

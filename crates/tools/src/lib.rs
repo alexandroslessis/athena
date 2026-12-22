@@ -756,8 +756,8 @@ impl SessionTools {
         cell.taint.sources = parent.sources.clone();
     }
 
-    /// Warnings for the transcript ("ran after reading untrusted content...") that Yolo left
-    /// behind since the last call; the runtime shows them.
+    /// Notices for the transcript ([`taint::Taint::notice`]) that Yolo left behind since the last
+    /// call; the runtime shows them.
     pub fn take_taint_warnings(&self) -> Vec<String> {
         std::mem::take(&mut self.taint.lock().warnings)
     }
@@ -772,7 +772,8 @@ impl SessionTools {
         let mut cell = self.taint.lock();
         let warning = cell.taint.warning();
         tracing::warn!("{warning} ({})", what.chars().take(200).collect::<String>());
-        cell.warnings.push(warning);
+        let notice = cell.taint.notice();
+        cell.warnings.push(notice);
     }
 
     /// Taints the session when the tool call that just ended returned content someone else wrote:
@@ -2208,7 +2209,8 @@ pub(crate) mod tests {
         assert!(tools.check_command(FLAGGED).await.is_ok());
         assert_eq!(
             tools.take_taint_warnings(),
-            ["ran after reading untrusted content: a web page"]
+            ["Ran after untrusted content. Read a web page\n\n\
+             What was read, newest first:\n- a web page"]
         );
         assert!(tools.take_taint_warnings().is_empty(), "taken once");
         assert!(bridge.asked.lock().is_empty());
@@ -2252,7 +2254,8 @@ pub(crate) mod tests {
         assert!(bridge.asked.lock().is_empty());
         assert_eq!(
             tools.take_taint_warnings(),
-            ["ran after reading untrusted content: a web page"]
+            ["Ran after untrusted content. Read a web page\n\n\
+             What was read, newest first:\n- a web page"]
         );
     }
 

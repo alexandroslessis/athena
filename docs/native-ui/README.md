@@ -17,7 +17,8 @@ Athena), and the app shipped as **v0.5.0** on 2026-12-10, followed by **v0.5.1**
 a context window per model) and **v0.5.2** on 2026-12-11 (scrolling, the diff divider, Auto by
 default, editor detection, menus, turn notifications, the Delta theme; see
 [CHANGELOG.md](../../CHANGELOG.md)). Phase 10 (the backlog from real use) shipped as v0.5.4 and
-v0.5.5; Phase 11's first window (CP11.1 to CP11.5) is built for v0.5.6 (2026-12-16).
+v0.5.5; Phase 11's first window (CP11.1 to CP11.5) shipped in v0.5.6, its second (CP11.6 to CP11.10) is
+built for v0.5.8 (2026-12-22).
 
 ## The goal
 
@@ -101,8 +102,9 @@ athena.exe
   corners concentric with the menu's; GPUI Kit's menu is copied in `kit_menu/` so its rows follow
   it), the mouse wheel's rules (`scroll.rs`: an overlay occludes, a
   scroll area inside another uses `scroll_area`) and the drag handle between two parts
-  (`resize.rs`). Views use these components with the token scale, so most misalignment cannot
-  happen.
+  (`resize.rs`), and the "Details" toggle (`details.rs`) that the approval panel and the note
+  about untrusted content put the rest behind. Views use these components with the token scale,
+  so most misalignment cannot happen.
 
 ### The Zed half, concretely
 
@@ -130,7 +132,7 @@ header (`//! t3code: \`apps/web/src/components/Sidebar.tsx\` (...)`). Paths belo
 | Sidebar | `components/Sidebar.tsx`, `components/sidebar/SidebarThreadRow.tsx`, `components/sidebar/SidebarProjectFolderHeader.tsx`, `components/ThreadStatusIndicators.tsx` | `sidebar/` |
 | Thread header | `components/chat/ChatHeader.tsx`, `components/BranchToolbar.tsx`, `components/GitActionsControl.tsx` | `thread/header.rs`, `thread/header_data.rs`, `thread/head.rs` (the `HEAD` watch) |
 | Thread details card | `components/chat/ThreadDetailsCard.tsx`, `components/chat/ThreadDetailsPanel.tsx`, `components/chat/ThreadDetailsUsage.tsx`, `components/chat/OpenInPicker.tsx` | `thread/details.rs`, `thread/details_tip.rs`, `thread/change_kinds.rs`, `thread/selector.rs` (the split row and its popover), `thread/branch_menu.rs` (the branch list; Zed's branch picker, not t3code's), `thread/python_menu.rs` (the Python environment list; Zed's toolchain selector) |
-| Timeline, markdown, tool cards | `components/ChatView.tsx`, `components/chat/ChatCanvas.tsx`, `components/ChatMarkdown.tsx`, `components/CommandBlock.tsx`, `components/chat/WorkLog.tsx`, `components/chat/TimelineWorkGroupRows.tsx`, `components/chat/ChangedFilesTree.tsx` | `thread/` (`view.rs`, `model.rs`, `markdown.rs`, `tools.rs`, `work.rs`, `cards.rs`, `ansi.rs`, `diff.rs`, `scroller.rs`) |
+| Timeline, markdown, tool cards | `components/ChatView.tsx`, `components/chat/ChatCanvas.tsx`, `components/ChatMarkdown.tsx`, `components/CommandBlock.tsx`, `components/chat/WorkLog.tsx`, `components/chat/TimelineWorkGroupRows.tsx`, `components/chat/ChangedFilesTree.tsx` | `thread/` (`view.rs`, `model.rs`, `markdown.rs`, `tools.rs`, `work.rs`, `cards.rs`, `edge.rs` (the one left edge every row starts on), `ansi.rs`, `diff.rs`, `scroller.rs`) |
 | Message navigator | `components/chat/TimelineMinimap.tsx`, `components/chat/MessagesTimeline.logic.ts`, `components/chat/timelineMinimapItems.ts` | `thread/navigator.rs` |
 | Session tabs over the thread | none (t3code has none; Zed's pane tab bar and preview tab, behaviour only) | `tabs/` (`model.rs` the open tabs, `bar.rs` the bar, `tests.rs`), `workspace_tabs.rs` (the workspace's side) |
 | Find in the thread (`Ctrl+F`) | none (t3code has none; the look of the file finder) | `thread/find.rs` (the search: `athena_core`'s `find.rs`) |

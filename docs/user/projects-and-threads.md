@@ -107,6 +107,10 @@ double-click the title to rename it. The menu (also a right click there) has **R
 - **Branch from here:** the button under a reply starts a new thread with the conversation up to
   that reply. The original stays as it was.
 - **Copy message:** the button beside a message, or right-click it.
+- **Copy anything else:** the tool cards (with their arguments, output and diffs), the reasoning,
+  the subagents' lines, notes, errors and what a `/command` answered can all be selected with the
+  mouse (`Ctrl+C` copies). Right-click one for **Copy** (what you selected, else the whole block)
+  and **Copy all**.
 - **The message navigator:** with two or more of your messages and room on the left of the text,
   a thin column of marks shows one mark per message you wrote, in the whole thread, from the
   moment it opens (a long thread is read a part at a time, but every message has its mark). Point

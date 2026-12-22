@@ -2224,3 +2224,296 @@ Verdict: passes, with one fix.
 second run; in the first `usage_counts_generation_speed_and_the_quota` failed (no quota), then passed
 three times alone. This change does not touch it.
 `athena` 1068 passed, 4 ignored; `athena-acp` 158 passed; `check.ps1`: all ok, no snapshot differs.
+
+## CP11.10 — The conversation: one left edge, short notices, copy anywhere
+Model: Sonnet 5.6, effort xhigh (subagent)
+
+### What changed
+
+1. **One left edge** (new `thread/edge.rs`): every row's first glyph or icon starts where the main
+   text does. A head with a hover fill (the work header, a call's line, a subagent's line) keeps its
+   6 px pad and is pulled out by the same (`bleed`), so the fill reaches past the edge instead of
+   pushing the words in; the work list's scroll area is as wide as that, so it does not clip it.
+   One step of nesting for what sits under a row (`NEST`, 24 px: the icon and its gap): a call's
+   body, a subagent's body and thinking's text (`rail`: the line is under the icon), a notice's
+   text after its icon. The call's icon box went from 24 to 16 px, the body's inset from 30 to 24.
+   The footer's Retry and the reply's copy button hang out by their own pad (`button::Size::inset`),
+   so their glyphs are on the edge; so does the first of the activity dots. Boxed surfaces (the
+   changed files card, a `/command`'s answer) and the compaction rule are on the edge by their box.
+2. **Short notices.** The YOLO notice has a status kind of its own, `taint`
+   (`athena_tools::taint::STATUS_KIND`). Its text (`Taint::notice`) is one string, as an approval's
+   is: `Ran after untrusted content. Read …` (the approval panel's `short_reason`), an empty line,
+   then every source, newest first. The thread shows the short line with the **Details** toggle
+   (`design/details.rs`, lifted unchanged out of the approval panel). Repeats in one turn for the
+   same sources count on one row (`×3`); other sources, or the next turn, start a row. A first
+   notice does not end the run of calls above it, so a run stays one group. The log keeps the old
+   line; the model sees neither, as before. Athena in Zed shows the whole text (it has no Details).
+3. **Select and copy everywhere** (`menu::copyable`, `menu::body_items`): a right press on a body
+   opens **Copy** (the selection, else the whole block) and **Copy all**. On: an opened card's body
+   (its call text, arguments, output, diff, subagent lines; `ToolCard::plain_text`), thinking,
+   status and error notices, a `/command`'s answer, the untrusted-content notice, and the approval
+   panel's command, diff, note, reason and details (each its own block). Notices, the command's
+   name and answer are now selectable (`select.rs` blocks); the rest already was. The text for
+   **Copy all** is built on the press, not per frame.
+4. Docs: `docs/user/` (modes-and-approvals, projects-and-threads), FEATURES.md, PITFALLS.md (the
+   status kind), ARCHITECTURE.md, the module table in `docs/native-ui/README.md`.
+
+### Tests
+
+- `thread/tests/left_edge.rs`: one thread with every kind of row, opened: each row's first glyph,
+  icon or box against the lane's left edge (replies and their copy button, thinking and its text,
+  work header, call lines, bodies and subagent lines, footer and Retry, notices with and without an
+  icon, the untrusted notice and its details, `/command`, compaction rule, activity dots); the
+  notice's collapse (count, order of sources, other sources, the group not split, Details open and
+  shut, a new turn).
+- `menu_tests.rs`: `every_body_of_the_thread_selects_and_has_copy_and_copy_all` (generic card
+  arguments and result, command, diff, subagent line and summary, thinking, a status, an error, a
+  `/command`'s answer, the notice's line and details: drag, Copy, Copy all, no card toggled); the
+  approval panel's command, note, reason and details.
+- `taint.rs` (the two parts of the notice), `turns.rs` (kind `taint` and its text), `acp`
+  (`translate.rs`: the whole text in the editor). Gallery: story `thread-edge` (`rows`, `open`)
+  with a layout assertion (`gallery/design.rs`).
+- Changed tests: the menu test that expected no menu on a card body without a selection (now Copy
+  takes the whole card; its pointer click picks the first of two items); three layout tests that
+  held heads inside the lane (heads now reach `BLEED` past it) and the icon column at 24 px.
+- `cargo build --workspace --locked`: ok.
+- `cargo test -p athena_core -p athena_tools --locked`: 326 passed, 2 ignored; 434 passed, 3 ignored.
+- `cargo test -p athena_runtime --test turns --locked`: 264 passed, 7 ignored.
+- `cargo test -p athena-acp --locked`: 91 and 68 passed.
+- `scripts/native/check.ps1`: build ok; `cargo test -p athena` 1073 passed, 4 ignored; names and
+  docs ok; FAILED on the snapshots below only (none accepted). After it, one test was added
+  (`a_long_notice_wraps_inside_a_narrow_thread`) and the three new files were run through rustfmt;
+  the `left_edge`, menu and accessibility tests were run again: ok.
+- Not run: clippy, `a11y-check.ps1` (Windows UI Automation), the live checks in `scripts/perf/`,
+  the installer build.
+
+### Snapshot differences (not accepted)
+
+31 images: 29 changed and 2 new, in `C:\Users\alexandros\repos\athena-n11\target\claude\snapshots\`.
+A changed one has `<name>.diff.png` and `<name>.actual.png`; a new one only `<name>.actual.png`.
+`<name>` is the story plus `-t3-light`, `-t3-dark` or, where listed, `-delta`. "Expected cause" is
+from what the code changed; only one small crop of `composer-commands` was looked at.
+
+| Story | Pixels (light / dark / delta) | Expected cause |
+|---|---|---|
+| `thread` | 21278 / 21294 / 21274 | reasoning label 4 px right, work header, copy button under replies, notices |
+| `thread-live` | 42883 / 42931 | the same, and the error notice |
+| `thread-compaction` | 13654 / 13671 | status lines' words 4 px right of where they were |
+| `thread-tools-command` | 54821 / 54530 | header, call icon box, body inset |
+| `thread-tools-edit` | 50226 / 50609 | the same |
+| `thread-tools-lookup` | 56860 / 56900 | the same |
+| `thread-tools-agent` | 57327 / 57226 | the same, and the subagents' lines and bodies |
+| `thread-tools-group` | 106487 / 106477 | the same, in the list |
+| `thread-tools-long` | 556996 / 554022 | the same; bodies are 6 px wider, so long calls wrap differently |
+| `thread-tools-footer` | 48230 / 48290 | the same, and Retry |
+| `thread-activity` | 47225 / 47137 / 47023 | the same, and the dots 4 px left |
+| `thread-live-output` | 59807 / 59695 / 59563 | the same |
+| `composer-commands` | 1003 / 1004 | the thinking line cut by the top edge: its label 4 px right (checked) |
+| `thread-edge` (new) | no baseline | the new story, `rows` and `open` |
+
+### For the reviewer
+
+- **The words of the short line.** The plan asks for the approval panel's short form. I used
+  `Ran after untrusted content. ` in front of `short_reason` ("Read a web page, notes.md and 2
+  more"), which names at most three; **Details** has all the sources `Taint` keeps (8), where the old
+  line named three.
+- **A notice does not split a run of calls.** Without this, every flagged call in YOLO would be a
+  group of its own with a notice between each. So in a run of several calls the notice sits under
+  the group, not under the call that caused it.
+- **Left edge choices:** boxed surfaces align by their border, not their text; the icon column of a
+  call line is 16 px (was 24, after t3code's `WorkLog` box); nesting is 24 px (t3code `ms-7` is 28).
+  Hover fills and focus rings now stick out 6 px past the text.
+- **The card menu's block is the whole card** (every subagent task of a delegate card), not the
+  part under the pointer; the approval panel's parts are each their own block. A card's head is still
+  not selectable (it is its open/close button); **Copy all** includes what the head could not hold.
+- **A right-click on a card body opens a menu with nothing selected** (it opened none before). The
+  compaction divider is not a body and has no menu.
+- **Review focus from the plan.** Hot path: a delta still changes only its own row; a repeat of a
+  notice remeasures only the notice's row; a new select block per painted notice row per frame,
+  as cards already had. Selecting does not toggle: the menu test counts open cards after all
+  drags.
+- Native files were not run through rustfmt whole (not clean at the base).
+
+### Checklist for the user
+
+Rebuild and restart your app first.
+
+1. Open a thread with a few tool calls: "Working for…"/"Worked for…", the tool icons, the reply
+   text, thinking, notes and **Retry** all start on the same vertical line. Point at a tool line: its
+   highlight reaches a little past the text on the left.
+2. In **YOLO**, ask the agent to read a web page and then run a command that needs approval
+   (for example delete a folder it made in the project): one short line "Ran after untrusted
+   content. Read a web page" appears under the calls. Ask for a second such command in the same
+   turn: the line says "×2". Press **Details**: every source; press it again.
+3. Drag over a tool card's output, then over the reasoning and a note: the text is selected and no
+   card opens or closes. `Ctrl+C` copies.
+4. Right-click a card's body: **Copy** and **Copy all**. With nothing selected, **Copy** takes the
+   whole card. Try the same on the reasoning, an error and the answer of `/usage`.
+5. Make the agent ask for approval: right-click the command, then open **Details** and right-click
+   there too.
+
+### Visual check (Sonnet 5.6)
+
+The 31 snapshot differences:
+
+- `composer-commands-t3-light`: expected — only the thinking label cut by the top edge of the third state moved right; popup and composer unchanged.
+- `composer-commands-t3-dark`: expected — only the thinking label cut by the top edge of the third state moved right; popup and composer unchanged.
+- `thread-t3-light`: expected — reasoning label and chevron 4 px right, thinking text 2 px left, error text right of its icon; icons and replies share one edge.
+- `thread-t3-dark`: expected — reasoning label and chevron 4 px right, thinking text 2 px left, error text right of its icon; icons and replies share one edge.
+- `thread-delta`: expected — the same moves as `thread`; nothing else differs.
+- `thread-compaction-t3-light`: expected — status lines' words 4 px right, dots 4 px left; both icons and the dots on the reply's edge.
+- `thread-compaction-t3-dark`: expected — status lines' words 4 px right, dots 4 px left; both icons and the dots on the reply's edge.
+- `thread-live-t3-light`: expected — footer, work header, call line, error notice and dots moved onto one edge; nothing clipped.
+- `thread-live-t3-dark`: expected — footer, work header, call line, error notice and dots moved onto one edge; nothing clipped.
+- `thread-activity-t3-light`: expected — narrower icon column, body inset 24 px, dots on the edge; thinking label moved right.
+- `thread-activity-t3-dark`: expected — narrower icon column, body inset 24 px, dots on the edge; thinking label moved right.
+- `thread-activity-delta`: expected — narrower icon column, body inset 24 px, dots on the edge; thinking label moved right.
+- `thread-live-output-t3-light`: expected — spinners and dots on one edge, bodies start under the label; output not clipped.
+- `thread-live-output-t3-dark`: expected — spinners and dots on one edge, bodies start under the label; output not clipped.
+- `thread-live-output-delta`: expected — spinners and dots on one edge, bodies start under the label; output not clipped.
+- `thread-tools-command-t3-light`: expected — call icons on the edge, bodies under the label, dots aligned; exit code and time unmoved.
+- `thread-tools-command-t3-dark`: expected — call icons on the edge, bodies under the label, dots aligned; exit code and time unmoved.
+- `thread-tools-edit-t3-light`: expected — the same; diff cards start under the label, counts unmoved.
+- `thread-tools-edit-t3-dark`: expected — the same; diff cards start under the label, counts unmoved.
+- `thread-tools-lookup-t3-light`: expected — the same; cards and the red error rows aligned, no clipping.
+- `thread-tools-lookup-t3-dark`: expected — the same; cards and the red error rows aligned, no clipping.
+- `thread-tools-agent-t3-light`: expected — subagent line one step in, its rule under the check, memory and skill bodies under the label.
+- `thread-tools-agent-t3-dark`: expected — subagent line one step in, its rule under the check, memory and skill bodies under the label.
+- `thread-tools-footer-t3-light`: expected — work header, changed-files card, Retry and the tool line share one edge.
+- `thread-tools-footer-t3-dark`: expected — work header, changed-files card, Retry and the tool line share one edge.
+- `thread-tools-group-t3-light`: expected — work list icons on the header's edge, nothing clipped by the scroll area, scrollbar in place.
+- `thread-tools-group-t3-dark`: expected — work list icons on the header's edge, nothing clipped by the scroll area, scrollbar in place.
+- `thread-tools-long-t3-light`: expected — wider bodies rewrap the long strings; ellipses hold, nothing runs past a card or the lane.
+- `thread-tools-long-t3-dark`: expected — wider bodies rewrap the long strings; ellipses hold, nothing runs past a card or the lane.
+- `thread-edge-t3-light`: expected — new: every first icon, glyph or box border on the reply's edge; one 24 px nest for thinking, bodies and diff; short notice with ×2 and Details, open state lists four sources (its first line, lower case, repeats the short line's opening: minor).
+- `thread-edge-t3-dark`: expected — new: every first icon, glyph or box border on the reply's edge; one 24 px nest for thinking, bodies and diff; short notice with ×2 and Details, open state lists four sources (its first line, lower case, repeats the short line's opening: minor).
+
+The window's screens (CP11.6 to CP11.10), approved baselines. No snapshot shows a thread row under the pointer, so the hover fills reaching past the edge were not checked by eye.
+
+- `panel-diff-t3-light`: expected — Diff and Files tabs only, no Terminal or "+"; 24 px tabs as t3code's strip, active one on accent.
+- `panel-diff-t3-dark`: expected — Diff and Files tabs only, no Terminal or "+"; 24 px tabs as t3code's strip, active one on accent.
+- `panel-files-t3-light`: expected — same strip; tree without ignored entries, rows and indents even.
+- `panel-files-t3-dark`: expected — same strip; tree without ignored entries, rows and indents even.
+- `panel-files-edit-t3-light`: expected — eye off leaves out ignored and dot entries, eye on dims the ignored ones; rename, new-file and recycle states aligned.
+- `panel-files-edit-t3-dark`: expected — eye off leaves out ignored and dot entries, eye on dims the ignored ones; rename, new-file and recycle states aligned.
+- `tree-menus-t3-light`: expected — no "Open in terminal"; separators and icon column even.
+- `tree-menus-t3-dark`: expected — no "Open in terminal"; separators and icon column even.
+- `title-bar-t3-light`: expected — no drawer button; right panel toggle and caption buttons evenly spaced, hover and close colours right.
+- `title-bar-t3-dark`: expected — no drawer button; right panel toggle and caption buttons evenly spaced, hover and close colours right.
+- `thread-header-t3-light`: expected — no chevron at rest; title hover ground and focus ring fit, nothing shifts; long title and narrow bar cut cleanly.
+- `thread-header-t3-dark`: expected — no chevron at rest; title hover ground and focus ring fit, nothing shifts; long title and narrow bar cut cleanly.
+- `settings-t3-light`: expected — select buttons hug their labels, right edges in line with toggles and inputs (t3code's are a fixed 160 px; changed on request); Models shows endpoint names. When scrolled, the floating close button covers a card's right border (older than this window).
+- `settings-t3-dark`: expected — select buttons hug their labels, right edges in line with toggles and inputs (t3code's are a fixed 160 px; changed on request); Models shows endpoint names. When scrolled, the floating close button covers a card's right border (older than this window).
+- `usage-t3-light`: expected — quota row titled by name, bar and counts aligned, narrow layout stacks cleanly.
+- `usage-t3-dark`: expected — quota row titled by name, bar and counts aligned, narrow layout stacks cleanly.
+- `composer-menus-t3-light`: expected — picker in the endpoints' order with names at the right; scrolled state has the current model fourth, highlighted and ticked.
+- `composer-menus-t3-dark`: expected — picker in the endpoints' order with names at the right; scrolled state has the current model fourth, highlighted and ticked.
+- `sidebar-remove-t3-light`: expected — both menus alike; question and stop-first cards centred on the sidebar, buttons right-aligned, nothing clipped.
+- `sidebar-remove-t3-dark`: expected — both menus alike; question and stop-first cards centred on the sidebar, buttons right-aligned, nothing clipped.
+- `composer-t3-light`: unexpected — Stop is a red `size-8` circle, but its mark is an outlined square; t3code's `ComposerPrimaryActions.tsx` draws a filled 8 px rounded square (outline since CP5.1, not a regression).
+- `composer-t3-dark`: unexpected — Stop is a red `size-8` circle, but its mark is an outlined square; t3code's `ComposerPrimaryActions.tsx` draws a filled 8 px rounded square (outline since CP5.1, not a regression).
+- `thread-details-t3-light`: expected — card rows, split buttons, context bars and editor menus aligned; colours by state.
+- `thread-details-t3-dark`: expected — card rows, split buttons, context bars and editor menus aligned; colours by state.
+- `python-selector-t3-light`: expected — Python logo in the icon column of the Python row; picker, warning and scope states aligned.
+- `python-selector-t3-dark`: expected — Python logo in the icon column of the Python row; picker, warning and scope states aligned.
+
+### Review (Opus 5.6)
+
+Verdict: **accepted**, with the fixes below.
+
+**Fixed**
+
+- **Copy of a command card put the folder and the notes after the output**, so a paste read as if the
+  program had printed them (the terminal sends its `cwd` with every result; the test's result had
+  none). Copy and Copy all now give what the card's copy button gives, from one function
+  (`tools::command_text`). The test's result has a `cwd` and a note.
+- **Details repeated the short line.** Its first line is now "What was read, newest first:". The
+  two parts read on from each other, so Athena in Zed shows them as they come, and the special case
+  in `translate.rs` is gone.
+- **The Stop mark** is t3code's: a filled 8 px square with 1.5 px corners (it was Lucide's outlined
+  square), with a layout assertion.
+- **Hover fills** had no check: `a_hover_fill_reaches_past_the_edge_and_is_not_cut` (360, 800 and
+  1200 px; the work list and the timeline clip nothing) and a `hover` state in the story
+  `thread-edge`.
+- **The path of a file change waiting for approval** had no menu: right-click has Copy and Copy all.
+  It is still not selectable (it is cut in the middle to fit).
+- A needless `Rc` around the approval's shared diff.
+
+**The review focus**
+
+- *Hot path.* A delta changes and measures its own row only; a repeated notice measures the notice's
+  row, a call that joins the group above it the group's. The text for Copy all is built on the press.
+  The two tests that stream into a thread of 2,000 rows pass.
+- *Selecting does not toggle.* A press on selectable text stops there (`select.rs`); the menu test
+  counts the open cards after a drag in every kind of body.
+- *The model's view.* The notice goes out as a status event after the call; the tool result is built
+  without it, so no message and no cached prompt changes. It is not stored, so no old thread holds
+  one; an old recording's `fallback` line still shows as a plain note. A subagent's notice reaches
+  the parent's thread with the new kind.
+
+**The implementer's choices:** all kept. "Ran after untrusted content. Read …" says what happened,
+then why. A notice under the group rather than under its call: the alternative cuts every run in YOLO
+into groups of one. The 16 px icon column and the 24 px step are what put the icons on the edge and
+the bodies under their labels. Right-click with nothing selected offers the whole block, as the plan
+asks.
+
+**Left**
+
+- When the sources grow during a turn, the next flagged call starts a new row (the plan's "same
+  sources"), and a repeat counts on its first row, which can be far above by then.
+- Details holds the eight newest sources (`MAX_SOURCES`), as before.
+- With text selected elsewhere in the window, Copy on a body copies that selection, as in the other
+  menus; Copy all is always the block's.
+
+**Snapshots.** 39 accepted, no others: the 29 the visual check called expected (this review's run
+differs from the old baselines by the same pixel counts), the two of `thread-edge` (looked at again:
+the new Details heading, the `hover` state), and `composer`, `composer-queue`, `composer-asks` and
+`composer-reason` in both themes, where only the Stop mark differs (every changed region checked).
+
+**Tests.** `cargo build --workspace --locked`: ok. `athena_core` 326 passed, 2 ignored;
+`athena_tools` 434 passed, 3 ignored; `athena_runtime --test turns` 264 passed, 7 ignored;
+`athena-acp` 91 and 68 passed; `athena` 1076 passed, 4 ignored. `scripts/native/check.ps1`: all ok.
+Not run: clippy, `a11y-check.ps1`, the live checks, the installer build.
+
+Window 2's docs (rule 9) brought up to date with this review: TESTING.md (the left edge, the menus),
+PITFALLS.md, the statuses in AGENTS.md and the native UI README, the `CHANGELOG.md` entry for 0.5.8
+(undated, no version bumped), window 2 marked done in PHASES.md (Phase 11 is not).
+
+## Window 2 (v0.5.8): checklist for the user
+
+Start the new build (`target/release` after the merge, or the installer once released). For 5 to 8
+use a test repository with two or three threads you do not mind archiving.
+
+1. The title bar has no bottom drawer button; `Ctrl+J`, ``Ctrl+` `` and `Alt+F12` do nothing. The
+   right panel has **Diff** and **Files** only, with no **+**. Your sidebar width, theme and text
+   sizes are as before.
+2. Point at the thread's title: it lights, a small arrow shows, nothing moves. Click: its menu;
+   double-click: rename. Click the project's name beside it: a new thread there.
+3. **Files** in a repository with `target` or `node_modules`: they are not listed, a file added with
+   `git add -f` is. The eye shows them dimmed. Right-click a folder: no "Open in terminal".
+4. A Python project's details card has the Python logo on its Python row.
+5. Right-click a project Athena made for a repository's folder: the same menu as your own projects.
+   Rename it: it gets the gear and keeps its threads.
+6. Start a long turn there. In another thread of the same folder pick another branch: it is refused,
+   naming the running thread. **Remove project…**: refused too, with **OK** only.
+7. When it has ended, **Remove project…**: it says how many threads are archived; **Remove**. The
+   project stays away, also after a restart.
+8. **Settings ▸ Archived threads ▸ Restore** one: it is under **No project**.
+9. Open the model button: the endpoints' order, scrolled to your model, each with its endpoint's
+   name. `Down`, `Enter` picks the next one.
+10. **Settings ▸ General**: each choice button is as wide as its text. Rename an endpoint with a daily
+    limit: **Usage** and **Settings ▸ Models** show the new name.
+11. Stop your model server and send `/plan look at @file:README.md` in a new thread: it fails.
+    **Retry**: no "This thread changed". Open another thread, come back, start the server, **Retry**:
+    the reply comes.
+12. While a turn runs the Stop button is red with a filled white square; type something and it is the
+    queue button; clear the text and press it: the turn stops.
+13. In a thread with tool calls, "Worked for…", the icons, the replies, the reasoning, notes and
+    **Retry** start on one vertical line. Point at a call: its highlight reaches a little past it.
+14. Open a command card and drag over its output: it stays open, `Ctrl+C` copies. Right-click it with
+    nothing selected: **Copy** and **Copy all** give the command and its output. Try the reasoning, an
+    error and the answer of `/usage`.
+15. In **Accept edits**, have the agent ask for approval of a command: right-click the command, and
+    the text under **Details**.
+16. In **YOLO**, ask the agent to read a web page, then to delete two folders it made, one command
+    each: one line "Ran after untrusted content. Read a web page ×2"; **Details** lists what was read.

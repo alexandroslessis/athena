@@ -1251,26 +1251,27 @@ impl ComposerView {
     ) -> AnyElement {
         // Stop when a turn runs and there is nothing to send; else send (queue while running).
         let stop = running && !has_text && !editing;
-        let (id, glyph, tip, disabled): (&'static str, IconName, &str, bool) = if stop {
-            ("composer-stop", IconName::Square, "Stop generating", false)
+        // `None`: Stop's mark, which is no Lucide icon.
+        let (id, glyph, tip, disabled): (&'static str, Option<IconName>, &str, bool) = if stop {
+            ("composer-stop", None, "Stop generating", false)
         } else if editing {
             (
                 "composer-send",
-                IconName::Check,
+                Some(IconName::Check),
                 "Update the queued message",
                 !has_text || sending,
             )
         } else if running {
             (
                 "composer-send",
-                IconName::ListPlus,
+                Some(IconName::ListPlus),
                 "Queue message (Enter). Ctrl+Enter sends it into the running turn.",
                 !has_text || sending,
             )
         } else {
             (
                 "composer-send",
-                IconName::ArrowUp,
+                Some(IconName::ArrowUp),
                 "Send message",
                 !has_text || sending,
             )
@@ -1340,11 +1341,20 @@ impl ComposerView {
                             }
                         });
                     })
-                    .child(
-                        Icon::new(glyph)
+                    .child(match glyph {
+                        Some(glyph) => Icon::new(glyph)
                             .with_size(KitSize::Size(px(16.)))
-                            .text_color(fg),
-                    ),
+                            .text_color(fg)
+                            .into_any_element(),
+                        // t3code's (`ComposerPrimaryActions.tsx`): a filled 8 px square, rx 1.5.
+                        None => div()
+                            .id("composer-stop-mark")
+                            .size(px(8.))
+                            .rounded(px(1.5))
+                            .bg(fg)
+                            .probe()
+                            .into_any_element(),
+                    }),
             )
             .probe()
             .into_any_element()

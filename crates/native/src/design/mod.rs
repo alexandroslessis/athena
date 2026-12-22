@@ -1,7 +1,8 @@
 //! The design layer: the tokens every view takes its colours, gaps, radii and sizes from
 //! ([`tokens`]) and the components built on them, which views use instead of building controls
 //! from bare `div`s: [`Button`] and its icon form, [`ListRow`] and [`ThreadRow`], [`SectionHeader`],
-//! [`Panel`], [`Badge`], [`Kbd`], [`Tooltip`], [`Toast`], [`EmptyState`] and [`MiddleTruncate`];
+//! [`Panel`], [`Badge`], [`Kbd`], [`Tooltip`], [`Toast`], [`EmptyState`], [`MiddleTruncate`] and
+//! the "Details" toggle ([`details`]);
 //! [`scroll`] keeps the mouse wheel in the scroll area under the pointer; [`menu`] is the shape
 //! every menu and list shares (row height, concentric corners) and [`kit_menu`] GPUI Kit's menu,
 //! copied so its rows take that shape.
@@ -14,6 +15,7 @@
 pub mod a11y;
 pub mod badge;
 pub mod button;
+pub mod details;
 pub mod empty_state;
 pub mod icons;
 pub mod kbd;

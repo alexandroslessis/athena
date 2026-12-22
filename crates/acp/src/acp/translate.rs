@@ -713,6 +713,23 @@ mod tests {
         assert_eq!(update["content"]["text"], "Compacting\n");
     }
 
+    /// An editor has no "Details" (CP11.10): the notice's two parts are shown as they come.
+    #[test]
+    fn the_notice_about_untrusted_content_shows_whole_in_the_editor() {
+        let mut taint = athena_tools::taint::Taint::default();
+        taint.mark("a web page");
+        let mut turn = Turn::new("C:/w");
+        let actions = turn.event(
+            "status.update",
+            &json!({"kind": athena_tools::taint::STATUS_KIND, "text": taint.notice()}),
+        );
+        assert_eq!(
+            updates(&actions)[0]["content"]["text"],
+            "Ran after untrusted content. Read a web page\n\n\
+             What was read, newest first:\n- a web page\n"
+        );
+    }
+
     #[test]
     fn a_subagents_work_shows_on_the_delegate_card() {
         let mut turn = Turn::new("C:/w");

@@ -11,7 +11,8 @@
 //! CP8.4: the virtual list of our own ([`scroller`]: rows measured once parsed, the reading
 //! position kept across width changes), the message navigator ([`navigator`]), long prompts
 //! folded and Retry on each prompt ([`view`], [`model`]). CP10.7: find in the thread ([`find`]:
-//! `Ctrl+F`, the core's search over the whole conversation, the matches highlighted).
+//! `Ctrl+F`, the core's search over the whole conversation, the matches highlighted). CP11.10: every
+//! row starts on one left edge ([`edge`]).
 
 use gpui_kit::Action;
 use serde::Deserialize;
@@ -26,6 +27,7 @@ pub mod data;
 pub mod details;
 pub mod details_tip;
 pub mod diff;
+pub mod edge;
 pub mod find;
 pub mod head;
 pub mod header;

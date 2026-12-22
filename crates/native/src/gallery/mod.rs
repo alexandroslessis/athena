@@ -179,6 +179,7 @@ register_stories![
     thread::THREAD_FILES,
     thread::THREAD_NAVIGATOR,
     thread::THREAD_COMPACTION,
+    thread::THREAD_EDGE,
     thread::THREAD_FIND,
     thread::TOOLS_COMMAND,
     thread::TOOLS_EDIT,

@@ -5097,13 +5097,18 @@ fn flagged_call() -> String {
     tool_reply(&[("t1", "terminal", json!({"command": "rm -rf build"}))])
 }
 
+/// The notice of one run after untrusted content from MCP server calc: the short line, then what
+/// was read, behind "Details" (`athena_tools::taint::Taint::notice`).
+const CALC_NOTICE: &str = "Ran after untrusted content. Read MCP server calc\n\n\
+What was read, newest first:\n- results from MCP server calc";
+
 /// The warning lines a turn put in the transcript.
 fn taint_warnings(events: &[RuntimeEvent]) -> Vec<String> {
     events
         .iter()
         .filter_map(|event| match event {
             RuntimeEvent::Agent(AgentEvent::Status { kind, text }) => {
-                assert_eq!(*kind, "fallback", "the one status kind the page keeps");
+                assert_eq!(*kind, "taint", "a status kind of its own (CP11.10)");
                 Some(text.clone())
             }
             _ => None,
@@ -5182,7 +5187,7 @@ async fn the_same_in_yolo_runs_and_leaves_a_warning_in_the_transcript() {
     assert!(!h.work.path().join("build").exists(), "it ran");
     assert_eq!(
         taint_warnings(&events),
-        ["ran after reading untrusted content: results from MCP server calc"]
+        [CALC_NOTICE]
     );
 }
 
@@ -8787,7 +8792,7 @@ async fn a_flagged_script_after_untrusted_content_asks_in_auto_and_warns_in_yolo
     assert!(!h.work.path().join("build").exists(), "it ran");
     assert_eq!(
         taint_warnings(&events),
-        ["ran after reading untrusted content: results from MCP server calc"]
+        [CALC_NOTICE]
     );
 }
 

@@ -17,10 +17,13 @@
 //!
 //! **Selecting** (CP8.6): what an opened card shows can be selected and copied (`crate::select`:
 //! one block per card body; the heads are the open/close buttons and are not selectable). While a
-//! selection is in a running output the lines it was made in are held, and the card says so.
+//! selection is in a running output the lines it was made in are held, and the card says so. A
+//! right-click on a body offers Copy (the selection, else all of it) and Copy all
+//! ([`crate::menu::copyable`], CP11.10).
 //!
 //! t3code: `apps/web/src/components/chat/WorkLog.tsx` (the row: a 24 px line, a 16 px icon in a
-//! 24 px box, `text-sm` in `--secondary-label`, a 12 px chevron, `ms-7` details),
+//! 24 px box, `text-sm` in `--secondary-label`, a 12 px chevron, `ms-7` details; here the icon's
+//! box is 16 px and what is under a row is nested by [`super::edge::NEST`], CP11.10),
 //! `TimelineWorkGroupRows.tsx` (the group header), `TimelineWorkEntryRow.tsx`, `CommandBlock.tsx`
 //! (`$ command`), `CommandOutputPanel.tsx` (the output, ANSI colours),
 //! `ChangedFilesTree.tsx` + `DiffStatLabel.tsx` (the footer's card, `+N -M`). References:
@@ -50,9 +53,10 @@ use gpui_kit::{
 use super::ansi;
 use super::data::duration_label;
 use super::diff::{Diff, Kind as DiffKind, compact_count};
+use super::edge::{self, ICON_BOX, ICON_GAP, NEST};
 use super::model::{Row, ThreadModel};
 use super::tools::{
-    Detail, LIVE_LINES, Node, Output, Screen, Status, Subtask, ToolCard, ToolKind,
+    Detail, LIVE_LINES, Node, Output, Screen, Status, Subtask, ToolCard, ToolKind, command_text,
 };
 use super::work::{Footer, ToolEntry, WorkGroup};
 use super::{OpenDiffTab, OpenScreen};
@@ -87,8 +91,6 @@ const SHORT_SUBTITLE: usize = 24;
 const CALL_H: f32 = 240.;
 /// The footer's tree draws this many rows.
 pub const MAX_TREE: usize = 250;
-/// t3code's `ms-7`: what is under a row starts under its label.
-const INDENT: f32 = 30.;
 
 /// t3code's diff colours: `--diff-addition-foreground` (emerald 700 / 400) and
 /// `--diff-deletion-foreground` (red 700 / 400), the palette's `success_foreground` and
@@ -142,8 +144,9 @@ pub fn work_row(model: &Entity<ThreadModel>, row: &Row, group: &WorkGroup, cx: &
     let skipped = group.entries.len().saturating_sub(MAX_ENTRIES);
     // t3code's turn fold (`MessagesTimeline.tsx`, `TurnFoldTimelineRow`; `WorkingTimelineRow`
     // while it runs): no icon, the label in muted text that turns foreground on hover, a 14 px
-    // chevron right after it, `px-1`, and a hairline (`border-b border-border/60`, `pt-1 pb-2`)
-    // between the fold and what follows. Reference: `app-thread-dark.png` ("Worked for 2.8s >").
+    // chevron right after it, `px-1` (here the label is on the edge and the hover fill reaches out,
+    // CP11.10), and a hairline (`border-b border-border/60`, `pt-1 pb-2`) between the fold and
+    // what follows. Reference: `app-thread-dark.png` ("Worked for 2.8s >").
     let muted = palette.muted_foreground.hsla();
     let hover_ink = palette.foreground.hsla();
     let header = div()
@@ -154,7 +157,7 @@ pub fn work_row(model: &Entity<ThreadModel>, row: &Row, group: &WorkGroup, cx: &
         .items_center()
         .gap(px(4.))
         .min_h(px(24.))
-        .px(px(4.))
+        .map(edge::bleed)
         .rounded(px(6.))
         .cursor_pointer()
         .text_color(muted)
@@ -229,12 +232,13 @@ pub fn work_row(model: &Entity<ThreadModel>, row: &Row, group: &WorkGroup, cx: &
                     .flex()
                     .flex_col()
                     .max_h(px(288. + 80.))
+                    // A scroll area clips: it is as wide as its heads' hover fills reach.
+                    .map(edge::bleed)
                     // Inside the scrolling timeline: the wheel over a long list moves the list alone.
                     .scroll_area(&group.scroll)
                     .when(skipped > 0, |d| {
                         d.child(
                             div()
-                                .px(px(2.))
                                 .py(px(2.))
                                 .text_size(text::XS.size())
                                 .text_color(palette.muted_foreground.hsla())
@@ -361,7 +365,7 @@ pub fn entry_view(
         .items_center()
         .gap(px(6.))
         .min_h(px(24.))
-        .px(px(2.))
+        .map(edge::bleed)
         .rounded(px(6.))
         .when(expandable, |d| {
             d.cursor_pointer()
@@ -375,7 +379,8 @@ pub fn entry_view(
         .child(
             div()
                 .id(("entry-icon", key))
-                .w(px(24.))
+                .w(px(ICON_BOX))
+                .mr(px(ICON_GAP - 6.))
                 // A long line must not squeeze the icon's column (the icons of a list stay
                 // under each other).
                 .flex_shrink_0()
@@ -478,8 +483,9 @@ pub fn entry_view(
         .into_any_element()
 }
 
-/// The selectable text of a card (`kind`: its body, or its running preview).
-fn card_block(model: &Entity<ThreadModel>, kind: &str, entry: u64, cx: &App) -> Block {
+/// The selectable text of a card (`kind`: its body, or its running preview), or of a row of
+/// the thread (`kind`: what it is, `entry`: the row's key).
+pub(super) fn card_block(model: &Entity<ThreadModel>, kind: &str, entry: u64, cx: &App) -> Block {
     let read = model.read(cx);
     let started = model.clone();
     Block::new(format!("{kind}:{}:{entry}", read.session()))
@@ -524,28 +530,6 @@ fn edit_counts(card: &ToolCard) -> Option<(u32, u32)> {
     }
 }
 
-/// The text a command card's copy button puts on the clipboard: the command, and its whole
-/// output as plain text (the list clips long lines and scrolls; this is all of it).
-pub fn copy_text(command: &str, output: &Output) -> String {
-    let body = match output.lines() {
-        Some(lines) => lines
-            .iter()
-            .map(|l| l.text.as_str())
-            .collect::<Vec<_>>()
-            .join("\n"),
-        None => ansi::parse(&output.raw)
-            .iter()
-            .map(|l| l.text.clone())
-            .collect::<Vec<_>>()
-            .join("\n"),
-    };
-    if body.trim().is_empty() {
-        command.to_string()
-    } else {
-        format!("$ {command}\n{body}")
-    }
-}
-
 /// t3code's `CommandBlock` copy button (`icon-xs`, ghost).
 /// The text is built on the click, not per frame (the output is shared, not copied).
 fn copy_button(id: (&'static str, usize), command: &str, output: &Output) -> AnyElement {
@@ -554,7 +538,7 @@ fn copy_button(id: (&'static str, usize), command: &str, output: &Output) -> Any
         .variant(Variant::GhostMuted)
         .size(button::Size::Micro)
         .on_click(move |_, _, cx| {
-            cx.write_to_clipboard(ClipboardItem::new_string(copy_text(&command, &output)))
+            cx.write_to_clipboard(ClipboardItem::new_string(command_text(&command, &output)))
         })
         .into_any_element()
 }
@@ -588,9 +572,10 @@ fn body(
     cx: &App,
 ) -> AnyElement {
     let block = card_block(model, "card", e.key, cx);
-    div()
+    let (whole, entry) = (model.clone(), e.key);
+    let body = div()
         .id(("entry-body", e.key as usize))
-        .ml(px(INDENT))
+        .ml(px(NEST))
         .mt(px(2.))
         .mb(px(6.))
         .min_w_0()
@@ -602,7 +587,9 @@ fn body(
             let mono = cx.theme().mono_font_family.clone();
             d.child(call_box(("call", e.key as usize), &call, &block, &e.call_scroll, palette, &mono))
         })
-        .child(body_inner(model, row_key, e, &block, palette, dark, cx))
+        .child(body_inner(model, row_key, e, &block, palette, dark, cx));
+    // Copy and Copy all of the whole card (CP11.10); the text is built on the press.
+    crate::menu::copyable(body, move |cx| whole.read(cx).entry_text(row_key, entry))
         .probe()
         .into_any_element()
 }
@@ -884,7 +871,7 @@ fn subtask_view(
                 .items_center()
                 .gap(px(6.))
                 .min_h(px(24.))
-                .px(px(2.))
+                .map(edge::bleed)
                 .rounded(px(6.))
                 .cursor_pointer()
                 .hover(|s| s.bg(palette.accent.hsla()))
@@ -893,7 +880,9 @@ fn subtask_view(
                 })
                 .child(
                     div()
-                        .w(px(16.))
+                        .w(px(ICON_BOX))
+                        .mr(px(ICON_GAP - 6.))
+                        .flex_shrink_0()
                         .text_color(status_color)
                         .child(status_icon),
                 )
@@ -928,10 +917,7 @@ fn subtask_view(
             d.child(
                 div()
                     .id(id2("subtask-body", entry as usize, i))
-                    .ml(px(22.))
-                    .pl(px(10.))
-                    .border_l_1()
-                    .border_color(palette.border.hsla())
+                    .map(|d| edge::rail(d, palette.border.hsla()))
                     .flex()
                     .flex_col()
                     .gap(px(2.))
@@ -1416,12 +1402,15 @@ pub fn footer_row(model: &Entity<ThreadModel>, row: &Row, footer: &Footer, cx: &
                 .text_size(text::XS.size())
                 .text_color(muted)
                 .child(
-                    Button::new(("retry", key as usize), "Retry")
-                        .icon(IconName::RotateCcw)
-                        .variant(Variant::GhostMuted)
-                        .size(button::Size::Xs)
-                        .disabled(busy || footer.user_row.is_none() || !can_retry)
-                        .on_click(move |_, _, cx| retry.update(cx, |m, cx| m.retry(key, cx))),
+                    // The button's glyph on the edge, its fill outside it (CP11.10).
+                    div().ml(px(-button::Size::Xs.inset(false))).child(
+                        Button::new(("retry", key as usize), "Retry")
+                            .icon(IconName::RotateCcw)
+                            .variant(Variant::GhostMuted)
+                            .size(button::Size::Xs)
+                            .disabled(busy || footer.user_row.is_none() || !can_retry)
+                            .on_click(move |_, _, cx| retry.update(cx, |m, cx| m.retry(key, cx))),
+                    ),
                 )
                 .child(
                     Button::new(("branch", key as usize), "Branch from here")

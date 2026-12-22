@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.5.8
+
+- **The terminal pane is gone.** The right panel has **Diff** and **Files** only, always there, so
+  its **+** button went too; the drawer at the bottom, its title bar button, `Ctrl+J`,
+  ``Ctrl+` ``, `Alt+F12`, `/terminal` and **Open in terminal** are gone with it. The agent's own
+  terminal is unchanged, and so are your other settings.
+- **Retry works on every message.** A first turn that failed can be retried whatever the message
+  held (`@` files and folders, attachments, `/plan`, a skill), also after reopening the thread, a
+  restart or a change of model. "This thread changed" shows only when it did.
+- **Endpoints by their names.** The Usage page, Settings ▸ Models, the model picker and the header's
+  tooltip show an endpoint's name, not its id, also after a rename or once it is removed (names are
+  kept in `endpoint-names.json`); two with the same name show their hosts too.
+- **Removing a project works, and stays.** **Remove project…** archives its threads after saying how
+  many, touches nothing on disk, and the project no longer comes back by itself. A thread you
+  restore from the archive is under **No project**. While a thread of it runs, removing is refused. The
+  groups Athena makes for a repository's folder have the same menu as your own projects; renaming
+  one makes it yours.
+- **No branch switch under a running thread.** Switching or creating a branch is refused while
+  another thread runs in the same folder, and says which.
+- **The conversation lines up.** Every row starts on the same left edge, and what is under a row is
+  indented by one step.
+- **Copy anything.** Tool cards with their arguments, output and diffs, reasoning, subagent lines,
+  notes, errors and the parts of an approval can be selected, and a right click offers **Copy** (the
+  selection, or the whole block) and **Copy all**.
+- **A shorter note in YOLO.** What ran after the agent read untrusted content is one short line, with
+  the list behind **Details**, counted ("×3") when it repeats in a turn.
+- **Small fixes.** The Stop button is red. The model picker keeps the endpoints' order and opens on
+  the current model, and `Up`, `Down` and `Enter` work from there. Settings' choice buttons are as
+  wide as their choice. The Python row has Python's logo. The thread's title is one button with its
+  menu (double-click renames), and the project's name beside it starts a new thread there. The Files
+  tab leaves out what `.gitignore` hides, with the dot-files, until **Show hidden and ignored files**
+  is on; a file git tracks is always listed.
+
 ## 0.5.7 (2026-12-17)
 
 - **Open in default app.** The file tree's right-click menu (and `Ctrl+Shift+Enter` on the selected

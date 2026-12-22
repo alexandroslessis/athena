@@ -39,6 +39,20 @@ pub struct Diff {
 }
 
 impl Diff {
+    /// The whole diff as text, each line with its mark (a hunk header as it is).
+    pub fn plain(&self) -> String {
+        self.lines
+            .iter()
+            .map(|line| match line.kind {
+                Kind::Add => format!("+{}", line.text),
+                Kind::Del => format!("-{}", line.text),
+                Kind::Context => format!(" {}", line.text),
+                Kind::Hunk => line.text.clone(),
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
     fn push(&mut self, kind: Kind, text: &str, old_no: Option<u32>, new_no: Option<u32>) {
         match kind {
             Kind::Add => self.additions += 1,

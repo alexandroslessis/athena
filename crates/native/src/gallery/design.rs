@@ -691,6 +691,41 @@ mod tests {
         });
     }
 
+    /// CP11.10's story holds what it says: every kind of row, the first and the last both in view.
+    #[core::prelude::v1::test]
+    fn the_left_edge_story_shows_every_kind_of_row() {
+        each_state(&crate::gallery::thread::THREAD_EDGE, |state, layout, check, _, palette| {
+            let first = |prefix: &str| {
+                layout
+                    .dump()
+                    .entries
+                    .iter()
+                    .find_map(|e| e.path.last().filter(|n| n.starts_with(prefix)).cloned())
+                    .unwrap_or_else(|| panic!("{}: no {prefix}", state.name))
+            };
+            for prefix in [
+                "user:",
+                "reasoning-icon:",
+                "assistant-body:",
+                "entry-icon:",
+                "taint-count:",
+                "changed-files:",
+                "notice-text:",
+                "notice-icon:",
+                "command-note:",
+            ] {
+                first(prefix);
+            }
+            check
+                .inside(&first("user-bubble:"), "thread-frame")
+                .inside(&first("command-note:"), "thread-frame");
+            if state.name == "hover" {
+                let head = crate::gallery::thread::EDGE_HOVERED;
+                check.background(head, color(palette.accent));
+            }
+        });
+    }
+
     #[core::prelude::v1::test]
     fn a_thread_row_stacks_project_title_and_branch() {
         for story in [&THREAD_ROW, &THREAD_STATUS] {

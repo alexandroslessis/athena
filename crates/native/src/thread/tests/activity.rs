@@ -124,11 +124,11 @@ fn a_long_call_stays_inside_its_card_and_is_whole_when_opened() {
             let (row, entry) = calls(&mut rig)[0];
             let lane = format!("lane:{row}");
             let layout = rig.layout();
+            within_bleed(&layout, &format!("entry-head:{entry}"), &lane);
             let mut check = layout.check();
             check
-                .inside(&format!("entry-head:{entry}"), &lane)
                 .inside(&format!("entry-title:{entry}"), &format!("entry-head:{entry}"))
-                .width_within(&format!("entry-icon:{entry}"), 24., 24.)
+                .width_within(&format!("entry-icon:{entry}"), 16., 16.)
                 .inside(&lane, "timeline");
             check.assert();
             rig.model(|m, cx| m.expand_all(cx));

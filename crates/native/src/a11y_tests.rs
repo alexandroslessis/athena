@@ -125,6 +125,7 @@ const CONTROLS: &[&str] = &[
     "ListRow::new",
     "Switch::new",
     "PopupMenuItem::new",
+    "details_toggle(",
 ];
 
 /// How far up a builder chain may begin from its click handler.

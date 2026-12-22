@@ -512,7 +512,15 @@ fn while_a_turn_runs_an_empty_composer_offers_stop_and_stop_stops_it() {
     rig.layout()
         .check()
         .background("composer-stop-ground", palette.error.hsla())
+        // Its mark is t3code's: a filled 8 px square in the middle.
+        .background("composer-stop-mark", super::view::stop_colors(&palette).1.hsla())
+        .width_within("composer-stop-mark", 8., 8.)
         .assert();
+    let (mark, ground) = (
+        rig.layout().bounds("composer-stop-mark").center(),
+        rig.layout().bounds("composer-stop-ground").center(),
+    );
+    assert!((mark.x - ground.x).abs() < px(0.6) && (mark.y - ground.y).abs() < px(0.6));
     rig.click("composer-stop");
     assert_eq!(rig.ops(), [ComposerOp::Stop("t1".into())]);
     // With text to send the same place is the queue button.

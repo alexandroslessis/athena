@@ -9,6 +9,7 @@
 //! |---|---|
 //! | anywhere, with text selected | Copy |
 //! | a user's or the assistant's message | Copy (with a selection), Copy message (its markdown) |
+//! | a body of the conversation (a card, thinking, a notice, a command's answer, the approval's command, diff, reason and details; CP11.10, [`copyable`]) | Copy (the selection, else the whole block), Copy all |
 //! | the file view | Copy, Select all (the source), Copy path, Open in editor |
 //! | a text field | Cut, Copy, Paste, Select all |
 //! | the diff view, with lines selected | Copy |
@@ -131,6 +132,31 @@ pub fn selection_items(selected: Option<String>) -> Vec<Item> {
         .into_iter()
         .map(|text| copy_of("Copy", Some(text)))
         .collect()
+}
+
+/// Right-click on a body of the conversation whose whole text is `whole`: Copy (the selected
+/// text, else the whole block) and Copy all.
+pub fn body_items(selected: Option<String>, whole: Option<String>) -> Vec<Item> {
+    let whole = whole.filter(|w| !w.is_empty());
+    let Some(copy) = selected.or_else(|| whole.clone()) else {
+        return Vec::new();
+    };
+    vec![copy_of("Copy", Some(copy)), copy_of("Copy all", whole)]
+}
+
+/// `element` with that menu on a right press. `whole` gives the block's text and is asked on the
+/// press, not per frame. The press stops here when the menu opens, so nothing around the block
+/// answers it.
+pub fn copyable<E: InteractiveElement>(
+    element: E,
+    whole: impl Fn(&App) -> Option<String> + 'static,
+) -> E {
+    // a11y: a right click, which only opens our menu (its entries copy what Ctrl+C copies too).
+    element.on_mouse_down(MouseButton::Right, move |event, window, cx| {
+        let selected = selected_anywhere(window, cx);
+        let items = body_items(selected, whole(cx));
+        at_press(items, event, window, cx);
+    })
 }
 
 /// Right-click on a message whose markdown is `markdown`.

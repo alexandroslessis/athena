@@ -162,10 +162,9 @@ fn the_header_counts_while_a_call_runs_and_says_how_long_it_worked_after() {
     );
     // The header is drawn with the label and the step count on one line.
     let layout = rig.layout();
+    within_bleed(&layout, &format!("work-head:{row}"), &format!("lane:{row}"));
     let mut check = layout.check();
-    check
-        .same_row(&format!("work-label:{row}"), &format!("work-steps:{row}"))
-        .inside(&format!("work-head:{row}"), &format!("lane:{row}"));
+    check.same_row(&format!("work-label:{row}"), &format!("work-steps:{row}"));
     check.assert();
     rig.emit(tool_completed("a", "read_file", &read_result()));
     rig.emit(tool_completed(
@@ -404,7 +403,7 @@ fn the_group_opens_to_aligned_lines_and_each_card_opens_below_its_line() {
             b.size.height
         );
         assert!((b.left() - first.left()).abs() < px(0.5));
-        assert!(b.right() <= lane.right() + px(1.));
+        assert!(b.right() <= lane.right() + px(crate::thread::edge::BLEED + 0.5));
     }
     let mut check = layout.check();
     check.no_overflow("timeline");

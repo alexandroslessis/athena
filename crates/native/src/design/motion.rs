@@ -686,7 +686,8 @@ pub fn dot_strength(n: usize, phase: Option<f32>) -> f32 {
 /// A dot's side, the space between two and the box's padding.
 const DOT: f32 = 5.;
 const DOTS_GAP: f32 = 4.;
-const DOTS_PAD: f32 = 4.;
+/// How far inside their box the first dot of [`dots`] is.
+pub(crate) const DOTS_PAD: f32 = 4.;
 
 /// The dots' 20 px box: the dots at `phase` in `color`, or none (`color` `None`: the layer paints
 /// them), and `extra` over it.

@@ -681,10 +681,10 @@ pub struct GuardedTools {
     pub taint: Option<Arc<athena_tools::SessionTools>>,
 }
 
-/// The `status.update` kind the page shows as a line in the transcript. It carries
-/// "switched to fallback model"; it is the one status kind the page keeps in the conversation
-/// (`status.ts`), so a Yolo warning rides on it. See PITFALLS.md.
-pub const TAINT_STATUS_KIND: &str = "fallback";
+/// The `status.update` kind of a Yolo notice about untrusted content: a kind of its own, so the
+/// interface can show it short, with the rest behind "Details" (CP11.10). Its text is
+/// `athena_tools::taint::Taint::notice`. See PITFALLS.md.
+pub const TAINT_STATUS_KIND: &str = athena_tools::taint::STATUS_KIND;
 
 impl GuardedTools {
     /// After a call: what it read may taint the session, and what Yolo let through is reported.

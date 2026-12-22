@@ -209,6 +209,15 @@ pub enum RowKind {
         text: SharedString,
         compaction: bool,
     },
+    /// Yolo ran something after the agent read untrusted content (CP11.10): a short line, the
+    /// whole with every source behind "Details" (`open`), and how often this turn reported the
+    /// same sources.
+    Taint {
+        short: SharedString,
+        full: Option<SharedString>,
+        count: u32,
+        open: bool,
+    },
     /// Where a context compaction happened (CP10.4): a divider that stays in the history, with
     /// the sizes it went between and the row's time.
     Compaction {
@@ -333,6 +342,9 @@ struct LiveTurn {
     work_rows: Vec<u64>,
     /// The `delegate_task` call whose subagents' events are arriving.
     delegate: Option<String>,
+    /// The turn's notices about untrusted content, by the sources they name: a repeat counts on
+    /// the row there is.
+    taint: HashMap<Vec<String>, u64>,
     started_ms: i64,
     usage: Option<Usage>,
 }
@@ -1404,6 +1416,27 @@ impl ThreadModel {
             }
             cx.notify();
         }
+    }
+
+    /// Opens or closes a notice's "Details".
+    pub fn toggle_notice(&mut self, key: u64, cx: &mut Context<Self>) {
+        if let Some((ix, row)) = self.row_mut(key)
+            && let RowKind::Taint { open, .. } = &mut row.kind
+        {
+            *open = !*open;
+            self.toggled(ix, cx);
+            cx.notify();
+        }
+    }
+
+    /// Everything the call `entry` of the group row `key` shows when open, as plain text (what
+    /// "Copy all" on its card copies, CP11.10).
+    pub fn entry_text(&self, key: u64, entry: u64) -> Option<String> {
+        let RowKind::Work(group) = &self.rows[self.index_of(key)?].kind else {
+            return None;
+        };
+        let entry = group.entries.iter().find(|e| e.key == entry)?;
+        Some(entry.card.plain_text())
     }
 
     /// The row `key` and its index, to change.
@@ -2503,6 +2536,10 @@ impl ThreadModel {
                 Some(body.text(cx).to_string())
             }
             RowKind::Notice { text, .. } | RowKind::Command { text, .. } => Some(text.to_string()),
+            RowKind::Taint { short, full, .. } => Some(match full {
+                Some(full) => format!("{short}\n{full}"),
+                None => short.to_string(),
+            }),
             RowKind::Compaction {
                 tokens_before,
                 tokens_after,
@@ -2810,20 +2847,24 @@ impl ThreadModel {
             }
             CoreEvent::Status { kind, text, .. } => {
                 self.end_reasoning(now_ms, cx);
-                if kind == "compacted"
-                    && let Some(live) = &mut self.live
-                {
-                    live.rewritten = true;
+                if kind == athena_tools::taint::STATUS_KIND {
+                    self.taint_notice(text, cx);
+                } else {
+                    if kind == "compacted"
+                        && let Some(live) = &mut self.live
+                    {
+                        live.rewritten = true;
+                    }
+                    self.push(
+                        RowKind::Notice {
+                            error: false,
+                            text: text.clone().into(),
+                            compaction: kind == "compacting" || kind == "compacted",
+                        },
+                        None,
+                        cx,
+                    );
                 }
-                self.push(
-                    RowKind::Notice {
-                        error: false,
-                        text: text.clone().into(),
-                        compaction: kind == "compacting" || kind == "compacted",
-                    },
-                    None,
-                    cx,
-                );
                 if let Some(live) = &mut self.live {
                     live.text = None;
                 }
@@ -3014,6 +3055,40 @@ impl ThreadModel {
 
     // --- tool calls ---------------------------------------------------------------------------
 
+    /// A notice about untrusted content (`athena_tools::taint::Taint::notice`). A repeat of the
+    /// same sources in the turn counts on its row; a first one goes after the calls so far without
+    /// ending their run, so that one run stays one group.
+    fn taint_notice(&mut self, text: &str, cx: &mut Context<Self>) {
+        let (short, full) = athena_tools::taint::split_notice(text);
+        // The same sources, in whatever order they were read.
+        let mut sources: Vec<String> = full.unwrap_or(short).lines().map(str::to_string).collect();
+        sources.sort_unstable();
+        let shown = self.live.as_ref().and_then(|live| live.taint.get(&sources).copied());
+        if let Some((ix, row)) = shown.and_then(|key| self.row_mut(key))
+            && let RowKind::Taint { count, .. } = &mut row.kind
+        {
+            *count += 1;
+            self.remeasure(ix, cx);
+            cx.notify();
+            return;
+        }
+        let run = self.live.as_ref().and_then(|live| live.work);
+        let key = self.push(
+            RowKind::Taint {
+                short: short.to_string().into(),
+                full: full.map(|full| full.to_string().into()),
+                count: 1,
+                open: false,
+            },
+            None,
+            cx,
+        );
+        if let Some(live) = &mut self.live {
+            live.work = run;
+            live.taint.insert(sources, key);
+        }
+    }
+
     /// A call started: it joins the group at the end of the rows when nothing came between, else
     /// it starts a group row. Only that row is touched.
     fn tool_started(
@@ -3028,9 +3103,12 @@ impl ThreadModel {
         entry.started_ms = Some(now_ms);
         let live = self.live.get_or_insert_with(LiveTurn::partial);
         let extend = live.work;
-        let joined = extend
-            .and_then(|key| self.index_of(key))
-            .filter(|ix| ix + 1 == self.rows.len());
+        // Notices about untrusted content after the group do not end its run.
+        let joined = extend.and_then(|key| self.index_of(key)).filter(|&ix| {
+            self.rows[ix + 1..]
+                .iter()
+                .all(|row| matches!(row.kind, RowKind::Taint { .. }))
+        });
         let row_key = match joined {
             Some(ix) => {
                 let RowKind::Work(group) = &mut self.rows[ix].kind else {

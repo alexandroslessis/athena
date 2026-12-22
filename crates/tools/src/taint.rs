@@ -9,8 +9,9 @@
 //!   judged by the smart-approval model, in Manual, Accept edits and Auto;
 //! - a write outside the working folder asks (Accept edits, Auto: as the path policy already
 //!   does), and the question says why;
-//! - Yolo never blocks (decision D2): the command or write runs, and the transcript gets a
-//!   one-line warning ("ran after reading untrusted content: ..."), which is also logged.
+//! - Yolo never blocks (decision D2): the command or write runs, the warning ("ran after reading
+//!   untrusted content: ...") is logged, and the transcript gets a short notice with every source
+//!   behind "Details" ([`Taint::notice`], status kind [`STATUS_KIND`]). The model sees neither.
 //!
 //! The flag has two levels, as the plan asks. `turn` is set by a source read during this turn;
 //! `session` is what carries on afterwards, and is all that remains when the next turn starts.
@@ -24,6 +25,9 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use serde_json::Value;
+
+/// The `status.update` kind that carries [`Taint::notice`].
+pub const STATUS_KIND: &str = "taint";
 
 /// Sources remembered per session (the oldest are dropped): enough to say *what* was read.
 const MAX_SOURCES: usize = 8;
@@ -91,12 +95,38 @@ impl Taint {
         }
     }
 
-    /// The line the transcript shows when Yolo let something run anyway.
+    /// The line the log keeps when Yolo let something run anyway.
     pub fn warning(&self) -> String {
         format!(
             "ran after reading untrusted content: {}",
             self.describe_sources()
         )
+    }
+
+    /// What the transcript shows then (CP11.10): a short line (the approval panel's short form,
+    /// [`short_reason`]), an empty line, and every source whole on a line of its own, newest first,
+    /// which an interface keeps behind "Details". One string, as an approval's text is
+    /// ([`crate::approval_text`]), so the status event needs no new field and an interface without
+    /// "Details" (the editor agent) shows it as it is. See [`split_notice`].
+    pub fn notice(&self) -> String {
+        let mut text = match short_reason(&self.sources) {
+            Some(read) => format!("Ran after untrusted content. {read}"),
+            None => "Ran after untrusted content".to_string(),
+        };
+        text.push_str("\n\nWhat was read, newest first:");
+        for source in self.sources.iter().rev() {
+            text.push_str("\n- ");
+            text.push_str(source);
+        }
+        text
+    }
+}
+
+/// The two parts of a [`Taint::notice`]: the short line, and what was read when there is any.
+pub fn split_notice(text: &str) -> (&str, Option<&str>) {
+    match text.split_once("\n\n") {
+        Some((short, full)) => (short, Some(full)),
+        None => (text, None),
     }
 }
 
@@ -109,7 +139,8 @@ const SHORT_SOURCES: usize = 3;
 const MAX_SHORT_CHARS: usize = 48;
 
 /// What the Staging page says was read, in one short line: "Read a web page, notes.md and 4
-/// more" (newest first, at most three named). `None` with no sources. The approval question
+/// more" (newest first, at most three named); [`Taint::notice`] uses it too. `None` with no
+/// sources. The approval question
 /// keeps the long form ([`Taint::reason`]); the page's tooltip shows the sources whole.
 pub fn short_reason(sources: &[String]) -> Option<String> {
     let mut names: Vec<String> = Vec::new();
@@ -357,6 +388,35 @@ mod tests {
             r"this turn read a file outside the working folder (C:\Users\a\very\deep\folder\notes.md)"
         );
         assert!(short_source(&"x".repeat(100)).chars().count() == MAX_SHORT_CHARS);
+    }
+
+    #[test]
+    fn the_notice_is_a_short_line_then_every_source_whole() {
+        let mut taint = Taint::default();
+        for source in [
+            "a web page",
+            "results from MCP server calc",
+            r"a file outside the working folder (C:\x\notes.md)",
+            "web search results",
+        ] {
+            taint.mark(source);
+        }
+        let notice = taint.notice();
+        let (short, full) = split_notice(&notice);
+        // The short line is one line, the approval panel's short form.
+        assert_eq!(
+            short,
+            "Ran after untrusted content. Read web search results, notes.md, MCP server calc and 1 more"
+        );
+        // The whole names every source, newest first, not only three.
+        assert_eq!(
+            full.unwrap(),
+            "What was read, newest first:\n- web search results\n\
+             - a file outside the working folder (C:\\x\\notes.md)\n\
+             - results from MCP server calc\n- a web page"
+        );
+        // A text without the two parts is its own short line.
+        assert_eq!(split_notice("plain"), ("plain", None));
     }
 
     #[test]

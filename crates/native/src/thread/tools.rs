@@ -125,6 +125,21 @@ impl Output {
         self.lines.as_ref()
     }
 
+    /// The whole text without its colours and escapes, for the clipboard.
+    pub fn plain(&self) -> String {
+        let join = |lines: &[ansi::Line]| {
+            lines
+                .iter()
+                .map(|l| l.text.as_str())
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        match &self.lines {
+            Some(lines) => join(lines),
+            None => join(&ansi::parse(&self.raw)),
+        }
+    }
+
     /// A line count without parsing.
     pub fn line_count(&self) -> usize {
         self.lines
@@ -249,6 +264,17 @@ pub fn capped(text: &str) -> String {
     }
 }
 
+/// What a command card copies (its copy button, and Copy all): the command, and its whole output
+/// as plain text (the list clips long lines and scrolls; this is all of it).
+pub fn command_text(command: &str, output: &Output) -> String {
+    let body = output.plain();
+    if body.trim().is_empty() {
+        command.to_string()
+    } else {
+        format!("$ {command}\n{body}")
+    }
+}
+
 fn str_of<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
     value.get(key).and_then(Value::as_str)
 }
@@ -350,6 +376,46 @@ impl ToolCard {
             Detail::Write { message, .. } => !message.is_empty(),
             Detail::Generic { args, result } => !args.is_empty() || !result.is_empty(),
         }
+    }
+
+    /// Everything an opened card shows, as plain text: what "Copy all" copies (CP11.10). Whole,
+    /// whatever the card cuts or folds (a long call, output, a diff's first lines), with a diff's
+    /// `+` and `-` marks; a command reads as its copy button gives it ([`command_text`]).
+    pub fn plain_text(&self) -> String {
+        let mut parts: Vec<String> = Vec::new();
+        if let Some(call) = &self.call {
+            parts.push(call.to_string());
+        }
+        match &self.detail {
+            Detail::None => {}
+            // Not the folder and the notes: pasted after the output they read as part of it.
+            Detail::Command {
+                command, output, ..
+            } => parts.push(command_text(command, output)),
+            Detail::Edit { path, diff, .. } => {
+                parts.push(path.clone());
+                parts.push(diff.plain());
+            }
+            Detail::Text(output) => parts.push(output.plain()),
+            Detail::Delegate(tasks) => {
+                for task in tasks {
+                    parts.push(task.goal.trim().to_string());
+                    parts.extend(
+                        task.tools
+                            .iter()
+                            .map(|t| format!("{}  {}", t.name, t.preview)),
+                    );
+                    parts.push(task.summary.clone());
+                }
+            }
+            Detail::Write { message, .. } => parts.push(message.clone()),
+            Detail::Generic { args, result } => {
+                parts.push(args.clone());
+                parts.push(result.plain());
+            }
+        }
+        parts.retain(|p| !p.trim().is_empty());
+        parts.join("\n")
     }
 
     /// Makes what the card shows when open ready (parses its text).

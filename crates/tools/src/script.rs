@@ -1363,7 +1363,8 @@ mod tests {
         assert!(check(&tools, Language::PowerShell, DYNAMIC).await.unwrap().is_none());
         assert_eq!(
             tools.take_taint_warnings(),
-            ["ran after reading untrusted content: a web page"]
+            ["Ran after untrusted content. Read a web page\n\n\
+             What was read, newest first:\n- a web page"]
         );
         // A benign script on a tainted session: no warning (nothing was flagged).
         assert!(check(&tools, Language::PowerShell, BENIGN).await.unwrap().is_none());

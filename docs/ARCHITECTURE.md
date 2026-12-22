@@ -383,6 +383,7 @@ Data folder (`%APPDATA%\athena`, or `ATHENA_HOME`):
 |---|---|
 | `sessions.db` | `athena_store` (threads, messages, usage, projects) |
 | `config.json` | `athena_core` `providers.rs`, `endpoints.rs`, `aux_models.rs` (providers with their context windows, default model, side-job models) |
+| `endpoint-names.json` | `athena_core` `endpoints.rs` (`EndpointNames`): each endpoint id's name and host as last saved or removed; ids stay the keys everywhere else, and a person is shown the current name; a file that does not parse is left as it is |
 | `desktop-config.json` | `athena_core` `config.rs` (the config record Settings writes, dotted keys) |
 | `native-ui.json` | `crates/native` `ui_state.rs` (window, panels, theme, text size, drafts, notifications, editor, the session tabs: `thread_tabs` and `tabs`, CP11.5) |
 | `python-envs.json` | `athena_core` `python_env/store.rs`: the Python environment the user picked per project root and subproject (never a suggestion: only picks are written), and the ones added by path with their scope (CP11.4); a file that does not parse reads as empty |

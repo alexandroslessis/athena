@@ -281,8 +281,12 @@ fn totals(title: String, report: &UsageReport) -> GroupSpec {
 }
 
 fn quota_row(quota: &QuotaRow, now_ms: i64) -> RowSpec {
-    RowSpec::new(format!("quota:{}", quota.provider), quota.provider.clone())
-        .describe(reset_text(quota.resets_at, now_ms))
+    let mut second = reset_text(quota.resets_at, now_ms);
+    if let Some(apart) = &quota.apart {
+        second = format!("{apart} · {second}");
+    }
+    RowSpec::new(format!("quota:{}", quota.provider), quota.name.clone())
+        .describe(second)
         .text(
             format!(
                 "{} of {} requests",
@@ -482,6 +486,8 @@ pub fn sample() -> UsageReport {
     let mut report = summarize(&rows, &history, |_| 0, NOW_MS, 30);
     report.quotas = vec![QuotaRow {
         provider: "openrouter".to_string(),
+        name: "OpenRouter".to_string(),
+        apart: None,
         used: 412,
         limit: 800,
         resets_at: now_secs + 5_400,

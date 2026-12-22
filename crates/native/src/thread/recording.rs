@@ -331,6 +331,7 @@ impl Recorded {
                         persisted: PersistedTurn {
                             row_ids: Vec::new(),
                             user_row_ids: user_row.iter().copied().collect(),
+                            user_message_ids: Vec::new(),
                             final_assistant_row_id: *last_row,
                         },
                     }),

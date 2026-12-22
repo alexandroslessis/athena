@@ -16,7 +16,8 @@
 //!
 //! The thread view's turn footer (CP4.2) asks for two more core operations through the same seam:
 //! Retry ([`Backend::retry`]: `Core::retry_prompt`, the typed prompt sent again with the conversation cut
-//! before it, `Truncate::BeforeRow`, as one step) and Branch ([`Backend::branch`]: `Core::branch` through the turn's last reply).
+//! before it, `Truncate::BeforeRow`, as one step, after checking that the row still holds what the
+//! thread shows) and Branch ([`Backend::branch`]: `Core::branch` through the turn's last reply).
 //!
 //! The thread view (CP4.1) reads a thread's history a page at a time ([`Backend::history`]: the
 //! stored messages through `athena_core::transcript::entries`, read from the store, so opening a
@@ -42,7 +43,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use athena_core::{
-    BranchError, BranchPoint, BranchRequest, Core, CoreEvent, SubmitError, SubmitTurn,
+    BranchError, BranchPoint, BranchRequest, Core, CoreEvent, RetryShown, SubmitError, SubmitTurn,
     archive::Filter,
     projects::{self, NodeKind, ProjectEdit, TreeRow},
     workspace::MoveError,
@@ -126,9 +127,14 @@ pub trait Backend: Send + Sync + 'static {
     }
     /// Retry: drops the turn whose typed prompt is stored row `user_row` and everything after it,
     /// then sends that prompt again. The new turn's events arrive through [`Backend::events`].
-    /// `shown`: the prompt's text as the thread shows it; when given, a stored row that no longer
-    /// holds it (the thread was compacted or changed elsewhere since it was read) is refused.
-    fn retry(&self, _session: &str, _user_row: usize, _shown: Option<&str>) -> Result<(), String> {
+    /// `shown`: what the thread shows at that row; a stored row that no longer holds it (the
+    /// thread was compacted or changed elsewhere since it was read) is refused.
+    fn retry(
+        &self,
+        _session: &str,
+        _user_row: usize,
+        _shown: RetryShown<'_>,
+    ) -> Result<(), String> {
         Err("Retry is not available here.".to_string())
     }
     /// Branch from here: a new thread with the conversation through stored row `through_row`;
@@ -722,14 +728,23 @@ pub fn history_page(
     });
     let mut page = page(&items, before, limit);
     for item in &mut page.items {
-        if let HistoryItem::User {
-            text,
-            files,
-            row: Some(row),
+        // A footer names its turn's prompt, which may be on an older page.
+        let (HistoryItem::User { row: Some(row), .. }
+        | HistoryItem::TurnFooter {
+            user_row: Some(row),
             ..
-        } = item
-            && let Some(message) = row.checked_sub(1).and_then(|ix| messages.get(ix))
-        {
+        }) = item
+        else {
+            continue;
+        };
+        let row = *row;
+        let Some(message) = row.checked_sub(1).and_then(|ix| messages.get(ix)) else {
+            continue;
+        };
+        if let Some(id) = &message.id {
+            page.message_ids.insert(row, id.clone());
+        }
+        if let HistoryItem::User { text, files, .. } = item {
             show_typed(message, cwd, text, files);
         }
     }
@@ -738,20 +753,13 @@ pub fn history_page(
 
 /// A stored prompt as it was typed: without what the runtime put under it (the context of its
 /// `@` references, where its images were saved), and its attached files as files rather than
-/// the lines naming them. A message the runtime stored as typed is left as it is.
-fn show_typed(
-    message: &Message,
-    cwd: Option<&Path>,
-    text: &mut String,
-    files: &mut Vec<FileChip>,
-) {
-    let Some(typed) = athena_tools::references::typed_text(message) else {
-        return;
-    };
-    let (shown, sent) = athena_core::attachments::sent_prompt(cwd, typed);
-    // A loaded skill shows as the command that loaded it (as the transcript does).
-    *text = athena_core::commands::typed_command(&shown).unwrap_or(shown);
-    *files = sent
+/// the lines naming them. The core's one reading of it (`transcript::shown_prompt`), which its
+/// retry check uses too.
+fn show_typed(message: &Message, cwd: Option<&Path>, text: &mut String, files: &mut Vec<FileChip>) {
+    let shown = athena_core::transcript::shown_prompt(message, cwd);
+    *text = shown.text;
+    *files = shown
+        .files
         .into_iter()
         .map(|file| FileChip {
             name: file.name,
@@ -1271,7 +1279,7 @@ impl Backend for CoreBackend {
     /// and the cut is the submit's own, which the core refuses while a turn runs without cutting
     /// anything. A rewind followed by a failed submit would lose the turn and the prompt. The
     /// prompt's images go again (CP8.4).
-    fn retry(&self, session: &str, user_row: usize, shown: Option<&str>) -> Result<(), String> {
+    fn retry(&self, session: &str, user_row: usize, shown: RetryShown<'_>) -> Result<(), String> {
         let core = &self.core;
         if self.dev_provider.is_none() {
             core.session_provider(
@@ -1339,7 +1347,9 @@ impl Backend for CoreBackend {
             archived: self.core.archive().is_archived(session),
             cwd: record.cwd,
             model: record.model,
-            provider: record.provider,
+            // By name, as every place a person reads an endpoint (its id is the store's).
+            provider: athena_core::endpoints::EndpointNames::load(self.core.data_dir())
+                .name(&record.provider),
         })
     }
 
@@ -1423,9 +1433,11 @@ impl Backend for CoreBackend {
         Ok(Controls {
             running: core.is_live(session) || core.runtime().is_running(session),
             queue,
-            provider_name: settings
-                .provider(&provider)
-                .map_or_else(|| provider.clone(), |p| p.name.clone()),
+            // A removed endpoint by the name it had.
+            provider_name: settings.provider(&provider).map_or_else(
+                || athena_core::endpoints::EndpointNames::load(core.data_dir()).name(&provider),
+                |p| p.name.clone(),
+            ),
             provider,
             model,
             effort: core.effort(session),
@@ -1467,12 +1479,20 @@ impl Backend for CoreBackend {
         let options = core
             .handle()
             .block_on(core.model_options(&settings, session));
+        let names = athena_core::endpoints::EndpointNames::load(core.data_dir());
+        let ids: Vec<String> = options.providers.iter().map(|p| p.id.clone()).collect();
         let mut entries = Vec::new();
         for provider in options.providers {
+            // Two endpoints of one name must not read as one in the picker.
+            let apart = names.told_apart(&provider.id, ids.iter().map(String::as_str));
+            let provider_name = match apart {
+                Some(apart) => format!("{} ({apart})", provider.name),
+                None => provider.name.clone(),
+            };
             for model in provider.models {
                 entries.push(ModelEntry {
                     provider: provider.id.clone(),
-                    provider_name: provider.name.clone(),
+                    provider_name: provider_name.clone(),
                     model,
                 });
             }
@@ -2805,7 +2825,7 @@ impl Backend for FixtureBackend {
 
     /// Records the retry and, as the core does, keeps the history up to the retried prompt (the
     /// prompt is stored again by the new turn).
-    fn retry(&self, session: &str, user_row: usize, _shown: Option<&str>) -> Result<(), String> {
+    fn retry(&self, session: &str, user_row: usize, _shown: RetryShown<'_>) -> Result<(), String> {
         self.thread_ops
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -3240,6 +3260,7 @@ impl Backend for FixtureBackend {
                 persisted: athena_core::transcript::PersistedTurn {
                     row_ids: Vec::new(),
                     user_row_ids: Vec::new(),
+                    user_message_ids: Vec::new(),
                     final_assistant_row_id: None,
                 },
                 compaction: true,

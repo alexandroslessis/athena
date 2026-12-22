@@ -335,9 +335,11 @@ const PNG_1X1: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42
 impl Fixture {
     async fn retry(&self, row: usize) -> Result<Submitted, SubmitError> {
         let (core, id, hooks) = (self.core.clone(), self.session.clone(), self.hooks.clone());
-        tokio::task::spawn_blocking(move || core.retry_prompt(&id, row, None, hooks))
-            .await
-            .unwrap()
+        tokio::task::spawn_blocking(move || {
+            core.retry_prompt(&id, row, RetryShown::default(), hooks)
+        })
+        .await
+        .unwrap()
     }
 
     fn stored(&self) -> Vec<athena_llm::conversation::message::Message> {
@@ -461,9 +463,11 @@ async fn a_retry_refused_after_its_cut_puts_the_conversation_back() {
         asked: AtomicUsize::new(0),
     });
     let (core, id) = (f.core.clone(), f.session.clone());
-    let refused = tokio::task::spawn_blocking(move || core.retry_prompt(&id, 1, None, hooks))
-        .await
-        .unwrap();
+    let refused = tokio::task::spawn_blocking(move || {
+        core.retry_prompt(&id, 1, RetryShown::default(), hooks)
+    })
+    .await
+    .unwrap();
     assert!(
         matches!(refused, Err(SubmitError::Failed(_))),
         "{refused:?}"
@@ -500,7 +504,13 @@ async fn a_retry_of_a_row_that_holds_another_prompt_deletes_nothing() {
     let (core, id, hooks) = (f.core.clone(), f.session.clone(), f.hooks.clone());
     let retry = move |row: usize, shown: &'static str| {
         let (core, id, hooks) = (core.clone(), id.clone(), hooks.clone());
-        tokio::task::spawn_blocking(move || core.retry_prompt(&id, row, Some(shown), hooks))
+        tokio::task::spawn_blocking(move || {
+            let shown = RetryShown {
+                message_id: None,
+                text: Some(shown),
+            };
+            core.retry_prompt(&id, row, shown, hooks)
+        })
     };
     // Row 3 holds "second"; the front end believes it is "first".
     let refused = retry(3, "first").await.unwrap();
@@ -516,6 +526,149 @@ async fn a_retry_of_a_row_that_holds_another_prompt_deletes_nothing() {
     ));
     f.until(|e| matches!(e, CoreEvent::Idle { .. })).await;
     assert_eq!(f.stored().len(), 4);
+}
+
+/// The stored ids of the messages, in order.
+fn ids(messages: &[athena_llm::conversation::message::Message]) -> Vec<Option<String>> {
+    messages.iter().map(|m| m.id.clone()).collect()
+}
+
+impl Fixture {
+    /// Retry with what a window that read the thread holds: the row, its message's id and text.
+    async fn retry_shown(
+        &self,
+        row: usize,
+        message_id: Option<String>,
+        text: &str,
+    ) -> Result<Submitted, SubmitError> {
+        let (core, id, hooks) = (self.core.clone(), self.session.clone(), self.hooks.clone());
+        let text = text.to_string();
+        tokio::task::spawn_blocking(move || {
+            let shown = RetryShown {
+                message_id: message_id.as_deref(),
+                text: Some(&text),
+            };
+            core.retry_prompt(&id, row, shown, hooks)
+        })
+        .await
+        .unwrap()
+    }
+}
+
+/// Another window cut the thread and sent the same words again: the text is the same, the message
+/// is not, and a retry from the old row would cut somewhere the window never showed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_retry_of_a_thread_cut_in_another_window_deletes_nothing() {
+    let mut f = fixture().await;
+    f.release.take();
+    for text in ["first", "again"] {
+        f.submit(prompt(text)).await.unwrap();
+        f.until(|e| matches!(e, CoreEvent::Idle { .. })).await;
+    }
+    // What this window read: "again" at row 3.
+    let shown = f.stored()[2].id.clone();
+    // The other window: everything from row 1 goes and "again" is sent twice.
+    f.submit(SubmitTurn {
+        truncate: Some(Truncate::BeforeRow(1)),
+        ..prompt("again")
+    })
+    .await
+    .unwrap();
+    f.until(|e| matches!(e, CoreEvent::Idle { .. })).await;
+    f.submit(prompt("again")).await.unwrap();
+    f.until(|e| matches!(e, CoreEvent::Idle { .. })).await;
+    let before = ids(&f.stored());
+    let refused = f.retry_shown(3, shown, "again").await;
+    assert!(
+        matches!(&refused, Err(SubmitError::Invalid(why)) if why.contains("changed since")),
+        "{refused:?}"
+    );
+    assert_eq!(ids(&f.stored()), before, "nothing deleted");
+    // The message that is there now is retried.
+    let now = f.stored()[2].id.clone();
+    assert!(matches!(
+        f.retry_shown(3, now, "again").await,
+        Ok(Submitted::Started { .. })
+    ));
+    f.until(|e| matches!(e, CoreEvent::Idle { .. })).await;
+}
+
+/// The sentence of the refusal is one sentence (it had a run of stray spaces in it).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_retry_says_why_in_one_line() {
+    let mut f = fixture().await;
+    f.release.take();
+    f.submit(prompt("first")).await.unwrap();
+    f.until(|e| matches!(e, CoreEvent::Idle { .. })).await;
+    let Err(SubmitError::Invalid(why)) = f.retry_shown(1, None, "another").await else {
+        panic!("not refused");
+    };
+    assert_eq!(
+        why,
+        "This thread changed since it was shown (compacted, or changed in another window): \
+         nothing was deleted. Open it again, then retry."
+    );
+    assert!(!why.contains("  "), "{why}");
+}
+
+/// A compaction inserted its summary before the tail: the row the window showed holds something
+/// else now, and nothing is deleted.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_retry_of_a_compacted_thread_deletes_nothing() {
+    let mut f = fixture().await;
+    f.release.take();
+    four_turns(&mut f).await;
+    // What the window read: the fourth prompt at row 7.
+    let stored = f.stored();
+    assert_eq!(stored[6].as_concat_text(), "fourth");
+    let shown = stored[6].id.clone();
+    f.compact(None).await.unwrap();
+    f.until(|e| matches!(e, CoreEvent::Idle { .. })).await;
+    let before = ids(&f.stored());
+    assert_ne!(before[6], shown, "the summary moved the rows");
+    let refused = f.retry_shown(7, shown, "fourth").await;
+    assert!(
+        matches!(refused, Err(SubmitError::Invalid(_))),
+        "{refused:?}"
+    );
+    assert_eq!(ids(&f.stored()), before, "nothing deleted");
+}
+
+/// A prompt a compaction hid from the model is still the message its row shows: the row did not
+/// move, so Retry cuts where the window shows it. The summary goes with the cut, and what is kept
+/// is the model's again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_retry_of_a_prompt_the_summary_covers_gives_the_kept_turns_back() {
+    let mut f = fixture().await;
+    f.release.take();
+    four_turns(&mut f).await;
+    let shown = f.stored();
+    f.compact(None).await.unwrap();
+    f.until(|e| matches!(e, CoreEvent::Idle { .. })).await;
+    // The third prompt (row 5) is summarized, and still at its row.
+    let compacted = f.stored();
+    assert_eq!(compacted[4].id, shown[4].id);
+    assert!(compacted[4].is_user_visible() && !compacted[4].is_agent_visible());
+    let text = shown[4].as_concat_text();
+    let retried = f.retry_shown(5, shown[4].id.clone(), &text).await;
+    assert!(
+        matches!(retried, Ok(Submitted::Started { .. })),
+        "{retried:?}"
+    );
+    f.until(|e| matches!(e, CoreEvent::Idle { .. })).await;
+    let after = f.stored();
+    assert_eq!(
+        ids(&after[..4]),
+        ids(&shown[..4]),
+        "the turns before it stay"
+    );
+    assert_eq!(after.len(), 6, "{after:?}");
+    assert_eq!(after[4].as_concat_text(), text);
+    assert!(
+        after
+            .iter()
+            .all(|m| m.is_user_visible() && m.is_agent_visible())
+    );
 }
 
 impl Fixture {

@@ -684,12 +684,19 @@ fn a_prompt_with_a_mention_an_image_and_a_file_reaches_the_provider_and_the_stor
     let (text, images, files, row) = read(&backend, &w.session);
     assert_eq!(text, "look at @file:notes.txt");
     assert_eq!((images, files), (1, vec![chip.clone()]));
-    // Retry names the message by what it shows, and sends the file and the image again.
+    // Retry checks the row against what it shows, and sends the file and the image again.
     let before = requests.len();
     let hooks_runtime = w.core.handle();
     let _entered = hooks_runtime.enter();
     backend
-        .retry(&w.session, row.unwrap(), Some(&text))
+        .retry(
+            &w.session,
+            row.unwrap(),
+            athena_core::RetryShown {
+                message_id: None,
+                text: Some(&text),
+            },
+        )
         .expect("retried");
     let (server, runtime) = (&w._server, &w._runtime);
     let deadline = Instant::now() + Duration::from_secs(60);
@@ -1050,4 +1057,214 @@ fn stopping_a_turn_that_waits_closes_its_panel_at_once_body() {
         cx.update(|cx| !model.read(cx).snapshot().thread(&id).unwrap().waiting)
     });
     assert!(!w.core.is_waiting(&w.session));
+}
+
+/// Answers the first two chat requests with a 404 (no output), then like [`Replies`].
+struct FailsTwice(AtomicUsize);
+
+impl Respond for FailsTwice {
+    fn respond(&self, _request: &Request) -> ResponseTemplate {
+        let n = self.0.fetch_add(1, Ordering::SeqCst);
+        if n < 2 {
+            return ResponseTemplate::new(404)
+                .set_body_json(json!({"error": {"message": "model not found"}}));
+        }
+        let chunk = json!({"id": format!("r{n}"), "object": "chat.completion.chunk",
+            "model": "mock", "choices": [{"index": 0,
+                "delta": {"role": "assistant", "content": format!("reply-{n}")},
+                "finish_reason": "stop"}]});
+        ResponseTemplate::new(200).set_body_raw(
+            format!("data: {chunk}\n\ndata: [DONE]\n\n"),
+            "text/event-stream",
+        )
+    }
+}
+
+#[core::prelude::v1::test]
+fn a_failed_command_with_a_file_reference_retries_from_the_live_row_and_after_a_reopen() {
+    bounded(
+        "a_failed_command_with_a_file_reference_retries_from_the_live_row_and_after_a_reopen",
+        a_failed_command_with_a_file_reference_retries_body,
+    );
+}
+
+/// CP11.7: `/demo do it @file:README.md` on the first turn, failed, then "Could not retry: This
+/// thread changed since it was shown" every time.
+fn a_failed_command_with_a_file_reference_retries_body() {
+    const TYPED: &str = "/demo do it @file:README.md";
+    let mut w = world_with(|_| FailsTwice(AtomicUsize::new(0)));
+    w.release.take();
+    let mut knobs = w.core.runtime().budget();
+    knobs.http_retries = 0;
+    w.core.runtime().set_budget(knobs);
+    let skill = "---\nname: demo\ndescription: A demo skill.\n---\n\n# demo\n\nDo the demo.\n";
+    let created = w.core.runtime().skills().manage_tool(
+        &json!({"operations": [{"action": "create", "name": "demo", "content": skill}]}),
+    );
+    assert_eq!(created["success"], true, "{created}");
+    std::fs::write(w._work.path().join("README.md"), "README-CONTENT\n").unwrap();
+
+    let (composer, thread) = w.open();
+    w.cx.update(|cx| composer.update(cx, |c, cx| c.send(TYPED, false, cx)));
+    let key = w.wait_for_retry(&thread, 1);
+    assert_eq!(user_rows(&mut w.cx, &thread), [TYPED]);
+
+    // From the row as it was drawn when sent: it fails again, but it is sent.
+    w.cx.update(|cx| thread.update(cx, |t, cx| t.retry_prompt(key, cx)));
+    w.wait_for_retry(&thread, 2);
+    assert_eq!(could_not_retry(&mut w.cx, &thread), Vec::<String>::new());
+    assert_eq!(user_rows(&mut w.cx, &thread), [TYPED]);
+    // The turn's end gave the row the stored message's id (what the next Retry checks).
+    w.row_holds_the_stored_prompt(&thread);
+
+    // The thread closed and opened again: the row is read back from the store.
+    let model = w.model.clone();
+    w.cx.update(|cx| model.update(cx, |m, cx| m.clear_selection(cx)));
+    w.cx.run_until_parked();
+    let (_, reopened) = w.open();
+    assert_ne!(reopened.entity_id(), thread.entity_id());
+    let again = w.wait_for_retry(&reopened, 2);
+    assert_eq!(user_rows(&mut w.cx, &reopened), [TYPED]);
+    w.row_holds_the_stored_prompt(&reopened);
+    w.cx.update(|cx| reopened.update(cx, |t, cx| t.retry_prompt(again, cx)));
+    let t = reopened.clone();
+    w.wait("the reply", |cx| reply_rows(cx, &t) == ["reply-2"]);
+    assert_eq!(could_not_retry(&mut w.cx, &reopened), Vec::<String>::new());
+    assert_eq!(user_rows(&mut w.cx, &reopened), [TYPED]);
+    // The file went with each of the three sends.
+    let requests = w._runtime.block_on(chats(&w._server));
+    assert_eq!(requests.len(), 3);
+    for request in &requests {
+        let body = String::from_utf8_lossy(&request.body);
+        assert!(body.contains("README-CONTENT"), "{body}");
+    }
+}
+
+impl World {
+    /// The thread's one user row carries the id of the prompt stored in its session.
+    fn row_holds_the_stored_prompt(&mut self, thread: &Entity<crate::thread::ThreadModel>) {
+        let thread = thread.clone();
+        let shown: Vec<Option<String>> = self.cx.update(|cx| {
+            thread
+                .read(cx)
+                .rows()
+                .iter()
+                .filter_map(|r| match &r.kind {
+                    RowKind::User { message_id, .. } => {
+                        Some(message_id.as_ref().map(ToString::to_string))
+                    }
+                    _ => None,
+                })
+                .collect()
+        });
+        let store = self.core.runtime().store();
+        let stored = store.load_messages(&self.session).unwrap();
+        assert_eq!(shown, [stored[0].id.clone()]);
+    }
+
+    /// Waits until the `requests`-th chat request is answered, the turn is over and the thread's
+    /// user row offers Retry; that row's key.
+    fn wait_for_retry(
+        &mut self,
+        thread: &Entity<crate::thread::ThreadModel>,
+        requests: usize,
+    ) -> u64 {
+        let thread = thread.clone();
+        let (core, session) = (self.core.clone(), self.session.clone());
+        let server = &self._server;
+        let runtime = &self._runtime;
+        let cx = &mut self.cx;
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            cx.run_until_parked();
+            let asked = runtime.block_on(chats(server)).len();
+            let ready = cx.update(|cx| {
+                let t = thread.read(cx);
+                t.user_rows()
+                    .last()
+                    .map(|(k, _)| *k)
+                    .filter(|k| t.can_retry_prompt(*k))
+            });
+            if asked == requests
+                && !core.runtime().is_running(&session)
+                && let Some(key) = ready
+            {
+                return key;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "no retry after {requests} requests ({asked})"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+/// The chat requests the provider got (not the model list's).
+async fn chats(server: &MockServer) -> Vec<Request> {
+    let mut requests = server.received_requests().await.unwrap();
+    requests.retain(|r| r.url.path().ends_with("/chat/completions"));
+    requests
+}
+
+/// The notices that say a retry was refused.
+fn could_not_retry(
+    cx: &mut HeadlessAppContext,
+    thread: &Entity<crate::thread::ThreadModel>,
+) -> Vec<String> {
+    cx.update(|cx| {
+        thread
+            .read(cx)
+            .rows()
+            .iter()
+            .filter_map(|r| match &r.kind {
+                RowKind::Notice { text, .. } if text.starts_with("Could not retry") => {
+                    Some(text.to_string())
+                }
+                _ => None,
+            })
+            .collect()
+    })
+}
+
+/// The model picker names each endpoint (never its id), and two of one name are told apart by
+/// their hosts (CP11.7).
+#[core::prelude::v1::test]
+fn the_model_picker_names_endpoints_and_tells_two_of_one_name_apart() {
+    bounded(
+        "the_model_picker_names_endpoints_and_tells_two_of_one_name_apart",
+        the_model_picker_names_endpoints_body,
+    );
+}
+
+fn the_model_picker_names_endpoints_body() {
+    use crate::model::{Backend as _, CoreBackend};
+
+    let w = world();
+    let endpoint = |id: &str, host: &str| {
+        json!({"id": id, "name": "Athena Test Twin", "base_url": format!("http://{host}/v1"),
+               "models": ["m"], "discover_models": false})
+    };
+    std::fs::write(
+        w.core.data_dir().join("config.json"),
+        json!({"providers": [
+            endpoint("athena-test-a", "a.athena.invalid"),
+            endpoint("athena-test-b", "b.athena.invalid"),
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+    let choices = CoreBackend::new(w.core).model_choices(None).unwrap();
+    let shown: Vec<(&str, &str)> = choices
+        .entries
+        .iter()
+        .map(|e| (e.provider.as_str(), e.provider_name.as_str()))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            ("athena-test-a", "Athena Test Twin (a.athena.invalid)"),
+            ("athena-test-b", "Athena Test Twin (b.athena.invalid)"),
+        ]
+    );
 }

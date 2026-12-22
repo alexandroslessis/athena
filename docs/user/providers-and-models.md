@@ -45,14 +45,16 @@ press **Edit** on the endpoint and type the new key; leaving the field empty kee
 ## To change an endpoint
 
 Press **Edit** on its row in **Settings ▸ Providers**, change what you need, press **Test
-connection** if you changed the URL or the key, then **Save changes**. The fields are the ones
-above:
+connection** if you changed the URL or the key, then **Save changes**. You can rename an endpoint
+at any time: **Usage** and **Settings ▸ Models** show its new name (a removed endpoint keeps its
+last name there). The fields are the ones above:
 
 - **Context window:** the size, in tokens, Athena uses for every model of this endpoint, over what
   the server says. Set it when long threads are cut short or compressed too early. To set it for one
   model only, use **Settings ▸ Models ▸ Context window** ([below](#context-window-per-model)).
 - **Daily request limit:** how many requests a day the provider allows. Athena holds the agent
-  back as it gets near, and the **Usage** page shows how many were used. Also in **Settings ▸ Budget
+  back as it gets near, and the **Usage** page shows how many were used, under the endpoint's name
+  (when two endpoints share one, the second line says which host each is). Also in **Settings ▸ Budget
   and limits ▸ Daily request limits**. It says nothing about a model's context window: changing it
   leaves the window the context meter shows as it was.
 

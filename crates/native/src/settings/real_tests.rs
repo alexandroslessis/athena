@@ -274,6 +274,26 @@ fn fallbacks_are_checked_against_the_configured_endpoints() {
         .unwrap();
     let why = w.api.apply(&Op::Fallbacks(vec![("ghost".into(), "x".into())])).unwrap_err();
     assert!(why.contains("not configured"), "{why}");
+    // Two endpoints that swapped names, and a model called as an endpoint: the refusal is about
+    // the second entry, by the name it has now, and the model's id is left as it is (CP11.7).
+    let config = w.dir.join("config.json");
+    let stored = std::fs::read(&config).unwrap();
+    let endpoint = |id: &str, name: &str| {
+        json!({"id": id, "name": name, "base_url": "http://127.0.0.1:2/v1",
+               "discover_models": false, "models": ["m"]})
+    };
+    std::fs::write(
+        &config,
+        json!({"providers": [endpoint("one", "two"), endpoint("two", "one")]}).to_string(),
+    )
+    .unwrap();
+    let chain = vec![("one".into(), "m".into()), ("two".into(), "two".into())];
+    let why = w.api.apply(&Op::Fallbacks(chain)).unwrap_err();
+    assert_eq!(
+        why,
+        "fallback entry 2: provider \"one\" does not list the model \"two\"; dropped"
+    );
+    std::fs::write(&config, stored).unwrap();
     w.api.apply(&Op::Fallbacks(vec![("backup".into(), "b1".into())])).unwrap();
     let rows = w.api.read().unwrap().fallbacks;
     assert_eq!((rows[0].provider.as_str(), rows[0].model.as_str()), ("backup", "b1"));

@@ -119,6 +119,7 @@ impl FixtureSettings {
                 model: "qwen3-coder".into(),
                 base_url: "http://localhost:11434/v1".into(),
             },
+            names: Default::default(),
             endpoints: vec![
                 endpoint("local", "Local Ollama", "http://localhost:11434/v1", "qwen3-coder", None),
                 endpoint(

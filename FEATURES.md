@@ -10,7 +10,8 @@ OpenAI-compatible endpoint (a local server such as Ollama, LM Studio or llama.cp
 ## Kept (built)
 
 - **Agent core:** a tool-calling loop with an iteration budget, interrupts, a queue behind a running
-  turn, steering, retry and undo, context compression (at a context window the server reports, or
+  turn, steering, retry (of any prompt, a failed first one included) and undo, context compression
+  (at a context window the server reports, or
   one the user sets per endpoint or per model; and on demand with `/compact [what to keep]` in the
   app's message box, v0.5.3), a stable system prompt for prompt caching,
   reasoning effort, a provider fallback chain, subagents, a request ledger and budget profiles.
@@ -40,7 +41,9 @@ OpenAI-compatible endpoint (a local server such as Ollama, LM Studio or llama.cp
   is drawn with its own contrast so it shows in every theme), text
   sizes in pixels for the interface, the conversation and code (`Ctrl+=`, `Ctrl+-` and `Ctrl+0`
   change them all, as in Zed), and settings pages for providers, models, budget, tools, sandbox,
-  keybindings, memory, skills, staging (one short line per item, the whole sources in its tooltip, CP11.1), review results and usage. The mouse wheel scrolls only the
+  keybindings, memory, skills, staging (one short line per item, the whole sources in its tooltip, CP11.1), review results and usage (an
+  endpoint is shown by its current name, a removed one by its last, two of one name by their hosts
+  too, CP11.7). The mouse wheel scrolls only the
   list or page under the pointer, never what lies behind a menu or a dialog (v0.5.2). **Open in** (the
   thread details card, `Ctrl+O`, "Open in editor" in the diff and file views) lists the editors found
   on the machine (Zed, the VS Code family, Cursor, Windsurf, Sublime Text, Notepad++, JetBrains IDEs,

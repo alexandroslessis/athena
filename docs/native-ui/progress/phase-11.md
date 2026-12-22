@@ -1589,3 +1589,175 @@ Verdict: **accepted**. One comment in `panel/mod.rs` was rewrapped; nothing else
 
 Tests: `cargo build --workspace --locked` ok; `cargo test -p athena --locked` 1039 passed, 4 ignored;
 `scripts/native/check.ps1` all ok.
+
+## CP11.7 — Retry after a failed first turn; provider names
+Model: Sonnet 5.6, effort xhigh (subagent)
+
+### What changed
+
+1. **The retry error.** Cause as the plan says: `shown_as` compared the window's text with forms
+   of the stored message that either ignored the `typed` note or kept the attached context. Now:
+   - One reading of a stored prompt, `athena_core::transcript::shown_prompt` (text and files),
+     used by the timeline (`show_typed`), the message navigator, find in thread and the retry's
+     check. `shown_as` is gone.
+   - The row is checked by the stored message's id: `retry_prompt` takes `RetryShown { message_id,
+     text }`. The id is compared when given; the text only when there is none. The native rows
+     carry it (`HistoryPage::message_ids` from the history, `PersistedTurn::user_message_ids` at
+     a turn's end; a retried row forgets the old one). The footer's Retry, which checked nothing,
+     now passes the id too.
+   - Found by the table: a skill bundle's instruction of several lines was read back cut to its
+     first line (`describe_bundle_invocation`), so its row changed on reopening. Fixed.
+2. **The table** (`crates/core/src/turns/retry_tests.rs`): plain, multi-line, code block, `@file`,
+   `@folder`, image, `/skill` (one line and several), a bundle, `/plan`, `/init`, `/learn`, each
+   alone, with an `@file:` reference and with an attached file, each failing its first turn with a
+   404, a 401 and a dropped connection: 108 cases. Each is read back as the text the window showed,
+   refused with another id (nothing deleted), retried from the live row (text check), then retried
+   after a reopen with another provider and model (id check) to a success. With the old comparison
+   put back for a moment it failed at its first command with a reference.
+3. **The error text** is one sentence without the stray spaces.
+4. **Provider names.** `athena_core::endpoints::EndpointNames`: the configured endpoints' names,
+   then those kept in the new `endpoint-names.json` (written when an endpoint is saved or removed
+   in the app), else the id. `QuotaRow` has `name` and `apart` (the host, shown in the second line
+   only when another endpoint has the same name; with the id too when the hosts are the same).
+   Settings ▸ Models: the option for a value its endpoint doesn't list, Image input, Context
+   window and the Fallbacks warnings say the name. Also found showing ids, and named: the
+   composer's model picker (two of one name carry the host there too), the model chip's tooltip in
+   the thread header, and the "There is no endpoint" refusal. Ids stay the keys in every file.
+5. Docs: FEATURES, GAPS (3.17), ARCHITECTURE, the user guide (providers, data folder), the athena
+   skill.
+
+### Tests
+
+- New: the table above (`turns/retry_tests.rs`); in `turns/tests.rs`, a thread cut in another
+  window and a compacted one refuse and delete nothing, and the refusal is one line. In the app on
+  a real core: `/demo do it @file:README.md` retried from the live row and after a reopen, the rows
+  carrying the stored ids (`composer/real_tests.rs`); the picker's names; the quota rows with two
+  endpoints' names swapped, then the same (hosts, then ids), then one removed
+  (`usage/real_tests.rs`). Smaller ones: history pages carry ids, the header names the endpoint,
+  a bundle's instruction of several lines, a host without its user info, a broken names file.
+- `cargo build --workspace --locked`: ok.
+- `cargo test --locked`: `athena_core` 314 passed, 2 ignored; `athena_tools` 433 passed, 3
+  ignored; `athena_runtime --test turns` 264 passed, 7 ignored; `athena-acp` 90 and 68 passed;
+  `athena` 1042 passed, 4 ignored. The known intermittent
+  `usage_counts_generation_speed_and_the_quota` failed once (on the last run; `athena_core` passed
+  again on the re-run).
+- `cargo clippy -p athena_core -p athena_tools -p athena --all-targets -- --cap-lints warn`: no
+  lint on a changed line (without the cap it stops at old lints in `athena_tools`).
+- `scripts/native/check.ps1`: FAILED on the snapshots below only; names and docs checks ok.
+- Not run: `a11y-check.ps1`, the live checks in `scripts/perf/`, the installer build.
+
+### Snapshot differences (not accepted)
+
+4 images, in `C:\Users\alexandros\repos\athena-n11\target\claude\snapshots\`, each as
+`<name>.diff.png` and `<name>.actual.png`:
+
+| Names | What should differ |
+|---|---|
+| `composer-menus-t3-light`, `-dark` | the model picker's right column reads "Fixture" and "Local" (the names), not the ids "fixture" and "local" |
+| `usage-t3-light`, `-dark` | the daily limit's row is titled "OpenRouter", not "openrouter" |
+
+### For the reviewer
+
+- **What still passes the check:** a prompt a compaction hid keeps its id; if nothing was inserted
+  above it, its row still holds it and Retry goes ahead (as before; the rewind gives the
+  summarized messages back to the model). A row that moved, or was cut and sent again with the
+  same words, is refused (tests in `turns/tests.rs`).
+- **Beyond the plan's list of places:** the composer's model picker, the header's model tooltip,
+  the Fallbacks warnings and the unknown-endpoint refusal (the plan says "wherever a person reads
+  it"). The unlisted model option now reads "model · Name" like the listed ones (it was "id ·
+  model"). The bundle fix.
+- **`transcript::entries` is unchanged**, so the editor agent's history and the Markdown/HTML
+  export still show a skill command with an `@file` as the command followed by the attached
+  context (read from the code, not run). Not this checkpoint's.
+- **Still ids:** the request-limit messages in a thread and the editor agent's (GAPS 3.17). Two
+  endpoints of one name are told apart on the Usage page and in the composer's picker only, not in
+  Settings' model lists or Daily request limits.
+- An endpoint removed by hand from `config.json` that the app never saved shows its id.
+- CP11.17 reuses "every message shape of CP11.7's table": it is `SHAPES` and `WITHS` in
+  `retry_tests.rs`.
+- Native files were not run through rustfmt whole (not clean at the base); only the new code
+  was formatted.
+
+### Checklist for the user
+
+Rebuild and restart your app first. For 2 to 4, make a turn fail by stopping your model server
+(start it again before the last Retry), or use an endpoint with a wrong port.
+
+1. In a project with a README, type `/plan look at @file:README.md` in a new thread and send it
+   with the server stopped: the turn fails.
+2. Press **Retry** on your message: no "This thread changed" notice; it is sent again (and fails).
+3. Open another thread, come back, press **Retry** again: the same.
+4. Start the server and press **Retry**: the reply comes; your message reads as you typed it.
+5. Open the model picker in the message box: beside each model is its endpoint's name.
+6. In **Settings ▸ Providers**, rename an endpoint that has a daily request limit. **Usage** shows
+   the new name, and so do **Settings ▸ Models ▸ Image input** and **Context window**.
+7. Give two endpoints with daily limits the same name: **Usage** shows each one's host before
+   "Resets in". Rename them back.
+
+### Visual check (Sonnet 5.6)
+
+- `composer-menus-t3-light`: expected — only the model picker's right column (first panel, left) changed, to "Fixture" and "Local"; right-aligned, checkmark in place, no clipping or overlap.
+- `composer-menus-t3-dark`: expected — same as light; other panels unchanged.
+- `usage-t3-light`: expected — the daily quota row's title reads "OpenRouter" in the first three panels; count, reset line and bar unmoved, no clipping.
+- `usage-t3-dark`: expected — same as light; nothing else differs.
+
+### Review (Opus 5.6)
+
+Verdict: **accepted with fixes**. `/code-review high` ran on the diff: three findings, all confirmed
+in the code and fixed.
+
+- **A row could be given another prompt's id** (`turns.rs`, `transcript.rs`). A turn's end listed its
+  rows from how many messages were stored when it began. A compaction inside the turn adds rows
+  above its prompt, so that place can hold the previous prompt; its row *and* id then went to the new
+  message, the id check agreed, and Retry would have cut one turn too many (the old text check
+  refused it; the footer's Retry already had this fault). The turn's rows are now found after the
+  last message stored before it (`transcript::turn_start`).
+- **The same through a steer** (`thread/model.rs`; found by reading). When the turn's prompt is not on
+  screen (the thread was opened mid-turn, or the prompt was queued by a view that is gone), a steer
+  took the prompt's row and id. Rows now get theirs only when the turn's prompt was shown; otherwise
+  they have none, and no Retry, until the thread is read again.
+- **The footer's Retry** looked for its prompt's id by row number from the top, where a compaction
+  leaves older rows with stale numbers: a good retry could be refused. The footer carries the id
+  itself, also when its prompt is on an older page (that Retry was not checked at all).
+- **Fallback warnings** (`settings/backend.rs`) put names in for every entry of the chain in turn: with
+  two endpoints' names swapped the refusal named the wrong one, and a model called as an endpoint was
+  renamed. Only the entry the warning is about is named now, once.
+
+New tests: `a_turn_a_compaction_moved_names_its_own_prompt`,
+`a_retry_of_a_prompt_the_summary_covers_gives_the_kept_turns_back` (core),
+`a_turns_end_gives_its_messages_to_the_rows_that_show_them`, a footer alone on its page, and the
+swapped names in `fallbacks_are_checked_against_the_configured_endpoints` (app).
+
+**The review focus.** Refused, with every stored id unchanged after it: a compacted thread whose rows
+moved, a thread cut in another window and sent the same words again, another message's id (all 108
+cases of the table). The check comes before the cut, and nothing is written before it.
+
+**The doubts, decided:**
+
+- *A compacted thread whose row didn't move still retries:* right. The row holds the very message the
+  window shows, so the cut is where the user sees it; the summary goes with it and the kept turns are
+  the model's again (now a test).
+- *Request-limit messages show ids:* left. The plan's list of places is the Usage page and Settings,
+  and the governor (in the runtime) knows ids only. GAPS 3.17, which now also names the failed turn's
+  account and Settings' lists, where two endpoints of one name are not told apart.
+- *The export and the editor agent's history:* confirmed by a run, and not only for commands: every
+  prompt with an `@file` or an attached file reads there with its attached context, as before this
+  checkpoint. Left: GAPS 3.18.
+- *The names beyond the plan's list* (composer's picker, chip tooltip, fallback warnings, unknown
+  endpoint): kept, they are places a person reads.
+
+**`endpoint-names.json`:** missing reads as empty, broken is left alone and names nothing, written under
+the config file's lock through a temporary file and a rename; a failed write costs only the name. It is
+read and written on background threads only. No schema change, no prompt text touched, no new crate.
+
+**`usage_counts_generation_speed_and_the_quota`** passed here. It does not depend on this diff: it reads
+the ledger right after `apply_settings`, which hands the limits to the ledger's thread over a channel
+(as CP10.2's review found); neither that path nor `usage_snapshot` is changed here.
+
+**Snapshots.** After the fixes the differences are the same 4, and each `.actual.png` is byte for byte
+the image the visual check judged expected. Those 4 baselines are accepted, no others.
+
+Tests: `cargo build --workspace --locked` ok; `athena_core` 316 passed, 2 ignored; `athena_tools` 433
+(with a Git Bash running); `athena_runtime --test turns` 264; `athena-acp` 90 and 68; `athena` 1043, 4
+ignored; clippy: no lint on a changed line; `check.ps1`: all ok with the accepted snapshots. Not run:
+`a11y-check.ps1`, the live checks, the installer.

@@ -20,6 +20,7 @@
 //!
 //! Ours: the typed operations live in `athena_core`.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use athena_core::aux_models::AuxList;
@@ -42,6 +43,8 @@ pub struct Data {
     /// The default provider and model.
     pub current: Current,
     pub endpoints: Vec<EndpointInfo>,
+    /// Names by endpoint id, removed endpoints' last known ones included (`EndpointNames`).
+    pub names: BTreeMap<String, String>,
     /// The main model and the side jobs' routes.
     pub aux: AuxList,
     /// The fallback chain as stored, each entry with why it is unusable (if it is).
@@ -65,6 +68,17 @@ impl Data {
         key.split('.')
             .try_fold(&self.config, |value, part| value.get(part))
             .unwrap_or(&Value::Null)
+    }
+
+    /// What to call the endpoint `id` where a person reads it: its current name, a removed
+    /// one's last known, else the id.
+    pub fn endpoint_name(&self, id: &str) -> String {
+        self.endpoints
+            .iter()
+            .find(|e| e.id == id)
+            .map(|e| e.name.clone())
+            .or_else(|| self.names.get(id).cloned())
+            .unwrap_or_else(|| id.to_string())
     }
 
     pub fn flag(&self, key: &str) -> bool {

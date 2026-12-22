@@ -1286,7 +1286,15 @@ mod core_backend {
 
         let header = backend.header_info(&record.id).unwrap();
         assert_eq!(header.model, "mock-model");
+        // No endpoint of that id is configured: the id is all there is to say.
         assert_eq!(header.provider, "mock");
+        std::fs::write(
+            config_dir.path().join("config.json"),
+            r#"{"providers": [{"id": "mock", "name": "Mock endpoint", "base_url": "http://x"}]}"#,
+        )
+        .unwrap();
+        let named = backend.header_info(&record.id).unwrap();
+        assert_eq!(named.provider, "Mock endpoint");
         assert!(!header.archived);
         assert!(!header.cwd.is_empty());
         // The temp folder is not a repository.

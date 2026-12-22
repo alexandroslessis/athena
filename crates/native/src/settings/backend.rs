@@ -73,6 +73,7 @@ impl CoreSettings {
             .as_deref()
             .zip(settings.model.as_deref());
         let (_, warnings) = fallback::validate(&raw, settings, primary);
+        let names = endpoints::EndpointNames::load(self.data_dir());
         list.iter()
             .enumerate()
             .map(|(at, entry)| {
@@ -87,8 +88,9 @@ impl CoreSettings {
                 let prefix = format!("fallback entry {}", at + 1);
                 let warning = warnings
                     .iter()
-                    .find(|w| w.starts_with(&prefix))
-                    .map(|w| w.trim_start_matches(&prefix).trim_start_matches([':', ' ']).to_string());
+                    .find(|w| warned_entry(w) == Some(at))
+                    .map(|w| w.trim_start_matches(&prefix).trim_start_matches([':', ' ']))
+                    .map(|w| named(w, provider, &names));
                 FallbackRow {
                     provider: provider.to_string(),
                     model: model.to_string(),
@@ -162,6 +164,29 @@ fn free_path(folder: &std::path::Path, name: &str) -> std::path::PathBuf {
         .unwrap_or(first)
 }
 
+/// A fallback warning of the core's about the endpoint `id` (`fallback::validate`), with its name
+/// instead. The endpoint is what such a line quotes first, or puts first in its brackets; only that
+/// is changed (a model may be called the same).
+fn named(warning: &str, id: &str, names: &endpoints::EndpointNames) -> String {
+    let name = names.name(id);
+    for (from, to) in [
+        (format!("provider \"{id}\""), format!("provider \"{name}\"")),
+        (format!("({id} / "), format!("({name} / ")),
+    ] {
+        if warning.contains(&from) {
+            return warning.replacen(&from, &to, 1);
+        }
+    }
+    warning.to_string()
+}
+
+/// The place in the chain (from 0) a warning of `fallback::validate` is about.
+fn warned_entry(warning: &str) -> Option<usize> {
+    let rest = warning.strip_prefix("fallback entry ")?;
+    let digits = rest.split(|c: char| !c.is_ascii_digit()).next()?;
+    digits.parse::<usize>().ok()?.checked_sub(1)
+}
+
 impl SettingsApi for CoreSettings {
     fn read(&self) -> Result<Data, String> {
         let core = &self.core;
@@ -179,6 +204,7 @@ impl SettingsApi for CoreSettings {
             fallbacks: self.fallbacks(&config, &settings),
             current: list.current,
             endpoints: list.endpoints,
+            names: endpoints::EndpointNames::load(dir).all(),
             aux: aux_models::list(dir),
             toolsets: toolsets::list(&disabled),
             curator: maintenance::curator_status(&core.runtime().skills()),
@@ -351,7 +377,8 @@ impl CoreSettings {
             }
             Op::DefaultModel { provider, model } => {
                 if providers::Settings::load(dir).provider(provider).is_none() {
-                    return Err(format!("There is no endpoint {provider}."));
+                    let name = endpoints::EndpointNames::load(dir).name(provider);
+                    return Err(format!("There is no endpoint {name}."));
                 }
                 if model.trim().is_empty() {
                     return Err("Choose a model.".into());
@@ -447,7 +474,12 @@ impl CoreSettings {
                 let (_, warnings) = fallback::validate(&value, &settings, primary);
                 // The core drops an unusable entry at the turn; the screen refuses it up front.
                 if let Some(first) = warnings.first() {
-                    return Err(first.clone());
+                    let names = endpoints::EndpointNames::load(dir);
+                    let entry = warned_entry(first).and_then(|at| chain.get(at));
+                    return Err(entry.map_or_else(
+                        || first.clone(),
+                        |(provider, _)| named(first, provider, &names),
+                    ));
                 }
                 core.config().try_set_value("fallback_providers", value)?;
                 // As the page's `config.set` does: the runtime reads the chain from its settings.

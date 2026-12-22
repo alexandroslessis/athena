@@ -328,7 +328,7 @@ fn object_at<'a>(doc: &'a mut Map<String, Value>, key: &str) -> &'a mut Map<Stri
 }
 
 /// Writes `bytes` to a sibling and renames it over `path`.
-fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().to_string())

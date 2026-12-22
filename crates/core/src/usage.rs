@@ -74,7 +74,12 @@ pub struct PurposeRow {
 /// A provider with a daily request limit: today's requests against it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QuotaRow {
+    /// The endpoint's id: what the ledger and every file keep it by.
     pub provider: String,
+    /// What a person knows it by: its current name, a removed one's last known, else the id.
+    pub name: String,
+    /// What tells it from another endpoint of the same name (its host), when there is one.
+    pub apart: Option<String>,
     pub used: u64,
     pub limit: u32,
     /// When today's count starts over, unix seconds.
@@ -115,6 +120,15 @@ fn local_offset_minutes(secs: i64) -> i32 {
     chrono::DateTime::from_timestamp(secs, 0)
         .map(|t| t.with_timezone(&chrono::Local).offset().local_minus_utc() / 60)
         .unwrap_or(0)
+}
+
+/// Each quota's endpoint by name, told apart from a namesake on the page or in `config.json`.
+fn name_quotas(quotas: &mut [QuotaRow], names: &crate::endpoints::EndpointNames) {
+    let ids: Vec<String> = quotas.iter().map(|q| q.provider.clone()).collect();
+    for quota in quotas {
+        quota.name = names.name(&quota.provider);
+        quota.apart = names.told_apart(&quota.provider, ids.iter().map(String::as_str));
+    }
 }
 
 /// The usage report from the model calls `rows` (already limited to the window) and the ledger's
@@ -384,12 +398,18 @@ impl Core {
                 let today = ledger.usage_at(provider, now_secs);
                 Some(QuotaRow {
                     provider: provider.clone(),
+                    name: String::new(),
+                    apart: None,
                     used: today.used,
                     limit: today.limit.filter(|limit| *limit > 0)?,
                     resets_at: today.resets_at,
                 })
             })
             .collect();
+        name_quotas(
+            &mut report.quotas,
+            &crate::endpoints::EndpointNames::load(self.data_dir()),
+        );
         Ok(report)
     }
 

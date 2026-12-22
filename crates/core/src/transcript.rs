@@ -309,34 +309,55 @@ pub fn entries(messages: &[Message]) -> Vec<Entry> {
     out
 }
 
-/// The messages the user typed, oldest first, as the light index the app's message navigator
-/// draws from ([`UserMessage`]). The text is what the thread shows: the context the runtime put
-/// under a prompt is left out, a loaded skill reads as its command, and the files attached to a
-/// prompt (found in `cwd`) name it when it has no words of its own. Cut to [`FIRST_WORDS`].
-pub fn user_messages(messages: &[Message], cwd: Option<&Path>) -> Vec<UserMessage> {
-    messages
-        .iter()
-        .enumerate()
-        .filter(|(_, message)| is_typed(message))
-        .map(|(index, message)| {
+/// A stored prompt as the thread shows it ([`shown_prompt`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShownPrompt {
+    pub text: String,
+    /// The files that went with it, as they are in the session's folder now.
+    pub files: Vec<crate::attachments::SentFile>,
+}
+
+/// A stored user message as the thread shows it: what was typed (without the context the runtime
+/// added: the skills and memory the index attached, what an `@` reference expanded to, the image
+/// note), a command as the command (`/plan …`, `/init`, `/learn`, a skill), and the files that
+/// went with it (their sizes read in `cwd`; blocking). The one reading of a prompt for the thread,
+/// the message navigator, find in thread and the retry's check, so they cannot disagree: a command
+/// with an `@file` in it was once shown one way and checked another, and every retry of it was
+/// refused (CP11.7).
+pub fn shown_prompt(message: &Message, cwd: Option<&Path>) -> ShownPrompt {
+    let (text, files) = match athena_tools::references::typed_text(message) {
+        Some(typed) => crate::attachments::sent_prompt(cwd, typed),
+        None => {
             let mut text = String::new();
             for content in &message.content {
                 if let MessageContent::Text(t) = content {
                     text.push_str(&without_think_tags(&t.text));
                 }
             }
-            let mut text = athena_runtime::preinject::strip(message, text);
-            let mut files = Vec::new();
-            if let Some(typed) = athena_tools::references::typed_text(message) {
-                let (shown, sent) = crate::attachments::sent_prompt(cwd, typed);
-                text = shown;
-                files = sent.into_iter().map(|file| file.name).collect();
-            }
-            if let Some(command) = crate::commands::typed_command(&text) {
-                text = command;
-            }
-            if text.trim().is_empty() && !files.is_empty() {
-                text = files.join(", ");
+            (athena_runtime::preinject::strip(message, text), Vec::new())
+        }
+    };
+    ShownPrompt {
+        text: crate::commands::typed_command(&text).unwrap_or(text),
+        files,
+    }
+}
+
+/// The messages the user typed, oldest first, as the light index the app's message navigator
+/// draws from ([`UserMessage`]). The text is what the thread shows ([`shown_prompt`]); the files
+/// attached to a prompt (found in `cwd`) name it when it has no words of its own. Cut to
+/// [`FIRST_WORDS`].
+pub fn user_messages(messages: &[Message], cwd: Option<&Path>) -> Vec<UserMessage> {
+    messages
+        .iter()
+        .enumerate()
+        .filter(|(_, message)| is_typed(message))
+        .map(|(index, message)| {
+            let shown = shown_prompt(message, cwd);
+            let mut text = shown.text;
+            if text.trim().is_empty() && !shown.files.is_empty() {
+                let names: Vec<String> = shown.files.into_iter().map(|file| file.name).collect();
+                text = names.join(", ");
             }
             UserMessage {
                 row: row_id(index),
@@ -449,13 +470,34 @@ pub fn typed_prompts(messages: &[Message]) -> Vec<(usize, String, bool)> {
 }
 
 /// The rows a finished turn wrote (from index `start` on): all of them, its typed rows (the prompt
-/// and steers) and its final reply, so a front end can address them (restore, edit) without
-/// reloading the conversation.
+/// and steers) with their stored messages' ids, and its final reply, so a front end can address
+/// them (restore, edit, retry) without reloading the conversation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PersistedTurn {
     pub row_ids: Vec<usize>,
     pub user_row_ids: Vec<usize>,
+    /// The stored messages' ids of `user_row_ids`, in their order: what says a row still holds the
+    /// message a window showed there (`turns::RetryShown`).
+    pub user_message_ids: Vec<Option<String>>,
     pub final_assistant_row_id: Option<usize>,
+}
+
+/// Where a turn's rows start among the stored messages: at its prompt, the first typed message
+/// after `last_before` (the id of the last message stored when the turn began). Not simply at
+/// `first`, how many were stored then: a compaction during the turn adds rows above its prompt (the
+/// handoff, stub copies, its notice) and drops older copies, so that place can come to hold an
+/// earlier prompt, and a retry of this turn would name that one. `first` is where the search
+/// starts when the message is gone or there was none.
+pub fn turn_start(messages: &[Message], last_before: Option<&str>, first: usize) -> usize {
+    let from = last_before
+        .and_then(|id| messages.iter().position(|m| m.id.as_deref() == Some(id)))
+        .map_or(first, |at| at + 1);
+    messages
+        .iter()
+        .enumerate()
+        .skip(from)
+        .find(|(_, m)| is_typed(m))
+        .map_or(from, |(at, _)| at)
 }
 
 /// The [`PersistedTurn`] of the turn whose rows start at `start`.
@@ -467,6 +509,11 @@ pub fn persisted_turn(messages: &[Message], start: usize) -> PersistedTurn {
             .iter()
             .filter(|(_, m)| is_typed(m))
             .map(|(i, _)| row_id(*i))
+            .collect(),
+        user_message_ids: rows
+            .iter()
+            .filter(|(_, m)| is_typed(m))
+            .map(|(_, m)| m.id.clone())
             .collect(),
         final_assistant_row_id: rows
             .iter()
@@ -709,9 +756,51 @@ mod tests {
             PersistedTurn {
                 row_ids: vec![3, 4],
                 user_row_ids: vec![3],
+                user_message_ids: vec![stored[2].id.clone()],
                 final_assistant_row_id: Some(4),
             }
         );
+    }
+
+    /// A compaction inside a turn moves the rows: the turn's prompt is found by what was stored
+    /// before it, not by its place then (which holds the earlier prompt here).
+    #[test]
+    fn a_turn_a_compaction_moved_names_its_own_prompt() {
+        let say = |id: &str, text: &str, user: bool| {
+            let mut message = if user {
+                Message::user().with_text(text)
+            } else {
+                Message::assistant().with_text(text)
+            };
+            message.id = Some(id.to_string());
+            message
+        };
+        let mut stored = vec![
+            say("p1", "first", true),
+            say("r1", "one", false),
+            say("p2", "second", true),
+            say("r2", "two", false),
+        ];
+        let (last, first) = (stored[3].id.clone(), stored.len());
+        stored.push(say("p3", "third", true));
+        stored.push(say("r3", "three", false));
+        let plain = persisted_turn(&stored, turn_start(&stored, last.as_deref(), first));
+        assert_eq!(plain.row_ids, [5, 6]);
+        assert_eq!(plain.user_message_ids, [Some("p3".to_string())]);
+        // Two rows for the model go in above the second prompt, and the notice above the third.
+        for id in ["copy", "handoff"] {
+            let hidden = say(id, "for the model", true).with_visibility(false, true);
+            stored.insert(2, hidden);
+        }
+        stored.insert(6, say("notice", "a summary", false));
+        assert_eq!(stored[first].id.as_deref(), Some("p2"));
+        let moved = persisted_turn(&stored, turn_start(&stored, last.as_deref(), first));
+        assert_eq!(moved.row_ids, [8, 9]);
+        assert_eq!(moved.user_row_ids, [8]);
+        assert_eq!(moved.user_message_ids, [Some("p3".to_string())]);
+        assert_eq!(moved.final_assistant_row_id, Some(9));
+        // The first turn of a thread has nothing before it.
+        assert_eq!(turn_start(&stored[..1], None, 0), 0);
     }
 
     #[test]

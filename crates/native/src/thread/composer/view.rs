@@ -67,9 +67,7 @@ use gpui_kit::{
 };
 
 use super::ask::Nav;
-use super::data::{
-    EFFORTS, MODELS_SHOWN, Mode, effort_label, sendable, visible_queue,
-};
+use super::data::{EFFORTS, MODELS_SHOWN, Mode, ModelEntry, effort_label, sendable, visible_queue};
 use super::mention::{self, AppCommand, Trigger};
 use super::model::{Choices, ComposerEvent, ComposerModel};
 use super::strip;
@@ -531,9 +529,8 @@ impl ComposerView {
             InputEvent::Change => cx.notify(),
             // Enter takes the first match, as t3code's picker does.
             InputEvent::PressEnter { .. } => {
-                let first = self.matches(cx).first().cloned();
-                if let Some((provider, model)) = first {
-                    self.pick_model(&provider, &model, window, cx);
+                if let Some(first) = self.matches(cx).first().cloned() {
+                    self.pick_model(&first.provider, &first.model, window, cx);
                 }
             }
             _ => {}
@@ -797,8 +794,8 @@ impl ComposerView {
         }
     }
 
-    /// The models matching the search, as `(provider, model)`.
-    fn matches(&self, cx: &App) -> Vec<(String, String)> {
+    /// The models matching the search.
+    fn matches(&self, cx: &App) -> Vec<ModelEntry> {
         let model = self.model.read(cx);
         let Choices::Ready(choices) = model.choices() else {
             return Vec::new();
@@ -809,7 +806,7 @@ impl ComposerView {
             .filter(&query, Some((&controls.provider, &controls.model)))
             .into_iter()
             .take(MODELS_SHOWN)
-            .map(|e| (e.provider.clone(), e.model.clone()))
+            .cloned()
             .collect()
     }
 
@@ -1641,7 +1638,13 @@ impl ComposerView {
         let rows = matches
             .into_iter()
             .enumerate()
-            .map(|(ix, (provider, model))| {
+            .map(|(ix, entry)| {
+                // The id is what a pick sends; the name is what is read.
+                let ModelEntry {
+                    provider,
+                    provider_name,
+                    model,
+                } = entry;
                 let selected = (provider.clone(), model.clone()) == current;
                 let view = cx.entity();
                 let (pick_provider, pick_model) = (provider.clone(), model.clone());
@@ -1649,7 +1652,7 @@ impl ComposerView {
                     .id(ElementId::Name(format!("model-option-{ix}").into()))
                     .control(
                         gpui_kit::Role::MenuItem,
-                        format!("{model}, {provider}"),
+                        format!("{model}, {provider_name}"),
                         palette.ring.hsla(),
                     )
                     .aria_selected(selected)
@@ -1681,7 +1684,7 @@ impl ComposerView {
                         div()
                             .text_size(text::XXS2.size())
                             .text_color(palette.muted_foreground.hsla())
-                            .child(SharedString::from(provider)),
+                            .child(SharedString::from(provider_name)),
                     )
                     .when(selected, |d| {
                         d.child(icon(IconName::Check).with_size(KitSize::Size(px(14.))))

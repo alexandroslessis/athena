@@ -291,8 +291,11 @@ impl Core {
         let provider = settings
             .provider
             .ok_or_else(|| SubmitError::Failed("No provider is configured".into()))?;
-        // The turn's rows start here (its end names them).
-        let first_row = self.runtime.messages(&id).map(|m| m.len()).unwrap_or(0);
+        // The turn's rows start after these (its end names them).
+        let before = self.runtime.messages(&id).unwrap_or_default();
+        let first_row = before.len();
+        let last_before = before.last().and_then(|m| m.id.clone());
+        drop(before);
         // What the endpoint says of the model, before the options that depend on it.
         self.ensure_model_facts(&record.provider, &record.model);
         let options = hooks.options(&id);
@@ -345,6 +348,7 @@ impl Core {
             provider: record.provider,
             model: record.model,
             first_row,
+            last_before,
             titling,
             compaction: false,
         };
@@ -414,6 +418,7 @@ impl Core {
             provider: record.provider,
             model: record.model,
             first_row: 0,
+            last_before: None,
             titling: None,
             compaction: true,
         };
@@ -438,15 +443,13 @@ impl Core {
     /// cut is rewritten; the new turn's first request is a new request whose prefix is the kept
     /// conversation, unchanged. Blocking: call it off the async workers.
     ///
-    /// `shown`: the prompt as the front end shows it. Row ids are positions, and a compaction
-    /// inserts rows (its agent-only copies and notice) and another window may cut the thread, so a
-    /// front end's row can come to name another message; given `shown`, a row whose prompt is not
-    /// that text is refused rather than cutting the thread somewhere else.
+    /// `shown`: what the front end shows at that row ([`RetryShown`]); when the row no longer
+    /// holds it, the retry is refused rather than cutting the thread somewhere else.
     pub fn retry_prompt(
         self: &Arc<Self>,
         session_id: &str,
         user_row: usize,
-        shown: Option<&str>,
+        shown: RetryShown<'_>,
         hooks: Arc<dyn TurnHooks>,
     ) -> Result<Submitted, SubmitError> {
         if self.runtime.is_running(session_id) {
@@ -464,11 +467,10 @@ impl Core {
                 "That message is no longer in the thread.".to_string(),
             ));
         };
-        if let Some(shown) = shown.map(str::trim)
-            && !shown_as(prompt).iter().any(|text| text.trim() == shown)
-        {
+        if !shown.is(prompt) {
             return Err(SubmitError::Invalid(
-                "This thread changed since it was shown (compacted, or changed in another window):                  nothing was deleted. Open it again, then retry."
+                "This thread changed since it was shown (compacted, or changed in another \
+                 window): nothing was deleted. Open it again, then retry."
                     .to_string(),
             ));
         }
@@ -812,6 +814,30 @@ impl Core {
     }
 }
 
+/// What a front end shows at the row [`Core::retry_prompt`] is asked to send again. A row id is a
+/// position, and a compaction inserts rows (its agent-only copies and notice) and another window
+/// may cut the thread, so the row can come to hold another message.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RetryShown<'a> {
+    /// The stored message's id (from the loaded history, or the turn's end). Compared when given:
+    /// exact, and it does not depend on how the message is drawn.
+    pub message_id: Option<&'a str>,
+    /// The prompt's text as shown ([`transcript::shown_prompt`]): compared only when there is no
+    /// id. With neither, the row is taken as it is.
+    pub text: Option<&'a str>,
+}
+
+impl RetryShown<'_> {
+    /// Whether `prompt`, now at the row, is the message shown.
+    fn is(self, prompt: &Message) -> bool {
+        match (self.message_id, self.text) {
+            (Some(id), _) => prompt.id.as_deref() == Some(id),
+            (None, Some(text)) => transcript::shown_prompt(prompt, None).text.trim() == text.trim(),
+            (None, None) => true,
+        }
+    }
+}
+
 /// Why [`Core::steer_queued`] didn't steer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SteerQueued {
@@ -823,25 +849,6 @@ pub enum SteerQueued {
 
 fn from_queue(item: &serde_json::Value) -> Option<SubmitTurn> {
     serde_json::from_value(item.clone()).ok()
-}
-
-/// The ways a front end may show a stored prompt: as the transcript does, as typed (attached
-/// files not expanded), and without the attachment notes.
-fn shown_as(message: &Message) -> Vec<String> {
-    let mut texts: Vec<String> = transcript::entries(std::slice::from_ref(message))
-        .into_iter()
-        .filter_map(|entry| match entry {
-            transcript::Entry::Message(message) => Some(message.text),
-            transcript::Entry::Tool(_) => None,
-        })
-        .collect();
-    if let Some(typed) = athena_tools::references::typed_text(message) {
-        texts.push(typed.to_string());
-        // As the native thread shows it: the attached files as chips, not as their lines.
-        texts.push(crate::attachments::split_attachment_refs(typed).0);
-    }
-    texts.push(athena_runtime::preinject::user_text(message));
-    texts
 }
 
 /// The images a stored prompt carried, as the bytes the runtime takes (an image whose data does
@@ -869,7 +876,10 @@ struct TurnRun {
     admission_id: String,
     provider: String,
     model: String,
+    /// How many messages were stored when the turn began, and the last one's id: where its rows
+    /// start ([`transcript::turn_start`]).
     first_row: usize,
+    last_before: Option<String>,
     titling: Option<Titling>,
     /// A `/compact` ([`Core::compact_session`]), not a prompt: its status lines say so, and it
     /// names no rows (the conversation it rewrote holds no prompt or reply of its own).
@@ -1111,7 +1121,9 @@ impl TurnRun {
             persisted: if self.compaction {
                 transcript::persisted_turn(&stored, stored.len())
             } else {
-                transcript::persisted_turn(&stored, self.first_row)
+                let last_before = self.last_before.as_deref();
+                let start = transcript::turn_start(&stored, last_before, self.first_row);
+                transcript::persisted_turn(&stored, start)
             },
         }
     }
@@ -1154,5 +1166,7 @@ impl TurnRun {
     }
 }
 
+#[cfg(test)]
+mod retry_tests;
 #[cfg(test)]
 mod tests;

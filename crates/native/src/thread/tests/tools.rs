@@ -914,6 +914,78 @@ fn only_the_newest_turn_can_retry_and_not_while_a_turn_runs() {
     assert!(rig.backend.thread_ops().is_empty());
 }
 
+/// The end of a turn whose typed messages are stored at `rows`, with ids `m<row>`.
+fn turn_ended(rows: &[usize]) -> CoreEvent {
+    let recording = Recording::fixture();
+    let mut end = recording
+        .events_for("s")
+        .into_iter()
+        .find(|e| matches!(e, CoreEvent::TurnEnded { .. }))
+        .expect("the recording ends its turn");
+    if let CoreEvent::TurnEnded { end, .. } = &mut end {
+        end.persisted.user_row_ids = rows.to_vec();
+        end.persisted.user_message_ids = rows.iter().map(|r| Some(format!("m{r}"))).collect();
+    }
+    end
+}
+
+/// The user rows: (text, stored row, stored message's id).
+fn stored_user_rows(rig: &mut Rig) -> Vec<(String, Option<usize>, Option<String>)> {
+    rig.read(|m, _| {
+        m.rows()
+            .iter()
+            .filter_map(|r| match &r.kind {
+                RowKind::User {
+                    text,
+                    row,
+                    message_id,
+                    ..
+                } => Some((
+                    text.to_string(),
+                    *row,
+                    message_id.as_ref().map(ToString::to_string),
+                )),
+                _ => None,
+            })
+            .collect()
+    })
+}
+
+/// CP11.7: Retry deletes from the row it names, so a row is given its own stored message or none.
+#[core::prelude::v1::test]
+fn a_turns_end_gives_its_messages_to_the_rows_that_show_them() {
+    let started = |id: &str| CoreEvent::TurnStarted {
+        session_id: "s".into(),
+        admission_id: id.into(),
+    };
+    // The prompt and a steer, both shown: each takes its own.
+    let mut rig = empty_rig();
+    rig.model(|m, _| m.expect_prompt("a", "the prompt"));
+    rig.emit(started("a"));
+    rig.model(|m, cx| m.show_user_now("a steer", cx));
+    rig.emit(turn_ended(&[5, 7]));
+    assert_eq!(
+        stored_user_rows(&mut rig),
+        [
+            ("the prompt".into(), Some(5), Some("m5".into())),
+            ("a steer".into(), Some(7), Some("m7".into())),
+        ]
+    );
+    let key = footer_key(&mut rig);
+    let named = rig.read(|m, _| match &m.rows()[m.index_of(key).unwrap()].kind {
+        RowKind::Footer(f) => (f.user_row, f.user_message_id.clone()),
+        _ => (None, None),
+    });
+    assert_eq!(named, (Some(5), Some("m5".into())), "the footer's Retry");
+    // A prompt queued before this view of the thread was made is not shown: the steer is not
+    // taken for it (its Retry would send the prompt again and drop the turn).
+    let mut rig = empty_rig();
+    rig.emit(started("another view's"));
+    rig.model(|m, cx| m.show_user_now("a steer", cx));
+    rig.emit(turn_ended(&[5, 7]));
+    assert_eq!(stored_user_rows(&mut rig), [("a steer".into(), None, None)]);
+}
+
 #[core::prelude::v1::test]
 fn a_turn_with_nothing_changed_has_a_footer_without_the_files_card() {
     let mut rig = empty_rig();

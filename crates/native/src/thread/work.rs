@@ -261,6 +261,8 @@ pub struct Footer {
     /// the turn is not stored (a replay).
     pub user_row: Option<usize>,
     pub last_row: Option<usize>,
+    /// The typed prompt's own id: what Retry checks `user_row` against (`athena_core::RetryShown`).
+    pub user_message_id: Option<String>,
     /// A Retry or Branch is being done: the buttons wait.
     pub busy: bool,
 }
@@ -282,6 +284,7 @@ impl Footer {
             elapsed_ms,
             user_row,
             last_row,
+            user_message_id: None,
             busy: false,
         }
     }

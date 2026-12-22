@@ -6,14 +6,21 @@
 //!
 //! Every write edits the file's JSON in place: keys this version does not know are kept.
 //!
+//! An endpoint's id is made once (from its first name, `-2` when taken) and stays the key in every
+//! file, so it says nothing once the endpoint is renamed: a person is shown the endpoint's name
+//! ([`EndpointNames`]). The names endpoints were last saved or removed under are kept beside
+//! `config.json` (`endpoint-names.json`), for the pages that still hold a removed endpoint's id.
+//!
 //! Athena speaks the Chat Completions API only. (An `api_mode` input that refused the others was
 //! the retired web page's; no front end sends one, and it was removed on 2026-12-10.)
 //!
 //! Typed inputs and outputs and [`EndpointError`].
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use athena_runtime::ProviderConfig;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::providers::{
@@ -162,6 +169,139 @@ pub fn list(data_dir: &Path) -> EndpointList {
             .iter()
             .map(|p| endpoint(p, &settings))
             .collect(),
+    }
+}
+
+/// The names endpoints were last saved or removed under, by id, in the data folder.
+const NAMES_FILE: &str = "endpoint-names.json";
+
+/// What a person knows an endpoint by.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct KnownEndpoint {
+    name: String,
+    /// The host of its URL, to tell two endpoints of one name apart.
+    #[serde(default)]
+    host: String,
+}
+
+/// The names to show endpoint ids by: the configured endpoints' as they are now, removed ones' as
+/// last known, and the id itself for one this folder never knew.
+#[derive(Debug, Clone, Default)]
+pub struct EndpointNames {
+    known: BTreeMap<String, KnownEndpoint>,
+    configured: BTreeSet<String>,
+}
+
+impl EndpointNames {
+    /// From `config.json` and `endpoint-names.json`. Blocking.
+    pub fn load(data_dir: &Path) -> Self {
+        let mut known = read_names(data_dir).unwrap_or_default();
+        let mut configured = BTreeSet::new();
+        for provider in Settings::load(data_dir).providers {
+            configured.insert(provider.id.clone());
+            known.insert(provider.id, known_as(&provider.name, &provider.base_url));
+        }
+        Self { known, configured }
+    }
+
+    /// What to call the endpoint `id`.
+    pub fn name(&self, id: &str) -> String {
+        self.known
+            .get(id)
+            .filter(|k| !k.name.trim().is_empty())
+            .map_or_else(|| id.to_string(), |k| k.name.clone())
+    }
+
+    /// Every id that has a name here, with it.
+    pub fn all(&self) -> BTreeMap<String, String> {
+        self.known
+            .keys()
+            .map(|id| (id.clone(), self.name(id)))
+            .collect()
+    }
+
+    /// What tells `id` from another endpoint of the same name, among the configured ones and
+    /// `shown` (the other ids on the same page): its host, with its id when the hosts are the same
+    /// too (one server, two keys). `None` when no other has the name.
+    pub fn told_apart<'a>(
+        &'a self,
+        id: &str,
+        shown: impl IntoIterator<Item = &'a str>,
+    ) -> Option<String> {
+        let name = self.name(id);
+        let namesakes: Vec<&str> = shown
+            .into_iter()
+            .chain(self.configured.iter().map(String::as_str))
+            .filter(|other| *other != id && self.name(other) == name)
+            .collect();
+        if namesakes.is_empty() {
+            return None;
+        }
+        let host = |id: &str| self.known.get(id).map_or("", |k| k.host.as_str());
+        let mine = host(id);
+        Some(if mine.is_empty() {
+            format!("id {id}")
+        } else if namesakes.iter().any(|other| host(other) == mine) {
+            format!("{mine}, id {id}")
+        } else {
+            mine.to_string()
+        })
+    }
+}
+
+fn known_as(name: &str, base_url: &str) -> KnownEndpoint {
+    KnownEndpoint {
+        name: name.to_string(),
+        host: host_of(base_url),
+    }
+}
+
+/// The host (and port) of a base URL, without any user name or key written into it.
+fn host_of(base_url: &str) -> String {
+    let rest = base_url
+        .split_once("://")
+        .map_or(base_url, |(_, rest)| rest);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host)
+        .to_string()
+}
+
+/// `endpoint-names.json`; `None` when it is there but cannot be read (then it is not written over).
+fn read_names(data_dir: &Path) -> Option<BTreeMap<String, KnownEndpoint>> {
+    let bytes = match std::fs::read(data_dir.join(NAMES_FILE)) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(BTreeMap::new()),
+        Err(e) => {
+            tracing::warn!("reading {NAMES_FILE}: {e}");
+            return None;
+        }
+    };
+    serde_json::from_slice(&bytes)
+        .map_err(|e| tracing::warn!("{NAMES_FILE} could not be read ({e}); it is left as it is"))
+        .ok()
+}
+
+/// Notes what `id` is called now. A name that cannot be noted costs only that: the save or the
+/// removal it goes with stands. Call it with [`crate::config_file::lock`] held.
+fn remember(data_dir: &Path, id: &str, name: &str, base_url: &str) {
+    let Some(mut names) = read_names(data_dir) else {
+        return;
+    };
+    if id.is_empty() || name.trim().is_empty() {
+        return;
+    }
+    let known = known_as(name, base_url);
+    if names.get(id) == Some(&known) {
+        return;
+    }
+    names.insert(id.to_string(), known);
+    let written = serde_json::to_vec_pretty(&names)
+        .map_err(anyhow::Error::from)
+        .and_then(|bytes| crate::project_data::write_atomic(&data_dir.join(NAMES_FILE), &bytes));
+    if let Err(e) = written {
+        tracing::warn!("noting the endpoint's name: {e:#}");
     }
 }
 
@@ -314,6 +454,7 @@ pub fn save(data_dir: &Path, input: &EndpointInput) -> Result<String, EndpointEr
     }
     config.insert("providers".into(), json!(providers));
     write_config(data_dir, &config)?;
+    remember(data_dir, &id, &name, base_url.trim_end_matches('/'));
     drop(guard);
     if input.make_default {
         let model = if model.is_empty() {
@@ -340,13 +481,14 @@ pub async fn delete(data_dir: &Path, id: &str) -> Result<(), EndpointError> {
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
-        let before = providers.len();
-        providers.retain(|p| p["id"] != id);
-        if providers.len() == before {
+        let Some(removed) = providers.iter().find(|p| p["id"] == id).cloned() else {
             return Err(EndpointError::NotFound(format!("No endpoint {id}.")));
-        }
+        };
+        providers.retain(|p| p["id"] != id);
         config.insert("providers".into(), json!(providers));
         write_config(data_dir, &config)?;
+        let text = |key: &str| removed[key].as_str().unwrap_or_default();
+        remember(data_dir, id, text("name"), text("base_url"));
     }
     let _ = store_key(id, None);
     // The default moves to the first endpoint left, with a model it serves.
@@ -825,5 +967,37 @@ mod tests {
         assert_eq!(new_id("OpenRouter", &taken), "openrouter-2");
         assert_eq!(new_id("LM Studio (local)", &taken), "lm-studio-local");
         assert_eq!(new_id("!!!", &taken), "endpoint");
+    }
+
+    #[test]
+    fn a_host_is_told_without_what_is_typed_before_it() {
+        for (url, host) in [
+            ("https://openrouter.ai/api/v1", "openrouter.ai"),
+            ("http://localhost:11434/v1", "localhost:11434"),
+            (
+                "https://user:sk-secret@host.example:8443/v1?x=1",
+                "host.example:8443",
+            ),
+            ("host.example", "host.example"),
+        ] {
+            assert_eq!(host_of(url), host, "{url}");
+        }
+    }
+
+    #[test]
+    fn a_broken_names_file_is_left_as_it_is_and_names_nothing() {
+        let dir = athena_testdir::tempdir().unwrap();
+        let path = dir.path().join(NAMES_FILE);
+        std::fs::write(&path, "{ not json").unwrap();
+        remember(dir.path(), "athena-test-x", "X", "http://x.invalid/v1");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ not json");
+        let names = EndpointNames::load(dir.path());
+        assert_eq!(names.name("athena-test-x"), "athena-test-x");
+        // A readable one keeps what it held beside the new name.
+        std::fs::write(&path, r#"{"athena-test-old": {"name": "Old"}}"#).unwrap();
+        remember(dir.path(), "athena-test-x", "X", "http://x.invalid/v1");
+        let names = EndpointNames::load(dir.path());
+        assert_eq!(names.name("athena-test-old"), "Old");
+        assert_eq!(names.name("athena-test-x"), "X");
     }
 }

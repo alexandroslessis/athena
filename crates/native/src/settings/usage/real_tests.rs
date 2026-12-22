@@ -6,12 +6,14 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use athena_core::Core;
+use athena_core::endpoints::{self, EndpointInput};
 use athena_llm::conversation::token_usage::{ProviderUsage, Usage};
 use athena_llm::observer::Purpose;
 use athena_runtime::RuntimeConfig;
 
 use super::super::api::SettingsApi;
 use super::super::backend::CoreSettings;
+use super::page;
 
 struct World {
     core: Arc<Core>,
@@ -129,4 +131,101 @@ fn an_empty_store_reads_as_an_empty_report() {
     assert!(report.per_day.is_empty() && report.per_model.is_empty());
     assert!(report.per_purpose.is_empty() && report.quotas.is_empty());
     assert_eq!(report.days, athena_core::usage::REPORT_DAYS);
+}
+
+/// The quota rows of the page: (title, second line).
+fn quota_lines(api: &CoreSettings) -> Vec<(String, String)> {
+    let report = api.usage().unwrap();
+    let now_ms = now_secs() * 1000;
+    page(Some(&Ok(report)), now_ms)
+        .into_iter()
+        .filter(|group| group.id == "quotas")
+        .flat_map(|group| group.rows)
+        .map(|row| (row.title, row.description))
+        .collect()
+}
+
+/// CP11.7: the page says what an endpoint is called now, not its id (made from its first name).
+/// The names are this test's own, so no key in the user's Credential Manager is ever named.
+#[test]
+fn the_quota_rows_name_their_endpoints_as_they_are_called_now() {
+    let w = world();
+    let save = |id: &str, name: &str, base_url: &str| {
+        endpoints::save(
+            &w.dir,
+            &EndpointInput {
+                id: id.into(),
+                name: name.into(),
+                base_url: base_url.into(),
+                ..EndpointInput::default()
+            },
+        )
+        .unwrap()
+    };
+    let (first, second) = (
+        "http://one.athena.invalid:8080/v1",
+        "https://two.athena.invalid/v1",
+    );
+    let one = save("", "Athena Test One", first);
+    let two = save("", "Athena Test Two", second);
+    let ledger = w.core.runtime().ledger();
+    let now = now_secs();
+    for id in [&one, &two] {
+        ledger.record_at(id, Purpose::Main, now);
+        ledger.set_limit(id, Some(50));
+    }
+    ledger.flush_blocking();
+    let titles = || -> Vec<String> { quota_lines(&w.api).into_iter().map(|r| r.0).collect() };
+    assert_eq!(titles(), ["Athena Test One", "Athena Test Two"]);
+
+    // The two swap names: the ids (and what is counted under them) stay, the rows follow.
+    save(&one, "Athena Test Two", first);
+    save(&two, "Athena Test One", second);
+    assert_eq!(titles(), ["Athena Test Two", "Athena Test One"]);
+    let report = w.api.usage().unwrap();
+    let ids: Vec<&str> = report.quotas.iter().map(|q| q.provider.as_str()).collect();
+    assert_eq!(ids, [one.as_str(), two.as_str()]);
+
+    // One name twice: the host says which is which.
+    save(&one, "Athena Test Twin", first);
+    save(&two, "Athena Test Twin", second);
+    let lines = quota_lines(&w.api);
+    assert_eq!(
+        (lines[0].0.as_str(), lines[1].0.as_str()),
+        ("Athena Test Twin", "Athena Test Twin")
+    );
+    assert!(
+        lines[0]
+            .1
+            .starts_with("one.athena.invalid:8080 · Resets in "),
+        "{lines:?}"
+    );
+    assert!(
+        lines[1].1.starts_with("two.athena.invalid · Resets in "),
+        "{lines:?}"
+    );
+    // On one server too (one host, two keys), the id is what is left to say.
+    save(
+        &two,
+        "Athena Test Twin",
+        "http://one.athena.invalid:8080/v2",
+    );
+    let lines = quota_lines(&w.api);
+    assert!(
+        lines[1]
+            .1
+            .starts_with(&format!("one.athena.invalid:8080, id {two} · ")),
+        "{lines:?}"
+    );
+
+    // A removed endpoint keeps its last known name, and Settings says it too.
+    save(&two, "Athena Test Gone", second);
+    w._runtime
+        .block_on(endpoints::delete(&w.dir, &two))
+        .unwrap();
+    assert_eq!(titles(), ["Athena Test Twin", "Athena Test Gone"]);
+    let data = w.api.read().unwrap();
+    assert_eq!(data.endpoint_name(&two), "Athena Test Gone");
+    assert_eq!(data.endpoint_name(&one), "Athena Test Twin");
+    assert_eq!(data.endpoint_name("never-known"), "never-known");
 }

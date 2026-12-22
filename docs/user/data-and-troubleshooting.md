@@ -13,6 +13,7 @@ folder, set the environment variable `ATHENA_HOME` to it before starting Athena.
 |---|---|
 | Threads and their messages | `sessions.db` |
 | Endpoints, default model, side-job models | `config.json` |
+| What each endpoint was last called (for one you removed) | `endpoint-names.json` |
 | The other settings | `desktop-config.json` |
 | Window, panels, theme, text size, drafts, the open tabs | `native-ui.json` |
 | The Python environment you picked per project, and the ones you added | `python-envs.json` |

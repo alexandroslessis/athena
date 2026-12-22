@@ -272,7 +272,7 @@ pub fn thousands(n: u64) -> String {
 pub struct HeaderInfo {
     /// The folder the thread works in (the store's `cwd`).
     pub cwd: String,
-    /// The model and the endpoint the thread talks to, as stored (empty: none chosen).
+    /// The model the thread talks to, as stored, and its endpoint by name (empty: none chosen).
     pub model: String,
     pub provider: String,
     /// The thread is in the archive (the list leaves archived threads out, so only a thread

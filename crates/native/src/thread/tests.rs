@@ -15,7 +15,7 @@ use gpui_kit::{
     AnyWindowHandle, AppContext as _, ClipboardItem, Entity, HeadlessAppContext, InputEvent as _,
     MouseButton, Point, ScrollDelta, ScrollEvent, Window, point, px, size, test::TestEventExt as _,
 };
-use athena_core::CoreEvent;
+use athena_core::{CoreEvent, RetryShown};
 
 use super::data::{HistoryItem, PAGE};
 use super::model::{Body, Mark, RowKind};
@@ -1169,6 +1169,12 @@ fn the_core_backend_reads_a_stored_thread_a_page_at_a_time() {
     assert!(
         matches!(&last.items[59], HistoryItem::TurnFooter { files, user_row: Some(_), last_row: Some(_) } if files.is_empty())
     );
+    // A footer's prompt is known by its id though the page doesn't hold it (a turn longer than a
+    // page): the footer's Retry is checked too (CP11.7).
+    let footer = backend.history(&record.id, None, 1).unwrap();
+    assert!(matches!(&footer.items[..], [HistoryItem::TurnFooter { user_row: Some(141), .. }]));
+    assert_eq!(footer.message_ids.get(&141), last.message_ids.get(&141));
+    assert!(footer.message_ids.contains_key(&141));
     let first = backend.history(&record.id, Some(PAGE), PAGE).unwrap();
     assert_eq!(first.start, 0);
     match &first.items[..3] {
@@ -1200,14 +1206,26 @@ fn the_core_backend_reads_a_stored_thread_a_page_at_a_time() {
     // Retry: a row that is not a typed prompt is refused and nothing is cut.
     let stored =
         |core: &athena_core::Core| core.runtime().store().load_messages(&record.id).unwrap();
+    // Each page carries its prompts' stored ids, by row (what Retry checks the row against).
+    let ids = stored(&core);
+    assert_eq!(first.message_ids.get(&1), ids[0].id.as_ref());
+    assert_eq!(last.message_ids.get(&141), ids[140].id.as_ref());
     assert!(
-        backend.retry(&record.id, 142, None).is_err(),
+        last.message_ids.keys().all(|row| *row > 100),
+        "only the page's own"
+    );
+    assert!(
+        backend
+            .retry(&record.id, 142, RetryShown::default())
+            .is_err(),
         "row 142 is a reply"
     );
     assert_eq!(stored(&core).len(), 142);
     // With no provider to send it to, the retry is refused before anything is cut (a rewind
     // followed by a failed send would have lost the turn).
-    let refused = backend.retry(&record.id, 141, None).unwrap_err();
+    let refused = backend
+        .retry(&record.id, 141, RetryShown::default())
+        .unwrap_err();
     assert!(refused.contains("Nothing was changed"), "{refused}");
     assert_eq!(stored(&core).len(), 142);
     // The newest prompt (row 141, "q69"): the conversation is cut before it and it is sent
@@ -1215,7 +1233,9 @@ fn the_core_backend_reads_a_stored_thread_a_page_at_a_time() {
     // prompt is stored again).
     let sending =
         CoreBackend::new(core.clone()).with_dev_provider(Some("http://127.0.0.1:9/v1".into()));
-    sending.retry(&record.id, 141, None).unwrap();
+    sending
+        .retry(&record.id, 141, RetryShown::default())
+        .unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     while core.is_live(&record.id) && std::time::Instant::now() < deadline {
         std::thread::sleep(std::time::Duration::from_millis(50));

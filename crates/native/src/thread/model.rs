@@ -46,7 +46,7 @@ use gpui_kit::{
 };
 
 use super::scroller::TimelineScroller;
-use athena_core::{CoreEvent, Outcome};
+use athena_core::{CoreEvent, Outcome, RetryShown};
 use serde_json::Value;
 use tokio::sync::mpsc;
 
@@ -153,6 +153,25 @@ pub fn plain_preview(text: &str, max: usize) -> String {
     out
 }
 
+/// The page's stored message ids, given to its prompts' rows and its footers (what Retry checks
+/// against).
+fn with_message_ids(mut rows: Vec<Row>, ids: &HashMap<usize, String>) -> Vec<Row> {
+    for row in &mut rows {
+        match &mut row.kind {
+            RowKind::User {
+                row: Some(at),
+                message_id,
+                ..
+            } => *message_id = ids.get(at).map(|id| id.clone().into()),
+            RowKind::Footer(footer) => {
+                footer.user_message_id = footer.user_row.and_then(|at| ids.get(&at).cloned());
+            }
+            _ => {}
+        }
+    }
+    rows
+}
+
 /// What a row shows.
 pub enum RowKind {
     User {
@@ -163,6 +182,9 @@ pub enum RowKind {
         /// The stored message (`transcript` row id): what Retry names. A prompt just sent has
         /// none until its turn ends.
         row: Option<usize>,
+        /// That message's own id: what Retry checks the row against (`athena_core::RetryShown`),
+        /// as a row id is a position and can come to hold another message. Known once the row is.
+        message_id: Option<SharedString>,
         /// A long message ([`folds`]) the user opened with "Show more".
         expanded: bool,
     },
@@ -299,6 +321,10 @@ struct LiveTurn {
     /// The user's rows shown during the turn (its prompt, steers), in order: their stored row
     /// ids arrive with its end.
     users: Vec<u64>,
+    /// The first of `users` is the turn's prompt. Not so when the turn was not seen to start, or
+    /// its prompt was queued by a view of the thread that is gone: a steer would then be given the
+    /// prompt's stored row.
+    prompt_shown: bool,
     /// Tool call ids to their rows.
     tools: HashMap<String, u64>,
     /// The work group the next tool call joins: the last row, while nothing came between.
@@ -1053,7 +1079,7 @@ impl ThreadModel {
         self.loading_older = false;
         match load {
             Load::First | Load::Older => {
-                let mut rows = self.rows_of(&page.items);
+                let mut rows = with_message_ids(self.rows_of(&page.items), &page.message_ids);
                 self.start = page.start;
                 // A run of tool calls cut by the page's edge is one group: the page's last group
                 // joins the first group of the rows already here.
@@ -1092,14 +1118,15 @@ impl ThreadModel {
                     // them, stay (finding 33: the whole list used to be replaced and scrolled to
                     // the end, under a reader who was reading above).
                     Some((from, at)) => {
-                        let turn = self.rows_of(&page.items[at..]);
+                        let turn =
+                            with_message_ids(self.rows_of(&page.items[at..]), &page.message_ids);
                         let count = turn.len();
                         self.rows.splice(from..keep_from, turn);
                         self.scroller
                             .update(cx, |list, cx| list.splice(from..keep_from, count, cx));
                     }
                     None => {
-                        let rows = self.rows_of(&page.items);
+                        let rows = with_message_ids(self.rows_of(&page.items), &page.message_ids);
                         self.start = page.start;
                         let kept = self.rows.split_off(keep_from);
                         self.rows = rows;
@@ -1223,6 +1250,8 @@ impl ThreadModel {
                     images: images.iter().filter_map(Thumb::from_attachment).collect(),
                     files: files.clone(),
                     row: *row,
+                    // Given by `with_message_ids` (the page knows them, the item doesn't).
+                    message_id: None,
                     expanded: row.is_some_and(|r| self.expanded_rows.contains(&r)),
                 },
                 Some(*at_ms),
@@ -1616,10 +1645,21 @@ impl ThreadModel {
         let Some(row) = self.footer_rows(key, true) else {
             return;
         };
+        // The footer's own: a compaction leaves the rows above with the numbers they had.
+        let message_id = self.row_mut(key).and_then(|(_, row)| match &row.kind {
+            RowKind::Footer(footer) => footer.user_message_id.clone(),
+            _ => None,
+        });
         let (backend, session) = (self.backend.clone(), self.session.clone());
         cx.spawn(async move |this, cx| {
             let done = cx
-                .background_spawn(async move { backend.retry(&session, row, None) })
+                .background_spawn(async move {
+                    let shown = RetryShown {
+                        message_id: message_id.as_deref(),
+                        text: None,
+                    };
+                    backend.retry(&session, row, shown)
+                })
                 .await;
             let _ = this.update(cx, |this, cx| match done {
                 Ok(()) => this.restart(cx),
@@ -1710,13 +1750,14 @@ impl ThreadModel {
         };
         let RowKind::User {
             row: Some(row),
+            ref message_id,
             ref text,
             ..
         } = self.rows[ix].kind
         else {
             return;
         };
-        let shown = text.to_string();
+        let (message_id, text) = (message_id.clone(), text.to_string());
         self.retry_ask = None;
         self.retrying = true;
         // The rows after the message go now; they come back if the core refuses.
@@ -1731,7 +1772,13 @@ impl ThreadModel {
         let (backend, session) = (self.backend.clone(), self.session.clone());
         cx.spawn(async move |this, cx| {
             let done = cx
-                .background_spawn(async move { backend.retry(&session, row, Some(&shown)) })
+                .background_spawn(async move {
+                    let shown = RetryShown {
+                        message_id: message_id.as_deref(),
+                        text: Some(&text),
+                    };
+                    backend.retry(&session, row, shown)
+                })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 // On success `retrying` ends when the new turn starts (`TurnStarted`).
@@ -2485,6 +2532,7 @@ impl ThreadModel {
                 images: Vec::new(),
                 files: Vec::new(),
                 row: None,
+                message_id: None,
                 expanded: false,
             },
             Some(now),
@@ -2569,6 +2617,7 @@ impl ThreadModel {
                 images: images.iter().filter_map(Thumb::from_attachment).collect(),
                 files,
                 row: None,
+                message_id: None,
                 expanded: false,
             },
             Some(now_ms),
@@ -2669,12 +2718,22 @@ impl ThreadModel {
                     && self.phase == ThreadPhase::Ready
                 {
                     self.show_user_with(&prompt.text, prompt.images, prompt.files, now_ms, cx);
+                    if let Some(live) = &mut self.live {
+                        live.prompt_shown = true;
+                    }
                 }
                 // A retried message is this turn's prompt: it is on screen already.
                 if let Some(key) = self.retried.take() {
                     self.retrying = false;
+                    // The turn stores it again, as a new message: the old id goes.
+                    if let Some(ix) = self.index_of(key)
+                        && let RowKind::User { message_id, .. } = &mut self.rows[ix].kind
+                    {
+                        *message_id = None;
+                    }
                     if let Some(live) = &mut self.live {
                         live.users.push(key);
+                        live.prompt_shown = true;
                     }
                 }
             }
@@ -2841,13 +2900,19 @@ impl ThreadModel {
                 let users = self
                     .live
                     .as_ref()
+                    .filter(|live| live.prompt_shown)
                     .map(|live| live.users.clone())
                     .unwrap_or_default();
-                for (key, stored) in users.into_iter().zip(&end.persisted.user_row_ids) {
+                let stored = users.into_iter().zip(&end.persisted.user_row_ids);
+                for (at, (key, stored)) in stored.enumerate() {
                     if let Some(ix) = self.index_of(key)
-                        && let RowKind::User { row, .. } = &mut self.rows[ix].kind
+                        && let RowKind::User {
+                            row, message_id, ..
+                        } = &mut self.rows[ix].kind
                     {
                         *row = Some(*stored);
+                        let id = end.persisted.user_message_ids.get(at).cloned().flatten();
+                        *message_id = id.map(Into::into);
                     }
                 }
                 // The streamed rows stay as they are: no copy, no parse.
@@ -3175,13 +3240,15 @@ impl ThreadModel {
                 cards.extend(group.entries.iter().map(|e| &e.card));
             }
         }
-        Footer::new(
+        let mut footer = Footer::new(
             changed_files(cards),
             live.and_then(|l| l.usage),
             live.map(|l| now_ms.saturating_sub(l.started_ms).max(0) as u64),
             end.persisted.user_row_ids.first().copied(),
             end.persisted.final_assistant_row_id,
-        )
+        );
+        footer.user_message_id = end.persisted.user_message_ids.first().cloned().flatten();
+        footer
     }
 
     /// Replays a recorded turn as if it arrived now, one event every
@@ -3195,6 +3262,7 @@ impl ThreadModel {
                 images: Vec::new(),
                 files: Vec::new(),
                 row: None,
+                message_id: None,
                 expanded: false,
             },
             Some(now),

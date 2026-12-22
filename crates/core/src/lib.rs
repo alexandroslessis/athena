@@ -100,7 +100,7 @@ pub use lock::{AppLock, LockError};
 pub use questions::{APPROVAL_CHOICES, Ask, OpenQuestion};
 pub use sessions::{Branch, BranchError, BranchPoint, BranchRequest, NewSession, SessionSummary};
 pub use turns::{
-    NoHooks, Outcome, SubmitError, SubmitTurn, Submitted, Truncate, TurnEnd, TurnHooks,
+    NoHooks, Outcome, RetryShown, SubmitError, SubmitTurn, Submitted, Truncate, TurnEnd, TurnHooks,
     TurnSettings,
 };
 

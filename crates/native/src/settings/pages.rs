@@ -541,8 +541,13 @@ fn endpoint_form(draft: &Draft) -> Vec<RowSpec> {
 
 // --- Models -------------------------------------------------------------------------------------
 
-/// The select's options for the models, `provider/model` as the value.
-pub fn model_options(models: &[ModelOpt], keep: Option<&str>) -> Vec<Opt> {
+/// The select's options for the models, `provider/model` as the value; `name` is what to call an
+/// endpoint the list doesn't have the value's model on.
+pub fn model_options(
+    models: &[ModelOpt],
+    keep: Option<&str>,
+    name: impl Fn(&str) -> String,
+) -> Vec<Opt> {
     let mut options: Vec<Opt> = models
         .iter()
         .map(|m| {
@@ -556,7 +561,11 @@ pub fn model_options(models: &[ModelOpt], keep: Option<&str>) -> Vec<Opt> {
     if let Some(value) = keep.filter(|v| !v.is_empty() && !v.ends_with('/'))
         && !options.iter().any(|o| o.value == value)
     {
-        options.insert(0, Opt::new(value, value.replacen('/', "  ·  ", 1)));
+        let label = match value.split_once('/') {
+            Some((provider, model)) => format!("{model}  ·  {}", name(provider)),
+            None => value.to_string(),
+        };
+        options.insert(0, Opt::new(value, label));
     }
     options
 }
@@ -571,6 +580,7 @@ pub fn split_model(value: &str) -> Option<(String, String)> {
 
 fn models(ctx: &Ctx) -> Vec<GroupSpec> {
     let data = ctx.data;
+    let name = |id: &str| data.endpoint_name(id);
     let main = format!("{}/{}", data.current.provider, data.current.model);
     let loading = match ctx.models_error {
         Some(why) => Some(format!("Could not list the endpoints' models: {why}")),
@@ -578,7 +588,7 @@ fn models(ctx: &Ctx) -> Vec<GroupSpec> {
     };
     let mut main_row = RowSpec::new("model.default", "Default model")
         .describe("The model new threads start with. A thread keeps the model it has until you pick another in its composer.")
-        .select(model_options(ctx.models, Some(&main)), &main, "Choose a model")
+        .select(model_options(ctx.models, Some(&main), name), &main, "Choose a model")
         .keywords("main provider endpoint");
     if let Some(note) = loading {
         main_row = main_row.note(note);
@@ -591,7 +601,7 @@ fn models(ctx: &Ctx) -> Vec<GroupSpec> {
             format!("{}/{}", task.provider, task.model)
         };
         let mut options = vec![Opt::new("auto", "Same as the default model")];
-        options.extend(model_options(ctx.models, Some(&value)));
+        options.extend(model_options(ctx.models, Some(&value), name));
         let (title, description) = match task.label {
             Some((title, description)) => (title.to_string(), description.to_string()),
             None => aux_label(task.slot),
@@ -631,7 +641,11 @@ fn models(ctx: &Ctx) -> Vec<GroupSpec> {
     for (at, entry) in data.fallbacks.iter().enumerate() {
         let value = format!("{}/{}", entry.provider, entry.model);
         let mut row = RowSpec::new(format!("fb.{at}"), format!("Fallback {}", at + 1))
-            .select(model_options(ctx.models, Some(&value)), &value, "Choose a model")
+            .select(
+                model_options(ctx.models, Some(&value), name),
+                &value,
+                "Choose a model",
+            )
             .keywords("fallback chain quota");
         if let Some(why) = &entry.warning {
             row = row.badge("Not used", Tone::Warn).note(format!("Not used: {why}"));
@@ -664,12 +678,7 @@ fn models(ctx: &Ctx) -> Vec<GroupSpec> {
 /// about, and a way to decide about another.
 fn vision_rows(ctx: &Ctx) -> Vec<RowSpec> {
     let data = ctx.data;
-    let endpoint = |id: &str| {
-        data.endpoints
-            .iter()
-            .find(|e| e.id == id)
-            .map_or_else(|| id.to_string(), |e| e.name.clone())
-    };
+    let endpoint = |id: &str| data.endpoint_name(id);
     let mut rows: Vec<RowSpec> = data
         .vision
         .iter()
@@ -696,7 +705,7 @@ fn vision_rows(ctx: &Ctx) -> Vec<RowSpec> {
             }
         })
         .collect();
-    let mut options = model_options(ctx.models, None);
+    let mut options = model_options(ctx.models, None, endpoint);
     options.retain(|o| {
         !data
             .vision
@@ -750,13 +759,7 @@ pub fn context_models(
 /// own, a number field each (empty is Auto, whose value is the placeholder), and a way to set one
 /// for another model.
 fn context_rows(ctx: &Ctx) -> Vec<RowSpec> {
-    let endpoint = |id: &str| {
-        ctx.data
-            .endpoints
-            .iter()
-            .find(|e| e.id == id)
-            .map_or_else(|| id.to_string(), |e| e.name.clone())
-    };
+    let endpoint = |id: &str| ctx.data.endpoint_name(id);
     let tokens = athena_core::endpoints::thousands;
     let shown = context_models(ctx.data, ctx.context_added);
     let mut rows: Vec<RowSpec> = shown
@@ -787,7 +790,7 @@ fn context_rows(ctx: &Ctx) -> Vec<RowSpec> {
             }
         })
         .collect();
-    let mut options = model_options(ctx.models, None);
+    let mut options = model_options(ctx.models, None, endpoint);
     options.retain(|o| !shown.iter().any(|(p, m, ..)| o.value == format!("{p}/{m}")));
     rows.push(
         RowSpec::new("ctx.add", "Another model")
@@ -1239,11 +1242,20 @@ mod tests {
             provider_name: "A".into(),
             model: "m1".into(),
         }];
-        assert_eq!(model_options(&models, Some("a/m1")).len(), 1);
-        let with = model_options(&models, Some("b/gone"));
+        // The id is the value; a person reads the name.
+        let name = |id: &str| {
+            if id == "b" {
+                "Bee".to_string()
+            } else {
+                id.to_string()
+            }
+        };
+        assert_eq!(model_options(&models, Some("a/m1"), name).len(), 1);
+        let with = model_options(&models, Some("b/gone"), name);
         assert_eq!(with.len(), 2);
         assert_eq!(with[0].value, "b/gone");
-        assert_eq!(model_options(&models, Some("/")).len(), 1);
+        assert_eq!(with[0].label, "gone  ·  Bee");
+        assert_eq!(model_options(&models, Some("/"), name).len(), 1);
         assert_eq!(split_model("openrouter/anthropic/claude"), Some(("openrouter".into(), "anthropic/claude".into())));
         assert_eq!(split_model("nomodel"), None);
     }

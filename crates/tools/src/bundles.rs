@@ -282,11 +282,15 @@ fn load_bundle(path: &Path) -> Option<Bundle> {
 pub fn describe_bundle_invocation(text: &str) -> Option<(String, String)> {
     let rest = text.strip_prefix("[IMPORTANT: The user has invoked the \"")?;
     let (name, rest) = rest.split_once("\" skill bundle")?;
-    let header = rest.split("\n\n[").next().unwrap_or_default();
+    // The header ends where the first skill's block begins; the instruction is its last part and
+    // runs to there, over as many lines as the user typed.
+    let header = rest
+        .split("\n\n[Loaded as part of the \"")
+        .next()
+        .unwrap_or_default();
     let instruction = header
-        .lines()
-        .find_map(|line| line.strip_prefix("User instruction: "))
-        .unwrap_or_default()
+        .split_once("\n\nUser instruction: ")
+        .map_or("", |(_, instruction)| instruction)
         .to_string();
     Some((slugify(name), instruction))
 }
@@ -335,6 +339,20 @@ mod tests {
         assert_eq!(
             describe_bundle_invocation(&message),
             Some(("release-day".to_string(), "go".to_string()))
+        );
+        // An instruction of several lines, blank ones and `[` included, is read back whole, so
+        // the thread shows the command as it was typed.
+        let typed = "go\n\n[then] stop";
+        let message = store.bundle_message("release-day", typed).unwrap();
+        assert_eq!(
+            describe_bundle_invocation(&message),
+            Some(("release-day".to_string(), typed.to_string()))
+        );
+        // Without one there is none.
+        let message = store.bundle_message("release-day", "  ").unwrap();
+        assert_eq!(
+            describe_bundle_invocation(&message),
+            Some(("release-day".to_string(), String::new()))
         );
     }
 

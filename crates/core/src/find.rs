@@ -121,18 +121,14 @@ pub fn shown_messages(messages: &[Message], cwd: Option<&Path>) -> Vec<Shown> {
         }
         match message.speaker {
             Speaker::User => {
-                let mut text = message.text;
-                // As the timeline shows a prompt (`show_typed` in the app's backend): the files
-                // attached as chips, not the lines naming them.
-                if let Some(stored) = message
+                // As the timeline shows a prompt: the files attached as chips, not the lines
+                // naming them, a command as the command.
+                let text = message
                     .row_id
                     .checked_sub(1)
                     .and_then(|ix| messages.get(ix))
-                    && let Some(typed) = athena_tools::references::typed_text(stored)
-                {
-                    let (shown, _) = crate::attachments::sent_prompt(cwd, typed);
-                    text = crate::commands::typed_command(&shown).unwrap_or(shown);
-                }
+                    .map(|stored| transcript::shown_prompt(stored, cwd).text)
+                    .unwrap_or(message.text);
                 turn = Some(message.row_id);
                 reply = 0;
                 out.push(Shown {

@@ -14,6 +14,7 @@
 //! line suffixes), `TimelineWorkEntryRow.tsx` (reasoning: "Thought"), `MessagesTimeline.tsx`
 //! (`Worked for 2.8s`: the duration's spelling).
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use athena_core::transcript::{Entry, Speaker};
@@ -99,6 +100,9 @@ pub struct HistoryPage {
     pub start: usize,
     /// How many items the whole history has.
     pub total: usize,
+    /// The stored messages' ids of the prompts the page shows or its footers name, by row: what
+    /// Retry checks a row against.
+    pub message_ids: HashMap<usize, String>,
 }
 
 impl HistoryPage {
@@ -116,6 +120,7 @@ pub fn page(all: &[HistoryItem], before: Option<usize>, limit: usize) -> History
         items: all[start..end].to_vec(),
         start,
         total: all.len(),
+        message_ids: HashMap::new(),
     }
 }
 

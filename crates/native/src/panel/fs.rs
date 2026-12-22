@@ -18,7 +18,7 @@
 //! on the asked path and on what it resolves to, and the app's data folder is kept out
 //! ([`keep_out`]). A file is opened once and the handle is checked (a disk file, its final path
 //! still inside: [`read_file`]), so a swap after the checks changes nothing that is read; the read
-//! is bounded. Nothing here opens, runs or writes anything else.
+//! is bounded. Nothing here opens or writes anything else, and the one program run is git (below).
 //!
 //! **What git ignores:** the `.gitignore` files from the repository's top (the nearest folder with
 //! a `.git`, else `root`) down to the folder listed, and `.git/info/exclude`, evaluated deepest
@@ -26,13 +26,22 @@
 //! one Ripgrep and the runtime's tools use). Not read: the user's global excludes file. An ignored
 //! folder is listed on demand (it can hold a hundred thousand entries, so a listing is cut at
 //! [`LIST_LIMIT`]) and everything in it counts as ignored. The finder's index leaves ignored
-//! folders alone altogether.
+//! files and folders out.
+//!
+//! **What git tracks is not ignored** (as git has it): a file it tracks although a pattern matches
+//! (a force-added `build/config.mk`), and the folders that lead to it, are neither marked nor left
+//! out; the rest of such a folder stays ignored. The patterns alone cannot say which those are, so
+//! git is asked ([`athena_core::git::tracked_files`], a `git ls-files` that writes nothing), and
+//! only when a pattern matched something. A nested repository's commits count, unless the project
+//! leaves the whole repository out ([`left_out`]).
 //!
 //! t3code: `apps/web/src/components/files/FileBrowserPanel.tsx` + `useDirectoryEntries.ts` (a
 //! folder's entries on demand, ignored folders dimmed and not expanded by "expand all"),
 //! `ProjectFilePicker.logic.ts` and `projectFilesQueryState.ts` (the finder's result cap),
 //! `FilePreviewPanel.tsx` (large and binary files), `decodeImagePreview.ts` (images).
 
+use std::cell::OnceCell;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use athena_core::files;
@@ -304,6 +313,95 @@ fn inside_ignored(root: &Path, dir: &Path) -> bool {
         })
 }
 
+// --- what git tracks all the same -----------------------------------------------------------------
+
+/// A name as it is compared: Git for Windows ignores case, and its index can keep another one than
+/// the disk.
+fn folded(path: &str) -> String {
+    if cfg!(windows) {
+        path.to_lowercase()
+    } else {
+        path.to_string()
+    }
+}
+
+/// What git tracks below a folder although the patterns may match it: those files and the folders
+/// that lead to them, relative to the folder.
+#[derive(Default)]
+struct Committed(HashSet<String>);
+
+impl Committed {
+    /// Asks git, in the innermost repository `dir` is in.
+    ///
+    /// Git is asked at the repository's top and the answer cut down to `dir` here: run in a
+    /// folder, it matches that folder's path case and all, and the disk's case can differ from
+    /// the index's.
+    fn read(dir: &Path) -> Self {
+        let Some(top) = dir
+            .ancestors()
+            .find(|a| std::fs::symlink_metadata(a.join(".git")).is_ok())
+        else {
+            return Self::default();
+        };
+        let mut below = folded(&dir.strip_prefix(top).map(rel_string).unwrap_or_default());
+        if !below.is_empty() {
+            below.push('/');
+        }
+        let mut paths = HashSet::new();
+        for file in athena_core::git::tracked_files(&plain(top)) {
+            let file = folded(&file);
+            let Some(file) = file.strip_prefix(&below) else {
+                continue;
+            };
+            // The deepest folder first: when it is known, so are the ones above it.
+            for (at, _) in file.rmatch_indices('/') {
+                if paths.contains(&file[..at]) {
+                    break;
+                }
+                paths.insert(file[..at].to_string());
+            }
+            paths.insert(file.to_string());
+        }
+        Self(paths)
+    }
+
+    fn has(&self, path: &str) -> bool {
+        self.0.contains(&folded(path))
+    }
+}
+
+/// The repositories inside `root` that `dir` is in or is (the folders with a `.git`; `root`'s own
+/// is not one of them), innermost first.
+fn nested_repos<'a>(root: &'a Path, dir: &'a Path) -> impl Iterator<Item = &'a Path> {
+    dir.ancestors()
+        .take_while(move |a| *a != root && a.starts_with(root))
+        // `symlink_metadata`: a `.git` that is a link is seen, not followed.
+        .filter(|a| std::fs::symlink_metadata(a.join(".git")).is_ok())
+}
+
+/// Whether the project leaves a nested repository out altogether: a pattern ignores its folder and
+/// the repository around it tracks nothing there. Its own commits do not bring it back.
+fn left_out(root: &Path, repo: &Path) -> bool {
+    if !inside_ignored(root, repo) {
+        return false;
+    }
+    let (Some(parent), Some(name)) = (repo.parent(), repo.file_name()) else {
+        return false;
+    };
+    !Committed::read(parent).has(&name.to_string_lossy())
+}
+
+/// Takes the mark off the entries of `dir` that git tracks, or that lead to a file it tracks.
+fn unmark_committed(root: &Path, dir: &Path, entries: &mut [Entry]) {
+    if !entries.iter().any(|e| e.ignored) || nested_repos(root, dir).any(|r| left_out(root, r)) {
+        return;
+    }
+    let committed = Committed::read(dir);
+    for entry in entries.iter_mut().filter(|e| e.ignored) {
+        entry.ignored = !committed.has(&entry.name);
+    }
+}
+
 // --- a folder's entries ---------------------------------------------------------------------------
 
 /// One entry of a folder.
@@ -311,7 +409,7 @@ fn inside_ignored(root: &Path, dir: &Path) -> bool {
 pub struct Entry {
     pub name: String,
     pub dir: bool,
-    /// Git ignores it (or a folder above it).
+    /// Git ignores it (or a folder above it): a pattern matches and nothing of it is tracked.
     pub ignored: bool,
     /// A symbolic link or a junction.
     pub link: bool,
@@ -402,6 +500,7 @@ pub fn list_dir(root: &Path, rel: &str, inherit_ignored: bool) -> Result<Listing
             escapes,
         });
     }
+    unmark_committed(&at.root, &at.abs, &mut entries);
     entries.sort_by_cached_key(|e| (!e.dir, e.name.to_lowercase()));
     let hidden = entries.len().saturating_sub(LIST_LIMIT);
     entries.truncate(LIST_LIMIT);
@@ -779,13 +878,57 @@ impl Walk<'_> {
     }
 }
 
-fn walk(dir: &Path, prefix: &str, ignores: &mut Ignores, state: &mut Walk<'_>) {
+/// The repository the walk is in.
+struct Repo {
+    /// Its folder, or the project's for the project's own.
+    dir: PathBuf,
+    /// Asked at the first path a pattern matches.
+    committed: OnceCell<Committed>,
+}
+
+impl Repo {
+    fn new(dir: &Path) -> Self {
+        Self {
+            dir: dir.to_path_buf(),
+            committed: OnceCell::new(),
+        }
+    }
+
+    /// Whether git tracks `path`, or a file below it.
+    fn tracks(&self, path: &Path) -> bool {
+        let Ok(rel) = path.strip_prefix(&self.dir) else {
+            return false;
+        };
+        self.committed
+            .get_or_init(|| Committed::read(&self.dir))
+            .has(&rel_string(rel))
+    }
+}
+
+/// `inherited`: `dir` is in an ignored folder (entered for a file git tracks in it), so only what
+/// git tracks is taken from it.
+fn walk(
+    dir: &Path,
+    prefix: &str,
+    inherited: bool,
+    repo: &Repo,
+    ignores: &mut Ignores,
+    state: &mut Walk<'_>,
+) {
     let Ok(read) = std::fs::read_dir(dir) else {
         return;
     };
+    let items: Vec<std::fs::DirEntry> = read.flatten().collect();
+    let own;
+    let repo = if dir != state.root && items.iter().any(|item| item.file_name() == ".git") {
+        own = Repo::new(dir);
+        &own
+    } else {
+        repo
+    };
     let pushed = ignores.enter(dir);
-    let mut folders: Vec<String> = Vec::new();
-    for item in read.flatten() {
+    let mut folders: Vec<(String, bool)> = Vec::new();
+    for item in items {
         if state.stopped {
             break;
         }
@@ -797,16 +940,17 @@ fn walk(dir: &Path, prefix: &str, ignores: &mut Ignores, state: &mut Walk<'_>) {
         }
         let is_dir = kind.is_dir();
         let path = dir.join(&name);
-        if ignores.ignored(&path, is_dir) {
+        let ignored = inherited || ignores.ignored(&path, is_dir);
+        if ignored && !repo.tracks(&path) {
             continue;
         }
         if is_dir {
-            folders.push(name);
+            folders.push((name, ignored));
         } else if !files::is_private(Path::new(&name)) && !odd_name(&name) {
             state.push(format!("{prefix}{name}"));
         }
     }
-    for name in folders {
+    for (name, ignored) in folders {
         if state.stopped {
             break;
         }
@@ -818,6 +962,8 @@ fn walk(dir: &Path, prefix: &str, ignores: &mut Ignores, state: &mut Walk<'_>) {
         walk(
             &dir.join(&name),
             &format!("{prefix}{name}/"),
+            ignored,
+            repo,
             ignores,
             state,
         );
@@ -827,9 +973,9 @@ fn walk(dir: &Path, prefix: &str, ignores: &mut Ignores, state: &mut Walk<'_>) {
     }
 }
 
-/// Every file of `root` that git does not ignore, as relative paths with `/`, handed to `emit` in
-/// batches of [`BATCH`] as the walk goes (so a finder can answer before the walk ends); `emit`
-/// returns `false` to stop. Links, `.git` and credential files are left out.
+/// Every file of `root` that git does not ignore (a tracked one never is), as relative paths with
+/// `/`, handed to `emit` in batches of [`BATCH`] as the walk goes (so a finder can answer before
+/// the walk ends); `emit` returns `false` to stop. Links, `.git` and credential files are left out.
 pub fn index_files(
     root: &Path,
     limit: usize,
@@ -850,7 +996,8 @@ pub fn index_files(
         truncated: false,
         root: at.root.clone(),
     };
-    walk(&at.abs, "", &mut ignores, &mut state);
+    let repo = Repo::new(&at.abs);
+    walk(&at.abs, "", false, &repo, &mut ignores, &mut state);
     if !state.refused {
         state.flush();
     }
@@ -1016,6 +1163,239 @@ pub(crate) mod tests {
         .unwrap();
         assert!(!seen.iter().any(|p| p == "noise.log"));
         assert_eq!(summary.files, seen.len());
+    }
+
+    /// Runs git for a test, with an identity of its own.
+    pub(crate) fn git(dir: &Path, args: &[&str]) {
+        let mut all = vec![
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "advice.addEmbeddedRepo=false",
+        ];
+        all.extend(args);
+        assert!(athena_core::git::git(dir, &all).0, "git {args:?}");
+    }
+
+    /// Each entry of a folder and whether it is marked ignored.
+    fn marks(root: &Path, rel: &str, inherit: bool) -> Vec<(String, bool)> {
+        list_dir(root, rel, inherit)
+            .unwrap()
+            .entries
+            .into_iter()
+            .map(|e| (e.name, e.ignored))
+            .collect()
+    }
+
+    fn marked(entries: &[(&str, bool)]) -> Vec<(String, bool)> {
+        entries.iter().map(|(n, i)| (n.to_string(), *i)).collect()
+    }
+
+    fn found(root: &Path) -> Vec<String> {
+        let mut all = Vec::new();
+        index_files(root, INDEX_LIMIT, &mut |batch| {
+            all.extend(batch);
+            true
+        })
+        .unwrap();
+        all.sort();
+        all
+    }
+
+    #[core::prelude::v1::test]
+    fn a_committed_file_is_not_ignored_and_neither_are_the_folders_that_lead_to_it() {
+        let dir = athena_testdir::tempdir().unwrap();
+        let root = dir.path();
+        write(root, ".gitignore", "build/\n*.log\n");
+        for file in [
+            "build/config.mk",
+            "build/é dir/a b [1].txt",
+            "build/junk.o",
+            "build/out/x.o",
+            "keep.log",
+            "noise.log",
+        ] {
+            write(root, file, "x");
+        }
+        git(root, &["init", "-q"]);
+        // Before anything is tracked the patterns decide.
+        assert_eq!(
+            marks(root, "", false),
+            marked(&[
+                ("build", true),
+                (".gitignore", false),
+                ("keep.log", true),
+                ("noise.log", true),
+            ])
+        );
+        git(
+            root,
+            &[
+                "add",
+                "-f",
+                "build/config.mk",
+                "build/é dir/a b [1].txt",
+                "keep.log",
+            ],
+        );
+        assert_eq!(
+            marks(root, "", false),
+            marked(&[
+                ("build", false),
+                (".gitignore", false),
+                ("keep.log", false),
+                ("noise.log", true),
+            ])
+        );
+        let build = marked(&[
+            ("out", true),
+            ("é dir", false),
+            ("config.mk", false),
+            ("junk.o", true),
+        ]);
+        assert_eq!(marks(root, "build", false), build);
+        assert_eq!(
+            marks(root, "build", true),
+            build,
+            "whatever the tree had it as"
+        );
+        assert_eq!(
+            marks(root, "build/é dir", false),
+            marked(&[("a b [1].txt", false)])
+        );
+        assert_eq!(marks(root, "build/out", false), marked(&[("x.o", true)]));
+        assert_eq!(
+            found(root),
+            [
+                ".gitignore",
+                "build/config.mk",
+                "build/é dir/a b [1].txt",
+                "keep.log"
+            ]
+        );
+        // The index changes, and the next read has it.
+        git(root, &["rm", "-q", "-r", "--cached", "build"]);
+        assert_eq!(marks(root, "", false)[0], ("build".to_string(), true));
+        assert_eq!(found(root), [".gitignore", "keep.log"]);
+    }
+
+    #[core::prelude::v1::test]
+    fn a_project_inside_a_repository_keeps_the_committed_files_of_its_folder() {
+        let dir = athena_testdir::tempdir().unwrap();
+        let root = dir.path();
+        write(root, ".gitignore", "dist/\n");
+        write(root, "app/dist/keep.js", "x");
+        write(root, "app/dist/made.js", "x");
+        write(root, "other/dist/elsewhere.js", "x");
+        git(root, &["init", "-q"]);
+        git(
+            root,
+            &["add", "-f", "app/dist/keep.js", "other/dist/elsewhere.js"],
+        );
+        let app = root.join("app");
+        assert_eq!(marks(&app, "", false), marked(&[("dist", false)]));
+        assert_eq!(
+            marks(&app, "dist", false),
+            marked(&[("keep.js", false), ("made.js", true)])
+        );
+        assert_eq!(found(&app), ["dist/keep.js"]);
+    }
+
+    #[cfg(windows)]
+    #[core::prelude::v1::test]
+    fn a_committed_file_is_known_in_whatever_case_the_disk_has_it() {
+        let dir = athena_testdir::tempdir().unwrap();
+        let root = dir.path();
+        write(root, ".gitignore", "gen/\n");
+        write(root, "Gen/Config.mk", "x");
+        git(root, &["init", "-q"]);
+        git(root, &["add", "-f", "Gen/Config.mk"]);
+        std::fs::rename(root.join("Gen/Config.mk"), root.join("Gen/config.mk")).unwrap();
+        std::fs::rename(root.join("Gen"), root.join("gen")).unwrap();
+        assert_eq!(marks(root, "", false)[0], ("gen".to_string(), false));
+        assert_eq!(marks(root, "gen", false), marked(&[("config.mk", false)]));
+        assert_eq!(found(root), [".gitignore", "gen/config.mk"]);
+        // A repository made where case counts: git's own rules no longer match the folder, the
+        // app's still do, and the file is tracked all the same.
+        git(root, &["config", "core.ignorecase", "false"]);
+        assert_eq!(marks(root, "", false)[0], ("gen".to_string(), false));
+        assert_eq!(found(root), [".gitignore", "gen/config.mk"]);
+    }
+
+    #[core::prelude::v1::test]
+    fn a_nested_repositorys_commits_count_unless_the_project_leaves_it_out() {
+        let dir = athena_testdir::tempdir().unwrap();
+        let root = dir.path();
+        // The project: it ignores logs, a clone folder, and a folder it force-added all the same.
+        write(root, ".gitignore", "*.log\nexternal/\ndep/\n");
+        git(root, &["init", "-q"]);
+        let tool = root.join("libs/tool");
+        write(&tool, ".gitignore", "out/\n");
+        for file in ["kept.log", "noise.log", "out/made.txt", "out/junk.txt"] {
+            write(&tool, file, "x");
+        }
+        git(&tool, &["init", "-q"]);
+        git(&tool, &["add", "-f", "kept.log", "out/made.txt"]);
+        let clone = root.join("external/clone");
+        write(&clone, "a.rs", "x");
+        write(&clone, "e.log", "x");
+        git(&clone, &["init", "-q"]);
+        git(&clone, &["add", "-f", "a.rs", "e.log"]);
+        let dep = root.join("dep");
+        write(&dep, "b.log", "x");
+        write(&dep, "c.log", "x");
+        git(&dep, &["init", "-q"]);
+        git(&dep, &["add", "-f", "b.log"]);
+        git(&dep, &["commit", "-q", "-m", "one"]);
+        git(root, &["add", "-f", "dep"]);
+
+        // A repository the project reads: its own commits, whichever rules match them.
+        assert_eq!(
+            marks(root, "libs/tool", false),
+            marked(&[
+                ("out", false),
+                (".gitignore", false),
+                ("kept.log", false),
+                ("noise.log", true),
+            ])
+        );
+        assert_eq!(
+            marks(root, "libs/tool/out", false),
+            marked(&[("junk.txt", true), ("made.txt", false)])
+        );
+        // One the project ignores altogether stays ignored, its committed files with it.
+        assert_eq!(
+            marks(root, "", false),
+            marked(&[
+                ("dep", false),
+                ("external", true),
+                ("libs", false),
+                (".gitignore", false),
+            ])
+        );
+        assert_eq!(
+            marks(root, "external/clone", false),
+            marked(&[("a.rs", true), ("e.log", true)])
+        );
+        // One the project tracks (a submodule's link) although a pattern matches its folder.
+        assert_eq!(
+            marks(root, "dep", false),
+            marked(&[("b.log", false), ("c.log", true)])
+        );
+        assert_eq!(
+            found(root),
+            [
+                ".gitignore",
+                "dep/b.log",
+                "libs/tool/.gitignore",
+                "libs/tool/kept.log",
+                "libs/tool/out/made.txt",
+            ]
+        );
     }
 
     #[core::prelude::v1::test]

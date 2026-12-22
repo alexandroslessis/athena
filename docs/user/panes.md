@@ -34,9 +34,12 @@ colours; pictures show as pictures. From a file you can **Copy contents**, **Cop
 **Hidden and ignored files.** Files and folders whose name starts with a dot (`.github`, `.env`,
 `.ruff_cache`) are left out of the tree, and so is what your `.gitignore` hides (`target`,
 `node_modules`...). The eye button in the tab's toolbar, **Show hidden and ignored files**, brings
-them back (the ignored ones dimmed) and hides them again; Athena remembers your choice. A file you
-open by a link or **Go to file**, or that the agent opens, is always shown in the tree, with the
-folders above it. `@` in the message box finds dot-files and ignored files too.
+them back (the ignored ones dimmed) and hides them again; Athena remembers your choice. A file that
+git tracks is not ignored, even when a `.gitignore` pattern matches it (one added with
+`git add -f`): it and the folders that lead to it are listed like any other, and the rest of such a
+folder stays hidden. A file you open by a link or **Go to file**, or that the agent opens, is always
+shown in the tree, with the folders above it. `@` in the message box finds dot-files and ignored
+files too.
 
 **The right-click menu.** Right-click a file or folder, or the empty part of the list (the
 project's own folder):

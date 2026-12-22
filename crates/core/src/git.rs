@@ -158,6 +158,35 @@ pub fn git_line(cwd: &Path, args: &[&str]) -> String {
     }
 }
 
+/// How long a file list waits for [`tracked_files`]: it is drawn without the answer after that.
+const TRACKED_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The files git tracks below `dir`, relative to it with `/`. The repository is the innermost one
+/// `dir` is in. Empty outside a repository, without `git`, or when it does not answer in time.
+/// Blocking.
+///
+/// All of them, not only the ones an ignore rule matches (`--ignored`): for that git tries its
+/// rules on every tracked file, which took 2.7 s in a repository of 100,000 files against 0.13 s.
+pub fn tracked_files(dir: &Path) -> Vec<String> {
+    // No `.git` on the way up: no child process to start.
+    if !dir
+        .ancestors()
+        .any(|a| std::fs::symlink_metadata(a.join(".git")).is_ok())
+    {
+        return Vec::new();
+    }
+    // `core.fsmonitor` names a program in the repository's own config; a file list runs none.
+    let args = ["-c", "core.fsmonitor=false", "ls-files", "-z", "--cached"];
+    match git_timed(dir, &args, TRACKED_TIMEOUT) {
+        Ok((true, out)) => out
+            .split('\0')
+            .filter(|file| !file.is_empty())
+            .map(str::to_string)
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
 /// What is checked out in a folder (the line under the native composer, CP8.7; ours).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Head {
@@ -757,6 +786,47 @@ pub fn repo_status(cwd: &Path) -> Option<RepoStatus> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_tracked_files_of_a_folder_are_named_relative_to_it() {
+        let dir = athena_testdir::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("build/é dir")).unwrap();
+        for file in [
+            "build/config.mk",
+            "build/é dir/a b.txt",
+            "build/junk.o",
+            "plain.rs",
+        ] {
+            std::fs::write(root.join(file), "x").unwrap();
+        }
+        std::fs::write(root.join(".gitignore"), "build/\n").unwrap();
+        // Outside a repository there is nothing to ask.
+        assert!(tracked_files(root).is_empty());
+        assert!(git(root, &["init", "-q"]).0);
+        assert!(
+            git(
+                root,
+                &[
+                    "add",
+                    "-f",
+                    "plain.rs",
+                    "build/config.mk",
+                    "build/é dir/a b.txt"
+                ]
+            )
+            .0
+        );
+        assert_eq!(
+            tracked_files(root),
+            ["build/config.mk", "build/é dir/a b.txt", "plain.rs"]
+        );
+        // From a folder: its own files only, named from there.
+        assert_eq!(
+            tracked_files(&root.join("build")),
+            ["config.mk", "é dir/a b.txt"]
+        );
+    }
 
     #[test]
     fn a_hung_child_is_killed_at_the_limit() {

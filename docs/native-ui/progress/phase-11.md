@@ -2153,3 +2153,74 @@ pixels as the images the visual check called expected.
 Tests: `cargo build --workspace --locked` ok; `athena` 1063 passed, 4 ignored; `check.ps1`: all ok with
 the accepted snapshots. `athena_core` and the shared crates are unchanged, so their suites and
 `athena-acp` were not run. Not run: clippy, `a11y-check.ps1`, the live checks, the installer.
+
+### Follow-up: committed ignored files stay visible
+Model: Sonnet 5.6, effort high (subagent)
+
+The user's decision on GAPS 3.20 (now removed): a file git tracks although a `.gitignore` pattern
+matches it is not ignored. It and the folders that lead to it are neither hidden nor dimmed; the
+untracked rest of an ignored folder stays hidden until the eye is on.
+
+**What changed**
+
+- `athena_core::git::tracked_files` (new): `git ls-files -z --cached` through the usual runner
+  (no window, 10 s limit), with `core.fsmonitor=false`. No child process outside a repository. The app asks it at the
+  repository's top: run in a folder, git matches that folder's path case and all, so a folder
+  renamed in case only on disk got no answer.
+- `panel/fs.rs`: a folder listing takes the mark off what git tracks, asking only when a pattern
+  matched an entry. **Go to file** follows the same rule (it left these files out; 3.20 said it
+  showed them). Both already run on the background executor; nothing is cached, so an index change
+  shows at the next read (refresh, the window coming forward, a turn's end, a branch switch).
+- A nested repository: its own tracked files count. One the project ignores and tracks nothing of
+  stays ignored whole, its own commits included.
+- `@` is unchanged (it already listed tracked files first). `docs/user/panes.md`, FEATURES.
+
+**Tests:** `athena_core` (names relative to the folder, spaced and non-ASCII, outside a
+repository); `fs.rs` (an ignored folder with tracked files, the index changing, a project in a
+subfolder, the disk's case differing from the index's, nested repositories: read, left out,
+tracked as a gitlink); the panel (`git add -f`, then refresh). Not a repository and a `.git` git
+refuses: the existing `fs.rs` tests.
+
+`cargo build --workspace --locked`: ok. `cargo test -p athena_core`: 326 passed, 2 ignored.
+`scripts/native/check.ps1`: all ok (`athena` 1068 passed, 4 ignored; no snapshot differs, none accepted).
+`athena-acp` was not run: it lists no files through either change (`athena_core` only gained a
+function).
+
+**For the reviewer**
+
+- The nested-repository rule is my reading; the decision did not name the case.
+- Git runs once per listed folder that has a matched entry (a refresh lists each open folder). Measured
+  in the review below. If it fails or passes 10 s, the patterns alone decide, as before.
+- Expanding a nested repository's folder runs git in it.
+- The dot-file rule is separate: a tracked `.keep` in `build/` shows `build`, which then says it has
+  only hidden or ignored files.
+- "Tracked" is the index: staged but uncommitted counts, and a tracked file deleted from disk still
+  keeps its folder unmarked.
+- Under a force-added submodule that a pattern matches, its new untracked files stay hidden.
+- `fs.rs` and `git.rs` were not run through rustfmt whole (not clean at the base).
+
+**Checklist for the user** (rebuild and restart first): in a repository, add `-f` a file inside an
+ignored folder; on the **Files** tab press refresh: the folder and the file show, not dimmed, and the
+eye adds the rest of the folder dimmed. **Go to file** finds the file.
+
+### Follow-up review (Opus 5.6)
+
+Verdict: passes, with one fix.
+
+- **Fixed: the cost of asking git.** The listing used `ls-files --ignored --exclude-standard`, for
+  which git tries its rules on every tracked file: 2.7 s a call in a made repository of 100,000 files
+  (over the 10 s limit, 40 s, when the files were not on disk). The plain tracked list takes 0.13 s
+  there and says the same, since only entries a pattern matched are looked up in it. It also no longer
+  depends on git's `core.ignorecase` agreeing with the app's patterns (test added), and the nested
+  repository's special case is gone.
+- **Not cached, on purpose.** One 0.13 s call per listed folder with a matched entry, on the background
+  executor, is acceptable, and a cache would need the index file watched (linked worktrees and
+  submodules keep theirs elsewhere).
+- Checked and left: git runs with fixed arguments, no fsmonitor and no index write (so no hook);
+  errors, no git and a refused repository fall back to the patterns; late answers are dropped by the
+  panel's generation; views go through the backend seam.
+
+`cargo build --workspace --locked`: ok. `cargo test -p athena_core`: 326 passed, 2 ignored, on the
+second run; in the first `usage_counts_generation_speed_and_the_quota` failed (no quota), then passed
+three times alone. This change does not touch it.
+`athena` 1068 passed, 4 ignored; `athena-acp` 158 passed; `check.ps1`: all ok, no snapshot differs.

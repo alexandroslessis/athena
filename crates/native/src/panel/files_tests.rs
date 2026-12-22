@@ -364,6 +364,56 @@ fn a_real_folders_gitignore_files_shape_the_tree() {
     drop(dir);
 }
 
+#[core::prelude::v1::test]
+fn a_file_committed_although_ignored_is_in_the_tree_from_the_next_refresh() {
+    use super::fs::tests::git;
+    let dir = athena_testdir::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("build")).unwrap();
+    for (file, text) in [
+        (".gitignore", "build/\n"),
+        ("build/config.mk", ""),
+        ("build/junk.o", ""),
+        ("main.rs", ""),
+    ] {
+        std::fs::write(root.join(file), text).unwrap();
+    }
+    git(root, &["init", "-q"]);
+    let mut rig = files_rig(MEDIUM);
+    rig.backend.project().source = Source::Disk(root.to_path_buf());
+    go_files(&mut rig);
+    assert_eq!(rows(&mut rig), ["main.rs"]);
+    git(root, &["add", "-f", "build/config.mk"]);
+    rig.click("files-refresh");
+    assert_eq!(rows(&mut rig), ["build", "main.rs"]);
+    click_row(&mut rig, "build");
+    assert_eq!(rows(&mut rig), ["build", "  config.mk", "main.rs"]);
+    // The eye brings the rest of the folder, dimmed; the folder and the file are not.
+    rig.click("files-hidden");
+    let files = files_panel(&mut rig);
+    let flags: Vec<(String, bool)> = rig.cx.update(|cx| {
+        files
+            .read(cx)
+            .tree()
+            .rows()
+            .iter()
+            .map(|r| (r.path.clone(), r.ignored))
+            .collect()
+    });
+    assert_eq!(
+        flags,
+        [
+            ("build".to_string(), false),
+            ("build/config.mk".to_string(), false),
+            ("build/junk.o".to_string(), true),
+            (".gitignore".to_string(), false),
+            ("main.rs".to_string(), false),
+        ]
+    );
+    drop(rig);
+    drop(dir);
+}
+
 // --- the file view -----------------------------------------------------------------------------------
 
 #[core::prelude::v1::test]

@@ -1,8 +1,8 @@
 # Diff and files
 
 The right panel (`Ctrl+Alt+B`, or its button in the title bar) shows the thread's folder two
-ways: **Diff** and **Files**. The **+** at the end of its tab strip ("Open a
-surface") offers both. Drag the panel's edge to make it wider; Athena remembers the size.
+ways: **Diff** and **Files**, the two tabs at its top. Drag the panel's edge to make it wider;
+Athena remembers the size.
 
 ## Diff: what changed
 

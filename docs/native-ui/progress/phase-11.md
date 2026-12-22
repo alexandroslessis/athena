@@ -1432,6 +1432,7 @@ Model: Sonnet 5.6, effort high (subagent)
 - The "+" chooser now offers only Files and Diff, which are always in the strip, so it does
   nothing the strip does not. Kept because the plan removes only the terminal's entry; removing
   the button and chooser is a small follow-up if wanted. `Tabs` lost `close` and `activate`.
+  (Removed since: see the follow-up below.)
 - Judgements beyond the plan's list, all "served only them": `Shell::Cmd` / `of_program`, the
   theme tokens and `players`, `/terminal`.
 - `design::panel::Edge::Top` is now used only by the gallery's `panel` story. Left in.
@@ -1447,7 +1448,7 @@ Rebuild and restart your app first.
 1. The title bar has Settings, Usage, a divider and the right panel toggle (and details with a
    thread open): no bottom drawer button.
 2. Press `Ctrl+J`, ``Ctrl+` `` and `Alt+F12`: nothing happens.
-3. Open the right panel: **Diff** and **Files** only; **+** offers Files and Diff.
+3. Open the right panel: **Diff** and **Files** only, with no **+** after them; click each tab.
 4. Right-click a folder in Files: no "Open in terminal".
 5. Type `/term` in the message box: no `terminal` command is offered.
 6. Ask the agent to run `dir`: the command card still runs and shows its output.
@@ -1534,6 +1535,57 @@ Tests: `cargo build --workspace --all-targets --locked` ok; `athena` 1039 passed
 Left for the user:
 
 - **The "+" button and its chooser** offer only Files and Diff, which are always in the strip. The
-  plan removes only the terminal's entry, so they stay; removing them is a small follow-up if wanted.
+  plan removes only the terminal's entry, so they stayed; removed since (the follow-up below).
 - `Edge::Top` of `design::panel` is used only by the gallery now. Kept: a pane's edge is part of the
   design layer, and it costs nothing.
+
+### Follow-up: the panel's "+" is removed
+
+Model: Sonnet 5.6, effort medium (subagent)
+
+The user's decision: the "+" button and its "Open a surface" chooser offered only Files and Diff,
+which are always tabs.
+
+- `panel/mod.rs`: the button, the chooser and its rows, its `F` / `D` / `Esc` keys (they worked only
+  while it had the focus), `Tab::CHOOSER`, `Tab::key`, `toggle_chooser`, `is_choosing`, `choose` and
+  their state are gone; the module header follows. There were no actions, app keys, palette entries,
+  stories of its own, fixtures or tokens.
+- `panel/tests.rs`: the chooser test is now `the_strip_offers_diff_and_files_only` (no "+", a click
+  shows each tab). `docs/user/panes.md` follows; no other doc or the athena skill named the button.
+- `ui_state.rs` is untouched, and neither the tab nor the chooser was ever stored.
+- Tests: `cargo build --workspace --locked` ok; `cargo test -p athena --locked` 1039 passed, 4
+  ignored; `check.ps1` FAILED on the snapshots below only (names and docs checks ok).
+
+Snapshot differences (not accepted), in
+`C:\Users\alexandros\repos\athena-n11\target\claude\snapshots\`, each as `<name>.diff.png` and
+`<name>.actual.png`; in all of them only the "+" after **Files** should be gone:
+
+- `app-frame-t3-light`, `app-frame-t3-dark`, `app-frame-delta`
+- `panel-diff-t3-light`, `-dark`; `panel-diff-divider-t3-light`, `-dark`
+- `panel-files-t3-light`, `-dark`; `panel-files-edit-t3-light`, `-dark`
+
+For the reviewer:
+
+- Diff and Files are still reached by the strip, `Alt+0` / `Alt+1`, "Open diff", file links and the
+  finder; only the strip click has a new assertion here, the rest is covered by the existing tests.
+- A click on **Diff** goes through `show_tab`, as before; the chooser's pick went through
+  `open_diff(None)`.
+- Only three images were looked at (`panel-files-t3-light` actual, `app-frame-t3-light` and
+  `panel-diff-divider-t3-light` diffs); no full visual check.
+
+### Follow-up review (Opus 5.6)
+
+Verdict: **accepted**. One comment in `panel/mod.rs` was rewrapped; nothing else needed a fix.
+
+- **Complete.** No use of the button, the chooser or their names is left in code, tests, scripts, the
+  user guide or the `athena` skill; what still says "chooser" is this note and the plan. `Kbd` and the
+  other design parts it used have other users.
+- **Reachable.** The strip (the new test), `Alt+1` / `Ctrl+Shift+E` and `Alt+0` / `Ctrl+Shift+G`
+  (`workspace_tests.rs`), "Open diff", file links and the finder. A click on **Diff** still reads:
+  `show_tab` makes the tab visible, and `DiffPanel::set_visible` calls `show`.
+- **Old `native-ui.json`.** `ui_state.rs` is unchanged and never stored the tab or the chooser.
+- **Visual check** (by the reviewer): all 11 `.diff.png` opened; in every state only the "+" is gone,
+  with no gap and nothing moved: expected. Those 11 baselines are accepted, no others.
+
+Tests: `cargo build --workspace --locked` ok; `cargo test -p athena --locked` 1039 passed, 4 ignored;
+`scripts/native/check.ps1` all ok.

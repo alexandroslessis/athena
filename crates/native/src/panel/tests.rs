@@ -872,34 +872,24 @@ fn the_tab_model_keeps_diff_first_and_both_tabs_open() {
     assert_eq!(tabs.open(), [Tab::Diff, Tab::Files]);
 }
 
-/// The strip is Diff, Files and "+"; the chooser offers Files then Diff, and there is no terminal
-/// surface any more (CP11.6): `T` does nothing.
+/// The strip is Diff and Files only, with no "+" button, and a click shows each.
 #[core::prelude::v1::test]
-fn the_strip_and_the_chooser_offer_files_and_diff_only() {
+fn the_strip_offers_diff_and_files_only() {
     let mut rig = rig(MEDIUM, &[]);
     let l = rig.layout();
     let mut check = l.check();
     check
-        .same_row("panel-tab-diff", "panel-tab-new")
-        .same_row("panel-tab-files", "panel-tab-new")
-        .inside("panel-tab-new", "panel-tabs");
+        .same_row("panel-tab-diff", "panel-tab-files")
+        .inside("panel-tab-diff", "panel-tabs")
+        .inside("panel-tab-files", "panel-tabs");
     check.assert();
-    assert!(l.get("panel-tab-terminal").is_err());
-    rig.click("panel-tab-new");
-    let l = rig.layout();
-    let mut check = l.check();
-    check
-        .inside("surface-files", "surface-chooser")
-        .inside("surface-diff", "surface-chooser");
-    check.assert();
-    assert!(l.bounds("surface-files").bottom() <= l.bounds("surface-diff").top());
-    assert!(l.get("surface-terminal").is_err());
+    assert!(l.get("panel-tab-new").is_err());
     let right = rig.right();
-    rig.press("t");
-    assert!(rig.cx.update(|cx| right.read(cx).is_choosing()), "no surface has the letter T");
-    rig.press("f");
-    assert!(!rig.cx.update(|cx| right.read(cx).is_choosing()));
-    assert_eq!(rig.cx.update(|cx| right.read(cx).tabs().active()), Tab::Files);
+    for (id, tab) in [("panel-tab-files", Tab::Files), ("panel-tab-diff", Tab::Diff)] {
+        rig.click(id);
+        assert_eq!(rig.cx.update(|cx| right.read(cx).tabs().active()), tab);
+    }
+    assert!(rig.layout().get("diff-panel").is_ok());
 }
 
 // --- big diffs ----------------------------------------------------------------------------------------------

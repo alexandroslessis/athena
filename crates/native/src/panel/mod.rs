@@ -1,8 +1,7 @@
 //! The right panel (Phase 6): a tab strip over the tab that is open. CP6.1 builds the strip and the
 //! **Diff** tab ([`diff`]); CP6.2 the **Files** tab ([`files`]: the tree, the file view, the
-//! finder). The strip's "+" button shows t3code's "Open a surface" chooser (Files `F`, Diff `D`)
-//! in place of the tab's body. Diff and Files are always in the strip. (CP6.3's Terminal tab, the
-//! user's own shells, was removed in CP11.6.)
+//! finder). Diff and Files are always in the strip, which therefore has no "+" button. (CP6.3's
+//! Terminal tab, the user's own shells, was removed in CP11.6.)
 //!
 //! What the panel answers (the workspace forwards them):
 //! - **Open diff** ([`crate::thread::OpenDiffTab`], from a file-edit card and the turn footer):
@@ -18,12 +17,10 @@
 //! pl-1.5 pr-2 text-xs` with its icon, the active one on `bg-accent`), `rightPanelStore.ts` (which
 //! tabs are open), `DiffPanelShell.tsx` (the panel under the strip). Reference:
 //! `sidebar-diff.png`, `sidebar-right.png` (the strip: a "Diff" tab with its icon),
-//! `sidebar-filetree.png` (a "Files" tab), `sidebar-right.png` ("Open a surface": a centred
-//! `max-w-xs` list of `h-8` rows, icon, label, `Kbd` letter). Gallery stories: `panel-diff`,
-//! `panel-files`.
+//! `sidebar-filetree.png` (a "Files" tab). Gallery stories: `panel-diff`, `panel-files`.
 //!
-//! Not copied: reordering tabs, closing Diff or Files, the terminal, browser, pull request, device
-//! and side chat surfaces (dropped by the plan).
+//! Not copied: the "+" button and its "Open a surface" chooser, reordering tabs, closing Diff or
+//! Files, the terminal, browser, pull request, device and side chat surfaces.
 
 pub mod backend;
 pub mod data;
@@ -50,8 +47,7 @@ pub mod viewer;
 
 use crate::design::a11y::AccessibleExt as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, FontWeight,
-    SharedString,
+    AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement as _, Render,
     StatefulInteractiveElement as _, Styled as _, Subscription, Window,
     assets::IconName,
@@ -67,7 +63,6 @@ use crate::{
         icons::icon,
         tokens::{radius, text},
     },
-    design::kbd::Kbd,
     dev::ProbeExt as _,
     model::AppModel,
     theme::DesignTheme as _,
@@ -89,9 +84,6 @@ impl Tab {
     /// Every tab the panel has, in strip order.
     pub const ALL: [Tab; 2] = [Tab::Diff, Tab::Files];
 
-    /// What the "+" chooser offers, in its order (t3code's: Files, Diff).
-    pub const CHOOSER: [Tab; 2] = [Tab::Files, Tab::Diff];
-
     pub fn label(self) -> &'static str {
         match self {
             Tab::Diff => "Diff",
@@ -110,14 +102,6 @@ impl Tab {
         match self {
             Tab::Diff => IconName::FileDiff,
             Tab::Files => IconName::Folder,
-        }
-    }
-
-    /// The chooser's letter (t3code's `surfaceShortcutKey`).
-    pub fn key(self) -> &'static str {
-        match self {
-            Tab::Diff => "D",
-            Tab::Files => "F",
         }
     }
 }
@@ -169,9 +153,6 @@ pub struct RightPanel {
     tabs: Tabs,
     diff: Entity<DiffPanel>,
     files: Entity<FilesPanel>,
-    /// The "+" chooser is showing in place of the tab's body.
-    choosing: bool,
-    chooser_focus: FocusHandle,
     thread: Option<Entity<ThreadModel>>,
     visible: bool,
     thread_subscription: Option<Subscription>,
@@ -199,8 +180,6 @@ impl RightPanel {
             tabs: Tabs::default(),
             diff,
             files,
-            choosing: false,
-            chooser_focus: cx.focus_handle(),
             thread: None,
             visible: false,
             thread_subscription: None,
@@ -286,11 +265,10 @@ impl RightPanel {
         self.tabs.active()
     }
 
-    /// Shows `tab` (a click in the strip, the chooser, the keys); its body reads only while the panel
-    /// is on screen.
+    /// Shows `tab` (a click in the strip, the keys); its body reads only while the panel is on
+    /// screen.
     pub fn show_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
         self.tabs.show(tab);
-        self.choosing = false;
         self.apply_visibility(cx);
         cx.notify();
     }
@@ -310,7 +288,6 @@ impl RightPanel {
     /// (a card or the turn footer), scrolled to that file.
     pub fn open_diff(&mut self, path: Option<&str>, cx: &mut Context<Self>) {
         self.tabs.show(Tab::Diff);
-        self.choosing = false;
         self.apply_visibility(cx);
         self.diff.update(cx, |d, cx| {
             if let Some(path) = path {
@@ -330,7 +307,6 @@ impl RightPanel {
         cx: &mut Context<Self>,
     ) {
         self.tabs.show(Tab::Files);
-        self.choosing = false;
         self.apply_visibility(cx);
         self.files
             .update(cx, |f, cx| f.open(&file.path, file.line, window, cx));
@@ -340,7 +316,6 @@ impl RightPanel {
     /// "Diff" in a file's header: the Diff tab on the working tree's changes, at that file.
     pub fn view_diff(&mut self, path: &str, cx: &mut Context<Self>) {
         self.tabs.show(Tab::Diff);
-        self.choosing = false;
         self.apply_visibility(cx);
         self.diff.update(cx, |d, cx| {
             d.set_scope_quietly(Scope::WorkingTree);
@@ -380,143 +355,11 @@ impl RightPanel {
             DiffPanelEvent::ListResized(height) => cx.emit(RightPanelEvent::DiffListResized(*height)),
         }
     }
-
-    // --- the "+" chooser ------------------------------------------------------------------------
-
-    /// The "+" button: shows (or hides) the "Open a surface" chooser.
-    pub fn toggle_chooser(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.choosing = !self.choosing;
-        if self.choosing {
-            window.focus(&self.chooser_focus, cx);
-        }
-        cx.notify();
-    }
-
-    pub fn is_choosing(&self) -> bool {
-        self.choosing
-    }
-
-    /// A pick in the chooser: that tab.
-    pub fn choose(&mut self, tab: Tab, cx: &mut Context<Self>) {
-        self.choosing = false;
-        match tab {
-            Tab::Diff => self.open_diff(None, cx),
-            Tab::Files => self.show_tab(Tab::Files, cx),
-        }
-    }
-
-    fn chooser_key(&mut self, event: &gpui_kit::KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let m = event.keystroke.modifiers;
-        if m.control || m.alt || m.platform {
-            return;
-        }
-        match event.keystroke.key.as_str() {
-            "escape" => {
-                self.choosing = false;
-                cx.notify();
-            }
-            key => {
-                if let Some(tab) = Tab::CHOOSER
-                    .into_iter()
-                    .find(|t| t.key().eq_ignore_ascii_case(key))
-                {
-                    cx.stop_propagation();
-                    self.choose(tab, cx);
-                }
-            }
-        }
-    }
-
-    /// t3code's "Open a surface": a centred list of rows (icon, label, letter).
-    fn chooser(&self, cx: &mut Context<Self>) -> AnyElement {
-        let palette = cx.design_theme().palette;
-        let rows = Tab::CHOOSER.into_iter().map(|tab| {
-            div()
-                .id(SharedString::from(format!("surface-{}", tab.label().to_lowercase())))
-                .control(gpui_kit::Role::Button, tab.label(), palette.ring.hsla())
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .h(px(32.))
-                .px(px(10.))
-                .rounded(radius::LG)
-                .cursor_pointer()
-                .text_size(text::SM.size())
-                .hover(move |s| s.bg(palette.accent.fade(153).hsla()))
-                .on_click(cx.listener(move |this, _, _, cx| this.choose(tab, cx)))
-                .child(icon(tab.icon()).with_size(KitSize::Size(px(16.))))
-                .child(div().flex_1().min_w_0().child(tab.label()))
-                .child(Kbd::new(tab.key()))
-                .probe()
-        });
-        div()
-            .id("surface-chooser")
-            .track_focus(&self.chooser_focus)
-            .on_key_down(cx.listener(Self::chooser_key))
-            .flex()
-            .size_full()
-            .items_center()
-            .justify_center()
-            .px(px(24.))
-            .child(
-                div()
-                    .w_full()
-                    .max_w(px(320.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .child(
-                        div()
-                            .id("surface-chooser-title")
-                            .mb(px(12.))
-                            .text_center()
-                            .text_size(text::SM.size())
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(palette.foreground.hsla())
-                            .child("Open a surface")
-                            .probe(),
-                    )
-                    .children(rows),
-            )
-            .probe()
-            .into_any_element()
-    }
 }
 
-/// The tab strip: a `h-10` row with the tabs left and the "+" button after them (t3code's
-/// `RightPanelTabs`).
-fn tab_strip(
-    panel: &Entity<RightPanel>,
-    tabs: &Tabs,
-    choosing: bool,
-    cx: &App,
-) -> AnyElement {
+/// The tab strip: a `h-10` row with the tabs left (t3code's `RightPanelTabs`).
+fn tab_strip(panel: &Entity<RightPanel>, tabs: &Tabs, cx: &App) -> AnyElement {
     let palette = cx.design_theme().palette;
-    let plus = {
-        let panel = panel.clone();
-        div()
-            .id("panel-tab-new")
-            .control(gpui_kit::Role::Button, "Open a surface", palette.ring.hsla())
-            .flex()
-            .items_center()
-            .justify_center()
-            .size(px(24.))
-            .flex_shrink_0()
-            .rounded(radius::MD)
-            .cursor_pointer()
-            .text_color(palette.muted_foreground.hsla())
-            .when(choosing, |d| {
-                d.bg(palette.accent.hsla())
-                    .text_color(palette.foreground.hsla())
-            })
-            .hover(move |s| s.bg(palette.accent.hsla().opacity(0.6)))
-            .tooltip(|window, cx| {
-                crate::design::tooltip::view("Open a surface".into(), None, window, cx)
-            })
-            .on_click(move |_, window, cx| panel.update(cx, |p, cx| p.toggle_chooser(window, cx)))
-            .child(icon(IconName::Plus).with_size(KitSize::Size(px(14.))))
-            .probe()
-    };
     div()
         .id("panel-tabs")
         .flex()
@@ -529,7 +372,7 @@ fn tab_strip(
         .border_b_1()
         .border_color(palette.border.hsla())
         .children(tabs.open().iter().map(|&tab| {
-            let active = tab == tabs.active() && !choosing;
+            let active = tab == tabs.active();
             let panel = panel.clone();
             let label = tab.label();
             div()
@@ -571,7 +414,6 @@ fn tab_strip(
                 )
                 .probe()
         }))
-        .child(plus)
         .probe()
         .into_any_element()
 }
@@ -579,13 +421,9 @@ fn tab_strip(
 impl Render for RightPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let panel = cx.entity();
-        let body = if self.choosing {
-            self.chooser(cx)
-        } else {
-            match self.tabs.active() {
-                Tab::Diff => self.diff.clone().into_any_element(),
-                Tab::Files => self.files.clone().into_any_element(),
-            }
+        let body = match self.tabs.active() {
+            Tab::Diff => self.diff.clone().into_any_element(),
+            Tab::Files => self.files.clone().into_any_element(),
         };
         div()
             .id("right-body")
@@ -593,7 +431,7 @@ impl Render for RightPanel {
             .flex_col()
             .size_full()
             .min_h_0()
-            .child(tab_strip(&panel, &self.tabs, self.choosing, cx))
+            .child(tab_strip(&panel, &self.tabs, cx))
             .child(div().flex_1().min_h_0().child(body))
             .probe()
     }

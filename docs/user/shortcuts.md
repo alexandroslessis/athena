@@ -73,7 +73,7 @@ With the find bar open (`Ctrl+F`):
 | `Shift+Enter` | A new line |
 | `Ctrl+Enter` | While the agent works: send the message into the running turn now |
 | `@` | Mention a file or folder |
-| `/` | Commands and skills |
+| `/` | Commands and skills at the start of a message; skills anywhere else in it |
 
 ## When the agent asks
 

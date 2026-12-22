@@ -10,6 +10,12 @@
 //! a draft, a copy and the prompt the runtime reads need no other format. A draft saved before
 //! chips existed is plain text and loads as it was.
 //!
+//! A skill's chip is the one that needs more than its text (`/deploy`): the same words pasted from
+//! somewhere are a path or a sentence, and must load nothing. So a text with skill chips travels
+//! as [`Typed`], the text and the names of the skills that are chips in it, through the draft, the
+//! queue, the send and the sent message; [`skill_spans`] says where they stand, by the same rule
+//! the core loads them by.
+//!
 //! The command catalog is the core's (`Core::commands`: the coding commands and the skills and
 //! bundles). The core's reports (`/usage`, `/diff`, ...) run through `Core::run_command` but are
 //! not listed in that catalog (the Tauri page knows them itself), and the app's own commands
@@ -23,6 +29,133 @@
 use std::ops::Range;
 
 use athena_tools::references::{format_value, spans};
+use athena_tools::skill_mentions;
+use serde::{Deserialize, Serialize};
+
+/// A text and the skills that are chips in it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Typed {
+    pub text: String,
+    /// The skills' (and bundles') names, each once.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skills: Vec<String>,
+}
+
+impl Typed {
+    /// `text` with those of `skills` it still names.
+    pub fn new(text: impl Into<String>, skills: &[String]) -> Self {
+        let text = text.into();
+        let mut named: Vec<String> = Vec::new();
+        for (_, name) in skill_spans(&text, skills) {
+            if !named.contains(&name) {
+                named.push(name);
+            }
+        }
+        Self {
+            text,
+            skills: named,
+        }
+    }
+}
+
+impl From<&str> for Typed {
+    fn from(text: &str) -> Self {
+        Self::new(text, &[])
+    }
+}
+
+impl From<String> for Typed {
+    fn from(text: String) -> Self {
+        Self::new(text, &[])
+    }
+}
+
+/// Where `text` names one of `skills` as `/name`, a word of its own: the core's own rule
+/// ([`athena_tools::skill_mentions::named_in`]), so what is drawn as a chip is what is loaded.
+pub fn skill_spans(text: &str, skills: &[String]) -> Vec<(Range<usize>, String)> {
+    skill_mentions::named_in(text, skills)
+}
+
+/// `text` whose skill chips are at `chips` (in order), as it is kept and sent: a chip the user
+/// wrote right up against (`fix/deploy`) gets a space on that side, or its name would no longer be
+/// a word and the skill would not load. What may stand against a name (`/deploy.`) stays there.
+pub fn typed_with_chips(text: &str, chips: &[(Range<usize>, String)]) -> Typed {
+    let names: Vec<String> = chips.iter().map(|(_, name)| name.clone()).collect();
+    let mut out = String::with_capacity(text.len());
+    let mut copied = 0;
+    for (range, _) in chips {
+        if range.start < copied || range.end > text.len() {
+            continue;
+        }
+        out.push_str(&text[copied..range.start]);
+        if !skill_mentions::starts_word(out.chars().next_back()) {
+            out.push(' ');
+        }
+        out.push_str(&text[range.clone()]);
+        if !skill_mentions::ends_word(&text[range.end..]) {
+            out.push(' ');
+        }
+        copied = range.end;
+    }
+    out.push_str(&text[copied..]);
+    Typed::new(out, &names)
+}
+
+/// Moves `ranges` of a text along with an edit of it: `old` and `new` are its lengths before and
+/// after, `cursor` the caret after. What is put inside a range splits it.
+pub fn shift_ranges(ranges: &mut Vec<Range<usize>>, old: usize, new: usize, cursor: usize) {
+    if new > old {
+        let added = new - old;
+        let at = cursor.saturating_sub(added);
+        *ranges = std::mem::take(ranges)
+            .into_iter()
+            .flat_map(|r| {
+                if r.end <= at {
+                    [r, 0..0]
+                } else if r.start >= at {
+                    [r.start + added..r.end + added, 0..0]
+                } else {
+                    [r.start..at, at + added..r.end + added]
+                }
+            })
+            .collect();
+    } else {
+        let gone = old - new;
+        let place = |at: usize| if at <= cursor { at } else { at.saturating_sub(gone).max(cursor) };
+        for r in ranges.iter_mut() {
+            *r = place(r.start)..place(r.end);
+        }
+    }
+    ranges.retain(|r| r.start < r.end);
+}
+
+/// What the clipboard carries beside a copied text: which of its `/name`s are skill chips. Only
+/// this app writes it, so a `/name` from anywhere else stays text when it is pasted.
+#[derive(Serialize, Deserialize)]
+struct CopiedSkills {
+    athena_skills: Vec<String>,
+}
+
+/// `typed` as a clipboard item: its text for every program, its chips for this one.
+pub fn clipboard_item(typed: &Typed) -> gpui_kit::ClipboardItem {
+    if typed.skills.is_empty() {
+        return gpui_kit::ClipboardItem::new_string(typed.text.clone());
+    }
+    gpui_kit::ClipboardItem::new_string_with_json_metadata(
+        typed.text.clone(),
+        CopiedSkills {
+            athena_skills: typed.skills.clone(),
+        },
+    )
+}
+
+/// The skills a clipboard item's text has as chips.
+pub fn copied_skills(item: &gpui_kit::ClipboardItem) -> Vec<String> {
+    item.metadata()
+        .and_then(|m| serde_json::from_str::<CopiedSkills>(m).ok())
+        .map(|copied| copied.athena_skills)
+        .unwrap_or_default()
+}
 
 // --- where the user is typing ----------------------------------------------------------------
 
@@ -32,12 +165,15 @@ pub enum Trigger {
     /// The caret ends a word that starts with `@`: `range` is the word (it is replaced by the
     /// pick), `word` its text (what the core completes).
     Mention { range: Range<usize>, word: String },
-    /// The text starts with `/` and the caret is in that first word: `query` is what follows the
-    /// slash up to the caret.
-    Command { query: String },
-    /// The text starts with `/name` and the caret is past it: the command's arguments are being
-    /// typed (the menu shows their hint).
-    Arguments { name: String },
+    /// The caret is in a word that starts with `/`: `range` is the whole word (it is replaced by
+    /// the pick), `query` what follows the slash up to the caret. `leading`: nothing but white
+    /// space is before it, so it can be a command, which means the whole message; anywhere else
+    /// only a skill can be named.
+    Command {
+        range: Range<usize>,
+        query: String,
+        leading: bool,
+    },
 }
 
 impl Trigger {
@@ -46,14 +182,16 @@ impl Trigger {
     pub fn key(&self) -> (u8, usize) {
         match self {
             Trigger::Mention { range, .. } => (0, range.start),
-            Trigger::Command { .. } => (1, 0),
-            Trigger::Arguments { .. } => (2, 0),
+            Trigger::Command { range, .. } => (1, range.start),
         }
     }
 }
 
 /// The trigger at `cursor` in `text`. `tokens` are the byte ranges of the chips: a caret inside
-/// one, or a word that starts in one, is no trigger.
+/// one, or a word that starts in one, is no trigger. A word starts at the text's start or after
+/// white space (so nothing opens after punctuation, in `a/b` or in `https://`), and a word with
+/// another slash or a backslash in it, before or after the caret, is a path or a comment
+/// (`/home/me`, `//`), not a name.
 pub fn trigger(text: &str, cursor: usize, tokens: &[Range<usize>]) -> Option<Trigger> {
     if cursor > text.len() || !text.is_char_boundary(cursor) {
         return None;
@@ -61,19 +199,9 @@ pub fn trigger(text: &str, cursor: usize, tokens: &[Range<usize>]) -> Option<Tri
     if tokens.iter().any(|t| t.start < cursor && cursor < t.end) {
         return None;
     }
-    if let Some(rest) = text.strip_prefix('/') {
-        let name_end = rest.find(char::is_whitespace).unwrap_or(rest.len());
-        let name = &rest[..name_end];
-        if cursor <= 1 + name_end {
-            return Some(Trigger::Command {
-                query: text[1..cursor.max(1)].to_string(),
-            });
-        }
-        if !name.is_empty() {
-            return Some(Trigger::Arguments {
-                name: name.to_string(),
-            });
-        }
+    // The caret before the first slash: the word it is about to be in.
+    if cursor == 0 {
+        return text.starts_with('/').then(|| trigger(text, 1, tokens)).flatten();
     }
     let before = &text[..cursor];
     let start = before
@@ -82,7 +210,25 @@ pub fn trigger(text: &str, cursor: usize, tokens: &[Range<usize>]) -> Option<Tri
         .find(|(_, c)| c.is_whitespace())
         .map_or(0, |(ix, c)| ix + c.len_utf8());
     let word = &before[start..];
-    if !word.starts_with('@') || tokens.iter().any(|t| t.contains(&start)) {
+    if tokens.iter().any(|t| t.contains(&start)) {
+        return None;
+    }
+    if let Some(query) = word.strip_prefix('/') {
+        let after = &text[cursor..];
+        let mut end = cursor + after.find(char::is_whitespace).unwrap_or(after.len());
+        if let Some(chip) = tokens.iter().map(|t| t.start).filter(|s| *s >= cursor).min() {
+            end = end.min(chip);
+        }
+        if text[start + 1..end].contains(['/', '\\']) {
+            return None;
+        }
+        return Some(Trigger::Command {
+            range: start..end,
+            query: query.to_string(),
+            leading: text[..start].trim().is_empty(),
+        });
+    }
+    if !word.starts_with('@') {
         return None;
     }
     Some(Trigger::Mention {
@@ -212,6 +358,8 @@ fn parent_of(path: &str) -> String {
 pub enum ChipKind {
     File,
     Folder,
+    /// A skill or a bundle: `/deploy`.
+    Skill,
     /// `@diff`, `@staged`, `@git:3`, `@url:https://...`.
     Other,
 }
@@ -247,6 +395,15 @@ impl Chip {
         }
     }
 
+    /// The chip of a skill (or bundle).
+    pub fn skill(name: &str) -> Self {
+        Self {
+            kind: ChipKind::Skill,
+            text: format!("/{name}"),
+            label: name.to_string(),
+        }
+    }
+
     fn directive(text: &str) -> Self {
         Self {
             kind: ChipKind::Other,
@@ -260,6 +417,7 @@ impl Chip {
         let tag = match self.kind {
             ChipKind::File => "file",
             ChipKind::Folder => "folder",
+            ChipKind::Skill => "skill",
             ChipKind::Other => "ref",
         };
         format!("{tag}:{}", self.text)
@@ -270,9 +428,42 @@ impl Chip {
         match id.split(':').next() {
             Some("file") => ChipKind::File,
             Some("folder") => ChipKind::Folder,
+            Some("skill") => ChipKind::Skill,
             _ => ChipKind::Other,
         }
     }
+
+    /// The skill an input token's id names (`skill:/deploy`), `None` for another chip.
+    pub fn skill_of_id(id: &str) -> Option<&str> {
+        id.strip_prefix("skill:/")
+    }
+}
+
+/// Every chip of `typed`, with its range, in order: its references and its skills.
+pub fn chips_of(typed: &Typed) -> Vec<(Range<usize>, Chip)> {
+    let mut chips = reference_chips(&typed.text);
+    for (range, name) in skill_spans(&typed.text, &typed.skills) {
+        // A name inside a quoted path is the path's.
+        if !chips
+            .iter()
+            .any(|(taken, _)| taken.start < range.end && range.start < taken.end)
+        {
+            chips.push((range, Chip::skill(&name)));
+        }
+    }
+    chips.sort_by_key(|(range, _)| range.start);
+    chips
+}
+
+/// The hint for what may follow the command `text` is, while nothing does yet: `text` is one
+/// command of `all` that takes arguments, and a space (`/diff `).
+pub fn pending_hint(text: &str, all: &[CommandSpec]) -> Option<String> {
+    let typed = text.trim_start();
+    let name = typed.trim_end().strip_prefix('/')?;
+    if typed.trim_end() == typed || typed.contains('\n') {
+        return None;
+    }
+    all.iter().find(|c| c.name == name)?.hint.clone()
 }
 
 /// The longest text scanned for references, in bytes.
@@ -358,7 +549,7 @@ pub struct CommandSpec {
     /// Without the slash.
     pub name: String,
     pub description: String,
-    /// What follows the name (`[focus]`), shown while the arguments are typed.
+    /// What follows the name (`[focus]`), shown in muted text after it until something does.
     pub hint: Option<String>,
     pub origin: CommandOrigin,
 }
@@ -571,27 +762,122 @@ mod tests {
     }
 
     #[test]
-    fn a_slash_at_the_start_is_a_command_and_then_its_arguments() {
-        assert_eq!(
-            trigger("/us", 3, &[]),
-            Some(Trigger::Command { query: "us".into() })
-        );
-        assert_eq!(
-            trigger("/", 1, &[]),
-            Some(Trigger::Command { query: "".into() })
-        );
-        assert_eq!(
-            trigger("/diff HEAD~1", 12, &[]),
-            Some(Trigger::Arguments {
-                name: "diff".into()
-            })
-        );
-        // Not at the start: no command menu (but a mention still is one).
-        assert_eq!(trigger("a /us", 5, &[]), None);
+    fn a_slash_that_starts_a_word_is_a_command_at_the_start_and_a_skill_elsewhere() {
+        // (text with the caret at `|`, what the menu is asked: range, query, leading)
+        let table: &[(&str, Option<(Range<usize>, &str, bool)>)] = &[
+            ("/|", Some((0..1, "", true))),
+            ("|/us", Some((0..3, "", true))),
+            ("/us|", Some((0..3, "us", true))),
+            ("/u|s", Some((0..3, "u", true))),
+            ("  /us|", Some((2..5, "us", true))),
+            ("\n/us|", Some((1..4, "us", true))),
+            ("use /de|", Some((4..7, "de", false))),
+            ("use /d|e now", Some((4..7, "d", false))),
+            ("use\n/de|", Some((4..7, "de", false))),
+            ("use\t/|", Some((4..5, "", false))),
+            // The arguments of a command are text like any other.
+            ("/diff HEAD~1|", None),
+            ("/diff |", None),
+            ("/plan with /de|", Some((11..14, "de", false))),
+            // After punctuation, in a path, in a URL, in a comment.
+            ("(/de|", None),
+            ("so,/de|", None),
+            ("a/b|", None),
+            ("a/|", None),
+            ("https://|", None),
+            ("see https://x/y|", None),
+            ("/home/me|", None),
+            ("/ho|me/me", None),
+            ("in /usr/bin|", None),
+            ("//|", None),
+            ("/a\\b|", None),
+        ];
+        for (marked, expected) in table {
+            let cursor = marked.find('|').unwrap();
+            let text = marked.replace('|', "");
+            let expected = expected.clone().map(|(range, query, leading)| Trigger::Command {
+                range,
+                query: query.into(),
+                leading,
+            });
+            assert_eq!(trigger(&text, cursor, &[]), expected, "{marked}");
+        }
+        // A mention in a command's arguments is one.
         assert!(matches!(
             trigger("/diff @sr", 9, &[]),
-            Some(Trigger::Arguments { .. })
+            Some(Trigger::Mention { .. })
         ));
+        // A chip is no word being typed, and a word ends where a chip starts.
+        assert_eq!(trigger("/demo", 5, std::slice::from_ref(&(0..5))), None);
+        assert!(matches!(
+            trigger("/de@diff", 3, std::slice::from_ref(&(3..8))),
+            Some(Trigger::Command { range, .. }) if range == (0..3)
+        ));
+    }
+
+    #[test]
+    fn a_text_keeps_the_skills_it_names_and_its_chips_are_in_order() {
+        let skills = ["demo".to_string(), "gone".to_string()];
+        let typed = Typed::new("see @file:a.rs and /demo, not x/demo", &skills);
+        assert_eq!(typed.skills, ["demo"]);
+        let chips = chips_of(&typed);
+        assert_eq!(chips.len(), 2);
+        assert_eq!(chips[1].0, 19..24);
+        let chip = &chips[1].1;
+        assert_eq!((chip.text.as_str(), chip.label.as_str()), ("/demo", "demo"));
+        assert_eq!(Chip::kind_of_id(&chip.id()), ChipKind::Skill);
+        assert_eq!(Chip::skill_of_id(&chip.id()), Some("demo"));
+        assert_eq!(Chip::skill_of_id("file:@file:a.rs"), None);
+        // The same text with no chip in it has none.
+        assert_eq!(chips_of(&"use /demo".into()), []);
+        // A name in a quoted path is the path's.
+        let quoted = Typed::new("@file:`a /demo b` x", &skills);
+        assert_eq!(chips_of(&quoted).len(), 1);
+        // A draft kept before there were skill chips loads.
+        let old: Typed = serde_json::from_str(r#"{"text":"/demo"}"#).unwrap();
+        assert_eq!(old, "/demo".into());
+    }
+
+    #[test]
+    fn a_chip_written_against_gets_a_space_only_where_its_name_needs_one() {
+        for (text, at, kept) in [
+            ("fix/demo.", 3, "fix /demo."),
+            ("(/demofoo)", 1, "(/demo foo)"),
+            ("x/demoy", 1, "x /demo y"),
+            ("\u{e9}/demo, then", 2, "\u{e9} /demo, then"),
+            ("(/demo)", 1, "(/demo)"),
+        ] {
+            let typed = typed_with_chips(text, &[(at..at + 5, "demo".to_string())]);
+            assert_eq!(typed.text, kept);
+            assert_eq!(typed.skills, ["demo"], "{text}");
+        }
+    }
+
+    #[test]
+    fn ranges_follow_the_edits_around_them() {
+        let after = |old: usize, new: usize, cursor: usize| {
+            let mut ranges = vec![10..20];
+            shift_ranges(&mut ranges, old, new, cursor);
+            ranges
+        };
+        assert_eq!(after(30, 32, 7), [12..22], "typed before");
+        assert_eq!(after(30, 31, 11), [11..21], "right before");
+        assert_eq!(after(30, 31, 21), [10..20], "right after");
+        assert_eq!(after(30, 33, 18), [10..15, 18..23], "inside");
+        assert_eq!(after(30, 25, 5), [5..15], "deleted before");
+        assert_eq!(after(30, 24, 8), [8..14], "across its start");
+        assert_eq!(after(30, 10, 5), [] as [Range<usize>; 0], "all of it");
+        assert_eq!(after(30, 30, 3), [10..20]);
+    }
+
+    #[test]
+    fn the_hint_of_a_command_shows_until_something_follows_it() {
+        let all = merged(vec![CommandSpec::from_core("demo", "", CommandOrigin::Skill)]);
+        assert_eq!(pending_hint("/diff ", &all).as_deref(), Some("[git diff arguments]"));
+        assert_eq!(pending_hint("/demo ", &all).as_deref(), Some("[what to do with it]"));
+        for text in ["/diff", "/diff x", "/usage ", "/nothing ", "see /demo ", "", " ", "/demo \n"] {
+            assert_eq!(pending_hint(text, &all), None, "{text:?}");
+        }
     }
 
     #[test]

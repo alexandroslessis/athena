@@ -54,6 +54,9 @@ gpui-kit = { version = "=0.10.0", features = ["syntect"] }
 # The GPUI snapshot crate GPUI Kit 0.10.0 pins (the same exact version), for its offscreen
 # renderer; only with `snapshots`.
 gpui-pre-wgpu = { version = "=0.3.12", features = ["test-support"], optional = true }
+# The markdown parser GPUI Kit's text view uses (already in Cargo.lock, the same version, whose tree
+# types Kit re-exports): says which `/name`s of a sent message are prose (thread/skill_chip.rs).
+markdown = "1.0.0"
 rfd = "0.15"
 # Thumbnails of attached images are made off the UI thread (`thread/composer/attach.rs`), and
 # the snapshot tests read PNGs: the codecs the core accepts as images (`attachments::IMAGE_TYPES`).

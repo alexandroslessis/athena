@@ -11,8 +11,9 @@
 //! and the chip have no capture in `docs/native-ui/reference/t3code/`, see its README.
 
 use gpui_kit::{
-    AnyElement, Context, ElementId, FontWeight, ImageSource, InteractiveElement as _, IntoElement,
-    ObjectFit, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
+    AnyElement, Context, Div, ElementId, FontWeight, Hsla, ImageSource, InteractiveElement as _,
+    IntoElement, ObjectFit, ParentElement as _, Pixels, SharedString,
+    StatefulInteractiveElement as _, Styled as _,
     StyledImage as _, Window,
     assets::IconName,
     component::{Sizable as _, Size as KitSize, input::InlineTokenContext},
@@ -22,7 +23,7 @@ use gpui_kit::{
 };
 
 use super::attach::{Attachment, Kind, format_size};
-use super::mention::Chip;
+use super::mention::{Chip, ChipKind};
 use super::suggest::chip_icon;
 use super::view::ComposerView;
 use crate::design::{
@@ -258,16 +259,27 @@ pub fn chip_element(
     let palette = cx.design_theme().palette;
     let kind = Chip::kind_of_id(context.token().id());
     let ink = palette.info_foreground.hsla();
-    div()
+    let label = context.token().label().clone();
+    chip_body(kind, label, context.line_height(), ink)
         .id(("mention-chip", context.range().start))
-        .flex()
-        .items_center()
-        .gap(px(3.))
         .px(px(1.))
-        .h(context.line_height())
         .max_w(context.available_width())
         .rounded(radius::SM)
         .when(context.is_selected(), |d| d.bg(ink.opacity(0.24)))
+        // A skill's opens its text (the input's `on_token_click`).
+        .when(kind == ChipKind::Skill, |d| d.cursor_pointer())
+        .probe()
+        .into_any_element()
+}
+
+/// What a chip shows, `line` tall: its icon and name in `ink` (the input's chips, and the skill
+/// chips of a sent message, `thread::skill_chip`).
+pub fn chip_body(kind: ChipKind, label: SharedString, line: Pixels, ink: Hsla) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(3.))
+        .h(line)
         .text_color(ink)
         .font_weight(FontWeight::MEDIUM)
         .child(
@@ -275,14 +287,7 @@ pub fn chip_element(
                 .flex_shrink_0()
                 .child(icon(chip_icon(kind)).with_size(KitSize::Size(px(13.)))),
         )
-        .child(
-            div()
-                .min_w_0()
-                .truncate()
-                .child(context.token().label().clone()),
-        )
-        .probe()
-        .into_any_element()
+        .child(div().min_w_0().truncate().child(label))
 }
 
 /// The element id of an attachment's remove button, for tests.

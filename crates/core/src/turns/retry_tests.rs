@@ -47,6 +47,8 @@ enum Shape {
     Image(&'static str),
     /// A command and its argument: sent as the command's prompt, shown as typed.
     Command(&'static str, &'static str),
+    /// Skills as chips anywhere in the text: sent as the text with each loaded under it.
+    Skills(&'static str, &'static [&'static str]),
 }
 
 const SHAPES: &[(&str, Shape)] = &[
@@ -71,6 +73,18 @@ const SHAPES: &[(&str, Shape)] = &[
     ("/plan", Shape::Command("plan", "do it")),
     ("/init", Shape::Command("init", "be brief")),
     ("/learn", Shape::Command("learn", "how we test")),
+    (
+        "skill in the middle",
+        Shape::Skills("please /demo do it", &["demo"]),
+    ),
+    (
+        "two skills",
+        Shape::Skills("first /demo\n\nthen /lint, slowly", &["demo", "lint"]),
+    ),
+    (
+        "a skill and a bundle",
+        Shape::Skills("/lint it, then /pair", &["lint", "pair"]),
+    ),
 ];
 
 /// What goes with it.
@@ -171,11 +185,15 @@ async fn rig() -> Rig {
     knobs.http_retries = 0;
     core.runtime().set_budget(knobs);
     let skills = core.runtime().skills();
-    let skill = "---\nname: demo\ndescription: A demo skill.\n---\n\n# demo\n\nDo the demo.\n";
-    let created = skills.manage_tool(
-        &json!({"operations": [{"action": "create", "name": "demo", "content": skill}]}),
-    );
-    assert_eq!(created["success"], true, "{created}");
+    for name in ["demo", "lint"] {
+        let skill = format!(
+            "---\nname: {name}\ndescription: A {name} skill.\n---\n\n# {name}\n\nDo the {name}.\n"
+        );
+        let created = skills.manage_tool(
+            &json!({"operations": [{"action": "create", "name": name, "content": skill}]}),
+        );
+        assert_eq!(created["success"], true, "{created}");
+    }
     skills
         .save_bundle("pair", "", &["demo".into()], "Both at once.", None)
         .unwrap();
@@ -245,6 +263,12 @@ impl Rig {
                 images.push(image.display().to_string());
                 let text = format!("{text}{reference}");
                 (text.clone(), text)
+            }
+            // Loaded with an attachment too: the text is not a command.
+            Shape::Skills(text, names) => {
+                let text = format!("{text}{reference}");
+                let names: Vec<String> = names.iter().map(|n| n.to_string()).collect();
+                (self.core.skill_prompt(&text, &names).unwrap(), text)
             }
             // A command with a file attached is not run (the composer sends it as typed).
             Shape::Command(name, argument) if with == With::Attachment => {
@@ -412,6 +436,14 @@ async fn case(rig: &mut Rig, failure: Failure, name: &str, shape: Shape, with: W
             "{what}: {prompt:?}"
         );
         assert_ne!(prompt.as_concat_text().trim(), typed.shown.trim(), "{what}");
+    }
+    if let Shape::Skills(_, names) = shape {
+        let shown = transcript::shown_prompt(&prompt, Some(rig.work.path()));
+        assert_eq!(shown.skills.len(), names.len(), "{what}");
+        assert!(
+            resent(&prompt).contains("Do the lint.") || names == ["demo"],
+            "{what}"
+        );
     }
     let (sent, pictures) = (resent(&prompt), images(&prompt));
     assert_eq!(pictures, typed.turn.images.len(), "{what}");

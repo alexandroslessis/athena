@@ -21,6 +21,14 @@
 //! click is our menu ([`crate::menu`]: Copy, Select all, Copy path, Open in editor), the editor's
 //! own (a native Windows one) is off.
 //!
+//! **A skill** (CP11.11, [`FileView::open_skill`]): the SKILL.md behind a skill's chip, rendered
+//! and with the same switch to its source. It is asked for by the skill's name (the core says
+//! which file that is and reads it: `Backend::skill_document`), belongs to no thread, and is not
+//! one of the project's files: no diff, no place in the tree, and no editor offered. A bundled
+//! skill and one of another tool's folder say "Read only"; the user's own has a button to its page
+//! in the settings, where it is edited. Its links follow the rules of a document outside a thread
+//! (web links only).
+//!
 //! **Jump to line** (`path:line` from a link): the line is selected and scrolled into view
 //! (a few rows of context above it).
 //!
@@ -51,6 +59,8 @@ use gpui_kit::{
     px,
 };
 
+use athena_core::skills::SkillDocument;
+
 use super::fs::{Content, FileRead, Refused, TextFile, human_size};
 use crate::design::{
     MiddleTruncate, ToastSpec,
@@ -61,7 +71,7 @@ use crate::design::{
 use crate::dev::ProbeExt as _;
 use crate::model::AppModel;
 use crate::theme::DesignTheme as _;
-use crate::thread::markdown;
+use crate::thread::{OpenScreen, markdown};
 
 /// The longest edge of a picture the view keeps (larger ones are shrunk when read).
 pub const PICTURE_EDGE: u32 = 2048;
@@ -132,8 +142,21 @@ enum Body {
     Binary,
 }
 
+/// What the view says of the skill it shows.
+struct SkillShown {
+    name: String,
+    /// The file; empty for a bundle.
+    path: String,
+    origin: &'static str,
+    read_only: bool,
+    /// The text as it is in the file ("Copy contents"): what is drawn names its hidden characters.
+    content: SharedString,
+}
+
 struct Shown {
     rel: String,
+    /// It is a skill's text, not a file of the project.
+    skill: Option<SkillShown>,
     size: u64,
     lines: Option<usize>,
     lossy: bool,
@@ -157,6 +180,8 @@ pub struct FileView {
     app: Entity<AppModel>,
     session: Option<String>,
     phase: Phase,
+    /// What was asked for last is a skill, not a file.
+    for_skill: bool,
     mode: ViewMode,
     /// The file shown is among the working tree's changes (the panel knows).
     in_diff: bool,
@@ -222,6 +247,7 @@ impl FileView {
             app,
             session: None,
             phase: Phase::Empty,
+            for_skill: false,
             mode: ViewMode::Preview,
             in_diff: false,
             generation: 0,
@@ -264,6 +290,7 @@ impl FileView {
         cx: &mut Context<Self>,
     ) {
         self.generation += 1;
+        self.for_skill = false;
         let asked = read.rel.clone();
         self.loaded(self.generation, asked, line, Ok(read), window, cx);
     }
@@ -271,11 +298,136 @@ impl FileView {
     /// Shows a refusal (stories).
     pub fn show_refused(&mut self, asked: &str, refused: Refused, cx: &mut Context<Self>) {
         self.generation += 1;
+        self.for_skill = false;
         self.phase = Phase::Failed {
             asked: asked.to_string(),
             refused,
         };
         cx.notify();
+    }
+
+    /// Shows the text of the skill `name`, read in the background.
+    pub fn open_skill(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(backend) = self.app.read(cx).backend() else {
+            return;
+        };
+        self.generation += 1;
+        self.reads += 1;
+        self.for_skill = true;
+        let generation = self.generation;
+        self.phase = Phase::Loading(name.to_string());
+        self.mode = ViewMode::Preview;
+        cx.notify();
+        let name = name.to_string();
+        cx.spawn_in(window, async move |this, cx| {
+            let read = {
+                let name = name.clone();
+                cx.background_spawn(async move { backend.skill_document(&name) })
+                    .await
+            };
+            let _ = this.update(cx, |this, cx| {
+                if generation == this.generation {
+                    this.show_skill(&name, read, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Shows a skill's text already read, or why it could not be (and the gallery's stories).
+    pub fn show_skill(
+        &mut self,
+        name: &str,
+        read: Result<SkillDocument, String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.generation += 1;
+        self.for_skill = true;
+        self.mode = ViewMode::Preview;
+        self.phase = match read {
+            Err(why) => Phase::Failed {
+                asked: name.to_string(),
+                refused: Refused::Unreadable(why),
+            },
+            Ok(document) => {
+                // As the settings show it: another tool's file may hold characters that hide or
+                // reorder text.
+                let text: SharedString =
+                    athena_tools::staging::display_text(&document.content).into();
+                let rendered = skill_markdown(&text);
+                let preview = cx.new(|cx| TextViewState::markdown(&rendered, cx).selectable(true));
+                Phase::Ready(Box::new(Shown {
+                    rel: if document.path.is_empty() {
+                        document.name.clone()
+                    } else {
+                        format!("{}/SKILL.md", document.name)
+                    },
+                    size: document.content.len() as u64,
+                    lines: Some(text.lines().count()),
+                    lossy: false,
+                    plain: false,
+                    cut: false,
+                    line: None,
+                    language: "markdown".to_string(),
+                    body: Body::Markdown {
+                        text,
+                        preview,
+                        source: None,
+                    },
+                    skill: Some(SkillShown {
+                        name: document.name,
+                        path: document.path,
+                        origin: document.origin,
+                        read_only: document.read_only,
+                        content: document.content.into(),
+                    }),
+                }))
+            }
+        };
+        cx.notify();
+    }
+
+    /// The skill shown.
+    pub fn skill(&self) -> Option<&str> {
+        self.skill_shown().map(|skill| skill.name.as_str())
+    }
+
+    fn skill_shown(&self) -> Option<&SkillShown> {
+        match &self.phase {
+            Phase::Ready(shown) => shown.skill.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// Whose skill the one shown is, and whether it is read only.
+    pub(super) fn skill_meta(&self) -> Vec<String> {
+        let Some(skill) = self.skill_shown() else {
+            return Vec::new();
+        };
+        let mut meta = vec![skill.origin.to_string()];
+        if skill.read_only {
+            meta.push("Read only".to_string());
+        }
+        meta
+    }
+
+    /// Whether what is shown (or was refused) can be opened in the user's editor.
+    fn can_edit(&self) -> bool {
+        !self.for_skill
+            && match &self.phase {
+                Phase::Ready(_) => true,
+                Phase::Failed { refused, .. } => refused.can_open_in_editor(),
+                _ => false,
+            }
+    }
+
+    /// Whether what is shown has a path to copy: a bundle has no file, and a skill that could not be
+    /// read has none the user can use.
+    fn has_path(&self) -> bool {
+        match self.skill_shown() {
+            Some(skill) => !skill.path.is_empty(),
+            None => !self.for_skill,
+        }
     }
 
     pub fn reads(&self) -> usize {
@@ -290,10 +442,10 @@ impl FileView {
         matches!(self.phase, Phase::Loading(_))
     }
 
-    /// The canonical path of the file shown.
+    /// The canonical path of the project's file shown (a skill's text is none).
     pub fn shown(&self) -> Option<&str> {
         match &self.phase {
-            Phase::Ready(shown) => Some(&shown.rel),
+            Phase::Ready(shown) if shown.skill.is_none() => Some(&shown.rel),
             _ => None,
         }
     }
@@ -396,6 +548,7 @@ impl FileView {
         };
         self.generation += 1;
         self.reads += 1;
+        self.for_skill = false;
         let generation = self.generation;
         self.phase = Phase::Loading(path.to_string());
         self.mode = ViewMode::Preview;
@@ -439,6 +592,7 @@ impl FileView {
         } = read;
         let mut shown = Shown {
             rel: rel.clone(),
+            skill: None,
             size,
             lines: None,
             lossy: false,
@@ -624,6 +778,16 @@ impl FileView {
     /// "Copy contents": the file read anew off the UI thread and put on the clipboard whole; a
     /// notice says so, or why not.
     pub fn copy_contents(&mut self, cx: &mut Context<Self>) {
+        // A skill's text is here whole.
+        if let Phase::Ready(shown) = &self.phase
+            && let Some(skill) = &shown.skill
+        {
+            cx.write_to_clipboard(ClipboardItem::new_string(skill.content.to_string()));
+            let notice = ToastSpec::new(toast::Kind::Info, "Contents copied")
+                .description(format!("{}, {}", skill.name, human_size(shown.size)));
+            cx.emit(ViewEvent::Notice(notice));
+            return;
+        }
         let (Some(session), Some(backend)) = (self.session.clone(), self.app.read(cx).backend())
         else {
             return;
@@ -694,11 +858,7 @@ impl FileView {
             }
             None => crate::menu::selected_anywhere(window, cx),
         };
-        let can_edit = match &self.phase {
-            Phase::Ready(_) => true,
-            Phase::Failed { refused, .. } => refused.can_open_in_editor(),
-            _ => false,
-        };
+        let can_edit = self.can_edit();
         let select_all = editor.map(|editor| {
             Rc::new(move |window: &mut Window, cx: &mut App| {
                 editor.update(cx, |state, cx| {
@@ -711,8 +871,10 @@ impl FileView {
         let items = crate::menu::file_items(crate::menu::FileMenu {
             selected,
             select_all,
-            copy_path: Rc::new(move |_, cx| {
-                let _ = path.update(cx, |this, cx| this.copy_path(cx));
+            copy_path: self.has_path().then(|| {
+                Rc::new(move |_: &mut Window, cx: &mut App| {
+                    let _ = path.update(cx, |this, cx| this.copy_path(cx));
+                }) as Rc<dyn Fn(&mut Window, &mut App)>
             }),
             open_in_editor: can_edit.then(|| {
                 Rc::new(move |_: &mut Window, cx: &mut App| {
@@ -726,7 +888,11 @@ impl FileView {
     }
 
     fn copy_path(&mut self, cx: &mut Context<Self>) {
-        if let Some(path) = self.asked() {
+        let path = match self.skill_shown() {
+            Some(skill) if !skill.path.is_empty() => Some(skill.path.as_str()),
+            _ => self.asked(),
+        };
+        if let Some(path) = path {
             cx.write_to_clipboard(ClipboardItem::new_string(path.to_string()));
             cx.emit(ViewEvent::Notice(ToastSpec::new(
                 toast::Kind::Info,
@@ -802,12 +968,13 @@ impl FileView {
         let path = super::fs::shown_name(self.asked().unwrap_or_default());
         let shown = matches!(self.phase, Phase::Ready(_));
         let failed = matches!(self.phase, Phase::Failed { .. });
-        let can_edit = match &self.phase {
-            Phase::Ready(_) => true,
-            Phase::Failed { refused, .. } => refused.can_open_in_editor(),
-            _ => false,
-        };
+        let can_edit = self.can_edit();
         let rel = self.shown().map(str::to_string);
+        let has_path = (shown || failed) && self.has_path();
+        let own_skill = self
+            .skill_shown()
+            .filter(|skill| !skill.read_only && !skill.path.is_empty())
+            .map(|skill| skill.name.clone());
         div()
             .id("file-header")
             .flex()
@@ -839,7 +1006,25 @@ impl FileView {
                     .child(MiddleTruncate::new("file-path-text", path).tail(24))
                     .probe(),
             )
-            .when(self.in_diff && shown, |d| {
+            .when_some(own_skill, |d, name| {
+                d.child(
+                    Button::new("file-skill-settings", "Edit")
+                        .icon(IconName::Pencil)
+                        .variant(Variant::Outline)
+                        .size(Size::Xs)
+                        .tooltip("Edit this skill in Settings")
+                        .on_click(move |_, window, cx| {
+                            window.dispatch_action(
+                                Box::new(OpenScreen {
+                                    screen: "skill".to_string(),
+                                    target: name.clone(),
+                                }),
+                                cx,
+                            )
+                        }),
+                )
+            })
+            .when(self.in_diff && rel.is_some(), |d| {
                 d.child(
                     Button::new("file-diff", "Diff")
                         .icon(IconName::FileDiff)
@@ -861,7 +1046,7 @@ impl FileView {
                         .on_click(cx.listener(|this, _, _, cx| this.copy_contents(cx))),
                 )
             })
-            .when(shown || failed, |d| {
+            .when(has_path, |d| {
                 d.child(
                     icon_button("file-copy-path", IconName::Link, "Copy path")
                         .variant(Variant::GhostMuted)
@@ -888,7 +1073,8 @@ impl FileView {
             return None;
         };
         let palette = cx.design_theme().palette;
-        let mut meta = vec![human_size(shown.size)];
+        let mut meta = self.skill_meta();
+        meta.push(human_size(shown.size));
         if let Some(lines) = shown.lines {
             meta.push(match lines {
                 1 => "1 line".to_string(),
@@ -1045,7 +1231,7 @@ impl FileView {
                 .probe()
                 .into_any_element(),
             Phase::Failed { refused, .. } => {
-                let edit = refused.can_open_in_editor();
+                let edit = self.can_edit();
                 self.message("file-refused", vec![refused.message()], cx)
                     .when(edit, |d| d.child(can_edit(cx)))
                     .probe()
@@ -1070,8 +1256,12 @@ impl FileView {
                 } => match (self.mode, source) {
                     (ViewMode::Source, Some(editor)) => code_view(editor),
                     _ => {
-                        let base = parent_dir(&shown.rel);
-                        let view = markdown::preview(TextView::new(preview), cx, base);
+                        let view = TextView::new(preview);
+                        let view = if shown.skill.is_some() {
+                            markdown::document(view, cx)
+                        } else {
+                            markdown::preview(view, cx, parent_dir(&shown.rel))
+                        };
                         div()
                             .id("file-markdown")
                             .flex_1()
@@ -1163,6 +1353,20 @@ pub fn svg_without_references(svg: &str) -> String {
     }
     out.push_str(&svg[copied..]);
     out
+}
+
+/// A SKILL.md as it is rendered: its frontmatter as a block of its own, which markdown would
+/// otherwise make a heading of.
+fn skill_markdown(text: &str) -> String {
+    let (front, body) = crate::settings::athena::pages::split_frontmatter(text);
+    let Some(front) = front else {
+        return body.to_string();
+    };
+    let mut fence = "```".to_string();
+    while front.contains(&fence) {
+        fence.push('`');
+    }
+    format!("{fence}yaml\n{}\n{fence}\n\n{body}", front.trim_end())
 }
 
 /// `docs/guide/intro.md` -> `docs/guide`.

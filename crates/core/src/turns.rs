@@ -810,7 +810,14 @@ impl Core {
     /// (their text), and the skills it loaded (`snapshot_recent_messages`,
     /// `collect_parent_loaded_skills`). Blocking.
     pub fn review_task(&self, id: &str, instructions: &str) -> (String, String) {
-        crate::commands::review_task(&self.runtime.messages(id).unwrap_or_default(), instructions)
+        let messages = self.runtime.messages(id).unwrap_or_default();
+        let (goal, briefing) = crate::commands::review_task(&messages, instructions);
+        // Skills named in the instructions were loaded into them: the briefing has them, the
+        // goal (a label on the screen) is what was typed.
+        match crate::commands::typed_command(instructions) {
+            Some(typed) => (crate::commands::review_task(&messages, &typed).0, briefing),
+            None => (goal, briefing),
+        }
     }
 }
 

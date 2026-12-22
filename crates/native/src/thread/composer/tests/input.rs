@@ -20,13 +20,13 @@ use crate::thread::composer::suggest::Entry;
 // --- helpers ------------------------------------------------------------------------------------
 
 impl Rig {
-    fn view_read<R>(&mut self, f: impl FnOnce(&ComposerView, &gpui_kit::App) -> R) -> R {
+    pub(super) fn view_read<R>(&mut self, f: impl FnOnce(&ComposerView, &gpui_kit::App) -> R) -> R {
         let view = self.view.clone();
         self.read(|cx| f(view.read(cx), cx))
     }
 
     /// The labels of the rows the drawer lists.
-    fn entries(&mut self) -> Vec<String> {
+    pub(super) fn entries(&mut self) -> Vec<String> {
         self.view_read(|v, cx| {
             v.entries(cx)
                 .into_iter()
@@ -38,7 +38,14 @@ impl Rig {
         })
     }
 
-    fn drawer_open(&mut self) -> bool {
+    /// The muted hint after a command, as it is on screen.
+    pub(super) fn hint(&mut self) -> Option<String> {
+        let hint = self.view_read(|v, cx| v.ghost_hint(cx));
+        assert_eq!(hint.is_some(), self.present("composer-hint"));
+        hint
+    }
+
+    pub(super) fn drawer_open(&mut self) -> bool {
         self.view_read(|v, cx| v.suggest_open(cx))
     }
 
@@ -47,7 +54,7 @@ impl Rig {
     }
 
     /// The chips in the input: their text and range.
-    fn chips(&mut self) -> Vec<(std::ops::Range<usize>, String)> {
+    pub(super) fn chips(&mut self) -> Vec<(std::ops::Range<usize>, String)> {
         self.view_read(|v, cx| {
             v.input()
                 .read(cx)
@@ -386,7 +393,7 @@ fn a_draft_with_references_loads_with_chips_and_an_old_draft_loads_as_it_was() {
     let mut rig = rig();
     // A draft saved by CP5.1 is plain text.
     let old = "refactor this\nthen run the tests @ home";
-    let content = view::content_of(old);
+    let content = view::content_of(&old.into());
     assert!(content.tokens().is_empty());
     rig.set_text(old);
     assert_eq!(rig.text(), old);
@@ -405,7 +412,7 @@ fn a_draft_with_references_loads_with_chips_and_an_old_draft_loads_as_it_was() {
 #[core::prelude::v1::test]
 fn a_second_composer_starts_from_a_draft_with_chips() {
     let mut rig = rig();
-    let draft = "look at @file:src/main.rs please".to_string();
+    let draft = "look at @file:src/main.rs please".into();
     let (model, key) = (rig.model.clone(), "t1".to_string());
     let window = rig.window;
     let made = rig
@@ -483,10 +490,11 @@ fn a_command_with_arguments_is_completed_shows_its_hint_and_runs_with_them() {
     // Completed, not run: it takes arguments.
     assert_eq!(rig.text(), "/diff ");
     assert!(rig.commands_run().is_empty());
-    assert!(rig.present("suggest-arguments"));
-    let usage = rig.view_read(|v, cx| v.argument_usage(cx));
-    assert_eq!(usage.as_deref(), Some("/diff [git diff arguments]"));
+    // The pick closed the menu; what may follow stands after the name in muted text.
+    assert!(!rig.drawer_open());
+    assert_eq!(rig.hint().as_deref(), Some("[git diff arguments]"));
     rig.type_text("HEAD~1");
+    assert_eq!(rig.hint(), None);
     rig.press("enter");
     assert_eq!(
         rig.commands_run(),
@@ -590,8 +598,7 @@ fn compact_is_listed_with_its_hint_and_runs_through_the_backend() {
     // Picked from the menu: the name and a space, nothing run yet.
     assert_eq!(rig.text(), "/compact ");
     assert!(rig.compactions().is_empty());
-    let usage = rig.view_read(|v, cx| v.argument_usage(cx));
-    assert_eq!(usage.as_deref(), Some("/compact [what to keep]"));
+    assert_eq!(rig.hint().as_deref(), Some("[what to keep]"));
     rig.type_text("the parser");
     rig.press("enter");
     assert_eq!(

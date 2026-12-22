@@ -528,6 +528,7 @@ dependencies = [
  "gpui-pre-wgpu",
  "ignore",
  "image",
+ "markdown",
  "notify",
  "raw-window-handle",
  "rfd",

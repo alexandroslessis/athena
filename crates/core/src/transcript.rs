@@ -315,6 +315,8 @@ pub struct ShownPrompt {
     pub text: String,
     /// The files that went with it, as they are in the session's folder now.
     pub files: Vec<crate::attachments::SentFile>,
+    /// The skills and bundles loaded for it: the `/name`s of the text that are skill chips.
+    pub skills: Vec<String>,
 }
 
 /// A stored user message as the thread shows it: what was typed (without the context the runtime
@@ -337,9 +339,17 @@ pub fn shown_prompt(message: &Message, cwd: Option<&Path>) -> ShownPrompt {
             (athena_runtime::preinject::strip(message, text), Vec::new())
         }
     };
-    ShownPrompt {
-        text: crate::commands::typed_command(&text).unwrap_or(text),
-        files,
+    match crate::commands::typed_prompt(&text) {
+        Some(typed) => ShownPrompt {
+            text: typed.text,
+            files,
+            skills: typed.skills,
+        },
+        None => ShownPrompt {
+            text,
+            files,
+            skills: Vec::new(),
+        },
     }
 }
 

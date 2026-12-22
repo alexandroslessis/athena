@@ -691,6 +691,51 @@ mod tests {
         });
     }
 
+    /// CP11.11: the skill chips of the composer, of a sent message, and the text a chip opens.
+    #[core::prelude::v1::test]
+    fn the_skill_stories_show_their_chips_and_the_skills_text() {
+        let named = |layout: &Layout, prefix: &str| -> Vec<String> {
+            let dump = layout.dump();
+            let names = dump.entries.iter().filter_map(|e| e.path.last());
+            names.filter(|n| n.starts_with(prefix)).cloned().collect()
+        };
+        let count = |layout: &Layout, prefix: &str| named(layout, prefix).len();
+        each_state(&crate::gallery::composer::COMPOSER_SKILLS, |state, layout, check, _, _| {
+            check.inside("composer", "composer-frame");
+            let chips = named(layout, "mention-chip:");
+            match state.name {
+                "skill-menu" => {
+                    // Skills only: no built-in command in the middle of a message.
+                    assert_eq!(count(layout, "suggest-item:"), 3);
+                    assert!(chips.is_empty());
+                    check.inside("composer-suggest", "composer-frame");
+                }
+                "skill-hint" => {
+                    assert_eq!(chips, ["mention-chip:0"]);
+                    check
+                        .inside("composer-hint", "composer")
+                        .same_row("mention-chip:0", "composer-hint");
+                }
+                "skill-queued" => assert_eq!(count(layout, "sent-skill"), 1),
+                _ => {
+                    assert_eq!(chips.len(), 3, "{}", state.name);
+                    for chip in &chips {
+                        check.inside(chip, "composer");
+                    }
+                }
+            }
+        });
+        each_state(&crate::gallery::thread::THREAD_SKILLS, |_, layout, _, _, _| {
+            assert_eq!(count(layout, "sent-skill"), 3);
+        });
+        each_state(&crate::gallery::panel_files::PANEL_SKILL, |state, layout, check, _, _| {
+            let own = state.name == "skill-own";
+            assert_eq!(layout.get("file-skill-settings").is_ok(), own);
+            assert_eq!(layout.get("file-refused").is_ok(), state.name == "skill-gone");
+            check.no_overflow("file-header");
+        });
+    }
+
     /// CP11.10's story holds what it says: every kind of row, the first and the last both in view.
     #[core::prelude::v1::test]
     fn the_left_edge_story_shows_every_kind_of_row() {

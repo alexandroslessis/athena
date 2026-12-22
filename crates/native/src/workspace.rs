@@ -64,8 +64,8 @@ use crate::{
     theme::{self, DesignTheme as _, Themes},
     thread::{
         ComposerView, ComposerViewEvent, DetailsEvent, HeaderEvent, OpenDiffTab, OpenFileInPanel,
-        OpenScreen, ThreadDetails, ThreadHeader, ThreadView,
-        composer::{Target, data::new_thread_key},
+        OpenScreen, OpenSkillInPanel, ThreadDetails, ThreadHeader, ThreadView,
+        composer::{Target, data::new_thread_key, mention::Typed},
     },
     titlebar::{self, TitleBar},
     ui_state::{self, MIN_WINDOW, UiState},
@@ -538,13 +538,15 @@ impl Workspace {
                 Target::Thread(id) => id.clone(),
                 Target::Draft(project) => new_thread_key(project),
             };
-            let draft = self.state.drafts.get(&key).map(str::to_string);
+            let draft = self.state.drafts.typed(&key).cloned();
             cx.new(|cx| ComposerView::new(model, key, draft, window, cx))
         });
         self.composer_subscription = self.composer_view.as_ref().map(|view| {
             cx.subscribe_in(view, window, |this, _, event: &ComposerViewEvent, window, cx| {
                 match event {
-                    ComposerViewEvent::Draft { key, text } => this.set_draft(key, text, cx),
+                    ComposerViewEvent::Draft { key, draft } => {
+                        this.set_draft(key, draft.clone(), cx)
+                    }
                     ComposerViewEvent::Notice(spec) => {
                         this.push_toast(spec.clone(), cx);
                     }
@@ -556,12 +558,12 @@ impl Workspace {
         });
     }
 
-    /// Keeps `text` as the draft of `key` and writes `native-ui.json` after a pause.
-    fn set_draft(&mut self, key: &str, text: &str, cx: &mut Context<Self>) {
+    /// Keeps `draft` as the draft of `key` and writes `native-ui.json` after a pause.
+    fn set_draft(&mut self, key: &str, draft: Typed, cx: &mut Context<Self>) {
         if self
             .state
             .drafts
-            .set(key, text, crate::model::system_now_ms())
+            .set(key, draft, crate::model::system_now_ms())
         {
             self.changed(cx);
         }
@@ -608,6 +610,19 @@ impl Workspace {
         self.open_right_panel(cx);
         self.right_panel
             .update(cx, |panel, cx| panel.open_file(file, window, cx));
+        cx.notify();
+    }
+
+    /// A skill's chip was clicked: the right panel opens on the skill's text.
+    pub fn open_skill_in_panel(
+        &mut self,
+        skill: &OpenSkillInPanel,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_right_panel(cx);
+        self.right_panel
+            .update(cx, |panel, cx| panel.open_skill(&skill.name, window, cx));
         cx.notify();
     }
 
@@ -984,9 +999,9 @@ impl Workspace {
             SidebarEvent::KeepThread(id) => self.keep_tab(id, cx),
             SidebarEvent::ProjectAdopted { old, new } => {
                 let old = new_thread_key(old);
-                if let Some(text) = self.state.drafts.get(&old).map(str::to_string) {
+                if let Some(draft) = self.state.drafts.typed(&old).cloned() {
                     self.state.drafts.remove(&old);
-                    self.set_draft(&new_thread_key(new), &text, cx);
+                    self.set_draft(&new_thread_key(new), draft, cx);
                 }
             }
         }
@@ -2297,6 +2312,9 @@ impl Render for Workspace {
                 }),
             )
             .on_action(cx.listener(|this, diff: &OpenDiffTab, _, cx| this.open_diff_tab(diff, cx)))
+            .on_action(cx.listener(|this, skill: &OpenSkillInPanel, window, cx| {
+                this.open_skill_in_panel(skill, window, cx)
+            }))
             .on_action(cx.listener(|this, screen: &OpenScreen, window, cx| {
                 this.open_screen(screen, window, cx)
             }))

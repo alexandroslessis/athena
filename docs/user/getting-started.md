@@ -72,7 +72,7 @@ A thread is one conversation with the agent, in one folder.
      there. `.git` is never listed. Only the project's folders are searched: `..`, a path of
      another folder and a link that leads out are not followed.
    - `/` lists commands (`/plan`, `/review`, `/init`, `/learn`, `/status`, `/compact` ...) and
-     your skills.
+     your skills; later in the message it lists the skills.
    - The paperclip (**Attach files**), pasting, or dropping a file anywhere on the
      thread attaches it.
 3. The answer streams in. What the agent does shows as cards in the conversation: the commands it

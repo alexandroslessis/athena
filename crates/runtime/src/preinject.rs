@@ -163,6 +163,7 @@ pub fn eligible(text: &str) -> bool {
     !text.trim().is_empty()
         && athena_tools::skills::describe_invocation(text).is_none()
         && athena_tools::describe_bundle_invocation(text).is_none()
+        && athena_tools::skill_mentions::describe_mentions(text).is_none()
         && athena_prompts::coding::plan_request(text).is_none()
         && athena_prompts::coding::init_request(text).is_none()
         && athena_prompts::review::learn_request(text).is_none()

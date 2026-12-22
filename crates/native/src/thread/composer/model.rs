@@ -36,7 +36,7 @@ use super::attach::{self, Attachment, MAX_ATTACHMENTS};
 use super::data::{
     Controls, ModelChoices, Pick, Picks, QueueOp, QueuedItem, SendRequest, Sent, sendable,
 };
-use super::mention::{self, AppCommand, CommandSpec, Suggestion};
+use super::mention::{self, AppCommand, CommandOrigin, CommandSpec, Suggestion, Typed};
 use crate::model::Backend;
 use crate::model::backend::{AttachmentSource, CommandAnswer, CompletionScope};
 use crate::model::models::ModelList;
@@ -93,11 +93,11 @@ pub enum ComposerEvent {
     /// The send went through: clear the input if it still holds `text`.
     Sent { text: String },
     /// The send was refused: the text stays (or comes back if the input was emptied).
-    Failed { text: String, why: String },
+    Failed { typed: Typed, why: String },
     /// A queued prompt could not start: put its text back.
-    Restore { text: String, why: String },
+    Restore { typed: Typed, why: String },
     /// A queued prompt was taken out to be edited in the input.
-    Edit { text: String },
+    Edit { typed: Typed },
     /// An edit ended (sent as a replacement, or cancelled).
     EditEnded,
     /// Something the user asked for did not work (a toast).
@@ -139,8 +139,8 @@ pub struct ComposerModel {
     counter: u64,
     /// The queued prompt being edited in the input.
     editing: Option<String>,
-    /// Queued prompts this composer sent: the text, to give back if one cannot start.
-    queued_texts: HashMap<String, String>,
+    /// Queued prompts this composer sent, as typed: to give back if one cannot start.
+    queued_texts: HashMap<String, Typed>,
     show_all_queued: bool,
     /// The queued prompts shown whole ("Show more"), by id; a long one folds as a sent message
     /// does (`thread::model::folds`).
@@ -636,10 +636,10 @@ impl ComposerModel {
                 error,
                 ..
             } => {
-                if let Some(text) = self.queued_texts.remove(admission_id) {
+                if let Some(typed) = self.queued_texts.remove(admission_id) {
                     self.drop_expected(admission_id, cx);
                     cx.emit(ComposerEvent::Restore {
-                        text,
+                        typed,
                         why: error.clone(),
                     });
                 }
@@ -657,45 +657,101 @@ impl ComposerModel {
 
     // --- sending ------------------------------------------------------------------------------
 
-    /// Sends `text` (the user pressed Enter, or Ctrl+Enter for `steer`) with the attachments.
-    /// A text that is a command (`/usage`) runs it. On a stored thread the core starts a turn,
-    /// queues it behind the running one, or steers it into it; on the new-thread screen a thread
-    /// is made first. Nothing happens for white space with nothing attached, while a send is on
-    /// its way, or while an attachment is still being read.
-    pub fn send(&mut self, text: &str, steer: bool, cx: &mut Context<Self>) {
-        let empty = !sendable(text) && self.attachments.is_empty();
+    /// Sends `typed` (the user pressed Enter, or Ctrl+Enter for `steer`) with the attachments.
+    /// A text that is a command (`/usage`) runs it; the skills it names as chips, and one it
+    /// starts with, are loaded into the prompt (any other `/name` in it is text). On a stored
+    /// thread the core starts a turn, queues it behind the running one, or steers it into it; on
+    /// the new-thread screen a thread is made first. Nothing happens for white space with nothing
+    /// attached, while a send is on its way, or while an attachment is still being read.
+    pub fn send(&mut self, typed: impl Into<Typed>, steer: bool, cx: &mut Context<Self>) {
+        let original: Typed = typed.into();
+        let empty = !sendable(&original.text) && self.attachments.is_empty();
         if self.sending || self.preparing > 0 || empty {
             return;
         }
-        let original = text.to_string();
-        let trimmed = text.trim().to_string();
+        let mut typed = Typed::new(original.text.trim(), &original.skills);
+        let text = typed.text.clone();
+        let command = mention::parse_command(&text);
+        let leading_skill = command.is_some_and(|(name, _)| self.is_skill(name));
+        if let Some((name, _)) = command
+            && leading_skill
+            && !typed.skills.iter().any(|s| s == name)
+        {
+            typed.skills.insert(0, name.to_string());
+        }
         if let Some(id) = self.editing.take() {
-            self.replace_queued(&id, &trimmed, original, cx);
+            self.replace_queued(&id, typed, original, cx);
             return;
         }
         if self.attachments.is_empty()
-            && let Some((name, argument)) = mention::parse_command(&trimmed)
-            && self.run_command(name, argument, &trimmed, steer, original.clone(), cx)
+            && !leading_skill
+            && let Some((name, argument)) = command
+            && self.run_command(name, argument, &typed, steer, original.clone(), cx)
         {
             return;
         }
-        self.send_prompt(trimmed, None, steer, original, cx);
+        self.send_typed(typed, steer, original, cx);
     }
 
-    /// Sends `text` as the prompt (shown as `display` when that is not it).
+    /// Whether the catalog lists `name` as a skill or bundle (a built-in of that name wins).
+    fn is_skill(&self, name: &str) -> bool {
+        matches!(self.catalog, Catalog::Ready(_))
+            && self
+                .commands()
+                .iter()
+                .any(|c| c.name == name && c.origin == CommandOrigin::Skill)
+    }
+
+    /// Sends `typed` as a prompt, its skills loaded by the core first. One that cannot be loaded
+    /// refuses the send: the message would go without what it names.
+    fn send_typed(
+        &mut self,
+        typed: Typed,
+        steer: bool,
+        original: Typed,
+        cx: &mut Context<Self>,
+    ) {
+        if typed.skills.is_empty() {
+            self.send_prompt(typed.text.clone(), typed, steer, original, cx);
+            return;
+        }
+        self.sending = true;
+        cx.notify();
+        let (backend, asked) = (self.backend.clone(), typed.clone());
+        cx.spawn(async move |this, cx| {
+            let loaded = cx
+                .background_spawn(async move { backend.skill_prompt(&asked.text, &asked.skills) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.sending = false;
+                match loaded {
+                    Ok(message) => this.send_prompt(message, typed, steer, original, cx),
+                    Err(why) => cx.emit(ComposerEvent::Failed {
+                        typed: original,
+                        why,
+                    }),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Sends `text` as the prompt, shown as `shown`.
     fn send_prompt(
         &mut self,
         text: String,
-        display: Option<String>,
+        shown: Typed,
         steer: bool,
-        original: String,
+        original: Typed,
         cx: &mut Context<Self>,
     ) {
         let request = SendRequest {
+            display: (text != shown.text).then_some(shown.text),
             text,
+            skills: shown.skills,
             admission_id: self.next_admission(),
             steer: steer && self.controls.running,
-            display,
             attachments: self.attachments.clone(),
             copy: Default::default(),
         };
@@ -730,7 +786,7 @@ impl ComposerModel {
                             Err(why) => {
                                 this.sending = false;
                                 cx.emit(ComposerEvent::Failed {
-                                    text: original,
+                                    typed: original,
                                     why,
                                 })
                             }
@@ -752,18 +808,18 @@ impl ComposerModel {
         &mut self,
         name: &str,
         argument: &str,
-        typed: &str,
+        typed: &Typed,
         steer: bool,
-        original: String,
+        original: Typed,
         cx: &mut Context<Self>,
     ) -> bool {
         if let Some(app) = AppCommand::named(name) {
             if app == AppCommand::Compact {
-                self.compact(argument, original, cx);
+                self.compact(argument, original.text, cx);
                 return true;
             }
             cx.emit(ComposerEvent::App(app));
-            cx.emit(ComposerEvent::Sent { text: original });
+            cx.emit(ComposerEvent::Sent { text: original.text });
             return true;
         }
         if let Catalog::Ready(listed) = &self.catalog
@@ -776,25 +832,34 @@ impl ComposerModel {
         self.sending = true;
         cx.notify();
         let (backend, session) = (self.backend.clone(), self.session().map(str::to_string));
-        let (name, argument, typed) = (name.to_string(), argument.to_string(), typed.to_string());
+        let (name, argument, typed) = (name.to_string(), argument.to_string(), typed.clone());
         cx.spawn(async move |this, cx| {
-            let (n, a) = (name.clone(), argument.clone());
+            let (n, skills) = (name.clone(), typed.skills.clone());
             let answered = cx
-                .background_spawn(async move { backend.run_command(session.as_deref(), &n, &a) })
+                .background_spawn(async move {
+                    backend.run_command(session.as_deref(), &n, &argument, &skills)
+                })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.sending = false;
                 match answered {
                     Ok(CommandAnswer::Output(text)) => {
-                        this.show_answer(&typed, &text, cx);
-                        cx.emit(ComposerEvent::Sent { text: original });
+                        this.show_answer(&typed.text, &text, cx);
+                        cx.emit(ComposerEvent::Sent { text: original.text });
                     }
-                    Ok(CommandAnswer::Send { message, display })
-                    | Ok(CommandAnswer::Skill { message, display }) => {
-                        this.send_prompt(message, Some(display), steer, original, cx)
+                    Ok(CommandAnswer::Send { message, display }) => {
+                        let shown = Typed::new(display, &typed.skills);
+                        this.send_prompt(message, shown, steer, original, cx)
+                    }
+                    // A skill the catalog did not list yet.
+                    Ok(CommandAnswer::Skill { message, display }) => {
+                        let mut skills = typed.skills.clone();
+                        skills.push(name.clone());
+                        let shown = Typed::new(display, &skills);
+                        this.send_prompt(message, shown, steer, original, cx)
                     }
                     Ok(CommandAnswer::NotACommand) => {
-                        this.send_prompt(typed.clone(), None, steer, original, cx)
+                        this.send_typed(typed.clone(), steer, original, cx)
                     }
                     Err(why) => cx.emit(ComposerEvent::Problem {
                         title: format!("/{name} did not run"),
@@ -1114,7 +1179,7 @@ impl ComposerModel {
             return;
         };
         // A command's prompt gives back what was typed (`/plan x`), not what it loaded.
-        let original = request.shown_text().to_string();
+        let original = request.shown();
         self.dispatch(&session, request, picks, original, cx);
     }
 
@@ -1123,17 +1188,17 @@ impl ComposerModel {
         session: &str,
         request: SendRequest,
         picks: Picks,
-        original: String,
+        original: Typed,
         cx: &mut Context<Self>,
     ) {
         self.sending = true;
         if let Some(thread) = &self.thread {
             let id = request.admission_id.clone();
-            let text = request.shown_text().to_string();
+            let shown = request.shown();
             let images = Self::row_images(&request.attachments);
             let files = Self::row_files(&request.attachments);
             thread.update(cx, |thread, _| {
-                thread.expect_prompt_with(&id, &text, images, files)
+                thread.expect_prompt_with(&id, shown, images, files)
             });
         }
         self.follow_copy(session, &request, cx);
@@ -1163,14 +1228,14 @@ impl ComposerModel {
                             Sent::Queued => {
                                 this.controls.running = true;
                                 this.queued_texts
-                                    .insert(request.admission_id.clone(), request.text.clone());
+                                    .insert(request.admission_id.clone(), request.shown());
                             }
                             Sent::Steered => {
                                 // No turn starts for it: the row is shown now.
                                 this.drop_expected(&request.admission_id, cx);
                                 if let Some(thread) = &this.thread {
                                     thread.update(cx, |t, cx| {
-                                        t.show_user_now(request.shown_text(), cx)
+                                        t.show_user_now(request.shown(), cx)
                                     });
                                 }
                             }
@@ -1180,7 +1245,7 @@ impl ComposerModel {
                         let sent: Vec<u64> = request.attachments.iter().map(|a| a.id).collect();
                         this.attachments.retain(|a| !sent.contains(&a.id));
                         this.thumbs.retain(|id, _| !sent.contains(id));
-                        cx.emit(ComposerEvent::Sent { text: original });
+                        cx.emit(ComposerEvent::Sent { text: original.text });
                         this.invalidate(cx);
                     }
                     Err(why) => {
@@ -1197,7 +1262,7 @@ impl ComposerModel {
                             this.next_attachment = this.next_attachment.max(top);
                         }
                         cx.emit(ComposerEvent::Failed {
-                            text: original,
+                            typed: original,
                             why,
                         });
                     }
@@ -1257,11 +1322,11 @@ impl ComposerModel {
             .queue
             .iter()
             .find(|q| q.id == id && !q.shown)
-            .map(|q| q.text.clone());
-        let text = self.queued_texts.remove(id).or(listed);
+            .map(QueuedItem::typed);
+        let typed = self.queued_texts.remove(id).or(listed);
         self.drop_expected(id, cx);
-        if let (Some(text), Some(thread)) = (text, &self.thread) {
-            thread.update(cx, |t, cx| t.show_user_now(&text, cx));
+        if let (Some(typed), Some(thread)) = (typed, &self.thread) {
+            thread.update(cx, |t, cx| t.show_user_now(typed, cx));
         }
         self.queue_op(
             QueueOp::Steer(id.to_string()),
@@ -1277,7 +1342,7 @@ impl ComposerModel {
         };
         self.editing = Some(id.to_string());
         cx.emit(ComposerEvent::Edit {
-            text: item.text.clone(),
+            typed: item.typed(),
         });
         cx.notify();
     }
@@ -1290,7 +1355,7 @@ impl ComposerModel {
         }
     }
 
-    fn replace_queued(&mut self, id: &str, text: &str, original: String, cx: &mut Context<Self>) {
+    fn replace_queued(&mut self, id: &str, typed: Typed, original: Typed, cx: &mut Context<Self>) {
         self.sending = true;
         cx.notify();
         let (backend, session) = (self.backend.clone(), self.session().map(str::to_string));
@@ -1298,22 +1363,28 @@ impl ComposerModel {
         // (expected before the op, so a turn that starts it at once finds it).
         let new_id = self.next_admission();
         if let Some(thread) = &self.thread {
-            thread.update(cx, |t, _| t.expect_prompt(&new_id, text));
+            let shown = typed.clone();
+            thread.update(cx, |t, _| t.expect_prompt(&new_id, shown));
         }
-        let op = QueueOp::Replace {
-            id: id.to_string(),
-            text: text.to_string(),
-            new_id: new_id.clone(),
-        };
         let old = id.to_string();
-        let edited = text.to_string();
+        let (asked, new) = ((old.clone(), typed.clone()), new_id.clone());
         cx.spawn(async move |this, cx| {
             let done = cx
                 .background_spawn(async move {
-                    match session {
-                        Some(session) => backend.queue_op(&session, &op),
-                        None => Err("There is no thread to edit.".to_string()),
-                    }
+                    let session = session.ok_or("There is no thread to edit.")?;
+                    let (id, typed) = asked;
+                    // The queue holds what is sent: the skills are loaded again.
+                    let text = if typed.skills.is_empty() {
+                        typed.text
+                    } else {
+                        backend.skill_prompt(&typed.text, &typed.skills)?
+                    };
+                    let op = QueueOp::Replace {
+                        id,
+                        text,
+                        new_id: new,
+                    };
+                    backend.queue_op(&session, &op)
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -1324,16 +1395,16 @@ impl ComposerModel {
                         // should it fail to start.
                         this.queued_texts.remove(&old);
                         this.drop_expected(&old, cx);
-                        this.queued_texts.insert(new_id, edited);
+                        this.queued_texts.insert(new_id, typed);
                         cx.emit(ComposerEvent::EditEnded);
-                        cx.emit(ComposerEvent::Sent { text: original });
+                        cx.emit(ComposerEvent::Sent { text: original.text });
                     }
                     Err(why) => {
                         // Still being edited: the text stays where it is.
                         this.drop_expected(&new_id, cx);
                         this.editing = Some(old);
                         cx.emit(ComposerEvent::Failed {
-                            text: original,
+                            typed: original,
                             why,
                         });
                     }

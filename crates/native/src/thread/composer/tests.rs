@@ -75,6 +75,7 @@ fn queued(id: &str, text: &str) -> QueuedItem {
         id: id.into(),
         text: text.into(),
         shown: false,
+        skills: Vec::new(),
     }
 }
 
@@ -303,7 +304,7 @@ impl Rig {
             .borrow()
             .iter()
             .filter_map(|e| match e {
-                ComposerViewEvent::Draft { key, text } => Some((key.clone(), text.clone())),
+                ComposerViewEvent::Draft { key, draft } => Some((key.clone(), draft.text.clone())),
                 _ => None,
             })
             .collect()
@@ -1541,3 +1542,5 @@ fn a_request_reporting_its_usage_reads_the_context_again() {
 mod input;
 
 mod asking;
+
+mod skills;

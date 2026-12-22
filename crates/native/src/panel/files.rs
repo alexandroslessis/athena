@@ -458,6 +458,13 @@ impl FilesPanel {
         cx.notify();
     }
 
+    /// Shows the text of the skill `name`. It works without a thread: a skill belongs to none.
+    pub fn open_skill(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.mode = Mode::File;
+        self.view.update(cx, |v, cx| v.open_skill(name, window, cx));
+        cx.notify();
+    }
+
     /// The file's canonical path arrived: reveal it in the tree.
     fn on_shown(&mut self, rel: &str, cx: &mut Context<Self>) {
         if self.session.is_none() {

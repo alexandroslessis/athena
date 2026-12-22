@@ -45,7 +45,9 @@ use gpui_kit::{
     component::text::TextViewState,
 };
 
+use super::composer::mention::{Typed, clipboard_item};
 use super::scroller::TimelineScroller;
+use super::skill_chip::Drawn;
 use athena_core::{CoreEvent, Outcome, RetryShown};
 use serde_json::Value;
 use tokio::sync::mpsc;
@@ -176,6 +178,8 @@ fn with_message_ids(mut rows: Vec<Row>, ids: &HashMap<usize, String>) -> Vec<Row
 pub enum RowKind {
     User {
         text: SharedString,
+        /// The skills loaded for it: the `/name`s of the text that are chips.
+        skills: Vec<String>,
         images: Vec<Thumb>,
         /// The files that went with it, shown as chips.
         files: Vec<FileChip>,
@@ -252,6 +256,17 @@ impl Row {
             kind,
             at_ms,
             held: None,
+        }
+    }
+
+    /// The markdown given to the view for [`Self::stored_text`]: the same, but for a user's
+    /// message with skill chips.
+    fn drawn_text(&self) -> Option<SharedString> {
+        match &self.kind {
+            RowKind::User { text, skills, .. } if !skills.is_empty() => {
+                Some(Drawn::new(&Typed::new(text.to_string(), skills)).source)
+            }
+            _ => self.stored_text().cloned(),
         }
     }
 
@@ -442,7 +457,7 @@ pub struct ThreadModel {
 struct ExpectedPrompt {
     files: Vec<FileChip>,
     id: String,
-    text: String,
+    typed: Typed,
     images: Vec<Attachment>,
 }
 
@@ -997,7 +1012,7 @@ impl ThreadModel {
         if let Some(state) = &row.held {
             return Some(state.clone());
         }
-        let text = row.stored_text()?.clone();
+        let text = row.drawn_text()?;
         let state = cx.new(|cx| TextViewState::markdown(&text, cx).selectable(true));
         row.held = Some(state.clone());
         Some(state)
@@ -1256,9 +1271,11 @@ impl ThreadModel {
                 files,
                 at_ms,
                 row,
+                skills,
             } => (
                 RowKind::User {
                     text: text.clone().into(),
+                    skills: skills.clone(),
                     images: images.iter().filter_map(Thumb::from_attachment).collect(),
                     files: files.clone(),
                     row: *row,
@@ -2382,8 +2399,22 @@ impl ThreadModel {
         {
             return;
         }
-        let matches =
-            athena_core::find::matches(rendered.source(), &self.find.query, self.find.case_sensitive);
+        let find = |text: &str| {
+            athena_core::find::matches(text, &self.find.query, self.find.case_sensitive)
+        };
+        // A message with skill chips draws a text of its own: the matches are those of the typed
+        // one, as the core counts them, at their places in the drawn one.
+        let matches: Vec<_> = match &self.rows[ix].kind {
+            RowKind::User { text, skills, .. } if !skills.is_empty() => {
+                let drawn = Drawn::new(&Typed::new(text.to_string(), skills));
+                if rendered.source() == drawn.source.as_ref() {
+                    find(text).into_iter().map(|m| drawn.place(m)).collect()
+                } else {
+                    Vec::new()
+                }
+            }
+            _ => find(rendered.source()),
+        };
         let mut current_range = None;
         let highlights: Vec<_> = matches
             .into_iter()
@@ -2527,6 +2558,17 @@ impl ThreadModel {
         cx.notify();
     }
 
+    /// [`Self::copy_text`] as a clipboard item, a user's message with its skill chips beside it
+    /// (pasted into the composer, they are chips again).
+    pub fn copy_item(&self, key: u64, cx: &App) -> Option<gpui_kit::ClipboardItem> {
+        let text = self.copy_text(key, cx)?;
+        let skills = match &self.rows[self.index_of(key)?].kind {
+            RowKind::User { skills, .. } => skills.as_slice(),
+            _ => &[],
+        };
+        Some(clipboard_item(&Typed::new(text, skills)))
+    }
+
     /// The text "copy message" puts on the clipboard: the message's markdown.
     pub fn copy_text(&self, key: u64, cx: &App) -> Option<String> {
         let row = &self.rows[self.index_of(key)?];
@@ -2566,6 +2608,7 @@ impl ThreadModel {
         self.push(
             RowKind::User {
                 text: text.clone().into(),
+                skills: Vec::new(),
                 images: Vec::new(),
                 files: Vec::new(),
                 row: None,
@@ -2602,8 +2645,8 @@ impl ThreadModel {
     // --- prompts from the composer -------------------------------------------------------------
 
     /// The composer is sending `text` as admission `id`: its row appears when that turn starts.
-    pub fn expect_prompt(&mut self, id: &str, text: &str) {
-        self.expect_prompt_with(id, text, Vec::new(), Vec::new());
+    pub fn expect_prompt(&mut self, id: &str, typed: impl Into<Typed>) {
+        self.expect_prompt_with(id, typed, Vec::new(), Vec::new());
     }
 
     /// [`Self::expect_prompt`] with what is attached to the prompt (thumbnails and file chips in
@@ -2611,14 +2654,14 @@ impl ThreadModel {
     pub fn expect_prompt_with(
         &mut self,
         id: &str,
-        text: &str,
+        typed: impl Into<Typed>,
         images: Vec<Attachment>,
         files: Vec<FileChip>,
     ) {
         self.expected.push(ExpectedPrompt {
             files,
             id: id.to_string(),
-            text: text.to_string(),
+            typed: typed.into(),
             images,
         });
     }
@@ -2633,24 +2676,26 @@ impl ThreadModel {
         self.expected.len()
     }
 
-    /// Shows `text` as the user's message now (a steer into the running turn has no turn of its
+    /// Shows `typed` as the user's message now (a steer into the running turn has no turn of its
     /// own to start).
-    pub fn show_user(&mut self, text: &str, now_ms: i64, cx: &mut Context<Self>) {
-        self.show_user_with(text, Vec::new(), Vec::new(), now_ms, cx);
+    pub fn show_user(&mut self, typed: impl Into<Typed>, now_ms: i64, cx: &mut Context<Self>) {
+        self.show_user_with(typed, Vec::new(), Vec::new(), now_ms, cx);
     }
 
     /// [`Self::show_user`] with the images and files that went with the message.
     pub fn show_user_with(
         &mut self,
-        text: &str,
+        typed: impl Into<Typed>,
         images: Vec<Attachment>,
         files: Vec<FileChip>,
         now_ms: i64,
         cx: &mut Context<Self>,
     ) {
+        let typed: Typed = typed.into();
         let key = self.push(
             RowKind::User {
-                text: text.to_string().into(),
+                text: typed.text.into(),
+                skills: typed.skills,
                 images: images.iter().filter_map(Thumb::from_attachment).collect(),
                 files,
                 row: None,
@@ -2668,9 +2713,9 @@ impl ThreadModel {
     }
 
     /// [`Self::show_user`] at the model's clock.
-    pub fn show_user_now(&mut self, text: &str, cx: &mut Context<Self>) {
+    pub fn show_user_now(&mut self, typed: impl Into<Typed>, cx: &mut Context<Self>) {
         let now = (self.clock)();
-        self.show_user(text, now, cx);
+        self.show_user(typed, now, cx);
     }
 
     /// What a command answered, shown in the timeline as a note: the `/command` typed and its
@@ -2754,7 +2799,7 @@ impl ThreadModel {
                 if let Some(prompt) = prompt
                     && self.phase == ThreadPhase::Ready
                 {
-                    self.show_user_with(&prompt.text, prompt.images, prompt.files, now_ms, cx);
+                    self.show_user_with(prompt.typed, prompt.images, prompt.files, now_ms, cx);
                     if let Some(live) = &mut self.live {
                         live.prompt_shown = true;
                     }
@@ -3337,6 +3382,7 @@ impl ThreadModel {
         self.push(
             RowKind::User {
                 text: recording.prompt.clone().into(),
+                skills: Vec::new(),
                 images: Vec::new(),
                 files: Vec::new(),
                 row: None,

@@ -160,10 +160,12 @@ pub fn copyable<E: InteractiveElement>(
 }
 
 /// Right-click on a message whose markdown is `markdown`.
-pub fn message_items(selected: Option<String>, markdown: Option<String>) -> Vec<Item> {
+pub fn message_items(selected: Option<String>, whole: Option<ClipboardItem>) -> Vec<Item> {
     let mut items = selection_items(selected);
-    if let Some(markdown) = markdown.filter(|m| !m.is_empty()) {
-        items.push(copy_of("Copy message", Some(markdown)));
+    if let Some(whole) = whole.filter(|w| w.text().is_some_and(|t| !t.is_empty())) {
+        items.push(Item::new("Copy message", IconName::Copy, move |_, cx| {
+            cx.write_to_clipboard(whole.clone())
+        }));
     }
     items
 }
@@ -174,7 +176,8 @@ pub struct FileMenu {
     pub selected: Option<String>,
     /// Selects the whole source; none where there is no source to select.
     pub select_all: Option<Run>,
-    pub copy_path: Run,
+    /// None for what has no path (a bundle, a skill that is gone).
+    pub copy_path: Option<Run>,
     /// None for a file that may not be opened.
     pub open_in_editor: Option<Run>,
 }
@@ -186,11 +189,12 @@ pub fn file_items(menu: FileMenu) -> Vec<Item> {
             run(w, cx)
         }));
     }
-    items.push(Item::Separator);
-    let copy_path = menu.copy_path;
-    items.push(Item::new("Copy path", IconName::Link, move |w, cx| {
-        copy_path(w, cx)
-    }));
+    if let Some(run) = menu.copy_path {
+        items.push(Item::Separator);
+        items.push(Item::new("Copy path", IconName::Link, move |w, cx| {
+            run(w, cx)
+        }));
+    }
     if let Some(run) = menu.open_in_editor {
         items.push(Item::new(
             "Open in editor",

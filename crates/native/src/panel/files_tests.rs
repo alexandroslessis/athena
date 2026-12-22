@@ -14,7 +14,7 @@ use super::fixture_files::Source;
 use super::fs::Refused;
 use super::tests::{LARGE, MEDIUM, Rig, SMALL, rig};
 use super::viewer::{FileView, Kind, ViewMode};
-use crate::thread::OpenFileInPanel;
+use crate::thread::{OpenFileInPanel, OpenSkillInPanel};
 
 pub(super) fn files_rig(window: (f32, f32)) -> Rig {
     let mut rig = rig(window, &[]);
@@ -114,6 +114,110 @@ fn editor_text(rig: &mut Rig) -> String {
 fn shown(rig: &mut Rig) -> Option<String> {
     let v = view(rig);
     rig.cx.update(|cx| v.read(cx).shown().map(str::to_string))
+}
+
+// --- a skill's text (CP11.11) -----------------------------------------------------------------------
+
+fn open_skill(rig: &mut Rig, name: &str) {
+    rig.dispatch(OpenSkillInPanel {
+        name: name.to_string(),
+    });
+    for _ in 0..4 {
+        rig.settle();
+    }
+}
+
+#[core::prelude::v1::test]
+fn a_skill_opens_rendered_and_read_only_and_leaves_the_tree_and_the_diff_alone() {
+    let mut rig = files_rig(MEDIUM);
+    rig.toggle_panel();
+    open_skill(&mut rig, "deploy-checklist");
+    assert!(rig.state(|s| s.right_panel.open), "the panel opens for it");
+    assert_eq!(kind(&mut rig), Some(Kind::Markdown));
+    assert_eq!(mode(&mut rig), Mode::File);
+    let v = view(&mut rig);
+    let (skill, asked) = rig.cx.update(|cx| {
+        let v = v.read(cx);
+        (v.skill().map(str::to_string), v.asked().map(str::to_string))
+    });
+    assert_eq!(skill.as_deref(), Some("deploy-checklist"));
+    assert_eq!(asked.as_deref(), Some("deploy-checklist/SKILL.md"));
+    // It is no file of the project: nothing is revealed, no diff, no editor, no settings button.
+    assert_eq!(shown(&mut rig), None);
+    assert_eq!(selected(&mut rig), None);
+    let l = rig.layout();
+    for absent in ["file-editor", "file-diff", "file-skill-settings"] {
+        assert!(l.get(absent).is_err(), "{absent}");
+    }
+    let meta = rig.cx.update(|cx| v.read(cx).skill_meta());
+    assert_eq!(meta, ["Built in", "Read only"]);
+    l.check()
+        .inside("file-subbar", "file-view")
+        .no_overflow("file-subbar")
+        .assert();
+    // The switch shows its source; the copies are the whole text and the file's own path.
+    rig.click("file-mode-source");
+    assert!(editor_text(&mut rig).starts_with("---\nname: deploy-checklist\n"));
+    let clipboard = |rig: &mut Rig| {
+        rig.cx
+            .update(|cx| cx.read_from_clipboard().and_then(|i| i.text()))
+            .unwrap_or_default()
+    };
+    rig.click("file-copy-contents");
+    assert!(clipboard(&mut rig).starts_with("---\nname: deploy-checklist\n"));
+    rig.click("file-copy-path");
+    assert!(clipboard(&mut rig).ends_with("\\deploy-checklist\\SKILL.md"));
+    // Back is the tree, and a file after it is a file again.
+    rig.click("file-back");
+    assert_eq!(mode(&mut rig), Mode::Tree);
+    open_link(&mut rig, "README.md", None);
+    assert_eq!(shown(&mut rig).as_deref(), Some("README.md"));
+    assert!(rig.layout().get("file-editor").is_ok());
+}
+
+#[core::prelude::v1::test]
+fn a_skill_of_the_users_own_offers_its_settings_and_a_missing_one_says_so() {
+    let mut rig = files_rig(MEDIUM);
+    open_skill(&mut rig, "release-notes");
+    let v = view(&mut rig);
+    let meta = rig.cx.update(|cx| v.read(cx).skill_meta());
+    assert_eq!(meta, ["Your skill"]);
+    assert!(rig.layout().get("file-skill-settings").is_ok());
+    open_skill(&mut rig, "gone");
+    let why = refused(&mut rig).expect("a refusal").message();
+    assert!(why.contains("no skill named 'gone'"), "{why}");
+    let l = rig.layout();
+    for absent in ["file-editor", "file-open-editor", "file-copy-path"] {
+        assert!(l.get(absent).is_err(), "{absent}");
+    }
+}
+
+#[core::prelude::v1::test]
+fn a_skills_contents_are_copied_as_they_are_in_its_file() {
+    let mut rig = files_rig(MEDIUM);
+    open_skill(&mut rig, "release-notes");
+    let content = "# Ship\n\nA joined \u{1f469}\u{200d}\u{1f4bb} and a \u{200b} space.\n";
+    let document = athena_core::skills::SkillDocument {
+        name: "release-notes".into(),
+        content: content.into(),
+        path: String::new(),
+        origin: "Bundle",
+        read_only: false,
+    };
+    let v = view(&mut rig);
+    rig.cx
+        .update(|cx| v.update(cx, |v, cx| v.show_skill("release-notes", Ok(document), cx)));
+    rig.settle();
+    rig.click("file-copy-contents");
+    let copied = rig
+        .cx
+        .update(|cx| cx.read_from_clipboard().and_then(|i| i.text()));
+    assert_eq!(copied.as_deref(), Some(content));
+    // A bundle has no file: no path to copy, nothing to edit.
+    let l = rig.layout();
+    for absent in ["file-copy-path", "file-skill-settings"] {
+        assert!(l.get(absent).is_err(), "{absent}");
+    }
 }
 
 // --- the tree ---------------------------------------------------------------------------------------

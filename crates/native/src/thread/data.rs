@@ -55,6 +55,8 @@ pub enum HistoryItem {
         at_ms: i64,
         /// The stored message's row id (what Retry names; `None` for made-up history).
         row: Option<usize>,
+        /// The skills loaded for it: the `/name`s of the text that are chips.
+        skills: Vec<String>,
     },
     /// A reply (markdown).
     Assistant { text: String, at_ms: i64 },
@@ -201,6 +203,7 @@ pub fn items_from_entries(
                             files: Vec::new(),
                             at_ms,
                             row: Some(message.row_id),
+                            skills: Vec::new(),
                         });
                     }
                     Speaker::Assistant => {
@@ -439,6 +442,7 @@ mod tests {
                     files: Vec::new(),
                     at_ms: 1_700_000_000_000,
                     row: Some(1),
+                    skills: Vec::new(),
                 },
                 HistoryItem::Reasoning {
                     text: "Let me think".into(),

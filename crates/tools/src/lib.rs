@@ -33,6 +33,7 @@ mod shell;
 mod shell_python;
 pub mod skill_folders;
 pub mod skill_manage;
+pub mod skill_mentions;
 pub mod skills;
 pub mod staging;
 pub mod taint;

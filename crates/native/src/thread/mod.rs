@@ -40,6 +40,7 @@ pub mod model;
 pub mod navigator;
 pub mod recording;
 pub mod scroller;
+pub mod skill_chip;
 #[cfg(test)]
 mod tests;
 pub mod tools;
@@ -68,6 +69,15 @@ pub struct OpenFileInPanel {
 #[action(namespace = thread, no_json)]
 pub struct OpenDiffTab {
     pub path: Option<String>,
+}
+
+/// Show a skill's text in the right panel: a click on its chip, in the composer or in a message. A
+/// skill is named, never a file: the core says which file that is ([`crate::model::Backend`]'s
+/// `skill_document`).
+#[derive(Action, Clone, Debug, PartialEq, Eq, Deserialize)]
+#[action(namespace = thread, no_json)]
+pub struct OpenSkillInPanel {
+    pub name: String,
 }
 
 /// Open an Athena screen (a memory or skill write card, a toast): `screen` is `memory`, `user`,

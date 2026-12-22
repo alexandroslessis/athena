@@ -9,6 +9,8 @@
 //! strip: images, files, many, a narrow card); t3code's `ComposerCommandMenu.tsx` and
 //! `ComposerAttachmentStrip.tsx` (no capture of them is in `reference/t3code/`).
 //!
+//! CP11.11 adds `composer-skills`: the `/` menu in the middle of a message, skills as chips.
+//!
 //! v0.5.3 adds `composer-queue`: a long queued prompt folded under "Show more" and opened whole,
 //! as the timeline folds a sent one.
 //!
@@ -28,6 +30,7 @@ use crate::{
     thread::composer::{
         ComposerModel, ComposerView, Menu, Target,
         data::{Controls, Mode, ModelChoices, ModelEntry, QueuedItem},
+        mention::{CommandOrigin, CommandSpec, Typed},
         view::hero,
     },
 };
@@ -85,6 +88,7 @@ fn queued(text: &str, n: usize) -> QueuedItem {
         id: format!("q{n}"),
         text: text.into(),
         shown: false,
+        skills: Vec::new(),
     }
 }
 
@@ -197,7 +201,8 @@ fn cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
                 _ => None,
             };
             let key = if draft { "new:prj_structure" } else { "t1" };
-            let view = ComposerView::new(model, key.to_string(), text, window, cx);
+            let draft = text.map(Typed::from);
+            let view = ComposerView::new(model, key.to_string(), draft, window, cx);
             match name {
                 "model-picker" | "model-picker-scrolled" => {
                     let model = view.model().clone();
@@ -375,6 +380,15 @@ const COMMAND_STATES: [State; 3] = [
     at_rest("arguments"),
     at_rest("local-answer"),
 ];
+/// CP11.11: the `/` menu in the middle of a message (skills only), a picked skill with its hint,
+/// skills beside a file in one message, and a queued prompt with one.
+const SKILL_STATES: [State; 5] = [
+    at_rest("skill-menu"),
+    at_rest("skill-hint"),
+    at_rest("skill-chips"),
+    at_rest("skill-chips-narrow"),
+    at_rest("skill-queued"),
+];
 const ATTACH_STATES: [State; 4] = [
     at_rest("images"),
     at_rest("files"),
@@ -438,6 +452,25 @@ fn cell_cp52(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
                         ),
                     ]);
                 }
+                if name.starts_with("skill-") {
+                    let mut catalog = FixtureBackend::default_catalog();
+                    for (skill, about) in [
+                        ("lint", "Runs the linters and fixes what they report"),
+                        ("release-notes", "Writes the release notes from the changelog"),
+                    ] {
+                        catalog.push(CommandSpec::from_core(skill, about, CommandOrigin::Skill));
+                    }
+                    backend.set_catalog(catalog);
+                }
+                if name == "skill-queued" {
+                    let mut c = FixtureBackend::default_controls();
+                    c.running = true;
+                    c.queue = vec![QueuedItem {
+                        skills: vec!["release-notes".into()],
+                        ..queued("When that is done, /release-notes for v0.5.9", 1)
+                    }];
+                    backend.set_controls("t1", c);
+                }
                 let thread_model = (name == "local-answer").then(|| {
                     cx.new(|cx| {
                         let mut t = crate::thread::ThreadModel::new("t1", backend.clone(), cx)
@@ -463,10 +496,19 @@ fn cell_cp52(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
                     "slash-menu" => Some("/in".to_string()),
                     "arguments" => Some("/diff ".to_string()),
                     "images" => Some("What is wrong in these screenshots?".to_string()),
+                    "skill-menu" => Some("Fix the parser, then /".to_string()),
+                    "skill-hint" => Some("/deploy-checklist ".to_string()),
+                    "skill-chips" | "skill-chips-narrow" => Some(
+                        "Run /lint on @file:src/main.rs, then /release-notes for what changed. \
+                         Leave /tmp alone."
+                            .to_string(),
+                    ),
                     _ => None,
                 };
+                let skills = ["deploy-checklist", "lint", "release-notes"].map(String::from);
+                let draft = text.map(|text| Typed::new(text, &skills));
                 let view =
-                    cx.new(|cx| ComposerView::new(model.clone(), "t1".into(), text, window, cx));
+                    cx.new(|cx| ComposerView::new(model.clone(), "t1".into(), draft, window, cx));
                 let seeded = match name {
                     "images" => vec![
                         prepared("one.png", 245_000, Kind::Image, 40),
@@ -510,7 +552,10 @@ fn cell_cp52(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
         )
         .read(cx)
         .clone();
-    if matches!(name, "at-menu" | "at-menu-folders" | "slash-menu" | "arguments") {
+    if matches!(
+        name,
+        "at-menu" | "at-menu-folders" | "slash-menu" | "arguments" | "skill-menu" | "skill-hint"
+    ) {
         let opened = window.use_keyed_state("composer52-opened", cx, |_, _| false);
         if !*opened.read(cx) {
             opened.update(cx, |o, _| *o = true);
@@ -521,8 +566,11 @@ fn cell_cp52(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
         "at-menu" | "at-menu-folders" => (720., 420.),
         "chips" => (720., 200.),
         "chips-narrow" => (352., 260.),
-        "slash-menu" => (720., 420.),
+        "slash-menu" | "skill-menu" => (720., 420.),
         "arguments" => (720., 220.),
+        "skill-hint" | "skill-chips" => (720., 200.),
+        "skill-queued" => (720., 260.),
+        "skill-chips-narrow" => (352., 260.),
         "local-answer" => (720., 380.),
         "images" => (720., 240.),
         "files" => (720., 310.),
@@ -559,6 +607,7 @@ macro_rules! cp52_story {
 
 cp52_story!(COMPOSER_MENTIONS, "composer-mentions", "Composer: @ menu and chips", MENTION_STATES, (760., 470.));
 cp52_story!(COMPOSER_COMMANDS, "composer-commands", "Composer: / menu and answers", COMMAND_STATES, (760., 470.));
+cp52_story!(COMPOSER_SKILLS, "composer-skills", "Composer: skills as chips", SKILL_STATES, (760., 470.));
 cp52_story!(COMPOSER_ATTACHMENTS, "composer-attachments", "Composer: attachments", ATTACH_STATES, (760., 380.));
 
 // --- CP5.3 -----------------------------------------------------------------------------------------

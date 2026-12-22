@@ -4,7 +4,7 @@
 //! line 5 selected, syntax colours, line numbers), `markdown` (a rendered README), `image` (a
 //! decoded picture), `svg`, `binary`, and `refused` (a credentials file). And `file-finder`, the
 //! `Ctrl+P` dialog in three states: results with the matched characters bold, no match, and an
-//! index still being built. References: `sidebar-filetree.png` (the tree), `sidebar-right.png`
+//! index still being built. `panel-skill` (CP11.11) is a skill's text in the same view. References: `sidebar-filetree.png` (the tree), `sidebar-right.png`
 //! (the strip); t3code has no capture of the file view or the finder (the progress note says so).
 //!
 //! The panels are given their data directly ([`crate::panel::files::FilesPanel::seed`],
@@ -98,6 +98,16 @@ fn make(name: &str, window: &mut Window, cx: &mut App) -> Entity<RightPanel> {
                         }
                         "svg" => v.show_read(read("assets/logo.svg"), None, window, cx),
                         "binary" => v.show_read(read("assets/data.bin"), None, window, cx),
+                        "skill-bundled" | "skill-own" | "skill-gone" => {
+                            let skill = match other {
+                                "skill-bundled" => "deploy-checklist",
+                                "skill-own" => "release-notes",
+                                _ => "gone",
+                            };
+                            let read = fixture::skill_document(skill)
+                                .ok_or_else(|| format!("There is no skill named '{skill}' any more."));
+                            v.show_skill(skill, read, cx)
+                        }
                         _ => v.show_refused(".env", Refused::Sensitive, cx),
                     }
                 });
@@ -134,6 +144,25 @@ pub static PANEL_FILES: Story = Story {
     size: (WIDTH + 24., HEIGHT + 24.),
     themes: Themes::T3,
     states: &STATES,
+    render: cell,
+};
+
+// --- a skill's text (CP11.11) -----------------------------------------------------------------------
+
+const SKILL_STATES: [State; 3] = [
+    at_rest("skill-bundled"),
+    at_rest("skill-own"),
+    at_rest("skill-gone"),
+];
+
+/// A skill's SKILL.md, opened from its chip: a bundled one (read only), the user's own (with
+/// "Edit"), and one that is gone.
+pub static PANEL_SKILL: Story = Story {
+    name: "panel-skill",
+    title: "Right panel: a skill",
+    size: (WIDTH + 24., HEIGHT + 24.),
+    themes: Themes::T3,
+    states: &SKILL_STATES,
     render: cell,
 };
 

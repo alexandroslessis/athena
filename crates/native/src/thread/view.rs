@@ -991,8 +991,8 @@ fn message_actions(
             .variant(Variant::GhostMuted)
             .size(button::Size::Xs)
             .on_click(move |_, _, cx| {
-                if let Some(text) = copy_from.read(cx).copy_text(key, cx) {
-                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
+                if let Some(item) = copy_from.read(cx).copy_item(key, cx) {
+                    cx.write_to_clipboard(item);
                 }
             }),
         )
@@ -1209,7 +1209,7 @@ fn user_row(
                         Some(state) => TextView::new(state),
                         None => TextView::markdown(("user-text", key), text.clone()),
                     };
-                    let view = markdown::message(view, cx);
+                    let view = markdown::user_message(view, cx);
                     let surface = palette.message_surface.hsla();
                     d.child(folding_text(("user-text-box", key), view, folded, surface))
                 })
@@ -1332,9 +1332,9 @@ fn message_menu(
 ) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static + use<> {
     let model = model.clone();
     move |event, window, cx| {
-        let markdown = model.read(cx).copy_text(key, cx);
+        let whole = model.read(cx).copy_item(key, cx);
         let selected = crate::menu::selected_anywhere(window, cx);
-        let items = crate::menu::message_items(selected, markdown);
+        let items = crate::menu::message_items(selected, whole);
         crate::menu::at_press(items, event, window, cx);
     }
 }

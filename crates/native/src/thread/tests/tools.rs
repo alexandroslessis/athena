@@ -299,6 +299,7 @@ fn stored_calls_fold_into_groups_and_a_run_cut_by_a_page_is_joined() {
         files: Vec::new(),
         at_ms: NOW_MS,
         row: None,
+        skills: Vec::new(),
     }];
     items.extend((0..6).map(stored_tool));
     items.push(HistoryItem::Assistant {
@@ -1105,6 +1106,7 @@ fn retry_of_a_prompt_whose_turn_changed_files_asks_first() {
         files: Vec::new(),
         at_ms: NOW_MS,
         row: Some(1),
+        skills: Vec::new(),
     };
     let mut rig = rig("s", Some(vec![prompt]), PAGE);
     rig.model(|m, cx| m.replay_turn(&Recording::fixture(), cx));
@@ -1138,6 +1140,7 @@ fn retry_after_a_compaction_names_the_prompts_new_row() {
         files: Vec::new(),
         at_ms: NOW_MS,
         row: Some(row),
+        skills: Vec::new(),
     };
     let mut rig = rig("s", Some(vec![user("one", 1), user("two", 7)]), PAGE);
     let last_row = |rig: &mut Rig| {

@@ -394,6 +394,13 @@ at ten lines, whole after it, "Show less" back, the controls on its row, the fol
 Snapshots `composer`, `composer-menus`, `composer-new`, `composer-queue` (a long queued prompt folded and opened). Hand-only:
 IME with a real IME, Win+. emoji, paste, the feel of the menus.
 
+**Skills in a message (CP11.11).** The trigger's table (start, middle, new line, path, address, after punctuation) and the chips' text:
+`mention.rs`; in the window: `composer/tests/skills.rs` (the menu mid-message, one Backspace, a name typed by hand, a pasted one, copy and
+cut, two skills in a send, draft, queue and edit) and `thread/tests/skills.rs` (the sent chips); the preview: `panel/files_tests.rs`; the
+stored message and Retry: `athena_core` `turns/retry_tests.rs` (its table) and `composer/real_tests.rs`
+(`a_message_with_two_skills_shows_the_same_when_sent_retried_and_reopened_on_a_real_core`). Stories: `composer-skills`, `thread-skills`,
+`panel-skill`.
+
 **Mentions, commands, attachments.** `thread/composer/tests/input.rs` (same rig, a child of `tests.rs`): the `@` drawer
 (opens on `@`, filters with the word, arrows wrap, Enter/Tab/Escape/click, chips deleted as a unit, copy/paste and drafts bring the
 chips back, an old plain draft loads as it was), the `/` drawer (catalog + reports + app commands, argument hint, a local answer is a

@@ -334,14 +334,26 @@ pub trait Backend: Send + Sync + 'static {
         Ok(Vec::new())
     }
     /// Runs `/name argument` through the core (`Core::run_command`); `session` is the thread the
-    /// composer is in (`None` on the new-thread screen).
+    /// composer is in (`None` on the new-thread screen), `skills` the skills that are chips in the
+    /// argument (loaded into the prompt a command sends).
     fn run_command(
         &self,
         _session: Option<&str>,
         _name: &str,
         _argument: &str,
+        _skills: &[String],
     ) -> Result<CommandAnswer, String> {
         Err("Commands are not available here.".to_string())
+    }
+    /// The prompt for `text`, a message with `skills` as chips in it: each is loaded under it
+    /// (`Core::skill_prompt`). Reads the skills' files: it blocks.
+    fn skill_prompt(&self, _text: &str, _skills: &[String]) -> Result<String, String> {
+        Err("Skills are not available here.".to_string())
+    }
+    /// The text behind the chip of the skill `name` (`Core::skill_document`). Reads its file: it
+    /// blocks.
+    fn skill_document(&self, _name: &str) -> Result<athena_core::skills::SkillDocument, String> {
+        Err("Skills are not available here.".to_string())
     }
     /// Reads what an attachment holds before it is shown in the strip: its size and kind, the
     /// thumbnail of an image. The limits are the core's. Reads files and decodes images: it blocks.
@@ -755,8 +767,14 @@ pub fn history_page(
         if let Some(id) = &message.id {
             page.message_ids.insert(row, id.clone());
         }
-        if let HistoryItem::User { text, files, .. } = item {
-            show_typed(message, cwd, text, files);
+        if let HistoryItem::User {
+            text,
+            files,
+            skills,
+            ..
+        } = item
+        {
+            show_typed(message, cwd, text, files, skills);
         }
     }
     page
@@ -766,9 +784,16 @@ pub fn history_page(
 /// `@` references, where its images were saved), and its attached files as files rather than
 /// the lines naming them. The core's one reading of it (`transcript::shown_prompt`), which its
 /// retry check uses too.
-fn show_typed(message: &Message, cwd: Option<&Path>, text: &mut String, files: &mut Vec<FileChip>) {
+fn show_typed(
+    message: &Message,
+    cwd: Option<&Path>,
+    text: &mut String,
+    files: &mut Vec<FileChip>,
+    skills: &mut Vec<String>,
+) {
     let shown = athena_core::transcript::shown_prompt(message, cwd);
     *text = shown.text;
+    *skills = shown.skills;
     *files = shown
         .files
         .into_iter()
@@ -777,6 +802,15 @@ fn show_typed(message: &Message, cwd: Option<&Path>, text: &mut String, files: &
             size: file.size,
         })
         .collect();
+}
+
+/// What a refused command says.
+fn command_error(why: athena_core::commands::CommandError) -> String {
+    use athena_core::commands::CommandError;
+    match why {
+        CommandError::Invalid(why) | CommandError::Failed(why) => why,
+        CommandError::NotACommand => "There is no such command.".to_string(),
+    }
 }
 
 /// One stored session as the project tree groups it.
@@ -1466,10 +1500,18 @@ impl Backend for CoreBackend {
         let queue = core
             .queue(session)
             .into_iter()
-            .map(|turn| QueuedItem {
-                id: turn.admission_id.unwrap_or_default(),
-                text: turn.text,
-                shown: turn.shown,
+            .map(|turn| {
+                // A prompt with skills waits with them loaded: it is shown as it was typed.
+                let (text, skills) = match athena_core::commands::typed_queued(&turn.text) {
+                    Some(typed) => (typed.text, typed.skills),
+                    None => (turn.text, Vec::new()),
+                };
+                QueuedItem {
+                    id: turn.admission_id.unwrap_or_default(),
+                    text,
+                    skills,
+                    shown: turn.shown,
+                }
             })
             .collect();
         let usage = core.usage_snapshot(session, None);
@@ -1701,26 +1743,54 @@ impl Backend for CoreBackend {
         session: Option<&str>,
         name: &str,
         argument: &str,
+        skills: &[String],
     ) -> Result<CommandAnswer, String> {
         use athena_core::commands::{CommandError, CommandOutcome, CoreCommands};
         let settings = athena_core::providers::Settings::load(self.core.data_dir());
         let env = CoreCommands::with_settings(&self.core, settings);
+        let loaded = self
+            .core
+            .command_argument(name, argument, skills)
+            .map_err(command_error)?;
         // Called from a GPUI background thread: the core's runtime does the async part.
         let answered = self
             .core
             .handle()
-            .block_on(self.core.run_command(session, name, argument, &env));
+            .block_on(self.core.run_command(session, name, &loaded, &env));
+        // What the row shows is what was typed, not what the skills loaded.
+        let typed = format!("/{name} {argument}").trim_end().to_string();
         match answered {
             Ok(CommandOutcome::Output(text)) => Ok(CommandAnswer::Output(text)),
-            Ok(CommandOutcome::Send { message, display }) => {
-                Ok(CommandAnswer::Send { message, display })
+            Ok(CommandOutcome::Send { message, display }) => Ok(CommandAnswer::Send {
+                message,
+                display: if skills.is_empty() { display } else { typed },
+            }),
+            // A skill (the composer asks here only for one its catalog did not have yet), with
+            // others in its instruction.
+            Ok(CommandOutcome::Skill { .. }) if !skills.is_empty() => {
+                let mut named = skills.to_vec();
+                named.push(name.to_string());
+                Ok(CommandAnswer::Skill {
+                    message: self.skill_prompt(&typed, &named)?,
+                    display: typed,
+                })
             }
             Ok(CommandOutcome::Skill {
                 message, display, ..
             }) => Ok(CommandAnswer::Skill { message, display }),
             Err(CommandError::NotACommand) => Ok(CommandAnswer::NotACommand),
-            Err(CommandError::Invalid(why)) | Err(CommandError::Failed(why)) => Err(why),
+            Err(why) => Err(command_error(why)),
         }
+    }
+
+    fn skill_prompt(&self, text: &str, skills: &[String]) -> Result<String, String> {
+        self.core.skill_prompt(text, skills).map_err(command_error)
+    }
+
+    fn skill_document(&self, name: &str) -> Result<athena_core::skills::SkillDocument, String> {
+        self.core
+            .skill_document(name)
+            .map_err(|why| why.message().to_string())
     }
 
     fn stop(&self, session: &str) -> Result<(), String> {
@@ -3155,7 +3225,13 @@ impl Backend for FixtureBackend {
             self.update_controls(session, |c| {
                 c.queue.push(QueuedItem {
                     id: request.admission_id.clone(),
-                    text: request.text.clone(),
+                    // As the core's reading of a prompt with skills: what was typed.
+                    text: if request.skills.is_empty() {
+                        request.text.clone()
+                    } else {
+                        request.shown_text().to_string()
+                    },
+                    skills: request.skills.clone(),
                     shown: false,
                 })
             });
@@ -3226,6 +3302,7 @@ impl Backend for FixtureBackend {
         session: Option<&str>,
         name: &str,
         argument: &str,
+        _skills: &[String],
     ) -> Result<CommandAnswer, String> {
         self.log_composer(ComposerOp::Command {
             session: session.map(str::to_string),
@@ -3261,6 +3338,33 @@ impl Backend for FixtureBackend {
         } else {
             CommandAnswer::NotACommand
         })
+    }
+
+    /// The core's own form of such a message, the skills' texts made up; a skill with a scripted
+    /// answer (`set_answer`) that is the whole message gives that.
+    fn skill_prompt(&self, text: &str, skills: &[String]) -> Result<String, String> {
+        if let Some(message) = self.scripted_failure() {
+            return Err(message);
+        }
+        if let [name] = skills
+            && let Some(CommandAnswer::Skill { message, .. }) = self
+                .answers
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(name)
+        {
+            return Ok(message.clone());
+        }
+        let loaded: Vec<String> = skills.iter().map(|s| format!("[{s} loaded]")).collect();
+        Ok(format!("{text}\n\n{}", loaded.join("\n")))
+    }
+
+    fn skill_document(&self, name: &str) -> Result<athena_core::skills::SkillDocument, String> {
+        if let Some(message) = self.scripted_failure() {
+            return Err(message);
+        }
+        super::fixture::skill_document(name)
+            .ok_or_else(|| format!("There is no skill named '{name}' any more."))
     }
 
     fn prepare_attachment(&self, source: &AttachmentSource) -> Result<Prepared, Refusal> {
@@ -3360,7 +3464,12 @@ impl Backend for FixtureBackend {
             QueueOp::Replace { id, text, new_id } => {
                 if let Some(at) = c.queue.iter().position(|q| &q.id == id) {
                     let mut item = c.queue.remove(at);
-                    item.text = text.clone();
+                    // `skill_prompt`'s form, read back.
+                    item.skills.retain(|s| text.contains(&format!("[{s} loaded]")));
+                    item.text = match item.skills.first() {
+                        Some(_) => text.split("\n\n[").next().unwrap_or_default().to_string(),
+                        None => text.clone(),
+                    };
                     item.id = new_id.clone();
                     c.queue.push(item);
                 }

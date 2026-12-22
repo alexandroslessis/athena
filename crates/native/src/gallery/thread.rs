@@ -162,6 +162,7 @@ fn fold_history() -> Vec<crate::thread::data::HistoryItem> {
             files: Vec::new(),
             at_ms: NOW_MS - 120_000,
             row: Some(1),
+            skills: Vec::new(),
         },
         HistoryItem::Assistant {
             text: "Done: the timeline keeps its place.".into(),
@@ -173,6 +174,7 @@ fn fold_history() -> Vec<crate::thread::data::HistoryItem> {
             files: Vec::new(),
             at_ms: NOW_MS - 60_000,
             row: Some(3),
+            skills: Vec::new(),
         },
         HistoryItem::Assistant {
             text: "It is at the left of the thread.".into(),
@@ -273,6 +275,77 @@ pub static THREAD_NAVIGATOR: Story = Story {
     render: timeline_cell,
 };
 
+// --- skills in a sent message (CP11.11) ---------------------------------------------------------
+
+/// The pointer is on the first message's first chip in `hover`.
+const SKILL_STATES: [State; 2] = [
+    at_rest("chips"),
+    State {
+        name: "hover",
+        interaction: Interaction::Hover("sent-skill:4"),
+    },
+];
+
+fn skills_cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
+    let name = state.name;
+    let view = window.use_keyed_state(
+        gpui_kit::ElementId::Name(format!("skills-story-{name}").into()),
+        cx,
+        |window, cx| {
+            use crate::thread::data::HistoryItem;
+            let user = |text: &str, skills: &[&str], row: usize| HistoryItem::User {
+                text: text.into(),
+                images: Vec::new(),
+                files: Vec::new(),
+                at_ms: NOW_MS - 60_000,
+                row: Some(row),
+                skills: skills.iter().map(|s| s.to_string()).collect(),
+            };
+            let reply = |text: &str| HistoryItem::Assistant {
+                text: text.into(),
+                at_ms: NOW_MS - 50_000,
+            };
+            let backend = FixtureBackend::new(fixture::snapshot());
+            backend.set_history(
+                "skills",
+                vec![
+                    user(
+                        "Run /lint on the parser, then /release-notes for what changed.\nThe log \
+                         says /tmp is full: leave it.",
+                        &["lint", "release-notes"],
+                        1,
+                    ),
+                    reply("The linters pass, and the notes are in `CHANGELOG.md`."),
+                    user("/deploy-checklist for v0.5.9", &["deploy-checklist"], 3),
+                    reply("Every step of the checklist passes."),
+                ],
+            );
+            let model = cx.new(|cx| {
+                ThreadModel::new("skills", backend as _, cx).with_clock(|| NOW_MS)
+            });
+            ThreadView::new(model, None, window, cx)
+        },
+    );
+    div()
+        .id("thread-frame")
+        .w(px(720.))
+        .h(px(360.))
+        .flex()
+        .child(view)
+        .probe()
+        .into_any_element()
+}
+
+/// Two messages whose skills are chips, among a plain `/name`; the pointer on a chip.
+pub static THREAD_SKILLS: Story = Story {
+    name: "thread-skills",
+    title: "Thread: skills in a message",
+    size: (760., 400.),
+    themes: Themes::T3,
+    states: &SKILL_STATES,
+    render: skills_cell,
+};
+
 // --- attached files (CP8.7) ---------------------------------------------------------------------
 
 const FILE_STATES: [State; 3] = [
@@ -312,6 +385,7 @@ fn files_history(name: &str) -> Vec<crate::thread::data::HistoryItem> {
             ],
             at_ms: NOW_MS - 60_000,
             row: Some(1),
+            skills: Vec::new(),
         },
         HistoryItem::Assistant {
             text: "The run stopped when the disk filled up.".into(),
@@ -1024,6 +1098,7 @@ fn compacted_history() -> Vec<crate::thread::data::HistoryItem> {
         files: Vec::new(),
         at_ms: NOW_MS - ago,
         row: Some(row),
+        skills: Vec::new(),
     };
     let reply = |text: &str, ago: i64| HistoryItem::Assistant {
         text: text.into(),
@@ -1105,6 +1180,7 @@ fn find_history() -> Vec<crate::thread::data::HistoryItem> {
         files: Vec::new(),
         at_ms: NOW_MS - ago,
         row: Some(row),
+        skills: Vec::new(),
     };
     let reply = |text: &str, ago: i64| HistoryItem::Assistant {
         text: text.into(),

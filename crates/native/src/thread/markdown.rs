@@ -14,6 +14,8 @@
 //!   [`super::OpenFileInPanel`]; the right panel will open them (Phase 6; until then the
 //!   workspace says where it would go). Web links open in the browser, as Kit does.
 //!
+//! - **Skill chips** (CP11.11), in what the user wrote only ([`user_message`], `super::skill_chip`).
+//!
 //! Parsing is Kit's: a streamed message's text is pushed onto its `TextViewState`, which parses
 //! only its last block again with the new text (`parse_content`'s append path); the blocks before
 //! it keep their parsed nodes and their measured heights. [`probe`] counts parses in tests.
@@ -161,6 +163,10 @@ fn extensions() -> MarkdownExtensions {
 
 thread_local! {
     static EXTENSIONS: MarkdownExtensions = extensions();
+    // Another parser than the agent's messages have, hence another revision.
+    static USER_EXTENSIONS: MarkdownExtensions = extensions()
+        .plugin(super::skill_chip::SkillChips)
+        .parser_revision(2);
 }
 
 /// The text style: code blocks with room for their header, tables that scroll sideways.
@@ -191,7 +197,16 @@ fn style(cx: &App) -> TextViewStyle {
 
 /// `view` set up as a message: the style, the extensions, the code header, the links.
 pub fn message(view: TextView, cx: &App) -> TextView {
-    let extensions = EXTENSIONS.with(Clone::clone);
+    message_with(view, EXTENSIONS.with(Clone::clone), cx)
+}
+
+/// `view` set up as a message of the user's, whose text is a [`super::skill_chip::Drawn`]: its
+/// skills are chips. Never for the agent's text, which could otherwise draw one.
+pub fn user_message(view: TextView, cx: &App) -> TextView {
+    message_with(view, USER_EXTENSIONS.with(Clone::clone), cx)
+}
+
+fn message_with(view: TextView, extensions: MarkdownExtensions, cx: &App) -> TextView {
     view.style(style(cx))
         .markdown_extensions(extensions)
         .code_block_actions(code_header)

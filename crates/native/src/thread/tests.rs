@@ -567,6 +567,7 @@ fn a_turn_seen_from_the_middle_is_read_back_from_the_store_when_it_ends() {
         files: Vec::new(),
         at_ms: NOW_MS,
         row: None,
+        skills: Vec::new(),
     };
     let mut rig = rig("s", Some(vec![question.clone()]), PAGE);
     // No `TurnStarted`: the middle of a reply.
@@ -742,6 +743,7 @@ fn copy_message_puts_its_markdown_on_the_clipboard() {
             files: Vec::new(),
             at_ms: NOW_MS,
             row: None,
+            skills: Vec::new(),
         },
         HistoryItem::Assistant {
             text: fixture::RICH.into(),
@@ -1270,6 +1272,7 @@ fn the_core_backend_reads_a_stored_thread_a_page_at_a_time() {
 
 mod activity;
 mod find;
+mod skills;
 mod left_edge;
 mod timeline;
 mod tools;
@@ -1324,6 +1327,7 @@ fn a_message_with_files_shows_a_chip_for_each() {
             ],
             at_ms: NOW_MS,
             row: Some(1),
+            skills: Vec::new(),
         }]
     };
     for (width, text) in [(900., "read these"), (360., "")] {

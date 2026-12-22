@@ -252,17 +252,100 @@ pub fn coding_command(
     Some(CommandOutcome::Send { message, display })
 }
 
-/// The command a stored message was typed as (`/name instruction`) when it loads a skill or a
-/// bundle; `None` for an ordinary message. The transcript and titles show the command.
-pub fn typed_command(text: &str) -> Option<String> {
+/// What a stored prompt was typed as, when the app wrote it for a command or for the skills the
+/// message names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TypedPrompt {
+    /// The text as the user typed it.
+    pub text: String,
+    /// The skills and bundles loaded for it: the `/name`s of the text that are skill chips.
+    pub skills: Vec<String>,
+}
+
+/// What a stored message was typed as, when it loads skills or carries a command's prompt; `None`
+/// for an ordinary message. The one reading of such a message: the thread, titles, find, retry
+/// and the queue all show this.
+pub fn typed_prompt(text: &str) -> Option<TypedPrompt> {
     use athena_prompts::{coding, review};
-    let (command, argument) = athena_tools::describe_bundle_invocation(text)
-        .or_else(|| athena_tools::skills::describe_invocation(text))
-        // The coding commands send a prompt of their own (`coding_command`).
-        .or_else(|| coding::plan_request(text).map(|task| ("plan".to_string(), task)))
-        .or_else(|| coding::init_request(text).map(|notes| ("init".to_string(), notes)))
-        .or_else(|| review::learn_request(text).map(|request| ("learn".to_string(), request)))?;
-    Some(format!("/{command} {argument}").trim_end().to_string())
+    if let Some(typed) = typed_skills(text) {
+        return Some(typed);
+    }
+    // The coding commands send a prompt of their own (`coding_command`); what follows the command
+    // may itself name skills.
+    let (command, argument) = coding::plan_request(text)
+        .map(|task| ("plan", task))
+        .or_else(|| coding::init_request(text).map(|notes| ("init", notes)))
+        .or_else(|| review::learn_request(text).map(|request| ("learn", request)))
+        .or_else(|| {
+            // `/review` is sent as typed: only the skills loaded for it are taken out again.
+            let instructions = review_instructions(text)?;
+            typed_skills(instructions)?;
+            Some(("review", instructions.to_string()))
+        })?;
+    let (argument, skills) = match typed_skills(&argument) {
+        Some(typed) => (typed.text, typed.skills),
+        None => (argument, Vec::new()),
+    };
+    Some(TypedPrompt {
+        text: format!("/{command} {argument}").trim_end().to_string(),
+        skills,
+    })
+}
+
+/// [`typed_prompt`] for a message this app wrote to load skills or a bundle, and nothing else (what
+/// a command's argument can be: a command inside it is text).
+fn typed_skills(text: &str) -> Option<TypedPrompt> {
+    if let Some((text, skills)) = athena_tools::skill_mentions::describe_mentions(text) {
+        return Some(TypedPrompt { text, skills });
+    }
+    let (name, argument) = athena_tools::describe_bundle_invocation(text)
+        .or_else(|| athena_tools::skills::describe_invocation(text))?;
+    Some(TypedPrompt {
+        text: format!("/{name} {argument}").trim_end().to_string(),
+        skills: vec![name],
+    })
+}
+
+/// [`typed_prompt`]'s text: the command a stored message was typed as.
+pub fn typed_command(text: &str) -> Option<String> {
+    typed_prompt(text).map(|typed| typed.text)
+}
+
+/// [`typed_prompt`] for a prompt still in the queue, which may end in the lines that name its
+/// attached files (they stay in the text, as they do in any queued prompt). Only for a message
+/// that loads skills, `/review`'s included (it is sent as typed, so an edited one is one again): a
+/// queued `/plan x` is edited as the prompt it became, because an edited queued prompt is sent as
+/// text and never run as a command again.
+pub fn typed_queued(text: &str) -> Option<TypedPrompt> {
+    let (body, refs) = split_refs(text);
+    typed_skills(review_instructions(body).unwrap_or(body))?;
+    typed_prompt(body).map(|typed| TypedPrompt {
+        text: format!("{}{refs}", typed.text),
+        ..typed
+    })
+}
+
+/// `text` cut before the lines at its end that name its attached files.
+fn split_refs(text: &str) -> (&str, &str) {
+    let (body, refs) = crate::attachments::split_attachment_refs(text);
+    if refs.is_empty() {
+        (text, "")
+    } else {
+        // The body is the start of `text`, its trailing white space cut.
+        text.split_at(body.len())
+    }
+}
+
+/// [`Core::skill_prompt`] over the skills in `store`. A `/review` stays one, its skills loaded into
+/// its instructions: the turn knows it by its first word (`Core::submit`), and one that is edited
+/// in the queue or sent with a file does not go through [`coding_command`].
+fn load_skills(store: &SkillStore, text: &str, names: &[String]) -> Result<String, String> {
+    let (body, refs) = split_refs(text);
+    let message = match review_instructions(body) {
+        Some(instructions) => format!("/review {}", store.mention_message(instructions, names)?),
+        None => store.mention_message(body, names)?,
+    };
+    Ok(format!("{message}{refs}"))
 }
 
 /// The instructions of a `/review [instructions]` message, `None` for another message.
@@ -460,6 +543,39 @@ impl Core {
             // What the chat shows for the (long) loaded skill.
             display: invocation,
         })
+    }
+
+    /// The prompt for `text`, a message with the skills `names` as chips in it: every skill and
+    /// bundle it names is loaded under it, and the text itself stays as it was typed
+    /// ([`typed_prompt`] reads it back). `text` alone when it names none of them; an error (with
+    /// the text to show) when one cannot be loaded. Lines at its end that name attached files (an
+    /// edited queued prompt has them) stay the end. Blocking (reads the skills' files).
+    pub fn skill_prompt(&self, text: &str, names: &[String]) -> Result<String, CommandError> {
+        load_skills(&self.runtime.skills(), text, names).map_err(CommandError::Failed)
+    }
+
+    /// The SKILL.md behind the skill chip `name` ([`crate::skills::document`]): a caller names a
+    /// skill, never a file. Blocking.
+    pub fn skill_document(
+        &self,
+        name: &str,
+    ) -> Result<crate::skills::SkillDocument, crate::skills::SkillError> {
+        crate::skills::document(&self.runtime.skills(), name)
+    }
+
+    /// What `/name argument` is run with when the argument has the skills `names` as chips: a
+    /// command that sends a prompt (`/plan`, `/init`, `/learn`, `/review`) gets them loaded in
+    /// its argument; a report takes its argument as it is. Blocking.
+    pub fn command_argument(
+        &self,
+        name: &str,
+        argument: &str,
+        names: &[String],
+    ) -> Result<String, CommandError> {
+        if !matches!(name, "plan" | "init" | "learn" | "review") {
+            return Ok(argument.to_string());
+        }
+        self.skill_prompt(argument, names)
     }
 
     /// The built-in commands that report on the session (shown as a note in the chat), and
@@ -855,6 +971,72 @@ mod tests {
         let (review, _) = sent(coding_command("review", "edge cases", "", None).unwrap());
         assert_eq!(review, "/review edge cases");
         assert!(coding_command("status", "", "", None).is_none());
+    }
+
+    #[test]
+    fn a_command_whose_argument_names_skills_reads_back_as_typed() {
+        let (store, _root) = store_with(&[("demo", "A demo"), ("lint", "Lints")]);
+        let names = ["demo".to_string(), "lint".to_string()];
+        let argument = "ship it with /demo\nthen /lint";
+        let loaded = store.mention_message(argument, &names).unwrap();
+        for name in ["plan", "init", "learn", "review"] {
+            let (message, _) = sent(coding_command(name, &loaded, "C:/r", None).unwrap());
+            assert!(message.contains("Do the lint thing."), "{name}");
+            let typed = typed_prompt(&message).unwrap();
+            assert_eq!(typed.text, format!("/{name} {argument}"));
+            assert_eq!(typed.skills, names, "{name}");
+        }
+        // One skill that is the whole argument.
+        let one = store.mention_message("/demo", &names).unwrap();
+        let (message, _) = sent(coding_command("plan", &one, "", None).unwrap());
+        let typed = typed_prompt(&message).unwrap();
+        assert_eq!(
+            (typed.text.as_str(), typed.skills.len()),
+            ("/plan /demo", 1)
+        );
+    }
+
+    #[test]
+    fn a_queued_message_with_skills_reads_back_with_its_attachment_lines() {
+        let (store, _root) = store_with(&[("demo", "A demo"), ("lint", "Lints")]);
+        let names = ["demo".to_string(), "lint".to_string()];
+        let refs = "\n\n@file:.athena/attachments/a.txt\n@file:`.athena/attachments/b c.txt`";
+        for typed in ["/demo go", "use /demo\nthen /lint", "ends in /lint"] {
+            let queued = format!("{}{refs}", store.mention_message(typed, &names).unwrap());
+            let read = typed_queued(&queued).unwrap();
+            assert_eq!(read.text, format!("{typed}{refs}"));
+            // And the lines stay the end when the edited text is loaded again.
+            assert_eq!(split_refs(&read.text), (typed, refs));
+        }
+        assert!(typed_queued(&format!("plain /demo{refs}")).is_none());
+        let (plan, _) = sent(coding_command("plan", "x", "", None).unwrap());
+        assert!(typed_queued(&plan).is_none());
+    }
+
+    #[test]
+    fn a_review_that_names_skills_stays_a_review_with_a_file_or_after_an_edit() {
+        let (store, _root) = store_with(&[("demo", "A demo")]);
+        let names = ["demo".to_string()];
+        for typed in [
+            "/review the parser with /demo",
+            "/review /demo\n\n@file:.athena/attachments/a.txt",
+        ] {
+            let message = load_skills(&store, typed, &names).unwrap();
+            assert!(message.contains("Do the demo thing."), "{typed}");
+            assert!(review_instructions(&message).is_some(), "{typed}");
+            let read = typed_queued(&message).unwrap();
+            assert_eq!((read.text.as_str(), &read.skills[..]), (typed, &names[..]));
+        }
+        assert!(typed_queued("/review the parser").is_none());
+    }
+
+    #[test]
+    fn commands_nested_in_a_message_are_text_however_many() {
+        // One message of the user's must not be able to end the app with the stack.
+        let nested = "/review ".repeat(200_000);
+        assert_eq!(typed_prompt(&nested), None);
+        let (plan, _) = sent(coding_command("plan", &nested, "", None).unwrap());
+        assert_eq!(typed_prompt(&plan).unwrap().text, format!("/plan {}", nested.trim()));
     }
 
     #[test]

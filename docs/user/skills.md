@@ -8,9 +8,21 @@ better at your work over time: the agent can write new ones and fix the ones tha
 ## Using a skill
 
 You rarely have to do anything: the agent loads a skill when the task matches its description.
-To use one on purpose, type `/` in the message box and pick it (skills are listed after the
-commands), optionally followed by what to do: `/systematic-debugging the login test fails
-sometimes`.
+To use one on purpose, type `/` in the message box and pick it (at the start of a message the
+skills are listed after the commands), optionally followed by what to do: `/systematic-debugging
+the login test fails sometimes`.
+
+`/` works anywhere in a message, at the start of a word, and a message can use several skills:
+"fix the login test with `/systematic-debugging`, then `/requesting-code-review`". After the first
+word the list has skills only; commands such as `/plan` and `/compact` stay at the start.
+
+- A picked skill is a **chip**. One `Backspace` removes it. A name you type by hand becomes a chip
+  at the space after it, when there is such a skill.
+- Only a chip, or a name at the very start of the message, loads a skill. A `/name` inside a text
+  you paste stays text.
+- **Click a chip**, in the message box or in a message you sent, to read the skill in the right
+  panel. The bundled skills and those of other tools are read-only there; your own have an **Edit**
+  button that opens them in **Settings ▸ Skills**.
 
 Athena comes with a set of skills (debugging, test-driven development, code review, GitHub,
 documents, research and more), and one about Athena itself, `athena`, which the agent loads when

@@ -444,6 +444,84 @@ pub fn detail(store: &SkillStore, name: &str) -> Result<SkillDetail, SkillError>
     })
 }
 
+/// A skill's SKILL.md for reading (the right panel's preview of a skill chip).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillDocument {
+    pub name: String,
+    /// Markdown.
+    pub content: String,
+    /// The file; empty for a bundle, which is shown as the list of what it loads.
+    pub path: String,
+    /// Where it comes from, in the user's words ("Built in", "Outside folder", ...).
+    pub origin: &'static str,
+    /// The app and the agent never write it (a bundled skill, one of another tool's folder).
+    pub read_only: bool,
+}
+
+/// The document behind the skill chip `name`. A caller names a skill, never a file: the name must
+/// be exactly one of the catalog (switched-off skills included) or a bundle's, and the text goes
+/// through the checks of the folder it is in, so this call reads no other file of the disk.
+pub fn document(store: &SkillStore, name: &str) -> Result<SkillDocument, SkillError> {
+    // A bundle wins over a skill of its name, as it does when it is loaded.
+    if let Some(bundle) = store.bundles().into_iter().find(|b| b.slug == name) {
+        let mut content = format!("# {}\n\n{}\n\n", bundle.name, bundle.description);
+        content.push_str("A bundle: it loads these skills together.\n\n");
+        for member in &bundle.skills {
+            content.push_str(&format!("- {member}\n"));
+        }
+        if !bundle.instruction.is_empty() {
+            content.push_str(&format!("\n{}\n", bundle.instruction));
+        }
+        return Ok(SkillDocument {
+            name: bundle.slug,
+            content,
+            path: String::new(),
+            origin: "Bundle",
+            read_only: false,
+        });
+    }
+    let skill = store
+        .catalog_all()
+        .into_iter()
+        .find(|s| s.name == name)
+        .ok_or_else(|| {
+            SkillError::NotFound(format!("There is no skill named '{name}' any more."))
+        })?;
+    let path = skill.skill_md();
+    let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+    if size > MAX_FILE_BYTES {
+        return Err(SkillError::Invalid(format!(
+            "The SKILL.md of '{name}' is larger than 1 MB, so it is not shown."
+        )));
+    }
+    // The user's own folder is read as it is, but a SKILL.md that links out of its skill is some
+    // other file.
+    let inside = std::fs::canonicalize(&path)
+        .ok()
+        .zip(std::fs::canonicalize(&skill.dir).ok())
+        .is_some_and(|(file, dir)| file.starts_with(dir));
+    if !inside {
+        return Err(SkillError::Invalid(format!(
+            "The SKILL.md of '{name}' is gone or a link out of its folder, so it is not shown."
+        )));
+    }
+    let content = skill.read_checked().map_err(|why| {
+        SkillError::Invalid(format!("The SKILL.md of '{name}' could not be read: {why}"))
+    })?;
+    let bundled = store.is_bundled(&skill.dir);
+    Ok(SkillDocument {
+        name: skill.name.clone(),
+        content: content.trim_start_matches('\u{feff}').to_string(),
+        path: path.display().to_string(),
+        origin: match (skill.external, bundled) {
+            (true, _) => "Outside folder",
+            (_, true) => "Built in",
+            _ => "Your skill",
+        },
+        read_only: skill.external || bundled,
+    })
+}
+
 /// One supporting file of a skill, as text: only a file the skill lists, a regular file (never
 /// a link) inside the skill's folder, of at most [`MAX_FILE_BYTES`].
 pub fn file(store: &SkillStore, name: &str, relative: &str) -> Result<String, SkillError> {
@@ -682,6 +760,54 @@ mod tests {
 
         toggle(&store, &config, "deploy", true).unwrap();
         assert!(store.find("deploy").is_some());
+    }
+
+    #[test]
+    fn a_document_is_read_by_a_skills_name_and_never_by_a_path() {
+        let (dir, store, config) = setup();
+        create(&store, "deploy", SKILL, Some("devops")).unwrap();
+        let own = document(&store, "deploy").unwrap();
+        assert!(own.content.contains("# Deploy") && !own.read_only);
+        assert_eq!(own.origin, "Your skill");
+        assert!(own.path.ends_with("SKILL.md"));
+        // Switched off it cannot be loaded, but a sent message still opens it.
+        toggle(&store, &config, "deploy", false).unwrap();
+        assert!(document(&store, "deploy").is_ok());
+
+        // Paths, the folder form the agent's lookup takes, and unknown names are refused.
+        std::fs::write(dir.path().join("SKILL.md"), "secret").unwrap();
+        for name in [
+            "devops/deploy",
+            "..",
+            "../..",
+            "../SKILL.md",
+            "deploy/SKILL.md",
+            "Deploy",
+            "",
+        ] {
+            assert!(
+                matches!(document(&store, name), Err(SkillError::NotFound(_))),
+                "{name}"
+            );
+        }
+
+        // Another tool's folder and a bundle.
+        let outside = dir.path().join("theirs").join("lint");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("SKILL.md"), SKILL.replace("deploy", "lint")).unwrap();
+        store.set_config(SkillsConfig {
+            external_dirs: vec![dir.path().join("theirs")],
+            ..store.config()
+        });
+        let lint = document(&store, "lint").unwrap();
+        assert!(lint.read_only);
+        assert_eq!(lint.origin, "Outside folder");
+        store
+            .save_bundle("Ship It", "All of it.", &["deploy".into()], "Slowly.", None)
+            .unwrap();
+        let bundle = document(&store, "ship-it").unwrap();
+        assert!(bundle.content.contains("- deploy") && bundle.content.contains("Slowly."));
+        assert!(bundle.path.is_empty());
     }
 
     #[test]

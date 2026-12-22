@@ -1140,6 +1140,99 @@ fn a_failed_command_with_a_file_reference_retries_body() {
     }
 }
 
+#[core::prelude::v1::test]
+fn a_message_with_two_skills_shows_the_same_when_sent_retried_and_reopened_on_a_real_core() {
+    bounded(
+        "a_message_with_two_skills_shows_the_same_when_sent_retried_and_reopened_on_a_real_core",
+        a_message_with_two_skills_shows_the_same_body,
+    );
+}
+
+/// CP11.11: the stored prompt holds both skills' text and a note of what was typed; the row, the
+/// text Retry sends back and the row read from the store again are the typed one, with its chips.
+fn a_message_with_two_skills_shows_the_same_body() {
+    use super::mention::Typed;
+    const TEXT: &str = "first /demo, then /lint @file:README.md and not /etc";
+    let typed = Typed::new(TEXT, &["demo".to_string(), "lint".to_string()]);
+    let mut w = world_with(|_| FailsTwice(AtomicUsize::new(0)));
+    w.release.take();
+    let mut knobs = w.core.runtime().budget();
+    knobs.http_retries = 0;
+    w.core.runtime().set_budget(knobs);
+    for name in ["demo", "lint"] {
+        let skill = format!(
+            "---\nname: {name}\ndescription: A skill.\n---\n\n# {name}\n\nSKILL-TEXT-{name}\n"
+        );
+        let created = w.core.runtime().skills().manage_tool(
+            &json!({"operations": [{"action": "create", "name": name, "content": skill}]}),
+        );
+        assert_eq!(created["success"], true, "{created}");
+    }
+    std::fs::write(w._work.path().join("README.md"), "README-CONTENT\n").unwrap();
+
+    let (composer, thread) = w.open();
+    let sent = typed.clone();
+    w.cx.update(|cx| composer.update(cx, |c, cx| c.send(sent, false, cx)));
+    let key = w.wait_for_retry(&thread, 1);
+    assert_eq!(typed_rows(&mut w.cx, &thread), std::slice::from_ref(&typed));
+    w.cx.update(|cx| thread.update(cx, |t, cx| t.retry_prompt(key, cx)));
+    w.wait_for_retry(&thread, 2);
+    assert_eq!(could_not_retry(&mut w.cx, &thread), Vec::<String>::new());
+    assert_eq!(typed_rows(&mut w.cx, &thread), std::slice::from_ref(&typed));
+    w.row_holds_the_stored_prompt(&thread);
+
+    let model = w.model.clone();
+    w.cx.update(|cx| model.update(cx, |m, cx| m.clear_selection(cx)));
+    w.cx.run_until_parked();
+    let (_, reopened) = w.open();
+    let again = w.wait_for_retry(&reopened, 2);
+    assert_eq!(typed_rows(&mut w.cx, &reopened), std::slice::from_ref(&typed));
+    // What "Copy message" copies: the typed text, and which of its names are chips.
+    let copied = w.cx.update(|cx| reopened.read(cx).copy_item(again, cx)).unwrap();
+    assert_eq!(copied.text().as_deref(), Some(TEXT));
+    assert_eq!(super::mention::copied_skills(&copied), ["demo", "lint"]);
+    w.cx.update(|cx| reopened.update(cx, |t, cx| t.retry_prompt(again, cx)));
+    let t = reopened.clone();
+    w.wait("the reply", |cx| reply_rows(cx, &t) == ["reply-2"]);
+    assert_eq!(typed_rows(&mut w.cx, &reopened), [typed]);
+    // Each send had the typed line, both skills once and the file.
+    let requests = w._runtime.block_on(chats(&w._server));
+    assert_eq!(requests.len(), 3);
+    for request in &requests {
+        let body: Value = request.body_json().unwrap();
+        let messages = body["messages"].as_array().unwrap();
+        let user = messages.last().unwrap()["content"].to_string();
+        for part in [
+            "first /demo, then /lint",
+            "SKILL-TEXT-demo",
+            "SKILL-TEXT-lint",
+            "README-CONTENT",
+        ] {
+            assert_eq!(user.matches(part).count(), 1, "{part}: {user}");
+        }
+    }
+}
+
+/// The user rows as they were typed: the text and the skills it loaded.
+fn typed_rows(
+    cx: &mut HeadlessAppContext,
+    thread: &Entity<crate::thread::ThreadModel>,
+) -> Vec<super::mention::Typed> {
+    cx.update(|cx| {
+        thread
+            .read(cx)
+            .rows()
+            .iter()
+            .filter_map(|r| match &r.kind {
+                RowKind::User { text, skills, .. } => {
+                    Some(super::mention::Typed::new(text.to_string(), skills))
+                }
+                _ => None,
+            })
+            .collect()
+    })
+}
+
 impl World {
     /// The thread's one user row carries the id of the prompt stored in its session.
     fn row_holds_the_stored_prompt(&mut self, thread: &Entity<crate::thread::ThreadModel>) {

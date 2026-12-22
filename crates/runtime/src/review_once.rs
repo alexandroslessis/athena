@@ -432,9 +432,11 @@ pub fn used_skills(messages: &[Arc<Message>]) -> Vec<String> {
             {
                 list.iter().filter_map(Value::as_str).for_each(&mut add);
             }
-            if let Some((name, _)) =
-                athena_tools::skills::describe_invocation(&message.as_concat_text())
-            {
+            let text = message.as_concat_text();
+            if let Some((name, _)) = athena_tools::skills::describe_invocation(&text) {
+                add(&name);
+            }
+            for name in athena_tools::skill_mentions::loaded_skills(&text) {
                 add(&name);
             }
             continue;

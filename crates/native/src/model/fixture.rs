@@ -140,8 +140,29 @@ fn user(text: &str, ago_ms: i64) -> HistoryItem {
         files: Vec::new(),
         at_ms: NOW_MS - ago_ms,
         row: None,
+        skills: Vec::new(),
     }
 }
+
+/// A made-up skill's document: any name but `gone`, read-only when it is one of Athena's own.
+pub fn skill_document(name: &str) -> Option<athena_core::skills::SkillDocument> {
+    let own = name == "release-notes";
+    // As the composer's menu describes them.
+    let about = if own {
+        "Writes the release notes from the changelog"
+    } else {
+        "Walk through the release checklist"
+    };
+    (name != "gone").then(|| athena_core::skills::SkillDocument {
+        name: name.to_string(),
+        content: SKILL.replace("{name}", name).replace("{about}", about),
+        path: format!("C:\\Users\\me\\AppData\\Roaming\\athena\\skills\\{name}\\SKILL.md"),
+        origin: if own { "Your skill" } else { "Built in" },
+        read_only: !own,
+    })
+}
+
+const SKILL: &str = "---\nname: {name}\ndescription: {about}\n---\n\n# Release checklist\n\nWork through the list in order and stop at the first step that fails.\n\n1. The tests pass on a clean checkout.\n2. The changelog names every change a user sees.\n3. The version is the same in every file.\n\n```powershell\ncargo test --workspace --locked\n```\n\nSee [the release guide](references/releasing.md) and [semver](https://semver.org).\n";
 
 /// `items` with a stored row on every user message that has none: its place in the history,
 /// counted from 1 (as the core's row ids are), so Retry has a row to name.
@@ -202,6 +223,7 @@ pub fn history(id: &str) -> Vec<HistoryItem> {
                 files: Vec::new(),
                 at_ms: NOW_MS - 9 * MIN,
                 row: None,
+                skills: Vec::new(),
             },
             reply(
                 &format!(

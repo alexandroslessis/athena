@@ -51,11 +51,14 @@ fn items(name: &str, cx: &mut App) -> Vec<Item> {
     let nothing: Rc<dyn Fn(&mut Window, &mut App)> = Rc::new(|_, _| {});
     match name {
         "selection" => menu::selection_items(Some("text".into())),
-        "message" => menu::message_items(Some("text".into()), Some("**text**".into())),
+        "message" => menu::message_items(
+            Some("text".into()),
+            Some(gpui_kit::ClipboardItem::new_string("**text**".into())),
+        ),
         "file" => menu::file_items(FileMenu {
             selected: None,
             select_all: Some(nothing.clone()),
-            copy_path: nothing.clone(),
+            copy_path: Some(nothing.clone()),
             open_in_editor: Some(nothing),
         }),
         _ => menu::field_items(false, true, true, cx.focus_handle()),

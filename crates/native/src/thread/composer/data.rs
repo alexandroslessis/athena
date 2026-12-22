@@ -14,6 +14,8 @@ use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};
 
+use super::mention::Typed;
+
 // --- sending -------------------------------------------------------------------------------------
 
 /// What the composer sends: the text, and how to treat it when a turn is already running.
@@ -30,6 +32,8 @@ pub struct SendRequest {
     /// What the user's row shows when it is not `text`: a skill's loaded message is sent, the
     /// `/name instruction` typed is shown (`CommandOutcome::Skill::display`).
     pub display: Option<String>,
+    /// The skills that are chips in what the row shows (loaded into `text` already).
+    pub skills: Vec<String>,
     /// Images and files that go with the prompt.
     pub attachments: Vec<super::attach::Attachment>,
     /// How far the copy of its files is, and the way to stop it.
@@ -96,6 +100,11 @@ impl SendRequest {
     pub fn shown_text(&self) -> &str {
         self.display.as_deref().unwrap_or(&self.text)
     }
+
+    /// [`Self::shown_text`] with its skill chips.
+    pub fn shown(&self) -> Typed {
+        Typed::new(self.shown_text(), &self.skills)
+    }
 }
 
 /// What the core did with a send.
@@ -116,9 +125,18 @@ pub struct QueuedItem {
     pub id: String,
     /// What was typed.
     pub text: String,
+    /// The skills that are chips in it.
+    pub skills: Vec<String>,
     /// Already on screen as a message (a redirect, a steer the turn missed): the queue lists
     /// no card for it.
     pub shown: bool,
+}
+
+impl QueuedItem {
+    /// Its text with its skill chips.
+    pub fn typed(&self) -> Typed {
+        Typed::new(self.text.clone(), &self.skills)
+    }
 }
 
 /// A change to the queue.
@@ -129,7 +147,8 @@ pub enum QueueOp {
     /// Run it now, inside the running turn ("Send now").
     Steer(String),
     /// Replace its text: the edit goes to the back of the queue as a new admission, `new_id`
-    /// (the composer names it, so the thread shows its row when its turn starts).
+    /// (the composer names it, so the thread shows its row when its turn starts). `text` is what
+    /// is sent: the skills it names are loaded into it already.
     Replace {
         id: String,
         text: String,
@@ -440,7 +459,9 @@ pub const MODELS_SHOWN: usize = 200;
 /// One draft: the text, and when it was last typed (unix milliseconds).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DraftEntry {
-    pub text: String,
+    /// The text and its skill chips (`text`, and `skills` when it has any).
+    #[serde(flatten)]
+    pub typed: Typed,
     pub at_ms: i64,
 }
 
@@ -468,7 +489,12 @@ impl Drafts {
 
     /// The draft of `key`.
     pub fn get(&self, key: &str) -> Option<&str> {
-        self.entries.get(key).map(|d| d.text.as_str())
+        self.typed(key).map(|d| d.text.as_str())
+    }
+
+    /// The draft of `key` with its skill chips.
+    pub fn typed(&self, key: &str) -> Option<&Typed> {
+        self.entries.get(key).map(|d| &d.typed)
     }
 
     /// How many drafts are kept.
@@ -486,20 +512,21 @@ impl Drafts {
         self.entries.keys().map(String::as_str)
     }
 
-    /// Keeps `text` as the draft of `key` (an empty or white-space one removes it). Returns
+    /// Keeps `draft` as the draft of `key` (an empty or white-space one removes it). Returns
     /// whether anything changed.
-    pub fn set(&mut self, key: &str, text: &str, now_ms: i64) -> bool {
-        if !sendable(text) {
+    pub fn set(&mut self, key: &str, draft: impl Into<Typed>, now_ms: i64) -> bool {
+        let draft = draft.into();
+        if !sendable(&draft.text) {
             return self.entries.remove(key).is_some();
         }
-        let text: String = text.chars().take(Self::MAX_CHARS).collect();
-        if self.entries.get(key).is_some_and(|d| d.text == text) {
+        let typed = cut_draft(draft);
+        if self.entries.get(key).is_some_and(|d| d.typed == typed) {
             return false;
         }
         self.entries.insert(
             key.to_string(),
             DraftEntry {
-                text,
+                typed,
                 at_ms: now_ms,
             },
         );
@@ -527,12 +554,10 @@ impl Drafts {
         if let Some(object) = value.as_object() {
             for (key, entry) in object {
                 if let Ok(mut entry) = serde_json::from_value::<DraftEntry>(entry.clone())
-                    && sendable(&entry.text)
+                    && sendable(&entry.typed.text)
                 {
                     // A file edited by hand is held to the same bounds.
-                    if entry.text.len() > Self::MAX_CHARS {
-                        entry.text = entry.text.chars().take(Self::MAX_CHARS).collect();
-                    }
+                    entry.typed = cut_draft(entry.typed);
                     drafts.entries.insert(key.clone(), entry);
                 }
             }
@@ -544,7 +569,7 @@ impl Drafts {
     /// Keeps the newest [`Self::MAX_DRAFTS`], within [`Self::MAX_TOTAL_BYTES`].
     fn cap(&mut self) {
         let total = |entries: &BTreeMap<String, DraftEntry>| -> usize {
-            entries.values().map(|d| d.text.len()).sum()
+            entries.values().map(|d| d.typed.text.len()).sum()
         };
         while self.entries.len() > Self::MAX_DRAFTS
             || (self.entries.len() > 1 && total(&self.entries) > Self::MAX_TOTAL_BYTES)
@@ -562,6 +587,16 @@ impl Drafts {
     }
 }
 
+/// `draft` within [`Drafts::MAX_CHARS`] (a cut may take a skill's name with it).
+fn cut_draft(draft: Typed) -> Typed {
+    // Bytes, so an ordinary draft is not counted.
+    if draft.text.len() <= Drafts::MAX_CHARS {
+        return draft;
+    }
+    let text: String = draft.text.chars().take(Drafts::MAX_CHARS).collect();
+    Typed::new(text, &draft.skills)
+}
+
 /// The draft key of a new thread in `project`.
 pub fn new_thread_key(project: &str) -> String {
     format!("new:{project}")
@@ -575,6 +610,7 @@ mod tests {
         QueuedItem {
             id: id.into(),
             text: id.into(),
+            skills: Vec::new(),
             shown: false,
         }
     }
@@ -728,7 +764,7 @@ mod tests {
                 .get(&format!("t{:03}", Drafts::MAX_DRAFTS + 19))
                 .is_some()
         );
-        drafts.set("long", &"y".repeat(Drafts::MAX_CHARS + 5000), 1_000_000);
+        drafts.set("long", "y".repeat(Drafts::MAX_CHARS + 5000), 1_000_000);
         assert_eq!(
             drafts.get("long").unwrap().chars().count(),
             Drafts::MAX_CHARS
@@ -741,7 +777,7 @@ mod tests {
         // Twenty-five drafts of 100,000 three-byte characters: 7.5 MB if all were kept.
         let big = "\u{20ac}".repeat(Drafts::MAX_CHARS);
         for n in 0..25 {
-            assert!(drafts.set(&format!("t{n:02}"), &big, n));
+            assert!(drafts.set(&format!("t{n:02}"), big.as_str(), n));
         }
         let total: usize = drafts.keys().map(|k| drafts.get(k).unwrap().len()).sum();
         assert!(total <= Drafts::MAX_TOTAL_BYTES, "{total}");
@@ -767,7 +803,7 @@ mod tests {
         assert_eq!(back.get("t1"), Some(text));
         // A cut long draft never splits a character.
         let long = "\u{1f600}".repeat(Drafts::MAX_CHARS + 3);
-        drafts.set("t2", &long, 6);
+        drafts.set("t2", long.as_str(), 6);
         assert_eq!(drafts.get("t2").unwrap().chars().count(), Drafts::MAX_CHARS);
     }
 

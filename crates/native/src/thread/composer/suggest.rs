@@ -1,7 +1,7 @@
 //! The `@` and `/` menus of the composer: the drawer above the card that lists files, folders and
 //! commands as the user types, how the keys move in it (arrows, Enter, Tab, Escape), and what a
-//! pick does to the input (a mention becomes an atomic chip, a command is completed, a folder is
-//! walked into). What the menus list comes from [`ComposerModel`] (the core's completion and
+//! pick does to the input (a mention or a skill becomes an atomic chip, a command is completed, a
+//! folder is walked into). What the menus list comes from [`ComposerModel`] (the core's completion and
 //! catalog, asked off the UI thread); where in the text the user is typing is
 //! [`mention::trigger`].
 //!
@@ -11,9 +11,12 @@
 //! fits. t3code anchors it to the composer (not to the caret), over the card's width; so do we.
 //! Picking a file or folder with Enter or a click makes a chip (the text under it is the
 //! reference the runtime reads, `@file:src/a.rs`); Tab on a folder walks into it (`@src/`), so
-//! its own entries follow; `@file:` and the other prefixes are typed on. A command with no
-//! arguments runs on Enter; with arguments, Enter and Tab complete it and the hint under the
-//! input says what comes next.
+//! its own entries follow; `@file:` and the other prefixes are typed on. A `/` that starts any
+//! word opens the menu (CP11.11): at the message's start with everything, further in with the
+//! skills only, since a command means the whole message; there the drawer goes when no skill
+//! fits, because a `/` in a sentence is often just that. A skill picked is a chip. A command with
+//! no arguments runs on Enter; with arguments, Enter and Tab complete it. Every pick closes the
+//! drawer; what may follow is said in muted text after the name ([`ComposerView::ghost_hint`]).
 //!
 //! t3code: `components/chat/ComposerCommandMenu.tsx` and `ComposerCommandMenuLayer.tsx` (the
 //! drawer, its rows, the empty texts), `composer-logic.ts` (`detectComposerTrigger`),
@@ -99,7 +102,9 @@ impl ComposerView {
             (Some(Trigger::Mention { word: a, .. }), Some(Trigger::Mention { word: b, .. })) => {
                 a != b
             }
-            (Some(Trigger::Command { query: a }), Some(Trigger::Command { query: b })) => a != b,
+            (Some(Trigger::Command { query: a, .. }), Some(Trigger::Command { query: b, .. })) => {
+                a != b
+            }
             _ => true,
         };
         if changed_word {
@@ -116,7 +121,7 @@ impl ComposerView {
                 let word = word.clone();
                 self.model.update(cx, |m, cx| m.request_mentions(&word, cx));
             }
-            Some(Trigger::Command { .. }) | Some(Trigger::Arguments { .. }) => {
+            Some(Trigger::Command { .. }) => {
                 self.model.update(cx, |m, cx| {
                     m.clear_mentions(cx);
                     m.load_commands(cx);
@@ -146,8 +151,11 @@ impl ComposerView {
                 .mentions()
                 .map(|m| m.items.iter().cloned().map(Entry::Mention).collect())
                 .unwrap_or_default(),
-            Some(Trigger::Command { query }) => {
-                let all = self.model.read(cx).commands();
+            Some(Trigger::Command { query, leading, .. }) => {
+                let mut all = self.model.read(cx).commands();
+                if !leading {
+                    all.retain(|c| c.origin == CommandOrigin::Skill);
+                }
                 mention::filter_commands(&all, query)
                     .into_iter()
                     .cloned()
@@ -163,29 +171,24 @@ impl ComposerView {
         self.highlight.min(self.entries(cx).len().saturating_sub(1))
     }
 
-    /// Whether the drawer shows (rows, a loading line, an empty line, or an argument hint).
+    /// Whether the drawer shows (rows, a loading line or an empty line; in the middle of a
+    /// message rows only).
     pub fn suggest_open(&self, cx: &App) -> bool {
         match self.suggest_trigger() {
-            Some(Trigger::Mention { .. }) | Some(Trigger::Command { .. }) => true,
-            Some(Trigger::Arguments { name }) => self.known_command(name, cx).is_some(),
+            Some(Trigger::Command { leading: false, .. }) => !self.entries(cx).is_empty(),
+            Some(_) => true,
             None => false,
         }
     }
 
-    /// The usage line shown while a command's arguments are typed (`/diff [git diff arguments]`).
-    pub fn argument_usage(&self, cx: &App) -> Option<String> {
-        match self.suggest_trigger() {
-            Some(Trigger::Arguments { name }) => self.known_command(name, cx).map(|c| c.usage()),
-            _ => None,
+    /// What may follow the command the input holds, while nothing does (`[what to plan]`).
+    pub fn ghost_hint(&self, cx: &App) -> Option<String> {
+        let input = self.input.read(cx);
+        // Most drafts are no command: nothing is looked up for them.
+        if !input.value().starts_with('/') {
+            return None;
         }
-    }
-
-    fn known_command(&self, name: &str, cx: &App) -> Option<CommandSpec> {
-        self.model
-            .read(cx)
-            .commands()
-            .into_iter()
-            .find(|c| c.name == name)
+        mention::pending_hint(&input.value(), &self.model.read(cx).commands())
     }
 
     /// A key while the menu is open: true when the menu took it (the input must not see it).
@@ -202,7 +205,7 @@ impl ComposerView {
                 cx.notify();
                 true
             }
-            // The argument hint takes no keys but Escape.
+            // A drawer without rows takes no keys but Escape.
             _ if entries.is_empty() => false,
             Key::Up | Key::Down => {
                 let at = self.highlighted(cx);
@@ -235,8 +238,12 @@ impl ComposerView {
             (Entry::Mention(item), Some(Trigger::Mention { range, .. })) => {
                 self.accept_mention(&item, range, tab, window, cx)
             }
-            (Entry::Command(spec), Some(Trigger::Command { .. })) => {
-                self.accept_command(&spec, tab, window, cx)
+            (Entry::Command(spec), Some(Trigger::Command { range, .. })) => {
+                if spec.origin == CommandOrigin::Skill {
+                    self.insert_chip(&Chip::skill(&spec.name), range, window, cx);
+                } else {
+                    self.accept_command(&spec, range, tab, window, cx)
+                }
             }
             _ => {}
         }
@@ -261,12 +268,22 @@ impl ComposerView {
             self.replace_range(range, &text, window, cx);
             return;
         }
-        let Some(chip) = item.chip() else {
-            return;
-        };
+        if let Some(chip) = item.chip() {
+            self.insert_chip(&chip, range, window, cx);
+        }
+    }
+
+    /// Puts `chip` in place of `range`, with a space after it and the caret after that.
+    fn insert_chip(
+        &mut self,
+        chip: &Chip,
+        range: Range<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let replaced = self.input.update(cx, |input, cx| {
             input
-                .replace_range_with_token(range.clone(), token_of(&chip), window, cx)
+                .replace_range_with_token(range.clone(), token_of(chip), window, cx)
                 .is_ok()
         });
         if !replaced {
@@ -275,49 +292,45 @@ impl ComposerView {
             self.replace_range(range, &chip.text, window, cx);
         }
         // A space after it, so the next word starts apart (t3code does the same).
-        let next_is_space = {
-            let input = self.input.read(cx);
-            input
-                .value()
-                .get(input.cursor()..)
-                .is_some_and(|rest| rest.starts_with(char::is_whitespace))
-        };
-        if !next_is_space {
-            self.input
-                .update(cx, |input, cx| input.insert(" ", window, cx));
-        }
+        self.step_past_space(window, cx);
         self.edited(cx);
+    }
+
+    /// The caret goes past the white space that follows it; without any, a space is put there.
+    fn step_past_space(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.input.update(cx, |input, cx| {
+            let at = input.cursor();
+            let next = input.value().get(at..).and_then(|rest| rest.chars().next());
+            match next.filter(|c| c.is_whitespace()) {
+                // A line's end stays where it is.
+                Some('\n' | '\r') => {}
+                Some(space) => {
+                    let after = at + space.len_utf8();
+                    input.set_selected_range(after..after, cx);
+                }
+                None => input.insert(" ", window, cx),
+            }
+        });
     }
 
     fn accept_command(
         &mut self,
         spec: &CommandSpec,
+        range: Range<usize>,
         tab: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // No arguments to type and not a skill: Enter runs it.
+        // No arguments to type: Enter runs it.
         if !tab && !spec.takes_arguments() {
             self.set_text(&format!("/{}", spec.name), window, cx);
             self.submit(false, window, cx);
             return;
         }
-        let end = {
-            let text = self.input.read(cx).value().to_string();
-            text.find(char::is_whitespace).unwrap_or(text.len())
-        };
-        let rest_has_space = self
-            .input
-            .read(cx)
-            .value()
-            .get(end..)
-            .is_some_and(|r| r.starts_with(char::is_whitespace));
-        let completed = if rest_has_space {
-            format!("/{}", spec.name)
-        } else {
-            format!("/{} ", spec.name)
-        };
-        self.replace_range(0..end, &completed, window, cx);
+        self.replace_range(range, &format!("/{}", spec.name), window, cx);
+        // Past the name, the caret asks for no menu any more.
+        self.step_past_space(window, cx);
+        self.edited(cx);
     }
 
     /// Replaces a byte range of the input with plain text, the caret after it.
@@ -353,7 +366,6 @@ impl ComposerView {
         let room = (window.viewport_size().height.as_f32() - 220.).max(96.);
         let max_height = MAX_HEIGHT.min(room);
         let body: AnyElement = match self.suggest_trigger() {
-            Some(Trigger::Arguments { name }) => self.argument_hint(name, palette, cx),
             Some(trigger) if entries.is_empty() => self.empty_line(trigger, palette, cx),
             _ => self.entry_list(&entries, highlighted, max_height, palette, cx),
         };
@@ -499,36 +511,31 @@ impl ComposerView {
             .into_any_element()
     }
 
-    /// What follows a command's name, as the hint t3code gives for a slash command's argument.
-    fn argument_hint(&self, name: &str, palette: &Palette, cx: &mut Context<Self>) -> AnyElement {
-        let spec = self.known_command(name, cx);
-        let (usage, description) = spec.map(|c| (c.usage(), c.description)).unwrap_or_default();
-        div()
-            .id("suggest-arguments")
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .h(px(ROW_HEIGHT + 8.))
-            .px(px(14.))
-            .text_size(text::XS.size())
-            .child(
-                div()
-                    .id("suggest-usage")
-                    .flex_shrink_0()
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(usage.clone())
-                    .probe_text(usage),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_color(palette.secondary_label.hsla())
-                    .child(description),
-            )
-            .probe()
-            .into_any_element()
+    /// The hint of [`Self::ghost_hint`] as muted text where the input's text ends. The place is
+    /// the input's own, measured as it was last painted ([`ComposerView::measure_end`]): until it
+    /// has been, for the text it holds now, nothing is drawn (a frame).
+    pub(super) fn ghost_line(&self, palette: &Palette, cx: &App) -> Option<AnyElement> {
+        let hint = self.ghost_hint(cx)?;
+        let end = self.text_end.get()?;
+        if end.len != self.input.read(cx).value().len() {
+            return None;
+        }
+        Some(
+            div()
+                .id("composer-hint")
+                .absolute()
+                .top(end.at.y)
+                .left(end.at.x)
+                .right_0()
+                .h(end.line_height)
+                .truncate()
+                .text_size(text::COMPOSER.size())
+                .line_height(end.line_height)
+                .text_color(palette.placeholder.hsla())
+                .child(hint.clone())
+                .probe_text(hint)
+                .into_any_element(),
+        )
     }
 }
 
@@ -571,6 +578,7 @@ pub fn chip_icon(kind: ChipKind) -> IconName {
     match kind {
         ChipKind::File => IconName::File,
         ChipKind::Folder => IconName::Folder,
+        ChipKind::Skill => IconName::Wrench,
         ChipKind::Other => IconName::GitBranch,
     }
 }

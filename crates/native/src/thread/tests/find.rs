@@ -16,6 +16,7 @@ fn parser_history() -> Vec<HistoryItem> {
         files: Vec::new(),
         at_ms: NOW_MS,
         row: Some(row),
+        skills: Vec::new(),
     };
     let reply = |text: &str| HistoryItem::Assistant {
         text: text.into(),

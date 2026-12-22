@@ -579,6 +579,14 @@ The editor agent (`crates/acp`, `athena-acp.exe`, [docs/acp/](acp/README.md)):
   copies, its notice) before older ones, so a row id the view read earlier can name another message: the native view passes the
   prompt's text (`shown`) and the core refuses a row that no longer holds it. The cut is undone when the turn then cannot start
   (`Core::submit`, `undo_cut`).
+- **What loads a skill is the list of names beside the text, never the text.** A draft, a queued prompt, a send and a sent row are
+  `mention::Typed { text, skills }`; the core gets the names and `commands::typed_prompt` reads text and names back from the stored
+  message. A caller that passes only the text loses the chips (and must not find them again by looking for `/name`: a pasted log would
+  load skills). The names are per message, so a plain `/lint` beside a `/lint` chip is drawn as a chip too once it is sent.
+- **A sent message is drawn from another text than the typed one** (`thread/skill_chip.rs`: a chip is a link with an address of our own).
+  Copy, retry, find's query and the fold use the typed text; a range of it that goes to the markdown view goes through `Drawn::place`.
+- **Kit's `set_tokens` must be given the text the input has** and is refused during an IME composition or when a chip would be cut by
+  the selection; the clipboard's chips travel as metadata of the copied item (`mention::clipboard_item`), so text from elsewhere has none.
 - **Row heights GPUI never measured count as 0 px** unless a hint is given: the timeline's first page starts every row at
   `scroller::ROW_ESTIMATE` (`ListState::reset_with_uniform_height`), or the scrollbar thumb knows only the rows near the screen.
 - **Many `crates/native` files are CRLF in the working copy** (git normalises on commit): a multi-line search-and-replace

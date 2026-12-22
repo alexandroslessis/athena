@@ -111,6 +111,7 @@ fn every_kind_of_row_starts_on_one_left_edge() {
             files: Vec::new(),
             at_ms: NOW_MS,
             row: None,
+            skills: Vec::new(),
         },
         HistoryItem::Compaction {
             tokens_before: 231_000,

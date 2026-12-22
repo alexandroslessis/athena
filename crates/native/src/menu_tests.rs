@@ -40,6 +40,10 @@ fn nothing() -> Run {
     Rc::new(|_, _| {})
 }
 
+fn item(text: &str) -> Option<gpui_kit::ClipboardItem> {
+    Some(gpui_kit::ClipboardItem::new_string(text.to_string()))
+}
+
 fn labels(items: &[Item]) -> Vec<String> {
     items.iter().map(Item::describe).collect()
 }
@@ -55,14 +59,14 @@ fn a_selection_offers_copy_and_nothing_selected_offers_nothing() {
 #[test]
 fn a_message_offers_copy_message_and_copy_too_with_a_selection() {
     assert_eq!(
-        labels(&message_items(None, Some("**hi**".into()))),
+        labels(&message_items(None, item("**hi**"))),
         ["Copy message"]
     );
     assert_eq!(
-        labels(&message_items(Some("hi".into()), Some("**hi**".into()))),
+        labels(&message_items(Some("hi".into()), item("**hi**"))),
         ["Copy", "Copy message"]
     );
-    assert!(message_items(None, Some(String::new())).is_empty());
+    assert!(message_items(None, item("")).is_empty());
 }
 
 #[test]
@@ -70,7 +74,7 @@ fn the_file_view_offers_only_what_works_on_what_it_shows() {
     let source = file_items(FileMenu {
         selected: None,
         select_all: Some(nothing()),
-        copy_path: nothing(),
+        copy_path: Some(nothing()),
         open_in_editor: Some(nothing()),
     });
     assert_eq!(
@@ -81,10 +85,18 @@ fn the_file_view_offers_only_what_works_on_what_it_shows() {
     let refused = file_items(FileMenu {
         selected: None,
         select_all: None,
-        copy_path: nothing(),
+        copy_path: Some(nothing()),
         open_in_editor: None,
     });
     assert_eq!(labels(&refused), ["Copy (off)", "---", "Copy path"]);
+    // A skill that is gone: no path either.
+    let gone = file_items(FileMenu {
+        selected: None,
+        select_all: None,
+        copy_path: None,
+        open_in_editor: None,
+    });
+    assert_eq!(labels(&gone), ["Copy (off)"]);
 }
 
 fn tree_labels(target: TreeTarget, can_paste: bool, any_open: bool) -> Vec<String> {
@@ -715,6 +727,7 @@ fn right_click_on_a_message_offers_copy_message(cx: &mut TestAppContext) {
                 files: Vec::new(),
                 at_ms: NOW_MS,
                 row: None,
+                skills: Vec::new(),
             },
             HistoryItem::Assistant {
                 text: "It **is** said.".into(),
@@ -747,6 +760,7 @@ fn a_message_selection_survives_a_scroll_that_keeps_its_row_on_screen(cx: &mut T
             files: Vec::new(),
             at_ms: NOW_MS,
             row: None,
+            skills: Vec::new(),
         });
         items.push(HistoryItem::Assistant {
             text: format!("Answer number {i} with a few words to select in it."),

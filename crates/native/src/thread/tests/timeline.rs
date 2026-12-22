@@ -48,6 +48,7 @@ fn user_item(text: &str, row: usize) -> HistoryItem {
         files: Vec::new(),
         at_ms: NOW_MS,
         row: Some(row),
+        skills: Vec::new(),
     }
 }
 
@@ -886,7 +887,7 @@ fn retry_is_reached_with_the_keyboard_and_shows_its_actions() {
 }
 
 /// WCAG contrast of two opaque colours.
-fn contrast(a: crate::design::tokens::Color, b: crate::design::tokens::Color) -> f32 {
+pub(super) fn contrast(a: crate::design::tokens::Color, b: crate::design::tokens::Color) -> f32 {
     fn luminance(c: crate::design::tokens::Color) -> f32 {
         let lin = |v: u8| {
             let v = f32::from(v) / 255.;

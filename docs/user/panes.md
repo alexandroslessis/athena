@@ -76,6 +76,7 @@ undo besides the Recycle Bin.
 `Enter` opens it.
 
 A file path in the conversation is a link: clicking it opens the file here, at the line it names.
+A skill's chip opens the skill's text here too ([Skills](skills.md#using-a-skill)).
 
 ## Your editor
 

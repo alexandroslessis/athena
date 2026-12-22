@@ -9,6 +9,8 @@
 //! - **A file link** ([`crate::thread::OpenFileInPanel`]) and a pick in the finder: the Files tab
 //!   opens on that file (at the line the link names). A file that has changes in the working tree
 //!   (when the diff has been read) offers "Diff" in its header, which opens the Diff tab on it.
+//! - **A skill's chip** ([`crate::thread::OpenSkillInPanel`], CP11.11): the Files tab opens on the
+//!   skill's text, which is usually no file of the project.
 //!
 //! The panel never reads the core; [`diff::DiffPanel`] and [`files::FilesPanel`] ask the backend
 //! through the app model.
@@ -310,6 +312,16 @@ impl RightPanel {
         self.apply_visibility(cx);
         self.files
             .update(cx, |f, cx| f.open(&file.path, file.line, window, cx));
+        cx.notify();
+    }
+
+    /// A skill's chip: the Files tab, on that skill's text (no file of the project, so the tree
+    /// behind it stays as it was).
+    pub fn open_skill(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.tabs.show(Tab::Files);
+        self.apply_visibility(cx);
+        self.files
+            .update(cx, |f, cx| f.open_skill(name, window, cx));
         cx.notify();
     }
 

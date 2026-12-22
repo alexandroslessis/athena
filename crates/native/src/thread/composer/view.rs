@@ -34,6 +34,13 @@
 //! frame as [`ComposerViewEvent::App`]. t3code: `ComposerCommandMenu.tsx`,
 //! `ComposerAttachmentStrip.tsx`, `useComposerAttachmentIntake.ts` (paste and drop).
 //!
+//! **Skill chips** (CP11.11). A skill in the text is a chip like a file's: picked in the `/` menu,
+//! or typed by hand and followed by a space. The chips are the input's tokens; what leaves the
+//! view (the draft, a send, a copy) is [`Typed`]: the text and which skills are chips in it. A
+//! `/name` that came in any other way (a paste from elsewhere, a mention by the agent) is text and
+//! loads nothing; one copied here carries its chips on the clipboard beside the text. A click on a
+//! chip opens the skill in the right panel ([`crate::thread::OpenSkillInPanel`]).
+//!
 //! Not copied: the speech button and the context row under the card (the checkout and the branch:
 //! the branch is in the header and the thread details card, CP11.1), the stash menu. The context
 //! meter is not here: it moved to the
@@ -41,6 +48,8 @@
 
 use crate::design::menu;
 use crate::menu::FieldMenu as _;
+use std::cell::Cell;
+use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -56,19 +65,19 @@ use gpui_kit::{
     component::{
         Icon, Sizable as _, Size as KitSize,
         input::{
-            Enter, Escape, IndentInline, Input, InputContent, InputEvent, InputState, MoveDown,
-            OutdentInline,
+            Copy, Cut, Enter, Escape, IndentInline, Input, InputContent, InputEvent, InputState,
+            MoveDown, OutdentInline,
             MoveUp, Paste, Textarea, TextareaState,
         },
     },
-    div,
+    canvas, div,
     prelude::FluentBuilder as _,
     px, relative,
 };
 
 use super::ask::Nav;
 use super::data::{EFFORTS, MODELS_SHOWN, Mode, ModelEntry, effort_label, sendable, visible_queue};
-use super::mention::{self, AppCommand, Trigger};
+use super::mention::{self, AppCommand, Chip, Trigger, Typed};
 use super::model::{Choices, ComposerEvent, ComposerModel};
 use super::strip;
 use super::suggest::{self, Key};
@@ -84,6 +93,8 @@ use crate::model::backend::AttachmentSource;
 use crate::theme::DesignTheme as _;
 use crate::thread::markdown;
 use crate::thread::model::folds;
+use crate::thread::OpenSkillInPanel;
+use crate::thread::skill_chip::Drawn;
 use crate::thread::view::{fold_toggle, folding_text};
 use gpui_kit::component::text::TextView;
 
@@ -157,12 +168,28 @@ pub enum Menu {
 #[derive(Clone, Debug, PartialEq)]
 pub enum ComposerViewEvent {
     /// The input's text changed: keep it as the draft of `key` (empty: forget it).
-    Draft { key: String, text: String },
+    Draft { key: String, draft: Typed },
     /// A notice to show as a toast.
     Notice(ToastSpec),
     /// An app command the user typed (`/new`, `/settings`): the frame's command id
     /// (`keymap::COMMANDS`).
     App(&'static str),
+}
+
+/// Where the input's text ends, relative to the input, as it was last painted.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct TextEnd {
+    /// The length of the text it was measured for.
+    pub len: usize,
+    pub at: Point<Pixels>,
+    pub line_height: Pixels,
+}
+
+/// A paste on its way into the input.
+struct Pasting {
+    /// Where it goes in, and the skills that are chips in what is pasted.
+    start: usize,
+    skills: Vec<String>,
 }
 
 /// The composer of one thread (or of the new-thread screen).
@@ -183,8 +210,8 @@ pub struct ComposerView {
     /// with the keyboard, the description follows the focused one.
     mode_focus: [FocusHandle; Mode::ALL.len()],
     /// The text the input held before a queued prompt was loaded into it to be edited.
-    stash: Option<String>,
-    /// What the caret asks a menu for now (`@` entries, the commands, a command's arguments).
+    stash: Option<Typed>,
+    /// What the caret asks a menu for now (`@` entries, the commands, the skills).
     pub(super) trigger: Option<Trigger>,
     /// The trigger Escape put away: the menu stays closed until the trigger changes.
     pub(super) dismissed: Option<(u8, usize)>,
@@ -198,10 +225,20 @@ pub struct ComposerView {
     model_highlight: Option<(String, String)>,
     model_reveal: bool,
     model_scroll: ScrollHandle,
-    /// A paste is on its way into the input: its references become chips when its change lands
-    /// (a paste that changes nothing leaves this set until the next edit, which then makes chips
-    /// of the references in the text: harmless).
-    pasting: bool,
+    /// A paste is on its way into the input: its references, and the skills copied as chips,
+    /// become chips when its change lands (a paste that changes nothing leaves this set until the
+    /// next edit, which then makes chips of the references in the text: harmless).
+    pasting: Option<Pasting>,
+    /// The length of the text at the last change, to tell a typed space from a longer edit.
+    seen_len: usize,
+    /// The words with a `/name` typed by hand while the catalog was still being read: such a name
+    /// becomes a chip when the catalog has a skill of that name.
+    typed_names: Vec<(Range<usize>, String)>,
+    /// The parts of the text that were not typed here: pasted, or put in whole (a draft, a restored
+    /// prompt). A name in them is no chip for a space typed after it.
+    given: Vec<Range<usize>>,
+    /// Where the text ends on screen (the ghost hint's place), set as the input is painted.
+    pub(super) text_end: Rc<Cell<Option<TextEnd>>>,
     /// Where the keyboard is in the request the thread waits on (CP5.3, [`super::panel`]).
     pub(super) nav: Nav,
     /// The request `nav` belongs to.
@@ -235,7 +272,7 @@ impl ComposerView {
     pub fn new(
         model: Entity<ComposerModel>,
         key: String,
-        draft: Option<String>,
+        draft: Option<Typed>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -246,8 +283,10 @@ impl ComposerView {
                 .submit_on_enter(true)
                 .placeholder(PLACEHOLDER)
         });
-        if let Some(draft) = draft.filter(|d| !d.is_empty()) {
-            // A draft is plain text; the references in it are chips again.
+        let draft = draft.filter(|d| !d.text.is_empty());
+        let seen_len = draft.as_ref().map_or(0, |d| d.text.len());
+        if let Some(draft) = draft {
+            // A draft is text and its skills' names; the references in it are chips again.
             input.update(cx, |input, cx| {
                 input.set_value(content_of(&draft), window, cx)
             });
@@ -266,6 +305,7 @@ impl ComposerView {
             // A request arriving or closing moves the keyboard (the panel takes it, or gives it back).
             cx.observe_in(&model, window, |this, _, window, cx| {
                 this.sync_ask(window, cx);
+                this.settle_typed_names(cx);
                 cx.notify();
             }),
             cx.subscribe_in(&answer_input, window, Self::on_answer_event),
@@ -276,7 +316,7 @@ impl ComposerView {
             cx.observe(&input, |this, _, cx| this.sync_trigger(cx)),
             cx.subscribe_in(&search, window, Self::on_search_event),
         ];
-        let view = Self {
+        let mut view = Self {
             model,
             key,
             input,
@@ -294,7 +334,11 @@ impl ComposerView {
             model_highlight: None,
             model_reveal: false,
             model_scroll: ScrollHandle::new(),
-            pasting: false,
+            pasting: None,
+            seen_len,
+            typed_names: Vec::new(),
+            given: vec![0..seen_len],
+            text_end: Rc::default(),
             nav: Nav::default(),
             ask_for: None,
             ask_shown_at: None,
@@ -306,6 +350,7 @@ impl ComposerView {
             _subscriptions: subscriptions,
         };
         view.focus_input(window, cx);
+        view.want_commands(cx);
         view
     }
 
@@ -357,21 +402,48 @@ impl ComposerView {
         self.input.read(cx).value().to_string()
     }
 
+    /// The skill chips in the input, in order.
+    fn skill_chips(&self, cx: &App) -> Vec<(Range<usize>, String)> {
+        self.input
+            .read(cx)
+            .tokens()
+            .iter()
+            .filter_map(|span| {
+                Chip::skill_of_id(span.token().id()).map(|name| (span.range(), name.to_string()))
+            })
+            .collect()
+    }
+
+    /// What the input holds, with its skill chips.
+    pub fn typed(&self, cx: &App) -> Typed {
+        mention::typed_with_chips(&self.text(cx), &self.skill_chips(cx))
+    }
+
     /// Puts the cursor in the input.
     pub fn focus_input(&self, window: &mut Window, cx: &mut App) {
         self.input.update(cx, |input, cx| input.focus(window, cx));
     }
 
-    /// Replaces what the input holds (without telling anyone but the draft).
+    /// Replaces what the input holds (without telling anyone but the draft). No `/name` in `text`
+    /// is a chip: see [`Self::set_typed`].
     pub fn set_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_typed(&text.into(), window, cx);
+    }
+
+    /// [`Self::set_text`] with skill chips.
+    pub fn set_typed(&mut self, typed: &Typed, window: &mut Window, cx: &mut Context<Self>) {
         self.input.update(cx, |input, cx| {
-            input.set_value(content_of(text), window, cx)
+            input.set_value(content_of(typed), window, cx)
         });
+        self.seen_len = typed.text.len();
+        self.typed_names.clear();
+        self.given = vec![0..self.seen_len];
         // `set_value` is not a change the input announces: the draft follows it here.
         cx.emit(ComposerViewEvent::Draft {
             key: self.key.clone(),
-            text: text.to_string(),
+            draft: typed.clone(),
         });
+        self.want_commands(cx);
         cx.notify();
     }
 
@@ -379,34 +451,218 @@ impl ComposerView {
     /// the text is empty or ends in one, with a space after it, and the cursor at the end of the
     /// input (the Files tab's "Mention in the message").
     pub fn mention(&mut self, reference: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let mut text = self.text(cx);
+        let mut typed = self.typed(cx);
+        let text = &mut typed.text;
         if !text.is_empty() && !text.ends_with(char::is_whitespace) {
             text.push(' ');
         }
         text.push_str(reference);
         text.push(' ');
-        self.set_text(&text, window, cx);
+        self.set_typed(&typed, window, cx);
         self.caret_to_end(cx);
         self.focus_input(window, cx);
     }
 
     /// The input changed by a call, not a key: the draft and the menus follow.
     pub(super) fn edited(&mut self, cx: &mut Context<Self>) {
-        let text = self.text(cx);
+        self.follow_edit(cx);
+        let draft = self.typed(cx);
         cx.emit(ComposerViewEvent::Draft {
             key: self.key.clone(),
-            text,
+            draft,
         });
+        self.want_commands(cx);
         self.sync_trigger(cx);
         cx.notify();
     }
 
-    /// Makes the references in the text chips again (after a paste).
-    fn retokenise(&mut self, cx: &mut Context<Self>) {
+    /// Notes the text's length after an edit, and where the parts not typed here are now.
+    fn follow_edit(&mut self, cx: &App) {
+        let (len, cursor) = {
+            let input = self.input.read(cx);
+            (input.value().len(), input.cursor())
+        };
+        let old = std::mem::replace(&mut self.seen_len, len);
+        mention::shift_ranges(&mut self.given, old, len, cursor);
+    }
+
+    /// Reads the command catalog when the text is a command (a send asks it what the name is, the
+    /// hint what may follow).
+    fn want_commands(&mut self, cx: &mut Context<Self>) {
+        if self.input.read(cx).value().starts_with('/') {
+            self.model.update(cx, |m, cx| m.load_commands(cx));
+        }
+    }
+
+    /// Makes the references in the text chips again, and `skills` (their places and names) chips
+    /// beside those that are.
+    fn retokenise(&mut self, skills: Vec<(Range<usize>, String)>, cx: &mut Context<Self>) {
         let text = self.text(cx);
+        let mut chips = self.skill_chips(cx);
+        for (range, name) in skills {
+            if !chips.iter().any(|(taken, _)| overlap(taken, &range)) {
+                chips.push((range, name));
+            }
+        }
+        let content = content_with(
+            &text,
+            chips
+                .into_iter()
+                .map(|(range, name)| (range, Chip::skill(&name)))
+                .chain(mention::reference_chips(&text)),
+        );
         self.input.update(cx, |input, cx| {
-            let _ = input.set_tokens(content_of(&text), cx);
+            let _ = input.set_tokens(content, cx);
         });
+    }
+
+    /// What was pasted landed: its references and the skills copied as chips are chips.
+    fn pasted(&mut self, pasting: Pasting, cx: &mut Context<Self>) {
+        let (text, end) = {
+            let input = self.input.read(cx);
+            (input.value().to_string(), input.cursor())
+        };
+        let skills = text
+            .get(pasting.start..end)
+            .map(|pasted| {
+                mention::skill_spans(pasted, &pasting.skills)
+                    .into_iter()
+                    .map(|(range, name)| {
+                        (
+                            pasting.start + range.start..pasting.start + range.end,
+                            name,
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        if pasting.start < end {
+            self.given.push(pasting.start..end);
+        }
+        self.retokenise(skills, cx);
+    }
+
+    /// A space (or a new line) was typed into the text that was `before` bytes long: the word
+    /// before it becomes a chip when it names a skill and was typed too.
+    fn chip_typed_name(&mut self, before: usize, cx: &mut Context<Self>) {
+        let (text, cursor) = {
+            let input = self.input.read(cx);
+            if !input.selected_range().is_empty() {
+                return;
+            }
+            (input.value().to_string(), input.cursor())
+        };
+        let Some(space) = text[..cursor]
+            .chars()
+            .next_back()
+            .filter(|c| c.is_whitespace())
+        else {
+            return;
+        };
+        if text.len() != before + space.len_utf8() {
+            return;
+        }
+        let end = cursor - space.len_utf8();
+        let start = text[..end]
+            .char_indices()
+            .rev()
+            .find(|(_, c)| c.is_whitespace())
+            .map_or(0, |(at, c)| at + c.len_utf8());
+        if text[start..end].contains('/') {
+            self.model.update(cx, |m, cx| m.load_commands(cx));
+            self.typed_names
+                .push((start..end, text[start..end].to_string()));
+            self.settle_typed_names(cx);
+        }
+    }
+
+    /// Makes the names typed by hand chips, once the catalog can say whether they are skills'.
+    fn settle_typed_names(&mut self, cx: &mut Context<Self>) {
+        let model = self.model.read(cx);
+        if self.typed_names.is_empty() || model.commands_loading() {
+            return;
+        }
+        let names: Vec<String> = model
+            .commands()
+            .into_iter()
+            .filter(|c| c.origin == mention::CommandOrigin::Skill)
+            .map(|c| c.name)
+            .collect();
+        let text = self.text(cx);
+        let mut found = Vec::new();
+        for (range, word) in std::mem::take(&mut self.typed_names) {
+            // Moved, changed or written on since it was typed: it is left alone.
+            let whole = text
+                .get(range.end..)
+                .is_some_and(|rest| rest.starts_with(char::is_whitespace));
+            if !whole || text.get(range.clone()) != Some(word.as_str()) {
+                continue;
+            }
+            found.extend(
+                mention::skill_spans(&word, &names)
+                    .into_iter()
+                    .map(|(at, name)| (range.start + at.start..range.start + at.end, name))
+                    .filter(|(at, _)| !self.given.iter().any(|g| g.contains(&at.start))),
+            );
+        }
+        if found.is_empty() {
+            return;
+        }
+        self.retokenise(found, cx);
+        self.edited(cx);
+    }
+
+    /// The selected text with its skill chips (`None`: nothing is selected, or no chip is).
+    fn selected_chips(&self, cx: &App) -> Option<Typed> {
+        let selected = self.input.read(cx).selected_range();
+        let skills: Vec<String> = self
+            .skill_chips(cx)
+            .into_iter()
+            .filter(|(range, _)| selected.start <= range.start && range.end <= selected.end)
+            .map(|(_, name)| name)
+            .collect();
+        if skills.is_empty() {
+            return None;
+        }
+        let text = self.text(cx).get(selected)?.to_string();
+        Some(Typed::new(text, &skills))
+    }
+
+    /// Ctrl+C and Ctrl+X over skill chips: once the input has copied the text, the clipboard gets
+    /// it with the chips beside it, so a paste into a composer brings them back.
+    fn copy_chips(&mut self, cx: &mut Context<Self>) {
+        if let Some(typed) = self.selected_chips(cx) {
+            cx.defer(move |cx| cx.write_to_clipboard(mention::clipboard_item(&typed)));
+        }
+    }
+
+    /// Measures where the text ends, painted after the input: a hint may stand there.
+    fn measure_end(&self, cx: &mut Context<Self>) -> AnyElement {
+        let (input, kept, view) = (self.input.clone(), self.text_end.clone(), cx.weak_entity());
+        canvas(
+            |_, _, _| (),
+            move |bounds, _, _, cx| {
+                let state = input.read(cx);
+                let len = state.value().len();
+                let end = state.range_to_bounds(&(len..len)).map(|end| TextEnd {
+                    len,
+                    at: end.origin - bounds.origin,
+                    line_height: end.size.height,
+                });
+                if kept.replace(end) != end {
+                    let view = view.clone();
+                    // After this frame: a view cannot ask to be drawn again while it is.
+                    cx.defer(move |cx| {
+                        let _ = view.update(cx, |_, cx| cx.notify());
+                    });
+                }
+            },
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .into_any_element()
     }
 
     /// Puts the caret at the end of the text and reads what it asks for (stories: a menu open
@@ -453,13 +709,15 @@ impl ComposerView {
     /// paste is taken); anything else is the input's own paste, and the references in it become
     /// chips when it lands. True when the paste was taken.
     pub fn paste_attachments(&mut self, cx: &mut Context<Self>) -> bool {
+        let start = self.input.read(cx).selected_range().start;
+        let pasting = |skills| Some(Pasting { start, skills });
         let Some(item) = cx.read_from_clipboard() else {
-            self.pasting = true;
+            self.pasting = pasting(Vec::new());
             return false;
         };
         // A spreadsheet cell puts a picture beside its text: the text is what was meant.
         if item.text().is_some_and(|t| !t.trim().is_empty()) {
-            self.pasting = true;
+            self.pasting = pasting(mention::copied_skills(&item));
             return false;
         }
         let mut sources = Vec::new();
@@ -486,7 +744,7 @@ impl ComposerView {
             }
         }
         if sources.is_empty() {
-            self.pasting = true;
+            self.pasting = pasting(Vec::new());
             return false;
         }
         self.model
@@ -505,16 +763,13 @@ impl ComposerView {
     ) {
         match event {
             InputEvent::Change => {
-                if std::mem::take(&mut self.pasting) {
-                    self.retokenise(cx);
+                let before = self.seen_len;
+                self.follow_edit(cx);
+                match self.pasting.take() {
+                    Some(pasting) => self.pasted(pasting, cx),
+                    None => self.chip_typed_name(before, cx),
                 }
-                let text = input.read(cx).value().to_string();
-                cx.emit(ComposerViewEvent::Draft {
-                    key: self.key.clone(),
-                    text,
-                });
-                self.sync_trigger(cx);
-                cx.notify();
+                self.edited(cx);
             }
             InputEvent::PressEnter { secondary, shift } => {
                 // Shift+Enter is a new line (the input inserted it); an Enter that ends an IME
@@ -602,41 +857,40 @@ impl ComposerView {
                 }
                 self.restore_stash(window, cx);
             }
-            ComposerEvent::Failed { text, why } => {
+            ComposerEvent::Failed { typed, why } => {
                 if self.text(cx).is_empty() {
-                    self.set_text(text, window, cx);
+                    self.set_typed(typed, window, cx);
                 }
                 cx.emit(ComposerViewEvent::Notice(
                     ToastSpec::new(Kind::Error, "Could not send the message")
                         .description(why.clone()),
                 ));
             }
-            ComposerEvent::Restore { text, why } => {
-                let current = self.text(cx);
-                let restored = if current.trim().is_empty() {
-                    text.clone()
+            ComposerEvent::Restore { typed, why } => {
+                let mut restored = self.typed(cx);
+                if restored.text.trim().is_empty() {
+                    restored = typed.clone();
                 } else {
-                    format!("{current}\n\n{text}")
-                };
-                self.set_text(&restored, window, cx);
+                    restored.text = format!("{}\n\n{}", restored.text, typed.text);
+                    restored.skills.extend(typed.skills.iter().cloned());
+                }
+                let restored = Typed::new(restored.text, &restored.skills);
+                self.set_typed(&restored, window, cx);
                 cx.emit(ComposerViewEvent::Notice(
                     ToastSpec::new(Kind::Warning, "A queued message could not start")
                         .description(format!("It is back in the composer. {why}")),
                 ));
             }
-            ComposerEvent::Edit { text } => {
+            ComposerEvent::Edit { typed } => {
                 if self.stash.is_none() {
-                    self.stash = Some(self.text(cx));
+                    self.stash = Some(self.typed(cx));
                 }
-                self.set_text(text, window, cx);
+                self.set_typed(typed, window, cx);
                 self.focus_input(window, cx);
             }
             ComposerEvent::EditEnded => {
                 // Sent as a replacement: `Sent` clears the input; cancelled: give back the draft.
-                let stash = self.stash.take();
-                if let Some(stash) = stash {
-                    self.set_text(&stash, window, cx);
-                }
+                self.restore_stash(window, cx);
             }
             ComposerEvent::Problem { title, why } => {
                 cx.emit(ComposerViewEvent::Notice(
@@ -668,7 +922,7 @@ impl ComposerView {
                 // The text moves to the new thread's first send: this draft is done.
                 cx.emit(ComposerViewEvent::Draft {
                     key: self.key.clone(),
-                    text: String::new(),
+                    draft: Typed::default(),
                 });
             }
         }
@@ -677,15 +931,19 @@ impl ComposerView {
     /// After an edit was sent or cancelled: the draft that was in the input comes back.
     fn restore_stash(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(stash) = self.stash.take() {
-            self.set_text(&stash, window, cx);
+            self.set_typed(&stash, window, cx);
         }
     }
 
     /// Enter (or Ctrl+Enter for `steer`) or the send button.
     pub fn submit(&mut self, steer: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let _ = window;
-        let text = self.text(cx);
-        self.model.update(cx, |m, cx| m.send(&text, steer, cx));
+        let typed = self.typed(cx);
+        // A chip was written right up against: the input holds what is sent, so that the send
+        // finds its text again when it clears it.
+        if typed.text != self.text(cx) {
+            self.set_typed(&typed, window, cx);
+        }
+        self.model.update(cx, |m, cx| m.send(typed, steer, cx));
     }
 
     /// The stop button.
@@ -984,6 +1242,9 @@ impl Render for ComposerView {
         let copy = self.copy_line(&palette, cx);
         let drawer = self.suggest_drawer(&palette, window, cx);
         let ask_panel = self.ask_panel(&palette, dark, cx);
+        let ghost = self.ghost_line(&palette, cx);
+        // Only for a hint: every key moves the text's end, and each move asks for another frame.
+        let measure = self.ghost_hint(cx).map(|_| self.measure_end(cx));
 
         // The surface and its 1 px outline (`--chat-composer-outline`: white at 5% in the dark,
         // black at 8% in the light; the theme's foreground at those strengths, so another theme's
@@ -1049,6 +1310,7 @@ impl Render for ComposerView {
                     .child(
                         div()
                             .id("composer-input")
+                            .relative()
                             .w_full()
                             .capture_action(cx.listener(|this, _: &MoveUp, window, cx| {
                                 if this.suggest_key(Key::Up, window, cx) {
@@ -1091,6 +1353,8 @@ impl Render for ComposerView {
                                     cx.stop_propagation();
                                 }
                             }))
+                            .capture_action(cx.listener(|this, _: &Copy, _, cx| this.copy_chips(cx)))
+                            .capture_action(cx.listener(|this, _: &Cut, _, cx| this.copy_chips(cx)))
                             .field_menu(&self.input)
                             .child(
                                 Textarea::new(&self.input)
@@ -1100,9 +1364,21 @@ impl Render for ComposerView {
                                     .line_height(text::COMPOSER.line_height())
                                     .aria_label("Message")
                                     .token(strip::chip_element)
+                                    .on_token_click(|event, window, cx| {
+                                        if let Some(name) = Chip::skill_of_id(event.token().id()) {
+                                            let name = name.to_string();
+                                            window.dispatch_action(
+                                                Box::new(OpenSkillInPanel { name }),
+                                                cx,
+                                            );
+                                        }
+                                    })
                                     .appearance(false)
                                     .bordered(false),
                             )
+                            // After the input, so that it reads the frame's own layout.
+                            .children(measure)
+                            .children(ghost)
                             .probe(),
                     ),
             )
@@ -1379,10 +1655,10 @@ impl ComposerView {
             // be read whole before it runs.
             let long = folds(&item.text);
             let expanded = long && self.model.read(cx).queued_expanded(&item.id);
-            let body = markdown::message(
+            let body = markdown::user_message(
                 TextView::markdown(
                     ElementId::Name(format!("queued-body-{}", item.id).into()),
-                    SharedString::from(item.text.clone()),
+                    Drawn::new(&item.typed()).source,
                 ),
                 cx,
             );
@@ -2074,15 +2350,27 @@ fn chip(
         .into_any_element()
 }
 
-/// The text with the references in it as chips: what a draft, a restored prompt or a paste loads.
-pub fn content_of(text: &str) -> InputContent {
+/// The text with its references and skills as chips: what a draft or a restored prompt loads.
+pub fn content_of(typed: &Typed) -> InputContent {
+    content_with(&typed.text, mention::chips_of(typed))
+}
+
+/// `text` with `chips` as tokens; one that overlaps an earlier one is left out.
+fn content_with(
+    text: &str,
+    chips: impl IntoIterator<Item = (Range<usize>, Chip)>,
+) -> InputContent {
     let mut content = InputContent::new(text.to_string());
-    for (range, chip) in mention::reference_chips(text) {
+    for (range, chip) in chips {
         if let Ok(next) = content.clone().with_token(range, suggest::token_of(&chip)) {
             content = next;
         }
     }
     content
+}
+
+fn overlap(a: &Range<usize>, b: &Range<usize>) -> bool {
+    a.start < b.end && b.start < a.end
 }
 
 /// The paperclip's dialog: the system's file picker, several files.

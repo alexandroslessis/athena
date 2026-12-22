@@ -2517,3 +2517,181 @@ use a test repository with two or three threads you do not mind archiving.
     the text under **Details**.
 16. In **YOLO**, ask the agent to read a web page, then to delete two folders it made, one command
     each: one line "Ran after untrusted content. Read a web page ×2"; **Details** lists what was read.
+
+## CP11.11 — "/" anywhere, skills as chips
+Model: Opus 5.6, effort high (subagent)
+
+### What changed
+
+1. **The menu** (`composer/mention.rs` `trigger`, `suggest.rs`): a `/` that starts a word opens it, at
+   the message's start with everything, further in with the skills only. A path or an address opens
+   nothing. Mid-message the drawer shows only while a skill fits (a `/` in a sentence is often just
+   that); at the start it still says that nothing matches.
+2. **A pick closes it.** `Trigger::Arguments` and its drawer are gone. What may follow a command or a
+   skill is muted text after the name (`ghost_hint`, `ghost_line`), while the whole text is that name
+   and a space.
+3. **Skills are chips** (`ChipKind::Skill`, the wrench). What leaves the composer is
+   `mention::Typed { text, skills }`: drafts in `native-ui.json` (an old draft reads as before), the
+   queue, sends, the sent row, Copy. A name typed by hand becomes a chip at the space (or new line)
+   after it, also when the catalog arrives later. The clipboard carries the names beside the text, so
+   a chip copied here is one again; a name from elsewhere stays text.
+4. **The sent bubble and the queue** (new `thread/skill_chip.rs`): the markdown that is *drawn* has
+   each chip as a link with an address of our own, which a Kit markdown plugin draws as the chip. The
+   text that is copied, folded, searched and retried stays the typed one (`Drawn::place` moves
+   find's ranges). A name inside code or a link stays text.
+5. **The preview** (`panel/viewer.rs` `open_skill`): a click on a chip opens the SKILL.md in the Files
+   tab's view: rendered, with the switch to its source, whose skill it is, "Read only" for bundled and
+   outside skills, and **Edit** (Settings ▸ Skills) for the user's own. No diff, no editor, no place in
+   the tree. The core call is `Core::skill_document(name)`: it takes a skill's name and finds the file
+   itself, so a caller cannot name a file.
+6. **The core** (new `crates/tools/src/skill_mentions.rs`, `core/src/commands.rs`): `skill_prompt(text,
+   names)` puts the typed text first, byte for byte, then each named skill or bundle once;
+   `typed_prompt` reads text and names back, and is what the thread, titles, find, retry and the queue
+   show. A message that is one leading `/name instruction` keeps its old stored form. A skill that
+   cannot be loaded refuses the send and keeps the text. Skills named in the argument of `/plan`,
+   `/init`, `/learn` and `/review` are loaded into it; reports and `/compact` ignore them.
+7. `sessions.db`, stored messages and the system prompt are unchanged. New direct dependency of
+   `crates/native`: `markdown` 1.0.0, already in `Cargo.lock` through GPUI Kit (it finds the prose).
+8. Docs: `docs/user/` (skills, getting-started, shortcuts, panes), FEATURES.md, ARCHITECTURE.md,
+   TESTING.md, PITFALLS.md, the module table in `docs/native-ui/README.md`.
+
+### Tests
+
+- `mention.rs`: the trigger's table (start, middle, new line, path, address, after punctuation), chips
+  and drafts. `composer/tests/skills.rs`: the menu mid-message, the hint's place, one Backspace and
+  undo, a name typed by hand, a pasted name, copy and cut, a chip written against, two skills in a
+  send, a refused skill, draft, queue and edit, a click. `thread/tests/skills.rs`: the sent chips, line
+  height, Copy message, contrast. `panel/files_tests.rs`: the preview, read-only, own, gone.
+- `athena_core`: `turns/retry_tests.rs` has three new shapes (a skill in the middle, two skills, a skill
+  and a bundle) in CP11.7's table; `commands.rs`, `skills.rs`. `composer/real_tests.rs`: two skills over
+  a real core and a mock provider: sent, failed, retried, reopened, copied, retried again.
+- Changed tests: the two that read the argument drawer now read the hint.
+- Stories: `composer-skills`, `thread-skills`, `panel-skill`, in both t3code themes, with layout
+  assertions (`gallery/design.rs`).
+- `cargo build --workspace --locked`: ok.
+- `cargo test -p athena_core -p athena_tools --locked`: 329 passed, 2 ignored; 439 passed, 3 ignored.
+- `cargo test -p athena_runtime --test turns --locked`: 264 passed, 7 ignored; `--lib`: 263 passed.
+- `cargo test -p athena-acp --locked`: 91 and 68 passed.
+- `scripts/native/check.ps1`: build ok; `cargo test -p athena` 1097 passed, 4 ignored; names and docs
+  ok; FAILED on the snapshots below only (none accepted). After it, the new files were run through
+  rustfmt and the skill tests were run again: ok.
+- Not run: `a11y-check.ps1` (Windows UI Automation), the live checks in `scripts/perf/`, the installer
+  build.
+
+### Snapshot differences (not accepted)
+
+8 images: 2 changed and 6 new, in `C:\Users\alexandros\repos\athena-n11\target\claude\snapshots\`. A
+changed one has `<name>.diff.png` and `<name>.actual.png`; a new one only `<name>.actual.png`. I did not
+look at the images; a count of the differing pixels by place puts all of them in the second state.
+
+| Image | Pixels | Expected cause |
+|---|---|---|
+| `composer-commands-t3-light` | 12107 | `arguments`: the hint's drawer above the card is gone, the hint follows `/diff` in the card |
+| `composer-commands-t3-dark` | 112715 | the same; more pixels because the drawer's fill differs more from the ground in the dark |
+| `composer-skills-t3-light`, `-t3-dark` | new | the menu mid-message, a chip with its hint, chips beside a file, narrow, queued |
+| `thread-skills-t3-light`, `-t3-dark` | new | chips in two sent messages; the pointer on one |
+| `panel-skill-t3-light`, `-t3-dark` | new | a bundled skill, one of the user's own, one that is gone |
+
+### For the reviewer
+
+- **The stored message** (the plan's focus). The names are per message, not per place: a plain `/lint`
+  in a message that also has a `/lint` chip is drawn as a chip once sent. It changes nothing that is
+  loaded.
+- **Two steers the runtime joins into one message** do not read back as typed after a reopen when one
+  loads skills. That was so for a leading skill before this checkpoint.
+- A queued `/plan …` still shows its whole prompt in the queue, as before; only skill messages read
+  back as typed there.
+- `used_skills` (the review) does not see a skill loaded inside a `/plan` prompt.
+- Copying a *selection* from a sent message gives `/name` as text; **Copy message** keeps the chips.
+- A path typed by hand that is a skill's name and is followed by a space (`/athena `) becomes a chip;
+  one Backspace, or undo, takes it back.
+- `run /lint` and Enter with the menu open picks the skill (it does not send); with the menu put away
+  by Escape it is sent as text and loads nothing, as the plan says.
+- A chip with letters typed right against it gets a space there when it is sent or kept as a draft:
+  otherwise its name could not be read back.
+- The hint is placed from the input's last paint, so it shows one frame after the text.
+- The preview shows a skill's frontmatter as a code block. Its relative links do nothing.
+- `cargo clippy`: no warning on a changed line. The warning about an unused import in
+  `turns/retry_tests.rs` was there before.
+- Native files were not run through rustfmt whole (not clean at the base).
+
+### Checklist for the user
+
+Rebuild and restart your app first.
+
+1. In the message box type `fix the login test with /sys`: the menu lists skills only. `Enter`: the
+   name becomes a chip with a small wrench, the menu closes. One `Backspace` after the space's own
+   removes the chip.
+2. At the start type `/pl`, `Enter`: `/plan` with a grey hint after it, and no menu. Type: the hint goes.
+3. Type a skill's name by hand in the middle of a sentence and a space: it becomes a chip. Type
+   `src/app` and `https://example.com`: no menu, no chip.
+4. Paste a text from another program that has `/something` in it: it stays text.
+5. Send a message with two skills. The sent message shows both chips, with the text as you wrote it.
+   Press **Retry** on it, then open another thread and come back: the same.
+6. Click a chip in the sent message, then one in the message box: the right panel shows the skill's
+   text; a bundled one says "Read only", one of your own has **Edit**, which opens it in Settings.
+7. While a turn runs, send a message with a skill: the queue shows the chip. Edit it there: the chip
+   is in the message box.
+8. Select a text with a chip in the message box, `Ctrl+C`, `Ctrl+V` in another thread: a chip again.
+   Leave it unsent, restart the app: it is still a chip.
+
+### Visual check (Sonnet 5.6)
+
+- `composer-commands-t3-light`: expected — only the middle (`arguments`) state differs: the drawer above the box is gone and the hint after `/diff` is muted; the other two states match.
+- `composer-commands-t3-dark`: expected — the same differences, same positions.
+- `composer-skills-t3-light`: expected — skills-only menu, chips with wrench, narrow box wraps without clipping, queued row chip legible.
+- `composer-skills-t3-dark`: expected — same layout; chips, muted hint and "Skill" tags legible.
+- `thread-skills-t3-light`: expected — chips sit on the text line, hover fill on `lint` fits; `/tmp` wraps after its slash at the bubble's right edge (ordinary line breaking).
+- `thread-skills-t3-dark`: expected — same as light; chip blue legible on the bubble.
+- `panel-skill-t3-light`: expected — header, meta row, Edit (own skill only), preview and the "gone" state aligned, nothing clipped.
+- `panel-skill-t3-dark`: expected — same as light, legible.
+
+### Review (Opus 5.6)
+
+Main had not moved since the branch was cut. `/code-review high` was run on the diff (five findings: four
+fixed, one older than the checkpoint recorded), then my own pass over the code.
+
+**Fixed**
+
+1. A name typed by hand while the skills were still being read lost its chip at the next key, and the
+   message went without the skill. The pending names are kept until the catalog is there, and one that
+   was written on meanwhile (`/lint` to `/linter`) is left alone.
+2. A pasted `/name` became a chip, and loaded its skill, when a space was typed right after it. The
+   composer now knows which parts of its text were not typed in it (a paste, a draft or a prompt put
+   back) and follows them through edits (`mention::shift_ranges`); a name in them stays text.
+3. A chip written against on one side got a space on both: `fix/deploy.` was sent as `fix /deploy .`. Each
+   side is judged alone, by the core's own rule for a name.
+4. A `/review` with a skill chip lost its reviewer when it had a file attached or was edited in the queue:
+   its skills were loaded around the whole text, which then no longer began with `/review`. It stays a
+   review now, and the queue shows it as typed.
+5. `typed_prompt` read a command inside a command by calling itself: a message of many thousand
+   `/review`s would have ended the app each time its thread was opened. It reads one level.
+6. "Copy contents" of a skill copied the drawn text, with hidden characters written out (`<U+200D>`); it
+   copies the file's. The right-click menu offered "Copy path" for a bundle and for a skill that is gone.
+7. Every key in the message box asked for a second frame (the hint's place was measured with no hint to
+   place). It is measured only while a hint waits.
+8. A stray `use` had moved to the middle of `turns.rs`, and `OpenScreen`'s doc comment to
+   `OpenSkillInPanel`. The `panel-skill` fixture describes `release-notes` as the composer's menu does.
+
+**Checked, no change**
+
+- The core's read of a SKILL.md: the name is compared with the catalog's names, never joined to a path,
+  and the file must lie in its skill's folder; outside skills go through their folder's checks.
+- Ground rules: `markdown` is an ordinary crate already in the lock file; no schema change; files are read
+  off the UI thread and the async workers; past messages and the system prompt are not touched; views go
+  through the models.
+- A plain `/lint` beside a `/lint` chip is drawn as a chip once sent: left. The skill is loaded, so the
+  chip says nothing false, and a place per name would need another stored form.
+
+**Left, recorded in GAPS.md**
+
+- 3.22: two steers joined by the runtime when one loads skills; a selection copied from a sent message;
+  skills inside a `/plan` prompt and the review's list of used skills. The first two do not lose what is
+  sent, and the first is the runtime's (CP11.13 works on Steer).
+- 3.23: an `@` reference in a skill's own text is expanded as if typed. Older than this checkpoint.
+
+**Tests** (new ones for fixes 1 to 6): `athena_core` 330 passed and `usage_counts_generation_speed_and_the_quota`
+failed, then passed when run alone (known to be flaky); `athena_tools` 439 (with a Git Bash running);
+`athena_runtime` 263 and the turns 264; `athena-acp` 91 and 68; `scripts/native/check.ps1` all ok, `athena` 1102.
+Accepted: the 8 images of the visual check, no other baseline changed. Not run: `a11y-check.ps1`, the live
+checks in `scripts/perf/`.

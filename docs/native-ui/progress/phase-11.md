@@ -1761,3 +1761,192 @@ Tests: `cargo build --workspace --locked` ok; `athena_core` 316 passed, 2 ignore
 (with a Git Bash running); `athena_runtime --test turns` 264; `athena-acp` 90 and 68; `athena` 1043, 4
 ignored; clippy: no lint on a changed line; `check.ps1`: all ok with the accepted snapshots. Not run:
 `a11y-check.ps1`, the live checks, the installer.
+
+## CP11.8 — Removing a project; no branch switch under a running thread
+Model: Sonnet 5.6, effort xhigh (subagent)
+
+### What changed
+
+1. **Remove project** (`Core::remove_project`, which replaces `delete_project`;
+   `Core::project_removal` says what it would do) archives every thread the sidebar places in the
+   project, records them all as kept out, then deletes the row, icon and members. A thread already
+   in the archive is left as it is (one the idle sweep hid still comes back when used); a pinned one
+   is unpinned. It is refused while a thread runs (or has a queued follow-up), has a background
+   process or a subagent running, or while `projects.json` does not parse. A thread that cannot be
+   archived is named and the project stays (`Archive::try_archive` reports a failed write, which the
+   old `set_archived` only logged). Nothing deletes a thread.
+   - The question: "Remove “athena”? Its 12 threads are archived. Nothing on disk is touched." It
+     shows at once from the list; the core's answer then corrects the count, or turns the card into
+     the reason with one **OK** button. Removing the project of the open thread, or of the new-thread
+     screen, closes it.
+2. **Automatic projects** have the menu: New thread, Copy path, Change icon…, Rename project, Color,
+   Remove project…; `F2`, a double click and `Delete` work on their headers too. Renaming one, or
+   pressing Save in its dialog, makes it a project of the user's with that folder (`RenameProject`
+   and `EditProject` on a folder id run `NewProject`); its colour, closed state, keyboard row and
+   open new-thread screen move to the new id.
+3. **Kept-out threads**: `projects.json` gets `"kept_out": ["ses_…"]`. `tree_with` puts such a thread
+   under No project unless a project has it by choice; a move or a delete clears the record
+   (`set_member`); a branch of one, in the same folder, is kept out too. No schema change.
+4. **Branches**: `Core::switch_thread_branch` and `create_thread_branch` (`core/src/git.rs`) refuse
+   while another thread of the same work tree runs: "“title” is running in this folder. Stop it or
+   wait, then switch." The native backend calls them.
+5. Docs: the user guide, FEATURES, ARCHITECTURE, PITFALLS.
+
+### Tests
+
+- New, `athena_core` `projects/removal_tests.rs` (6, a real core and a mock provider): user projects
+  (in git and not) and an automatic one with swept, plain, pinned and archived threads (removal,
+  restart, restore to No project, a new thread rebuilding the automatic group); a database from
+  before membership, and a move clearing the record; a branch of a kept-out thread; a running thread
+  and a background process holding the project; a thread that cannot be archived, and a broken
+  `projects.json`; the branch refusal with two spellings of the folder, a subfolder, an unrelated
+  folder and a real running turn.
+- New, `project_data` and `projects`: the record, and how kept-out threads group.
+- New, app `sidebar/tests.rs`: the questions' words and counts, the running and background cards
+  (with layout checks), an automatic project's menu by keys, adoption by `F2` and by the dialog,
+  what closes, and on a real core the colour and closed state following the new id and nothing
+  rebuilding. Three old tests that expected threads to stay on the list now expect them archived.
+- Gallery: `sidebar-remove` (both menus, the question, the stop-first card).
+- `cargo build --workspace --locked`: ok.
+- `athena_core` 324 passed, 2 ignored; `athena_store` 35; `athena_runtime --test turns` 264 passed,
+  7 ignored; `athena-acp` 90 and 68; `athena` 1049 passed, 4 ignored (all with `--locked`).
+- `cargo clippy -p athena_core -p athena --all-targets -- --cap-lints warn`: no lint on a changed
+  line.
+- `scripts/native/check.ps1`: FAILED on the two new snapshots below only (they have no baseline);
+  every existing baseline matches; names and docs checks ok.
+- Not run: `a11y-check.ps1`, the live checks in `scripts/perf/`, the installer build.
+
+### Snapshot differences (not accepted)
+
+2 new images, no changed ones (so no `.diff.png`), in
+`C:\Users\alexandros\repos\athena-n11\target\claude\snapshots\`:
+`sidebar-remove-t3-light.actual.png` and `sidebar-remove-t3-dark.actual.png`.
+
+Four panels each: an automatic project's menu (New thread, Copy path, **Change icon…**, Rename
+project, Color, Remove project…); a user project's (the same with **Edit project…**); the question
+"Remove “scratch-repo”?" / "Its thread is archived. Nothing on disk is touched." with Cancel and
+Remove; the card "Remove “athena”?" with the running thread's sentence and only OK.
+
+### For the reviewer
+
+- **The branch check covers the whole git work tree**, not only "the same folder": a thread in a
+  subfolder of the repository has its files changed by a checkout too. Another worktree is another
+  tree; folders outside git are compared as folders.
+- **"Asks to stop it first"** is read as: the box names the thread and says to stop it; it does not
+  stop it for the user.
+- **"Background work" is background processes and subagents**, not the review or curator that run
+  after turns.
+- **A background process can't be stopped from the app until CP11.24**, so that message says "Ask it
+  to stop the process".
+- **Interpretations of "the full menu":** Color is in an automatic project's menu too. Change icon…
+  opens the Edit dialog (name and folders as well); Save, even unchanged, makes the project the
+  user's, Cancel does not. Taking its folder out there brings the automatic group back, as for any
+  project that does not cover its threads' folder.
+- **A removed project's threads stay under No project even when the folder is added again**: they
+  are moved in by hand (Move to project, which also sets their folder to the project's primary one,
+  as before).
+- **Limits of the branch check:** the check and the checkout are two steps, so a turn that starts
+  while git is checking out is not held back; it sees only this app's threads (not a terminal or
+  `athena-acp`).
+- **If archiving fails half-way**, the threads archived before it stay archived (the project stays,
+  and they are in Settings ▸ Archived threads). *(Changed in the review: they come back.)*
+- **`project_for_path` does not read the record**: the runtime's prompt, the `@` menu and `place_of`
+  treat a kept-out thread as before. It matters only when another project holds the same folder;
+  CP11.19, which reuses the record, may want to look.
+- **Removing with a broken `projects.json` is now refused** (it used to delete the row and warn):
+  without the record the project would be rebuilt.
+- Review focus: no thread is deleted (asserted for every removal case); the idle sweep still brings a
+  swept thread back when used (asserted). CP11.19's record is `ProjectData::{kept_out, keep_out}`.
+- Native files were not run through rustfmt whole (not clean at the base).
+
+### Checklist for the user
+
+Rebuild and restart your app first. Use a test folder that is a git repository with two or three
+threads you do not mind archiving.
+
+1. If no project of yours holds that folder, its group is an automatic one: right-click its header.
+   The menu has New thread, Copy path, Change icon…, Rename project, Color and Remove project….
+2. Press `F2` on it (or **Rename project**) and give it another name: it gets the gear and keeps its
+   threads and colour.
+3. Choose **Remove project…**: the box says "Its 3 threads are archived. Nothing on disk is
+   touched." Press **Remove**: it leaves the sidebar and does not come back, also after a restart.
+4. In **Settings ▸ Archived threads**, **Restore** one: it appears under **No project**. Add the
+   folder again with **New project**: the restored thread stays where it is; **Move to project** puts
+   it in.
+5. Start a long turn in a thread of the folder, then **Remove project…**: the box says "“title” is
+   running. Stop it, then remove the project." with **OK** only.
+6. While it still runs, open another thread of the same folder and pick another branch in the
+   details card: "“title” is running in this folder. Stop it or wait, then switch." After it ends,
+   the switch works.
+
+### Visual check (Sonnet 5.6)
+
+- `sidebar-remove-t3-light`: expected — both menus (top left) aligned, same width, "Change icon…" / "Edit project…" as described; question and stop-first cards match the delete card's size and spacing (`sidebar-more`), nothing clipped; Remove is primary, not red (nothing is deleted).
+- `sidebar-remove-t3-dark`: expected — same layout and wording; surfaces, borders and dimmed sidebar match the dark sidebar baseline.
+
+### Review (Opus 5.6)
+
+Verdict: **accepted with fixes**. `/code-review high` ran on the diff: nine findings, checked in the
+code; eight fixed, one left (the Python environment, below).
+
+- **A removal that failed half-way left threads archived and unpinned** under an error that said the
+  project was not removed. Whatever step fails (a thread, `projects.json`, the row), the threads
+  archived before it come back, pins too.
+- **A failed archive write could empty the archive**: `archived-sessions.json` was written in place, so
+  a full disk left a cut file, which the next start reads as empty. It is written beside and renamed
+  over now, for every archive write.
+- **"OK" could become "Remove" under the pointer**: when the core found nothing running, the
+  stop-first card turned into the question. It stays a card now; the question still becomes a card.
+- **A refused removal lost the project's colour and closed state and closed its open thread.** They
+  come back with the project.
+- **A second edit of an automatic project before the list was read again** made a second project of the
+  same folder. An edit or a removal that still names the folder goes to the project it became. Two
+  projects renamed at once each keep their colour (only the last did).
+- **Text typed on an automatic project's new-thread screen was lost** when it was renamed. The draft
+  moves to the new id (attachments do not, as when leaving that screen).
+- **The branch check on a mapped network drive** took each folder of a repository for a tree of its
+  own (the drive resolves to its share, which `git_root` does not look into). Fixed by reading; not
+  run, no network drive here.
+
+New tests: `a_removal_that_fails_half_way_changes_nothing` (core); in the app
+`a_stop_first_card_never_turns_into_the_question`, `a_refused_removal_puts_the_project_back_as_it_was`,
+`edits_made_before_the_list_has_the_new_project_are_that_projects` and
+`an_adopted_projects_new_thread_screen_keeps_what_was_typed`.
+
+**The review focus.** *No thread is deleted:* the removal calls only `set_pinned`, the archive,
+`projects.json` and the store's `delete_project`, which deletes the `projects` row (its folders with
+it), never a session; the tests look each thread up in the store after every removal. *The archive's
+rules:* a thread already in the archive keeps its entry, so one the sweep hid still comes back when
+used (into No project) and one the user archived does not; asserted, also after a restart.
+
+**The deviations and doubts, decided:**
+
+- *The refusal covers the whole work tree:* kept. A checkout changes the files of a thread in a
+  subfolder just the same.
+- *Color in the automatic menu; "Change icon…" opens the whole dialog:* kept. The plan asks for the full
+  menu, and the dialog is where the icon is picked; Cancel changes nothing.
+- *Refused while `projects.json` is broken:* kept. Without the record the project would be rebuilt,
+  which is the fault this checkpoint is about.
+- *A restored thread stays under No project after the folder is added again:* right. The plan sends it
+  there, and only a move clears the record; a new thread makes the project again.
+- *A turn that starts during a checkout:* left (GAPS 3.19). A gate in the send path would make every
+  send wait on git, for a window of about a second before the new turn's first tool call.
+- *Background processes until CP11.24, and what does not read `kept_out`* (prompt, `@`, Python): left,
+  GAPS 3.19.
+- *A Python environment picked for a thread in a repository's subfolder* is no longer found once a
+  project holds the repository. True of any project added there since CP11.4; left, GAPS 3.19.
+- *Remove is blue, not red:* kept. t3code's red confirm deletes the project's threads; its archive
+  confirm is the plain one. Here the threads are archived, and the app's other questions are red only
+  for what cannot be undone (Delete), not for Revoke or Install. The dialog's outlined "Remove
+  project…" stays as t3code's danger row.
+
+No schema change, no store method added, no prompt text touched, no new crate; the views reach the core
+through the model's `Backend`.
+
+**Snapshots.** The two `sidebar-remove` baselines are accepted (looked at, and the visual check called
+them expected), no others.
+
+Tests: `cargo build --workspace --locked` ok; `athena_core` 325 passed, 2 ignored; `athena_store` 35;
+`athena_tools` 433 (with a Git Bash running); `athena_runtime --test turns` 264; `athena-acp` 90 and 68;
+`athena` 1053, 4 ignored; clippy: no lint left on a changed line; `check.ps1`: all ok with the accepted
+snapshots. Not run: `a11y-check.ps1`, the live checks, the installer.

@@ -27,7 +27,7 @@ OpenAI-compatible endpoint (a local server such as Ollama, LM Studio or llama.cp
   reads as two short lines (the agent's own note on what the command does, from the new optional
   `description` argument of `terminal` and `run_script`, and "Flagged: ..." with the reason) and a
   "Details" toggle for the rest, whatever the mode (CP10.5).
-- **Interface (native, GPUI):** threads and projects in a sidebar (a thread stays in the project it was started in, even when two projects share a folder; thread ages read `now`, `5m`, `3h`, `2d`, `2mo`, `1y`; the sidebar has no bottom bar: Settings and Usage are two buttons at the top right of the title bar, before a thin divider and the panel toggles, with or without a thread; the highlighted row is round at all four corners; the app icon is the alpha on a dark gradient in Zed's icon colours, CP10.9, steeper on the small frames so the taskbar shows it, CP11.2), the thread view with tool cards
+- **Interface (native, GPUI):** threads and projects in a sidebar (a thread stays in the project it was started in, even when two projects share a folder; removing a project, after a question, archives its threads so nothing rebuilds it, and a restored one is under No project; the automatic group of a repository's folder has the same menu, and renaming it or changing its icon makes it a project of yours, CP11.8; thread ages read `now`, `5m`, `3h`, `2d`, `2mo`, `1y`; the sidebar has no bottom bar: Settings and Usage are two buttons at the top right of the title bar, before a thin divider and the panel toggles, with or without a thread; the highlighted row is round at all four corners; the app icon is the alpha on a dark gradient in Zed's icon colours, CP10.9, steeper on the small frames so the taskbar shows it, CP11.2), the thread view with tool cards
   (its message navigator has a mark for every message of the thread from the start and loads the
   older part a jump needs; a context compaction leaves a lasting "Context compacted: 231k to 40k
   tokens" line where it happened, CP10.4; `Ctrl+F` finds in the whole thread, typed messages
@@ -58,7 +58,9 @@ OpenAI-compatible endpoint (a local server such as Ollama, LM Studio or llama.cp
   logo, t3code's, in the button and the menu alike (a code symbol for one t3code has none for). **Branch selector** (CP11.3): the card's branch row is a split row that opens
   a list as Zed's branch picker: a filter, local then remote branches with their last commit, checkout
   (git decides about uncommitted changes and its message shows under the row), create from `HEAD` or
-  the default branch, delete (forced only after a confirm); closed while a turn runs in the thread.
+  the default branch, delete (forced only after a confirm); closed while a turn runs in the thread,
+  and a switch or a new branch is refused while another thread of the same repository folder runs
+  (CP11.8).
   **Python environment selector** (CP11.4, Zed's toolchain selector): in a Python project the card
   has a Python row under the branch with the thread's environment (Zed's names, Zed's order: the
   root's `.venv` file, nearness, uv workspace, uv, venv, virtualenv, conda, `CONDA_PREFIX`), found by

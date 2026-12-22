@@ -30,7 +30,8 @@ pub const UNTITLED: &str = "New thread";
 pub enum ProjectKind {
     /// One the user added (can be renamed, recoloured and removed).
     User,
-    /// A git repository sessions ran in that no project claims (listed like a project, not edited).
+    /// A git repository sessions ran in that no project claims: listed like a project, removed
+    /// like one; renaming it or changing its icon makes it the user's.
     Auto,
     /// The "No project" group.
     None,
@@ -230,6 +231,7 @@ impl Snapshot {
                     if !name.trim().is_empty() {
                         project.name = name.trim().to_string();
                     }
+                    project.kind = ProjectKind::User;
                     project.folders = folders.clone();
                     project.path = folders.first().cloned();
                     if let Some(icon) = icon {
@@ -244,14 +246,17 @@ impl Snapshot {
             Op::RenameProject { id, name } => {
                 if let Some(project) = self.projects.iter_mut().find(|p| p.id == *id) {
                     project.name = name.trim().to_string();
+                    // An automatic project renamed is the user's (the refresh gives it its id).
+                    if project.kind == ProjectKind::Auto {
+                        project.kind = ProjectKind::User;
+                        project.folders = project.path.iter().cloned().collect();
+                    }
                 }
             }
             Op::RemoveProject { id } => {
-                // Its threads fall to the "No project" group until the core's list says better.
+                // Its threads are archived with it: they leave the list.
                 self.projects.retain(|p| p.id != *id);
-                for thread in self.threads.iter_mut().filter(|t| t.project == *id) {
-                    thread.project = NO_PROJECT.to_string();
-                }
+                self.threads.retain(|t| t.project != *id);
             }
         }
         self.ensure_no_project_group();
@@ -928,9 +933,20 @@ mod tests {
             name: "motor".into(),
         });
         assert_eq!(s.project("p1").unwrap().name, "motor");
+        // Its threads are archived with it: they leave the list, and no other thread does.
         s.apply(&Op::RemoveProject { id: "p1".into() });
         assert!(s.project("p1").is_none());
-        assert_eq!(s.thread("c").unwrap().project, NO_PROJECT);
+        assert!(s.thread("a").is_none() && s.thread("c").is_none());
+        assert!(s.thread("d").is_some() && s.thread("e").is_some());
+        // An automatic project renamed is the user's, with its folder and its threads.
+        s.apply(&Op::RenameProject {
+            id: r"C:\repos\auto".into(),
+            name: "mine".into(),
+        });
+        let adopted = s.project(r"C:\repos\auto").unwrap();
+        assert_eq!(adopted.kind, ProjectKind::User);
+        assert_eq!(adopted.folders, [r"C:\work\auto"]);
+        assert_eq!(s.thread("e").unwrap().project, r"C:\repos\auto");
         s.apply(&Op::AddProject {
             folder: r"C:\x\new".into(),
             name: "new".into(),
@@ -964,8 +980,9 @@ mod tests {
         let mut s = sample();
         s.apply(&Op::Delete { id: "d".into() });
         assert!(!s.projects.iter().any(|p| p.kind == ProjectKind::None));
+        // Removing a project puts nothing under No project.
         s.apply(&Op::RemoveProject { id: "p2".into() });
-        assert!(s.projects.iter().any(|p| p.kind == ProjectKind::None));
+        assert!(!s.projects.iter().any(|p| p.kind == ProjectKind::None));
         assert!(Snapshot::default().is_empty());
         assert!(!sample().is_empty());
     }

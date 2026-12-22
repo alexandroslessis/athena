@@ -501,6 +501,57 @@ fn the_new_thread_screen_keeps_its_own_draft_per_project() {
     let _ = &ws.backend;
 }
 
+/// CP11.8: an automatic project made the user's gets another id; what was typed on its new-thread
+/// screen stays there, open or not.
+#[core::prelude::v1::test]
+fn an_adopted_projects_new_thread_screen_keeps_what_was_typed() {
+    const AUTO: &str = r"C:\repos\scratch-repo";
+    for open in [true, false] {
+        let mut ws = workspace((1100., 700.), UiState::default(), None);
+        let model = ws.model.clone();
+        let show = |ws: &mut Ws, project: &str| {
+            ws.cx
+                .update(|cx| model.update(cx, |m, cx| m.new_thread(project, cx)));
+            ws.settle();
+        };
+        show(&mut ws, AUTO);
+        ws.type_into_composer("a long prompt");
+        if !open {
+            ws.open("t1");
+        }
+        let wsc = ws.ws.clone();
+        ws.cx
+            .update_window(ws.window, |_, window, cx| {
+                let sidebar = wsc.read(cx).sidebar_view().clone();
+                sidebar.update(cx, |s, cx| s.open_edit_project(AUTO, window, cx));
+                let dialog = sidebar.read(cx).dialog().cloned().expect("the dialog");
+                dialog.update(cx, |d, cx| d.save(cx));
+            })
+            .unwrap();
+        ws.settle();
+        // The core's list names it by its own id (the fixture's keeps the folder).
+        ws.backend.update(|s| {
+            for project in s.projects.iter_mut().filter(|p| p.id == AUTO) {
+                project.id = "prj_mine".into();
+            }
+            for thread in s.threads.iter_mut().filter(|t| t.project == AUTO) {
+                thread.project = "prj_mine".into();
+            }
+        });
+        ws.cx.update(|cx| model.update(cx, |m, cx| m.refresh(cx)));
+        ws.settle();
+        if !open {
+            show(&mut ws, "prj_mine");
+        }
+        assert_eq!(
+            ws.cx.update(|cx| model.read(cx).selected().clone()),
+            Selection::Draft("prj_mine".into())
+        );
+        assert_eq!(ws.composer_text(), "a long prompt", "open: {open}");
+        assert_eq!(ws.draft(&format!("new:{AUTO}")), None);
+    }
+}
+
 #[core::prelude::v1::test]
 fn a_draft_with_a_mention_is_kept_as_text_and_comes_back_with_its_chip() {
     let mut ws = workspace((1100., 700.), UiState::default(), None);

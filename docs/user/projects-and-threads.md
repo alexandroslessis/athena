@@ -16,7 +16,20 @@ folder is the **Primary** one: new threads start there (**Make primary** changes
 
 **To change a project:** right-click its header (or use the gear on it) for **New thread**, **Copy
 path**, **Edit project…**, **Rename project**, **Color** and **Remove project…**. Removing a folder
-from a project, or removing the project, never deletes anything on disk.
+from a project never deletes anything on disk.
+
+**To remove a project:** **Remove project…** (or `Delete` with its header selected) asks first:
+“Remove “athena”? Its 12 threads are archived. Nothing on disk is touched.” **Remove** archives the
+project's threads and takes the project off the sidebar. No thread is deleted: they are in
+**Settings ▸ Archived threads**, and one you **Restore** comes back under **No project**, also when
+you have added the folder as a project again (**Move to project** puts it into one). A new thread
+started in the project's folder makes a group for that folder again.
+
+- While one of the project's threads is running, or has a subagent or a background process still
+  running, the box names it instead and offers **OK** only: stop it (or ask that thread to stop its
+  process), then remove the project.
+- If a thread cannot be archived, the message says which one, and the project and its threads stay as
+  they were.
 
 **A project with no folder** is fine for work that is not about a folder (research, writing,
 questions). Each of its threads gets its own working folder inside Athena's data folder
@@ -28,7 +41,10 @@ when another project covers the same folder, and its agent is told about the fol
 Threads made before this release stay where their folder put them.
 
 Threads whose folder no project covers are grouped by repository automatically; threads with no
-folder at all sit under **No project**.
+folder at all sit under **No project**. Such an automatic group has the same menu, with **Change
+icon…** in place of **Edit project…**: renaming it, or pressing **Save** in that dialog, makes it a
+project of yours with that folder (its threads, colour and open or closed state come along).
+**Remove project…** works on it as on any project.
 
 ## Threads
 
@@ -150,6 +166,10 @@ The menu at the thread's title (above the conversation) has **Rename thread**, *
     anyway. Remote branches are not deleted.
   - While a turn runs in the thread the row says **turn running** and cannot be opened: the agent's
     files would change under it.
+  - For the same reason, switching or creating a branch is refused while **another** thread working
+    in the same repository folder (or a folder inside it) is running: “*title* is running in this
+    folder. Stop it or wait, then switch.” shows under the row. A separate git worktree is a folder
+    of its own.
 - **The Python environment:** in a thread whose project is a Python project (a `pyproject.toml`,
   `requirements.txt`, `setup.py`, `uv.lock`, a `.venv`, or `.py` files), the details card has a row
   under the branch (under **Open in** when the folder is not a git repository) with the thread's

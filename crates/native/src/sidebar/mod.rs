@@ -25,7 +25,7 @@ mod tests;
 mod view;
 
 pub use render::{
-    DragThread, FOLDER_HEIGHT, ROW_HEIGHT, ROW_INSET, ROW_PAD, monogram, project_tile,
-    project_tile_sized,
+    DragThread, FOLDER_HEIGHT, FolderMenu, ROW_HEIGHT, ROW_INSET, ROW_PAD, folder_menu, monogram,
+    project_tile, project_tile_sized,
 };
 pub use view::{Confirm, ConfirmKind, RenameTarget, Sidebar, SidebarEvent};

@@ -2110,6 +2110,19 @@ removed while the files were open); and some owners outlive the test (the ledger
   exists. Moving a thread *to a folder* (`move_session`) clears the choice; moving it onto a
   folderless project records only the choice (its working folder stays). Read placement through
   `athena_core::projects::tree_with` and a `Placement` (the native snapshot does); calling `tree` without one ignores memberships and scratch folders.
+- **A removed project's threads are recorded as kept out**, or the next look would rebuild it: a
+  thread whose folder is in a git repository makes an *automatic* project on its own. So
+  `Core::remove_project` archives the threads and lists them under `kept_out` in `projects.json`
+  before it deletes the row; a kept-out thread sits in No project until it is moved into a project
+  (`set_member` clears the record). A branch of one, in the same folder, is kept out too.
+  `project_for_path` alone (the runtime's prompt, the `@` menu) does not read the record. Remove is
+  refused while `projects.json` does not parse, since the record could not be written, and a step
+  that fails brings back the threads archived before it.
+- **A branch switch is checked against every running thread of the work tree**
+  (`Core::switch_thread_branch` / `create_thread_branch`): folders are compared by their repository
+  root, resolved, so a subfolder, another spelling or a link is the same place and a separate
+  worktree is not. It sees only this app's threads (not a terminal, or the editor agent's), and a
+  turn that starts while git is checking out is not held back.
 - **Folderless threads work in `<data>/scratch/<session>`, never in the home folder.** Originally
   a "No project" thread fell back to `%USERPROFILE%`, so `terminal` and the file tools ran in
   the user's home. Now `create_scratch_session` makes the folder first, builds the system prompt with

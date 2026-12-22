@@ -15,7 +15,7 @@ use gpui_kit::{
 };
 use athena_core::CoreEvent;
 
-use super::data::{NO_PROJECT, Op, RowKey, Snapshot};
+use super::data::{NO_PROJECT, Op, ProjectKind, RowKey, Snapshot};
 use super::*;
 use crate::model::{
     AppModel, FixtureBackend, ModelEvent, Selection,
@@ -995,6 +995,275 @@ fn removing_a_project_forgets_its_colour_and_closed_folder() {
     );
 }
 
+// --- removing a project (CP11.8) ------------------------------------------------------------
+
+/// The fixture's automatic project (its id is its folder).
+const AUTO: &str = r"C:\repos\scratch-repo";
+
+impl Rig {
+    fn right_click(&mut self, name: &str) {
+        let center = self.layout().bounds(name).center();
+        self.cx
+            .update_window(self.window, |_, window, cx| {
+                window.pointer_move(center, None, cx);
+                window.pointer_down(center, gpui_kit::MouseButton::Right, cx);
+                window.pointer_up(center, gpui_kit::MouseButton::Right, cx);
+            })
+            .unwrap();
+        self.settle();
+    }
+
+    /// Presses the keys one at a time, drawing between: a menu's next key goes to what the last
+    /// one left.
+    fn press_each(&mut self, keys: &str) {
+        for key in keys.split_whitespace() {
+            self.press(key);
+        }
+    }
+
+    fn confirm(&mut self) -> Option<Confirm> {
+        self.with(|s, _, _| s.confirming().cloned())
+    }
+
+    fn open_in_model(&mut self, open: impl FnOnce(&mut AppModel, &mut gpui_kit::Context<AppModel>)) {
+        let model = self.model.clone();
+        self.cx.update(|cx| model.update(cx, open));
+        self.settle();
+    }
+}
+
+#[core::prelude::v1::test]
+fn remove_says_how_many_threads_it_archives_and_they_go_with_the_project() {
+    for (id, name, detail) in [
+        (
+            "prj_athena",
+            "athena",
+            "Its 3 threads are archived. Nothing on disk is touched.",
+        ),
+        (
+            "prj_engine",
+            "engine",
+            "Its thread is archived. Nothing on disk is touched.",
+        ),
+        ("prj_docs", "docs", "Nothing on disk is touched."),
+        (
+            AUTO,
+            "scratch-repo",
+            "Its thread is archived. Nothing on disk is touched.",
+        ),
+    ] {
+        let mut rig = rig();
+        let before = rig.snapshot();
+        rig.with(|s, _, cx| s.request_remove_project(id, cx));
+        let question = rig.confirm().expect("a question");
+        assert_eq!(question.title, format!("Remove “{name}”?"));
+        assert_eq!(question.detail, detail);
+        assert_eq!(question.accept, "Remove");
+        assert!(rig.ops().is_empty(), "nothing before the answer");
+        rig.click("confirm-accept");
+        assert_eq!(rig.ops(), vec![Op::RemoveProject { id: id.into() }]);
+        let after = rig.snapshot();
+        assert!(after.project(id).is_none(), "{id}");
+        for thread in &before.threads {
+            assert_eq!(
+                after.thread(&thread.id).is_some(),
+                thread.project != id,
+                "{id}: {}",
+                thread.id
+            );
+        }
+    }
+}
+
+#[core::prelude::v1::test]
+fn removing_closes_what_was_open_of_the_project_and_nothing_else() {
+    for (open, project, stays) in [
+        ("t4", "prj_athena", false),
+        ("t2", "prj_athena", true),
+        ("draft:prj_athena", "prj_athena", false),
+        ("draft:prj_engine", "prj_athena", true),
+    ] {
+        let mut rig = rig();
+        rig.open_in_model(|model, cx| match open.strip_prefix("draft:") {
+            Some(project) => model.new_thread(project, cx),
+            None => model.open(open, cx),
+        });
+        let before = rig.selected();
+        rig.with(|s, _, cx| s.request_remove_project(project, cx));
+        rig.click("confirm-accept");
+        let expected = if stays { before } else { Selection::None };
+        assert_eq!(rig.selected(), expected, "{open}");
+    }
+}
+
+#[core::prelude::v1::test]
+fn a_project_with_running_work_asks_to_stop_it_first() {
+    // A thread the list shows working or waiting.
+    for waiting in [false, true] {
+        let mut snapshot = fixture::snapshot();
+        snapshot.threads[2].working = !waiting; // t3, "hi", in athena
+        snapshot.threads[2].waiting = waiting;
+        let mut rig = rig_with(snapshot, (256., 720.), ThemeChoice::T3Dark);
+        rig.with(|s, _, cx| s.request_remove_project("prj_athena", cx));
+        let card = rig.confirm().expect("a card");
+        assert_eq!(
+            card.detail,
+            "“hi” is running. Stop it, then remove the project."
+        );
+        assert_eq!(card.accept, "OK");
+        assert!(rig.layout().get("confirm-cancel").is_err(), "one button");
+        rig.click("confirm-accept");
+        assert!(rig.confirm().is_none() && rig.ops().is_empty());
+        assert!(rig.snapshot().project("prj_athena").is_some());
+    }
+    // Background work only the core knows of: the question turns into the card.
+    let mut rig = rig();
+    let why = "“hi” has a background process running. Ask it to stop the process, then remove \
+               the project.";
+    rig.backend.block_removal(Some(why));
+    rig.with(|s, _, cx| s.request_remove_project("prj_athena", cx));
+    let card = rig.confirm().expect("a card");
+    assert_eq!(card.detail, why);
+    let layout = rig.layout();
+    assert!(layout.get("confirm-cancel").is_err());
+    let mut check = layout.check();
+    check
+        .inside("confirm", "sidebar")
+        .inside("confirm-detail", "confirm")
+        .inside("confirm-accept", "confirm");
+    check.assert();
+    rig.press("escape");
+    assert!(rig.confirm().is_none() && rig.ops().is_empty());
+}
+
+/// The list says a thread runs, the core that none does: the card keeps its OK (a click meant for
+/// it must not answer a question that took its place).
+#[core::prelude::v1::test]
+fn a_stop_first_card_never_turns_into_the_question() {
+    let mut snapshot = fixture::snapshot();
+    snapshot.threads[2].working = true;
+    let mut rig = rig_with(snapshot, (256., 720.), ThemeChoice::T3Dark);
+    rig.backend.update(|s| s.threads[2].working = false);
+    rig.with(|s, _, cx| s.request_remove_project("prj_athena", cx));
+    assert_eq!(rig.confirm().expect("a card").accept, "OK");
+    rig.click("confirm-accept");
+    assert!(rig.confirm().is_none() && rig.ops().is_empty());
+    // Work the core names instead does change what it says.
+    rig.backend.block_removal(Some("“hi” has a subagent running."));
+    rig.with(|s, _, cx| s.request_remove_project("prj_athena", cx));
+    let card = rig.confirm().expect("a card");
+    assert_eq!((card.accept, card.detail.as_str()), ("OK", "“hi” has a subagent running."));
+}
+
+/// The core refuses after the question was answered: the project is as it was, and what was open
+/// of it is open.
+#[core::prelude::v1::test]
+fn a_refused_removal_puts_the_project_back_as_it_was() {
+    for draft in [false, true] {
+        let mut rig = rig();
+        rig.with(|s, _, cx| s.set_project_color("prj_athena", Some("red"), cx));
+        rig.with(|s, _, cx| s.set_folder_closed("prj_athena", true, cx));
+        rig.open_in_model(|model, cx| match draft {
+            true => model.new_thread("prj_athena", cx),
+            false => model.open("t4", cx),
+        });
+        let open = rig.selected();
+        rig.backend.fail_with(Some("“hi” has a subagent running."));
+        rig.with(|s, _, cx| s.request_remove_project("prj_athena", cx));
+        rig.click("confirm-accept");
+        assert_eq!(rig.ops().len(), 1);
+        assert!(rig.snapshot().project("prj_athena").is_some());
+        assert_eq!(rig.selected(), open);
+        let prefs = rig.with(|s, _, _| s.prefs().clone());
+        assert_eq!(prefs.colors.get("prj_athena").map(String::as_str), Some("red"));
+        assert!(prefs.collapsed.contains("prj_athena"));
+    }
+}
+
+#[core::prelude::v1::test]
+fn an_automatic_projects_menu_removes_renames_and_colours_it() {
+    let header = format!("folder-{AUTO}");
+    // The last item is Remove.
+    let mut rig = rig();
+    rig.right_click(&header);
+    rig.press_each("up enter");
+    let question = rig.confirm().expect("Remove project…");
+    assert_eq!(question.title, "Remove “scratch-repo”?");
+    // New thread, Copy path, Change icon…, Rename project.
+    let mut rig = self::rig();
+    rig.right_click(&header);
+    rig.press_each("down down down down enter");
+    assert!(
+        rig.with(|s, _, _| s.rename.as_ref().map(|r| r.target.clone()))
+            == Some(RenameTarget::Project(AUTO.into())),
+        "Rename project"
+    );
+    // The third opens the dialog on its one folder.
+    let mut rig = self::rig();
+    rig.right_click(&header);
+    rig.press_each("down down down enter");
+    let folders = rig.in_dialog(|d, _, _| d.folders().to_vec());
+    assert_eq!(folders, [AUTO]);
+    // "No project" has New thread alone.
+    let mut rig = self::rig();
+    rig.right_click(&format!("folder-{NO_PROJECT}"));
+    rig.press_each("up enter");
+    assert!(rig.confirm().is_none() && rig.dialog().is_none() && rig.ops().is_empty());
+}
+
+#[core::prelude::v1::test]
+fn renaming_or_saving_an_automatic_project_makes_it_the_users() {
+    // F2 on its row, a new name.
+    let mut rig = rig();
+    rig.focus();
+    rig.with(|s, _, cx| s.set_cursor(Some(RowKey::Folder(AUTO.into())), cx));
+    rig.press("f2");
+    rig.type_text("mine");
+    rig.press("enter");
+    assert_eq!(
+        rig.ops(),
+        vec![Op::RenameProject {
+            id: AUTO.into(),
+            name: "mine".into()
+        }]
+    );
+    let made = rig.snapshot().project(AUTO).cloned().unwrap();
+    assert_eq!((made.kind, made.folders), (ProjectKind::User, vec![AUTO.to_string()]));
+    // Opening the field and leaving the name changes nothing; nor does Cancel in the dialog.
+    let mut rig = self::rig();
+    rig.with(|s, window, cx| s.start_rename_project(AUTO, window, cx));
+    rig.press("enter");
+    rig.with(|s, window, cx| s.open_edit_project(AUTO, window, cx));
+    rig.in_dialog(|d, _, cx| d.cancel(cx));
+    assert!(rig.ops().is_empty());
+    assert_eq!(rig.snapshot().project(AUTO).unwrap().kind, ProjectKind::Auto);
+    // Change icon…, saved.
+    rig.with(|s, window, cx| s.open_edit_project(AUTO, window, cx));
+    rig.in_dialog(|d, _, cx| {
+        d.pick_glyph("rocket", cx);
+        d.save(cx);
+    });
+    assert_eq!(
+        rig.ops(),
+        vec![Op::EditProject {
+            id: AUTO.into(),
+            name: "scratch-repo".into(),
+            folders: vec![AUTO.into()],
+            icon: Some(IconChoice::Glyph("rocket".into())),
+        }]
+    );
+    assert_eq!(rig.snapshot().project(AUTO).unwrap().kind, ProjectKind::User);
+    // Delete on an automatic project's row asks, as on a user's.
+    let mut rig = self::rig();
+    rig.focus();
+    rig.with(|s, _, cx| s.set_cursor(Some(RowKey::Folder(AUTO.into())), cx));
+    rig.press("delete");
+    assert!(matches!(
+        rig.confirm().map(|c| c.kind),
+        Some(ConfirmKind::RemoveProject(id)) if id == AUTO
+    ));
+}
+
 #[core::prelude::v1::test]
 fn a_folder_that_already_is_a_project_is_not_added_again() {
     let mut rig = rig();
@@ -1169,7 +1438,7 @@ fn edit_project_changes_folders_and_remove_asks_first() {
     let confirm = rig
         .with(|s, _, _| s.confirming().cloned())
         .expect("a question");
-    assert!(confirm.detail.contains("Nothing on disk is deleted"));
+    assert!(confirm.detail.ends_with("Nothing on disk is touched."), "{}", confirm.detail);
     rig.click("confirm-accept");
     assert_eq!(
         rig.ops().last(),
@@ -1461,6 +1730,191 @@ mod core_backend {
             })
             .unwrap();
         record.id
+    }
+
+    /// The sidebar over a real core.
+    struct Live {
+        cx: gpui_kit::HeadlessAppContext,
+        model: gpui_kit::Entity<crate::model::AppModel>,
+        sidebar: gpui_kit::Entity<crate::sidebar::Sidebar>,
+        window: gpui_kit::AnyWindowHandle,
+    }
+
+    fn live(f: &Fx) -> Live {
+        use gpui_kit::AppContext as _;
+
+        use crate::model::AppModel;
+        use crate::sidebar::Sidebar;
+
+        let mut cx = crate::testing::headless_app();
+        cx.update(|cx| crate::theme::apply_theme(crate::theme::ThemeChoice::T3Dark, cx));
+        let model = cx.update(|cx| cx.new(|_| AppModel::starting()));
+        let backend = std::sync::Arc::new(CoreBackend::new(f.core.clone()));
+        cx.update(|cx| model.update(cx, |m, cx| m.connect(backend, cx)));
+        let sidebar = {
+            let model = model.clone();
+            cx.update(|cx| cx.new(|cx| Sidebar::new(model, Default::default(), cx)))
+        };
+        let window: gpui_kit::AnyWindowHandle = {
+            let root = sidebar.clone();
+            crate::testing::open_window(
+                &mut cx,
+                gpui_kit::size(gpui_kit::px(256.), gpui_kit::px(720.)),
+                move |_, _| root,
+            )
+            .into()
+        };
+        let mut live = Live {
+            cx,
+            model,
+            sidebar,
+            window,
+        };
+        live.wait();
+        live
+    }
+
+    impl Live {
+        /// Until the edits are answered and the list is read again.
+        fn wait(&mut self) {
+            for _ in 0..200 {
+                self.cx.run_until_parked();
+                if self.cx.update(|cx| self.model.read(cx).pending_edits()) == 0 {
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                    self.cx.run_until_parked();
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            panic!("the edits did not finish");
+        }
+    }
+
+    /// Two automatic projects renamed before either is answered, the first one twice and removed
+    /// under its old id once more: each becomes one project and keeps its own colour.
+    #[core::prelude::v1::test]
+    fn edits_made_before_the_list_has_the_new_project_are_that_projects() {
+        let f = fx();
+        let repos = ["one", "two"].map(|name| {
+            let repo = f.work.path().join(name);
+            std::fs::create_dir_all(repo.join(".git")).unwrap();
+            session(&f, &repo, name);
+            repo
+        });
+        let mut l = live(&f);
+        let autos: Vec<String> = l.cx.update(|cx| {
+            let snapshot = l.model.read(cx).snapshot();
+            ["one", "two"]
+                .iter()
+                .map(|name| {
+                    let project = snapshot.projects.iter().find(|p| p.name == *name);
+                    project.expect("listed").id.clone()
+                })
+                .collect()
+        });
+        let (sidebar, ids) = (l.sidebar.clone(), autos.clone());
+        l.cx
+            .update_window(l.window, |_, window, cx| {
+                sidebar.update(cx, |s, cx| {
+                    s.set_project_color(&ids[0], Some("red"), cx);
+                    s.set_project_color(&ids[1], Some("lime"), cx);
+                    for (id, name) in [(&ids[0], "First"), (&ids[1], "Second"), (&ids[0], "Again")] {
+                        s.start_rename_project(id, window, cx);
+                        let input = s.rename.as_ref().expect("the field").input.clone();
+                        input.update(cx, |input, cx| input.set_value(name, window, cx));
+                        s.commit_rename(window, cx);
+                    }
+                })
+            })
+            .unwrap();
+        l.wait();
+        let made = f.core.projects();
+        assert_eq!(made.len(), 2, "{made:?}");
+        let prefs = l.cx.update(|cx| l.sidebar.read(cx).prefs().clone());
+        for (name, color) in [("Again", "red"), ("Second", "lime")] {
+            let project = made.iter().find(|p| p.name == name).expect(name);
+            assert_eq!(prefs.colors.get(&project.id).map(String::as_str), Some(color), "{name}");
+        }
+        assert!(autos.iter().all(|id| !prefs.colors.contains_key(id)));
+        // Edited and removed under the folder still.
+        f.backend
+            .run(&Op::EditProject {
+                id: autos[0].clone(),
+                name: "Edited".into(),
+                folders: vec![autos[0].clone()],
+                icon: Some(athena_core::project_data::IconChoice::Glyph("rocket".into())),
+            })
+            .unwrap();
+        let made = f.core.projects();
+        assert_eq!(made.len(), 2, "{made:?}");
+        let edited = made.iter().find(|p| p.name == "Edited").expect("edited");
+        assert!(f.core.project_icons().contains_key(&edited.id));
+        f.backend
+            .run(&Op::RemoveProject {
+                id: autos[0].clone(),
+            })
+            .unwrap();
+        assert_eq!(f.core.projects().len(), 1);
+        assert!(repos.iter().all(|repo| repo.is_dir()));
+    }
+
+    /// CP11.8 on a real core: an automatic project renamed is the user's (threads and all), and
+    /// its colour and closed state follow it to the new id; removed, nothing rebuilds it.
+    #[core::prelude::v1::test]
+    fn an_adopted_project_keeps_its_colour_and_a_removed_one_stays_gone() {
+        let f = fx();
+        let repo = f.work.path().join("repo");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        let t = session(&f, &repo, "Work");
+        let mut l = live(&f);
+        let (model, sidebar, window) = (l.model.clone(), l.sidebar.clone(), l.window);
+        let auto = l.cx.update(|cx| {
+            let snapshot = model.read(cx).snapshot();
+            snapshot.thread(&t).expect("listed").project.clone()
+        });
+        l.cx.update_window(window, |_, window, cx| {
+            sidebar.update(cx, |s, cx| {
+                s.set_project_color(&auto, Some("red"), cx);
+                s.set_folder_closed(&auto, true, cx);
+                s.start_rename_project(&auto, window, cx);
+                let input = s.rename.as_ref().expect("the field").input.clone();
+                input.update(cx, |input, cx| input.set_value("mine", window, cx));
+                s.commit_rename(window, cx);
+            })
+        })
+        .unwrap();
+        l.wait();
+        let made = f.core.projects();
+        assert_eq!(made.len(), 1, "{made:?}");
+        assert_eq!(made[0].name, "mine");
+        let id = made[0].id.clone();
+        let (project, prefs) = l.cx.update(|cx| {
+            let project = model.read(cx).snapshot().thread(&t).unwrap().project.clone();
+            (project, sidebar.read(cx).prefs().clone())
+        });
+        assert_eq!(project, id, "the thread is the project's");
+        assert_eq!(prefs.colors.get(&id).map(String::as_str), Some("red"));
+        assert!(!prefs.colors.contains_key(&auto));
+        assert!(prefs.collapsed.contains(&id) && !prefs.collapsed.contains(&auto));
+
+        l.cx.update_window(window, |_, _, cx| {
+            sidebar.update(cx, |s, cx| s.request_remove_project(&id, cx))
+        })
+        .unwrap();
+        l.cx.run_until_parked();
+        l.cx.update_window(window, |_, _, cx| sidebar.update(cx, |s, cx| s.accept_confirm(cx)))
+            .unwrap();
+        l.wait();
+        assert!(f.core.projects().is_empty());
+        l.cx.update(|cx| {
+            let snapshot = model.read(cx).snapshot();
+            assert!(snapshot.projects.is_empty(), "{:?}", snapshot.projects);
+        });
+        assert!(f.core.runtime().store().session(&t).unwrap().is_some());
+        f.core.set_archived(&t, false).unwrap();
+        let snapshot = f.backend.snapshot().unwrap();
+        assert_eq!(snapshot.thread(&t).unwrap().project, NO_PROJECT);
+        assert!(snapshot.projects.iter().all(|p| p.kind == ProjectKind::None));
     }
 
     #[core::prelude::v1::test]
@@ -1762,7 +2216,7 @@ mod core_backend {
         assert_eq!(snap.thread(&scratch.id).unwrap().project, ideas.id);
         assert_eq!(snap.thread(&moved).unwrap().project, ideas.id);
 
-        // Removing it keeps the threads, the folders and the scratch folder.
+        // Removing it archives the threads and keeps the folders and the scratch folder.
         backend
             .run(&Op::RemoveProject {
                 id: ideas.id.clone(),
@@ -1770,7 +2224,13 @@ mod core_backend {
             .unwrap();
         let snap = backend.snapshot().unwrap();
         assert!(snap.project(&ideas.id).is_none());
-        assert!(snap.thread(&scratch.id).is_some() && snap.thread(&moved).is_some());
+        assert!(snap.thread(&scratch.id).is_none() && snap.thread(&moved).is_none());
+        for id in [&scratch.id, &moved] {
+            assert!(again.runtime().store().session(id).unwrap().is_some(), "kept");
+            again.set_archived(id, false).unwrap();
+            let project = backend.snapshot().unwrap().thread(id).unwrap().project.clone();
+            assert_eq!(project, NO_PROJECT, "restored under No project");
+        }
         assert!(one.is_dir() && loose.is_dir());
         assert!(std::path::Path::new(&scratch.cwd).is_dir());
         assert!(again.project_members().is_empty(), "membership forgotten");
@@ -1903,18 +2363,18 @@ mod core_backend {
                 .any(|p| p.name == "one" && p.kind == ProjectKind::User)
         );
 
-        // Removing the project keeps the folder and the thread.
-        CoreBackend::new(again.clone())
+        // Removing the project archives its thread and keeps the folder; restored, the thread is
+        // under No project and nothing rebuilds the project.
+        let backend = CoreBackend::new(again.clone());
+        backend
             .run(&Op::RemoveProject { id: project })
             .unwrap();
         assert!(one.is_dir());
-        assert!(
-            CoreBackend::new(again)
-                .snapshot()
-                .unwrap()
-                .thread(&d)
-                .is_some()
-        );
+        assert!(backend.snapshot().unwrap().thread(&d).is_none());
+        again.set_archived(&d, false).unwrap();
+        let snap = backend.snapshot().unwrap();
+        assert_eq!(snap.thread(&d).unwrap().project, NO_PROJECT);
+        assert!(!snap.projects.iter().any(|p| p.name == "one"));
     }
 
     /// Fills a data folder with a synthetic history for running the app on it

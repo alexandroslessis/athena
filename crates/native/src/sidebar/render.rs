@@ -25,7 +25,7 @@
 //!
 //! Gallery stories: `sidebar`, `sidebar-more`, `empty-states`.
 
-use crate::design::kit_menu::{ContextMenuExt as _, PopupMenuItem};
+use crate::design::kit_menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use crate::menu::FieldMenu as _;
 use crate::design::a11y::AccessibleExt as _;
 use gpui_kit::component::FocusTrapElement as _;
@@ -41,8 +41,8 @@ use gpui_kit::{
 use super::{
     color::ProjectColor,
     data::{
-        FolderDot, Group, NO_PROJECT, ProjectIcon, ProjectItem, ProjectKind, RowKey, RowStatus,
-        Snapshot, ThreadItem, Tree, relative_time, status_of,
+        FolderDot, Group, ProjectIcon, ProjectItem, ProjectKind, RowKey, RowStatus, Snapshot,
+        ThreadItem, Tree, relative_time, status_of,
     },
     keys,
     view::{ConfirmKind, RenameTarget, Sidebar, SidebarEvent},
@@ -249,6 +249,88 @@ struct Paint {
     selected: Selection,
     /// The keyboard is in the sidebar and was last used: draw the cursor.
     cursor: Option<RowKey>,
+}
+
+/// What a folder header's right-click menu is about.
+#[derive(Clone, Debug)]
+pub struct FolderMenu {
+    pub id: String,
+    pub kind: ProjectKind,
+    /// The project's colour now, ticked in the Color submenu.
+    pub color: &'static str,
+}
+
+/// A folder header's menu: New thread for every group, Copy path for those with a folder; for a
+/// project, Edit project… (an automatic one: Change icon…, which makes it the user's), Rename,
+/// Color and Remove (CP11.8). Public for the gallery, which draws it in place.
+pub fn folder_menu(
+    mut menu: PopupMenu,
+    sidebar: &gpui_kit::Entity<Sidebar>,
+    of: &FolderMenu,
+    window: &mut Window,
+    cx: &mut gpui_kit::Context<PopupMenu>,
+) -> PopupMenu {
+    let user = of.kind == ProjectKind::User;
+    let named = of.kind != ProjectKind::None;
+    let on = |f: fn(&mut Sidebar, &str, &mut Window, &mut Context<Sidebar>)| {
+        let (sidebar, id) = (sidebar.clone(), of.id.clone());
+        move |_: &gpui_kit::ClickEvent, window: &mut Window, cx: &mut App| {
+            sidebar.update(cx, |s, cx| f(s, &id, window, cx));
+        }
+    };
+    menu = menu.item(
+        PopupMenuItem::new("New thread")
+            .icon(Icon::new(IconName::SquarePen))
+            .on_click(on(|s, id, _, cx| s.new_thread(id, cx))),
+    );
+    if named {
+        menu = menu.item(
+            PopupMenuItem::new("Copy path")
+                .icon(Icon::new(IconName::Copy))
+                .on_click(on(|s, id, _, cx| s.copy_project_path(id, cx))),
+        );
+        menu = menu.item(
+            PopupMenuItem::new(if user {
+                "Edit project…"
+            } else {
+                "Change icon…"
+            })
+            .icon(Icon::new(IconName::Settings))
+            .on_click(on(Sidebar::open_edit_project)),
+        );
+        menu = menu.item(
+            PopupMenuItem::new("Rename project")
+                .icon(Icon::new(IconName::Pencil))
+                .on_click(on(Sidebar::start_rename_project)),
+        );
+        let (sidebar2, id2, current) = (sidebar.clone(), of.id.clone(), of.color);
+        menu = menu.submenu_with_icon(
+            Some(Icon::new(IconName::Palette)),
+            "Color",
+            window,
+            cx,
+            move |m, _, _| {
+                ProjectColor::ALL.iter().fold(m, |m, color| {
+                    let (sidebar, id, name) = (sidebar2.clone(), id2.clone(), color.name());
+                    m.item(
+                        PopupMenuItem::new(color.label())
+                            .checked(name == current)
+                            .on_click(move |_, _, cx| {
+                                sidebar.update(cx, |s, cx| {
+                                    s.set_project_color(&id, Some(name), cx)
+                                });
+                            }),
+                    )
+                })
+            },
+        );
+        menu = menu.separator().item(
+            PopupMenuItem::new("Remove project…")
+                .icon(Icon::new(IconName::Trash))
+                .on_click(on(|s, id, _, cx| s.request_remove_project(id, cx))),
+        );
+    }
+    menu
 }
 
 impl Sidebar {
@@ -698,6 +780,9 @@ impl Sidebar {
         let cursor = paint.cursor == Some(RowKey::Folder(id.clone()));
         let hover = palette.sidebar_row_hover.hsla();
         let user = project.kind == ProjectKind::User;
+        // An automatic project has the menu too (CP11.8): renaming it or changing its icon makes
+        // it the user's.
+        let named = project.kind != ProjectKind::None;
         let droppable = project.path.is_some() || user;
         let color = self.color_of(project);
         let group_name = dom_id("folder-group", &id);
@@ -818,13 +903,12 @@ impl Sidebar {
                 }))
             })
             .probe();
+        let menu_of = FolderMenu {
+            id: id.clone(),
+            kind: project.kind,
+            color: color.name(),
+        };
         let sidebar = cx.entity();
-        let menu_id = id.clone();
-        let colors: Vec<(&'static str, &'static str)> = ProjectColor::ALL
-            .iter()
-            .map(|c| (c.name(), c.label()))
-            .collect();
-        let current_color = color.name();
         let tooltip = project.path.clone();
 
         let on_drop = {
@@ -874,7 +958,7 @@ impl Sidebar {
             .on_click(cx.listener({
                 let id = id.clone();
                 move |this, event: &gpui_kit::ClickEvent, window, cx| {
-                    if event.click_count() >= 2 && user {
+                    if event.click_count() >= 2 && named {
                         this.start_rename_project(&id, window, cx);
                     } else {
                         this.toggle_folder(&id, cx);
@@ -944,73 +1028,7 @@ impl Sidebar {
             .when(cursor, |d| d.child(Self::cursor_ring(palette)));
 
         let header = header.context_menu(move |menu, window, cx| {
-            let on = |sidebar: &gpui_kit::Entity<Sidebar>,
-                      f: fn(&mut Sidebar, &str, &mut Window, &mut Context<Sidebar>),
-                      id: &str| {
-                let (sidebar, id) = (sidebar.clone(), id.to_string());
-                move |_: &gpui_kit::ClickEvent, window: &mut Window, cx: &mut App| {
-                    sidebar.update(cx, |s, cx| f(s, &id, window, cx));
-                }
-            };
-            let mut menu = menu.item(
-                PopupMenuItem::new("New thread")
-                    .icon(Icon::new(IconName::SquarePen))
-                    .on_click(on(&sidebar, |s, id, _, cx| s.new_thread(id, cx), &menu_id)),
-            );
-            if user || menu_id != NO_PROJECT {
-                menu = menu.item(
-                    PopupMenuItem::new("Copy path")
-                        .icon(Icon::new(IconName::Copy))
-                        .on_click(on(
-                            &sidebar,
-                            |s, id, _, cx| s.copy_project_path(id, cx),
-                            &menu_id,
-                        )),
-                );
-            }
-            if user {
-                menu = menu.item(
-                    PopupMenuItem::new("Edit project…")
-                        .icon(Icon::new(IconName::Settings))
-                        .on_click(on(&sidebar, Sidebar::open_edit_project, &menu_id)),
-                );
-                menu = menu.item(
-                    PopupMenuItem::new("Rename project")
-                        .icon(Icon::new(IconName::Pencil))
-                        .on_click(on(&sidebar, Sidebar::start_rename_project, &menu_id)),
-                );
-                let (sidebar2, id2, colors2) = (sidebar.clone(), menu_id.clone(), colors.clone());
-                menu = menu.submenu_with_icon(
-                    Some(Icon::new(IconName::Palette)),
-                    "Color",
-                    window,
-                    cx,
-                    move |m, _, _| {
-                        colors2.iter().fold(m, |m, (name, label)| {
-                            let (sidebar, id, name) = (sidebar2.clone(), id2.clone(), *name);
-                            m.item(
-                                PopupMenuItem::new(*label)
-                                    .checked(name == current_color)
-                                    .on_click(move |_, _, cx| {
-                                        sidebar.update(cx, |s, cx| {
-                                            s.set_project_color(&id, Some(name), cx)
-                                        });
-                                    }),
-                            )
-                        })
-                    },
-                );
-                menu = menu.separator().item(
-                    PopupMenuItem::new("Remove project…")
-                        .icon(Icon::new(IconName::Trash))
-                        .on_click(on(
-                            &sidebar,
-                            |s, id, _, cx| s.request_remove_project(id, cx),
-                            &menu_id,
-                        )),
-                );
-            }
-            menu
+            folder_menu(menu, &sidebar, &menu_of, window, cx)
         });
         div()
             .id(dom_id("folder", &id))
@@ -1288,11 +1306,13 @@ impl Sidebar {
         )
     }
 
-    /// The question over the list: delete a thread, remove a project.
+    /// The question over the list: delete a thread, remove a project (or why it can't be yet).
     fn confirm_card(&self, paint: &Paint, cx: &mut Context<Self>) -> Option<AnyElement> {
         let confirm = self.confirm.as_ref()?;
         let palette = &paint.palette;
         let danger = matches!(confirm.kind, ConfirmKind::DeleteThread(_));
+        // "Stop it first" only closes: one button.
+        let asks = !matches!(confirm.kind, ConfirmKind::StopFirst(_));
         Some(
             div()
                 .id("confirm-layer")
@@ -1341,21 +1361,24 @@ impl Sidebar {
                                 .text_size(text::XS.size())
                                 .line_height(text::XS.line_height())
                                 .text_color(palette.muted_foreground.hsla())
-                                .child(confirm.detail.clone()),
+                                .child(confirm.detail.clone())
+                                .probe(),
                         )
                         .child(
                             div()
                                 .flex()
                                 .justify_end()
                                 .gap(px(8.))
-                                .child(
-                                    Button::new("confirm-cancel", "Cancel")
-                                        .variant(Variant::Outline)
-                                        .size(button::Size::Sm)
-                                        .on_click(
-                                            cx.listener(|this, _, _, cx| this.cancel_confirm(cx)),
-                                        ),
-                                )
+                                .when(asks, |row| {
+                                    row.child(
+                                        Button::new("confirm-cancel", "Cancel")
+                                            .variant(Variant::Outline)
+                                            .size(button::Size::Sm)
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.cancel_confirm(cx)
+                                            })),
+                                    )
+                                })
                                 .child(
                                     Button::new("confirm-accept", confirm.accept)
                                         .variant(if danger {

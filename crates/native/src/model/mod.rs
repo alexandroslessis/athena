@@ -765,10 +765,19 @@ impl AppModel {
     /// Does an edit: the list changes now, the backend does it in the background, the list is read
     /// again when it has. A failure is a toast and the list goes back to what the backend says.
     pub fn apply(&mut self, op: Op, cx: &mut Context<Self>) {
+        // What is open may go with the edit: an archived or deleted thread, a removed project
+        // (its threads and its new-thread screen).
+        let gone = match (&op, &self.selected) {
+            (Op::Archive { id } | Op::Delete { id }, Selection::Thread(open)) => open == id,
+            (Op::RemoveProject { id }, Selection::Draft(project)) => project == id,
+            (Op::RemoveProject { id }, Selection::Thread(open)) => self
+                .snapshot
+                .thread(open)
+                .is_some_and(|thread| thread.project == *id),
+            _ => false,
+        };
         self.snapshot.apply(&op);
-        if let Op::Archive { id } | Op::Delete { id } = &op
-            && self.selected == Selection::Thread(id.clone())
-        {
+        if gone {
             self.selected = Selection::None;
             self.sync_thread(cx);
         }

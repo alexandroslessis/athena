@@ -9,11 +9,18 @@
 //! in their own scratch folder (`<data>/scratch/<id>`) share one "No folder" lane instead of each
 //! making a repository. A project may have no folder at all. With an empty `Placement` the
 //! grouping is by folder only.
+//!
+//! Removing a project (CP11.8, [`crate::Core::remove_project`]) archives its threads and then
+//! keeps them out of every folder's project (`projects.json`, `kept_out`): deleting the row
+//! alone left the threads pointing at a folder in a git repository, and `tree_with` built an
+//! automatic project of the same name from them. No thread is ever deleted. An automatic project
+//! is removed the same way; it has no row, so only its threads are touched.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use athena_store::{Project, project_for_path};
+use anyhow::Context as _;
+use athena_store::{Project, SessionRecord, project_for_path};
 
 /// The synthetic bucket for sessions no project claims.
 pub const NO_PROJECT_ID: &str = "__no_project__";
@@ -43,12 +50,20 @@ pub struct Placement<'p> {
     /// The data folder's `scratch` folder: a session working in its own scratch folder has no
     /// folder of its own, so it never makes a repository (the data folder may sit in one).
     pub scratch: Option<&'p str>,
+    /// The threads of removed projects (CP11.8): unless a project has them by choice, no folder
+    /// claims them and they sit in the Home bucket.
+    pub kept_out: Option<&'p HashSet<String>>,
 }
 
 /// The label of the lane a project's folderless sessions sit in.
 pub const NO_FOLDER_LABEL: &str = "No folder";
 
 impl Placement<'_> {
+    /// Whether session `id` is kept out of any folder's project.
+    fn is_kept_out(&self, id: &str) -> bool {
+        self.kept_out.is_some_and(|kept| kept.contains(id))
+    }
+
     /// Whether `cwd` lies in the scratch folder (a session's own scratch folder).
     pub fn is_scratch(&self, cwd: &str) -> bool {
         self.scratch.is_some_and(|root| {
@@ -271,7 +286,12 @@ pub fn tree_with<'a, R: TreeRow>(
             .members
             .and_then(|members| members.get(session.id()))
             .and_then(|id| projects.iter().find(|p| &p.id == id));
-        match chosen.or_else(|| project_for_path(projects, session.cwd())) {
+        let by_folder = || {
+            (!placement.is_kept_out(session.id()))
+                .then(|| project_for_path(projects, session.cwd()))
+                .flatten()
+        };
+        match chosen.or_else(by_folder) {
             Some(project) => owned.entry(project.id.as_str()).or_default().push(session),
             None => unowned.push(session),
         }
@@ -297,7 +317,7 @@ pub fn tree_with<'a, R: TreeRow>(
     let mut homeless: Vec<&'a R> = Vec::new();
     for session in unowned {
         let cwd = session.cwd().to_string();
-        if placement.is_scratch(&cwd) {
+        if placement.is_scratch(&cwd) || placement.is_kept_out(session.id()) {
             homeless.push(session);
             continue;
         }
@@ -354,6 +374,50 @@ pub fn tree_with<'a, R: TreeRow>(
     Tree { nodes, scoped }
 }
 
+/// What [`crate::Core::project_removal`] found: what Remove project's question says, and why it
+/// waits.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectRemoval {
+    /// The threads Remove archives (those not in the archive already).
+    pub threads: usize,
+    /// Why it cannot be removed now: a thread runs, has background work, or `projects.json`
+    /// cannot be written.
+    pub blocked: Option<String>,
+}
+
+/// A stored session as a tree row.
+struct Stored(SessionRecord);
+
+impl TreeRow for Stored {
+    fn cwd(&self) -> &str {
+        &self.0.cwd
+    }
+
+    fn last_active(&self) -> Option<f64> {
+        Some(self.0.updated_at as f64)
+    }
+
+    fn id(&self) -> &str {
+        &self.0.id
+    }
+}
+
+/// A thread's name in a message: its title, else what the sidebar calls an untitled one.
+pub(crate) fn thread_title(session: &SessionRecord) -> String {
+    let title = session.title.as_deref().unwrap_or_default();
+    let title = title
+        .split(char::is_control)
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    if title.is_empty() {
+        "New thread".to_string()
+    } else {
+        title
+    }
+}
+
 /// A project's edit (`projects.update`, `projects.add_folder`): a new name, and a folder added
 /// (first when it becomes the primary one; moved there if it was already listed).
 #[derive(Debug, Default)]
@@ -405,15 +469,173 @@ impl crate::Core {
         Ok(Some(project))
     }
 
-    /// Removes a project (its sessions stay; they fall to their repository or Home), with its
-    /// icon and members in `projects.json`. Nothing on disk outside the data folder is touched.
-    /// Blocking.
-    pub fn delete_project(&self, id: &str) -> anyhow::Result<()> {
-        self.runtime.store().delete_project(id)?;
-        if let Err(e) = self.project_data.forget_project(id) {
-            tracing::warn!("removing project {id} from projects.json: {e:#}");
+    /// What removing project `id` (a project of the user's, or an automatic one's folder) would
+    /// do: how many threads it archives, and why it has to wait. Blocking.
+    pub fn project_removal(&self, id: &str) -> anyhow::Result<ProjectRemoval> {
+        if let Some(why) = self.project_data.broken() {
+            return Ok(ProjectRemoval {
+                threads: 0,
+                blocked: Some(why),
+            });
+        }
+        let (_, sessions) = self.project_threads(id)?;
+        Ok(ProjectRemoval {
+            threads: sessions
+                .iter()
+                .filter(|s| !self.archive.is_archived(&s.id))
+                .count(),
+            blocked: self.removal_blocker(&sessions),
+        })
+    }
+
+    /// Removes a project: archives its threads, keeps them out of any folder's project (so
+    /// nothing rebuilds it, and a restored one sits under No project), then deletes the row,
+    /// icon and members (an automatic project has none). Refused while one of its threads runs or
+    /// has background work. No thread is deleted and nothing on disk outside the data folder is
+    /// touched. A thread that cannot be archived is named and the project stays; whatever step
+    /// fails, the threads archived before it come back, pins too. Blocking.
+    pub fn remove_project(&self, id: &str) -> anyhow::Result<()> {
+        if let Some(why) = self.project_data.broken() {
+            anyhow::bail!(why);
+        }
+        let (kind, sessions) = self.project_threads(id)?;
+        if let Some(why) = self.removal_blocker(&sessions) {
+            anyhow::bail!(why);
+        }
+        let mut archived: Vec<&SessionRecord> = Vec::new();
+        for session in &sessions {
+            match self.archive_for_removal(session) {
+                Ok(true) => archived.push(session),
+                Ok(false) => {}
+                Err(e) => {
+                    self.unarchive_after_removal(&archived);
+                    return Err(e.context(format!(
+                        "Could not archive “{}”, so the project was not removed",
+                        thread_title(session)
+                    )));
+                }
+            }
+        }
+        let ids: Vec<String> = sessions.iter().map(|s| s.id.clone()).collect();
+        if let Err(e) = self.project_data.keep_out(&ids) {
+            self.unarchive_after_removal(&archived);
+            return Err(e.context("The project was not removed"));
+        }
+        if kind == NodeKind::Project {
+            if let Err(e) = self.runtime.store().delete_project(id) {
+                // It is still there: its threads go on belonging to it by their folder.
+                if let Err(undo) = self.project_data.let_in(&ids) {
+                    tracing::warn!("letting {id}'s threads back in: {undo:#}");
+                }
+                self.unarchive_after_removal(&archived);
+                return Err(e.context("The project was not removed"));
+            }
+            if let Err(e) = self.project_data.forget_project(id) {
+                tracing::warn!("removing project {id} from projects.json: {e:#}");
+            }
         }
         Ok(())
+    }
+
+    /// The project `id` with every stored thread the sidebar places in it, the archived ones
+    /// too (all of them must be kept out, or a restore would rebuild the project).
+    fn project_threads(&self, id: &str) -> anyhow::Result<(NodeKind, Vec<SessionRecord>)> {
+        let store = self.runtime.store();
+        let projects = store.list_projects()?;
+        let rows: Vec<Stored> = store
+            .list_sessions(100_000)?
+            .into_iter()
+            .map(Stored)
+            .collect();
+        let members = self.project_data.members();
+        let kept_out = self.project_data.kept_out();
+        let scratch = self.scratch_root();
+        let placement = Placement {
+            members: Some(&members),
+            scratch: Some(&scratch),
+            kept_out: Some(&kept_out),
+        };
+        let tree = tree_with(&projects, &rows, &placement);
+        let node = tree
+            .nodes
+            .iter()
+            .find(|node| match node.kind {
+                NodeKind::Project => node.id == id,
+                NodeKind::Auto => path_key(&node.id) == path_key(id),
+                NodeKind::NoProject => false,
+            })
+            .context("That project no longer exists.")?;
+        Ok((
+            node.kind,
+            node.sessions.iter().map(|row| row.0.clone()).collect(),
+        ))
+    }
+
+    /// Why a project holding `sessions` cannot be removed yet.
+    fn removal_blocker(&self, sessions: &[SessionRecord]) -> Option<String> {
+        let running = |s: &&SessionRecord| self.is_live(&s.id) || self.runtime.is_running(&s.id);
+        if let Some(session) = sessions.iter().find(running) {
+            return Some(format!(
+                "“{}” is running. Stop it, then remove the project.",
+                thread_title(session)
+            ));
+        }
+        sessions.iter().find_map(|session| {
+            let title = thread_title(session);
+            if self
+                .processes(&session.id)
+                .iter()
+                .any(|p| p["status"] == "running")
+            {
+                Some(format!(
+                    "“{title}” has a background process running. Ask it to stop the process, \
+                     then remove the project."
+                ))
+            } else if !self.subagents(&session.id).is_empty() {
+                Some(format!(
+                    "“{title}” has a subagent running. Stop it, then remove the project."
+                ))
+            } else {
+                None
+            }
+        })
+    }
+
+    /// Archives one thread of a project being removed. One already in the archive is left as it
+    /// is (`false`; one the idle sweep hid still comes back when used); a pinned one is unpinned; a
+    /// write that fails is an error and changes nothing about the thread.
+    fn archive_for_removal(&self, session: &SessionRecord) -> anyhow::Result<bool> {
+        if self.archive.is_archived(&session.id) {
+            return Ok(false);
+        }
+        let store = self.runtime.store();
+        if session.pinned {
+            store.set_pinned(&session.id, false)?;
+        }
+        let now = chrono::Utc::now().timestamp_millis();
+        let archived = self.archive.try_archive(&session.id, now);
+        if archived.is_err() {
+            self.pin_again(session);
+        }
+        archived
+    }
+
+    /// Brings back the threads a removal archived before it failed.
+    fn unarchive_after_removal(&self, archived: &[&SessionRecord]) {
+        let now = chrono::Utc::now().timestamp_millis();
+        for session in archived {
+            self.archive.set(&session.id, false, now);
+            self.pin_again(session);
+        }
+    }
+
+    /// Pins a thread again that was pinned before its project's removal failed.
+    fn pin_again(&self, session: &SessionRecord) {
+        if session.pinned
+            && let Err(e) = self.runtime.store().set_pinned(&session.id, true)
+        {
+            tracing::warn!("pinning {} again: {e:#}", session.id);
+        }
     }
 
     /// Sets a project's name and its folders, in order (the first is the primary one; none is
@@ -479,6 +701,11 @@ impl crate::Core {
         self.project_data.members()
     }
 
+    /// The threads kept out of any folder's project (their project was removed). Blocking.
+    pub fn kept_out_sessions(&self) -> HashSet<String> {
+        self.project_data.kept_out()
+    }
+
     /// The folders the `@` menu searches for thread `session`: its own folder first, then the
     /// other folders of the project it belongs to (the one it was put in by choice, else the one
     /// holding its folder; `Project::other_folders`). Empty for a thread that is gone. Blocking.
@@ -533,6 +760,9 @@ impl crate::Core {
         self.runtime.is_scratch_cwd(id, cwd)
     }
 }
+
+#[cfg(test)]
+mod removal_tests;
 
 #[cfg(test)]
 mod tests {
@@ -654,6 +884,7 @@ mod tests {
         let placement = Placement {
             members: Some(&members),
             scratch: Some(&scratch),
+            kept_out: None,
         };
         let built = tree_with(&[mine("C:/work/mine"), empty], &rows, &placement);
         let label_ids: Vec<(&str, Vec<&str>)> = built
@@ -710,6 +941,7 @@ mod tests {
         let placement = Placement {
             members: Some(&members),
             scratch: None,
+            kept_out: None,
         };
         let built = tree_with(&[mine("C:/work/mine"), two], &rows, &placement);
         let by_label: Vec<(&str, Vec<&str>)> = built
@@ -722,6 +954,43 @@ mod tests {
             [
                 ("Mine", vec!["in-one"]),
                 ("Two", vec!["in-two"]),
+            ]
+        );
+    }
+
+    /// CP11.8: a thread of a removed project goes to Home, from a user's project or a repository
+    /// alike; a project that has it by choice still takes it.
+    #[test]
+    fn threads_kept_out_go_home_unless_a_project_has_them() {
+        let repo = env!("CARGO_MANIFEST_DIR").to_string();
+        let rows = vec![
+            IdRow("kept-mine", "C:/work/mine/src".into()),
+            IdRow("kept-repo", repo.clone()),
+            IdRow("moved", repo.clone()),
+            IdRow("free", repo),
+        ];
+        let kept: HashSet<String> = ["kept-mine", "kept-repo", "moved"]
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        let members: HashMap<String, String> = [("moved".to_string(), "prj_1".to_string())].into();
+        let placement = Placement {
+            members: Some(&members),
+            scratch: None,
+            kept_out: Some(&kept),
+        };
+        let built = tree_with(&[mine("C:/work/mine")], &rows, &placement);
+        let nodes: Vec<(NodeKind, Vec<&str>)> = built
+            .nodes
+            .iter()
+            .map(|n| (n.kind, n.sessions.iter().map(|s| s.0).collect()))
+            .collect();
+        assert_eq!(
+            nodes,
+            [
+                (NodeKind::NoProject, vec!["kept-mine", "kept-repo"]),
+                (NodeKind::Project, vec!["moved"]),
+                (NodeKind::Auto, vec!["free"]),
             ]
         );
     }

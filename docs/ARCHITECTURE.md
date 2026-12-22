@@ -392,7 +392,7 @@ Data folder (`%APPDATA%\athena`, or `ATHENA_HOME`):
 | `archived-sessions.json` | `athena_core` `archive.rs` (archived sessions, last auto-archive sweep) |
 | `session-workspaces.json` | `athena_core` `workspace.rs` (a moved session's git identity) |
 | `app.lock` | `athena_core` `lock.rs`: held open by the running app (not by the editor agent); a second app says "Athena is already open" and exits |
-| `projects.json` | `athena_core` `project_data.rs`: each project's icon (a glyph name or a picture file) and the sessions put in a project by choice (a folderless project, or a move onto one); written atomically, a file that does not parse is read as empty and never overwritten |
+| `projects.json` | `athena_core` `project_data.rs`: each project's icon (a glyph name or a picture file), the sessions put in a project by choice (a folderless project, or a move onto one) and the sessions kept out of any folder's project (`kept_out`: their project was removed; CP11.8); written atomically, a file that does not parse is read as empty and never overwritten |
 | `project-icons/<project>-<hash>.png` | `athena_core` `project_data.rs`: project pictures, re-encoded to 64 px from a local file the user picked (2 MB, PNG/JPEG/GIF/WebP/BMP at most); swept when replaced or the project is removed |
 | `scratch/<session>/` | `athena_runtime` `create_scratch_session`: the working folder of a thread with no project folder (a folderless project, "No project"); tools, the agent's commands, the Files tab and checkpoints work there; never deleted by us |
 | `requests.json` | `athena_runtime::ledger` (model requests per provider, day and purpose; the provider's learned limit) |

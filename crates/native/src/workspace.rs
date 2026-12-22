@@ -982,6 +982,13 @@ impl Workspace {
                 self.changed(cx);
             }
             SidebarEvent::KeepThread(id) => self.keep_tab(id, cx),
+            SidebarEvent::ProjectAdopted { old, new } => {
+                let old = new_thread_key(old);
+                if let Some(text) = self.state.drafts.get(&old).map(str::to_string) {
+                    self.state.drafts.remove(&old);
+                    self.set_draft(&new_thread_key(new), &text, cx);
+                }
+            }
         }
     }
 

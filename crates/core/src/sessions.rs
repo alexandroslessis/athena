@@ -388,10 +388,11 @@ impl Core {
             .unwrap_or_else(|| parent.cwd.clone());
         // A branch working in the parent's folder stays in the parent's project (below), and its
         // prompt names that project's folders.
-        let parent_project = (crate::projects::path_key(&cwd)
-            == crate::projects::path_key(&parent.cwd))
-        .then(|| self.project_data.members().get(&parent_id).cloned())
-        .flatten();
+        let same_folder =
+            crate::projects::path_key(&cwd) == crate::projects::path_key(&parent.cwd);
+        let parent_project = same_folder
+            .then(|| self.project_data.members().get(&parent_id).cloned())
+            .flatten();
         let made = self
             .runtime
             .create_session_in(
@@ -427,6 +428,14 @@ impl Core {
             && let Err(e) = self.project_data.set_member(&made.id, Some(project))
         {
             tracing::warn!("recording branch {}'s project: {e:#}", made.id);
+        }
+        // A branch of a thread whose project was removed stays beside it (CP11.8): a branch is
+        // not the new thread that makes the project again.
+        if same_folder
+            && self.project_data.kept_out().contains(&parent_id)
+            && let Err(e) = self.project_data.keep_out(std::slice::from_ref(&made.id))
+        {
+            tracing::warn!("recording branch {}'s place: {e:#}", made.id);
         }
         self.branches.link(&made.id, &parent_id);
         if let (Some(key), Ok(mut keys)) = (key, self.branch_keys.lock()) {

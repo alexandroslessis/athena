@@ -273,7 +273,7 @@ async fn a_project_keeps_its_primary_folder_first() {
             .unwrap()
             .is_none()
     );
-    f.core.delete_project(&made.id).unwrap();
+    f.core.remove_project(&made.id).unwrap();
     assert!(f.core.projects().is_empty());
 }
 
@@ -347,11 +347,14 @@ async fn an_empty_project_holds_its_threads_across_a_restart() {
         .unwrap();
     assert!(again.is_scratch_session(&record.id, &stored.cwd));
 
-    // Removing the project forgets the membership and the icon; the scratch folder stays (it is
-    // the session's, removed with it).
-    again.delete_project(&made.id).unwrap();
+    // Removing the project forgets the membership and the icon and archives the thread, which
+    // is kept under No project; the scratch folder stays (it is the session's, removed with it).
+    again.remove_project(&made.id).unwrap();
     assert!(again.project_members().is_empty());
     assert!(again.project_icons().is_empty());
+    assert!(again.kept_out_sessions().contains(&record.id));
+    assert_eq!(again.sessions(archive::Filter::Only).len(), 1);
+    assert!(again.runtime().store().session(&record.id).unwrap().is_some());
     assert!(scratch.is_dir());
     again.runtime().store().shutdown().unwrap();
 }

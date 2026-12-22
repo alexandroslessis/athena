@@ -3,6 +3,11 @@
 //! and every action a row, a header, a menu or a key can start. Each action that changes data
 //! goes through the [`AppModel`] (`apply(Op)`): nothing here calls the core, and nothing blocks.
 //!
+//! Remove project (CP11.8) is for the user's projects and the automatic ones alike: its threads
+//! are archived, so the question says how many, and a project with a running thread (or, as the
+//! core knows better, background work) asks to stop it first. Renaming an automatic project, or
+//! changing its icon, makes it the user's; what was remembered for it (colour, closed) follows.
+//!
 //! t3code: `apps/web/src/components/Sidebar.tsx` (the folder, thread and filter handlers, the
 //! context menus' items), `sidebar/SidebarThreadRow.tsx` (`ThreadRenameInput`: Enter commits,
 //! Escape cancels, blur commits; double click and F2 start it).
@@ -18,7 +23,30 @@ use gpui_kit::{
 
 use super::data::{NO_PROJECT, Op, Options, Prefs, ProjectKind, RowKey, Tree, layout, step};
 use super::project_dialog::{DialogEvent, DialogTarget, ProjectDialog};
-use crate::model::AppModel;
+use crate::model::{AppModel, Selection};
+use athena_core::projects::{ProjectRemoval, path_key};
+
+/// An automatic project on its way to being the user's (CP11.8).
+struct Adopting {
+    /// Its id (its folder).
+    old: String,
+    /// The primary folder's [`path_key`]: how the new project is known.
+    folder: String,
+    /// The user's projects there were before, so none of them is taken for the new one.
+    had: std::collections::HashSet<String>,
+}
+
+/// A project being removed: what goes back if the core refuses (CP11.8).
+struct Removing {
+    id: String,
+    color: Option<String>,
+    closed: bool,
+    /// What was open, when it was the project's.
+    open: Selection,
+    /// Its threads in the list: a group of the same folder that a new thread makes later is not
+    /// this project coming back.
+    threads: std::collections::HashSet<String>,
+}
 
 /// What the sidebar asks of the frame around it.
 #[derive(Clone, Debug, PartialEq)]
@@ -34,6 +62,9 @@ pub enum SidebarEvent {
     /// A double click on a thread's row while threads show as tabs (CP11.5): its tab is kept, as
     /// a double click in Zed's project panel keeps the preview tab.
     KeepThread(String),
+    /// An automatic project became the user's: what is kept for its new-thread screen under the
+    /// old id (the draft) moves to the new one.
+    ProjectAdopted { old: String, new: String },
 }
 
 /// What is being renamed.
@@ -54,6 +85,8 @@ pub(super) struct Rename {
 pub enum ConfirmKind {
     DeleteThread(String),
     RemoveProject(String),
+    /// The project can't be removed yet: the card says why, and its one button closes it.
+    StopFirst(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -97,6 +130,11 @@ pub struct Sidebar {
     /// Threads show as tabs (Settings ▸ General, CP11.5): a double click on a row keeps its tab
     /// instead of renaming it (`F2` and the row's menu still rename).
     pub(super) tabs: bool,
+    /// Automatic projects being made the user's: what is remembered for each moves to the new
+    /// project's id once the list has it.
+    adopting: Vec<Adopting>,
+    /// The project removed last, until it is known to be gone.
+    removing: Option<Removing>,
     _dialog: Option<Subscription>,
     _model: Subscription,
     _clock: Task<()>,
@@ -113,7 +151,11 @@ impl Focusable for Sidebar {
 impl Sidebar {
     /// The sidebar over `model`, with the remembered folders and colours.
     pub fn new(model: Entity<AppModel>, prefs: Prefs, cx: &mut Context<Self>) -> Self {
-        let observed = cx.observe(&model, |_, _, cx| cx.notify());
+        let observed = cx.observe(&model, |this: &mut Self, _, cx| {
+            this.follow_adoptions(cx);
+            this.follow_removal(cx);
+            cx.notify();
+        });
         // Relative times move on: a redraw every half minute (it costs one frame).
         let clock = cx.spawn(async move |this, cx| {
             loop {
@@ -142,6 +184,8 @@ impl Sidebar {
             button_hover: crate::design::Color::rgba(0),
             dialog: None,
             tabs: false,
+            adopting: Vec::new(),
+            removing: None,
             _dialog: None,
             _model: observed,
             _clock: clock,
@@ -422,6 +466,29 @@ impl Sidebar {
         self
     }
 
+    /// The sidebar with the question Remove project asks (stories).
+    pub fn with_remove_question(mut self, id: &str, cx: &mut Context<Self>) -> Self {
+        let snapshot = self.model.read(cx).snapshot();
+        let threads = snapshot.threads.iter().filter(|t| t.project == id).count();
+        let question = snapshot
+            .project(id)
+            .map(|p| Self::remove_question(id, &p.name, threads));
+        self.confirm = question;
+        self
+    }
+
+    /// The sidebar with the card that says what has to stop first (stories).
+    pub fn with_stop_first(mut self, id: &str, why: &str, cx: &mut Context<Self>) -> Self {
+        let name = self
+            .model
+            .read(cx)
+            .snapshot()
+            .project(id)
+            .map(|p| p.name.clone());
+        self.confirm = name.map(|name| Self::stop_first(id, &name, why.to_string()));
+        self
+    }
+
     /// A sidebar that starts with the "delete this thread?" question open.
     pub fn with_delete_question(mut self, id: &str, cx: &mut Context<Self>) -> Self {
         let title = self
@@ -540,14 +607,14 @@ impl Sidebar {
         }
     }
 
-    /// Renames a project (only the user's own).
+    /// Renames a project (the user's, or an automatic one, which becomes the user's).
     pub fn start_rename_project(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let current = self
             .model
             .read(cx)
             .snapshot()
             .project(id)
-            .filter(|p| p.kind == ProjectKind::User)
+            .filter(|p| p.kind != ProjectKind::None)
             .map(|p| p.name.clone());
         if let Some(current) = current {
             self.start_rename(RenameTarget::Project(id.to_string()), current, window, cx);
@@ -586,7 +653,7 @@ impl Sidebar {
                     .project(id)
                     .map(|p| p.name.clone());
                 if !text.is_empty() && old.as_deref() != Some(text.as_str()) {
-                    self.apply(
+                    self.apply_to_project(
                         Op::RenameProject {
                             id: id.clone(),
                             name: text,
@@ -714,28 +781,97 @@ impl Sidebar {
         cx.notify();
     }
 
-    /// Asks before removing a project from the list (its threads and folder stay).
+    /// Asks before removing a project (its threads are archived, nothing on disk is touched), or
+    /// says what has to stop first. The question shows at once, from the list; the core's answer
+    /// (threads past the list, background work) follows.
     pub fn request_remove_project(&mut self, id: &str, cx: &mut Context<Self>) {
+        let question = {
+            let snapshot = self.model.read(cx).snapshot();
+            let Some(project) = snapshot
+                .project(id)
+                .filter(|p| p.kind != ProjectKind::None)
+            else {
+                return;
+            };
+            let threads = || snapshot.threads.iter().filter(|t| t.project == id);
+            match threads().find(|t| t.working || t.waiting) {
+                Some(busy) => Self::stop_first(
+                    id,
+                    &project.name,
+                    format!(
+                        "“{}” is running. Stop it, then remove the project.",
+                        busy.display_title()
+                    ),
+                ),
+                None => Self::remove_question(id, &project.name, threads().count()),
+            }
+        };
+        self.ask(question, cx);
+        self.check_removal(id, cx);
+    }
+
+    fn remove_question(id: &str, name: &str, threads: usize) -> Confirm {
+        let archived = match threads {
+            0 => String::new(),
+            1 => "Its thread is archived. ".into(),
+            n => format!("Its {n} threads are archived. "),
+        };
+        Confirm {
+            kind: ConfirmKind::RemoveProject(id.to_string()),
+            title: format!("Remove “{name}”?"),
+            detail: format!("{archived}Nothing on disk is touched."),
+            accept: "Remove",
+        }
+    }
+
+    fn stop_first(id: &str, name: &str, why: String) -> Confirm {
+        Confirm {
+            kind: ConfirmKind::StopFirst(id.to_string()),
+            title: format!("Remove “{name}”?"),
+            detail: why,
+            accept: "OK",
+        }
+    }
+
+    /// Asks the core what Remove would do, in the background, and brings the open question up to
+    /// date (it keeps whether Enter may answer it). A card that says to stop something first never
+    /// turns into the question: a click on its OK would remove the project.
+    fn check_removal(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(backend) = self.model.read(cx).backend() else {
+            return;
+        };
+        let asked = id.to_string();
+        cx.spawn(async move |this, cx| {
+            let id = asked.clone();
+            let found = cx
+                .background_spawn(async move { backend.project_removal(&id) })
+                .await;
+            // A failure here is said by Remove itself.
+            if let Ok(found) = found {
+                let _ = this.update(cx, |this, cx| this.removal_found(&asked, found, cx));
+            }
+        })
+        .detach();
+    }
+
+    fn removal_found(&mut self, id: &str, found: ProjectRemoval, cx: &mut Context<Self>) {
+        let about_it = self.confirm.as_ref().is_some_and(|c| match &c.kind {
+            ConfirmKind::RemoveProject(p) => p == id,
+            ConfirmKind::StopFirst(p) => p == id && found.blocked.is_some(),
+            ConfirmKind::DeleteThread(_) => false,
+        });
         let name = self
             .model
             .read(cx)
             .snapshot()
             .project(id)
-            .filter(|p| p.kind == ProjectKind::User)
             .map(|p| p.name.clone());
-        if let Some(name) = name {
-            self.ask(
-                Confirm {
-                    kind: ConfirmKind::RemoveProject(id.to_string()),
-                    title: format!("Remove “{name}”?"),
-                    detail: "Its threads are kept: each moves to the project its folder belongs \
-                             to, or to No project. Nothing on disk is deleted: not its folders, \
-                             not the threads' files."
-                        .into(),
-                    accept: "Remove",
-                },
-                cx,
-            );
+        if let (true, Some(name)) = (about_it, name) {
+            self.confirm = Some(match found.blocked {
+                Some(why) => Self::stop_first(id, &name, why),
+                None => Self::remove_question(id, &name, found.threads),
+            });
+            cx.notify();
         }
     }
 
@@ -755,13 +891,32 @@ impl Sidebar {
                 }
                 // Its remembered colour and closed state go with it (native-ui.json does not
                 // keep entries for projects that no longer exist).
-                let had =
-                    self.prefs.colors.remove(&id).is_some() | self.prefs.collapsed.remove(&id);
-                if had {
+                let color = self.prefs.colors.remove(&id);
+                let closed = self.prefs.collapsed.remove(&id);
+                if color.is_some() || closed {
                     self.prefs_changed(cx);
                 }
+                let model = self.model.read(cx);
+                self.removing = Some(Removing {
+                    color,
+                    closed,
+                    open: if model.current_project() == Some(id.as_str()) {
+                        model.selected().clone()
+                    } else {
+                        Selection::None
+                    },
+                    threads: model
+                        .snapshot()
+                        .threads
+                        .iter()
+                        .filter(|t| t.project == id)
+                        .map(|t| t.id.clone())
+                        .collect(),
+                    id: id.clone(),
+                });
                 self.apply(Op::RemoveProject { id }, cx);
             }
+            ConfirmKind::StopFirst(_) => {}
         }
         cx.notify();
     }
@@ -802,15 +957,16 @@ impl Sidebar {
         self.open_dialog(DialogTarget::New, window, cx);
     }
 
-    /// "Edit project…" (the header's gear, its menu): only the user's own projects.
+    /// "Edit project…" (the header's gear, its menu) and an automatic project's "Change
+    /// icon…", which makes it the user's when saved.
     pub fn open_edit_project(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let user = self
+        let editable = self
             .model
             .read(cx)
             .snapshot()
             .project(id)
-            .is_some_and(|p| p.kind == ProjectKind::User);
-        if user {
+            .is_some_and(|p| p.kind != ProjectKind::None);
+        if editable {
             self.open_dialog(DialogTarget::Edit(id.to_string()), window, cx);
         }
     }
@@ -819,7 +975,14 @@ impl Sidebar {
         let project = match &target {
             DialogTarget::Edit(id) => self.model.read(cx).snapshot().project(id).cloned(),
             DialogTarget::New => None,
-        };
+        }
+        .map(|mut project| {
+            // An automatic project is its one folder.
+            if project.kind == ProjectKind::Auto {
+                project.folders = project.path.iter().cloned().collect();
+            }
+            project
+        });
         let color = project.as_ref().map_or_else(
             || super::color::ProjectColor::for_name("project"),
             |p| {
@@ -837,7 +1000,7 @@ impl Sidebar {
             |this, _, event: &DialogEvent, window, cx| match event {
                 DialogEvent::Done(op) => {
                     if let Some(op) = op.clone() {
-                        this.apply(op, cx);
+                        this.apply_to_project(op, cx);
                     }
                     this.close_dialog(window, cx);
                 }
@@ -863,6 +1026,143 @@ impl Sidebar {
             cx.emit(SidebarEvent::DialogChanged);
             cx.notify();
         }
+    }
+
+    // --- making an automatic project the user's ----------------------------------------------
+
+    /// [`Self::apply`] for an edit of a project, noting when it makes an automatic one the
+    /// user's.
+    fn apply_to_project(&mut self, op: Op, cx: &mut Context<Self>) {
+        let folder = match &op {
+            Op::RenameProject { id, .. } => Some((id, Some(id.clone()))),
+            Op::EditProject { id, folders, .. } => Some((id, folders.first().cloned())),
+            _ => None,
+        };
+        let snapshot = self.model.read(cx).snapshot();
+        if let Some((id, Some(folder))) = folder
+            && snapshot
+                .project(id)
+                .is_some_and(|p| p.kind == ProjectKind::Auto)
+        {
+            let adopting = Adopting {
+                old: id.clone(),
+                folder: path_key(&folder),
+                had: snapshot
+                    .projects
+                    .iter()
+                    .filter(|p| p.kind == ProjectKind::User)
+                    .map(|p| p.id.clone())
+                    .collect(),
+            };
+            self.adopting.push(adopting);
+        }
+        self.apply(op, cx);
+    }
+
+    /// Once the list holds the project an automatic one became, its colour, closed state, the
+    /// keyboard's row and its new-thread screen (with what was typed there) move to the new id.
+    fn follow_adoptions(&mut self, cx: &mut Context<Self>) {
+        for adopting in std::mem::take(&mut self.adopting) {
+            if let Some(waiting) = self.follow_adoption(adopting, cx) {
+                self.adopting.push(waiting);
+            }
+        }
+    }
+
+    /// One of them; given back while the list does not say yet.
+    fn follow_adoption(
+        &mut self,
+        adopting: Adopting,
+        cx: &mut Context<Self>,
+    ) -> Option<Adopting> {
+        let (new, refused) = {
+            let snapshot = self.model.read(cx).snapshot();
+            let new = snapshot
+                .projects
+                .iter()
+                .find(|p| {
+                    p.kind == ProjectKind::User
+                        && p.id != adopting.old
+                        && !adopting.had.contains(&p.id)
+                        && p.path.as_deref().map(path_key).as_ref() == Some(&adopting.folder)
+                })
+                .map(|p| p.id.clone());
+            let refused = snapshot
+                .project(&adopting.old)
+                .is_some_and(|p| p.kind == ProjectKind::Auto);
+            (new, refused)
+        };
+        let Some(new) = new else {
+            return (!refused).then_some(adopting);
+        };
+        let old = adopting.old;
+        let color = self.prefs.colors.remove(&old);
+        let closed = self.prefs.collapsed.remove(&old);
+        if color.is_some() || closed {
+            if let Some(color) = color {
+                self.prefs.colors.insert(new.clone(), color);
+            }
+            if closed {
+                self.prefs.collapsed.insert(new.clone());
+            }
+            self.prefs_changed(cx);
+        }
+        if self.cursor == Some(RowKey::Folder(old.clone())) {
+            self.cursor = Some(RowKey::Folder(new.clone()));
+        }
+        cx.emit(SidebarEvent::ProjectAdopted {
+            old: old.clone(),
+            new: new.clone(),
+        });
+        // Deferred, so the frame has heard the event: the new screen starts from the draft kept
+        // for the new id.
+        let model = self.model.clone();
+        cx.defer(move |cx| {
+            model.update(cx, |model, cx| {
+                if matches!(model.selected(), Selection::Draft(p) if *p == old) {
+                    model.new_thread(&new, cx);
+                }
+            });
+        });
+        None
+    }
+
+    /// A removal the core refused: the project is back in the list, so its colour, its closed
+    /// state and what was open of it come back too.
+    fn follow_removal(&mut self, cx: &mut Context<Self>) {
+        let back = self.removing.as_ref().is_some_and(|removing| {
+            let snapshot = self.model.read(cx).snapshot();
+            snapshot.project(&removing.id).is_some()
+                && (removing.threads.is_empty()
+                    || snapshot
+                        .threads
+                        .iter()
+                        .any(|t| t.project == removing.id && removing.threads.contains(&t.id)))
+        });
+        if !back {
+            return;
+        }
+        let Some(removing) = self.removing.take() else {
+            return;
+        };
+        if removing.color.is_some() || removing.closed {
+            if let Some(color) = removing.color {
+                self.prefs.colors.insert(removing.id.clone(), color);
+            }
+            if removing.closed {
+                self.prefs.collapsed.insert(removing.id.clone());
+            }
+            self.prefs_changed(cx);
+        }
+        self.model.update(cx, |model, cx| {
+            if *model.selected() == Selection::None {
+                match &removing.open {
+                    Selection::Thread(id) => model.open(id, cx),
+                    Selection::Draft(project) => model.new_thread(project, cx),
+                    Selection::None => {}
+                }
+            }
+        });
     }
 
     // --- adding a project --------------------------------------------------------------------

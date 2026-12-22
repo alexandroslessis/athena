@@ -16,7 +16,7 @@ use crate::{
         AppModel, FixtureBackend,
         fixture::{self, NOW_MS},
     },
-    sidebar::{Sidebar, data::Prefs, empty},
+    sidebar::{FolderMenu, Sidebar, data::Prefs, empty, folder_menu},
 };
 
 const fn at_rest(name: &'static str) -> State {
@@ -217,6 +217,91 @@ pub static SIDEBAR_WAITING: Story = Story {
             .into_any_element()
     },
 };
+
+// --- removing a project (CP11.8) ------------------------------------------------------------
+
+const REMOVE_STATES: [State; 4] = [
+    at_rest("menu-automatic"),
+    at_rest("menu-project"),
+    at_rest("question"),
+    at_rest("stop-first"),
+];
+
+/// CP11.8: the menu of an automatic project (the user's, less "Edit project…", plus "Change
+/// icon…") beside a user project's, the question Remove asks (an automatic project's), and the
+/// card a project with a running thread gets instead.
+pub static SIDEBAR_REMOVE: Story = Story {
+    name: "sidebar-remove",
+    title: "Sidebar: removing a project",
+    size: (1130., 640.),
+    themes: Themes::T3,
+    states: &REMOVE_STATES,
+    render: remove_cell,
+};
+
+/// The fixture's automatic project.
+const AUTO: &str = r"C:\repos\scratch-repo";
+
+struct HeldMenu(gpui_kit::Entity<crate::design::kit_menu::PopupMenu>);
+
+fn remove_cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
+    use crate::sidebar::data::ProjectKind;
+
+    let snapshot = fixture::snapshot();
+    let backend = FixtureBackend::new(snapshot.clone());
+    let model = cx.new(|cx| AppModel::with_snapshot(backend, snapshot, cx).with_clock(|| NOW_MS));
+    let name = state.name;
+    let frame = div().id("sidebar-frame").w(px(256.)).h(px(600.));
+    if let Some(of) = name.strip_prefix("menu-") {
+        let of = if of == "automatic" {
+            FolderMenu {
+                id: AUTO.into(),
+                kind: ProjectKind::Auto,
+                color: "amber",
+            }
+        } else {
+            FolderMenu {
+                id: "prj_athena".into(),
+                kind: ProjectKind::User,
+                color: "emerald",
+            }
+        };
+        let held = window.use_keyed_state(
+            gpui_kit::ElementId::Name(format!("folder-menu-{name}").into()),
+            cx,
+            move |window, cx| {
+                let sidebar = cx.new(|cx| Sidebar::new(model, Prefs::default(), cx));
+                HeldMenu(crate::design::kit_menu::PopupMenu::build(
+                    window,
+                    cx,
+                    move |menu, window, cx| folder_menu(menu, &sidebar, &of, window, cx),
+                ))
+            },
+        );
+        let menu = held.read(cx).0.clone();
+        return frame
+            .flex()
+            .flex_col()
+            .items_start()
+            .p(px(12.))
+            .child(menu)
+            .probe()
+            .into_any_element();
+    }
+    let sidebar = cx.new(|cx| {
+        let sidebar = Sidebar::new(model, Prefs::default(), cx);
+        if name == "question" {
+            sidebar.with_remove_question(AUTO, cx)
+        } else {
+            sidebar.with_stop_first(
+                "prj_athena",
+                "“Fix the sidebar width” is running. Stop it, then remove the project.",
+                cx,
+            )
+        }
+    });
+    frame.child(sidebar).probe().into_any_element()
+}
 
 // --- projects as containers (CP8.3) ---------------------------------------------------------
 

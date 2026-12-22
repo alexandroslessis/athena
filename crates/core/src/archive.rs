@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 const FILE: &str = "archived-sessions.json";
@@ -51,6 +52,9 @@ pub struct Candidate<'a> {
 pub struct Archive {
     path: PathBuf,
     state: Mutex<State>,
+    /// A session whose [`Archive::try_archive`] fails, as a write that cannot be done would.
+    #[cfg(test)]
+    pub(crate) fails_on: Mutex<Option<String>>,
 }
 
 impl Archive {
@@ -63,6 +67,8 @@ impl Archive {
         Self {
             path,
             state: Mutex::new(state),
+            #[cfg(test)]
+            fails_on: Mutex::default(),
         }
     }
 
@@ -70,14 +76,16 @@ impl Archive {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Written beside and renamed over: a write that fails (a full disk) leaves the old file, not
+    /// a cut one, which the next start would read as an empty archive.
+    fn write(&self, state: &State) -> Result<()> {
+        let bytes = serde_json::to_vec_pretty(state)?;
+        crate::project_data::write_atomic(&self.path, &bytes)
+    }
+
     fn save(&self, state: &State) {
-        match serde_json::to_vec_pretty(state) {
-            Ok(bytes) => {
-                if let Err(error) = std::fs::write(&self.path, bytes) {
-                    tracing::warn!("saving {}: {error}", self.path.display());
-                }
-            }
-            Err(error) => tracing::warn!("archived sessions: {error}"),
+        if let Err(error) = self.write(state) {
+            tracing::warn!("saving {}: {error:#}", self.path.display());
         }
     }
 
@@ -106,6 +114,30 @@ impl Archive {
             self.save(&state);
         }
         changed
+    }
+
+    /// Archives a session and says when that could not be written (the set is then as it was);
+    /// `Ok(false)`: it was in the set already, and is left as it is. Remove project (CP11.8) must
+    /// know: it stops and keeps the project.
+    pub fn try_archive(&self, id: &str, now: i64) -> Result<bool> {
+        #[cfg(test)]
+        if self.fails_on.lock().unwrap().as_deref() == Some(id) {
+            anyhow::bail!("the write failed");
+        }
+        let mut state = self.state();
+        if state.sessions.contains_key(id) {
+            return Ok(false);
+        }
+        let entry = Entry {
+            at: now,
+            auto: false,
+        };
+        state.sessions.insert(id.to_string(), entry);
+        if let Err(error) = self.write(&state) {
+            state.sessions.remove(id);
+            return Err(error);
+        }
+        Ok(true)
     }
 
     /// A deleted session leaves the set.

@@ -10,12 +10,18 @@
 //!   a branch in its parent's. A session with no entry (one made before 0.5.4 included) is a
 //!   project's when its folder lies in one of the project's folders (`project_for_path`). The
 //!   runtime reads it too, when it builds a session's prompt (`Runtime::set_project_lookup`).
+//! - **threads kept out** (CP11.8): the threads of a project that was removed. No folder's
+//!   project claims them (not a user's one that holds their folder, not an automatic one of
+//!   their repository): they sit under No project. Without this, removing a project whose folder
+//!   is a git repository rebuilt an automatic project of the same name as soon as a thread of it
+//!   came back. A thread put into a project (a move; [`ProjectData::set_member`]) leaves the list.
 //!
 //! ```json
 //! { "version": 1,
 //!   "projects": { "prj_…": { "icon": { "kind": "glyph", "name": "rocket" } },
 //!                 "prj_…": { "icon": { "kind": "picture", "file": "project-icons/prj_…-1a2b.png" } } },
-//!   "sessions": { "ses_…": "prj_…" } }
+//!   "sessions": { "ses_…": "prj_…" },
+//!   "kept_out": [ "ses_…" ] }
 //! ```
 //!
 //! The file tolerates being missing (nothing set), stale (an entry for a project or session that is
@@ -30,7 +36,7 @@
 //! one of its own: `Runtime::create_scratch_session`). the `projects_db` has an `icon` column
 //! the page reads as null here; the Tauri page's shapes do not change.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -41,6 +47,8 @@ use serde_json::{Map, Value, json};
 pub const FILE: &str = "projects.json";
 /// Where pictures are copied to, in the data folder.
 pub const ICON_DIR: &str = "project-icons";
+/// The key of the threads kept out of any folder's project.
+const KEPT_OUT: &str = "kept_out";
 /// The largest picture file accepted.
 pub const MAX_PICTURE_BYTES: u64 = 2 * 1024 * 1024;
 /// The largest picture accepted, in pixels per side (before it is made small).
@@ -216,12 +224,71 @@ impl ProjectData {
             .collect()
     }
 
-    /// Sets (or with `None`, clears) a session's project.
-    pub fn set_member(&self, session: &str, project: Option<&str>) -> Result<()> {
-        if project.is_none() && !self.members().contains_key(session) {
+    /// The threads no folder's project takes (their project was removed).
+    pub fn kept_out(&self) -> HashSet<String> {
+        let doc = self.doc();
+        let Some(list) = doc.get(KEPT_OUT).and_then(Value::as_array) else {
+            return HashSet::new();
+        };
+        list.iter()
+            .filter_map(|sid| sid.as_str().map(str::to_string))
+            .collect()
+    }
+
+    /// Keeps these threads out of any folder's project, in one write.
+    pub fn keep_out(&self, sessions: &[String]) -> Result<()> {
+        if sessions.is_empty() {
             return Ok(());
         }
         self.change(|doc| {
+            let slot = doc
+                .entry(KEPT_OUT.to_string())
+                .or_insert_with(|| Value::Array(Vec::new()));
+            if !slot.is_array() {
+                *slot = Value::Array(Vec::new());
+            }
+            let list = slot.as_array_mut().expect("made an array above");
+            let had: HashSet<String> = list
+                .iter()
+                .filter_map(|sid| sid.as_str().map(str::to_string))
+                .collect();
+            list.extend(
+                sessions
+                    .iter()
+                    .filter(|sid| !had.contains(*sid))
+                    .map(|sid| json!(sid)),
+            );
+        })
+    }
+
+    /// Lets their folders' projects take these threads again (a removal that did not happen).
+    pub fn let_in(&self, sessions: &[String]) -> Result<()> {
+        if sessions.is_empty() {
+            return Ok(());
+        }
+        self.change(|doc| {
+            if let Some(list) = doc.get_mut(KEPT_OUT).and_then(Value::as_array_mut) {
+                list.retain(|sid| {
+                    !sid.as_str()
+                        .is_some_and(|sid| sessions.iter().any(|s| s == sid))
+                });
+            }
+        })
+    }
+
+    /// Sets (or with `None`, clears) a session's project. Either way the thread is somewhere by
+    /// choice now (moved, or deleted), so it is no longer kept out of its folder's project.
+    pub fn set_member(&self, session: &str, project: Option<&str>) -> Result<()> {
+        if project.is_none()
+            && !self.members().contains_key(session)
+            && !self.kept_out().contains(session)
+        {
+            return Ok(());
+        }
+        self.change(|doc| {
+            if let Some(list) = doc.get_mut(KEPT_OUT).and_then(Value::as_array_mut) {
+                list.retain(|sid| sid.as_str() != Some(session));
+            }
             let sessions = object_at(doc, "sessions");
             match project {
                 Some(project) => {
@@ -563,6 +630,36 @@ mod tests {
     }
 
     #[test]
+    fn kept_out_threads_are_recorded_once_and_a_project_takes_them_back() {
+        let dir = athena_testdir::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join(FILE),
+            r#"{"version": 1, "kept_out": ["ses_old", 7]}"#,
+        )
+        .unwrap();
+        let data = ProjectData::new(dir.path());
+        assert_eq!(data.kept_out(), HashSet::from(["ses_old".to_string()]));
+        let ids = ["ses_1".to_string(), "ses_2".to_string(), "ses_old".to_string()];
+        data.keep_out(&ids).unwrap();
+        data.keep_out(&ids).unwrap();
+        // A restart sees them; an entry that does not read is kept, not repeated.
+        let again = ProjectData::new(dir.path());
+        assert_eq!(again.kept_out().len(), 3);
+        let text = std::fs::read_to_string(dir.path().join(FILE)).unwrap();
+        assert_eq!(text.matches("ses_old").count(), 1, "{text}");
+        assert!(text.contains('7'), "{text}");
+        // Put into a project, moved to a folder, deleted: each takes its own record away.
+        again.set_member("ses_1", Some("prj_1")).unwrap();
+        again.set_member("ses_2", None).unwrap();
+        again.forget_session("ses_old").unwrap();
+        assert!(again.kept_out().is_empty(), "{:?}", again.kept_out());
+        assert_eq!(again.members()["ses_1"], "prj_1");
+        again.keep_out(&ids).unwrap();
+        again.let_in(&ids[..2]).unwrap();
+        assert_eq!(again.kept_out(), HashSet::from(["ses_old".to_string()]));
+    }
+
+    #[test]
     fn a_broken_file_reads_empty_and_is_never_overwritten() {
         let dir = athena_testdir::tempdir().unwrap();
         std::fs::write(dir.path().join(FILE), "{ not json").unwrap();
@@ -574,6 +671,8 @@ mod tests {
         assert!(data
             .set_icon("prj_1", IconChoice::Glyph("code".into()))
             .is_err());
+        assert!(data.kept_out().is_empty());
+        assert!(data.keep_out(&["ses_1".to_string()]).is_err());
         assert_eq!(
             std::fs::read_to_string(dir.path().join(FILE)).unwrap(),
             "{ not json"

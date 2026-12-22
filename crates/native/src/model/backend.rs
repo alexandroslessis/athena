@@ -31,6 +31,12 @@
 //! Find in the thread (CP10.7, `Ctrl+F`) asks for every match in the whole conversation
 //! ([`Backend::find_in_thread`]: `Core::find_in_thread`, a store read).
 //!
+//! Remove project (CP11.8) asks first what it would do ([`Backend::project_removal`]), then
+//! runs as an [`Op`] (`Core::remove_project`: its threads are archived, nothing is deleted).
+//! A rename or an edit of an automatic project (its id is its folder) makes it the user's.
+//! Checkouts and new branches go through `Core::switch_thread_branch` and
+//! `Core::create_thread_branch`, which refuse them while a thread runs in that folder.
+//!
 //! The composer's `/compact` ([`Backend::compact`]: `Core::compact_session`) runs the runtime's
 //! compression as a turn of its own; its status lines reach the timeline as any turn's do.
 //!
@@ -38,14 +44,14 @@
 //! model and the git state of the folder) and for the file a save dialog writes
 //! ([`Backend::export`]: `athena_core::export::document` over the stored messages).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use athena_core::{
     BranchError, BranchPoint, BranchRequest, Core, CoreEvent, RetryShown, SubmitError, SubmitTurn,
     archive::Filter,
-    projects::{self, NodeKind, ProjectEdit, TreeRow},
+    projects::{self, NodeKind, ProjectEdit, ProjectRemoval, TreeRow},
     workspace::MoveError,
 };
 use athena_llm::conversation::message::{Message, MessageContent};
@@ -86,6 +92,11 @@ pub trait Backend: Send + Sync + 'static {
     fn snapshot(&self) -> Result<Snapshot, String>;
     /// Does one edit; the message is what the user sees if it fails.
     fn run(&self, op: &Op) -> Result<(), String>;
+    /// What removing project `id` would do (the threads it archives) and why it has to wait
+    /// (CP11.8, `Core::project_removal`). Store reads: blocking.
+    fn project_removal(&self, _id: &str) -> Result<ProjectRemoval, String> {
+        Err("Removing a project is not available here.".to_string())
+    }
     /// Every core event from now on (`None`: a backend with no live events).
     fn events(&self) -> Option<mpsc::UnboundedReceiver<CoreEvent>> {
         None
@@ -794,6 +805,8 @@ pub struct Extras {
     pub scratch: Option<String>,
     /// Each project's icon.
     pub icons: HashMap<String, athena_core::project_data::ProjectIcon>,
+    /// The threads kept out of any folder's project (their project was removed).
+    pub kept_out: HashSet<String>,
     /// Why `projects.json` is not read, when it is broken.
     pub problem: Option<String>,
 }
@@ -811,6 +824,7 @@ pub fn build_snapshot(
     let placement = projects::Placement {
         members: Some(&extras.members),
         scratch: extras.scratch.as_deref(),
+        kept_out: Some(&extras.kept_out),
     };
     let tree = projects::tree_with(user_projects, &rows, &placement);
     let mut snapshot = Snapshot {
@@ -864,6 +878,11 @@ pub fn build_snapshot(
     snapshot
 }
 
+/// Whether `id` is an automatic project's (its folder), not a project row's (`prj_…`).
+fn is_folder_group(id: &str) -> bool {
+    Path::new(id).is_absolute()
+}
+
 /// The real backend: a [`Core`].
 pub struct CoreBackend {
     core: Arc<Core>,
@@ -883,32 +902,15 @@ pub struct CoreBackend {
 }
 
 impl CoreBackend {
-    /// The thread's folder, for the branch calls: one on disk, and not a scratch folder (git
-    /// would find whatever repository lies above the data folder, as in [`Backend::checkout`]).
-    fn repo_folder(&self, session: &str) -> Result<PathBuf, String> {
-        let record = self
-            .core
-            .runtime()
-            .store()
-            .session(session)
-            .map_err(|e| format!("{e:#}"))?
-            .ok_or_else(|| "That thread no longer exists.".to_string())?;
-        if record.cwd.trim().is_empty() || self.core.is_scratch_session(session, &record.cwd) {
-            return Err("This thread has no folder of its own.".to_string());
-        }
-        let folder = PathBuf::from(record.cwd);
-        if !folder.is_dir() {
-            return Err(format!("The folder {} is not on disk.", folder.display()));
-        }
-        Ok(folder)
-    }
-
-    /// [`Self::repo_folder`] for a checkout, which changes the files a running turn works in.
-    fn idle_repo_folder(&self, session: &str) -> Result<PathBuf, String> {
-        if self.is_running(session) {
-            return Err("A turn is running in this thread: switch after it ends.".to_string());
-        }
-        self.repo_folder(session)
+    /// The project of the user's an automatic one (its folder, `id`) has become. While it is
+    /// automatic there is none: a project with that folder would hold its threads.
+    fn adopted(&self, id: &str) -> Option<String> {
+        let folder = projects::path_key(id);
+        self.core
+            .projects()
+            .into_iter()
+            .find(|p| p.primary_folder().map(projects::path_key).as_ref() == Some(&folder))
+            .map(|p| p.id)
     }
 
     pub fn new(core: Arc<Core>) -> Self {
@@ -1116,6 +1118,7 @@ impl Backend for CoreBackend {
             members: self.core.project_members(),
             scratch: Some(self.core.scratch_root()),
             icons: self.core.project_icons(),
+            kept_out: self.core.kept_out_sessions(),
             problem: self.core.project_data_problem(),
         };
         Ok(build_snapshot(&user, &sessions, &extras))
@@ -1175,6 +1178,38 @@ impl Backend for CoreBackend {
                 .create_project(name, vec![folder.clone()], Some(folder.clone()))
                 .map(|_| ())
                 .map_err(failed),
+            // An automatic project has no row: renaming or editing it makes it the user's,
+            // with its folder (CP11.8). An edit made before the list has the new project still
+            // names the folder: it is that project's.
+            Op::RenameProject { id, name } if is_folder_group(id) => match self.adopted(id) {
+                Some(id) => self.run(&Op::RenameProject {
+                    id,
+                    name: name.clone(),
+                }),
+                None => self.run(&Op::NewProject {
+                    name: name.clone(),
+                    folders: vec![id.clone()],
+                    icon: IconChoice::Automatic,
+                }),
+            },
+            Op::EditProject {
+                id,
+                name,
+                folders,
+                icon,
+            } if is_folder_group(id) => match self.adopted(id) {
+                Some(id) => self.run(&Op::EditProject {
+                    id,
+                    name: name.clone(),
+                    folders: folders.clone(),
+                    icon: icon.clone(),
+                }),
+                None => self.run(&Op::NewProject {
+                    name: name.clone(),
+                    folders: folders.clone(),
+                    icon: icon.clone().unwrap_or(IconChoice::Automatic),
+                }),
+            },
             Op::RenameProject { id, name } => match core
                 .update_project(
                     id,
@@ -1188,7 +1223,11 @@ impl Backend for CoreBackend {
                 Some(_) => Ok(()),
                 None => Err("That project no longer exists.".to_string()),
             },
-            Op::RemoveProject { id } => core.delete_project(id).map_err(failed),
+            Op::RemoveProject { id } => {
+                let adopted = is_folder_group(id).then(|| self.adopted(id)).flatten();
+                core.remove_project(adopted.as_ref().unwrap_or(id))
+                    .map_err(failed)
+            }
             Op::NewProject {
                 name,
                 folders,
@@ -1228,6 +1267,10 @@ impl Backend for CoreBackend {
                 }
             }
         }
+    }
+
+    fn project_removal(&self, id: &str) -> Result<ProjectRemoval, String> {
+        self.core.project_removal(id).map_err(|e| format!("{e:#}"))
     }
 
     fn events(&self) -> Option<mpsc::UnboundedReceiver<CoreEvent>> {
@@ -1914,19 +1957,22 @@ impl Backend for CoreBackend {
     }
 
     fn branches(&self, session: &str) -> Result<Branches, String> {
-        athena_core::git::branches(&self.repo_folder(session)?)
+        athena_core::git::branches(&self.core.thread_branch_folder(session)?)
     }
 
     fn switch_branch(&self, session: &str, name: &str, remote: bool) -> Result<(), String> {
-        athena_core::git::switch_branch(&self.idle_repo_folder(session)?, name, remote)
+        self.core.switch_thread_branch(session, name, remote)
     }
 
     fn create_branch(&self, session: &str, name: &str, base: Option<&str>) -> Result<(), String> {
-        athena_core::git::create_branch(&self.idle_repo_folder(session)?, name, base)
+        self.core.create_thread_branch(session, name, base)
     }
 
     fn delete_branch(&self, session: &str, name: &str, force: bool) -> Result<(), DeleteError> {
-        let folder = self.repo_folder(session).map_err(DeleteError::Failed)?;
+        let folder = self
+            .core
+            .thread_branch_folder(session)
+            .map_err(DeleteError::Failed)?;
         athena_core::git::delete_branch(&folder, name, force)
     }
 
@@ -2015,6 +2061,8 @@ pub struct FixtureBackend {
     state: Mutex<Snapshot>,
     log: Mutex<Vec<Op>>,
     failure: Mutex<Option<String>>,
+    /// Why the next project removals have to wait, when a test or story set one.
+    removal_blocked: Mutex<Option<String>>,
     sender: Mutex<Option<mpsc::UnboundedSender<CoreEvent>>>,
     histories: Mutex<HashMap<String, Arc<Vec<HistoryItem>>>>,
     /// Pages asked for, as `(session, before)`.
@@ -2160,6 +2208,7 @@ impl FixtureBackend {
             state: Mutex::new(snapshot),
             log: Mutex::default(),
             failure: Mutex::default(),
+            removal_blocked: Mutex::default(),
             sender: Mutex::default(),
             histories: Mutex::default(),
             pages: Mutex::default(),
@@ -2659,6 +2708,12 @@ impl FixtureBackend {
         self.log.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
+    /// Makes project removals wait for `why` (`None`: nothing runs), as a thread with
+    /// background work would.
+    pub fn block_removal(&self, why: Option<&str>) {
+        *self.removal_blocked.lock().unwrap_or_else(|e| e.into_inner()) = why.map(str::to_string);
+    }
+
     /// Makes the next edits fail with `message` (`None`: work again).
     pub fn fail_with(&self, message: Option<&str>) {
         *self.failure.lock().unwrap_or_else(|e| e.into_inner()) = message.map(str::to_string);
@@ -2721,6 +2776,28 @@ impl Backend for FixtureBackend {
             .unwrap_or_else(|e| e.into_inner())
             .apply(op);
         Ok(())
+    }
+
+    fn project_removal(&self, id: &str) -> Result<ProjectRemoval, String> {
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let threads = || state.threads.iter().filter(|t| t.project == id);
+        // As the core does: a running thread first, then the background work a test set.
+        let running = threads().find(|t| t.working || t.waiting).map(|t| {
+            format!(
+                "“{}” is running. Stop it, then remove the project.",
+                t.display_title()
+            )
+        });
+        let blocked = running.or_else(|| {
+            self.removal_blocked
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone()
+        });
+        Ok(ProjectRemoval {
+            threads: threads().count(),
+            blocked,
+        })
     }
 
     fn events(&self) -> Option<mpsc::UnboundedReceiver<CoreEvent>> {

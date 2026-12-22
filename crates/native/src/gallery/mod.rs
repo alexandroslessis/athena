@@ -172,6 +172,7 @@ register_stories![
     sidebar::SIDEBAR_WAITING,
     sidebar::SIDEBAR_CONTAINERS,
     sidebar::PROJECT_DIALOG,
+    sidebar::SIDEBAR_REMOVE,
     thread::THREAD,
     thread::THREAD_LIVE,
     thread::THREAD_TIMELINE,

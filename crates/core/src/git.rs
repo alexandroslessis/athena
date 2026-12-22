@@ -1,6 +1,11 @@
 //! Running system `git` without a window, a prompt or stdin, and the coding rail's git reads: the
 //! working tree's branch and changes (`repo_status`), a ref's commit, the porcelain parsing the
 //! review pane shares. A folder that isn't a repository answers empty.
+//!
+//! A thread's checkouts go through [`crate::Core`] ([`crate::Core::switch_thread_branch`],
+//! [`crate::Core::create_thread_branch`]): they change the files under every thread working in that
+//! work tree, so they are refused while one of them runs (CP11.8). The check is here, beside the
+//! switch, so no front end can leave it out.
 
 use std::os::windows::process::CommandExt as _;
 use std::path::{Path, PathBuf};
@@ -425,6 +430,103 @@ pub fn delete_branch(cwd: &Path, name: &str, force: bool) -> Result<(), DeleteEr
                 DeleteError::Failed(why)
             }
         })
+}
+
+impl crate::Core {
+    /// The folder the branch calls of thread `session` work in: one on disk, and not a scratch
+    /// folder (git would find whatever repository lies above the data folder). Blocking.
+    pub fn thread_branch_folder(&self, session: &str) -> Result<PathBuf, String> {
+        let record = self
+            .runtime
+            .store()
+            .session(session)
+            .map_err(|e| format!("{e:#}"))?
+            .ok_or_else(|| "That thread no longer exists.".to_string())?;
+        if record.cwd.trim().is_empty() || self.is_scratch_session(session, &record.cwd) {
+            return Err("This thread has no folder of its own.".to_string());
+        }
+        let folder = PathBuf::from(record.cwd);
+        if !folder.is_dir() {
+            return Err(format!("The folder {} is not on disk.", folder.display()));
+        }
+        Ok(folder)
+    }
+
+    /// [`switch_branch`] in thread `session`'s folder, refused while a turn runs there. Blocking.
+    pub fn switch_thread_branch(
+        &self,
+        session: &str,
+        name: &str,
+        remote: bool,
+    ) -> Result<(), String> {
+        switch_branch(&self.idle_branch_folder(session)?, name, remote)
+    }
+
+    /// [`create_branch`] in thread `session`'s folder, refused while a turn runs there. Blocking.
+    pub fn create_thread_branch(
+        &self,
+        session: &str,
+        name: &str,
+        base: Option<&str>,
+    ) -> Result<(), String> {
+        create_branch(&self.idle_branch_folder(session)?, name, base)
+    }
+
+    /// [`Self::thread_branch_folder`] for a checkout: neither this thread nor another one in the
+    /// same work tree may be running.
+    fn idle_branch_folder(&self, session: &str) -> Result<PathBuf, String> {
+        if self.is_busy(session) {
+            return Err("A turn is running in this thread: switch after it ends.".to_string());
+        }
+        let folder = self.thread_branch_folder(session)?;
+        if let Some(title) = self.running_beside(session, &folder)? {
+            return Err(format!(
+                "“{title}” is running in this folder. Stop it or wait, then switch."
+            ));
+        }
+        Ok(folder)
+    }
+
+    fn is_busy(&self, session: &str) -> bool {
+        self.is_live(session) || self.runtime.is_running(session)
+    }
+
+    /// The title of another running thread whose files a checkout in `folder` would change: one
+    /// working in the same work tree (the folder itself, however it is spelled, or another
+    /// folder of that repository; a worktree of its own is another tree).
+    fn running_beside(&self, session: &str, folder: &Path) -> Result<Option<String>, String> {
+        let tree = work_tree(folder);
+        let sessions = self
+            .runtime
+            .store()
+            .list_sessions(100_000)
+            .map_err(|e| format!("{e:#}"))?;
+        Ok(sessions
+            .iter()
+            .filter(|other| other.id != session && self.is_busy(&other.id))
+            .filter(|other| !self.is_scratch_session(&other.id, &other.cwd))
+            .find(|other| work_tree(Path::new(&other.cwd)) == tree)
+            .map(crate::projects::thread_title))
+    }
+}
+
+/// What a checkout in `folder` changes, as one key: the work tree it is in (the folder itself
+/// outside a repository), with links, short names, case and slashes resolved.
+fn work_tree(folder: &Path) -> String {
+    let resolved = |path: &Path| {
+        let real = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        real.display().to_string()
+    };
+    let real = resolved(folder);
+    // A mapped network drive resolves to its share, which `git_root` does not look into: there the
+    // root is found by the drive's letter.
+    let root = crate::projects::git_root(&real)
+        .or_else(|| {
+            crate::projects::git_root(&folder.display().to_string())
+                .map(|root| resolved(Path::new(&root)))
+        })
+        .unwrap_or(real);
+    crate::projects::path_key(&root)
 }
 
 /// The changed-file list's cap.

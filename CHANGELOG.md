@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.8
+## 0.5.8 (2026-12-22)
 
 - **The terminal pane is gone.** The right panel has **Diff** and **Files** only, always there, so
   its **+** button went too; the drawer at the bottom, its title bar button, `Ctrl+J`,

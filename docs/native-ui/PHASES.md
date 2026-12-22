@@ -1,6 +1,6 @@
 # Athena's native interface, phase by phase
 
-What each phase of [README.md](README.md) built, up to Phase 10, and the draft plan of Phase 11.
+What each phase of [README.md](README.md) built, up to Phase 10, and the plan of Phase 11.
 Checkpoint by checkpoint history is in the git log (`native p<N> cp<x>: ...`), and the phase's working note is
 `docs/native-ui/progress/phase-<N>.md` while the phase is open. Read README.md first, then
 [AGENTS.md](../../AGENTS.md), [docs/ARCHITECTURE.md](../ARCHITECTURE.md),
@@ -21,7 +21,7 @@ Checkpoint by checkpoint history is in the git log (`native p<N> cp<x>: ...`), a
 | 8 | First run, polish, accessibility, the user's trial | done 2026-12-09 (trial ended: "these are fine, leave as is") |
 | 9 | Athena: rename, one app, docs, user guide, installer | done 2026-12-10 (CP9.1 to CP9.5 built and reviewed; released as v0.5.0) |
 | 10 | The backlog from real use (after v0.5.3) | done 2026-12-16 (CP10.1 to CP10.12 built and reviewed; CP10.1 to CP10.7 released as v0.5.4, CP10.8 to CP10.12 as v0.5.5) |
-| 11 | The second backlog (after v0.5.5) | window 1 done 2026-12-16 (CP11.1 to CP11.5 built and reviewed, for v0.5.6); window 2 (CP11.6 to CP11.10, v0.5.7) to do; every question decided (Q3, Q4, Q6, Q7 on 2026-12-17) |
+| 11 | The second backlog (after v0.5.5) | window 1 done 2026-12-16 (CP11.1 to CP11.5, released as v0.5.6 on 2026-12-17); replanned 2026-12-22 with the user's new list: windows 2 to 6 (CP11.6 to CP11.26, v0.5.8 to v0.5.12) to do; every question decided |
 
 The finished app ships as **v0.5**.
 
@@ -33,13 +33,17 @@ builds up to the checkpoint and stops without committing; the reviewer reviews, 
 as `native p<N> cp<x>: ...`; the next checkpoint starts after that commit. The `checkpoint` skill
 runs this.
 
-- **Models:** a Sonnet orchestrator; Sonnet implementers for most work; Opus for design-heavy,
-  GPUI or Win32-internals and concurrency work; Opus for review; Haiku for small mechanical work
-  and for the visual check. The user may override any of this per run.
-- **Visual check:** when `scripts/native/check.ps1` reports snapshot differences, a subagent looks
-  at the `.diff.png` and `.actual.png` crops only and writes a verdict per image ("expected: ..." or
-  "unexpected: ..."); the reviewer reads the verdicts. A phase's last checkpoint has a visual check
-  of each new screen, both themes, against its t3code reference.
+- **Models and effort:** the 5.6 models (Opus 5.6, Sonnet 5.6), and an effort level for each subagent:
+  `low`, `medium`, `high` or `xhigh`, **never `max`**. The phase's checkpoint table gives both for the
+  implementer and the reviewer; the orchestrator passes them as the Agent tool's `model` and `effort`,
+  and the commit trailer and the note's headings name the model that did the work. As a rule: a Sonnet
+  orchestrator; Sonnet implementers where the plan settles the design; Opus for the turn path,
+  concurrency, Win32 and GPUI internals; Opus for review. The user may override any of this per run.
+- **Visual check:** Sonnet 5.6, effort `medium` (`high` at a release window's last checkpoint). When
+  `scripts/native/check.ps1` reports snapshot differences, a subagent looks at the `.diff.png` and
+  `.actual.png` crops only and writes a verdict per image ("expected: ..." or "unexpected: ...");
+  the reviewer reads the verdicts. A window's or phase's last checkpoint has a visual check of each
+  new screen, both themes, against its t3code reference.
 - **Every checkpoint that adds UI** adds layout assertions, a gallery story with approved snapshots,
   and ends with a numbered checklist for the user.
 - **Never touch the user's app or data.** Build with `CARGO_TARGET_DIR=target/claude`; the app
@@ -619,7 +623,7 @@ story. Docs: the user guide's skills page and the `athena` skill.
 
 ---
 
-## Phase 11: The second backlog (after v0.5.5) — draft
+## Phase 11: The second backlog (after v0.5.5)
 
 The user's list of 2026-12-16, investigated (read-only) against the code at `2edda2b`, Zed at
 `dae18d9` and t3code at `b387e3a1` (the local clones beside this repository). Worktree `athena-n11`,
@@ -628,37 +632,66 @@ first checkpoint). As in Phase 10, no checkpoint changes the `sessions.db` schem
 goes to side files in the data folder, and additive store methods are fine; a checkpoint that finds
 it needs a schema change stops and asks.
 
-**Status: draft, revised 2026-12-16.** The user answered Q1, Q2, Q5 and Q8 (decisions at the end)
-and asked for CP11.4 to replicate Zed's Python environments as closely as possible. Q3, Q4, Q6 and
-Q7 were answered on 2026-12-17 (decisions at the end).
+**Status.** Window 1 is released. On 2026-12-22 the user gave a new list of 25 items; it was
+investigated (read-only) at `60b9d7d`, and the checkpoints not yet started were planned again around
+it. Nothing of them had been built: the worktree `athena-n11` held no code beyond `main`. v0.5.7 went
+out on its own on 2026-12-17 with the file tree's "Open in default app", so window 2 is v0.5.8.
 
-**Two release windows**, run as Phase 10's were (a window's last checkpoint is treated as a phase's
-last: the visual check of every screen it changed, both themes, the docs, the user checklist, the
-`CHANGELOG.md` entry; then merge and release on the user's yes):
+**Six release windows.** A window's last checkpoint is treated as a phase's last: the visual check of
+every screen the window changed, in both themes, the docs, the numbered user checklist, the
+`CHANGELOG.md` entry; then merge and release on the user's yes ([docs/RELEASING.md](../RELEASING.md)).
+The next window starts from the merged `main`, in the same worktree and branch.
 
 | Window | Release | Checkpoints | Theme |
 |---|---|---|---|
-| 1 | v0.5.6 (done 2026-12-16: built and reviewed; the release waits for the user's yes) | CP11.1 to CP11.5 | The interface: small fixes, icons, branch and Python env selectors, session tabs |
-| 2 | v0.5.7 | CP11.6 to CP11.10 | The agent: edit and resend, live subagents, their models, background tasks, agents from other folders |
+| 1 | v0.5.6 (released 2026-12-17) | CP11.1 to CP11.5 | The interface: small fixes, icons, branch and Python env selectors, session tabs |
+| 2 | v0.5.8 | CP11.6 to CP11.10 | Fixes: the terminal pane goes; retry, project removal, provider names; the interface's small faults; the conversation's alignment |
+| 3 | v0.5.9 | CP11.11 to CP11.16 | Every day: "/" and skills, the queue, request retries, the folder menu, the taskbar count |
+| 4 | v0.5.10 | CP11.17 to CP11.20 | Threads: edit and send again, staged changes, imports |
+| 5 | v0.5.11 | CP11.21 to CP11.23 | Subagents: live, able to ask, each on its own model |
+| 6 | v0.5.12 | CP11.24 to CP11.26 | Background work and agents from other folders |
 
-**Order.** Number order, one at a time. Dependencies within it: CP11.1 removes the branch line under
-the composer before CP11.3 moves the branch into the details card; CP11.4 reuses CP11.3's selector
-row; CP11.8, CP11.9 and CP11.10 build on CP11.7's subagent card and its `delegate_task` changes;
-CP11.10 uses CP11.8's per-task model. CP11.6 (edit and resend) stands alone and opens window 2
-because it is the riskiest change to the turn path.
+**Order.** Number order, one at a time. What depends on what: CP11.6 goes first because it shrinks the
+panel, the keys and the snapshots that the others touch. CP11.10's shared left edge, copy menu and
+Details button are used by every later row. CP11.8's "kept out of a folder's project" record is used by
+CP11.19. CP11.12 opens skills in CP11.11's preview. CP11.17 needs CP11.7's comparison of messages and
+CP11.11's chips. CP11.22 to CP11.26 build on CP11.21's card; CP11.25 uses CP11.13's Steer and
+CP11.24's strip; CP11.26 uses CP11.23's panel. If a window must be shortened, CP11.15, CP11.16,
+CP11.18, CP11.19 and CP11.20 can move to a later one without breaking another.
 
-| CP | Window | What | Size | Implement / review |
-|---|---|---|---|---|
-| 11.1 | 1 | Small fixes: model picker, no branch line, no "This thread" diff, compact staging text, default mode in Settings (done, reviewed) | S-M | Sonnet / Opus |
-| 11.2 | 1 | Icons: the taskbar's gradient; t3code's editor logos (done, reviewed) | S-M | Sonnet / Opus |
-| 11.3 | 1 | The branch selector in the thread details (done, reviewed) | M | Sonnet / Opus |
-| 11.4 | 1 | The Python environment selector (uv and conda), replicating Zed's (done, reviewed) | L | Opus / Opus |
-| 11.5 | 1 | Session tabs at the top (Zed's tab bar; off by default) (done, reviewed) | M | Opus / Opus |
-| 11.6 | 2 | Edit a sent message and resend from there (Zed's way) | L | Opus / Opus |
-| 11.7 | 2 | Subagents live in the thread; their questions and approvals reach the user | L | Opus / Opus |
-| 11.8 | 2 | A subagent's model and effort, from any provider | S-M | Sonnet / Opus |
-| 11.9 | 2 | Background tasks: background subagents and processes, live, and their results back to the agent | M-L | Opus / Opus |
-| 11.10 | 2 | Agents from other folders (`build`, `plan`...), off by default | M | Sonnet / Opus |
+**Old numbers.** Notes from before 2026-12-22 use the first plan's numbers: old CP11.6 (edit and
+resend) is CP11.17; old CP11.7 (subagents live) is CP11.21 and CP11.22; old CP11.8 (a subagent's
+model) is CP11.23; old CP11.9 (background tasks) is CP11.24 and CP11.25; old CP11.10 (agents) is
+CP11.26.
+
+| CP | Window | What | Size | Implement (effort) | Review (effort) |
+|---|---|---|---|---|---|
+| 11.1 | 1 | Small fixes: model picker, no branch line, no "This thread" diff, compact staging text, default mode in Settings (done, reviewed) | S-M | Sonnet | Opus |
+| 11.2 | 1 | Icons: the taskbar's gradient; t3code's editor logos (done, reviewed) | S-M | Sonnet | Opus |
+| 11.3 | 1 | The branch selector in the thread details (done, reviewed) | M | Sonnet | Opus |
+| 11.4 | 1 | The Python environment selector (uv and conda), replicating Zed's (done, reviewed) | L | Opus | Opus |
+| 11.5 | 1 | Session tabs at the top (Zed's tab bar; off by default) (done, reviewed) | M | Opus | Opus |
+| 11.6 | 2 | Remove the terminal pane and its crates | M | Sonnet 5.6 (high) | Opus 5.6 (high) |
+| 11.7 | 2 | Retry after a failed first turn; provider names on the usage page | S-M | Sonnet 5.6 (xhigh) | Opus 5.6 (high) |
+| 11.8 | 2 | Removing a project; no branch switch under a running thread | M | Sonnet 5.6 (xhigh) | Opus 5.6 (high) |
+| 11.9 | 2 | Small interface fixes: red Stop, picker order, select widths, Python logo, title bar, ignored files | M | Sonnet 5.6 (high) | Opus 5.6 (medium) |
+| 11.10 | 2 | The conversation: one left edge, short notices, copy anywhere | M | Sonnet 5.6 (xhigh) | Opus 5.6 (high) |
+| 11.11 | 3 | "/" anywhere, skills as chips with a preview | M-L | Opus 5.6 (high) | Opus 5.6 (high) |
+| 11.12 | 3 | Skills picked up at once, and shown when loaded | M | Sonnet 5.6 (xhigh) | Opus 5.6 (high) |
+| 11.13 | 3 | The queue: two lines, and Steer as in Zed | S-M | Sonnet 5.6 (high) | Opus 5.6 (high) |
+| 11.14 | 3 | Request retries that can be seen and set | M-L | Opus 5.6 (high) | Opus 5.6 (xhigh) |
+| 11.15 | 3 | The Files tab's folder menu | M | Sonnet 5.6 (high) | Opus 5.6 (medium) |
+| 11.16 | 3 | The red count on the taskbar | M | Opus 5.6 (medium) | Opus 5.6 (high) |
+| 11.17 | 4 | Edit a sent message and send it again (Zed's way) | L | Opus 5.6 (xhigh) | Opus 5.6 (xhigh) |
+| 11.18 | 4 | Staged changes that survive each other | M-L | Opus 5.6 (high) | Opus 5.6 (high) |
+| 11.19 | 4 | Import threads: the frame, the other agent and its Rust port | M | Sonnet 5.6 (xhigh) | Opus 5.6 (high) |
+| 11.20 | 4 | Import threads: OpenCode | M | Sonnet 5.6 (high) | Opus 5.6 (medium) |
+| 11.21 | 5 | Subagents live in the thread | L | Opus 5.6 (xhigh) | Opus 5.6 (high) |
+| 11.22 | 5 | A subagent's questions and approvals reach the user | M | Opus 5.6 (high) | Opus 5.6 (xhigh) |
+| 11.23 | 5 | A model and effort for each subagent: the panel | M | Opus 5.6 (medium) | Opus 5.6 (high) |
+| 11.24 | 6 | Background processes, live, and the strip | M | Sonnet 5.6 (xhigh) | Opus 5.6 (high) |
+| 11.25 | 6 | Background subagents, and results back to the agent | L | Opus 5.6 (xhigh) | Opus 5.6 (xhigh) |
+| 11.26 | 6 | Agents from other folders, off by default | M-L | Sonnet 5.6 (xhigh) | Opus 5.6 (high) |
 
 ### CP11.1: Small fixes (S-M)
 
@@ -865,141 +898,540 @@ Tests: tab model tests (preview replace, keep on send, close order, reopen, pin)
 layout assertions (the bar's height and the thread's top with tabs on and off, the title bar
 unchanged); stories with many tabs, both themes. The user guide's sidebar and settings pages.
 
-### CP11.6: Edit a sent message and resend (L)
+### CP11.6: Remove the terminal pane (M)
 
-Zed's way (agent_ui's thread_view.rs `editing_message`, acp_thread's `rewind`): any user message of
-the thread, the newest or an older one, can be clicked to edit in place (it becomes a small
-composer with its text and attachments); Esc cancels; sending it **rewinds** the thread to before
-that message, removing it and everything after, rejects the file edits made since, then sends the
-edited text as a new turn.
+First, because every later change to the panel, the keys and the snapshots gets smaller. **The
+agent's own shell stays**: `crates/tools/src/shell.rs`, `crates/tools/src/process.rs` and the
+`terminal` tool are not the terminal pane.
 
-1. **The rewind in the runtime and the store**: a new store method deletes a session's messages
-   from a given message on (additive, no schema change; usage rows stay, they are what was spent);
-   the runtime's session reloads its conversation from the store. Rule 6: this rewrites history on
-   purpose and only by cutting the end off, so the cached prefix before the edited message stays
-   valid; the system prompt is untouched.
-2. **The files**: the edits the thread made after that message are undone from the checkpoints
-   (`crates/tools/src/checkpoints.rs`) when checkpoints are on, as Zed's action log rejects them;
-   when they are off, or a file changed outside the agent since, nothing is reverted and a question
-   says so before sending ("3 files the agent changed after this message will stay as they are").
-   Memory written, skills staged, commands run and background processes are not undone: the
+1. Delete `crates/native/src/terminal/`, `crates/native/src/gallery/terminal.rs` and
+   `crates/core/src/terminal.rs` with their tests, stories and snapshots; then what served only
+   them: `Tab::Terminal` and its chooser entry (`crates/native/src/panel/mod.rs`), the drawer
+   (`crates/native/src/workspace.rs`), the `Backend` methods, the tree menu's "Open in terminal",
+   the panel terminal's Python activation in `crates/core/src/python_env/api.rs` (the activation of
+   the *agent's* commands stays).
+2. Keys: `terminal.toggle` (its three bindings) and the terminal key contexts go from
+   `crates/native/src/keymap.rs`. The keys stay free.
+3. Crates: `portable-pty` (core) and `alacritty_terminal` (native), and each `windows` feature that
+   nothing else uses. `Cargo.lock` loses them; `THIRD_PARTY_NOTICES.md` and `vendor/SOURCES.md`
+   follow if they name them.
+4. An older `native-ui.json` with a terminal tab or drawer open must load: the entry is dropped,
+   every other setting is kept.
+5. Docs: `docs/user/panes.md`, `docs/user/shortcuts.md`, `docs/user/getting-started.md`, the
+   README, FEATURES, GAPS (3.12 mentions it), TESTING, PITFALLS, ARCHITECTURE, the `athena` skill,
+   AGENTS.md's table. This file and the progress notes name deleted paths: reword so
+   `scripts/check-docs.ps1` passes.
+
+Tests: an old `native-ui.json` loads; the shortcuts page test; the panel's layout tests without the
+tab. **Review focus:** nothing the agent's shell needs was removed (`cargo test -p athena_tools`
+and the turn tests); a search for leftovers; `cargo tree` no longer has the two crates.
+
+### CP11.7: Retry after a failed first turn; provider names on the usage page (S-M)
+
+1. **The retry error, reproduced on 2026-12-22.** "Could not retry: This thread changed since it was
+   shown" comes back every time for a **command prompt with a file reference**, such as
+   `/demo do it @file:README.md`, on the first turn or a later one; plain prompts, prompts with
+   `@file` and commands without a file retry fine. Cause: `shown_as` (`crates/core/src/turns.rs`)
+   compares what the window shows with the stored message, but ignores the message's `typed` note
+   and does not strip the attached context from the typed form, so neither form matches. Fix: one
+   function gives the shown form of a stored user message, used both by the timeline
+   (`show_typed` in `crates/native/src/model/backend.rs`, which by reading has the same gap when a
+   thread is reopened) and by the retry check. Better still, compare by row id, and keep the text
+   comparison only as the guard against a compacted or cut thread.
+2. It is inferred, not confirmed, that the user's own failing prompt was of this kind. So the test
+   covers every shape: plain, multi-line, code block, `@file`, `@folder`, an attached file, an
+   image, `/skill`, `/plan`, `/init`, `/learn`, each alone and with a file; the first turn failing
+   before any output, with a 404, a 401 and a dropped connection; the model or provider changed
+   before the retry; the thread reopened before the retry.
+3. The error text loses its run of stray spaces.
+4. **Provider names.** An endpoint's id is fixed when it is made (`new_id` in
+   `crates/core/src/endpoints.rs` adds `-2`), and the usage page shows the id. Show the endpoint's
+   *current name* wherever a person reads it: `QuotaRow` in `crates/core/src/usage.rs`, the usage
+   page (`crates/native/src/settings/usage/`), and the three places in Settings ▸ Models that show
+   ids (`crates/native/src/settings/pages.rs`). Ids stay the keys in every file; an endpoint that
+   was deleted shows its last known name, else its id.
+
+Tests: the table of step 2 against the mock provider; a usage test that swaps two endpoints' names;
+two endpoints with the same name are told apart (the host in the row's second line). **Review
+focus:** the retry check still refuses a thread that really changed (compacted, or cut in another
+window); nothing is deleted when it refuses.
+
+### CP11.8: Removing a project; no branch switch under a running thread (M)
+
+**Why a removed project comes back:** `Core::delete_project` (`crates/core/src/projects.rs`) does
+delete it, but its threads still point at a folder in a git repository, so `tree_with` builds an
+*automatic* project of the same name, whose menu has only New thread and Copy path. It has nothing
+to do with the age of the database.
+
+1. **Remove project** archives its threads (user, 2026-12-22) and then deletes the project, so
+   nothing rebuilds it. The question says so: "Remove *name*? Its 12 threads are archived. Nothing
+   on disk is touched." A project with a running thread or background work asks to stop it first.
+   If archiving fails half-way, the project stays and an error says which thread failed.
+2. **An automatic project** gets the full menu: Remove (the same), and Rename and Change icon,
+   which turn it into a project of the user's with that folder.
+3. **A restored thread** of a removed project goes to No project, not back to a rebuilt automatic
+   one. This needs a new additive record in `projects.json` (`crates/core/src/project_data.rs`):
+   threads kept out of any folder's project. Moving a thread into a project clears its record.
+   CP11.19 uses the same record. A **new** thread started in that folder makes the project again,
+   as today.
+4. **Branches** (decided 2026-12-17): switching or creating a branch is refused while another
+   thread on the same folder is running: "*title* is running in this folder. Stop it or wait, then
+   switch." The check is in the core, beside the switch itself, not only in the menu.
+
+Tests: removing user and automatic projects, in and out of git, with archived, pinned and running
+threads; a restore; a restart after each; the user's case (a database from before Phase 8); the
+branch refusal, including two spellings of one folder. **Review focus:** no thread is ever deleted;
+the archive's own rules (the idle sweep brings a swept thread back when used) still hold.
+
+### CP11.9: Small interface fixes (M)
+
+1. **A red Stop button.** `primary_button` in `crates/native/src/thread/composer/view.rs` draws Stop
+   in the send button's colour. Use the theme's `error` colours (with a readable foreground in both
+   themes), hover included. When there is text to send while a turn runs it is still Queue, in the
+   normal colour.
+2. **The model picker keeps its order.** `ModelChoices::filter`
+   (`crates/native/src/thread/composer/data.rs`) moves the current model to the top. Remove that;
+   on opening, the list scrolls to the current model and starts the keyboard there. The test that
+   pins "the current one first" changes.
+3. **Select buttons as wide as their choice.** `select_trigger` in
+   `crates/native/src/settings/render.rs` has a 160 px minimum, which makes the default permission
+   mode's button too wide. Every such button hugs its current label (up to today's maximum), right
+   edges lined up.
+4. **The Python row's icon** becomes the Python logo (user, 2026-12-22): Zed's one-colour outline
+   (python.svg among its file icons), copied into `crates/native/assets/icons/` with its
+   entry in `vendor/SOURCES.md` and `THIRD_PARTY_NOTICES.md`; replaces `IconName::Package` in
+   `crates/native/src/thread/details.rs`.
+5. **The title bar** (`crates/native/src/thread/header.rs`), as t3code's `ChatHeader.tsx`: the
+   thread's title is one button, lit on hover, its chevron showing on hover, focus or while the menu
+   is open; a click opens the menu, a double click still renames. The project's name is a button
+   too: muted, full colour with a background on hover; a click starts a new thread in that project,
+   as t3code's does, with a tooltip saying so. Nothing shifts when a chevron appears.
+6. **Ignored files are hidden in the file tree** along with dot-files, until the eye is on
+   (`crates/native/src/panel/fs.rs`, `crates/native/src/panel/files.rs`); shown, they stay dimmed.
+   `@` in the composer still finds both. A file the agent or a link opens is shown even when the
+   tree hides it. Tooltip and `docs/user/panes.md`: "Show hidden and ignored files".
+
+Tests: layout assertions (the title's box does not move on hover; select widths per label; Stop's
+colour token); picker order and scroll; the tree with a `.gitignore`, a nested one and an ignored
+folder; an `@` search that finds an ignored file. Stories in both themes. **Review focus:** the
+title's click and double click do not fight; keyboard access to all of it.
+
+### CP11.10: The conversation: one left edge, short notices, copy anywhere (M) — window 2's last
+
+1. **One left edge.** Measured in the approved snapshots, against the main text's left edge (x = 24):
+   "Working for…" is about 3 px in, the tool rows' icon about 6, the footer's Retry about 7, while
+   thinking and notices sit on it. The paddings are scattered over
+   `crates/native/src/thread/view.rs` and `crates/native/src/thread/cards.rs`. One shared inset for
+   every row, with hover backgrounds reaching outside the edge instead of pushing content in.
+   Nested rows use one shared indent.
+2. **Short notices.** In YOLO the notice "ran after reading untrusted content: …" lists every
+   source (`Taint::warning` in `crates/tools/src/taint.rs`, sent by `crates/runtime/src/ops.rs` as
+   a plain status). It gets a status kind of its own, the approval panel's short form (`short_reason`)
+   and the same **Details** button that opens the full text; repeats in one turn for the same
+   sources collapse into one row with a count. The model's own view of the warning does not change.
+3. **Select and copy everywhere.** Command, output and diff bodies can be selected already
+   (`crates/native/src/select.rs`); check every other body: generic tool cards, arguments, thinking,
+   notices, errors, subagent lines, the approval panel's details. Each is selectable and has a
+   right-click menu with **Copy** (the selection, else the whole block) and **Copy all**.
+
+Tests: **a layout assertion over a story holding every kind of row: each row's first glyph or icon
+starts at the text's left edge**; the notice's collapse; selection and Copy per kind of body.
+**Review focus:** the hot path (a long thread does not rebuild rows while streaming); selecting text
+does not toggle a card.
+
+**Then release v0.5.8** (window protocol above).
+
+### CP11.11: "/" anywhere, skills as chips (M-L)
+
+1. **The menu opens on a "/" anywhere** that starts a word (at the start, or after a space or a new
+   line), never inside a path or a URL (`a/b`, `https://`). `trigger` in
+   `crates/native/src/thread/composer/mention.rs` only looks at the text's start today. In the middle
+   of a message it offers skills only; built-in commands (`/plan`, `/compact`, `/init`...) stay at the
+   start, where they mean the whole message.
+2. **Picking closes the menu.** Today the caret after a picked name gives `Trigger::Arguments`,
+   which keeps the drawer open. The argument hint becomes ghost text after the chip.
+3. **A picked skill is a chip**, as files and folders are: a `Skill` kind beside `ChipKind`'s File
+   and Folder, with its icon, removed by one Backspace, kept in drafts, in the queue and in the sent
+   bubble. A name typed by hand becomes a chip at the following space, if there is such a skill.
+4. **Clicking the chip**, in the composer or in a sent message, opens the skill's `SKILL.md` as a
+   markdown preview in the right pane, read-only for bundled and outside skills. This goes through a
+   typed core call, because the file is usually outside the project.
+5. **The core** (`crates/core/src/commands.rs`) loads each skill named by a chip, several per
+   message; the text keeps `/name` where it was written. Only a chip or a leading `/name` loads a
+   skill: a pasted text with "/something" in it does not.
+
+Tests: the trigger table (start, middle, new line, path, URL, after punctuation); chip keyboard and
+clipboard round trip; two skills in one message; retry of such a message (CP11.7's table); the
+preview. Stories in both themes. **Review focus:** the stored message and its `typed` note, so
+retry, edit, copy and reopening all show the same thing.
+
+### CP11.12: Skills picked up at once, and shown when loaded (M)
+
+**Found:** a project's skills are checked before each turn (`sync_project` in
+`crates/tools/src/index.rs`), and Athena's own changes are seen at once. By reading, a skill added by
+another program to the user's folder or an outside folder is only seen after a restart, and the
+composer reads its list once per thread. The implementer confirms both with a failing test first.
+
+1. The same cheap check (names, sizes, times) for the user's folder and every outside folder that is
+   on, before each turn and when the "/" menu opens, off the async workers. The composer's list is
+   refreshed each time the menu opens, showing the old list until the new one is there.
+2. The list of skills in the system prompt stays frozen for a thread (rule 6). A new skill still
+   reaches a running thread through retrieval, "/" and `skill_view`.
+3. **"Skill loaded: *name*"** in the conversation: a compact row with the skill's icon whenever a
+   skill's text enters the conversation: attached automatically (`attached_skills` in
+   `crates/runtime/src/lib.rs`), by "/", or by the agent's `skill_view` (which has only a generic
+   card today). Several at once share a row. A click opens the preview of CP11.11. It needs a typed
+   `CoreEvent`.
+4. **The thread details** get a "Skills" row with the count; opened, it lists the thread's loaded
+   skills and how each came in (automatically, by you, by the agent). It is read back from the
+   stored messages, so a reopened thread has it too; no schema change. After a compaction, a skill
+   whose text is gone is no longer listed.
+
+Tests: a skill added, changed and deleted in each kind of folder between two turns of one runtime; a
+turn test that the system prompt does not change; the event; the details list live and after a
+reload. **Review focus:** the check's cost with hundreds of skills; no duplicate rows.
+
+### CP11.13: The queue: two lines, and Steer as in Zed (S-M)
+
+1. A queued message shows **two lines** at most, then an ellipsis; a click unfolds it
+   (`queue_strip` in `crates/native/src/thread/composer/view.rs` folds at about seven today).
+2. **Steer**, as Zed's per-message toggle (`render_queue_steer_button` in its thread_view.rs and
+   `message_queue.rs`): on, the message goes in at the agent's next step; off, it waits for the turn
+   to end. Order is kept: only the message at the front can go in early. Tooltip as in Zed: what on
+   and off do.
+3. **Send now** exists and already does what Steer should do. Read Zed's two buttons side by side
+   and give Athena the same pair with the same meanings; the difference goes in the user guide in one
+   sentence.
+4. A setting "Steer queued messages by default", off, in Settings ▸ General.
+
+Tests: runtime turn tests (steer on at the next step; off waits; two queued, the second steered;
+toggled while a tool runs; Stop with a steered message waiting: it stays in the queue); the strip's
+layout. **Review focus:** a message is never sent twice or lost at the moment a turn ends.
+
+### CP11.14: Request retries that can be seen and set (M-L)
+
+**Found:** retries exist but are silent: `crates/llm/src/retry.rs` retries the first request three
+times (1 s doubling, up to 30 s), never a stream that breaks midway; the `http_retries` knob
+(`crates/runtime/src/budget.rs`) is not in Settings. Zed (its agent crate's `thread.rs`, the retry
+strategy and the turn's error branch) makes up to 4 tries, 5 s apart and doubling, retries broken
+streams too, and shows the last error with "Retrying. Next attempt in N seconds (Attempt X of Y)."
+
+1. Classify errors as Zed does. Retried: rate limits, overload, 5xx, timeouts, dropped connections,
+   streams that end early. Never: a wrong key, an unknown model, a refused or too long request, a
+   used-up quota (today's rule). A server's `Retry-After` wins over the computed wait.
+2. **One place retries**, so limits never multiply: the provider layer reports, the turn loop
+   decides. For a stream that broke midway, follow Zed's handling of the text already received. In
+   any case nothing is shown twice, and **a tool call that already ran never runs again**.
+3. **The row** at the end of the conversation: the error in one line, the countdown, "Attempt 2 of
+   4", **Retry now** and Stop. It is a typed `CoreEvent`; when a try works the row goes; when all
+   fail the turn ends with the last error and the usual Retry. Stop during the wait ends the turn at
+   once.
+4. Settings ▸ General: "Retry failed requests", 0 (off) to 10, default 4, over the existing key.
+   Side jobs (titles, review, curator) and subagents use the same limit; a subagent's retry shows on
+   its card, side jobs stay silent.
+5. The editor agent sends the wait as a status line.
+
+Tests, with the mock provider: 429 with and without `Retry-After`, 500 twice then fine, 401, a
+stream broken before any text, after text, after a complete tool call; Stop and Retry now during a
+wait; 0 tries; usage counted once. Stories for the row. **Review focus:** the broken stream cases,
+and that the request governor's counts stay right.
+
+### CP11.15: The Files tab's folder menu (M)
+
+1. The panel's **Files** tab (`tab_strip` in `crates/native/src/panel/mod.rs`) becomes a split
+   button like "Open in" in the thread details: its main part does what it does today, its
+   chevron opens a menu of the project's folders, primary first, the current one ticked, each with
+   its path when names repeat. One folder: no chevron.
+2. Picking a folder shows that folder's tree. The choice is per thread, starts at the primary
+   folder, and is kept in `native-ui.json`; a folder taken out of the project falls back to the
+   primary one.
+3. Everything in the panel follows the shown folder: the tree, find, preview, new file and folder,
+   rename, delete, Reveal, Open in editor. `project_root` in
+   `crates/native/src/panel/backend.rs` is the one place that answers "which folder", and it accepts
+   only the project's own folders. A file link in the conversation opens in the folder it belongs to
+   and switches the tree there.
+4. The folder the agent works in does not change; the menu's tooltip says so.
+
+Tests: two and three folders, one missing on disk, two with the same name; writes land in the shown
+folder; the path check refuses anything outside it; keyboard. Stories in both themes. **Review
+focus:** the path policy, folder by folder.
+
+### CP11.16: The red count on the taskbar (M) — window 3's last
+
+1. A red badge with a number on Athena's taskbar icon: the threads that finished, failed or wait for
+   an answer and have not been looked at. `ITaskbarList3::SetOverlayIcon`, with a small icon drawn
+   for the number ("9+" above nine) at the taskbar's scale, and an accessible description
+   ("3 threads need you").
+2. **It stays** until each thread is opened or its question answered (user, 2026-12-22): the count is
+   exactly the sidebar's unread, failed and waiting marks (`crates/native/src/model/mod.rs`), from one
+   function, so the two cannot disagree. Focusing the window alone changes nothing; the thread on
+   screen in the focused window never counts. A thread with two reasons counts once.
+3. It is set again when Explorer restarts (`TaskbarButtonCreated`), and after a restart of Athena if
+   the marks are kept.
+4. Settings ▸ General ▸ Notifications: "Show a count on the taskbar icon", on. Toasts and flashing
+   (`crates/native/src/notify.rs`) stay as they are.
+
+Tests: the count as a pure function over thread states; the drawn icon as a snapshot (1, 9, 9+, at
+100, 150 and 200 %); the Windows call behind a trait. The user checks the real taskbar. **Review
+focus:** COM threading, icon handles freed.
+
+**Then release v0.5.9.**
+
+### CP11.17: Edit a sent message and send it again (L)
+
+Zed's way (agent_ui's `thread_view.rs`, `editing_message`). Much of it exists: retry already cuts a
+thread before a message (`Truncate::BeforeRow`, `cut` and `undo_cut` in `crates/core/src/turns.rs`;
+`Runtime::rewind` in `crates/runtime/src/lib.rs`; `Core::rewind_to_row` in
+`crates/core/src/sessions.rs`). Build on that, not beside it.
+
+1. **A pencil button** beside Retry under each user message, older ones too. It turns the bubble into
+   an editor in place, with its text, chips and attachments. As Zed shows it: the focus colour's
+   border while editing, a dashed border when it loses focus, and at its top right an X (cancel) and
+   a Return button with the tooltip "Editing will restart the thread from this point." Esc cancels,
+   Enter sends, Shift+Enter is a new line. Everything below is dimmed while editing. The model, the
+   effort and the mode are the composer's current ones.
+2. **Sending cuts the thread** before that message (Q1) and starts a turn with the new text. Unchanged
+   text sends too. If the turn cannot start, the cut is undone, as retry does.
+3. **The files** the agent changed since are put back from the checkpoints
+   (`crates/tools/src/checkpoints.rs`) when those are on. When they are off, or a file was changed by
+   something else since, nothing is reverted and a question first names the files that stay as they
+   are. Memory written, skills staged, commands run and processes started are not undone; the
    question names them when there are any.
-3. **Refused while a turn runs** (the edit button is hidden until it ends or is stopped), and for a
-   message before a compaction divider (CP10.4: what came before it is a summary now).
-4. The timeline drops the removed rows at once; the navigator, find and the details card's numbers
-   follow. A thread's branches (`crates/core/src/branch.rs`) keep their own copies.
-5. The editor agent (ACP) offers the same through its `truncate` support when the client asks
-   (Zed calls it); if that turns out larger than a day, it moves to GAPS.md instead.
+4. **Not offered** while a turn runs, and for a message before a compaction (what came before it is a
+   summary now); the tooltip says why.
+5. Find, the navigator, the skills list (CP11.12) and the details' numbers follow the cut. Usage rows
+   stay: they are what was spent. Branches keep their own copies.
+6. Rule 6 holds: only the end is cut, so the cached beginning stays valid.
+7. The editor agent offers the same when the client can ask for it; if that is more than a day, it
+   goes to GAPS.md.
 
-Tests: store and runtime turn tests (rewind then a new turn: the provider sees the cut history; a
-rewind past an edit restores the file; checkpoints off; refused during a turn and before a
-compaction); thread model tests; the inline editor's story, both themes. The user guide's thread
-page.
+Tests: runtime turn tests (the provider sees the cut history; files restored; checkpoints off; a file
+changed by hand since; a turn that cannot start puts everything back); every message shape of CP11.7's
+table; the editor's keys; its stories (focused, not focused, with attachments), both themes. **Review
+focus:** data loss. Each path that deletes messages or writes files is checked for what happens when
+the next step fails.
 
-### CP11.7: Subagents live in the thread (L)
+### CP11.18: Staged changes that survive each other (M-L)
 
-What exists: `delegate_task` (`crates/runtime/src/delegate.rs`) runs children in parallel and
-returns only their summaries; their activity reaches the thread as `subagent.*` events
-(`crates/runtime/src/subagents.rs`) and shows as progress lines under the delegate card
-(`crates/native/src/thread/tools.rs`, `subagent` in `crates/native/src/thread/model.rs`). Children
-cannot ask anything: `ChildBridge` drops their questions and denies every command needing approval,
-and `clarify` is blocked for them.
+**Found:** each staged skill change holds a fingerprint of the whole file (`FileBase` in
+`crates/tools/src/skill_manage.rs`), so applying one makes every other change to that file stale, even
+when they touch different paragraphs. Running the curator again is needed only for real conflicts.
 
-1. **A subagent card** like a live tool call: one per task, under the delegate card, with the goal,
-   the model, a running timer, the tool count and the status; open, it shows the subagent's own
-   timeline live, its text streaming and its tool calls as the same tool cards the thread uses
-   (CP10.3's live output included), indented. Stop (exists: interrupt) and a "Message" field to
-   steer it (exists: steer) on the card. Closed by default when the subagent ends; the summary is the
-   card's last row.
-2. **Kept for later**: a child's events go to a side file per subagent in the data folder (rule 4),
-   so a reopened thread shows each subagent's timeline as it was. Bounded (the tail and the tool
-   calls, no full tool outputs past a size).
-3. **Questions and approvals reach the user** in the parent thread: `ChildBridge` forwards
-   `clarify` and `approve_command` to the parent session's bridge, labelled with the subagent ("Subagent
-   2 · <goal>: wants to run …"); the composer's drawer (`crates/native/src/thread/composer/panel.rs`)
-   shows them as it shows the parent's, queued when several ask at once. `clarify` leaves
-   `BLOCKED_TOOLS`; `delegate_task` and `memory` stay blocked for children. In Yolo or Auto the
-   approval follows the parent's mode, as the parent's own commands do.
-4. `prompts/tools/delegate_task.json` stops saying children cannot ask; the schema change reaches
-   new sessions only (rule 6).
+1. **Most cases need no model.** When a file changed since a change was staged, plan the change again
+   on the current text: a `patch` whose old text is still there exactly once goes on; a new file
+   whose path is still free goes on. The page shows the **new** diff with a note "Updated to the
+   current text". It is applied only from the diff the user is looking at: if the file changes again
+   between showing and clicking, the diff is shown again first.
+2. **A real conflict** (the old text is gone or changed; a whole-file rewrite) says so in a sentence
+   and offers **Adapt**: a side job gives the model the staged change, its reason and the current
+   file, and puts a *new staged change* in its place, with a fresh diff to review. It is never
+   applied on its own. It keeps the original's taint and source, so a change that came from untrusted
+   content is still marked. "Already in the file" is an allowed answer and offers Discard.
+3. **By skill:** changes to one skill are grouped, in order, with **Apply all** (stops at the first
+   conflict and says what was applied) and **Discard all**.
+4. **Memory:** an entry is pinned on its own, so this problem should be rare there; the same rules
+   apply to two changes of the same entry.
+5. The staged item's file format changes only by additions; items staged by an older version still
+   open.
 
-Tests: runtime turn tests (a child's approval reaches the parent's bridge and its answer the child;
-a clarify; two children asking at once); event-to-card model tests; a reload test from the side
-file; stories (running, waiting for the user, done, failed), both themes. A live check script with
-the mock model (listed in `scripts/perf/README.md`).
+Tests: two patches in different paragraphs, both orders; overlapping ones; a rewrite then a patch; a
+file deleted since; Apply all with a conflict in the middle; Adapt with the mock model (a good answer,
+an unusable one, a failed request); taint kept. **Review focus:** no text reaches a skill or memory
+that the user did not see as a diff.
 
-### CP11.8: A subagent's model and effort, from any provider (S-M)
+### CP11.19: Import threads, part one: the frame and the other agent (M)
 
-The user's question: can the model be set by asking the orchestrator, or does it need a control?
-**Asking is enough**, once `delegate_task` takes it, and that is what this checkpoint does; the one
-control added is a default in Settings, not in the composer (Q3).
+*The two sources of this checkpoint are named in the app but not here, because of the names check:
+"the other agent" is the Python one Athena is inspired by, "its Rust port" the user's earlier
+project.* The label needs one narrow entry in `scripts/check-names.allow` (a `path | pattern | why`
+line for the importer's module and one for the user guide's page); the user asked for this label.
 
-1. Each task of `delegate_task` takes optional `model` (`provider/model`, any configured endpoint,
-   `crates/core/src/endpoints.rs`) and `effort`. Unknown or unconfigured ones are refused with the
-   list of what is configured, so the model can correct itself. A child with neither inherits the
-   parent's, as now.
-2. The parent's prompt learns what it may pick from: the tool's description lists the configured
-   models by name (built once per session, rule 6), so "use the cheap model for the search" works.
-3. Settings ▸ Agents (or General) gets "Subagent model": "Same as the thread" (default) or one
-   model and effort; the tool's argument wins over it.
-4. The subagent card (CP11.7) shows the model and effort; usage is counted per model as today.
+1. **Settings ▸ General ▸ Import threads**: pick a source, then a file or a folder (the usual places
+   are looked in first, but a file picker is always there: on the user's machine they are not in the
+   usual places). Then a list of what was found (title, date, messages, folder) with checkboxes,
+   ticked except those imported already; Import, with progress and Cancel.
+2. **An importer** in `athena_core` is a trait: read a source into Athena's own message types, never
+   write to it. It copies the database (with its `-wal` file) to a temporary folder and opens the
+   copy read-only.
+3. **Threads arrive in No project** (the record of CP11.8), with their title, their own dates and
+   model name; the folder they ran in is kept for information. The user moves them. Messages keep
+   text, thinking, tool calls and results; a tool Athena does not know shows as a generic card.
+   Attachments that still exist are kept as references, others are named in the text.
+4. **Continuing** an imported thread works: the history sent to a provider is always valid (each tool
+   call has its result). It gets Athena's system prompt, not the old one.
+5. **Again and again:** a side file records source and original id, so a second import skips or
+   updates nothing by itself.
+6. The two sources: the other agent's `state.db` (tables `sessions` and `messages`; archived ones and
+   those with a parent, which are subagents, are unticked at first; compacted and inactive messages
+   are left out), and its Rust port's `sessions.db`, which appears to have Athena's own tables.
+7. Additive store methods only (created and updated dates on insert). No schema change (rule 4).
 
-Tests: runtime tests (a child on another endpoint, an effort reaching the request, a refused
-model); the setting; the card's label. The user guide's providers and models page.
+Tests: small made-up databases built by the tests, in several versions of each schema: missing
+columns, broken JSON, a tool call with no result, an empty thread, 5,000 messages; Cancel leaves no
+half thread; a second import; a turn after an import against the mock provider. **Review focus:**
+nothing is ever written to the source; content from an import is data.
 
-### CP11.9: Background tasks (M-L)
+### CP11.20: Import threads, part two: OpenCode (M) — window 4's last
 
-Two kinds, both shown like live tool calls (Q7):
+1. OpenCode's `opencode.db` (`~/.local/share/opencode/` as a rule; tables `session`, `message` and
+   `part`, the last two with JSON bodies) and the older layout of JSON files in its `storage` folder.
+   Also the file its own `opencode export` writes, the safest way in when the layout has changed.
+2. Its format is internal and changes between versions: the importer reads the fields it knows, skips
+   unknown parts, and says how many were skipped. A version it cannot read gives a clear message that
+   points to `opencode export`.
+3. The user has no OpenCode data on this machine as far as was found: the implementer writes the
+   importer from OpenCode's published source, notes the version it was read from, and lists in the
+   note what could not be tried on real data.
 
-1. **Background processes** (`terminal(background=true)`, `crates/tools/src/process.rs`): the call's
-   card stays live after the call returns, with the process's rolling output (CP10.3's view), its
-   state and Stop; it ends with the exit code.
-2. **Background subagents**: `delegate_task` gets `background: true`; the call returns at once with
-   the subagents' ids and the turn goes on; each child runs with CP11.7's card, which lives in a
-   "Background" strip.
-3. **The strip** above the composer: "2 running in background", opening a list of the thread's
-   processes and background subagents (`crates/core/src/delegation.rs` already lists both), each
-   with Stop and a jump to its card.
-4. **Results back to the agent.** Today a finished background process only becomes a
-   `CoreEvent::ProcessFinished` that nothing in the app reads; the agent is never told. A finished
-   background job (a process started with `notify_on_complete`, or a background subagent) is queued
-   for its session and delivered as a note at the start of the next turn (appended to that turn's
-   user message, so no past message changes, rule 6). An idle thread is woken with a turn carrying
-   only the note (Q5; Settings switch "Wake the agent when background work finishes", on by
-   default). A thread that is closed keeps the queue in a side file.
-5. `prompts/tools/delegate_task.json`, `terminal.json` and `process_manage.json` describe the
-   background behaviour (new sessions only).
+Tests: made-up data in the three forms; subagent sessions (with a parent) unticked at first; parts of
+unknown kinds. **Review focus:** as CP11.19.
 
-Tests: runtime turn tests (a background child finishes during the turn, after it, while the thread
-is idle; the note's form); process card tests; the strip's model and story, both themes; a live
-check with the mock model.
+**Then release v0.5.10** (the updater compares numbers, so 0.5.10 comes after 0.5.9; the release
+check confirms it with the installed 0.5.9).
 
-### CP11.10: Agents from other folders (M)
+### CP11.21: Subagents live in the thread (L)
 
-Like CP10.12's skill folders, for agent definitions (Markdown with a front matter: `name`,
-`description`, a prompt body, optional `model`, `tools`; Claude Code's and OpenCode's formats).
-Nothing is bundled (the user: no built-in agents).
+What exists: `delegate_task` (`crates/runtime/src/delegate.rs`) runs children in parallel and returns
+their summaries; their activity arrives as `subagent.*` events
+(`crates/runtime/src/subagents.rs`) and shows as progress lines under one card.
 
-1. Settings ▸ Agents: "Use agents from other folders", **off by default**. On, it lists the
-   well-known folders that exist (Q4: `~/.claude/agents`, `~/.config/opencode/agent`,
-   `~/.agents/agents`, and in the project its .claude/agents, .opencode/agent and .agents/agents folders),
-   each with its count and a switch, plus folders the user adds; read-only, as skill folders are
-   (the folder list beside `WELL_KNOWN_FOLDERS` in `crates/tools/src/skill_folders.rs`).
-2. **As the thread's agent**: the composer gets an agent picker beside the mode on a new thread
-   ("Default", then each agent). The agent's body goes into the system prompt, its `model` (if
-   configured here) becomes the thread's model, its `tools` filter the toolset by the names Athena
-   knows (Claude Code's `Read`, `Edit`, `Bash`... mapped; unknown names listed on the page). Fixed
+1. **A card per subagent**, like a live tool call: goal, model, timer, number of tools, state. Opened,
+   it shows the subagent's own timeline live, inside the same thread: streaming text, thinking and the
+   thread's own tool cards with live output, in one bounded, scrolling area. **Stop** and a
+   **Message** field to steer it (both exist in the core). It closes when done, the summary as its
+   last row. The rows, their left edge and Copy are CP11.10's.
+2. **Kept:** each child's events go to a side file in the data folder, so a reopened thread shows it
+   as it was. Bounded: the tail, and no full tool output past a size. Deleting or cutting the thread
+   (CP11.17) deletes them.
+3. The parent model still gets the summary only.
+
+Tests: event-to-card model tests; three at once; a reload; a child that fails, is stopped, or whose
+parent is stopped; stories for each state in both themes; a live check script with the mock model,
+listed in `scripts/perf/README.md`. t3code: `BackgroundWorkDetails.tsx`. **Review focus:** the hot path
+with several streaming children; events in the wrong order or after the end.
+
+### CP11.22: A subagent's questions and approvals reach the user (M)
+
+Today `ChildBridge` drops a child's questions and denies each command that needs approval, and
+`clarify` is blocked for children.
+
+1. `ChildBridge` passes questions and approvals to the parent's bridge, labelled with the subagent
+   ("Subagent 2 · *goal* wants to run …"). The composer's drawer
+   (`crates/native/src/thread/composer/panel.rs`) shows them as the parent's own, one after another
+   when several ask, with "1 of 3". The asking card shows "Waiting for you" and jumps to the drawer.
+2. The user answers, not the orchestrator model (Q2). `clarify` leaves `BLOCKED_TOOLS`;
+   `delegate_task` and `memory` stay blocked for children.
+3. A child follows the parent's permission mode, also when it changes mid-way. "Always allow" given to
+   a child counts as given in the thread. A child's taint marks its approvals as the parent's does.
+4. `prompts/tools/delegate_task.json` stops saying that children cannot ask (new threads only,
+   rule 6). A waiting child counts for the sidebar's mark and the taskbar (CP11.16). In the editor
+   agent they go out as its normal permission requests.
+
+Tests: runtime turn tests (an approval allowed, denied, always allowed; a question; two children
+asking at once; the parent stopped while one waits; the child stopped); the drawer's stories. t3code:
+`ChildThreadApprovals.tsx`. **Review focus:** an answer never reaches the wrong child; no deadlock
+while the parent waits on children who wait on the user; no approval is granted that the parent's mode
+would have asked for.
+
+### CP11.23: A model and effort for each subagent (M) — window 5's last
+
+Replaces the earlier decision Q3 ("no composer control"): the user asked on 2026-12-22 for a panel.
+
+1. **The panel**, in the composer's drawer like the questions of `clarify`, before subagents start:
+   one row per subagent with its goal, a **model** menu (every configured provider, the composer's
+   own picker) and an **effort** menu (that model's efforts); "Use for all"; **Start** (Enter) and
+   **Don't start** (Esc), which tells the agent the user declined. The rows are filled in with the
+   agent's choice, else the default, so Enter accepts.
+2. **When:** Settings ▸ General ▸ "Choose models before subagents start", **on by default**. Off, or
+   in YOLO, or in the editor agent, they start on the agent's choice or the default without asking.
+   While it waits, the thread counts as waiting for the user.
+3. **The default:** "Subagent model" in the same place: "Same as the thread", or one model and effort.
+4. **The tool:** each task of `delegate_task` takes optional `model` (`provider/model`) and `effort`,
+   so "use the cheap model for the search" works; its description lists the configured models, built
+   once per thread (rule 6). An unknown one is refused with the list, so the agent can correct it. The
+   order: the user's pick, the tool's argument, the default, the thread's.
+5. The card shows model and effort. Usage is counted under the child's own provider, with that
+   provider's limits.
+6. A subagent working in another folder gets only a Python environment picked for that folder
+   (decided 2026-12-17).
+
+Tests: children on two different endpoints at once (the mock provider twice); an effort in the
+request; a refused model; each way the panel is skipped; Don't start; a provider deleted meanwhile; the
+panel's keyboard and stories with one, three and eight rows. **Review focus:** the request goes to the
+right provider with the right key.
+
+**Then release v0.5.11.**
+
+### CP11.24: Background processes, live (M)
+
+1. A command started with `terminal(background=true)` (`crates/tools/src/process.rs`) keeps its card
+   **live** after the call returns: rolling output, state, Stop, and the exit code at the end (GAPS
+   3.14 closes). Output reaches the window at a bounded rate.
+2. **The strip** above the composer: "2 running in background"; opened, a list with each one's name,
+   time, Stop, and a jump to its card. `crates/core/src/delegation.rs` already lists them.
+3. Closing the app with processes running asks as it does today (the implementer states what that is
+   in the note); after a restart a card shows its last output and "ended when Athena closed".
+
+Tests: a process that prints, one that floods, one that exits at once, one that is stopped; two
+threads; stories of the card and the strip in both themes; the live check script. **Review focus:**
+no process is left running by Stop; memory with a flooding process.
+
+### CP11.25: Background subagents, and results back to the agent (L)
+
+1. `delegate_task` takes `background: true`: the call returns at once with the subagents' ids and the
+   turn goes on. Their cards are CP11.21's; they are in CP11.24's strip. Questions, approvals and the
+   model panel work as for others.
+2. **The result returns to the agent.** Today a finished process only makes
+   `CoreEvent::ProcessFinished`, which nothing reads. A finished background job (a subagent, or a
+   process started with `notify_on_complete`) is queued for its thread and given to the agent **at
+   its next step** if a turn is running (the way of CP11.13's Steer), else at the start of the next
+   turn. It is added to the new message, so nothing past changes (rule 6).
+3. **An idle thread wakes** and starts a turn with the note (Q5): Settings ▸ General ▸ "Wake the agent
+   when background work finishes", on. Several that finish together make one turn. It wakes for work
+   the agent started, never for the end of a job the user stopped, and at most a set number of times
+   in a row without a message from the user.
+4. The queue is kept in a side file, so closing the thread or the app loses no result.
+5. The conversation shows the note as a compact row ("Background task finished: *name*") that jumps to
+   the card. The schemas (`delegate_task.json`, `terminal.json`, `process_manage.json` in
+   `prompts/tools/`) say how it works (new threads only).
+
+Tests: runtime turn tests (finishing during a step, between steps, at the moment the turn ends, while
+idle, while the app is closed; two together; the wake switched off; the limit; Stop); a live check.
+**Review focus:** races at the turn's end; a result is delivered exactly once; no endless loop of
+wakes.
+
+### CP11.26: Agents from other folders (M-L) — window 6's last
+
+Like the outside skill folders, for agent definitions: Markdown with a front matter (`name`,
+`description`, a prompt, optional `model`, `tools`), in Claude Code's and OpenCode's forms. None is
+bundled, and a thread has no agent by default.
+
+1. **Settings ▸ Agents:** "Use agents from other folders", **off by default**. On, it lists the known
+   folders that exist (Q4: `~/.claude/agents`, `~/.config/opencode/agent`, `~/.agents/agents`, and the
+   project's .claude/agents, .opencode/agent and .agents/agents), each with its count and a switch,
+   and folders the user adds. Read-only, as in `crates/tools/src/skill_folders.rs`. The implementer
+   checks both products' current documentation for the folder names and the format, and picks changes
+   up as CP11.12 does.
+2. **As the thread's agent:** a new thread's composer has an agent picker ("No agent", then `build`,
+   `plan`, `orchestrator`...), hidden when there are none. The agent's text goes into the system
+   prompt, its `model` becomes the thread's if it is configured here, its `tools` narrow the toolset
+   (Claude Code's `Read`, `Edit`, `Bash`... mapped; names not known are listed on the page). Fixed
    once the first message is sent (rule 6); the details card shows it.
-3. **As a subagent type**: `delegate_task` tasks take `agent: <name>`; the child gets that agent's
-   prompt, tools and model (CP11.8's override wins). The tool's description lists the agents by
-   name and description (new sessions only).
-4. An agent's `mode` (OpenCode: primary, subagent, all) decides where it is offered; other front
-   matter (permissions, temperature) is ignored and the page says so.
+3. **As a subagent:** a task of `delegate_task` takes `agent`; the child gets its prompt, tools and
+   model; the panel of CP11.23 shows the agent and its model filled in, and the user's pick wins. The
+   tool's description lists them by name and description (new threads only).
+4. OpenCode's `mode` (primary, subagent, all) decides where an agent is offered. Other front matter
+   (permissions, temperature) is ignored, and the page says so.
+5. **An agent file can narrow what is allowed, never widen it**: tools, permission mode and path rules
+   stay the thread's. A project's agents come with the repository, so they are used only when that
+   folder is switched on.
 
-Tests: parsing both formats; the folder list (off, on, a folder switched off, a name clash: the
-project's wins); a runtime test of a thread with an agent (its prompt, its tool filter) and of a
-child with one; the picker's and the page's stories, both themes. The user guide's skills page
-gets an agents section, and the `athena` skill names the folders.
+Tests: both formats, broken front matter; a clash of names (the project's wins); a thread with an
+agent (its prompt and its tools in the request); a child with one; a file changed or deleted after the
+thread started; the picker and the page in both themes. The user guide's skills page gets an agents
+section, and the `athena` skill names the folders. **Review focus:** step 5.
+
+**Then release v0.5.12, and Phase 11 is done.**
 
 ### Decisions for Phase 11 (user, 2026-12-16)
 
@@ -1020,12 +1452,27 @@ gets an agents section, and the `athena` skill names the folders.
   folders, and agents usable both as a thread's agent and as a subagent type. **Q6** (CP11.5) as
   built (Zed's preview tab). **Q7** (CP11.9) yes, background subagents and background processes.
 - 2026-12-17: a subagent working in another folder gets only a Python environment picked for that
-  folder (window 2).
+  folder (CP11.23).
 - 2026-12-17: switching branches is also to be blocked while another thread on the same folder is
-  running (to be done in window 2, not yet).
+  running (CP11.8).
 - 2026-12-17: the file tree's menu gets Zed's "Open in default app" (`Ctrl+Shift+Enter`), for
   0.5.7, outside the checkpoints; programs and scripts run as in Zed, with no question
   (progress/phase-11.md, "Open in default app").
+
+- The Q lines above use the first plan's numbers (see "Old numbers").
+- 2026-12-22, with the new list:
+  - **Subagent models:** a panel with a model and an effort menu per subagent before they start; a
+    setting, on by default, and never in YOLO. This replaces Q3's "no composer control" (CP11.23).
+  - **Removing a project** archives its threads (CP11.8).
+  - **The taskbar count** goes down as each thread is opened or answered, not when the window gets
+    focus (CP11.16).
+  - **The Python row's icon** is the Python logo, Zed's outline (CP11.9).
+  - The terminal pane is removed (CP11.6). Imported threads go to No project (CP11.19, CP11.20).
+  - Models: the 5.6 models, an effort for each implementer and reviewer, `xhigh` at most.
+- Planner's choices, 2026-12-22, open to the user's change: staged changes are brought up to date
+  without a model where the text still matches, and "Adapt" uses one only for real conflicts
+  (CP11.18); request retries default to 4, as Zed's (CP11.14); an import has one narrow entry in the
+  names check's allow-list, for the label the user asked for (CP11.19).
 
 ### Open questions for Phase 11 (for the user)
 
@@ -1050,3 +1497,5 @@ None: all answered (decisions above).
 - 2026-12-16 (later): Phase 11 drafted in two release windows, v0.5.6 (CP11.1 to CP11.5) and
   v0.5.7 (CP11.6 to CP11.10); its Q1, Q2, Q5 and Q8 answered, and CP11.4 to replicate Zed's Python
   environments (Phase 11's decisions).
+- 2026-12-22: Phase 11's unstarted checkpoints replanned with the user's new list: five more windows,
+  v0.5.8 to v0.5.12 (CP11.6 to CP11.26). v0.5.7 had shipped "Open in default app" on its own.

@@ -1,11 +1,11 @@
 ---
 name: checkpoint
-description: Orchestrate phased work from docs/native-ui/PHASES.md (Athena's plan; the finished Backend v2 plan is in git history). Use when the user asks to implement, review, continue or merge a phase checkpoint ("run CP3.1", "run native CP0.1", "implement Phase 3 CP3.1 with Sonnet and review with Opus", "next round", "merge phase 3"). This session coordinates on Sonnet; Haiku/Sonnet/Opus subagents do the coding, visual checks and reviewing in the phase's worktree.
+description: Orchestrate phased work from docs/native-ui/PHASES.md (Athena's plan; the finished Backend v2 plan is in git history). Use when the user asks to implement, review, continue or merge a phase checkpoint ("run CP3.1", "run native CP0.1", "implement Phase 3 CP3.1 with Sonnet and review with Opus", "next round", "merge phase 3"). This session coordinates on Sonnet; Sonnet/Opus subagents, each at the effort the plan gives, do the coding, visual checks and reviewing in the phase's worktree.
 ---
 
 # Checkpoint orchestration
 
-You are the **orchestrator** (run this session on Sonnet 5.5). You don't write product code. You
+You are the **orchestrator** (run this session on Sonnet 5.6). You don't write product code. You
 prepare worktrees, start the implementer, visual-check and reviewer subagents with the briefs below,
 read their reports, tell the user what happened, and ask the user before merging into `main`. The
 process this automates is "How the work is run" in the plan; that section and this skill must
@@ -39,20 +39,31 @@ the native plan's values.
 | `run CP<N>.<x>` / "implement and review CP<N>.<x>" | Prepare → Implement → (Visual check) → Review, then report |
 | `implement CP<N>.<x>` | Prepare → Implement, then report and stop (the user reviews or asks later) |
 | `review CP<N>.<x>` | (Visual check) → Review only (the implementer must have stopped; the diff is uncommitted in the worktree) |
-| `continue CP<N>.<x+1>` | Same as `run`, re-using the phase's worktree; send the next checkpoint to the same implementer subagent if it is still known in this session and on the right model, else start a fresh one |
+| `continue CP<N>.<x+1>` | Same as `run`, re-using the phase's worktree; send the next checkpoint to the same implementer subagent if it is still known in this session and on the right model and effort, else start a fresh one |
 | `round <k>` / "run lane A and lane B" | Several checkpoints at once in **different** worktrees (see *Parallel*) |
 | `merge phase <N>` | The Merge step, after the user's yes |
 | `status` | Read the plan's phase map, its progress notes and `git worktree list`; say what is done, open, and next |
 
 ## Models
 
-When the user names models ("with Sonnet", "review with Opus"), follow them. Otherwise:
+When the user names models or efforts ("with Sonnet", "review with Opus on xhigh"), follow them.
+Otherwise:
 
-- **Native:** the plan's "How the work is run" (Models) gives Implement and Review
-  (`haiku`, `sonnet` or `opus`). The visual check is Haiku, and Sonnet at a phase's last checkpoint.
+- **Native:** the phase's checkpoint table gives the model and the effort for Implement and for
+  Review, such as "Sonnet 5.6 (xhigh)"; "How the work is run" (Models and effort) has the rule for a
+  checkpoint whose row names none. The visual check is Sonnet, effort `medium`, and `high` at the last
+  checkpoint of a release window or a phase.
 
-Agent tool `model` values: `"haiku"`, `"sonnet"`, `"opus"`. The commit trailer names the reviewer's
-model: `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>` (or `Claude Sonnet 5.5`).
+Pass both on **every** Agent call: `model` is `"sonnet"` or `"opus"` (the 5.6 models), `effort` is
+`"low"`, `"medium"`, `"high"` or `"xhigh"`, **never `"max"`**. This skill is the explicit instruction to
+set `effort` that the Agent tool asks for. The commit trailer names the reviewer's model:
+`Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>` (or `Claude Sonnet 5.6`).
+
+**Release windows.** When a phase is split into release windows, the last checkpoint of a window is
+treated as a phase's last wherever this skill says "last checkpoint": the visual check of every screen
+the window changed, the docs, the user checklist, and also the `CHANGELOG.md` entry; then ask the user
+about the merge and the release (`docs/RELEASING.md`). The next window goes on in the same worktree
+and branch, after the merge.
 
 ## Step 1 — Prepare (you, in the main checkout)
 
@@ -74,7 +85,7 @@ reviewer must work in the implementer's worktree.
 
 ## Step 2 — Implement (subagent)
 
-Agent tool: `subagent_type: "general-purpose"`, `model:` per *Models*, `description: "Implement
+Agent tool: `subagent_type: "general-purpose"`, `model:` and `effort:` per *Models*, `description: "Implement
 CP<N>.<x>"`, prompt = the brief below with the placeholders filled. It runs in the background; you
 are notified when it finishes. Don't poll and don't start the next step before that notification.
 
@@ -102,7 +113,7 @@ Stop at the checkpoint, per the plan's checkpoint protocol:
   a layout. Don't accept new snapshot baselines (UPDATE_SNAPSHOTS) for screens you changed: list
   them, the visual check and the reviewer decide.>
 - append the `## CP<N>.<x> — <title>` section to <NOTE> in the plan's format, with
-  `Model: <Haiku|Sonnet|Opus> 5.5 (subagent)`, and a real "For the reviewer" list.
+  `Model: <Sonnet|Opus> 5.6, effort <effort> (subagent)`, and a real "For the reviewer" list.
 - do NOT commit, do NOT merge, do NOT push.
 
 If you get stuck (a test you can't make pass, a plan step that conflicts with the code, a decision
@@ -121,9 +132,9 @@ checkpoint unless the user says so).
 
 ## Step 2b — Visual check (native only, subagent)
 
-Run it when the implementer reported snapshot differences, and always at a phase's last
-checkpoint. Agent tool: `subagent_type: "general-purpose"`, `model: "haiku"` (`"sonnet"` at a
-phase's last checkpoint), `description: "Visual check CP<N>.<x>"`:
+Run it when the implementer reported snapshot differences, and always at the last checkpoint of a
+release window or a phase. Agent tool: `subagent_type: "general-purpose"`, `model: "sonnet"`, `effort: "medium"`
+(`"high"` at a window's or phase's last checkpoint), `description: "Visual check CP<N>.<x>"`:
 
 ```
 You are the visual checker for checkpoint CP<N>.<x> of docs/native-ui/PHASES.md. You change no
@@ -139,14 +150,14 @@ spacing, alignment, sizes, colours by token, states.>
 For each image, one line: `<name>: expected | unexpected — <what you see, with position>`
 ("expected: the hover colour changed as the note says", "unexpected: the badge overlaps the
 title by ~3px at the right edge"). Append them under CP<N>.<x> in <NOTE> as
-`### Visual check (<Haiku|Sonnet> 5.5)`. Your final report: the count of expected and unexpected,
+`### Visual check (Sonnet 5.6)`. Your final report: the count of expected and unexpected,
 and the unexpected lines. Under 150 words.
 ```
 
 ## Step 3 — Review (subagent, always fresh)
 
-Agent tool: `subagent_type: "general-purpose"`, `model:` per *Models* (Opus unless the plan says
-Sonnet), `description: "Review CP<N>.<x>"`, prompt:
+Agent tool: `subagent_type: "general-purpose"`, `model:` and `effort:` per *Models* (Opus unless the
+plan says Sonnet), `description: "Review CP<N>.<x>"`, prompt:
 
 ```
 You are the reviewer for checkpoint CP<N>.<x> of <PLAN> (Phase <N>: <title>). You did not write
@@ -179,14 +190,15 @@ diff`, and read every untracked file).
    - the progress note is true (files, tests, deviations).
 3. Fix what you find. Add no scope beyond the checkpoint. Re-run the checkpoint's tests: <tests>
    (CARGO_TARGET_DIR=target/claude)<native: and scripts/native/check.ps1>.
-4. Append `### Review (<Opus|Sonnet> 5.5)` under CP<N>.<x> in the progress note: findings, what
+4. Append `### Review (<Opus|Sonnet> 5.6)` under CP<N>.<x> in the progress note: findings, what
    you fixed, what you left and why.
 5. Commit on the branch: `<PREFIX> <summary>`, ending with the line
-   `Co-Authored-By: Claude <Opus|Sonnet> 5.5 <noreply@anthropic.com>`. Never push.
-<if last checkpoint of the phase:>
-6. This is the phase's last checkpoint: update the docs per ground rule 9 (FEATURES.md, GAPS.md,
-   ARCHITECTURE.md, PITFALLS.md, TESTING.md, docs/user/, scripts/perf/README.md as relevant), mark the phase ✅
-   with today's date in the phase map of <PLAN>, write the phase's numbered user checklist into <NOTE> if the plan
+   `Co-Authored-By: Claude <Opus|Sonnet> 5.6 <noreply@anthropic.com>`. Never push.
+<if last checkpoint of a release window or of the phase:>
+6. This is the last checkpoint of <window <w> (v<version>) | the phase>: update the docs per ground rule 9 (FEATURES.md, GAPS.md,
+   ARCHITECTURE.md, PITFALLS.md, TESTING.md, docs/user/, scripts/perf/README.md as relevant)<window: and write the
+   CHANGELOG.md entry>, mark the window done (or the phase ✅) with today's date in the phase map of
+   <PLAN>, write the numbered user checklist into <NOTE> if the plan
    doesn't have one, and include these in the commit (or a second commit). Do NOT merge into main:
    the orchestrator asks the user.
 
@@ -197,11 +209,11 @@ the tests green, don't commit: report why.
 
 When it finishes: check `git -C <WT> log --oneline -3` and `git -C <WT> status --short` (should be
 clean). Report to the user: the implementer's, visual check's and reviewer's verdicts, the commit,
-anything left, and the phase's user checklist if this was its last checkpoint.
+anything left, and the user checklist if this was the last checkpoint of a window or a phase.
 
 ## Step 4 — Merge (only on the user's explicit yes)
 
-After a phase's last checkpoint, ask: "Merge `<BRANCH>` into main?" On yes, in the main checkout:
+After the last checkpoint of a release window or a phase, ask: "Merge `<BRANCH>` into main?" On yes, in the main checkout:
 `git merge --ff-only <BRANCH>`; if that fails because main moved, `git merge --no-ff <BRANCH>` and,
 on conflicts, stop and report (or, if the user says so, send an Opus subagent to resolve them in the
 worktree by merging main into the branch). Never push. Leave the worktree in place unless the user

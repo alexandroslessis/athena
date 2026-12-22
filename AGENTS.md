@@ -24,7 +24,7 @@ GPUI interface**. One app, one repository:
 - **Use case:** a local coding/agent harness on the user's own machine, talking to an
   OpenAI-compatible endpoint (Ollama, LM Studio, llama.cpp, OpenRouter...). Nothing hosted, no
   server mode, no accounts.
-- **Status:** v0.5.7, released 2026-12-17 (Phase 11's window 1, CP11.1 to CP11.5, came out as v0.5.6 on 2026-12-17; v0.5.7 added Open in default app to the file tree menu; window 2, CP11.6 to CP11.10, is next and takes the next number. v0.5.5 came out on 2026-12-16; 0.5.0, with Phase 9 of the native UI plan, and 0.5.1 came out on 2026-12-10,
+- **Status:** v0.5.7, released 2026-12-17 (Phase 11's window 1, CP11.1 to CP11.5, came out as v0.5.6 on 2026-12-17; v0.5.7 added Open in default app to the file tree menu; windows 2 to 6, CP11.6 to CP11.26, planned as v0.5.8 to v0.5.12, are next. v0.5.5 came out on 2026-12-16; 0.5.0, with Phase 9 of the native UI plan, and 0.5.1 came out on 2026-12-10,
   0.5.2 on 2026-12-11; [CHANGELOG.md](CHANGELOG.md)). Phase 10 (the backlog from real use) is done:
   CP10.1 to CP10.7 shipped in 0.5.4, CP10.8 to CP10.12 in 0.5.5. Windows only.
   GPUI only.

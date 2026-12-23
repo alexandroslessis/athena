@@ -171,25 +171,28 @@ pub(crate) fn flag(row: &Row<'_>, at: usize) -> rusqlite::Result<bool> {
     })
 }
 
+/// A number as milliseconds since the epoch: it is seconds or milliseconds; 0 when it is neither,
+/// or past the year 9999.
+pub(crate) fn number_ms(n: f64) -> i64 {
+    // Milliseconds from 1e11 on (seconds would be past the year 5000).
+    let ms = if n >= 1e11 { n } else { n * 1000. };
+    if ms > 0. && ms <= LATEST_MS as f64 {
+        ms as i64
+    } else {
+        0
+    }
+}
+
 /// A time column as milliseconds since the epoch: seconds or milliseconds as a number, or an
 /// RFC 3339 date; 0 when it says neither, or a time past the year 9999.
 pub(crate) fn time_ms(row: &Row<'_>, at: usize) -> rusqlite::Result<i64> {
-    let number = |n: f64| {
-        // Milliseconds from 1e11 on (seconds would be past the year 5000).
-        let ms = if n >= 1e11 { n } else { n * 1000. };
-        if ms > 0. && ms <= LATEST_MS as f64 {
-            ms as i64
-        } else {
-            0
-        }
-    };
     Ok(match row.get_ref(at)? {
-        ValueRef::Integer(n) => number(n as f64),
-        ValueRef::Real(n) => number(n),
+        ValueRef::Integer(n) => number_ms(n as f64),
+        ValueRef::Real(n) => number_ms(n),
         ValueRef::Text(t) => {
             let text = String::from_utf8_lossy(t);
             let text = text.trim();
-            text.parse::<f64>().map(number).unwrap_or_else(|_| {
+            text.parse::<f64>().map(number_ms).unwrap_or_else(|_| {
                 chrono::DateTime::parse_from_rfc3339(text).map_or(0, |d| d.timestamp_millis())
             })
         }

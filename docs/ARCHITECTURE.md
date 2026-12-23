@@ -124,7 +124,7 @@ core modules under `crates/core/src/`.
 | Right panel: diff, files, finder | `panel/` | `git_review.rs`, `files.rs`, `file_ops.rs`, `project_path.rs`, `open_file.rs` | `panel/*_tests.rs`, `panel/real_tests.rs` |
 | Settings: General to About | `settings/` (`pages.rs`, `spec.rs`, `render.rs`, `backend.rs`) | `config.rs`, `settings.rs`, `providers.rs`, `endpoints.rs`, `aux_models.rs`, `fallback.rs`, `toolsets.rs`, `maintenance.rs`, `archive.rs`, `export.rs` | `settings/tests.rs`, `real_tests.rs` |
 | Settings: Memory, Skills, Staging, Review results | `settings/athena/` | `memory.rs`, `skills.rs`, `staging.rs`, `learning.rs`; `athena_memory`, tools `skills.rs` | `settings/athena/tests.rs` |
-| Settings ▸ General ▸ Import threads | `settings/import.rs`, `model/import.rs` (the run) | `import/` (the sources, a read-only copy of their database, `history.rs`, `imports.json`); runtime `import_session`, store `insert_session` | `settings/tests.rs`, `import/tests.rs` |
+| Settings ▸ General ▸ Import threads | `settings/import.rs`, `model/import.rs` (the run) | `import/` (the sources: `sources.rs`, `opencode/`; a read-only copy of their database, `history.rs`, `imports.json`); runtime `import_session`, store `insert_session` | `settings/tests.rs`, `import/tests.rs` |
 | Settings: Usage | `settings/usage/` | `usage.rs` (reads `Store::usage_rows_since` and the ledger) | `settings/usage/tests.rs` |
 | First run | `onboarding.rs` | `endpoints.rs` | `onboarding/tests.rs` |
 | Palette, keys, themes, text size | `palette.rs`, `keymap.rs`, `theme/`, `design/tokens.rs` | none | `keymap.rs`, `workspace_tests.rs` |

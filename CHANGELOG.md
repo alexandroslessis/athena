@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.5.10
+
+- **Edit a message you sent.** The pencil under a message of yours, between **Retry** and **Copy**,
+  turns it into an editor with everything the message box has (`/`, `@`, attachments). Sending it cuts
+  the conversation there and starts again from the new text, with the model and mode picked now. The
+  files the agent wrote since go back as they were, all or none; when something cannot be undone (a
+  command that ran, a file changed since), Athena names it and asks first. `Esc` leaves the message as
+  it was.
+- **Staged changes survive each other.** Applying one waiting change no longer spoils the others: each
+  is fitted again to the current text and shown with its new diff. One that no longer fits says
+  **Conflict**, and **Adapt** has the model fit it to the current text, as a new change to review.
+  Several changes of one skill are together, with **Review all**, **Apply all** (once every diff is
+  open) and **Discard all**.
+- **Import threads from other apps.** **Settings ▸ General ▸ Import threads** copies your threads from
+  OpenCode (versions 1 and 2, its older folder of files, or a file its export writes) and from two
+  other agents, named there. Pick what to bring in from a list; the threads arrive in **No project** with their
+  titles, dates, thinking and tool calls, and you can go on with them. The other app's files are only
+  read. Risky commands ask in an imported thread, as after reading any text from outside.
+
 ## 0.5.9 (2026-12-23)
 
 - **Skills anywhere in a message.** `/` opens the menu at any word, not only at the start (further in

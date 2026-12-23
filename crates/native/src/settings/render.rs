@@ -1060,6 +1060,10 @@ impl SettingsView {
             )
             .when_some(open_options, |d, list| d.child(list))
             .children(blocks)
+            // A group's rows stand as far from its line as its edge does.
+            .when(spec.apart, |d| {
+                d.child(div().h(px(crate::design::tokens::scale::space(12.))).flex_shrink_0())
+            })
             .children(children)
             .probe()
             .into_any_element()

@@ -560,16 +560,16 @@ enum Part {
 }
 
 /// Something that went with a message.
-struct Attachment {
+pub(super) struct Attachment {
     /// A data or web address, or a file's path; empty when it says none.
-    source: String,
-    name: String,
-    image: bool,
+    pub(super) source: String,
+    pub(super) name: String,
+    pub(super) image: bool,
 }
 
 impl Attachment {
     /// `(base64, type)` of an image kept inside the message, when a provider would take it.
-    fn data_image(&self) -> Option<(String, String)> {
+    pub(super) fn data_image(&self) -> Option<(String, String)> {
         let rest = self.source.strip_prefix("data:")?;
         let (kind, data) = rest.split_once(";base64,")?;
         let fits = self.image && IMAGE_KINDS.contains(&kind) && data.len() <= MAX_IMAGE_CHARS;
@@ -579,7 +579,7 @@ impl Attachment {
     }
 
     /// The attachment as words: a reference to a file that is still here, else its name.
-    fn named(&self, folder: Option<&str>) -> String {
+    pub(super) fn named(&self, folder: Option<&str>) -> String {
         let what = if self.image { "image" } else { "file" };
         let source = self.source.as_str();
         if source.starts_with("http://") || source.starts_with("https://") {

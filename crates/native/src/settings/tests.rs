@@ -1685,9 +1685,17 @@ fn import_threads_reads_the_usual_place_and_imports_what_is_ticked() {
         .apart("import-file", "import-folder")
         .assert();
     assert_eq!(import_calls(&mut rig), ["usual agent"]);
-    // The other app is looked for too.
+    // The other apps are looked for too.
     rig.click("import-source-1");
     assert_eq!(import_calls(&mut rig).last().unwrap(), "usual port");
+    rig.click("import-source-2");
+    assert_eq!(import_calls(&mut rig).last().unwrap(), "usual opencode");
+    rig.layout()
+        .check()
+        .inside("import-source-2", "import")
+        .inside("import-wants", "import")
+        .apart("import-source-1", "import-source-2")
+        .assert();
     rig.click("import-source-0");
     rig.click("import-use-0");
     assert_eq!(

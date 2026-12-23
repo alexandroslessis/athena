@@ -3939,3 +3939,176 @@ changed with the dash of point 9; I looked at that state in both themes. No othe
 3 ignored; `athena_runtime` lib 270, turns 295, 7 ignored; `athena-acp` 92 and 68; `athena_llm` 464, 7 ignored (+ 2 and 5); `athena_agent` 8;
 `athena_memory` 102, 1 ignored; `athena_store` 36; `athena_prompts` 37. The workspace builds; names and docs checks ok. Not run: the live checks,
 `a11y-check.ps1`, a real model, a real database of either source (none was read; the checklist asks the user to).
+
+## CP11.20 — Import threads, part two: OpenCode
+Model: Sonnet 5.6, effort high (subagent)
+
+### What changed
+
+1. **One more source** (`crates/core/src/import/opencode/`, listed in `import::all()`); the frame, the card and the store are CP11.19's.
+   Written from OpenCode's published source; no code copied.
+2. **Four forms** (`mod.rs` says which versions were read): `opencode.db` of OpenCode 1 (`session`, `message`, `part`), of OpenCode 2
+   (`session_v2`, `session_message`, `session_part`), the older `storage` folder of JSON files, and the file `opencode export` writes
+   (either version). A database is copied and only the copy opened (`sqlite::open_copy`); the JSON forms are read, never written.
+3. **What arrives:** text, thinking, tool calls with their results, attached files and pictures, title, dates, model, folder. A thread
+   with a parent is a subagent's and unticked. What OpenCode compacted stays for the reader and the model gets the summary; what was
+   reverted is left out. Parts of unknown kinds are left out and counted.
+4. **What cannot be read** says so and names `opencode export <id>` / `opencode session export <id>`.
+5. **Usual places:** `$XDG_DATA_HOME/opencode` and `~/.local/share/opencode` (`opencode*.db`, else `storage`); none under `ATHENA_HOME`.
+6. Smaller: `sources::Attachment` is shared, `sqlite::number_ms` split out of `time_ms`, `athena_core` now names `url` (already in the lock file).
+
+### Tests
+
+- `athena_core` `import::opencode` (9, `import/tests/of_opencode.rs`), all on made-up data: a whole thread of version 1 and a turn
+  after it against the mock provider; compacted and undone; a version 2 database and a turn; the storage folder; both export shapes
+  (one UTF-16); unreadable forms (also version 2 threads kept some later way) point to the export; an early schema says what it lacks;
+  the source's files unchanged while another connection holds it; the usual places.
+- `athena`: the settings card's test also picks the third source. Gallery story `settings-import` unchanged.
+- Docs: user guide (`importing-threads.md`), FEATURES, GAPS 3.28.
+
+Results (`CARGO_TARGET_DIR=target/claude`, `--locked`): `athena_core` 427 passed, 2 ignored; `athena` 1211 passed, 5 ignored (in
+`check.ps1`); `cargo build --workspace` ok. `check.ps1`: build, tests, names and docs ok; it ends as failed for the snapshots below only.
+The other crates' tests were not rerun (not changed).
+
+### Snapshot differences (not accepted)
+
+Two, both `settings-import-t3`: the first card has a third button, OpenCode. I looked at the light image and the dark diff: nothing else moved.
+
+- `target/claude/snapshots/settings-import-t3-light.diff.png`, `target/claude/snapshots/settings-import-t3-light.actual.png`
+- `target/claude/snapshots/settings-import-t3-dark.diff.png`, `target/claude/snapshots/settings-import-t3-dark.actual.png`
+
+### For the reviewer
+
+- **Versions read:** `anomalyco/opencode` v2.6.7 and v1.19.6, the JSON layout at v1.3.0. The pages came through a fetch tool that
+  summarises, so field names are worth a second look, above all version 2's: `session_part`'s shape, how `data` keeps times, and the
+  compaction's `metadata.keepID`.
+- **Nothing was tried on data OpenCode wrote** (none was read). Not tried: all four forms, the usual place on Windows, the export
+  commands, the size of a real history.
+- **Beyond the plan:** OpenCode 2's tables. The plan names `session`, `message`, `part`; version 2 is current, writes its own tables
+  into the same file and leaves version 1's as they were, so the plan's three alone would show old threads only.
+- **Which tables win** (`db.rs`): version 2's when they hold messages, plus version 1 threads that are not there and are newer than the
+  newest of version 2's. A migration that stopped half way could leave older version 1 threads unlisted.
+- **To confirm: compacted messages** stay in the thread for the reader; CP11.19's sources leave them out.
+- **Pruned tool output is kept in full**, so the first turn of a long imported thread may compress at once.
+- A failed reply of version 1 is kept from the model; a failed reply of version 2 is sent.
+- **Not read:** pictures in version 2's blob store and its `media:` references (named in the text), the oldest
+  `project/<name>/storage` layout, a database moved with `OPENCODE_DB` (pick the file).
+- The JSON forms are read in place, not copied: a file half-written by a running OpenCode is counted as unreadable.
+- **This machine:** C: ran out of space (0 bytes) during the first `check.ps1`. I deleted this worktree's
+  `target/claude/debug/incremental` (140 GB of compile cache) and one half-written `.pdb` the failed link left (LNK1140 until then).
+  `target/claude` is still large (`deps` alone 68 GB).
+- I ran `cargo fmt --all` once by mistake and put back every file that was not mine with `git checkout`. With rustfmt 1.9.0 a few
+  hundred files of the branch differ, and `cargo clippy` stops on older `redundant_clone` findings in `athena_tools`; both left alone.
+- Not run: `a11y-check.ps1`, the live checks, a real model, the app itself.
+
+### Checklist for the user
+
+1. **Settings ▸ General ▸ Import threads ▸ Import…**, choose **OpenCode**. **Use** the found place, or **Choose a file…** / **Choose a
+   folder…**.
+2. The list shows your threads with titles, dates, message counts and folders; subagent and archived ones are unticked.
+3. **Import**, then open one: your messages, the answers, thinking and tool cards read as in OpenCode.
+4. Send a message in it: the model answers knowing the earlier ones (pick another model first if the old one is gone).
+5. In a terminal (Command Prompt), `opencode export <id> > thread.json` (OpenCode 2: `opencode session export <id> > thread.json`),
+   then **Choose a file…** and pick it: the thread is listed.
+6. Import from the same place again: what came in says **Imported** and is unticked.
+7. OpenCode still opens and shows everything as before.
+
+### Visual check (Sonnet 5.6)
+
+The two new differences:
+
+- `settings-import-t3-light`: expected — only the first card differs: a third button, OpenCode, after the other two (same size, spacing and outline style); nothing else moved.
+- `settings-import-t3-dark`: expected — the same, readable on the dark surface.
+
+The window's screens (the last-checkpoint pass; `settings-import-t3` was looked at in its newer `.actual.png`, its five other states unchanged):
+
+- `thread-edit-t3-light`: expected — six states aligned at the right edge with the bubbles; focus and dashed borders, X and Return, attachments, chips, question box and slash menu unclipped; later rows dimmed. Attachments and the question box are inset 8 px, the text 13.5 px: slight, not a fault.
+- `thread-edit-t3-dark`: expected — same as light; dashed border and dimmed rows visible.
+- `thread-timeline-t3-light`: expected — pencil evenly spaced between Retry and Copy (fourth state); other states as before.
+- `thread-timeline-t3-dark`: expected — same as light.
+- `thread-skills-t3-light`: expected — same footer with the pencil; skill chips unchanged.
+- `thread-skills-t3-dark`: expected — same as light.
+- `athena-staging-t3-light`: unexpected — the `same-skill` group (fourth state): the header's "3 changes to this skill, oldest first" sits on the first child row's divider with no space below it (rows have 12 px). `settings/render.rs` puts `children` directly after the row's main line; the padding is only around both. All other states are fine.
+- `athena-staging-t3-dark`: unexpected — the same missing space under the group header (fourth state); colours and badges are fine.
+- `settings-t3-light`: expected — only the first panel changed in this window: the Import threads row under Show threads as tabs, spaced and aligned like the rows above.
+- `settings-t3-dark`: expected — same as light.
+
+t3code: the editor's and the import card's headers name none; the staging page follows only its settings layout.
+
+### Review (Opus 5.6)
+
+I read OpenCode's source itself this time (raw files of `v2.6.7` and `v1.19.6`, not a summary): `session/sql.ts`, `history.ts`, `to-llm-message.ts`,
+`session-legacy.ts`, `v1-migration.bun.ts`, and version 1's `v1/session.ts` and `filterCompacted`. The table and field names the import uses are right,
+version 2's `session_part` and `metadata.keepID` included.
+
+**The review focus.** Nothing is written to the source: a database goes through CP11.19's `open_copy`, the JSON forms are only opened to read. Every
+thread is tainted, OpenCode's `system` text is dropped, and `history::settle` closes every call. A parent is only looked at for being there, so a
+cycle of parents cannot loop. JSON nested too deep fails to parse and is counted.
+
+Found and fixed, each with a test unless said:
+
+1. **Words of a version 2 reply were lost** when an older build had written into the message after its parts got rows of their own. OpenCode reads the
+   rows, then the message's own content; so does the import now.
+2. **Version 1 threads that version 2 had not moved yet were missing without a word.** It moves them one at a time and keeps its place in `kv`; those
+   still waiting are listed now.
+3. **The model got what OpenCode would not send:** the half reply of a failed version 2 request (now only up to its last call that ran), a background
+   command's output, a provider's own compaction taken for a summary (it hid the messages before it), and a version 1 reply stopped while it was only
+   thinking (no test). And it lacked the latest messages an early version 2 compaction kept beside its summary.
+4. **Links inside the `storage` folder were followed**, so a crafted folder could bring in JSON from elsewhere, or from a network share. Not any more.
+5. **A thread's file that does not read was only in the log.** It is listed by its id, and importing it says why.
+6. **Memory:** a thread of more than 500 MB is refused before it is read (tested for the exported file only), an export is not copied to be decoded, and
+   the title of an unnamed thread is made from its first 20 messages, not from all of them.
+7. **An export or database whose messages are all of unknown kinds** looked empty; it is refused as unreadable (tested for the export).
+8. **Staging (CP11.18), from the visual check:** the group's line now has 12 px under it (`RowSpec::members`, `apart`; asserted). A first fix for every row with
+   rows under it also moved the Memory, Models and welcome editors, so it is for groups only.
+
+**Judged:** *`session_v2`:* right to read it, and needed: version 2 moves the old threads there and goes on in it, so the plan's three tables alone would
+give stale threads. *Compacted messages kept for the reader:* right, OpenCode shows them too. *`url`:* already in the lock file through other crates;
+the only change there is the one line under `athena_core`, and it decodes `file:` addresses.
+
+**The formatting accident:** the diff holds only this checkpoint's files. I fell into it too (`cargo fmt -p athena_core`, as docs/CONVENTIONS.md says,
+rewrites 39 other files with rustfmt 1.9.0); they were clean before and are put back. The guide now warns.
+
+Left as it is: how a thread too large, or in a database whose kinds are all unknown, reads on the screen was not looked at; the JSON forms are read in
+place while OpenCode may be writing.
+
+**Snapshots accepted:** `settings-import-t3` (light and dark: the third button, as the visual check says) and `athena-staging-t3` (light and dark, after
+point 8; I looked at the group in both themes: the line stands clear of the first change, nothing else moved). `thread-navigator-t3-dark` and `welcome-t3-dark` were
+rewritten by the update without a reported difference and are put back.
+
+**Results** (`CARGO_TARGET_DIR=target/claude`, `--locked`): `athena` 1211 passed, 5 ignored; `athena_core` 430, 2 ignored; `athena_tools` 495, 3 ignored;
+`athena_runtime` lib 270, turns 295, 7 ignored; `athena-acp` 92 and 68; `athena_llm` 464, 7 ignored (+ 2 and 5); `athena_agent` 8; `athena_memory`
+102, 1 ignored; `athena_store` 36; `athena_prompts` 37; `athena_testdir` 5. The workspace builds; names and docs checks ok. Two known flaky tests failed
+once each and passed in a full rerun of their crate: `usage_counts_generation_speed_and_the_quota` and
+`a_model_and_a_mode_picked_during_a_turn_apply_from_the_next_turn_on_a_real_core` (also 5 of 5 alone). Not run: the live checks, `a11y-check.ps1`, a real
+model, any data OpenCode wrote.
+
+## Window 4 (v0.5.10): checklist for the user
+
+Start the new build (`target/release` after the merge, or the installer once released). Use a scratch project for 1 to 5.
+
+1. Ask for a file `a.txt` with "one", then for "two" in it. Point at your second message and press the **pencil** (between **Retry** and **Copy**): it is an
+   editor and the rows below are dimmed. `Esc`: everything as before.
+2. Press it again, ask for "three" instead, `Enter`: a line says that 1 file was put back, the later messages go, and the turn starts from "one".
+3. Change `a.txt` in another program, then edit that message again: a question names the file. **Keep editing**: nothing changed. **Send anyway**: the
+   thread starts again there and your file is as you left it.
+4. Have the agent run a command, then edit the message before it: the question names the command.
+5. While a turn runs, point at a message: the pencil is grey and says why.
+6. Have the agent read a web page and then change two paragraphs of one of your skills, in two calls. **Settings ▸ Staging**: one row with the skill's
+   name, "2 changes to this skill, oldest first", and the two changes under it with space between.
+7. **Review** and **Apply** the first: the second is still there and still applies.
+8. Make two such changes again: **Review all**, then **Apply all**: "Applied 2 changes."
+9. With one change waiting, edit the same sentence yourself in **Settings ▸ Skills**: Staging says **Conflict**, without **Apply**. Press **Adapt**: a new
+   change with the badge **Adapted** and its diff open; the skill has not changed yet.
+10. **Settings ▸ General ▸ Import threads ▸ Import…**: choose the first app, then **Use** a found place or **Choose a file…** and pick your real
+    database. Titles, dates, message counts and folders look right; archived and subagent threads are unticked. No part of the import was tried
+    on real files, so this step and the next two matter most.
+11. The same with the second app and your real file.
+12. The same with **OpenCode**, if you have threads there (`%USERPROFILE%\.local\share\opencode`). Also one exported thread: in Command Prompt,
+    `opencode export <id> > thread.json` (OpenCode 2: `opencode session export <id> > thread.json`), then **Choose a file…**.
+13. Tick a few and press **Import**. They are under **No project** with their old dates. Open one: messages, thinking and tool cards read well. If the card
+    says that parts were left out, or "Not in this database", send me those words.
+14. Send a message in an imported thread (pick a model first if the old one is gone): the answer knows the earlier messages.
+15. Import from the same file again: what came in says **Imported** and is unticked.
+16. Start a large import and press **Cancel import**: the threads that came in are whole.
+17. The other apps still open and show everything as before.

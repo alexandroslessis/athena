@@ -1,11 +1,13 @@
 //! Import threads (CP11.19): conversations another app stored, copied into Athena from
 //! Settings ▸ General ▸ Import threads. Each app is a [`Source`] (what it is, where it is looked
 //! for, how it is opened) whose [`Importer`] lists the threads there and reads one of them whole
-//! into Athena's own [`Message`]s. `sources.rs` holds the sources, `sqlite.rs` reads a copy of a
-//! database, `history.rs` makes a history a provider accepts, `record.rs` remembers what came in.
+//! into Athena's own [`Message`]s. `sources.rs` and `opencode/` (CP11.20) hold the sources,
+//! `sqlite.rs` reads a copy of a database, `history.rs` makes a history a provider accepts,
+//! `record.rs` remembers what came in.
 //!
 //! The source is never written: a database is copied, with its `-wal` file, into a folder under
-//! the data folder, the copy is opened read-only, and the folder goes afterwards. What is read is
+//! the data folder, the copy is opened read-only, and the folder goes afterwards (files of JSON
+//! are read as they are). What is read is
 //! data. None of it is run, followed or made a setting; the other app's system prompt is dropped
 //! (the thread gets Athena's), and the folder it names is only written down.
 //!
@@ -30,6 +32,7 @@
 //! Ours: t3code imports no threads.
 
 mod history;
+mod opencode;
 mod record;
 mod sources;
 mod sqlite;
@@ -138,6 +141,8 @@ pub struct Places {
     pub home: Option<PathBuf>,
     /// The folder a source's own environment variable names.
     pub named: Option<PathBuf>,
+    /// `XDG_DATA_HOME`.
+    pub data_home: Option<PathBuf>,
 }
 
 impl Places {
@@ -155,6 +160,9 @@ impl Places {
             roaming: dirs::data_dir(),
             home: dirs::home_dir(),
             named: sources::named_by_environment(),
+            data_home: std::env::var_os("XDG_DATA_HOME")
+                .filter(|h| !h.is_empty())
+                .map(PathBuf::from),
         }
     }
 
@@ -165,13 +173,14 @@ impl Places {
             roaming: Some(root.join("roaming")),
             home: Some(root.join("home")),
             named: None,
+            data_home: None,
         }
     }
 }
 
 /// The sources, in the order the screen offers them.
 fn all() -> &'static [&'static dyn Source] {
-    &[&sources::Agent, &sources::Port]
+    &[&sources::Agent, &sources::Port, &opencode::OpenCode]
 }
 
 /// What the screen offers to import from.

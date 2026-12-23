@@ -46,6 +46,8 @@ serde_json.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 uuid = { workspace = true, features = ["v4"] }
+# A `file:` address in an imported message (`import/opencode/`).
+url.workspace = true
 
 # The editors installed on this machine (`editors.rs` reads the registry): the workspace's `windows`.
 [target.'cfg(windows)'.dependencies]

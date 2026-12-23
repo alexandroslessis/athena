@@ -619,6 +619,7 @@ dependencies = [
  "tokio",
  "toml 0.9.8",
  "tracing",
+ "url",
  "uuid",
  "windows 0.62.2",
  "wiremock",

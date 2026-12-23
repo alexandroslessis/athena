@@ -72,7 +72,9 @@ A module that holds several submodules lists them in a table in its header (see
 
 - The crates are **rustfmt-clean** with default settings. Run `cargo fmt -p <crate>` for each
   crate you changed before committing (the package names are in AGENTS.md, "Commands"), and check
-  with `cargo fmt -p <crate> -- --check`.
+  with `cargo fmt -p <crate> -- --check`. **Not true at the moment (2026-12-23):** with rustfmt 1.9.0
+  a few hundred files differ (39 in `athena_core` alone), so even `cargo fmt -p` rewrites files you did
+  not touch. Look at `git status` afterwards and put back those that were clean before.
 - Don't run a bare `cargo fmt` or `cargo fmt --all`: it reformats crates you did not touch and
   buries your change in noise.
 - A formatting-only change is its own commit; never mix it into a feature commit.

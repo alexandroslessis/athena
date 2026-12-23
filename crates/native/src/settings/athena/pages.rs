@@ -981,7 +981,7 @@ fn staged_skill(ctx: &Ctx, id: &str, items: &[&Staged]) -> RowSpec {
         } else {
             format!("{count} · {}", first.project)
         })
-        .children(items.iter().map(|s| staged_row(ctx, s)).collect());
+        .members(items.iter().map(|s| staged_row(ctx, s)).collect());
     // Everything is applied under its diff, together as one by one.
     row.buttons(if all_open {
         vec![

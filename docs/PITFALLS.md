@@ -2009,6 +2009,16 @@ The editor agent (`crates/acp`, `athena-acp.exe`, [docs/acp/](acp/README.md)):
   keeps its place before the default is saved. `Core::apply_pending_route` returns whether it moved
   the session; the caller announces it.
 
+## OpenCode's database (`crates/core/src/import/opencode/`, CP11.20)
+
+- `session`, `message` and `part` can be there and be stale: OpenCode 2 writes `session_v2`,
+  `session_message` and `session_part` into the same file and never deletes version 1's rows. It moves
+  the old threads one at a time, from the largest id down; `kv`'s `migration.v1-v2` says how far it is.
+- A version 2 reply's content is its `session_part` rows **followed by** what is in the message itself.
+- What OpenCode sends its model is less than what it shows (failed replies, background commands, a
+  provider's own compaction). Read `session/runner/to-llm-message.ts` and `session/history.ts` of
+  the version at hand before changing who sees what.
+
 ## The model catalog (`crates/llm/src/canonical/`)
 
 - **It is a trimmed copy.** `data/canonical_models.json` holds 1,371 rows of 27 catalog providers (the script lists 32 names; `mistral`, `qwen`, `meta-llama`, `amazon` and

@@ -18,6 +18,9 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 use super::*;
 use crate::turns::{SubmitTurn, TurnHooks, TurnSettings};
 
+/// OpenCode's forms (CP11.20).
+mod of_opencode;
+
 /// The sources' ids, in the order the screen offers them.
 const AGENT: &str = "agent";
 const PORT: &str = "port";
@@ -1124,10 +1127,8 @@ impl TurnHooks for Plain {
     }
 }
 
-/// A turn after an import: what the provider gets is Athena's prompt and a history in which each
-/// call has its result.
-#[tokio::test(flavor = "multi_thread")]
-async fn an_imported_thread_goes_on() {
+/// A provider that answers every turn with "going on".
+async fn mock_provider() -> MockServer {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path("/v1/models"))
@@ -1145,15 +1146,18 @@ async fn an_imported_thread_goes_on() {
         ))
         .mount(&server)
         .await;
-    let fx = fixture_at(&format!("{}/v1", server.uri()));
-    let db = agent_database(fx.other.path(), fx.other.path());
-    let (record, _) = fx.one(AGENT, &db, "talk");
+    server
+}
+
+/// Sends "and now?" in the thread `id` and returns the messages the provider got, after checking
+/// that it got Athena's prompt and that every call in them has its result.
+async fn turn_after(fx: &Fixture, server: &MockServer, id: &str) -> Vec<Value> {
     let core = fx.core.clone();
-    let id = record.id.clone();
+    let session = id.to_string();
     let hooks = Arc::new(Plain(core.clone()));
     tokio::task::spawn_blocking(move || {
         core.submit(
-            &id,
+            &session,
             SubmitTurn {
                 text: "and now?".into(),
                 ..Default::default()
@@ -1165,14 +1169,14 @@ async fn an_imported_thread_goes_on() {
     .unwrap()
     .unwrap();
     let started = Instant::now();
-    while fx.core.is_live(&record.id) || fx.core.runtime().is_running(&record.id) {
+    while fx.core.is_live(id) || fx.core.runtime().is_running(id) {
         assert!(
             started.elapsed() < Duration::from_secs(60),
             "the turn hangs"
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    let (_, messages) = fx.stored(&record.id);
+    let (_, messages) = fx.stored(id);
     assert_eq!(texts(&messages).last().unwrap(), "going on");
     assert_eq!(messages.last().unwrap().role, Role::Assistant);
 
@@ -1191,8 +1195,6 @@ async fn an_imported_thread_goes_on() {
         })
         .expect("the turn's request");
     assert_eq!(sent[0]["role"], "system");
-    let system = sent[0]["content"].to_string();
-    assert!(!system.contains("somebody else"), "{system}");
     // Every call is answered by the tool messages right after it, and nothing answers nothing.
     let mut open: Vec<String> = Vec::new();
     for message in &sent[1..] {
@@ -1208,6 +1210,20 @@ async fn an_imported_thread_goes_on() {
         }
     }
     assert!(open.is_empty());
+    sent
+}
+
+/// A turn after an import: what the provider gets is Athena's prompt and a history in which each
+/// call has its result.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_imported_thread_goes_on() {
+    let server = mock_provider().await;
+    let fx = fixture_at(&format!("{}/v1", server.uri()));
+    let db = agent_database(fx.other.path(), fx.other.path());
+    let (record, _) = fx.one(AGENT, &db, "talk");
+    let sent = turn_after(&fx, &server, &record.id).await;
+    let system = sent[0]["content"].to_string();
+    assert!(!system.contains("somebody else"), "{system}");
     let whole = Value::Array(sent).to_string();
     assert!(whole.contains("call_2") && whole.contains(history::NO_RESULT));
     assert!(whole.contains("earlier we read the parser"));

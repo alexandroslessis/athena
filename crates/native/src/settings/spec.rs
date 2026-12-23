@@ -250,6 +250,9 @@ pub struct RowSpec {
     pub control: Control,
     /// Rows nested under this one (an endpoint's form), drawn under it inside the same group.
     pub children: Vec<RowSpec>,
+    /// The children stand apart from this row's own line: it names a group of them (the staged
+    /// changes of one skill), it is not the first line of a form.
+    pub apart: bool,
     /// Full-width content under the title line.
     pub blocks: Vec<Block>,
     /// More words the search matches.
@@ -268,6 +271,7 @@ impl RowSpec {
             badges: Vec::new(),
             control: Control::None,
             children: Vec::new(),
+            apart: false,
             blocks: Vec::new(),
             keywords: String::new(),
         }
@@ -313,6 +317,12 @@ impl RowSpec {
     pub fn children(mut self, rows: Vec<RowSpec>) -> Self {
         self.children = rows;
         self
+    }
+
+    /// [`RowSpec::children`], apart from this row's own line.
+    pub fn members(mut self, rows: Vec<RowSpec>) -> Self {
+        self.apart = true;
+        self.children(rows)
     }
 
     pub fn block(mut self, block: Block) -> Self {

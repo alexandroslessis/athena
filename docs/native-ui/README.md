@@ -18,7 +18,8 @@ a context window per model) and **v0.5.2** on 2026-12-11 (scrolling, the diff di
 default, editor detection, menus, turn notifications, the Delta theme; see
 [CHANGELOG.md](../../CHANGELOG.md)). Phase 10 (the backlog from real use) shipped as v0.5.4 and
 v0.5.5; Phase 11's first window (CP11.1 to CP11.5) shipped in v0.5.6, its second (CP11.6 to CP11.10)
-in v0.5.8, and its third (CP11.11 to CP11.16) came out as v0.5.9 (2026-12-23).
+in v0.5.8, and its third (CP11.11 to CP11.16) came out as v0.5.9 (2026-12-23);
+its fourth (CP11.17 to CP11.20) is built for v0.5.10 (2026-12-23).
 
 ## The goal
 

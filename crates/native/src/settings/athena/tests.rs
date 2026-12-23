@@ -587,6 +587,10 @@ fn changes_of_one_skill_are_together_and_apply_all_waits_for_every_diff() {
                 .inside(&format!("diff:block:{id}:0"), &format!("row:{id}"));
         }
         check.assert();
+        // The first change does not touch the group's own line.
+        let line = layout.bounds(&format!("main:{SAME_SKILL}"));
+        let first = layout.bounds(&format!("row:{}", ids[0]));
+        assert_eq!(f32::from(first.top() - line.bottom()), crate::design::tokens::scale::space(12.));
     }
 }
 

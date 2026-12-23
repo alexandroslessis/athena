@@ -72,6 +72,19 @@ pub enum CoreEvent {
         text: String,
         is_error: bool,
     },
+    /// A queued prompt joined the running turn (its Steer switch, CP11.13): the user's message
+    /// of `admission_id` is now in the conversation, after the last tool results. Comes before
+    /// any [`CoreEvent::SkillsLoaded`] of the same message.
+    SteerDelivered {
+        session_id: String,
+        admission_id: String,
+        /// The prompt as typed.
+        text: String,
+        /// The skills of it that are chips.
+        skills: Vec<String>,
+        /// The stored message's id: a history read meanwhile may hold it already.
+        message_id: Option<String>,
+    },
     /// Skills' text entered the conversation (CP11.12): attached to a message or named in it,
     /// or read by the agent's `skill_view`. One event per message or result that brought them.
     SkillsLoaded {
@@ -116,7 +129,7 @@ pub enum CoreEvent {
         admission_id: String,
         error: String,
     },
-    /// The session's turn and every prompt queued behind it are done.
+    /// The session's turn and every prompt queued behind it are done (or wait after a Stop).
     Idle { session_id: String },
     /// A `delegate_task` child's activity: `kind` is `start`, `tool`, `thinking`, `progress` or
     /// `complete`; `payload` is the `SubagentEventPayload` (the runtime builds it).
@@ -180,6 +193,7 @@ impl CoreEvent {
             | CoreEvent::ToolStarted { session_id, .. }
             | CoreEvent::ToolProgress { session_id, .. }
             | CoreEvent::ToolCompleted { session_id, .. }
+            | CoreEvent::SteerDelivered { session_id, .. }
             | CoreEvent::SkillsLoaded { session_id, .. }
             | CoreEvent::Status { session_id, .. }
             | CoreEvent::Usage { session_id, .. }

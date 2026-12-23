@@ -130,6 +130,11 @@ pub struct QueuedItem {
     /// Already on screen as a message (a redirect, a steer the turn missed): the queue lists
     /// no card for it.
     pub shown: bool,
+    /// Its Steer switch: on, it goes in at the agent's next step; off, it waits for the turn to
+    /// end. Only the front of the queue goes in early.
+    pub steer: bool,
+    /// Whether it may go in early at all (a `/review` is a turn of its own: no switch).
+    pub can_steer: bool,
 }
 
 impl QueuedItem {
@@ -144,8 +149,13 @@ impl QueuedItem {
 pub enum QueueOp {
     /// Take a prompt out.
     Remove(String),
-    /// Run it now, inside the running turn ("Send now").
-    Steer(String),
+    /// Stop the running turn and run it now ("Send now").
+    SendNow(String),
+    /// Turn its Steer switch on or off.
+    SetSteer {
+        id: String,
+        on: bool,
+    },
     /// Replace its text: the edit goes to the back of the queue as a new admission, `new_id`
     /// (the composer names it, so the thread shows its row when its turn starts). `text` is what
     /// is sent: the skills it names are loaded into it already.
@@ -612,6 +622,8 @@ mod tests {
             text: id.into(),
             skills: Vec::new(),
             shown: false,
+            steer: false,
+            can_steer: true,
         }
     }
 

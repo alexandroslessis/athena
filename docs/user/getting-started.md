@@ -85,9 +85,17 @@ A thread is one conversation with the agent, in one folder.
 5. While it works you can type the next message: `Enter` queues it for after the turn, and
    `Ctrl+Enter` sends it into the running turn at once. The red square button (**Stop generating**)
    stops the turn.
-   A queued message waits above the message box with **Send now**, **Edit** and **Remove from
-   queue**; a long one is folded at ten lines like a sent message, and **Show more** shows it
-   whole (**Show less** folds it again).
+   A queued message waits above the message box with **Steer**, **Send now**, **Edit** and
+   **Remove from queue**. It shows two lines, then an ellipsis; click it to read all of it, and
+   click again to fold it.
+   **Steer** on sends the message into the running turn at the agent's next step, without
+   stopping it (off, the message waits for the turn to end), while **Send now** stops the turn
+   and runs the message at once. Order is kept: only the first queued message can go in early.
+   **Steer queued messages by default** in **Settings ▸ General** sets how the switch starts.
+   **Stop** also holds the queue back: what is queued stays there until you send or queue
+   another message, or press **Send now** on one. A line above the queue says that it waits.
+   If a queued message is sent while you are editing it, it goes as it was, and your edit stays in
+   the message box as a new message.
 
 ## Find your way around
 

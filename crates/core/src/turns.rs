@@ -1,7 +1,7 @@
 //! A prompt and the turn it starts: [`Core::submit`] runs the prompt now, or queues it behind the
 //! session's running turn; the turn's loop streams its events ([`CoreEvent`]s), its end, its title
-//! and the next queued prompt. The queue panel's operations (list, remove, steer into the running
-//! turn, replace, redirect) are here too, and `/compact` ([`Core::compact_session`]): the
+//! and the next queued prompt. The queue panel's operations (list, remove, the Steer switch,
+//! send now, replace, redirect) are here too, and `/compact` ([`Core::compact_session`]): the
 //! runtime's compression run through the same loop, so a front end shows it as a turn without
 //! knowing anything new.
 //!
@@ -15,12 +15,24 @@
 //!
 //! The queue is the session actor's (`PageState::queue`, a list of JSON values in the runtime):
 //! each item is a [`SubmitTurn`] written with serde under the page's field names
-//! (`submission_id`, `text`, `shown`), which is what the actor looks prompts up by.
+//! (`submission_id`, `text`, `shown`, `steer`), which is what the actor looks prompts up by.
+//!
+//! When a queued prompt runs (CP11.13, as Zed's queue):
+//!
+//! - **Steer** on, and at the front: at the running turn's next step, after a batch of tool
+//!   results (the runtime's `queued_steer`). Off, or behind another: as the next turn.
+//! - **Send now** ([`Core::send_now`]): the running turn is stopped and the prompt starts.
+//! - **Stop** ([`Core::stop`]): the queue waits, until the user sends or queues a prompt or
+//!   presses "Send now" on one.
+//!
+//! A prompt leaves the queue in one command of the session's actor, into one of these, so it is
+//! never sent twice; until then it stays there, so a turn that ends or fails loses none.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use athena_agent::events::AgentEvent;
+use athena_runtime::session_actor::Promoted;
 use athena_llm::conversation::message::{Message, MessageErrorKind};
 use athena_runtime::{ProviderConfig, RuntimeEvent, TurnOptions, TurnStatus};
 use athena_store::SessionRecord;
@@ -65,6 +77,11 @@ pub struct SubmitTurn {
     /// panel lists no card for it.
     #[serde(default)]
     pub shown: bool,
+    /// Queued: goes in at the running turn's next step instead of waiting for it to end (the
+    /// queue's "Steer" switch). `None` until it is queued, when the setting
+    /// `queue.steer_by_default` decides. A `/review` never does: it is a turn of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub steer: Option<bool>,
     /// The front end releases the turn's events itself, once it has answered the request
     /// ([`TurnHooks::gate`]; the page's admission receipt goes out first).
     #[serde(skip)]
@@ -235,6 +252,23 @@ impl Core {
         turn: SubmitTurn,
         hooks: Arc<dyn TurnHooks>,
     ) -> Result<Submitted, SubmitError> {
+        // The user is back: a queue that waited after a Stop runs again.
+        if !turn.shown
+            && let Some(handle) = self.runtime.existing_session_handle(session_id)
+            && let Err(error) = handle.resume_queue()
+        {
+            tracing::warn!("resuming {session_id}'s queue: {error}");
+        }
+        self.submit_as_is(session_id, turn, hooks)
+    }
+
+    /// [`Self::submit`] for a prompt the user is not sending now (a queued one's turn has come).
+    fn submit_as_is(
+        self: &Arc<Self>,
+        session_id: &str,
+        turn: SubmitTurn,
+        hooks: Arc<dyn TurnHooks>,
+    ) -> Result<Submitted, SubmitError> {
         let id = session_id.to_string();
         let admission_id = turn
             .admission_id
@@ -340,6 +374,12 @@ impl Core {
             .then(|| hooks.gate(&admission_id))
             .flatten();
         self.set_live(&id, true);
+        // A Stop or a "Send now" as this queued prompt was starting stops it now.
+        if let Some(handle) = self.runtime.existing_session_handle(&id)
+            && let Err(error) = handle.started(&admission_id)
+        {
+            tracing::warn!("{id}'s turn has started: {error}");
+        }
         let run = TurnRun {
             core: self.clone(),
             hooks,
@@ -608,11 +648,17 @@ impl Core {
         handle.page().queue.iter().filter_map(from_queue).collect()
     }
 
-    /// Whether prompts wait behind the session's turn.
-    pub fn has_queued(&self, session_id: &str) -> bool {
-        self.runtime
+    /// A turn ended: whether a queued prompt is to run (none while the queue waits after a
+    /// Stop). When none is, the session is no longer live and says it is idle. Blocking.
+    fn settle(&self, session_id: &str, hooks: &dyn TurnHooks) -> bool {
+        let more = self
+            .runtime
             .existing_session_handle(session_id)
-            .is_some_and(|handle| !handle.page().queue.is_empty())
+            .is_some_and(|handle| handle.settle().unwrap_or(false));
+        if !more {
+            self.idle(session_id, hooks);
+        }
+        more
     }
 
     /// Queues a prompt behind the running turn (at the front for a redirect or a steer the turn
@@ -644,6 +690,14 @@ impl Core {
             .clone()
             .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
         turn.admission_id = Some(admission.clone());
+        // Read as the prompt is queued: the setting is the switch's starting position.
+        turn.steer = Some(if can_steer(&turn.text) {
+            turn.steer.unwrap_or_else(|| {
+                !turn.shown && self.config.value("queue.steer_by_default") == true
+            })
+        } else {
+            false
+        });
         let item = serde_json::to_value(&turn).unwrap_or_default();
         let queued = self
             .runtime
@@ -682,29 +736,72 @@ impl Core {
         taken
     }
 
-    /// Moves a queued prompt into the running turn as a steer. `Err(SteerQueued::Idle)` when no
-    /// turn runs, `Err(SteerQueued::Started)` when the prompt is no longer queued. Blocking.
-    pub fn steer_queued(
+    /// Sets a queued prompt's Steer switch ([`SubmitTurn::steer`]); `false` when it is no longer
+    /// queued, or can't go in early. Blocking.
+    pub fn set_queued_steer(
         &self,
         session_id: &str,
         admission_id: &str,
+        steer: bool,
         hooks: &dyn TurnHooks,
-    ) -> Result<(), SteerQueued> {
-        if !self.runtime.is_running(session_id) {
-            return Err(SteerQueued::Idle);
+    ) -> bool {
+        let allowed = !steer
+            || self.queue(session_id).iter().any(|turn| {
+                turn.admission_id.as_deref() == Some(admission_id) && can_steer(&turn.text)
+            });
+        let set = allowed
+            && self
+                .runtime
+                .existing_session_handle(session_id)
+                .is_some_and(|handle| {
+                    handle.set_queued_steer(admission_id, steer).unwrap_or(false)
+                });
+        if set {
+            self.queue_changed(session_id, hooks);
         }
-        let queued = self
-            .remove_queued(session_id, admission_id, hooks)
-            .ok_or(SteerQueued::Started)?;
-        if !self.runtime.steer(session_id, &queued.text) {
-            // The turn ended in between: it runs next after all.
-            self.enqueue(session_id, queued, true, hooks);
+        set
+    }
+
+    /// "Send now": the queued prompt runs as the next turn at once, ahead of the others; a
+    /// running turn, or a queued prompt just starting one, is stopped (its open questions close;
+    /// an approval is denied) and the rest of the queue keeps running. `Ok(false)` when the prompt is no longer queued. A prompt that
+    /// can't start stays queued, at the front. Blocking.
+    pub fn send_now(
+        self: &Arc<Self>,
+        session_id: &str,
+        admission_id: &str,
+        hooks: Arc<dyn TurnHooks>,
+    ) -> Result<bool, SubmitError> {
+        let Some(handle) = self.runtime.existing_session_handle(session_id) else {
+            return Ok(false);
+        };
+        let promoted = handle
+            .promote_queued(admission_id)
+            .map_err(|e| SubmitError::Failed(e.to_string()))?;
+        let Some(promoted) = promoted else {
+            return Ok(false);
+        };
+        hooks.follow(session_id);
+        if promoted == Promoted::Next {
+            // The stopped turn's end starts the front of the queue: this prompt.
+            self.questions.cancel_session(session_id);
+            self.queue_changed(session_id, &*hooks);
+            return Ok(true);
         }
-        Ok(())
+        let Some(turn) = self.remove_queued(session_id, admission_id, &*hooks) else {
+            return Ok(false);
+        };
+        if let Err(error) = self.submit_as_is(session_id, turn.clone(), hooks.clone()) {
+            // Still not sent: it stays queued.
+            self.enqueue(session_id, turn, true, &*hooks);
+            return Err(error);
+        }
+        Ok(true)
     }
 
     /// Replaces a queued prompt's text: the edit goes to the back as a new admission (named
-    /// `new_admission`, else a new id). `None` when the prompt is no longer queued. Blocking.
+    /// `new_admission`, else a new id), with the old one's images and Steer switch. `None` when
+    /// the prompt is no longer queued. Blocking.
     pub fn replace_queued(
         &self,
         session_id: &str,
@@ -713,13 +810,23 @@ impl Core {
         new_admission: Option<String>,
         hooks: &dyn TurnHooks,
     ) -> Option<String> {
-        self.remove_queued(session_id, admission_id, hooks)?;
+        let admission = new_admission.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
         let edited = SubmitTurn {
-            admission_id: new_admission,
+            admission_id: Some(admission.clone()),
+            steer: (!can_steer(&text)).then_some(false),
             text,
             ..SubmitTurn::default()
         };
-        Some(self.enqueue(session_id, edited, false, hooks))
+        let item = serde_json::to_value(&edited).unwrap_or_default();
+        let replaced = self
+            .runtime
+            .existing_session_handle(session_id)
+            .is_some_and(|handle| handle.replace_queued(admission_id, item).unwrap_or(false));
+        if !replaced {
+            return None;
+        }
+        self.queue_changed(session_id, hooks);
+        Some(admission)
     }
 
     /// Interrupt and send this instead: the text runs first once the turn has stopped (its open
@@ -735,7 +842,7 @@ impl Core {
             ..SubmitTurn::default()
         };
         self.enqueue(session_id, turn, true, hooks);
-        self.stop(session_id);
+        self.interrupt(session_id);
         true
     }
 
@@ -753,11 +860,18 @@ impl Core {
 
     /// Starts the session's next queued prompt, once its turn has finished. Blocking.
     fn run_queued(self: &Arc<Self>, id: &str, hooks: Arc<dyn TurnHooks>) {
+        // Another turn already started: its end runs the queue, in order.
+        if self.runtime.is_running(id) {
+            return;
+        }
         let next = self
             .runtime
             .existing_session_handle(id)
             .and_then(|handle| handle.take_next().ok().flatten());
         let Some(item) = next else {
+            // The session was held live for a prompt that is gone or now waits (the take ended
+            // that).
+            self.idle(id, &*hooks);
             return;
         };
         let Some(turn) = from_queue(&item) else {
@@ -769,7 +883,7 @@ impl Core {
             return;
         };
         let admission_id = turn.admission_id.clone().unwrap_or_default();
-        if let Err(error) = self.submit(id, turn, hooks.clone()) {
+        if let Err(error) = self.submit_as_is(id, turn, hooks.clone()) {
             let error = error.message();
             tracing::warn!("queued prompt in {id}: {error}");
             // The front end that sent it learns why it never ran (the hooks are the page's).
@@ -800,6 +914,10 @@ impl Core {
     /// The turn (and its queue) is over. Blocking.
     fn end_live(&self, id: &str, hooks: &dyn TurnHooks) {
         self.set_live(id, false);
+        self.idle(id, hooks);
+    }
+
+    fn idle(&self, id: &str, hooks: &dyn TurnHooks) {
         self.publish(CoreEvent::Idle {
             session_id: id.to_string(),
         });
@@ -845,13 +963,9 @@ impl RetryShown<'_> {
     }
 }
 
-/// Why [`Core::steer_queued`] didn't steer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SteerQueued {
-    /// No turn runs.
-    Idle,
-    /// The prompt is no longer queued (it started, or was removed).
-    Started,
+/// Whether a queued prompt may join a running turn: `/review` is a turn of its own.
+pub fn can_steer(text: &str) -> bool {
+    crate::commands::review_instructions(text).is_none()
 }
 
 fn from_queue(item: &serde_json::Value) -> Option<SubmitTurn> {
@@ -905,15 +1019,18 @@ impl TurnRun {
             .ok()
     }
 
-    /// [`Core::end_live`] from the loop. Should the thread die, the session is still settled.
-    async fn end_live(&self) {
+    /// [`Core::settle`] from the loop. Should the thread die, the session is still settled.
+    async fn settle(&self) -> bool {
         let id = self.session_id.clone();
-        if self
-            .blocking(move |core, hooks| core.end_live(&id, hooks))
+        match self
+            .blocking(move |core, hooks| core.settle(&id, hooks))
             .await
-            .is_none()
         {
-            self.core.set_live(&self.session_id, false);
+            Some(more) => more,
+            None => {
+                self.core.set_live(&self.session_id, false);
+                false
+            }
         }
     }
 
@@ -945,7 +1062,9 @@ impl TurnRun {
         // isn't generation time). A call's output tokens over its time are its speed.
         let mut call_started = Instant::now();
         let mut last_input: Option<usize> = None;
-        loop {
+        // Whether this turn's end leaves a queued prompt to start: decided once, here. After an
+        // `Idle` the queue is no longer this turn's to run (a "Send now" may be starting one).
+        let more = loop {
             let event = tokio::select! {
                 event = turn.events.recv() => event,
                 _ = heartbeat.tick() => {
@@ -955,8 +1074,7 @@ impl TurnRun {
                 }
             };
             let Some(event) = event else {
-                self.end_live().await;
-                break;
+                break self.settle().await;
             };
             match event {
                 RuntimeEvent::Agent(AgentEvent::Usage(usage)) => {
@@ -1013,8 +1131,16 @@ impl TurnRun {
                     if matches!(&event, AgentEvent::Message(m) if m.is_tool_response()) {
                         call_started = Instant::now();
                     }
+                    let mut delivered = false;
                     for event in stream.agent_event(event) {
+                        delivered |= matches!(event, CoreEvent::SteerDelivered { .. });
                         self.core.publish(event);
+                    }
+                    // A queued prompt joined the turn: the queue no longer lists it.
+                    if delivered {
+                        let session = id.clone();
+                        self.blocking(move |core, hooks| core.queue_changed(&session, hooks))
+                            .await;
                     }
                 }
                 // The provider's daily request quota is nearly used up.
@@ -1046,9 +1172,7 @@ impl TurnRun {
                         .await;
                     // With a prompt queued, the session stays live into its turn: an idle in
                     // between would end the turn on the page.
-                    if !self.core.has_queued(&id) {
-                        self.end_live().await;
-                    }
+                    let more = self.settle().await;
                     if let Some(Titling {
                         model: Some((provider, model, effort)),
                         opening,
@@ -1058,16 +1182,18 @@ impl TurnRun {
                         self.title(&provider, &model, effort.as_deref(), &opening)
                             .await;
                     }
-                    break;
+                    break more;
                 }
             }
-        }
+        };
         // Both read the store (and the next prompt's submit writes it): off the async workers.
         let session = id.clone();
         let (core, hooks) = (self.core.clone(), self.hooks.clone());
         let _ = tokio::task::spawn_blocking(move || {
             hooks.between_turns(&session);
-            core.run_queued(&session, hooks);
+            if more {
+                core.run_queued(&session, hooks);
+            }
         })
         .await;
     }
@@ -1173,6 +1299,8 @@ impl TurnRun {
     }
 }
 
+#[cfg(test)]
+mod queue_tests;
 #[cfg(test)]
 mod retry_tests;
 #[cfg(test)]

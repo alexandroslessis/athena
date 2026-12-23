@@ -1522,6 +1522,7 @@ impl Backend for CoreBackend {
             .queue(session)
             .into_iter()
             .map(|turn| {
+                let can_steer = athena_core::turns::can_steer(&turn.text);
                 // A prompt with skills waits with them loaded: it is shown as it was typed.
                 let (text, skills) = match athena_core::commands::typed_queued(&turn.text) {
                     Some(typed) => (typed.text, typed.skills),
@@ -1529,6 +1530,8 @@ impl Backend for CoreBackend {
                 };
                 QueuedItem {
                     id: turn.admission_id.unwrap_or_default(),
+                    steer: turn.steer == Some(true),
+                    can_steer,
                     text,
                     skills,
                     shown: turn.shown,
@@ -1846,16 +1849,20 @@ impl Backend for CoreBackend {
                 core.remove_queued(session, id, &*hooks);
                 Ok(())
             }
-            QueueOp::Steer(id) => core
-                .steer_queued(session, id, &*hooks)
-                .map_err(|e| match e {
-                    athena_core::turns::SteerQueued::Idle => {
-                        "No turn is running: the prompt starts by itself.".to_string()
-                    }
-                    athena_core::turns::SteerQueued::Started => {
-                        "That prompt has already started.".to_string()
-                    }
-                }),
+            QueueOp::SetSteer { id, on } => core
+                .set_queued_steer(session, id, *on, &*hooks)
+                .then_some(())
+                .ok_or_else(|| "That prompt has already started.".to_string()),
+            QueueOp::SendNow(id) => {
+                // It may start a turn: spawned on the core's runtime (this is a GPUI
+                // background thread).
+                let _runtime = core.handle().enter();
+                match core.send_now(session, id, hooks.clone()) {
+                    Ok(true) => Ok(()),
+                    Ok(false) => Err("That prompt has already started.".to_string()),
+                    Err(e) => Err(e.message().to_string()),
+                }
+            }
             QueueOp::Replace { id, text, new_id } => core
                 .replace_queued(
                     session,
@@ -3282,6 +3289,8 @@ impl Backend for FixtureBackend {
                     },
                     skills: request.skills.clone(),
                     shown: false,
+                    steer: false,
+                    can_steer: true,
                 })
             });
             self.emit(CoreEvent::QueueChanged {
@@ -3513,7 +3522,12 @@ impl Backend for FixtureBackend {
             return Err(message);
         }
         self.update_controls(session, |c| match op {
-            QueueOp::Remove(id) | QueueOp::Steer(id) => c.queue.retain(|q| &q.id != id),
+            QueueOp::Remove(id) | QueueOp::SendNow(id) => c.queue.retain(|q| &q.id != id),
+            QueueOp::SetSteer { id, on } => {
+                if let Some(item) = c.queue.iter_mut().find(|q| &q.id == id) {
+                    item.steer = *on;
+                }
+            }
             QueueOp::Replace { id, text, new_id } => {
                 if let Some(at) = c.queue.iter().position(|q| &q.id == id) {
                     let mut item = c.queue.remove(at);

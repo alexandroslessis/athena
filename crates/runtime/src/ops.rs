@@ -512,38 +512,66 @@ impl UnhandledToolCalls {
 
 /// `apply_pending_steer_to_tool_results`: a `/steer` message is delivered as its own user message
 /// right after the latest tool results, wrapped in the out-of-band marker the system prompt
-/// explains. The chat shows the user's own words; the model reads the marked form.
+/// explains. The chat shows the user's own words; the model reads the marked form. So is the
+/// queued prompt at the front of the session's queue when its Steer switch is on
+/// (`queued_steer`).
 pub struct DeliverSteer {
     pub state: SharedTurnState,
+    /// The session's queue; none for a subagent.
+    pub(crate) queued: Option<crate::queued_steer::QueuedSteers>,
+}
+
+/// `text` between the markers that say the user wrote it mid-turn.
+pub(crate) fn steer_marked(text: &str) -> String {
+    format!(
+        "{}\n{text}\n{}",
+        athena_prompts::text::STEER_MARKER_OPEN.trim_end(),
+        athena_prompts::text::STEER_MARKER_CLOSE
+    )
 }
 
 impl DeliverSteer {
-    pub fn check(&self, conversation: &Conversation, emit: &Emitter) -> Checked {
+    pub async fn check(&self, conversation: &Conversation, emit: &Emitter) -> Checked {
         if !conversation.last().is_some_and(Message::is_tool_response) {
             return Ok(None);
         }
-        let Some(text) = self.state.lock().pending_steer.take() else {
-            return Ok(None);
+        // The queued prompt's message is built first: this is the only await, so a Stop that
+        // drops the check here has taken nothing.
+        let queued = match &self.queued {
+            Some(queued) => queued.prepare().await.map(|prepared| (queued, prepared)),
+            None => None,
         };
-        tracing::info!(
-            "delivering /steer after the tool batch ({} chars)",
-            text.len()
-        );
-        self.state.lock().steers.push(text.clone());
-        let marked = format!(
-            "{}\n{text}\n{}",
-            athena_prompts::text::STEER_MARKER_OPEN.trim_end(),
-            athena_prompts::text::STEER_MARKER_CLOSE
-        );
-        proceed([
-            emit.message(
-                Message::user()
-                    .with_text(&text)
-                    .with_visibility(true, false),
-            )
-            .into(),
-            nudge(&marked, emit),
-        ])
+        let mut effects: Vec<AthenaEffect> = Vec::new();
+        let pending = self.state.lock().pending_steer.take();
+        if let Some(text) = pending {
+            tracing::info!(
+                "delivering /steer after the tool batch ({} chars)",
+                text.len()
+            );
+            self.state.lock().steers.push(text.clone());
+            effects.push(
+                emit.message(
+                    Message::user()
+                        .with_text(&text)
+                        .with_visibility(true, false),
+                )
+                .into(),
+            );
+            effects.push(nudge(&steer_marked(&text), emit));
+        }
+        if let Some((queued, prepared)) = queued
+            && queued.take(&prepared.admission)
+        {
+            tracing::info!("delivering a queued prompt after the tool batch");
+            self.state.lock().steers.push(prepared.text.clone());
+            let (shown, model) = crate::queued_steer::delivered(&prepared);
+            effects.push(emit.message(shown).into());
+            effects.push(emit.message(model).into());
+        }
+        if effects.is_empty() {
+            return Ok(None);
+        }
+        proceed(effects)
     }
 }
 

@@ -40,6 +40,9 @@ pub fn defaults() -> Value {
         // On by default: a coding harness keeps a way back from the agent's
         // edits, as Claude Code does. Settings ▸ General ▸ File checkpoints switches it.
         "checkpoints": {"enabled": true},
+        // Settings ▸ General ▸ Steer queued messages by default: a prompt queued behind a
+        // running turn goes in at the agent's next step instead of after the turn (CP11.13).
+        "queue": {"steer_by_default": false},
         // Settings ▸ Archived threads: hide sessions idle this many days (`archive.rs`); off by default.
         "sessions": {"auto_archive": false, "auto_archive_days": 3},
         // The built-in memory (MEMORY.md, USER.md), applied to new sessions.

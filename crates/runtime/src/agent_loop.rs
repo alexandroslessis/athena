@@ -311,7 +311,7 @@ impl AgentLoop<'_> {
             )),
             Check::Unhandled => self.unhandled.check(session, conversation, emit).await,
             Check::Steer => match &self.steer {
-                Some(steer) => steer.check(conversation, emit),
+                Some(steer) => steer.check(conversation, emit).await,
                 None => Ok(None),
             },
             Check::Length => self.length.check(conversation, emit),

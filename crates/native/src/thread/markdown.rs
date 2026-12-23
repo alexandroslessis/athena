@@ -34,6 +34,7 @@ use gpui_kit::{
     component::Sizable as _,
     component::Size as KitSize,
     component::text::{MarkdownExtensions, TextView, TextViewStyle},
+    rems,
     div,
     prelude::FluentBuilder as _,
     px,
@@ -204,6 +205,14 @@ pub fn message(view: TextView, cx: &App) -> TextView {
 /// skills are chips. Never for the agent's text, which could otherwise draw one.
 pub fn user_message(view: TextView, cx: &App) -> TextView {
     message_with(view, USER_EXTENSIONS.with(Clone::clone), cx)
+}
+
+/// [`user_message`] cut to a few lines (a queued message): no gap between its blocks, so that
+/// every one of the lines holds text (the gap after a first paragraph took the second one).
+pub fn user_message_cut(view: TextView, lines: usize, cx: &App) -> TextView {
+    user_message(view, cx)
+        .style(style(cx).paragraph_gap(rems(0.)))
+        .max_lines(lines)
 }
 
 fn message_with(view: TextView, extensions: MarkdownExtensions, cx: &App) -> TextView {

@@ -625,6 +625,53 @@ fn a_turn_seen_from_the_middle_is_read_back_from_the_store_when_it_ends() {
     assert_eq!(rig.read(|m, _| m.rows().len()), 5);
 }
 
+/// A queued prompt steered into the turn while the thread's history is being read (the thread was
+/// just opened): what the read missed is there once the turn has ended, and nothing is lost.
+#[core::prelude::v1::test]
+fn a_steer_delivered_while_the_history_is_read_is_there_when_the_turn_ends() {
+    let user = |text: &str| HistoryItem::User {
+        text: text.into(),
+        images: Vec::new(),
+        files: Vec::new(),
+        at_ms: NOW_MS,
+        row: None,
+        skills: Vec::new(),
+    };
+    let steered = CoreEvent::SteerDelivered {
+        session_id: "s".into(),
+        admission_id: "q1".into(),
+        text: "steered".into(),
+        skills: Vec::new(),
+        message_id: Some("m2".into()),
+    };
+    let mut rig = rig("s", Some(vec![user("q")]), PAGE);
+    let backend = rig.backend.clone();
+    let model = rig
+        .cx
+        .update(|cx| cx.new(|cx| ThreadModel::new("s", backend, cx).with_clock(|| NOW_MS)));
+    // Before the read lands.
+    rig.cx
+        .update(|cx| model.update(cx, |m, cx| m.on_event(&steered, cx)));
+    rig.settle();
+    rig.backend
+        .set_history("s", vec![user("q"), user("steered")]);
+    rig.cx
+        .update(|cx| model.update(cx, |m, cx| m.on_event(&ended(), cx)));
+    rig.settle();
+    let rows: Vec<String> = rig.cx.update(|cx| {
+        model
+            .read(cx)
+            .rows()
+            .iter()
+            .filter_map(|r| match &r.kind {
+                RowKind::User { text, .. } => Some(text.to_string()),
+                _ => None,
+            })
+            .collect()
+    });
+    assert_eq!(rows, ["q", "steered"]);
+}
+
 #[core::prelude::v1::test]
 fn a_recorded_turn_replays_into_its_rows() {
     let mut rig = rig("rec", Some(Vec::new()), PAGE);

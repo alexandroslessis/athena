@@ -82,6 +82,8 @@ fn opening_a_thread_makes_its_composer_and_the_cores_events_reach_it() {
             text: "later".into(),
             shown: false,
             skills: Vec::new(),
+            steer: false,
+            can_steer: true,
         });
     });
     app.backend.emit(CoreEvent::TurnStarted {

@@ -76,6 +76,8 @@ fn queued(id: &str, text: &str) -> QueuedItem {
         text: text.into(),
         shown: false,
         skills: Vec::new(),
+        steer: false,
+        can_steer: true,
     }
 }
 
@@ -572,16 +574,16 @@ fn sending_while_a_turn_runs_queues_it_and_the_strip_shows_what_the_core_queued(
         rig.ops().last(),
         Some(&ComposerOp::Queue {
             session: "t1".into(),
-            op: QueueOp::Remove(ours),
+            op: QueueOp::Remove(ours.clone()),
         })
     );
     assert!(!rig.present("queued-1"), "one left");
     assert!(rig.present("queued-0"));
-    assert_eq!(
-        rig.expected(),
-        0,
-        "the removed prompt's row is not waited for"
-    );
+    // The removed prompt's row is not waited for; the other's is.
+    let thread = rig.thread.clone().expect("the thread's model");
+    let expects = |rig: &mut Rig, id: &str| rig.cx.update(|cx| thread.read(cx).expects(id));
+    assert!(!expects(&mut rig, &ours));
+    assert!(expects(&mut rig, "other"));
 }
 
 #[core::prelude::v1::test]
@@ -610,58 +612,93 @@ fn a_long_queue_shows_two_and_all_when_asked() {
     assert!(!rig.present("queued-2"));
 }
 
-/// One paragraph of about 25 lines at the widest bubble: past the timeline's ten-line fold
-/// (`thread::model::FOLD_LINES`) as it counts and as it draws (a single line break is no break
-/// in markdown, so a prompt of many short lines can draw shorter than it counts).
+/// One paragraph of about 25 lines at the widest bubble.
 fn long_prompt() -> String {
     "words ".repeat(340).trim_end().to_string()
 }
 
+fn box_height(rig: &mut Rig, ix: usize) -> f32 {
+    rig.layout()
+        .bounds(&format!("queued-text-box-{ix}"))
+        .size
+        .height
+        .as_f32()
+}
+
 #[core::prelude::v1::test]
-fn a_long_queued_prompt_folds_like_a_sent_message_and_opens_whole() {
-    let items = vec![queued("short", "Then run the tests"), queued("long", &long_prompt())];
+fn a_queued_prompt_shows_two_lines_then_an_ellipsis_and_a_click_unfolds_it() {
+    let items = vec![
+        queued("short", "Then run the tests"),
+        queued("long", &long_prompt()),
+    ];
     let mut rig = running_rig(items);
-    // The short one shows whole with no button; the long one is folded under "Show more".
-    assert!(!rig.present("queued-fold-0"));
-    assert!(rig.present("queued-fold-1"));
-    let label = |rig: &mut Rig| {
-        rig.layout()
-            .get("queued-fold-1")
-            .map(|e| e.label.clone().unwrap_or_default())
-            .unwrap_or_default()
-    };
-    assert_eq!(label(&mut rig), "Show more");
+    // One line: whole, no ellipsis. A long one: two lines and the ellipsis.
+    assert!(!rig.present("queued-more-0"));
+    assert!(rig.present("queued-more-1"));
+    let line = box_height(&mut rig, 0);
+    let folded = box_height(&mut rig, 1);
+    assert!(folded > line * 1.6 && folded < line * 2.4, "{folded} vs {line}");
     let layout = rig.layout();
-    let short = layout.bounds("queued-text-box-0").size.height.as_f32();
-    let folded = layout.bounds("queued-text-box-1").size.height.as_f32();
-    // Folded at ten lines: about ten times a one-line prompt, not twenty.
-    assert!(folded > short * 8. && folded < short * 12., "{folded} vs {short}");
     let mut check = layout.check();
     check
-        .inside("queued-fold-1", "queued-text-1")
+        .inside("queued-more-1", "queued-text-1")
         .inside("queued-text-box-1", "queued-text-1")
         .same_row("queued-send-1", "queued-remove-1")
         .inside("queued-text-1", "composer-queue");
     check.assert();
-    // "Show more": the whole prompt, and the button says "Show less".
-    rig.click("queued-fold-1");
+    // A click on the bubble: the whole prompt.
+    rig.click("queued-text-1");
     assert!(rig.read_model(|m| m.queued_expanded("long")));
-    assert_eq!(label(&mut rig), "Show less");
-    let whole = rig.layout().bounds("queued-text-box-1").size.height.as_f32();
-    assert!(whole > folded * 1.7, "{whole} vs {folded}");
+    assert!(!rig.present("queued-more-1"));
+    let whole = box_height(&mut rig, 1);
+    assert!(whole > folded * 5., "{whole} vs {folded}");
     // The controls are still there, beside it.
     assert!(rig.present("queued-send-1") && rig.present("queued-edit-1"));
-    // "Show less" folds it again.
-    rig.click("queued-fold-1");
+    // Another click folds it again.
+    rig.click("queued-text-1");
     assert!(!rig.read_model(|m| m.queued_expanded("long")));
-    let again = rig.layout().bounds("queued-text-box-1").size.height.as_f32();
+    assert!(rig.present("queued-more-1"));
+    let again = box_height(&mut rig, 1);
     assert!((again - folded).abs() < 1., "{again} vs {folded}");
+    // A short one has nothing to unfold.
+    rig.click("queued-text-0");
+    assert!(!rig.read_model(|m| m.queued_expanded("short")));
+}
+
+/// Two lines are shown whole; a third is cut.
+#[core::prelude::v1::test]
+fn a_queued_prompt_of_three_lines_is_cut_and_one_of_two_is_not() {
+    let items = vec![
+        // Markdown line breaks (a backslash at the end of a line).
+        queued("two", "one\\\ntwo"),
+        queued("three", "one\\\ntwo\\\nthree"),
+    ];
+    let mut rig = running_rig(items);
+    assert!(!rig.present("queued-more-0"));
+    assert!(rig.present("queued-more-1"));
+    let (two, three) = (box_height(&mut rig, 0), box_height(&mut rig, 1));
+    assert!((two - three).abs() < 1., "{two} vs {three}");
+}
+
+/// A gap between paragraphs is not one of the two lines: two short paragraphs show whole, and a
+/// list after a sentence shows its first item.
+#[core::prelude::v1::test]
+fn the_two_lines_of_a_queued_prompt_both_hold_text() {
+    let items = vec![
+        queued("paragraphs", "one\n\ntwo"),
+        queued("list", "Go through these:\n\n- one\n- two"),
+    ];
+    let mut rig = running_rig(items);
+    assert!(!rig.present("queued-more-0"), "both paragraphs fit");
+    assert!(rig.present("queued-more-1"));
+    let (paragraphs, list) = (box_height(&mut rig, 0), box_height(&mut rig, 1));
+    assert!((paragraphs - list).abs() < 1., "{paragraphs} vs {list}");
 }
 
 #[core::prelude::v1::test]
 fn an_opened_queued_prompt_forgets_its_fold_when_it_leaves_the_queue() {
     let mut rig = running_rig(vec![queued("long", &long_prompt())]);
-    rig.click("queued-fold-0");
+    rig.click("queued-text-0");
     assert!(rig.read_model(|m| m.queued_expanded("long")));
     // It ran: the core's queue no longer lists it.
     rig.backend
@@ -674,21 +711,163 @@ fn an_opened_queued_prompt_forgets_its_fold_when_it_leaves_the_queue() {
 }
 
 #[core::prelude::v1::test]
-fn send_now_steers_a_queued_prompt_into_the_turn() {
+fn send_now_stops_the_turn_and_the_prompts_row_shows_when_its_turn_starts() {
     // Queued by another front end (not this composer): its text is the queue's.
     let mut rig = running_rig(vec![queued("q1", "do it now")]);
     let rows = rig.rows();
     rig.click("queued-send-0");
-    assert_eq!(rig.rows(), rows + 1, "it joins the turn: its row shows now");
-    assert_eq!(rig.last_user_row().as_deref(), Some("do it now"));
     assert_eq!(
         rig.ops(),
         [ComposerOp::Queue {
             session: "t1".into(),
-            op: QueueOp::Steer("q1".into())
+            op: QueueOp::SendNow("q1".into())
         }]
     );
     assert!(!rig.present("queued-0"));
+    assert_eq!(rig.rows(), rows, "the running turn is stopped first");
+    assert_eq!(rig.expected(), 1);
+    rig.emit(started("q1"));
+    assert_eq!(rig.rows(), rows + 1);
+    assert_eq!(rig.last_user_row().as_deref(), Some("do it now"));
+}
+
+#[core::prelude::v1::test]
+fn the_steer_switch_turns_on_and_off_and_a_review_has_none() {
+    let review = QueuedItem {
+        can_steer: false,
+        ..queued("r", "/review")
+    };
+    let mut rig = running_rig(vec![queued("q1", "use the other file"), review]);
+    assert!(rig.present("queued-steer-0"));
+    assert!(!rig.present("queued-steer-1"), "a review is its own turn");
+    let on = |rig: &mut Rig| rig.read_model(|m| m.controls().queue[0].steer);
+    assert!(!on(&mut rig), "off until pressed");
+    rig.click("queued-steer-0");
+    assert!(on(&mut rig));
+    rig.click("queued-steer-0");
+    assert!(!on(&mut rig));
+    let steer = |on| ComposerOp::Queue {
+        session: "t1".into(),
+        op: QueueOp::SetSteer {
+            id: "q1".into(),
+            on,
+        },
+    };
+    assert_eq!(rig.ops(), [steer(true), steer(false)]);
+}
+
+/// A queued prompt that joins the running turn: it leaves the strip and its row shows, once.
+#[core::prelude::v1::test]
+fn a_steered_prompt_that_joins_the_turn_shows_its_row_then() {
+    let mut rig = running_rig(Vec::new());
+    rig.set_text("then this");
+    rig.press("enter");
+    let id = rig.admission_of_last_send();
+    let rows = rig.rows();
+    rig.backend
+        .set_controls("t1", controls(|c| c.running = true));
+    rig.emit(CoreEvent::SteerDelivered {
+        session_id: "t1".into(),
+        admission_id: id.clone(),
+        text: "then this".into(),
+        skills: Vec::new(),
+        message_id: None,
+    });
+    assert!(!rig.present("queued-0"));
+    assert_eq!(rig.rows(), rows + 1);
+    assert_eq!(rig.last_user_row().as_deref(), Some("then this"));
+    assert_eq!(rig.expected(), 0);
+}
+
+/// A prompt queued by a view of the thread that is gone (another thread was opened meanwhile):
+/// this one learns of it from the queue, shows its row when it runs, and gives it back when it
+/// cannot start.
+#[core::prelude::v1::test]
+fn a_prompt_queued_before_the_thread_was_opened_again_shows_its_row_and_comes_back() {
+    let queue = vec![queued("q1", "first"), queued("q2", "second")];
+    let mut rig = running_rig(queue);
+    let rows = rig.rows();
+    assert_eq!(rig.expected(), 2);
+    rig.emit(started("q1"));
+    assert_eq!(rig.rows(), rows + 1);
+    assert_eq!(rig.last_user_row().as_deref(), Some("first"));
+    rig.emit(CoreEvent::QueuedFailed {
+        session_id: "t1".into(),
+        admission_id: "q2".into(),
+        error: "the image is gone".into(),
+    });
+    assert_eq!(rig.text(), "second");
+}
+
+/// The queued prompt being edited is sent first, as a steer or as the next turn: nothing typed is
+/// lost, and the edit is a message of its own, not a replacement of what is gone.
+#[core::prelude::v1::test]
+fn an_edit_overtaken_by_its_prompt_stays_in_the_input_as_a_new_message() {
+    let steered = CoreEvent::SteerDelivered {
+        session_id: "t1".into(),
+        admission_id: "q1".into(),
+        text: "first".into(),
+        skills: Vec::new(),
+        message_id: None,
+    };
+    for event in [steered, started("q1")] {
+        let mut rig = running_rig(vec![queued("q1", "first")]);
+        rig.set_text("my draft");
+        rig.click("queued-edit-0");
+        rig.set_text("first, and much more");
+        rig.backend
+            .set_controls("t1", controls(|c| c.running = true));
+        rig.emit(event.clone());
+        assert_eq!(rig.text(), "my draft\n\nfirst, and much more");
+        assert!(rig.read_model(|m| m.editing().is_none()));
+        let told = "The message was sent before your edit".to_string();
+        assert_eq!(rig.notices(), [(Kind::Info, told)]);
+        rig.press("enter");
+        assert_eq!(rig.sends().len(), 1, "a send, not a replacement");
+        // Nothing was changed yet: the draft comes back, and what was sent is not left to be
+        // sent again.
+        let mut rig = running_rig(vec![queued("q1", "first")]);
+        rig.set_text("my draft");
+        rig.click("queued-edit-0");
+        rig.backend
+            .set_controls("t1", controls(|c| c.running = true));
+        rig.emit(event);
+        assert_eq!(rig.text(), "my draft");
+        assert!(rig.notices().is_empty());
+    }
+}
+
+/// The replacement of a prompt that has just been sent is refused: the edit is not stuck as one.
+#[core::prelude::v1::test]
+fn an_edit_sent_too_late_ends_as_a_message_of_its_own() {
+    let mut rig = running_rig(vec![queued("q1", "first")]);
+    rig.click("queued-edit-0");
+    rig.set_text("first, edited");
+    // The core has sent it; its event is still on its way.
+    rig.backend
+        .set_controls("t1", controls(|c| c.running = true));
+    rig.backend.fail_with(Some("That prompt has already started."));
+    rig.press("enter");
+    assert_eq!(rig.text(), "first, edited");
+    assert!(rig.read_model(|m| m.editing().is_none()));
+    rig.backend.fail_with(None);
+    rig.press("enter");
+    assert_eq!(rig.sends(), [("first, edited".to_string(), false)]);
+}
+
+/// After a Stop the queue waits, and says so; while a turn runs there is nothing to say.
+#[core::prelude::v1::test]
+fn a_queue_no_turn_will_take_says_that_it_waits() {
+    let mut rig = running_rig(vec![queued("q1", "later")]);
+    assert!(!rig.present("queue-waits"));
+    let item = queued("q1", "later");
+    rig.backend
+        .set_controls("t1", controls(|c| c.queue = vec![item]));
+    rig.emit(CoreEvent::Idle {
+        session_id: "t1".into(),
+    });
+    assert!(rig.present("queue-waits"));
+    assert!(rig.present("queued-send-0") && rig.present("queued-remove-0"));
 }
 
 #[core::prelude::v1::test]
@@ -716,6 +895,9 @@ fn a_queued_prompt_the_core_cannot_start_comes_back_with_a_toast() {
     rig.press("enter");
     let id = rig.admission_of_last_send();
     assert_eq!(rig.text(), "");
+    // It left the queue to start.
+    rig.backend
+        .set_controls("t1", controls(|c| c.running = true));
     rig.emit(CoreEvent::QueuedFailed {
         session_id: "t1".into(),
         admission_id: id,
@@ -761,6 +943,9 @@ fn a_queued_prompt_is_edited_in_the_composer_and_the_edit_replaces_it() {
     let rows = rig.rows();
     rig.emit(started(&q1));
     assert_eq!(rig.rows(), rows, "the replaced admission never shows");
+    // The edit leaves the queue as it starts.
+    rig.backend
+        .set_controls("t1", controls(|c| c.running = true));
     rig.emit(started(&new_id));
     assert_eq!(rig.rows(), rows + 1);
     assert_eq!(rig.last_user_row().as_deref(), Some("first, edited"));
@@ -1473,15 +1658,17 @@ fn the_queue_sits_above_the_card_and_each_item_has_its_buttons_on_its_row() {
         .inside("composer-queue", "composer-area")
         .same_row("queued-send-0", "queued-text-0")
         .same_row("queued-remove-0", "queued-text-0")
+        .same_row("queued-steer-0", "queued-send-0")
         .same_row("queued-send-1", "queued-remove-1")
         .inside("queued-text-1", "composer-queue")
-        .no_overflow("queued-send-0/label");
+        .no_overflow("queued-send-0/label")
+        .no_overflow("queued-steer-0/label");
     check.assert();
-    // A prompt of a few lines shows whole, with no fold (it is under ten lines).
+    // The long prompt is cut at two lines.
     let long = layout.bounds("queued-text-1").size.height.as_f32();
     let short = layout.bounds("queued-text-0").size.height.as_f32();
-    assert!(long > short * 2., "{long} vs {short}");
-    assert!(!rig.present("queued-fold-1") && !rig.present("queued-fold-0"));
+    assert!(long > short * 1.2 && long < short * 2., "{long} vs {short}");
+    assert!(rig.present("queued-more-1") && !rig.present("queued-more-0"));
     // The bubbles are right-aligned like the user's own messages.
     assert!((layout.bounds("queued-0").right() - card.right()).abs() < px(1.));
 }

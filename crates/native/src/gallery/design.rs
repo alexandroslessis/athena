@@ -756,6 +756,46 @@ mod tests {
         });
     }
 
+    /// CP11.13: a queued prompt is two lines and an ellipsis until opened; every one that may
+    /// go in early has its Steer switch.
+    #[core::prelude::v1::test]
+    fn the_queue_states_cut_at_two_lines_and_show_the_steer_switch() {
+        each_state(&crate::gallery::composer::COMPOSER_QUEUE, |state, layout, check, _, _| {
+            check.inside("composer-queue", "composer-area");
+            let height = |name: &str| layout.bounds(name).size.height.as_f32();
+            match state.name {
+                "queued-long" => {
+                    assert!(layout.get("queued-more-1").is_ok());
+                    assert!(layout.get("queued-more-0").is_err());
+                    assert!(height("queued-text-box-1") < height("queued-text-box-0") * 2.4);
+                    assert!(layout.get("queue-waits").is_err(), "a turn runs");
+                }
+                "queued-open" => {
+                    assert!(layout.get("queued-more-1").is_err());
+                    assert!(height("queued-text-box-1") > height("queued-text-box-0") * 6.);
+                }
+                "queued-steer" => {
+                    assert!(layout.get("queued-steer-0").is_ok());
+                    assert!(layout.get("queued-steer-1").is_ok());
+                    // A list of two and "Show all": a queue of three shows all three.
+                    assert!(layout.get("queued-steer-2").is_err(), "a /review has no switch");
+                    assert!(layout.get("queued-more-1").is_ok());
+                    check
+                        .same_row("queued-steer-0", "queued-send-0")
+                        .same_row("queued-send-2", "queued-text-2")
+                        .no_overflow("queued-steer-0/label");
+                }
+                "queued-waits" => {
+                    check.inside("queue-waits", "composer-queue");
+                    let (line, first) = (layout.bounds("queue-waits"), layout.bounds("queued-0"));
+                    assert!(line.bottom() <= first.top());
+                    assert!((line.right() - first.right()).abs() < gpui_kit::px(1.));
+                }
+                other => panic!("unexpected state {other}"),
+            }
+        });
+    }
+
     /// CP11.10's story holds what it says: every kind of row, the first and the last both in view.
     #[core::prelude::v1::test]
     fn the_left_edge_story_shows_every_kind_of_row() {

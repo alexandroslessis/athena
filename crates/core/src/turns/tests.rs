@@ -273,21 +273,17 @@ async fn a_queued_prompt_is_removed_and_a_stopped_turn_ends_interrupted() {
             .remove_queued(&f.session, &admission_id, &*hooks)
             .is_none()
     );
-    // Steering a prompt that is no longer queued is refused.
-    assert_eq!(
-        f.core.steer_queued(&f.session, &admission_id, &*hooks),
-        Err(SteerQueued::Started)
+    // The Steer switch of a prompt that is no longer queued is refused.
+    assert!(
+        !f.core
+            .set_queued_steer(&f.session, &admission_id, true, &*hooks)
     );
     assert!(f.core.stop(&f.session), "a turn was running");
     let events = f.until(|e| matches!(e, CoreEvent::Idle { .. })).await;
     let outcomes: Vec<Outcome> = ended(&events).into_iter().map(|(o, _)| o).collect();
     assert_eq!(outcomes, [Outcome::Interrupted]);
     assert_eq!(texts(&events), "", "the delayed reply never streamed");
-    // Idle now: nothing to steer into or redirect.
-    assert_eq!(
-        f.core.steer_queued(&f.session, &admission_id, &*hooks),
-        Err(SteerQueued::Idle)
-    );
+    // Idle now: nothing to redirect.
     assert!(!f.core.redirect(&f.session, "instead", &*hooks));
 }
 

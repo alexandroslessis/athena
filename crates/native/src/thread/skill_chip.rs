@@ -295,6 +295,9 @@ fn sent_chip(name: SharedString, at: usize, line: gpui_kit::Pixels, cx: &App) ->
         .rounded(radius::SM)
         .hover(move |s| s.bg(ink.opacity(0.12)))
         .on_click(move |_, window, cx| {
+            // The chip's own click: not also one on what holds the message (a queued one
+            // unfolds).
+            cx.stop_propagation();
             window.dispatch_action(
                 Box::new(OpenSkillInPanel {
                     name: name.to_string(),

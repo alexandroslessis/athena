@@ -52,7 +52,7 @@ second program that builds its own `Runtime`.
 |---|---|---|
 | `crates/native` | `athena` | The app (`athena.exe`) and `athena-gallery.exe`: windows, views, design layer, themes, settings, the first-run page. No backend logic; it calls `athena_core` through `model/` (the `Backend` trait with `CoreBackend`, and `FixtureBackend` for `--fixture`, tests and the gallery). Modules: [native-ui/README.md](native-ui/README.md) |
 | `crates/core` | `athena_core` | The application layer: `Core` over the runtime; typed `CoreEvent`s (`events.rs`); the questions (`questions.rs`, the runtime's `UserBridge`); sessions, projects, branch, archive and workspace moves and their side files; turns (`turns.rs`: submit, the queue, titles); the `/` menu (`commands.rs`); attachments; files, git and the review pane (`files.rs`, `git.rs`, `git_review.rs`); the Files tab's writes (`file_ops.rs`: new, rename, paste, duplicate, delete to the Recycle Bin) over the path rules shared with the file view (`project_path.rs`); the editors installed (`editors.rs`); export; the config record and Settings put on the runtime (`config.rs`, `settings.rs`); providers, endpoints, auxiliary models and the fallback chain; usage and the request ledger's numbers; toolsets, skills, memory, staging, learning; maintenance and the curator; the app lock (`lock.rs`) |
-| `crates/runtime` | `athena_runtime` | Sessions and turns over the agent: `Runtime`. `lib.rs` (API), `session.rs`, `session_actor.rs` (each session's actor), `agent_loop.rs` and `ops.rs` (the loop and its checks), `delegate.rs` + `subagents.rs`, `compress.rs`, `review.rs` (agentic review), `signals.rs` (learning signals), `skill_outcomes.rs`, `review_once.rs` (the evidence review), `review_schedule.rs`, `curator.rs` + `curator/`, `mcp.rs` (an MCP client, stdio and HTTP), `commands.rs`, `guards.rs`, `ledger.rs` + `governor.rs` (request accounting), `budget.rs` (budget profiles), `preinject.rs`, `context_pack.rs`, `deferred.rs`, `fallback.rs`, `turnlock.rs` |
+| `crates/runtime` | `athena_runtime` | Sessions and turns over the agent: `Runtime`. `lib.rs` (API), `session.rs`, `session_actor.rs` (each session's actor), `queued_steer.rs` (a queued prompt joining the running turn), `agent_loop.rs` and `ops.rs` (the loop and its checks), `delegate.rs` + `subagents.rs`, `compress.rs`, `review.rs` (agentic review), `signals.rs` (learning signals), `skill_outcomes.rs`, `review_once.rs` (the evidence review), `review_schedule.rs`, `curator.rs` + `curator/`, `mcp.rs` (an MCP client, stdio and HTTP), `commands.rs`, `guards.rs`, `ledger.rs` + `governor.rs` (request accounting), `budget.rs` (budget profiles), `preinject.rs`, `context_pack.rs`, `deferred.rs`, `fallback.rs`, `turnlock.rs` |
 | `crates/agent` | `athena_agent` | The agent's steps (adapted from Goose): stream a reply (`inference.rs`, with the fallback chain), run tool calls (`tool.rs`); the loop that drives them is the runtime's `agent_loop.rs`. `events.rs` has `AgentEvent` |
 | `crates/llm` | `athena_llm` | Messages, the OpenAI-compatible provider, retries (adapted from Goose). `observer.rs` reports every model POST (purpose, session, provider) to the request ledger; `discovery.rs` lists an endpoint's `/models` and fills gaps from `canonical/` (a trimmed, compiled-in model catalogue: PITFALLS, "The model catalog") |
 | `crates/tools` | `athena_tools` | Every agent tool and `SessionTools` (the per-session tool set). One module per family; `paths.rs` and `path_policy.rs` (where edits and commands may go); `approval.rs` (the dangerous-command check); `script.rs` + `script_guard.rs` (`run_script`); `taint.rs` and `staging.rs` (what the session read that the user did not write, and the writes it leaves for the user); `index.rs` (the local FTS5 index `index.db` over skills and memory); `sandbox.rs` + `sandbox_labels.rs` (the OS sandbox); `checkpoints.rs`; `skills.rs`, `skill_manage.rs`, `skill_folders.rs`, `project_skills.rs`, `provenance.rs`, `curator.rs` |
@@ -147,7 +147,8 @@ core modules under `crates/core/src/`.
    prompt once per session (`athena_prompts`, kept for caching), builds `SessionTools` minus
    disabled toolsets, wraps them in the per-turn ops (`ops.rs`: `GuardedTools` checks paths,
    approvals and disabled tools; `UnhandledToolCalls` answers unknown or disabled tool names;
-   `DeliverSteer` injects `/steer` text), and runs the agent loop (`agent_loop.rs`, below) on a
+   `DeliverSteer` injects `/steer` text and the queue's front when its Steer switch is on,
+   `queued_steer.rs`), and runs the agent loop (`agent_loop.rs`, below) on a
    task. It returns a `Turn` with an `events` channel and a cancel handle.
 4. The agent streams from `athena_llm`'s OpenAI-compatible provider, runs tool calls
    (`athena_tools`), queues each message for the store's writer (committed in ~5 ms batches, and
@@ -156,7 +157,8 @@ core modules under `crates/core/src/`.
    (`TextDelta`, `ToolStarted`, `ToolCompleted`, `Status`, `Usage`, `TurnStarted`, `TurnEnded`,
    `Subagent`, `TitleChanged`, `ApprovalRequested`, `ClarifyRequested`, `Settled`, ...). The app's
    model forwards them to the open thread, the sidebar and the notifier. On `TurnFinished` it
-   publishes `TurnEnded`, runs the next queued prompt, titles a new session (the aux "titles"
+   publishes `TurnEnded`, runs the next queued prompt (none after a **Stop**: the queue then waits
+   for the user, `turns.rs`'s header), titles a new session (the aux "titles"
    model), and the background review may run. Just before `TurnFinished` the runtime scores the
    turn's learning signals (`signals.rs`: corrections, denials, workarounds, long turns, explicit
    requests; no request) and hands them to the signal store's writer thread; a rewind or `/undo`
@@ -250,7 +252,7 @@ one at a time in the order sent:
 - **What it owns**: which `OpenSession` is loaded (`Attach` / `Detach`), the **run slot** (`ClaimRun` /
   `Release`, with the turn's cancel token and steer box), the agentic review's slot (`ClaimReview`,
   `ReleaseReview`, the paused review's `IdleEpoch` / `ConfirmIdle`), the review counters, and the front end's state
-  (`PageState`: queued prompts, live, the model picked mid-turn, the effort pick, the revision,
+  (`PageState`: queued prompts and whether they wait, live, the model picked mid-turn, the effort pick, the revision,
   images held for the next prompt). The data a turn works on (`record`, `conversation`, `context`) stays on
   `OpenSession` under its mutexes (the turn is its only writer while it holds the run slot).
 - **Reads** go to the published `SessionStatus` (swapped whole after each command, before its answer): no round
@@ -258,6 +260,11 @@ one at a time in the order sent:
   async code).
 - **`RunGuard`** (RAII) is the turn's claim: dropping it frees the slot and the cross-process `TurnLock` on every
   path. **Stop** cancels the published token directly, never behind the queue.
+- **A queued prompt leaves the queue in one command** (`TakeNext`, `TakeSteer`, `Promote` +
+  `Dequeue`), into one turn, so it is never sent twice; until then it stays queued. `Promote` ("Send now") also
+  cancels the running turn, in the same step: a moment later, that turn could take the prompt as a steer. Between
+  `TakeNext` and `ClaimRun` there is no turn to cancel, so a Stop or a "Send now" is kept (`Starting`) and
+  cancels that prompt's turn once it has started (`Started`).
 - **Never blocks**: handlers do in-memory work only (no IO, no awaits, no call to a handle), so a synchronous wait
   is bounded like a mutex; that is also why the actor is a thread and not a task (synchronous `start_turn` from a
   one-thread runtime). A stopped actor or a panicking handler answers `Gone`, never hangs.

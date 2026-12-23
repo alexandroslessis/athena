@@ -507,8 +507,20 @@ impl Core {
     }
 
     /// Stops the session's turn and drops its open questions (their cards close, an approval is
-    /// denied). Returns whether a turn was running.
+    /// denied). Prompts queued behind it wait until the user sends or queues one, or presses
+    /// "Send now" (`turns`). Returns whether a turn was running.
     pub fn stop(&self, id: &str) -> bool {
+        // First, so the stopping turn takes nothing from the queue.
+        if let Some(handle) = self.runtime.existing_session_handle(id)
+            && let Err(error) = handle.pause_queue()
+        {
+            tracing::warn!("holding {id}'s queue: {error}");
+        }
+        self.interrupt(id)
+    }
+
+    /// [`Self::stop`] without holding the queue back: what follows it is wanted at once.
+    pub(crate) fn interrupt(&self, id: &str) -> bool {
         let running = self.runtime.is_running(id);
         self.runtime.cancel(id);
         self.questions.cancel_session(id);

@@ -344,6 +344,9 @@ struct LiveTurn {
     /// stored rows were renumbered, so the rows shown are read again from the store when it ends
     /// (Retry names a stored row), though the turn was seen whole.
     rewritten: bool,
+    /// A queued prompt joined the turn while the history was being read: its row may be missing,
+    /// so "the last user row" is not the last stored one, and every row is read again at the end.
+    missed_steer: bool,
     /// The reasoning row being streamed into and when it started.
     reasoning: Option<(u64, i64)>,
     /// The reply row being streamed into.
@@ -388,8 +391,9 @@ enum Load {
     /// The page before the loaded rows.
     Older,
     /// The newest page again, replacing the rows before index `keep_from` (a partial turn ended:
-    /// the store has it whole).
-    Reload { keep_from: usize },
+    /// the store has it whole). `whole`: in place of all of them, not only the turn's
+    /// ([`LiveTurn::missed_steer`]).
+    Reload { keep_from: usize, whole: bool },
 }
 
 /// The open thread.
@@ -1154,9 +1158,12 @@ impl ThreadModel {
                     }
                 });
             }
-            Load::Reload { keep_from } => {
+            Load::Reload { keep_from, whole } => {
                 let keep_from = keep_from.min(self.rows.len());
-                match self.turn_in_place(&page.items, keep_from) {
+                let in_place = (!whole)
+                    .then(|| self.turn_in_place(&page.items, keep_from))
+                    .flatten();
+                match in_place {
                     // Only the turn is read back: the rows before it, and the reader's place in
                     // them, stay (finding 33: the whole list used to be replaced and scrolled to
                     // the end, under a reader who was reading above).
@@ -1225,10 +1232,10 @@ impl ThreadModel {
     /// Reads the newest page again and puts it in place of the rows before `keep_from` (those
     /// after it stay: rows added since). A page of older history still being read is dropped, and
     /// none is asked for until the reload lands (it would move `keep_from`).
-    fn reload(&mut self, keep_from: usize, cx: &mut Context<Self>) {
+    fn reload(&mut self, keep_from: usize, whole: bool, cx: &mut Context<Self>) {
         self.generation += 1;
         self.loading_older = true;
-        self.load_page(None, Load::Reload { keep_from }, cx);
+        self.load_page(None, Load::Reload { keep_from, whole }, cx);
     }
 
     /// The rows of a page of items: tool calls with nothing between them are one group row.
@@ -2778,6 +2785,11 @@ impl ThreadModel {
         });
     }
 
+    /// Whether the row of admission `id` is waited for.
+    pub fn expects(&self, id: &str) -> bool {
+        self.expected.iter().any(|expected| expected.id == id)
+    }
+
     /// The send of admission `id` failed or was withdrawn: no row will come for it.
     pub fn forget_prompt(&mut self, id: &str) {
         self.expected.retain(|expected| expected.id != id);
@@ -2883,9 +2895,40 @@ impl ThreadModel {
                 self.waiting.clear();
                 if self.live.is_some() && self.phase == ThreadPhase::Ready && !self.replaying {
                     let keep_from = self.rows.len();
-                    self.live = None;
-                    self.reload(keep_from, cx);
+                    let whole = self.live.take().is_some_and(|live| live.missed_steer);
+                    self.reload(keep_from, whole, cx);
                     cx.notify();
+                }
+            }
+            // A queued prompt joined the running turn: its row goes here, as its own.
+            CoreEvent::SteerDelivered {
+                admission_id,
+                text,
+                skills,
+                message_id: stored,
+                ..
+            } => {
+                let prompt = self
+                    .expected
+                    .iter()
+                    .position(|expected| expected.id == *admission_id)
+                    .map(|at| self.expected.remove(at));
+                let shown = stored.is_some()
+                    && self.rows.iter().any(|row| {
+                        matches!(&row.kind, RowKind::User { message_id: Some(id), .. }
+                            if stored.as_deref() == Some(id.as_ref()))
+                    });
+                if self.phase != ThreadPhase::Ready {
+                    // The read on its way may hold it or not: the end reconciles.
+                    self.live
+                        .get_or_insert_with(LiveTurn::partial)
+                        .missed_steer = true;
+                } else if !shown {
+                    let (typed, images, files) = match prompt {
+                        Some(prompt) => (prompt.typed, prompt.images, prompt.files),
+                        None => (Typed::new(text.clone(), skills), Vec::new(), Vec::new()),
+                    };
+                    self.show_user_with(typed, images, files, now_ms, cx);
                 }
             }
             CoreEvent::TurnStarted { admission_id, .. } => {
@@ -3041,6 +3084,7 @@ impl ThreadModel {
                 // the store; the notice pushed below stays after it.
                 let partial = self.live.as_ref().is_none_or(|live| live.partial);
                 let rewritten = self.live.as_ref().is_some_and(|live| live.rewritten);
+                let whole = self.live.as_ref().is_some_and(|live| live.missed_steer);
                 let keep_from = self.rows.len();
                 match end.outcome {
                     Outcome::Error => {
@@ -3121,7 +3165,7 @@ impl ThreadModel {
                 // The streamed rows stay as they are: no copy, no parse.
                 self.live = None;
                 if (partial || rewritten) && !self.replaying {
-                    self.reload(keep_from, cx);
+                    self.reload(keep_from, whole, cx);
                 }
                 // The turn may have changed files and commits: the header's git state is read
                 // again (a replay is in no folder).

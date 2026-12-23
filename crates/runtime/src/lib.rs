@@ -17,6 +17,7 @@ pub mod mcp;
 pub mod memory_hygiene;
 mod ops;
 pub mod preinject;
+pub mod queued_steer;
 mod review;
 pub mod review_once;
 pub mod review_schedule;
@@ -645,21 +646,10 @@ impl Runtime {
     /// without such a reference, so a message without one reads neither the store nor the
     /// project file.
     fn reference_roots(&self, open: &OpenSession, session_id: &str, text: &str) -> Vec<PathBuf> {
-        if !text.contains("@file:") && !text.contains("@folder:") {
+        if !has_references(text) {
             return Vec::new();
         }
-        let cwd = open.record.lock().cwd.clone();
-        let projects = self.store.list_projects().unwrap_or_default();
-        let chosen = self
-            .project_of(session_id)
-            .and_then(|id| projects.iter().find(|p| p.id == id));
-        chosen
-            .or_else(|| athena_store::project_for_path(&projects, &cwd))
-            .map(|project| project.other_folders(&cwd))
-            .unwrap_or_default()
-            .into_iter()
-            .map(PathBuf::from)
-            .collect()
+        reference_roots_of(&self.store, self.project_of(session_id).as_deref(), open)
     }
 
     fn project_of(&self, session_id: &str) -> Option<String> {
@@ -1634,6 +1624,30 @@ impl Runtime {
         let (learn_ledger, learn_provider) = (self.ledger.clone(), provider.id.clone());
         let signal_store = self.signals.clone();
         let skill_store = self.skills.clone();
+        // What a queued prompt with Steer on needs to join this turn (`queued_steer`).
+        let queued = queued_steer::QueuedSteers {
+            handle: handle.clone(),
+            session: runtime.session.clone(),
+            web: web.clone(),
+            cancel: turn_cancel.clone(),
+            context_length,
+            roots: {
+                let (store, lookup, open, id) = (
+                    self.store.clone(),
+                    self.project_of.lock().clone(),
+                    runtime.session.clone(),
+                    session_id.clone(),
+                );
+                Arc::new(move |text: &str| {
+                    if !has_references(text) {
+                        return Vec::new();
+                    }
+                    let project = lookup.as_ref().and_then(|lookup| lookup(&id));
+                    reference_roots_of(&store, project.as_deref(), &open)
+                })
+            },
+            refused: Default::default(),
+        };
         let turn_actor = handle;
         let turn = tokio::spawn(athena_llm::observer::scope(request_context, async move {
             let mut signal_message_id = signal_message_id;
@@ -1642,36 +1656,16 @@ impl Runtime {
             if deferred.is_some() || held.is_some() {
                 let built: Result<Message> = match deferred {
                     Some((text, images)) => {
-                        let session = runtime.session.clone();
-                        let attachments =
-                            tokio::task::spawn_blocking(move || attach_images(&session, images))
-                                .await
-                                .unwrap_or_else(|e| Err(anyhow::anyhow!("{e}")));
-                        let mut pages = athena_tools::references::FetchedPages::new();
-                        for url in athena_tools::references::url_targets(&text) {
-                            let page = tokio::select! {
-                                page = web.fetch_for_reference(&url) => page,
-                                _ = turn_cancel.cancelled() => Err("cancelled".into()),
-                            };
-                            pages.insert(url, page);
-                        }
-                        // A fetched page is text a stranger wrote: the session turns careful.
-                        if let Some(source) = athena_tools::taint::reference_source(&pages) {
-                            runtime.session.tools.mark_tainted(source).await;
-                        }
-                        match attachments {
-                            // `@file` references are read from disk: off the async workers.
-                            Ok(attachments) => {
-                                let (session, text) = (runtime.session.clone(), text.clone());
-                                let roots = roots.clone();
-                                tokio::task::spawn_blocking(move || {
-                                    user_message(&session, &roots, &text, context_length, &pages, &attachments)
-                                })
-                                .await
-                                .unwrap_or_else(|e| Err(anyhow::anyhow!("{e}")))
-                            }
-                            Err(error) => Err(error),
-                        }
+                        prompt_message(
+                            &runtime.session,
+                            &web,
+                            &turn_cancel,
+                            roots.clone(),
+                            text,
+                            context_length,
+                            images,
+                        )
+                        .await
                     }
                     None => held.take().context("the message to add is missing"),
                 };
@@ -1836,6 +1830,7 @@ impl Runtime {
                 },
                 steer: Some(ops::DeliverSteer {
                     state: state.clone(),
+                    queued: Some(queued),
                 }),
                 length: ops::LengthContinuation::new(state.clone(), &budget),
                 empty: ops::EmptyResponseRecovery {
@@ -2915,6 +2910,65 @@ impl Runtime {
 struct Attachment {
     image: athena_tools::vision::PreparedImage,
     path: PathBuf,
+}
+
+/// Whether `text` names a file or folder with an `@` reference.
+fn has_references(text: &str) -> bool {
+    text.contains("@file:") || text.contains("@folder:")
+}
+
+/// The other folders of the session's project (`project`: the one its thread was given to).
+fn reference_roots_of(store: &Store, project: Option<&str>, open: &OpenSession) -> Vec<PathBuf> {
+    let cwd = open.record.lock().cwd.clone();
+    let projects = store.list_projects().unwrap_or_default();
+    let chosen = project.and_then(|id| projects.iter().find(|p| p.id == id));
+    chosen
+        .or_else(|| athena_store::project_for_path(&projects, &cwd))
+        .map(|project| project.other_folders(&cwd))
+        .unwrap_or_default()
+        .into_iter()
+        .map(PathBuf::from)
+        .collect()
+}
+
+/// A prompt as the message the model reads: its images prepared, the pages its `@url`
+/// references name fetched (the session turns careful), its `@file` / `@folder` references
+/// read. A turn's own prompt and a queued one that joins a running turn are built the same way.
+async fn prompt_message(
+    session: &Arc<OpenSession>,
+    web: &athena_tools::web::Web,
+    cancel: &CancellationToken,
+    roots: Vec<PathBuf>,
+    text: String,
+    context_length: Option<usize>,
+    images: Vec<Vec<u8>>,
+) -> Result<Message> {
+    let attachments = {
+        let session = session.clone();
+        tokio::task::spawn_blocking(move || attach_images(&session, images))
+            .await
+            .unwrap_or_else(|e| Err(anyhow::anyhow!("{e}")))
+    };
+    let mut pages = athena_tools::references::FetchedPages::new();
+    for url in athena_tools::references::url_targets(&text) {
+        let page = tokio::select! {
+            page = web.fetch_for_reference(&url) => page,
+            _ = cancel.cancelled() => Err("cancelled".into()),
+        };
+        pages.insert(url, page);
+    }
+    // A fetched page is text a stranger wrote: the session turns careful.
+    if let Some(source) = athena_tools::taint::reference_source(&pages) {
+        session.tools.mark_tainted(source).await;
+    }
+    let attachments = attachments?;
+    // `@file` references are read from disk: off the async workers.
+    let session = session.clone();
+    tokio::task::spawn_blocking(move || {
+        user_message(&session, &roots, &text, context_length, &pages, &attachments)
+    })
+    .await
+    .unwrap_or_else(|e| Err(anyhow::anyhow!("{e}")))
 }
 
 /// Prepares attached images for the model and saves the originals in the session's scratch

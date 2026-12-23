@@ -12,7 +12,8 @@ use serde_json::Value;
 
 use crate::events::CoreEvent;
 use crate::loaded::{self, LoadedBy, LoadedSkill};
-use crate::transcript::{tool_result_is_error, tool_result_text, without_think_tags};
+use athena_runtime::queued_steer;
+use crate::transcript::{self, tool_result_is_error, tool_result_text, without_think_tags};
 
 /// The compaction status lines (`COMPACTION_STATUS`, `COMPACTION_DONE_STATUS`). Plain words,
 /// no emoji or check mark (CP10.4): the app draws its own icon beside a `compacting` or
@@ -127,6 +128,20 @@ impl TurnStream {
         let mut events = Vec::new();
         // The user's message as it joins the conversation: what it attaches and names.
         if message.role == Role::User && message.is_user_visible() {
+            if let Some(admission) = message
+                .metadata
+                .operation_note(queued_steer::STEER_NOTE, queued_steer::STEER_ADMISSION)
+                .and_then(|value| value.as_str())
+            {
+                let typed = transcript::shown_prompt(message, None);
+                events.push(CoreEvent::SteerDelivered {
+                    session_id: session_id(),
+                    admission_id: admission.to_string(),
+                    text: typed.text,
+                    skills: typed.skills,
+                    message_id: message.id.clone(),
+                });
+            }
             let skills = loaded::in_prompt(message);
             if !skills.is_empty() {
                 events.push(CoreEvent::SkillsLoaded {

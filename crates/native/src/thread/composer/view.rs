@@ -2,11 +2,12 @@
 //! to a maximum height and then scrolls (Enter sends, Shift+Enter is a new line, Ctrl+Enter steers
 //! a running turn), a footer with the permission mode, how full the context is, the model and
 //! effort, and the round send button (Stop while a turn runs and there is nothing to send), and,
-//! above the card, the prompts queued behind a running turn, each removable (and "Send now",
-//! "Edit"). A queued prompt shows whole, and a long one folds with "Show more" / "Show less"
-//! exactly as it will in the timeline once sent (`thread::view::folding_text`, the rule of
-//! `thread::model::folds`); t3code clamps it to two lines, which left a long prompt unreadable
-//! until it ran. Which ones are open is the model's, by queued id. The draft is kept per thread:
+//! above the card, the prompts queued behind a running turn, each with "Steer", "Send now",
+//! "Edit" and "Remove". A queued prompt shows two lines at most, then an ellipsis (t3code's
+//! `line-clamp-2`), and a click unfolds it; which ones are open is the model's, by queued id.
+//! "Steer" is a switch (CP11.13, as in Zed's agent panel): on, the prompt goes in at the agent's
+//! next step, off, it waits for the turn to end; "Send now" stops the turn and runs it at once.
+//! The draft is kept per thread:
 //! this view tells the workspace what was typed ([`ComposerViewEvent::Draft`]) and starts from
 //! what was kept.
 //!
@@ -92,15 +93,17 @@ use crate::dev::ProbeExt as _;
 use crate::model::backend::AttachmentSource;
 use crate::theme::DesignTheme as _;
 use crate::thread::markdown;
-use crate::thread::model::folds;
 use crate::thread::OpenSkillInPanel;
 use crate::thread::skill_chip::Drawn;
-use crate::thread::view::{fold_toggle, folding_text};
-use gpui_kit::component::text::TextView;
+use gpui_kit::component::text::{TextView, TextViewState};
 
 /// The most rows the input shows before it scrolls (t3code's `max-h-52`, 208 px, at 14 px text
 /// with a 1.625 line height).
 pub const MAX_ROWS: usize = 9;
+/// The lines of a queued prompt shown before a click (t3code's `line-clamp-2`).
+const QUEUED_LINES: usize = 2;
+/// Above queued prompts that no turn will take by itself (after a Stop).
+const QUEUE_WAITS: &str = "Waiting: send a message, or press Send now.";
 /// The fewest rows (`min-h-[calc(2lh + ...)]`).
 pub const MIN_ROWS: usize = 2;
 /// The composer's widest (the timeline's content lane, `--chat-content-max-width`).
@@ -903,6 +906,26 @@ impl ComposerView {
                 // Sent as a replacement: `Sent` clears the input; cancelled: give back the draft.
                 self.restore_stash(window, cx);
             }
+            ComposerEvent::EditOvertaken { typed } => {
+                let edit = self.typed(cx);
+                if edit.text.trim().is_empty() || edit.text.trim() == typed.text.trim() {
+                    self.restore_stash(window, cx);
+                    return;
+                }
+                // The edit stays, as a message of its own, after the draft it had put aside.
+                if let Some(stash) = self.stash.take().filter(|s| !s.text.trim().is_empty()) {
+                    let mut skills = stash.skills.clone();
+                    skills.extend(edit.skills.iter().cloned());
+                    let both = Typed::new(format!("{}\n\n{}", stash.text, edit.text), &skills);
+                    self.set_typed(&both, window, cx);
+                }
+                cx.emit(ComposerViewEvent::Notice(
+                    ToastSpec::new(Kind::Info, "The message was sent before your edit").description(
+                        "It went as it was. Your edit is in the message box: send it as a new \
+                         message, or clear it.",
+                    ),
+                ));
+            }
             ComposerEvent::Problem { title, why } => {
                 cx.emit(ComposerViewEvent::Notice(
                     ToastSpec::new(Kind::Error, title.clone()).description(why.clone()),
@@ -1419,7 +1442,9 @@ impl Render for ComposerView {
                             &queue,
                             show_all,
                             editing.as_deref(),
+                            running,
                             &palette,
+                            window,
                             cx,
                         ))
                     })
@@ -1649,35 +1674,42 @@ impl ComposerView {
 
     // --- the queue ----------------------------------------------------------------------------
 
+    #[allow(clippy::too_many_arguments)]
     fn queue_strip(
         &self,
         queue: &[super::data::QueuedItem],
         expanded: bool,
         editing: Option<&str>,
+        running: bool,
         palette: &Palette,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let shown = visible_queue(queue, expanded);
-        let rows = shown.iter().enumerate().map(|(ix, item)| {
-            let (model, view) = (self.model.clone(), cx.entity());
+        let mut rows = Vec::new();
+        for (ix, item) in visible_queue(queue, expanded).iter().enumerate() {
+            let model = self.model.clone();
             let id = item.id.clone();
             let is_editing = editing == Some(item.id.as_str());
-            // A long prompt folds as it will once sent (the timeline's rule and look), so it can
-            // be read whole before it runs.
-            let long = folds(&item.text);
-            let expanded = long && self.model.read(cx).queued_expanded(&item.id);
-            let body = markdown::user_message(
-                TextView::markdown(
-                    ElementId::Name(format!("queued-body-{}", item.id).into()),
-                    Drawn::new(&item.typed()).source,
-                ),
+            let unfolded = self.model.read(cx).queued_expanded(&item.id);
+            // The view's state is ours, so that it can say whether two lines cut it.
+            let source = Drawn::new(&item.typed()).source;
+            let state = window.use_keyed_state(
+                ElementId::Name(format!("queued-body-{}", item.id).into()),
                 cx,
+                |_, cx| TextViewState::markdown(&source, cx).selectable(true),
             );
-            let surface = palette.message_surface.hsla();
-            let fold_id = item.id.clone();
-            let fold_model = self.model.clone();
+            let cut = state.read(cx).is_clamped() && !unfolded;
+            let body = TextView::new(&state);
+            let body = if unfolded {
+                markdown::user_message(body, cx)
+            } else {
+                markdown::user_message_cut(body, QUEUED_LINES, cx)
+            };
             let bubble = div()
                 .id(ElementId::Name(format!("queued-text-{ix}").into()))
+                .flex()
+                .items_end()
+                .gap(px(4.))
                 .max_w(relative(0.8))
                 .min_w_0()
                 .px(px(12.))
@@ -1686,25 +1718,47 @@ impl ComposerView {
                 .border_1()
                 .border_dashed()
                 .border_color(palette.border.hsla())
-                .bg(surface)
+                .bg(palette.message_surface.hsla())
                 .text_color(palette.message_foreground.hsla())
                 .text_size(text::CHAT.size())
                 .line_height(text::CHAT.line_height())
-                .child(folding_text(
-                    ElementId::Name(format!("queued-text-box-{ix}").into()),
-                    body,
-                    long && !expanded,
-                    surface,
-                ))
-                .when(long, |d| {
-                    d.child(fold_toggle(
-                        ElementId::Name(format!("queued-fold-row-{ix}").into()),
-                        ElementId::Name(format!("queued-fold-{ix}").into()),
-                        expanded,
-                        move |_, _, cx| {
-                            fold_model.update(cx, |m, cx| m.toggle_queued_fold(&fold_id, cx))
-                        },
-                    ))
+                .child(
+                    div()
+                        .id(ElementId::Name(format!("queued-text-box-{ix}").into()))
+                        .min_w_0()
+                        .child(body)
+                        .probe(),
+                )
+                .when(cut, |d| {
+                    d.child(
+                        div()
+                            .id(ElementId::Name(format!("queued-more-{ix}").into()))
+                            .flex_shrink_0()
+                            .text_color(palette.muted_foreground.hsla())
+                            .child("\u{2026}")
+                            .probe_text("\u{2026}"),
+                    )
+                })
+                // A click unfolds a cut prompt, and folds an open one.
+                .when(cut || unfolded, |d| {
+                    let (model, id) = (model.clone(), id.clone());
+                    let name = if unfolded {
+                        "Show two lines of the queued message"
+                    } else {
+                        "Show the whole queued message"
+                    };
+                    d.control(gpui_kit::Role::Button, name, palette.ring.hsla())
+                        .cursor_pointer()
+                        .on_click(move |event, _, cx| {
+                            // A drag selects text: only a click folds or unfolds.
+                            if let ClickEvent::Mouse(click) = event {
+                                let moved = click.up.position - click.down.position;
+                                if moved.x.abs() > px(4.) || moved.y.abs() > px(4.) {
+                                    return;
+                                }
+                            }
+                            model.update(cx, |m, cx| m.toggle_queued_fold(&id, cx))
+                        })
                 })
                 .probe();
             let controls: AnyElement = if is_editing {
@@ -1718,24 +1772,45 @@ impl ComposerView {
                             .text_color(palette.foreground.hsla())
                             .child("Editing in the composer"),
                     )
-                    .child({
-                        let model = model;
+                    .child(
                         Button::new(
                             ElementId::Name(format!("queued-cancel-{ix}").into()),
                             "Cancel",
                         )
                         .variant(Variant::Ghost)
                         .size(Size::Xs)
-                        .on_click(move |_, _, cx| model.update(cx, |m, cx| m.cancel_edit(cx)))
-                    })
+                        .on_click(move |_, _, cx| model.update(cx, |m, cx| m.cancel_edit(cx))),
+                    )
                     .into_any_element()
             } else {
-                let (send_id, edit_id, remove_id) = (id.clone(), id.clone(), id);
-                let (m1, m2, m3) = (model.clone(), model.clone(), model);
+                let (send_id, edit_id, remove_id) = (id.clone(), id.clone(), id.clone());
+                let (m1, m2, m3) = (model.clone(), model.clone(), model.clone());
+                let steer = item.can_steer.then(|| {
+                    let (on, id) = (item.steer, id);
+                    let mut about = "On: goes in at the agent's next step. Off: waits for the \
+                                     turn to end."
+                        .to_string();
+                    if ix > 0 {
+                        about.push_str(" Only the first queued message goes in early.");
+                    }
+                    Button::new(ElementId::Name(format!("queued-steer-{ix}").into()), "Steer")
+                        .variant(if on {
+                            Variant::Outline
+                        } else {
+                            Variant::GhostMuted
+                        })
+                        .selected(on)
+                        .size(Size::Xs)
+                        .tooltip(about)
+                        .on_click(move |_, _, cx| {
+                            model.update(cx, |m, cx| m.set_queued_steer(&id, !on, cx))
+                        })
+                });
                 div()
                     .flex()
                     .items_center()
                     .gap(px(2.))
+                    .children(steer)
                     .child(
                         Button::new(
                             ElementId::Name(format!("queued-send-{ix}").into()),
@@ -1744,9 +1819,13 @@ impl ComposerView {
                         .icon(IconName::ArrowUp)
                         .variant(Variant::GhostMuted)
                         .size(Size::Xs)
-                        .tooltip("Steer the turn")
+                        .tooltip(if running {
+                            "Stop the turn and send this now"
+                        } else {
+                            "Send this now"
+                        })
                         .on_click(move |_, _, cx| {
-                            m1.update(cx, |m, cx| m.steer_queued(&send_id, cx))
+                            m1.update(cx, |m, cx| m.send_queued_now(&send_id, cx))
                         }),
                     )
                     .child(
@@ -1775,18 +1854,19 @@ impl ComposerView {
                     )
                     .into_any_element()
             };
-            let _ = view;
-            div()
-                .id(ElementId::Name(format!("queued-{ix}").into()))
-                .flex()
-                .items_center()
-                .justify_end()
-                .gap(px(8.))
-                .w_full()
-                .child(controls)
-                .child(bubble)
-                .probe()
-        });
+            rows.push(
+                div()
+                    .id(ElementId::Name(format!("queued-{ix}").into()))
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap(px(8.))
+                    .w_full()
+                    .child(controls)
+                    .child(bubble)
+                    .probe(),
+            );
+        }
         let toggle = (queue.len() > super::data::QUEUE_VISIBLE_ROWS).then(|| {
             let model = self.model.clone();
             let label = if expanded {
@@ -1815,6 +1895,19 @@ impl ComposerView {
             .items_end()
             .gap(px(8.))
             .pb(px(12.))
+            // Nothing runs, so nothing will take these by itself (a Stop holds the queue).
+            .when(!running, |d| {
+                d.child(
+                    div()
+                        .id("queue-waits")
+                        .named(gpui_kit::Role::Status, QUEUE_WAITS)
+                        .text_size(text::XS.size())
+                        .line_height(text::XS.line_height())
+                        .text_color(palette.muted_foreground.hsla())
+                        .child(QUEUE_WAITS)
+                        .probe_text(QUEUE_WAITS),
+                )
+            })
             .children(rows)
             .children(toggle)
             .probe()

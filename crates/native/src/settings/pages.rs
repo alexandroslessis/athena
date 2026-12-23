@@ -279,6 +279,14 @@ fn general(ctx: &Ctx) -> Vec<GroupSpec> {
                     "Keep a copy of a file before the agent first changes it, so Revert file can put it back.",
                 )
                 .note("Applies from the next edit."),
+                toggle(
+                    ctx,
+                    "queue.steer_by_default",
+                    "Steer queued messages by default",
+                    "A message you queue while the agent works goes in at its next step instead of waiting for the turn to end. Each queued message has its own Steer switch.",
+                )
+                .note("Applies to messages queued afterwards.")
+                .keywords("queue follow up mid turn interrupt"),
             ],
         ),
     ]

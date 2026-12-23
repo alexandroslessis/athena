@@ -7,8 +7,8 @@
 //! turn or `/compress` holding the session, its cancel token, the turn's steer box), claimed and
 //! freed through [`crate::session::RunGuard`]; the agentic review's slot and the paused review's
 //! start; the review counters; and [`PageState`], what the desktop gateway keeps for the
-//! session between the page's calls (queued prompts, live, the model picked mid-turn, the effort
-//! pick, the revision, images held for the next prompt). The session's *data* (record,
+//! session between the page's calls (queued prompts and whether they wait, live, the model picked
+//! mid-turn, the effort pick, the revision, images held for the next prompt). The session's *data* (record,
 //! conversation, last request's size) stays on `OpenSession` under its own locks: the running
 //! turn writes it per streamed chunk and is its only writer while it holds the run slot; a
 //! review's or a subagent's copy has no actor. Each command is handled to the end before the next
@@ -212,9 +212,52 @@ pub(crate) enum Command {
         admission: String,
         reply: Reply<Option<serde_json::Value>>,
     },
-    /// Takes the front of the queue (a turn's end runs it).
+    /// Takes the front of the queue (a turn's end runs it); nothing while the queue waits
+    /// ([`PageState::next`]), and then the session is no longer live.
     TakeNext {
         reply: Reply<Option<serde_json::Value>>,
+    },
+    /// The turn of the prompt `admission` has claimed the session. If it is the queued prompt that was
+    /// starting and a Stop came meanwhile, it is cancelled ([`Starting`]).
+    Started { admission: String, reply: Reply<()> },
+    /// A turn ended: whether a queued prompt is to run. When none is, the session is no longer
+    /// live. One command, so a "Send now" sees either a session that will run its prompt or an
+    /// idle one.
+    Settle { reply: Reply<bool> },
+    /// The user pressed Stop: while a turn runs or is held live, the queued prompts now wait
+    /// (`PageState::paused`), and a queued prompt already on its way to a turn of its own is
+    /// stopped as it starts ([`Starting`]). Answers whether they wait.
+    Pause { reply: Reply<bool> },
+    /// The user sent or queued a prompt: the queue runs again.
+    Resume { reply: Reply<()> },
+    /// The queued prompt's Steer switch; answers whether it was still queued.
+    SetQueuedSteer {
+        admission: String,
+        steer: bool,
+        reply: Reply<bool>,
+    },
+    /// Takes the queue's front into the running turn: only when it still is `admission` with its
+    /// Steer on, a turn runs and was not stopped. Checked and taken in one step, so a prompt is
+    /// either the turn's or still queued.
+    TakeSteer {
+        admission: String,
+        reply: Reply<bool>,
+    },
+    /// "Send now": the queued prompt goes to the front, the queue runs again, and the running turn
+    /// (or the queued prompt just starting, [`Starting`]) is stopped. One step: stopped a moment
+    /// later, the turn could take the prompt in as a steer first and end without answering it.
+    /// Answers how the session stood (`None`: the prompt is no longer queued).
+    Promote {
+        admission: String,
+        reply: Reply<Option<Promoted>>,
+    },
+    /// An edited prompt replaces a queued one, in one step, at the back of the queue. It keeps
+    /// the old one's images and, unless `params` names its own, its Steer switch. Answers
+    /// whether the old one was still queued.
+    Replace {
+        admission: String,
+        params: serde_json::Value,
+        reply: Reply<bool>,
     },
     /// Sets `PageState::live`.
     SetLive { live: bool, reply: Reply<()> },
@@ -269,6 +312,9 @@ pub struct PageState {
     /// Prompts sent while the turn ran (`prompt.submit` params), run one per turn's end, front
     /// first.
     pub queue: VecDeque<serde_json::Value>,
+    /// The user stopped the turn: the queued prompts wait until they send or queue one, or
+    /// press "Send now" on one (CP11.13, as Zed's queue).
+    pub paused: bool,
     /// The page holds the session's turn as live: from a turn's start through the queued
     /// prompts that follow it (`running` in `session.info` is this or a running turn).
     pub live: bool,
@@ -286,6 +332,7 @@ impl Default for PageState {
     fn default() -> Self {
         Self {
             queue: VecDeque::new(),
+            paused: false,
             live: false,
             pending_route: None,
             effort: None,
@@ -293,6 +340,50 @@ impl Default for PageState {
             images: Vec::new(),
         }
     }
+}
+
+impl PageState {
+    /// The queued prompt a turn's end runs: the front, unless the queue waits. One already on
+    /// screen as the user's message (`shown`: a redirect, a `/steer` the turn missed) was sent
+    /// and runs either way.
+    pub fn next(&self) -> Option<&serde_json::Value> {
+        self.queue
+            .front()
+            .filter(|params| !self.paused || params["shown"] == true)
+    }
+
+    /// The queued prompt that goes in at the running turn's next step: the front, when its
+    /// Steer is on and the queue does not wait. Only the front ever does: order is kept.
+    pub fn steered(&self) -> Option<&serde_json::Value> {
+        self.queue
+            .front()
+            .filter(|params| !self.paused && params["steer"] == true && params["shown"] != true)
+    }
+
+    fn position(&self, admission: &str) -> Option<usize> {
+        self.queue
+            .iter()
+            .position(|params| params["submission_id"] == admission)
+    }
+}
+
+/// How the session stood when a queued prompt was moved to the front ([`Command::Promote`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Promoted {
+    /// A turn ran and is stopped, or one has just ended: its end runs the prompt.
+    Next,
+    /// Nothing runs: the prompt is the caller's to start.
+    Idle,
+}
+
+/// A queued prompt between the queue and its turn (`TakeNext` until `Started`: the model's facts,
+/// its images, the git base are read there). There is no turn to cancel yet.
+#[derive(Debug)]
+struct Starting {
+    admission: serde_json::Value,
+    /// Stop or "Send now" came meanwhile: the turn is cancelled as it starts. By name: a prompt
+    /// the user sends in the same moment may claim the session first, and is not the one meant.
+    stopped: bool,
 }
 
 /// What `ClaimReview` decided.
@@ -336,6 +427,8 @@ struct SessionState {
     /// The nudge counters, which decide when a turn is followed by a review.
     nudges: Nudges,
     page: PageState,
+    /// The queued prompt on its way to a turn, if one is.
+    starting: Option<Starting>,
 }
 
 impl SessionState {
@@ -443,9 +536,119 @@ impl SessionState {
                 let taken = index.and_then(|index| self.page.queue.remove(index));
                 reply.with(taken)
             }
-            Command::TakeNext { reply } => reply.with(self.page.queue.pop_front()),
+            Command::TakeNext { reply } => {
+                let next = match self.page.next() {
+                    Some(_) => self.page.queue.pop_front(),
+                    None => None,
+                };
+                self.starting = next.as_ref().map(|params| Starting {
+                    admission: params["submission_id"].clone(),
+                    stopped: false,
+                });
+                if next.is_none() {
+                    self.page.live = false;
+                }
+                reply.with(next)
+            }
+            Command::Started { admission, reply } => {
+                if let Some(starting) = self
+                    .starting
+                    .take_if(|starting| starting.admission == admission.as_str())
+                    && starting.stopped
+                    && let Some(run) = &self.run
+                {
+                    run.cancel.cancel();
+                }
+                reply.with(())
+            }
+            Command::Settle { reply } => {
+                let more = self.page.next().is_some();
+                if !more {
+                    self.page.live = false;
+                }
+                reply.with(more)
+            }
+            Command::Pause { reply } => {
+                if self.run.is_some() || self.page.live {
+                    self.page.paused = true;
+                }
+                self.stop_starting();
+                reply.with(self.page.paused)
+            }
+            Command::Resume { reply } => {
+                self.page.paused = false;
+                reply.with(())
+            }
+            Command::SetQueuedSteer {
+                admission,
+                steer,
+                reply,
+            } => {
+                let found = self.page.position(&admission);
+                if let Some(params) = found.and_then(|index| self.page.queue.get_mut(index)) {
+                    params["steer"] = serde_json::Value::Bool(steer);
+                }
+                reply.with(found.is_some())
+            }
+            Command::TakeSteer { admission, reply } => {
+                let turn = self.run.as_ref().is_some_and(|run| !run.cancel.is_cancelled());
+                let front = self
+                    .page
+                    .steered()
+                    .is_some_and(|params| params["submission_id"] == admission.as_str());
+                if turn && front {
+                    self.page.queue.pop_front();
+                }
+                reply.with(turn && front)
+            }
+            Command::Promote { admission, reply } => {
+                let taken = self
+                    .page
+                    .position(&admission)
+                    .and_then(|index| self.page.queue.remove(index));
+                let Some(params) = taken else {
+                    return reply.with(None);
+                };
+                self.page.queue.push_front(params);
+                self.page.paused = false;
+                if let Some(run) = &self.run {
+                    run.cancel.cancel();
+                }
+                self.stop_starting();
+                reply.with(Some(if self.run.is_some() || self.page.live {
+                    Promoted::Next
+                } else {
+                    Promoted::Idle
+                }))
+            }
+            Command::Replace {
+                admission,
+                mut params,
+                reply,
+            } => {
+                let taken = self
+                    .page
+                    .position(&admission)
+                    .and_then(|index| self.page.queue.remove(index));
+                let Some(old) = taken else {
+                    return reply.with(false);
+                };
+                for key in ["images", "steer"] {
+                    if params.get(key).is_none()
+                        && let Some(value) = old.get(key)
+                    {
+                        params[key] = value.clone();
+                    }
+                }
+                self.page.queue.push_back(params);
+                reply.with(true)
+            }
             Command::SetLive { live, reply } => {
                 self.page.live = live;
+                if !live {
+                    // The queued prompt that was starting could not.
+                    self.starting = None;
+                }
                 reply.with(())
             }
             Command::SetPendingRoute { route, reply } => {
@@ -493,6 +696,15 @@ impl SessionState {
             // Handled by the loop before it gets here.
             #[cfg(test)]
             Command::Exit => Box::new(|| {}),
+        }
+    }
+
+    /// Stops the queued prompt that is starting, if one is and no turn runs yet.
+    fn stop_starting(&mut self) {
+        if self.run.is_none()
+            && let Some(starting) = &mut self.starting
+        {
+            starting.stopped = true;
         }
     }
 
@@ -708,9 +920,67 @@ impl SessionHandle {
         self.ask(|reply| Command::Dequeue { admission, reply })
     }
 
-    /// Takes the queue's front.
+    /// Takes the queue's front, unless the queue waits.
     pub fn take_next(&self) -> Result<Option<serde_json::Value>, Gone> {
         self.ask(|reply| Command::TakeNext { reply })
+    }
+
+    /// A prompt's turn has started (see `Command::Started`).
+    pub fn started(&self, admission: &str) -> Result<(), Gone> {
+        let admission = admission.to_string();
+        self.ask(|reply| Command::Started { admission, reply })
+    }
+
+    /// A turn ended: whether a queued prompt is to run (see `Command::Settle`).
+    pub fn settle(&self) -> Result<bool, Gone> {
+        self.ask(|reply| Command::Settle { reply })
+    }
+
+    /// Stop: the queued prompts wait (see `Command::Pause`).
+    pub fn pause_queue(&self) -> Result<bool, Gone> {
+        self.ask(|reply| Command::Pause { reply })
+    }
+
+    /// The queue runs again.
+    pub fn resume_queue(&self) -> Result<(), Gone> {
+        self.ask(|reply| Command::Resume { reply })
+    }
+
+    /// Sets a queued prompt's Steer switch; whether it was still queued.
+    pub fn set_queued_steer(&self, admission: &str, steer: bool) -> Result<bool, Gone> {
+        let admission = admission.to_string();
+        self.ask(|reply| Command::SetQueuedSteer {
+            admission,
+            steer,
+            reply,
+        })
+    }
+
+    /// Takes the steered front into the running turn (see `Command::TakeSteer`).
+    pub(crate) fn take_steer(&self, admission: &str) -> Result<bool, Gone> {
+        let admission = admission.to_string();
+        self.ask(|reply| Command::TakeSteer { admission, reply })
+    }
+
+    /// Moves a queued prompt to the front for "Send now" and stops the turn (see
+    /// `Command::Promote`).
+    pub fn promote_queued(&self, admission: &str) -> Result<Option<Promoted>, Gone> {
+        let admission = admission.to_string();
+        self.ask(|reply| Command::Promote { admission, reply })
+    }
+
+    /// Replaces a queued prompt (see `Command::Replace`).
+    pub fn replace_queued(
+        &self,
+        admission: &str,
+        params: serde_json::Value,
+    ) -> Result<bool, Gone> {
+        let admission = admission.to_string();
+        self.ask(|reply| Command::Replace {
+            admission,
+            params,
+            reply,
+        })
     }
 
     /// Keeps a model picked mid-turn (see `Command::SetPendingRoute`); `false` when no turn runs.

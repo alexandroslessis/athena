@@ -11,8 +11,9 @@
 //!
 //! CP11.11 adds `composer-skills`: the `/` menu in the middle of a message, skills as chips.
 //!
-//! v0.5.3 adds `composer-queue`: a long queued prompt folded under "Show more" and opened whole,
-//! as the timeline folds a sent one.
+//! v0.5.3 adds `composer-queue`: a long queued prompt, cut and opened. Since CP11.13 it is cut at
+//! two lines with an ellipsis (t3code's `line-clamp-2`), and a queue with Steer on for its first
+//! prompt and a `/review` (which has no switch) is its third state.
 //!
 //! The views live in the story window's element state (`use_keyed_state`), so the controls read
 //! and the model list survive the frames the harness draws.
@@ -60,8 +61,14 @@ const MENU_STATES: [State; 4] = [
 
 const NEW_STATES: [State; 1] = [at_rest("new-thread")];
 
-/// A long queued prompt, folded and opened (v0.5.3: it was clamped to two lines).
-const QUEUE_STATES: [State; 2] = [at_rest("queued-long"), at_rest("queued-open")];
+/// A long queued prompt cut at two lines and opened, the Steer switch on and off, and a queue that
+/// waits after a Stop (CP11.13).
+const QUEUE_STATES: [State; 4] = [
+    at_rest("queued-long"),
+    at_rest("queued-open"),
+    at_rest("queued-steer"),
+    at_rest("queued-waits"),
+];
 
 const TEXT: &str = "Add a retry button to the turn footer and keep it disabled while a turn runs.";
 
@@ -72,7 +79,7 @@ fn long_text() -> String {
         .join("\n")
 }
 
-/// A queued prompt longer than the timeline's ten-line fold.
+/// A queued prompt of many lines.
 fn long_queued_text() -> String {
     let steps: Vec<String> = (1..=14)
         .map(|n| format!("- Step {n}: check the footer's retry button in this case"))
@@ -89,6 +96,8 @@ fn queued(text: &str, n: usize) -> QueuedItem {
         text: text.into(),
         shown: false,
         skills: Vec::new(),
+        steer: false,
+        can_steer: true,
     }
 }
 
@@ -99,6 +108,8 @@ fn frame_size(name: &str) -> (f32, f32) {
         "queued" => (720., 300.),
         "queued-long" => (720., 520.),
         "queued-open" => (720., 680.),
+        "queued-steer" => (720., 300.),
+        "queued-waits" => (720., 280.),
         "model-picker" | "model-picker-scrolled" => (720., 480.),
         "mode-menu" => (720., 280.),
         "narrow" => (352., 150.),
@@ -151,6 +162,40 @@ fn cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
                         c.queue = vec![
                             queued("Then run the tests", 1),
                             queued(&long_queued_text(), 2),
+                        ];
+                    }),
+                ),
+                "queued-steer" => backend.set_controls(
+                    "t1",
+                    controls(&|c| {
+                        c.running = true;
+                        c.queue = vec![
+                            QueuedItem {
+                                steer: true,
+                                ..queued("Use the other file for the footer", 1)
+                            },
+                            queued(
+                                "And update the changelog with what changed in the footer, \
+                                 then check the docs and the tests, and say what is left to do \
+                                 before the release goes out to everybody.",
+                                2,
+                            ),
+                            QueuedItem {
+                                can_steer: false,
+                                ..queued("/review", 3)
+                            },
+                        ];
+                    }),
+                ),
+                "queued-waits" => backend.set_controls(
+                    "t1",
+                    controls(&|c| {
+                        c.queue = vec![
+                            QueuedItem {
+                                steer: true,
+                                ..queued("Use the other file for the footer", 1)
+                            },
+                            queued("Then run the tests", 2),
                         ];
                     }),
                 ),
@@ -284,10 +329,10 @@ pub static COMPOSER_MENUS: Story = Story {
     render: cell,
 };
 
-/// A long queued prompt folds like a sent message: "Show more", then whole with "Show less".
+/// Queued prompts: two lines and an ellipsis until a click, and the Steer switch.
 pub static COMPOSER_QUEUE: Story = Story {
     name: "composer-queue",
-    title: "Composer: a long queued prompt",
+    title: "Composer: queued prompts",
     size: (760., 720.),
     themes: Themes::T3,
     states: &QUEUE_STATES,

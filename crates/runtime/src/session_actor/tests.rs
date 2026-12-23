@@ -781,3 +781,102 @@ fn a_dead_actor_is_replaced_and_its_published_turn_stopped() {
     assert!(!Arc::ptr_eq(&third.inner, &fresh.inner));
     third.barrier().unwrap();
 }
+
+/// CP11.13: a queued prompt leaves the queue for the running turn in one command, only as the
+/// front with Steer on, while a turn runs and is not stopped; else it stays.
+#[test]
+fn a_steered_prompt_is_taken_only_as_the_front_of_a_running_turn() {
+    let handle = handle();
+    for id in ["a", "b"] {
+        let params = serde_json::json!({"submission_id": id, "text": id, "steer": id == "b"});
+        handle.enqueue(params, false, false).unwrap();
+    }
+    let take = |id: &str| handle.take_steer(id).unwrap();
+    // No turn runs: nothing to take into.
+    assert!(handle.set_queued_steer("a", true).unwrap());
+    assert!(!take("a"));
+    let token = CancellationToken::new();
+    let _run = RunGuard::claim(&handle, token.clone(), None)
+        .unwrap()
+        .unwrap();
+    assert!(!take("b"), "it waits behind the front");
+    assert!(handle.set_queued_steer("a", false).unwrap());
+    assert!(!take("a"), "its switch is off");
+    assert!(handle.set_queued_steer("a", true).unwrap());
+    // Stopped: the queue waits, and nothing runs from it.
+    assert!(handle.pause_queue().unwrap());
+    assert!(handle.page().steered().is_none());
+    assert!(!take("a"));
+    assert!(handle.take_next().unwrap().is_none());
+    handle.resume_queue().unwrap();
+    token.cancel();
+    assert!(!take("a"), "the turn is stopping");
+    drop(_run);
+    let _run = RunGuard::claim(&handle, CancellationToken::new(), None)
+        .unwrap()
+        .unwrap();
+    assert!(take("a"));
+    assert!(!take("a"), "once");
+    assert!(take("b"));
+    assert!(handle.page().queue.is_empty());
+}
+
+/// CP11.13: "Send now" stops the turn in the same step that moves the prompt to the front. A
+/// moment later would let the turn take the prompt in as a steer and end without answering it.
+#[test]
+fn send_now_stops_the_turn_before_it_can_take_the_prompt() {
+    let handle = handle();
+    for id in ["a", "b"] {
+        let params = serde_json::json!({"submission_id": id, "text": id, "steer": true});
+        handle.enqueue(params, false, false).unwrap();
+    }
+    assert_eq!(handle.promote_queued("b").unwrap(), Some(Promoted::Idle));
+    assert_eq!(handle.promote_queued("gone").unwrap(), None);
+    let token = CancellationToken::new();
+    let run = RunGuard::claim(&handle, token.clone(), None)
+        .unwrap()
+        .unwrap();
+    assert!(!token.is_cancelled());
+    assert_eq!(handle.promote_queued("a").unwrap(), Some(Promoted::Next));
+    assert!(token.is_cancelled());
+    assert!(!handle.take_steer("a").unwrap());
+    drop(run);
+    // Its end runs the prompt, then the other.
+    let next = handle.take_next().unwrap().unwrap();
+    assert_eq!(next["submission_id"], "a");
+}
+
+/// CP11.13: a Stop while a queued prompt is on its way to its turn stops that turn as it starts,
+/// also when the user sends another at once (`Resume`), and never the other's.
+#[test]
+fn a_stop_waits_for_the_queued_prompt_that_is_starting() {
+    let handle = handle();
+    let claim = || {
+        let token = CancellationToken::new();
+        let run = RunGuard::claim(&handle, token.clone(), None);
+        (token, run.unwrap().unwrap())
+    };
+    let queue = |id: &str| {
+        let params = serde_json::json!({"submission_id": id, "text": id});
+        handle.enqueue(params, false, false).unwrap();
+        handle.take_next().unwrap().unwrap();
+    };
+    handle.set_live(true).unwrap();
+    queue("a");
+    handle.pause_queue().unwrap();
+    handle.resume_queue().unwrap();
+    // The user's new message claims the session first.
+    let (token, run) = claim();
+    handle.started("new").unwrap();
+    assert!(!token.is_cancelled());
+    drop(run);
+    let (token, run) = claim();
+    handle.started("a").unwrap();
+    assert!(token.is_cancelled());
+    drop(run);
+    // Once, and not without a Stop.
+    queue("b");
+    let (token, _run) = claim();
+    handle.started("b").unwrap();
+    assert!(!token.is_cancelled());
+}

@@ -655,6 +655,7 @@ impl Delegator {
             // A steer from the page's subagent row, after the child's next tool results.
             steer: Some(ops::DeliverSteer {
                 state: state.clone(),
+                queued: None,
             }),
             length: ops::LengthContinuation::new(state.clone(), &self.budget),
             empty: ops::EmptyResponseRecovery {

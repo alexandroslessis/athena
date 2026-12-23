@@ -100,6 +100,9 @@ pub enum ComposerEvent {
     Edit { typed: Typed },
     /// An edit ended (sent as a replacement, or cancelled).
     EditEnded,
+    /// The queued prompt being edited was sent as it was, `typed`, before the edit was: what is in
+    /// the input is a message of its own now.
+    EditOvertaken { typed: Typed },
     /// Something the user asked for did not work (a toast).
     Problem { title: String, why: String },
     /// Something to tell that is not a failure (a toast).
@@ -139,11 +142,12 @@ pub struct ComposerModel {
     counter: u64,
     /// The queued prompt being edited in the input.
     editing: Option<String>,
+    /// Its text as the edit began.
+    edited: Typed,
     /// Queued prompts this composer sent, as typed: to give back if one cannot start.
     queued_texts: HashMap<String, Typed>,
     show_all_queued: bool,
-    /// The queued prompts shown whole ("Show more"), by id; a long one folds as a sent message
-    /// does (`thread::model::folds`).
+    /// The queued prompts shown whole (clicked), by id; the others show two lines.
     unfolded_queue: HashSet<String>,
     /// The files and images that go with the next prompt.
     attachments: Vec<Attachment>,
@@ -207,6 +211,7 @@ impl ComposerModel {
             models: None,
             counter: 0,
             editing: None,
+            edited: Typed::default(),
             queued_texts: HashMap::new(),
             show_all_queued: false,
             unfolded_queue: HashSet::new(),
@@ -282,12 +287,12 @@ impl ComposerModel {
         cx.notify();
     }
 
-    /// Whether the long queued prompt `id` is shown whole ("Show more" was pressed).
+    /// Whether the long queued prompt `id` is shown whole (it was clicked).
     pub fn queued_expanded(&self, id: &str) -> bool {
         self.unfolded_queue.contains(id)
     }
 
-    /// "Show more" / "Show less" on a long queued prompt.
+    /// A click on a long queued prompt: whole, or two lines again.
     pub fn toggle_queued_fold(&mut self, id: &str, cx: &mut Context<Self>) {
         if !self.unfolded_queue.remove(id) {
             self.unfolded_queue.insert(id.to_string());
@@ -497,6 +502,39 @@ impl ComposerModel {
                 .retain(|id| queue.iter().any(|q| &q.id == id));
             cx.notify();
         }
+        // It left the queue while it was edited (it ran, or a replacement came too late).
+        if let Some(id) = self.editing.clone()
+            && !self.controls.queue.iter().any(|q| q.id == id)
+        {
+            self.overtake_edit(&id, cx);
+        }
+        // Each queued prompt's row shows when it is sent, and its text comes back should it not
+        // start, also of one that another view of the thread queued (this one was opened later).
+        for item in self.controls.queue.iter().filter(|q| !q.shown) {
+            self.queued_texts
+                .entry(item.id.clone())
+                .or_insert_with(|| item.typed());
+        }
+        if let Some(thread) = &self.thread {
+            let queue = &self.controls.queue;
+            thread.update(cx, |thread, _| {
+                for item in queue.iter().filter(|q| !q.shown) {
+                    if !thread.expects(&item.id) {
+                        thread.expect_prompt(&item.id, item.typed());
+                    }
+                }
+            });
+        }
+    }
+
+    /// The queued prompt `id` was sent. If it was being edited, the edit has nothing to replace.
+    fn overtake_edit(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.editing.as_deref() == Some(id) {
+            self.editing = None;
+            let typed = std::mem::take(&mut self.edited);
+            cx.emit(ComposerEvent::EditOvertaken { typed });
+            cx.notify();
+        }
     }
 
     /// Reads the controls again, also when a read is already under way (its answer is dropped).
@@ -619,9 +657,18 @@ impl ComposerModel {
             cx.notify();
         }
         match event {
+            // A queued prompt joined the running turn (its Steer switch): it left the queue.
+            CoreEvent::SteerDelivered { admission_id, .. } => {
+                self.queued_texts.remove(admission_id);
+                self.controls.queue.retain(|q| &q.id != admission_id);
+                self.overtake_edit(admission_id, cx);
+                cx.notify();
+                self.invalidate(cx);
+            }
             CoreEvent::TurnStarted { admission_id, .. } => {
                 self.queued_texts.remove(admission_id);
                 self.controls.running = true;
+                self.overtake_edit(admission_id, cx);
                 cx.notify();
                 self.invalidate(cx);
             }
@@ -1354,24 +1401,24 @@ impl ComposerModel {
         );
     }
 
-    /// Runs a queued prompt now, inside the running turn ("Send now").
-    pub fn steer_queued(&mut self, id: &str, cx: &mut Context<Self>) {
-        // It becomes a steer: its row is shown by the turn it joins, not by a turn of its own
-        // (also for a prompt another front end queued: its text is the queue's).
-        let listed = self
-            .controls
-            .queue
-            .iter()
-            .find(|q| q.id == id && !q.shown)
-            .map(QueuedItem::typed);
-        let typed = self.queued_texts.remove(id).or(listed);
-        self.drop_expected(id, cx);
-        if let (Some(typed), Some(thread)) = (typed, &self.thread) {
-            thread.update(cx, |t, cx| t.show_user_now(typed, cx));
-        }
+    /// "Send now": the running turn is stopped and the queued prompt runs next, at once.
+    pub fn send_queued_now(&mut self, id: &str, cx: &mut Context<Self>) {
         self.queue_op(
-            QueueOp::Steer(id.to_string()),
+            QueueOp::SendNow(id.to_string()),
             "Could not send the prompt now",
+            cx,
+        );
+    }
+
+    /// The queued prompt's Steer switch: on, it goes in at the agent's next step; off, it waits
+    /// for the turn to end.
+    pub fn set_queued_steer(&mut self, id: &str, on: bool, cx: &mut Context<Self>) {
+        self.queue_op(
+            QueueOp::SetSteer {
+                id: id.to_string(),
+                on,
+            },
+            "Could not change the prompt",
             cx,
         );
     }
@@ -1381,10 +1428,10 @@ impl ComposerModel {
         let Some(item) = self.controls.queue.iter().find(|q| q.id == id) else {
             return;
         };
+        let typed = item.typed();
         self.editing = Some(id.to_string());
-        cx.emit(ComposerEvent::Edit {
-            typed: item.typed(),
-        });
+        self.edited = typed.clone();
+        cx.emit(ComposerEvent::Edit { typed });
         cx.notify();
     }
 
@@ -1441,7 +1488,8 @@ impl ComposerModel {
                         cx.emit(ComposerEvent::Sent { text: original.text });
                     }
                     Err(why) => {
-                        // Still being edited: the text stays where it is.
+                        // Still being edited: the text stays where it is (the read below ends
+                        // the edit when the prompt is no longer queued).
                         this.drop_expected(&new_id, cx);
                         this.editing = Some(old);
                         cx.emit(ComposerEvent::Failed {
@@ -1461,11 +1509,17 @@ impl ComposerModel {
         let Some(session) = session else {
             return;
         };
-        // The item leaves the list at once; the read that follows says what the core has.
+        // The list changes at once; the read that follows says what the core has.
         match &op {
-            QueueOp::Remove(id) | QueueOp::Steer(id) => {
+            QueueOp::Remove(id) | QueueOp::SendNow(id) => {
                 self.controls.queue.retain(|q| &q.id != id);
                 cx.notify();
+            }
+            QueueOp::SetSteer { id, on } => {
+                if let Some(item) = self.controls.queue.iter_mut().find(|q| &q.id == id) {
+                    item.steer = *on;
+                    cx.notify();
+                }
             }
             QueueOp::Replace { .. } => {}
         }

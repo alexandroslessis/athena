@@ -10,7 +10,9 @@ OpenAI-compatible endpoint (a local server such as Ollama, LM Studio or llama.cp
 ## Kept (built)
 
 - **Agent core:** a tool-calling loop with an iteration budget, interrupts, a queue behind a running
-  turn, steering, retry (of any prompt, a failed first one included) and undo, context compression
+  turn (two lines a message until clicked; per message a **Steer** switch, on to go in at the agent's next step, off to
+  wait, and **Send now**, which stops the turn; **Stop** holds the queue; a setting turns Steer on by default, CP11.13),
+  steering, retry (of any prompt, a failed first one included) and undo, context compression
   (at a context window the server reports, or
   one the user sets per endpoint or per model; and on demand with `/compact [what to keep]` in the
   app's message box, v0.5.3), a stable system prompt for prompt caching,

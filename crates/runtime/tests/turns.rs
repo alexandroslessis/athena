@@ -1260,6 +1260,50 @@ async fn a_steer_is_delivered_after_the_running_tool_batch() {
     assert_eq!(shown, vec!["count files", "use python instead"]);
 }
 
+/// CP11.13: the queue's front goes into the running turn after its tool batch when its Steer
+/// switch is on, leaving the queue; with the switch off, or behind another, it stays queued.
+#[tokio::test]
+async fn a_queued_prompt_with_steer_on_is_delivered_after_the_tool_batch() {
+    for (first, second, goes) in [(true, false, true), (false, true, false), (false, false, false)] {
+        let h = harness(vec![
+            tool_reply(&[("call_1", "terminal", json!({"command": "sleep 2"}))]),
+            text_reply("Done."),
+        ])
+        .await;
+        let session = session_in(&h);
+        let turn = h
+            .runtime
+            .start_turn(&session, &h.provider, TurnOptions::default(), "count files")
+            .unwrap();
+        // Queued while the turn runs.
+        let handle = h.runtime.session_handle(&session).unwrap();
+        for (id, steer) in [("q1", first), ("q2", second)] {
+            let params = json!({"submission_id": id, "text": format!("then {id}"), "steer": steer});
+            assert!(handle.enqueue(params, false, true).unwrap());
+        }
+        let events = collect(turn).await;
+        assert_eq!(finished_status(&events), TurnStatus::Completed);
+        let sent = sent_messages(&h.requests.lock()[1]);
+        let last = sent.last().unwrap();
+        let queued: Vec<String> = handle
+            .page()
+            .queue
+            .iter()
+            .map(|p| p["submission_id"].as_str().unwrap().to_string())
+            .collect();
+        if goes {
+            assert!(
+                last["content"].as_str().unwrap().contains("\nthen q1\n[/OUT-OF-BAND"),
+                "{last}"
+            );
+            assert_eq!(queued, ["q2"]);
+        } else {
+            assert_eq!(last["role"], "tool", "{first} {second}");
+            assert_eq!(queued, ["q1", "q2"]);
+        }
+    }
+}
+
 #[tokio::test]
 async fn a_steer_without_a_tool_batch_comes_back_for_the_next_message() {
     let h = harness(vec![text_reply("Hello!")]).await;

@@ -157,6 +157,9 @@ fn submit_turn(params: &Value) -> SubmitTurn {
         image_data: Vec::new(),
         truncate,
         shown: params["shown"] == true,
+        // The editor waits for the end of a turn of its own: its prompt never joins another's,
+        // whatever the app's setting says.
+        steer: Some(false),
         // The page awaits this call's reply, which goes out before the turn's events.
         gated: true,
     }

@@ -628,6 +628,7 @@ mod whole_loop {
                 },
                 steer: Some(DeliverSteer {
                     state: state.clone(),
+                    queued: None,
                 }),
                 length: LengthContinuation::new(state.clone(), &knobs),
                 empty: EmptyResponseRecovery {

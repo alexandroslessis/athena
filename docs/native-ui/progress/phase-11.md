@@ -2859,3 +2859,165 @@ eight fixed, one recorded in GAPS.md), then my own pass over the code.
 7 ignored; `athena-acp` 91 and 68; `scripts/native/check.ps1` all ok, `athena` 1116. Accepted: the 4 new images,
 looked at after fix 10; no other baseline changed. Not run: `a11y-check.ps1`, the live checks in
 `scripts/perf/`.
+
+## CP11.13 — The queue: two lines, and Steer as in Zed
+Model: Sonnet 5.6, effort high (subagent)
+
+### What changed
+
+1. **Two lines.** A queued message shows two lines at most, then an ellipsis; a click on the bubble
+   unfolds it and the next one folds it (`queue_strip` in `thread/composer/view.rs`; "Show more" /
+   "Show less" are gone from the queue, the timeline keeps them). Skill chips stay.
+2. **Steer** is a switch per message (`Core::set_queued_steer`). On, the front of the queue goes in
+   after the running turn's next tool result (new `crates/runtime/src/queued_steer.rs`, through
+   `ops::DeliverSteer`), with its images and `@` references; off, or behind another, it waits for the
+   turn to end. A typed `CoreEvent::SteerDelivered` puts its row in the thread. `/review` has no
+   switch.
+3. **Send now** (`Core::send_now`) now stops the turn and runs the message next. Before, it did what
+   Steer does (`Core::steer_queued`, removed; it also dropped the message's images). Read in Zed
+   (`render_queue_steer_button` and `send_queued_message_now` in its `agent_ui`): Zed's Send Now
+   cancels the turn and sends; Steer ends the turn at the next step boundary and then sends. Athena's
+   Steer delivers into the running turn instead, as the plan describes; the plan's description of
+   "Send now" (what Steer should do) matches Athena's old button, not Zed's.
+4. **Setting** "Steer queued messages by default" (`queue.steer_by_default`, off), Settings ▸ General ▸
+   Agent. It is the switch's position as a message is queued.
+5. **Stop holds the queue** (as Zed's): nothing queued runs until the user sends or queues a message,
+   or presses "Send now". Before, a Stop ran the next queued message at once.
+6. Fixed on the way: editing a queued message dropped its images; a message edited as the turn ended
+   could stay queued with nothing to run it (both are now one command of the session's actor).
+7. Docs: `docs/user/` (getting-started, settings), FEATURES.md, GAPS.md (3.24), ARCHITECTURE.md.
+
+### Tests
+
+- Core (`turns/queue_tests.rs`, new; a mock provider whose first reply asks a question, so a tool
+  runs as long as the test needs): Steer on goes in at the next step, the second waits; off waits;
+  only the front goes early; toggled while a tool runs; no next step: runs after the turn once; Stop
+  with a steered message waiting keeps it; Send now, running and after a Stop; an emptied queue
+  settles; an edit keeps images and the switch, `/review` never steers; images go with a steered
+  message.
+- Runtime: a turn test (`a_queued_prompt_with_steer_on_is_delivered_after_the_tool_batch`) and the
+  actor's `a_steered_prompt_is_taken_only_as_the_front_of_a_running_turn`.
+- Native: the two-line cut and unfolding, three lines against two, the switch, Send now, the delivered
+  row (`thread/composer/tests.rs`); a new state `composer-queue/queued-steer` with layout assertions.
+- `cargo build --workspace --locked`: ok, no warnings.
+- `cargo test -p athena_core --locked`: 346 passed, 2 ignored. `athena_runtime --lib --test turns`:
+  264, and 267 passed, 7 ignored. `athena-acp`: 91 and 68 passed. `-p athena`: 1120 passed, 4 ignored.
+- `scripts/native/check.ps1`: build, tests, names and docs ok; FAILED on the six images below only
+  (none accepted).
+
+### Snapshot differences (not accepted)
+
+6 changed images in `C:\Users\alexandros\repos\athena-n11\target\claude\snapshots\`, each with a
+`.diff.png` and an `.actual.png`. I did not look at them.
+
+| Image | Why it changes |
+|---|---|
+| `composer-queue-t3-light`, `-t3-dark` | two lines and an ellipsis, the Steer button, a third state (`queued-steer`), so the image is wider |
+| `composer-t3-light`, `-t3-dark` | the `queued` state has Steer on each row |
+| `composer-skills-t3-light`, `-t3-dark` | the queued message with a chip (`skill-queued`) has Steer |
+
+### For the reviewer
+
+- **Never twice, never lost** (the plan's focus). A queued prompt leaves the queue only in one
+  command of the session's actor: `TakeNext` (a turn's end), `TakeSteer` (into the running turn: only
+  as the front, switch on, run not cancelled), `Promote` + `Dequeue` (Send now on an idle thread).
+  `queued_steer` builds the message first (the only await) and takes after, so a Stop that drops the
+  check takes nothing. A store failure while the delivered message is appended would fail the turn
+  with the message gone from the queue (as a `/steer` text today).
+- **Turn's end.** Whether the session stays live is now one command (`Settle`), so a "Send now" sees
+  either a session that will run its prompt or an idle one; only a turn whose end left something to
+  run calls `run_queued`. A test found the race this closes (the old turn's `run_queued` took a prompt
+  while "Send now" was starting it).
+- **Behaviour change to confirm:** Stop holds the queue (point 5). The plan asks only that a steered
+  message stays queued.
+- Nothing on screen says the queue is waiting after a Stop (GAPS 3.24).
+- A queued message with an `@https://` address: the page is fetched when it joins, and the turn's next
+  step waits for it. One that cannot be built (an image gone) is left queued and fails as a turn of
+  its own with a reason.
+- "Send now" also stops a turn that waits on an approval or a question (denied / closed). A `/steer`
+  (Ctrl+Enter) the stopped turn had not read runs before the sent message: it was sent first.
+- A two-line cut is known only after the first layout, so the ellipsis appears one frame later. The
+  ellipsis sits at the bubble's right, level with the second line. Two short paragraphs can show as
+  one line and the ellipsis (the paragraph gap counts).
+- Ctrl+Enter is unchanged (in Zed it interrupts and sends; here it steers).
+- Not run: `a11y-check.ps1`, the live checks in `scripts/perf/`, the installer build, clippy.
+
+### Checklist for the user
+
+Rebuild and restart your app first.
+
+1. Ask the agent for something that takes several tool calls. While it works, queue a long message:
+   two lines and "…". Click it: all of it; click again: two lines.
+2. Press **Steer** on it: after the running tool, it appears in the conversation and the agent takes it
+   into account. The turn does not stop.
+3. Queue two, turn **Steer** on for the second only: neither goes in early; both run after the turn, in
+   order.
+4. Queue one and press **Send now**: the turn stops and the message runs at once.
+5. Queue one and press the red **Stop**: it stays in the queue. Send another message: that one runs,
+   then the queued one.
+6. **Settings ▸ General ▸ Steer queued messages by default**: on, then queue a message: its Steer is on.
+
+### Visual check (Sonnet 5.6)
+
+- `composer-queue-t3-light`: unexpected — left state, lower bubble (x≈395-825, y≈365-430 in the 2576px-wide view): the folded message shows only one line of text ("Before the release, go through these:"), then a blank second line with a lone "…" at bottom right (the paragraph gap takes the second line). The rest is as planned: the two-line cut with ellipsis in the right state, unfolding, Steer on/off, no Steer on `/review`, nothing clipped.
+- `composer-queue-t3-dark`: unexpected — the same blank second line and detached "…" at the same position; the rest as planned.
+- `composer-t3-light`: expected — only "Steer" added to the three queued rows (rightmost state), aligned with "Send now", not clipped.
+- `composer-t3-dark`: expected — the same.
+- `composer-skills-t3-light`: expected — only "Steer" added to the queued row with the chip (rightmost state), aligned, not clipped.
+- `composer-skills-t3-dark`: expected — the same.
+
+### Review (Opus 5.6)
+
+`main` had not moved. `/code-review high` and an own reading of every interleaving. The design holds:
+a queued prompt leaves the queue in one command of the actor, into one turn. Verdict: accepted, with
+the fixes below.
+
+**Fixed**
+
+1. **"Send now" could lose the message.** It moved the message to the front and stopped the turn a
+   moment later; in between, a message with Steer on could join the turn that was about to be
+   stopped, and stay unanswered. `Promote` now does both in one step.
+2. **Stop and "Send now" missed a queued message that was just starting** (it has left the queue, its
+   turn has not claimed the session). They are kept (`Starting`) and stop that turn as it starts, by
+   its admission: a message the user sends in the same moment is not the one stopped.
+3. **Editing a message that was sent meanwhile** lost what was typed (steered), or left the composer
+   in an edit that could not be sent or cancelled (its turn started). The edit now stays in the box
+   as a message of its own, after the draft it had put aside, and a notice says so
+   (`ComposerEvent::EditOvertaken`); an unchanged edit just gives the draft back.
+4. **The two lines both hold text**: no paragraph gap while a queued message is folded
+   (`markdown::user_message_cut`). This was the visual check's "unexpected".
+5. **The queue says that it waits**: a line above it when nothing runs, "Waiting: send a message, or
+   press Send now." (new state `composer-queue/queued-waits`). Taken out of GAPS 3.24.
+6. **Switching threads.** A thread opened again now knows the messages queued before (their rows show
+   when they run, and the text comes back if one cannot start). A message steered in while the
+   history was being read could put the turn's rows in place of the wrong ones; all rows are then
+   read again. `SteerDelivered` carries the stored message's id, so a row already read is not doubled.
+7. **ACP**: an editor's prompt never joins another turn, whatever the setting: the editor waits for
+   the end of a turn of its own (`steer: Some(false)`).
+
+**Checked, no change needed**: a turn ending while a steer is taken; Stop with steered or queued
+messages; toggling and removing at the moment of delivery (the command answers "no longer queued");
+images and skill chips in a steered message; `/review`; only the front goes early; the conversation
+is only appended to (prompt cache); files are read off the async workers; no Zed code. A
+code-review finding that `reference_roots` tests its condition the wrong way round was wrong.
+
+**Left**
+
+- A store failure while a steered message is appended: the store's writer is gone, so the whole turn
+  fails, and the message is not given back (as a `/steer` text). Not simple: GAPS 3.24.
+- When a queued message cannot start (an image is gone), the ones behind it wait, as before; the new
+  line shows it.
+- **For the user to confirm: Stop holds the queue.** The plan asks only that a steered message stays;
+  before, a Stop ran the next queued message at once. Holding all of it is the sound reading: a
+  Stop that starts the next message is not a stop, and it is what Zed does. Nothing is stranded: any
+  message sent runs the queue again after it, and each one can be sent now, edited or removed.
+- **Send now against Steer** (plan point 3): the implementer's reading of Zed stands. Send now stops
+  the turn and sends; Steer goes into the running turn at its next step. In Zed, Steer ends the turn
+  at that step and then sends; in Athena the turn goes on. The tooltips and the user guide say this.
+
+**Tests** (new ones for each fix: the actor, `queue_tests.rs`, the composer, the thread's model, the
+gallery states). `athena_core` 348 passed, 2 ignored; `athena_tools` 443, 3 ignored; `athena_runtime` lib
+266 and turns 267, 7 ignored; `athena-acp` 91 and 68; `athena` 1126, 4 ignored. `scripts/native/check.ps1`:
+all ok after six baselines were looked at and accepted (`composer-t3`, `composer-queue-t3`,
+`composer-skills-t3`, light and dark); no other image changed. Not run: `a11y-check.ps1`, the live checks
+in `scripts/perf/`.

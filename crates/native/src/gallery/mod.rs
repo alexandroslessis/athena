@@ -211,6 +211,7 @@ register_stories![
     panel_files::PANEL_FOLDERS,
     settings::SETTINGS,
     settings::SETTINGS_UPDATES,
+    settings::SETTINGS_IMPORT,
     athena::ATHENA_MEMORY,
     athena::ATHENA_SKILLS,
     athena::ATHENA_STAGING,

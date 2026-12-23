@@ -253,11 +253,16 @@ impl Core {
             .store()
             .list_sessions(100_000)
             .unwrap_or_default();
+        // An imported thread keeps its own dates, so it counts from when it came in: a
+        // year-old one would otherwise be archived the day it arrives.
+        let arrived = self.import_record.arrivals();
         let candidates: Vec<archive::Candidate<'_>> = all
             .iter()
             .map(|s| archive::Candidate {
                 id: &s.id,
-                last_active: s.updated_at,
+                last_active: s
+                    .updated_at
+                    .max(arrived.get(&s.id).copied().unwrap_or_default()),
                 pinned: s.pinned,
                 running: self.runtime.is_running(&s.id),
             })

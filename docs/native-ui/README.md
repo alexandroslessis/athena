@@ -142,7 +142,7 @@ header (`//! t3code: \`apps/web/src/components/Sidebar.tsx\` (...)`). Paths belo
 | Count on the taskbar icon | none (t3code sets no badge) | `taskbar/` (`icon.rs` the picture, `os.rs` the Windows calls); what counts: `sidebar/data.rs` `need_you` |
 | Right panel, diff, files | `components/RightPanelTabs.tsx`, `rightPanelStore.ts`, `components/DiffPanel.tsx`, `components/diffs/DiffFileTree.tsx`, `components/files/FilePreviewPanel.tsx`, `components/files/ProjectFilePicker.tsx` | `panel/` (`mod.rs`, `diff.rs`, `files.rs`, `folders.rs`, `tree.rs`, `viewer.rs`, `finder.rs`, `fs.rs`) |
 | Command palette | `components/CommandPalette.tsx` | `palette.rs` |
-| Settings, usage | `components/AppRouteModal.tsx`, `routes/_chat.settings.tsx`, `components/settings/SettingsSidebarNav.tsx`, `components/settings/settingsLayout.tsx`, `components/usage/` | `settings/` (`mod.rs`, `pages.rs`, `spec.rs`, `render.rs`; `settings/usage/`; About's update row: `updates.rs`, its state in `model/update.rs`) |
+| Settings, usage | `components/AppRouteModal.tsx`, `routes/_chat.settings.tsx`, `components/settings/SettingsSidebarNav.tsx`, `components/settings/settingsLayout.tsx`, `components/usage/` | `settings/` (`mod.rs`, `pages.rs`, `spec.rs`, `render.rs`; `settings/usage/`; About's update row: `updates.rs`, its state in `model/update.rs`; Import threads: `import.rs`, its run in `model/import.rs`) |
 | Empty and first-run states | `components/NoProjectsHero.tsx`, `components/NoActiveThreadState.tsx`, `components/onboarding/` | `onboarding.rs`, `sidebar/empty.rs` |
 | Tokens | `index.css`, `components/ui/button.tsx` | `design/tokens.rs` |
 

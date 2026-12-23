@@ -1062,8 +1062,18 @@ fn radio(checked: bool, palette: &Palette) -> AnyElement {
         .into_any_element()
 }
 
-/// A checkbox mark: a rounded square, filled with a check when picked.
-fn checkbox(checked: bool, palette: &Palette) -> AnyElement {
+/// A checkbox mark: a rounded square, filled with a check when picked (also the rows of
+/// Settings ▸ Import threads).
+pub(crate) fn checkbox(checked: bool, palette: &Palette) -> AnyElement {
+    checkbox_mark(checked.then_some(IconName::Check), palette)
+}
+
+/// A checkbox over others of which only some are picked: filled, with a dash.
+pub(crate) fn checkbox_mixed(palette: &Palette) -> AnyElement {
+    checkbox_mark(Some(IconName::Minus), palette)
+}
+
+fn checkbox_mark(mark: Option<IconName>, palette: &Palette) -> AnyElement {
     div()
         .size(px(16.))
         .flex()
@@ -1072,9 +1082,9 @@ fn checkbox(checked: bool, palette: &Palette) -> AnyElement {
         .rounded(radius::SM)
         .border_1()
         .border_color(palette.foreground.hsla().opacity(0.55))
-        .when(checked, |d| {
+        .when_some(mark, |d, mark| {
             d.bg(palette.primary.hsla()).child(
-                icon(IconName::Check)
+                icon(mark)
                     .with_size(KitSize::Size(px(12.)))
                     .text_color(palette.primary_foreground.hsla()),
             )

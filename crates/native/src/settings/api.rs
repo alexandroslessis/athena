@@ -21,10 +21,12 @@
 //! Ours: the typed operations live in `athena_core`.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 
 use athena_core::aux_models::AuxList;
 use athena_core::endpoints::{Current, EndpointInfo};
+pub use athena_core::import::{Found, Listed, Outcome, Progress, Scan, SourceInfo};
 use athena_core::maintenance::CuratorStatus;
 use athena_core::toolsets::Toolset;
 use athena_core::usage::UsageReport;
@@ -336,4 +338,20 @@ pub trait SettingsApi: Send + Sync + 'static {
     fn download_update(&self, release: &UpdateRelease, progress: &UpdateProgress) -> Result<PathBuf, String>;
     /// Starts a downloaded installer (after the user said yes twice); the caller then closes the app.
     fn install_update(&self, installer: &std::path::Path) -> Result<(), String>;
+    /// The apps threads can be imported from (CP11.19). A fixed list: it does not block.
+    fn import_sources(&self) -> Vec<SourceInfo>;
+    /// The databases found in the usual places of the source `source`.
+    fn import_usual(&self, source: &str) -> Result<Vec<PathBuf>, String>;
+    /// The threads in `picked`, a database, file or folder of the source `source`.
+    fn import_scan(&self, source: &str, picked: &Path) -> Result<Scan, String>;
+    /// Copies the threads `ids` of `picked` into No project; `progress` is told how many are
+    /// done, and `cancel` stops it between two.
+    fn import_threads(
+        &self,
+        source: &str,
+        picked: &Path,
+        ids: &[String],
+        cancel: &AtomicBool,
+        progress: &dyn Fn(Progress),
+    ) -> Result<Outcome, String>;
 }

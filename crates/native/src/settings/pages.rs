@@ -113,6 +113,8 @@ pub struct Ctx<'a> {
     pub curator: &'a CuratorRun,
     /// Where the update check is (About).
     pub update: &'a crate::model::update::UpdateState,
+    /// The threads done and in all of an import that runs (General).
+    pub importing: Option<(usize, usize)>,
     /// The app's version, for About.
     pub version: &'a str,
     /// The time the ages are told from.
@@ -186,6 +188,22 @@ fn editor_options(native: &Native) -> Vec<Opt> {
     options
 }
 
+/// CP11.19: the row that opens Import threads, or says how far a running import is.
+fn import_row(ctx: &Ctx) -> RowSpec {
+    let (description, label) = match ctx.importing {
+        Some((done, total)) => (format!("Importing: {done} of {total} threads done."), "Show"),
+        None => (
+            "Copy your threads from another app into No project. Its files are only read, never changed."
+                .to_string(),
+            "Import…",
+        ),
+    };
+    RowSpec::new("import.threads", "Import threads")
+        .describe(description)
+        .buttons(vec![ButtonSpec::new("open", label, Look::Outline)])
+        .keywords("migrate move copy history conversations another app database")
+}
+
 fn general(ctx: &Ctx) -> Vec<GroupSpec> {
     let native = ctx.native;
     let mut editor = RowSpec::new("native.editor", "Editor")
@@ -231,6 +249,7 @@ fn general(ctx: &Ctx) -> Vec<GroupSpec> {
                     .describe("Open threads as tabs above the thread. A thread opened from the sidebar takes the tab in italics until you send a message in it or double-click it.")
                     .toggle(native.tabs)
                     .keywords("tabs tab bar preview pin pinned open threads sessions"),
+                import_row(ctx),
             ],
         ),
         GroupSpec::new(
@@ -1233,6 +1252,7 @@ mod tests {
             context_added: &[],
             curator,
             update: &crate::model::update::UpdateState::Idle,
+            importing: None,
             version: "0.0.0-test",
             now_ms: 0,
         }

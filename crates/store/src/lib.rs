@@ -297,6 +297,38 @@ impl Store {
         Ok(record)
     }
 
+    /// A whole session at once, with the caller's id and times (a thread imported from another
+    /// app): its row, its messages and their search text in one write, so it is there whole or
+    /// not at all. `record.updated_at` stays the session's time of last change (writing messages
+    /// would otherwise make it now).
+    pub fn insert_session(&self, record: &SessionRecord, messages: &[Message]) -> Result<()> {
+        let row = record.clone();
+        let messages: Vec<Arc<Message>> = messages.iter().map(|m| Arc::new(m.clone())).collect();
+        self.write(Some(&record.id), move |conn| {
+            conn.execute(
+                "INSERT INTO sessions (id, title, cwd, provider, model, system_prompt, created_at, updated_at, pinned)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                params![
+                    row.id,
+                    row.title,
+                    row.cwd,
+                    row.provider,
+                    row.model,
+                    row.system_prompt,
+                    row.created_at,
+                    row.updated_at,
+                    row.pinned
+                ],
+            )?;
+            replace_messages_in(conn, &row.id, &messages)?;
+            conn.execute(
+                "UPDATE sessions SET updated_at = ?2 WHERE id = ?1",
+                params![row.id, row.updated_at],
+            )?;
+            Ok(())
+        })
+    }
+
     pub fn session(&self, id: &str) -> Result<Option<SessionRecord>> {
         Ok(self
             .read()
@@ -774,6 +806,41 @@ mod tests {
         }
         drop(store);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_session_inserted_whole_keeps_its_times_and_a_failure_leaves_nothing() {
+        let store = Store::open_in_memory().unwrap();
+        let record = SessionRecord {
+            id: "ses_old".into(),
+            title: Some("From last year".into()),
+            cwd: "C:/w".into(),
+            provider: "p".into(),
+            model: "m".into(),
+            system_prompt: "s".into(),
+            created_at: 1_000,
+            updated_at: 2_000,
+            pinned: false,
+        };
+        let messages = [
+            Message::user().with_text("hi").with_id("m1"),
+            Message::assistant().with_text("hello").with_id("m2"),
+        ];
+        store.insert_session(&record, &messages).unwrap();
+        assert_eq!(store.session("ses_old").unwrap().unwrap(), record);
+        assert_eq!(store.load_messages("ses_old").unwrap().len(), 2);
+        // The second message cannot be stored (no id): no row of the session is left either.
+        let half = SessionRecord {
+            id: "ses_half".into(),
+            ..record
+        };
+        let broken = [
+            Message::user().with_text("hi").with_id("m1"),
+            Message::assistant().with_text("no id"),
+        ];
+        assert!(store.insert_session(&half, &broken).is_err());
+        assert!(store.session("ses_half").unwrap().is_none());
+        assert!(store.load_messages("ses_half").unwrap().is_empty());
     }
 
     #[test]

@@ -32,6 +32,7 @@
 //! | `toolsets.rs`, `skills.rs` | Settings ▸ Tools and Skills |
 //! | `maintenance.rs` | the skills curator (run, schedule, pause), the built-in memory files, background actions |
 //! | `staging.rs`, `learning.rs` | the writes waiting for review, the Star map |
+//! | `import/` | Settings' Import threads: another app's conversations copied in, its files never written |
 //! | `update.rs` | Settings, About: check GitHub for a newer release, download and verify its installer, start it |
 //! | `git.rs` | running `git` quietly |
 //!
@@ -62,6 +63,7 @@ pub mod file_ops;
 pub mod find;
 pub mod git;
 pub mod git_review;
+pub mod import;
 pub mod learning;
 pub mod loaded;
 pub mod lock;
@@ -151,6 +153,12 @@ pub struct Core {
     /// What the Python search reads (`None`: this process's variables and the machine's
     /// folders; a test gives its own, `python_env::api`).
     python_search: Mutex<Option<python_env::Search>>,
+    /// What was imported from other apps (`imports.json`, `import/record.rs`).
+    import_record: import::Imports,
+    /// Where the import sources look first (a test gives its own).
+    import_places: Mutex<import::Places>,
+    /// One look at a source or import at a time: they share the folder of the copies.
+    importing: Mutex<()>,
 }
 
 impl Core {
@@ -183,6 +191,9 @@ impl Core {
             project_data,
             python_envs: python_env::store::PythonEnvs::load(&data_dir),
             python_search: Mutex::default(),
+            import_record: import::Imports::new(&data_dir),
+            import_places: Mutex::new(import::Places::of_this_user()),
+            importing: Mutex::default(),
             actions: Arc::default(),
             models: Default::default(),
             generation: usage::Generation::load(&data_dir),
@@ -211,6 +222,8 @@ impl Core {
         editors::remove_icon_cache(&self.data_dir);
         if background {
             self.schedule_curator();
+            // The app's alone: the editor agent may start while the app reads a copy.
+            import::remove_copies(&self.data_dir);
         }
         skills::apply_config(&self.runtime.skills(), &self.config);
     }

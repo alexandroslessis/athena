@@ -124,6 +124,7 @@ core modules under `crates/core/src/`.
 | Right panel: diff, files, finder | `panel/` | `git_review.rs`, `files.rs`, `file_ops.rs`, `project_path.rs`, `open_file.rs` | `panel/*_tests.rs`, `panel/real_tests.rs` |
 | Settings: General to About | `settings/` (`pages.rs`, `spec.rs`, `render.rs`, `backend.rs`) | `config.rs`, `settings.rs`, `providers.rs`, `endpoints.rs`, `aux_models.rs`, `fallback.rs`, `toolsets.rs`, `maintenance.rs`, `archive.rs`, `export.rs` | `settings/tests.rs`, `real_tests.rs` |
 | Settings: Memory, Skills, Staging, Review results | `settings/athena/` | `memory.rs`, `skills.rs`, `staging.rs`, `learning.rs`; `athena_memory`, tools `skills.rs` | `settings/athena/tests.rs` |
+| Settings ▸ General ▸ Import threads | `settings/import.rs`, `model/import.rs` (the run) | `import/` (the sources, a read-only copy of their database, `history.rs`, `imports.json`); runtime `import_session`, store `insert_session` | `settings/tests.rs`, `import/tests.rs` |
 | Settings: Usage | `settings/usage/` | `usage.rs` (reads `Store::usage_rows_since` and the ledger) | `settings/usage/tests.rs` |
 | First run | `onboarding.rs` | `endpoints.rs` | `onboarding/tests.rs` |
 | Palette, keys, themes, text size | `palette.rs`, `keymap.rs`, `theme/`, `design/tokens.rs` | none | `keymap.rs`, `workspace_tests.rs` |
@@ -429,6 +430,8 @@ Data folder (`%APPDATA%\athena`, or `ATHENA_HOME`):
 | `python-envs.json` | `athena_core` `python_env/store.rs`: the Python environment the user picked per project root and subproject (never a suggestion: only picks are written), and the ones added by path with their scope (CP11.4); a file that does not parse reads as empty |
 | `generation-stats.json` | `athena_core` `usage.rs` (tokens/s per session) |
 | `branches.json` | `athena_core` `branch.rs` (child → parent session) |
+| `imports.json` | `athena_core` `import/record.rs`: the threads imported from other apps (source, their id, the thread here, when, the folder it ran in); a file that does not parse is never overwritten and refuses an import |
+| `import-tmp/` | `athena_core` `import/`: the copy of another app's database while it is read; removed afterwards |
 | `archived-sessions.json` | `athena_core` `archive.rs` (archived sessions, last auto-archive sweep) |
 | `session-workspaces.json` | `athena_core` `workspace.rs` (a moved session's git identity) |
 | `app.lock` | `athena_core` `lock.rs`: held open by the running app (not by the editor agent); a second app says "Athena is already open" and exits |

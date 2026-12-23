@@ -15,11 +15,16 @@ use athena_core::CoreEvent;
 use serde_json::json;
 
 use super::api::Op;
+use gpui_kit::accesskit::Toggled;
+
+use super::fixture::FixtureImport;
+use super::import::Stage;
 use super::editor::{Editor, EditorChoice};
 use super::pages;
 use super::spec::{Control, Press, RowState};
 use super::{Load, Section, SettingsView};
 use crate::model::{AppModel, FixtureBackend, fixture as app_fixture};
+use crate::model::import::{ImportRun, Running};
 use crate::testing::{Layout, draw, headless_app, layout, open_window};
 use crate::theme::ThemeChoice;
 use crate::ui_state::UiState;
@@ -1630,4 +1635,241 @@ fn general_sets_how_often_a_failed_request_is_tried_again() {
         }
     }
     assert_eq!(rig.fixture().data().get("budget.http_retries"), &json!(10));
+}
+
+// --- Import threads (CP11.19) -------------------------------------------------------------------
+
+fn open_import(rig: &mut Rig) {
+    rig.show(Section::General);
+    rig.press("import.threads", Press::Button("open".into()));
+}
+
+fn picked(rig: &mut Rig) -> Vec<String> {
+    rig.with(|v, _, _| match v.import_dialog().map(|d| &d.stage) {
+        Some(Stage::List(list)) => list.picked(),
+        _ => Vec::new(),
+    })
+}
+
+/// The label of the button `name`, and whether it is disabled.
+fn button(rig: &mut Rig, name: &str) -> (String, bool) {
+    let layout = rig.layout();
+    let entry = layout.get(name).unwrap();
+    (entry.label.clone().unwrap_or_default(), entry.disabled)
+}
+
+fn select_all(rig: &mut Rig) -> Toggled {
+    rig.with(|v, _, _| match v.import_dialog().map(|d| &d.stage) {
+        Some(Stage::List(list)) => list.all(),
+        _ => panic!("no list"),
+    })
+}
+
+fn import_calls(rig: &mut Rig) -> Vec<String> {
+    rig.fixture().import().calls.clone()
+}
+
+#[test]
+fn import_threads_reads_the_usual_place_and_imports_what_is_ticked() {
+    let mut rig = rig(MEDIUM);
+    open_import(&mut rig);
+    rig.layout()
+        .check()
+        .inside("import", "settings")
+        .inside("import-source-0", "import")
+        .inside("import-usual-0", "import")
+        .inside("import-file", "import")
+        .inside("import-folder", "import")
+        .inside("import-cancel", "import")
+        .apart("import-source-0", "import-source-1")
+        .apart("import-file", "import-folder")
+        .assert();
+    assert_eq!(import_calls(&mut rig), ["usual agent"]);
+    // The other app is looked for too.
+    rig.click("import-source-1");
+    assert_eq!(import_calls(&mut rig).last().unwrap(), "usual port");
+    rig.click("import-source-0");
+    rig.click("import-use-0");
+    assert_eq!(
+        import_calls(&mut rig).last().unwrap(),
+        r"scan agent C:\fixture\other-app\state.db"
+    );
+    for row in 0..5 {
+        assert!(rig.has(&format!("import-row:{row}")), "{row}");
+    }
+    // Ticked at first: not the one imported before, the archived one or the subagent's.
+    assert_eq!(picked(&mut rig), ["t1", "t2"]);
+    assert_eq!(button(&mut rig, "import-go").0, "Import 2 threads");
+    // "Select all" leaves out what is here already: ticking that is a second copy, and said so.
+    assert_eq!(select_all(&mut rig), Toggled::Mixed);
+    assert!(!rig.has("import-again"));
+    rig.click("import-all");
+    assert_eq!(picked(&mut rig), ["t1", "t2", "t4", "t5"]);
+    assert_eq!(select_all(&mut rig), Toggled::True);
+    rig.click("import-row:2");
+    assert_eq!(picked(&mut rig).len(), 5);
+    assert!(rig.has("import-again"));
+    rig.click("import-all");
+    assert!(picked(&mut rig).is_empty());
+    assert_eq!(select_all(&mut rig), Toggled::False);
+    // Only one that is here already: "Select all" adds the others to it.
+    rig.click("import-row:2");
+    assert_eq!(select_all(&mut rig), Toggled::Mixed);
+    rig.click("import-all");
+    assert_eq!(picked(&mut rig).len(), 5);
+    rig.click("import-all");
+    assert_eq!(button(&mut rig, "import-go"), ("Import".to_string(), true));
+    rig.click("import-go");
+    assert!(!import_calls(&mut rig).iter().any(|c| c.starts_with("import ")));
+    rig.click("import-row:1");
+    rig.click("import-go");
+    assert_eq!(import_calls(&mut rig).last().unwrap(), "import agent t2");
+    assert!(rig.has("import-summary"));
+    rig.click("import-done");
+    assert!(!rig.has("import"));
+    let app = rig.app.clone();
+    rig.cx
+        .update(|cx| assert!(matches!(app.read(cx).import_run(), ImportRun::Idle)));
+    // Escape closes the card, then the settings.
+    open_import(&mut rig);
+    rig.keys("escape");
+    assert!(!rig.has("import"));
+    assert!(rig.view().is_some());
+}
+
+#[test]
+fn an_import_that_runs_is_shown_again_and_can_be_stopped() {
+    let mut rig = rig(MEDIUM);
+    rig.show(Section::General);
+    let source = athena_core::import::sources()[0];
+    let app = rig.app.clone();
+    // Started, and stopped before its thread ran: nothing is imported.
+    rig.cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.start_import(source, "x.db".into(), vec!["t1".into(), "t2".into()], cx);
+            app.cancel_import(cx);
+        })
+    });
+    rig.settle();
+    rig.cx.update(|cx| match app.read(cx).import_run() {
+        ImportRun::Done(outcome) => {
+            assert!(outcome.cancelled && outcome.imported.is_empty(), "{outcome:?}")
+        }
+        other => panic!("{other:?}"),
+    });
+    // While one runs, the row says how far it is, and opening shows it.
+    rig.cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.set_import_run(ImportRun::Running(Running::preset(source, 3, 10)), cx)
+        })
+    });
+    rig.settle();
+    let row = rig
+        .rows(Section::General)
+        .into_iter()
+        .find(|r| r.id == "import.threads")
+        .unwrap();
+    assert_eq!(row.description, "Importing: 3 of 10 threads done.");
+    rig.press("import.threads", Press::Button("open".into()));
+    assert!(rig.has("import-progress") && rig.has("import-meter-fill"));
+    rig.click("import-hide");
+    assert!(!rig.has("import"));
+    rig.cx.update(|cx| {
+        assert!(matches!(app.read(cx).import_run(), ImportRun::Running(_)));
+    });
+    rig.press("import.threads", Press::Button("open".into()));
+    rig.click("import-stop");
+    assert!(button(&mut rig, "import-stop").1, "pressed once is enough");
+}
+
+#[test]
+fn what_could_not_be_read_or_imported_is_said() {
+    let mut rig = rig(MEDIUM);
+    rig.fixture().import().scan = Err("state.db can't be read as a database".into());
+    open_import(&mut rig);
+    rig.click("import-use-0");
+    assert!(rig.has("import-error") && rig.has("import-use-0"));
+    rig.fixture().import().scan = Ok(FixtureImport::sample_scan());
+    rig.fixture().import().fail = vec!["t1".into()];
+    rig.click("import-use-0");
+    assert!(!rig.has("import-error"));
+    rig.click("import-go");
+    assert!(rig.has("import-failed") && rig.has("import-failure-0"));
+}
+
+/// A database without a column the import reads (another version) says what is lost, and the card
+/// still fits. Escape works after the card's content was replaced.
+#[test]
+fn what_a_database_does_not_hold_is_said_above_the_buttons() {
+    let mut rig = rig(SMALL);
+    rig.fixture().import().scan = Ok(athena_core::import::Scan {
+        missing: vec!["models", "the marks of subagents", "thinking"],
+        ..FixtureImport::sample_scan()
+    });
+    open_import(&mut rig);
+    rig.click("import-use-0");
+    rig.click("import-row:2");
+    rig.layout()
+        .check()
+        .inside("import", "settings")
+        .inside("import-missing", "import")
+        .inside("import-again", "import")
+        .inside("import-footer", "import")
+        .apart("import-list", "import-missing")
+        .apart("import-missing", "import-again")
+        .apart("import-again", "import-footer")
+        .assert();
+    rig.keys("escape");
+    assert!(!rig.has("import"));
+}
+
+/// Many usual places (profiles) scroll in their own area; the card stays inside the window.
+#[test]
+fn many_usual_places_scroll_inside_the_card() {
+    let mut rig = rig(SMALL);
+    rig.fixture().import().usual = (0..20)
+        .map(|n| format!(r"C:\fixture\other-app\profiles\p{n}\state.db").into())
+        .collect();
+    open_import(&mut rig);
+    rig.layout()
+        .check()
+        .inside("import", "settings")
+        .inside("import-usual-list", "import")
+        .inside("import-footer", "import")
+        .apart("import-usual-list", "import-footer")
+        .assert();
+}
+
+/// The card, its list and its buttons stay inside the window at every size.
+#[test]
+fn the_import_card_fits_at_three_sizes() {
+    for window in [SMALL, MEDIUM, LARGE] {
+        let mut rig = rig(window);
+        open_import(&mut rig);
+        rig.layout()
+            .check()
+            .inside("import", "settings")
+            .inside("import-footer", "import")
+            .assert();
+        rig.click("import-use-0");
+        let layout = rig.layout();
+        layout
+            .check()
+            .inside("import", "settings")
+            .inside("import-list", "import")
+            .inside("import-footer", "import")
+            .inside("import-row:0", "import-list")
+            .inside("import-title:0", "import-row:0")
+            .inside("import-facts:0", "import-row:0")
+            .inside("import-badge:2:0", "import-row:2")
+            .apart("import-title:2", "import-badge:2:0")
+            .apart("import-row:0", "import-row:1")
+            .apart("import-list", "import-footer")
+            .apart("import-back", "import-go")
+            .assert();
+        assert!(
+            layout.bounds("import-list").size.height.as_f32() > 100.,
+            "{window:?}"
+        );
+    }
 }

@@ -29,6 +29,7 @@ pub mod api;
 pub mod backend;
 pub mod editor;
 pub mod fixture;
+pub mod import;
 pub mod athena;
 pub mod pages;
 pub mod redact;
@@ -374,6 +375,9 @@ pub struct SettingsView {
     pub(crate) confirm: Option<Confirm>,
     /// The question card's keyboard.
     pub(crate) modal: crate::design::a11y::Modal,
+    /// Import threads' card, while it is open (CP11.19), and the count of its questions.
+    pub(crate) import: Option<import::Dialog>,
+    import_questions: u64,
     pub(crate) models: Vec<ModelOpt>,
     pub(crate) models_loaded: bool,
     /// The models were asked for (once per opening of the screen).
@@ -461,6 +465,8 @@ impl SettingsView {
             context_added: Vec::new(),
             confirm: None,
             modal: crate::design::a11y::Modal::new(cx),
+            import: None,
+            import_questions: 0,
             models: Vec::new(),
             models_loaded: false,
             models_asked: false,
@@ -768,6 +774,12 @@ impl SettingsView {
         let themes = Self::theme_list(cx);
         let curator = self.app.read(cx).curator().clone();
         let update = self.app.read(cx).update().clone();
+        let importing = match self.app.read(cx).import_run() {
+            crate::model::import::ImportRun::Running(running) => {
+                Some((running.done(), running.total))
+            }
+            _ => None,
+        };
         let ctx = Ctx {
             data,
             native: &self.native,
@@ -780,6 +792,7 @@ impl SettingsView {
             curator: &curator,
             version: env!("CARGO_PKG_VERSION"),
             update: &update,
+            importing,
             now_ms: self.now_ms,
         };
         pages::page(section, &ctx)
@@ -1031,6 +1044,8 @@ impl SettingsView {
         } else if self.confirm.is_some() {
             self.confirm = None;
             cx.notify();
+        } else if self.import.is_some() {
+            self.close_import(cx);
         } else if self.open_select.is_some() {
             self.open_select = None;
             cx.notify();
@@ -1196,6 +1211,7 @@ impl SettingsView {
             return self.press_reference(row, press, window, cx);
         }
         match (row, press) {
+            ("import.threads", Press::Button(_)) => self.open_import(cx),
             ("native.notifications", Press::Toggle(on)) => {
                 self.native.notifications = on;
                 cx.emit(SettingsEvent::Notifications(on));

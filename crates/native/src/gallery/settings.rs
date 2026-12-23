@@ -234,3 +234,92 @@ pub static SETTINGS_UPDATES: Story = Story {
     states: &UPDATE_STATES,
     render: update_cell,
 };
+
+// --- Settings ▸ General ▸ Import threads (CP11.19) ---------------------------------------------------
+
+const IMPORT_STATES: [State; 6] = [
+    at_rest("pick"),
+    at_rest("list"),
+    at_rest("running"),
+    at_rest("done"),
+    at_rest("failed"),
+    at_rest("narrow"),
+];
+
+fn make_import(name: &str, window: &mut Window, cx: &mut App) -> Entity<SettingsView> {
+    use crate::model::import::{ImportRun, Running};
+    use crate::settings::fixture::FixtureImport;
+    use crate::settings::import::{List, Stage};
+    let snapshot = fixture::snapshot();
+    let backend = FixtureBackend::new(snapshot.clone());
+    let data = backend.settings_fixture().data();
+    let app = cx.new(|cx| {
+        AppModel::with_snapshot(Arc::clone(&backend) as _, snapshot, cx).with_clock(|| NOW_MS)
+    });
+    let name = name.to_string();
+    cx.new(|cx| {
+        let mut view = SettingsView::new(app.clone(), Section::General, Native::default(), window, cx);
+        view.set_now(NOW_MS);
+        view.set_width(if name == "narrow" { NARROW } else { WIDTH });
+        view.show_data(data, models(), cx);
+        let usual = FixtureImport::default().usual;
+        let stage = match name.as_str() {
+            "list" | "narrow" => Stage::List(List::new(
+                usual[0].clone(),
+                FixtureImport::sample_scan(),
+            )),
+            _ => Stage::Pick,
+        };
+        view.preset_import(stage, usual, cx);
+        let sources = crate::settings::api::SettingsApi::import_sources(
+            backend.settings_fixture().as_ref(),
+        );
+        let run = match name.as_str() {
+            "running" => Some(ImportRun::Running(Running::preset(sources[0], 3, 10))),
+            "done" => Some(ImportRun::Done(athena_core::import::Outcome {
+                imported: (0..7).map(|n| format!("ses_{n}")).collect(),
+                failed: vec![(
+                    "A thread with a very long name that does not fit on one line of the card".into(),
+                    "reading the thread: database disk image is malformed".into(),
+                )],
+                unreadable: 2,
+                cancelled: false,
+            })),
+            "failed" => Some(ImportRun::Failed(
+                r"C:\fixture\other-app\state.db can't be read as a database".into(),
+            )),
+            _ => None,
+        };
+        if let Some(run) = run {
+            app.update(cx, |app, cx| app.set_import_run(run, cx));
+        }
+        view
+    })
+}
+
+fn import_cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
+    let name = state.name;
+    let view = window.use_keyed_state(
+        gpui_kit::ElementId::Name(format!("settings-import-story-{name}").into()),
+        cx,
+        |window, cx| make_import(name, window, cx),
+    );
+    let width = if name == "narrow" { NARROW } else { WIDTH };
+    div()
+        .id("settings-frame")
+        .w(px(width))
+        .h(px(HEIGHT))
+        .child(view.read(cx).clone())
+        .probe()
+        .into_any_element()
+}
+
+/// Import threads in its stages.
+pub static SETTINGS_IMPORT: Story = Story {
+    name: "settings-import",
+    title: "Settings: import threads",
+    size: (WIDTH + 24., HEIGHT + 24.),
+    themes: Themes::T3,
+    states: &IMPORT_STATES,
+    render: import_cell,
+};

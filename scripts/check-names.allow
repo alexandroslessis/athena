@@ -16,3 +16,7 @@ assets/skills/productivity/microsoft-office/LICENSE | - | a third-party licence 
 crates/llm/src/canonical/data/canonical_models.json | - | third-party model catalogue: real model ids of other vendors (nousresearch/...), data not ours
 
 README.md | heavily inspired by \[NousResearch's Hermes Agent\] | the acknowledgement paragraph: the one place the front page names the project Athena grew out of
+
+# --- permanent: the apps Import threads reads, named at the user's request (CP11.19) ----------------
+crates/core/src/import/sources.rs | Hermes Agent|hermes-rs|HERMES_HOME|"\.?hermes" | the importer: the two apps' names (shown on the screen), their folders and their environment variable
+docs/user/importing-threads.md | Hermes Agent|hermes-rs|HERMES_HOME|\\\.?hermes\b | the user guide page of Import threads: which apps, and where their threads are

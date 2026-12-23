@@ -1407,8 +1407,13 @@ impl Render for SettingsView {
             self.nav(false, window, cx)
         };
         let page = self.page(window, cx);
-        self.modal
-            .sync(self.confirm.is_some(), &self.focus, window, cx);
+        self.modal.sync(
+            self.confirm.is_some() || self.import.is_some(),
+            &self.focus,
+            window,
+            cx,
+        );
+        let import = self.import_card(cx);
         let confirm = self.confirm_card(&palette, cx);
         div()
             .id("settings")
@@ -1431,6 +1436,7 @@ impl Render for SettingsView {
             .child(page)
             .children(overlay)
             .child(self.close_button(&palette, cx))
+            .children(import)
             .children(confirm)
             .probe()
             .into_any_element()

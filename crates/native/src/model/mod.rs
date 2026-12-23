@@ -52,6 +52,7 @@ use crate::thread::{ThreadEvent, ThreadModel};
 
 pub mod backend;
 pub mod fixture;
+pub mod import;
 pub mod models;
 pub mod update;
 
@@ -206,6 +207,8 @@ pub struct AppModel {
     learning_revision: u64,
     /// Finding, downloading and installing a newer Athena (Settings, About; CP10.6).
     update: update::UpdateState,
+    /// The import of another app's threads (Settings, General; CP11.19).
+    import: import::ImportRun,
 }
 
 /// What the app knows of the curator's latest run in this session.
@@ -266,6 +269,7 @@ impl AppModel {
             reviews: Vec::new(),
             learning_revision: 0,
             update: update::UpdateState::default(),
+            import: import::ImportRun::default(),
         }
     }
 

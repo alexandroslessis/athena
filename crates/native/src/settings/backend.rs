@@ -16,6 +16,7 @@
 //! not logged and not put in an error message.
 
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use athena_core::usage::UsageReport;
 use athena_core::{
@@ -26,8 +27,8 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
 use super::api::{
-    ArchivedRow, ContextRow, Data, Done, EndpointForm, FallbackRow, Folder, Op, SettingsApi,
-    Tested, UpdateCheck, UpdateProgress, UpdateRelease, VisionRow,
+    ArchivedRow, ContextRow, Data, Done, EndpointForm, FallbackRow, Folder, Op, Outcome, Progress,
+    Scan, SettingsApi, SourceInfo, Tested, UpdateCheck, UpdateProgress, UpdateRelease, VisionRow,
 };
 use super::athena::data::{EntryRef, Learned, Overview, SkillDetail, SkillsData, Staged};
 use super::schema;
@@ -299,6 +300,31 @@ impl SettingsApi for CoreSettings {
 
     fn install_update(&self, installer: &Path) -> Result<(), String> {
         athena_core::update::install(installer, self.data_dir()).map_err(text)
+    }
+
+    fn import_sources(&self) -> Vec<SourceInfo> {
+        athena_core::import::sources()
+    }
+
+    fn import_usual(&self, source: &str) -> Result<Vec<PathBuf>, String> {
+        self.core.import_usual(source).map_err(text)
+    }
+
+    fn import_scan(&self, source: &str, picked: &Path) -> Result<Scan, String> {
+        self.core.import_scan(source, picked).map_err(|e| format!("{e:#}"))
+    }
+
+    fn import_threads(
+        &self,
+        source: &str,
+        picked: &Path,
+        ids: &[String],
+        cancel: &AtomicBool,
+        progress: &dyn Fn(Progress),
+    ) -> Result<Outcome, String> {
+        self.core
+            .import_threads(source, picked, ids, cancel, progress)
+            .map_err(|e| format!("{e:#}"))
     }
 }
 

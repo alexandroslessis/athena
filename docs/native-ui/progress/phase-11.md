@@ -3799,3 +3799,143 @@ too, or the file's last line got its line ending); what is left is then shown ag
 `usage_counts_generation_speed_and_the_quota` failed once, with other test runs beside it, then passed in a whole run and 25 times alone: it reads
 a daily limit right after sending it to the ledger's thread. An old race in the test, not touched here. Not run: the live checks, `a11y-check.ps1`,
 a real model.
+
+## CP11.19 — Import threads, part one: the frame and the other agent
+Model: Sonnet 5.6, effort xhigh (subagent)
+
+### What changed
+
+1. **The frame** (`crates/core/src/import/`, `Core::import_usual`, `import_scan`, `import_threads`). A source is two traits: `Source`
+   (what it is, where it usually is, open a picked file or folder) and `Importer` (list, read one thread into Athena's messages), so
+   the next source is one more pair. The database and its `-wal` are copied to `import-tmp/` in the data folder and the copy is opened
+   read-only; the copy is removed afterwards, or by the app's next start.
+2. **The two sources** (`import/sources.rs`, the one code file that names them; two new entries in `scripts/check-names.allow`). Archived
+   threads, subagents and threads imported already are unticked; empty ones are left out; messages that compression or a rewind took out
+   are not read, and the compression's summary goes to the model only.
+3. **What arrives:** a thread in No project with its title, dates and model name, in a scratch folder of its own, under Athena's system
+   prompt. The folder it ran in is kept in `imports.json` and said in one line at its top, which the model does not see.
+4. **A valid history** (`import/history.rs`): every call has its result right after it (a placeholder where none was recorded), results
+   stand in messages of their own, orphans go, ids are unique among waiting calls, tool names are ones an API takes.
+5. **One write per thread:** `Store::insert_session` (additive, no schema change) with its own dates, `Runtime::import_session` above
+   it. Cancel stops between threads; a thread that fails is named and leaves nothing.
+6. **The screen:** Settings ▸ General ▸ Threads ▸ **Import threads**: a card (source, the usual places or a file or folder picker, the
+   ticked list, progress with Cancel and Hide, what came in). The import goes on with Settings closed and ends with a notice.
+7. **Added to the plan:** an imported thread with tool results is marked as having read outside text, so what is learned from it goes to
+   Staging; the automatic archiving counts an imported thread from the day it came, not from its old dates.
+
+### Tests
+
+- `athena_core` `import::` (25), on databases the tests build: several versions of both schemas, missing columns, broken JSON, a call
+  with no result, an empty thread, 5,000 messages, Cancel, a failure part way, a second look, the source's bytes and times unchanged
+  while another connection holds it open, and a turn after an import against the mock provider.
+- `athena_store` 1 (the insert keeps the times; a failure leaves nothing). `athena` 6 new (settings card 5, the notice 1); gallery story
+  `settings-import` with six states.
+- Docs: user guide (new page `importing-threads.md`, settings), FEATURES, GAPS (3.28 new), ARCHITECTURE, the native UI's module table.
+
+Results (`CARGO_TARGET_DIR=target/claude`, `--locked`): `athena` 1210 passed, 5 ignored (in `check.ps1`); `athena_core` 411, 2 ignored;
+`athena_tools` 495, 3 ignored; `athena_runtime` lib 270, turns 295, 7 ignored; `athena-acp` 92 and 68; `athena_llm` 464, 7 ignored (+ 2
+and 5); `athena_agent` 8; `athena_memory` 102, 1 ignored; `athena_store` 36; `athena_prompts` 37. `cargo build --workspace --locked` ok.
+`usage_counts_generation_speed_and_the_quota` failed in one whole run and passed in the next (the race noted under CP11.18).
+`scripts/native/check.ps1`: build, tests, names and docs ok; it ends as failed for the snapshots below only. After it, two changes in
+`athena_core` (results split from text; a sort) and a fixture path, with the tests above and the story re-rendered.
+
+### Snapshot differences (not accepted)
+
+Four. `settings-t3` changed because General has a row more (Import threads, under Threads), so the sections below it moved down.
+`settings-import-t3` is new: pick, list, running, done, failed, narrow.
+
+- `target/claude/snapshots/settings-t3-light.diff.png`, `target/claude/snapshots/settings-t3-light.actual.png`
+- `target/claude/snapshots/settings-t3-dark.diff.png`, `target/claude/snapshots/settings-t3-dark.actual.png`
+- `target/claude/snapshots/settings-import-t3-light.actual.png` (no baseline)
+- `target/claude/snapshots/settings-import-t3-dark.actual.png` (no baseline)
+
+### For the reviewer
+
+- **The rule to break:** nothing is written to a source. `sqlite::open_copy` and `import/sources.rs` (which also reads the port's list of
+  archived threads and checks that attached files exist, never on a network path).
+- **The other agent's schema is from memory of an older version, not from a real database** (none was read). From the importer this
+  repository once had (git history): its places, `sessions` id, title, cwd, started_at, ended_at; `messages` role, content, tool_call_id,
+  tool_calls, timestamp, active, compacted, the summary flag. **Assumed:** model, parent_session_id, archived, billing_provider,
+  last_activity_at, the two reasoning columns, the mark before JSON content, the summary's text prefixes. A column that is not there is
+  not read, so a wrong name loses that fact without an error (checked and said since the review, see below). **Please try it on the user's real files** (the checklist).
+- **The port's database** is assumed to be Athena's own tables, in a folder of `%APPDATA%` under its name; another shape of message is
+  read as well as it can be and counted as partly unreadable.
+- **To confirm: the folder.** An imported thread never works in the folder it ran in (the agent would get that folder without being
+  asked); the user moves the thread. The line at its top is an addition.
+- **To confirm: the taint** covers tool results only (since the review: every imported thread, see below).
+- **To confirm: ticking an imported thread again** makes a second copy (since the review the card says so, and "Select all" leaves it out).
+- The model name is kept though the provider may not have it: the next turn then fails until another is picked. A thread whose provider
+  is not configured here gets the default one.
+- With `ATHENA_HOME` set, the usual places are not looked in (`ATHENA_IMPORT_ROOT` names a stand-in), so your own instances never see
+  the user's files.
+- The sidebar lists the 1,000 newest threads: a large import of old ones may not all show (GAPS.md 3.28).
+- A database copied while its app is writing may be torn; it then says it can't be read. `imports.json` and `projects.json` are
+  rewritten once per thread (not measured for thousands).
+- `rusqlite` is now a dependency of `athena_core` too (already in the lock file).
+- Not run: `a11y-check.ps1`, the live checks, a real model, the app itself. I looked at crops of `settings-import-t3-dark` and `settings-t3-light` only.
+
+### Checklist for the user
+
+1. **Settings ▸ General ▸ Import threads ▸ Import…**, choose an app. **Use** a found place, or **Choose a file…** and pick its database.
+2. The list shows titles, dates, message counts and folders; archived and subagent threads are unticked. The counts look right.
+3. **Import**: progress runs; **Hide** and reopen with **Show**; a notice says how many came in.
+4. The threads are under **No project**, with their old dates. Open one: messages, thinking and tool cards read well.
+5. Send a message in it: the model answers with the old context (pick another model first if the old one is gone).
+6. Import from the same file again: what came in says **Imported** and is unticked.
+7. Start a large import and press **Cancel import**: the threads that came in are whole, the rest are not there.
+8. The other app still opens and shows everything as before.
+
+### Visual check (Sonnet 5.6)
+
+- `settings-t3-light`: expected — only the first panel differs: an Import threads row (title, two-line text, Import… button at the right) under Show threads as tabs, spaced and aligned like the rows above; the Agent section moved below the fold; nothing clipped.
+- `settings-t3-dark`: expected — same change and layout; text, button border and card readable on the dark surface.
+- `settings-import-t3-light`: expected — pick, list, running, done, failed and narrow cards are centred and unclipped, wording fits the note; list has two ticked, imported / archived / subagent unticked with labels aligned right, long folder path elided, "Import 2 threads"; Select all shows empty (no mixed state) with 2 of 5 selected; error text red.
+- `settings-import-t3-dark`: expected — same layout and states; card borders, checkboxes, blue buttons, progress bar and red error readable; the dimmed settings behind are very faint.
+
+### Review (Opus 5.6)
+
+**The review focus. Nothing is written to the source:** the only code that opens a source's file copies it (`sqlite.rs`) or reads the port's
+list of archived threads; SQLite only ever gets the copy's path, so its `-shm`, `-wal` and `-journal` land in `import-tmp/`. The test compares
+the folder's listing, bytes and times while another connection holds the source open. **Imported content is data:** a source's message is a user's
+or the assistant's (its `system` rows are dropped, the prompt is Athena's), questions waiting for an answer are dropped, every call is closed, so
+nothing is left to run; paths are only looked at (`is_file`) on local drives, never opened, and the timeline loads no picture from a path.
+
+Found and fixed, each with a test unless said:
+
+1. **A copy could lack rows, or be damaged, without a sign.** The database and its log were copied one after the other: a checkpoint of the running
+   app between the two loses what it moved. Copied again (5 tries) until the database held still, else refused. A database with an unfinished write
+   beside it (`-journal`) was read half-written; it is refused, not rolled back: a rollback can delete a file whose path the journal names.
+2. **The newest part of a compressed conversation was called a subagent's and left unticked.** Older versions of the other agent end a thread when
+   they compress it and go on in a new one with a parent; a branch and a reset do too. Only the other threads with a parent are subagents now
+   (`end_reason`, the end before the start, and `source`). This narrows the plan's "those with a parent, which are subagents".
+3. **A deleted second copy hid the first**: the thread was listed as not imported, and ticked. The latest copy that still exists counts now.
+4. **A result could be hidden from the model while its call was not**, when a source's own marks say so. A result has the audience of its call.
+5. **One picture could end a thread:** data that does not decode, a kind no provider takes, or a picture in an assistant message would have every
+   later request refused. Named in the text instead.
+6. **References did not hold here:** a kept `@file:` was relative to the folder the thread no longer works in; it has the whole path now, also in the
+   text that is shown. `file:///C:/...` was always "not found".
+7. **Times:** messages without one said 1970; a time to come kept a thread at the top of the sidebar for good. Both have a real time now.
+8. Message ids are unique in a thread; a thread that fails leaves no entry in `projects.json` or `imports.json`; `trusted_schema` is off for the
+   copy (no test).
+9. **Select all** has a mixed state (a dash; no component had one, so the composer's checkbox mark got it), and leaves out what is here already.
+
+**The other agent's columns are no longer a guess:** every one that is read is in its published table definitions (read on the web, 2026-12). Still
+from an older version, not checked: the mark before JSON content, the shape of its parts and of `tool_calls`, how a summary starts. The end reasons
+of point 2 are from the same definitions, the rule is ours after theirs. The port's tables are taken to be Athena's own. A column the import looks
+for and does not find is now said under the list ("Not in this database, so not imported: models, thinking.").
+
+**The additions to the plan, judged:** *Scratch folder:* right, and what the plan says: the folder is "kept for information" and the thread is in No
+project, whose threads work in a scratch folder; working in the old one would give the agent a folder nobody opened here. It is in the list, at the
+thread's top and in `imports.json`; the user guide now says what follows. *Taint:* right, but for tool results only it missed a summary made from
+them, and nothing proves who wrote what in a picked file: every imported thread now. *The sweep from the day it came:* right, else an old thread is
+archived the day it arrives. *A second copy by ticking:* kept (the plan forbids only what happens "by itself"), but said on the card.
+
+Left as it is: Cancel does not stop the copy of the database itself; a very large thread is read into memory whole (GAPS.md 3.28).
+
+**Snapshots accepted:** `settings-t3` (light and dark) after the visual check above, and `settings-import-t3` (light and dark), whose list state
+changed with the dash of point 9; I looked at that state in both themes. No other baseline changed.
+
+**Results** (`CARGO_TARGET_DIR=target/claude`, `--locked`): `athena` 1211 passed, 5 ignored; `athena_core` 418, 2 ignored; `athena_tools` 495,
+3 ignored; `athena_runtime` lib 270, turns 295, 7 ignored; `athena-acp` 92 and 68; `athena_llm` 464, 7 ignored (+ 2 and 5); `athena_agent` 8;
+`athena_memory` 102, 1 ignored; `athena_store` 36; `athena_prompts` 37. The workspace builds; names and docs checks ok. Not run: the live checks,
+`a11y-check.ps1`, a real model, a real database of either source (none was read; the checklist asks the user to).

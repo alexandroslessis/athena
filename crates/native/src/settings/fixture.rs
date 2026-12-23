@@ -4,7 +4,9 @@
 //! The API keys in it are obviously fake (`sk-fixture-...`) and, like the real thing, are never
 //! handed back: a form can only see the mask.
 
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use athena_core::aux_models::{AuxList, TaskRow};
 use athena_core::endpoints::{Current, EndpointInfo};
@@ -14,8 +16,9 @@ use athena_core::toolsets;
 use serde_json::{Value, json};
 
 use super::api::{
-    ArchivedRow, ContextRow, Data, Done, EndpointForm, FallbackRow, Folder, Op, SettingsApi,
-    Tested, UpdateCheck, UpdateProgress, UpdateRelease, VisionRow,
+    ArchivedRow, ContextRow, Data, Done, EndpointForm, FallbackRow, Folder, Found, Listed, Op,
+    Outcome, Progress, Scan, SettingsApi, SourceInfo, Tested, UpdateCheck, UpdateProgress,
+    UpdateRelease, VisionRow,
 };
 use super::athena::data::{EntryRef, Learned, Overview, SkillDetail, SkillsData, Staged};
 use super::athena::fixture::FixtureAthena;
@@ -41,6 +44,79 @@ pub struct FixtureSettings {
     unreachable: Mutex<Vec<String>>,
     /// What the update calls answer (CP10.6) and which were made, as `check`, `download`, `install`.
     update: Mutex<FixtureUpdate>,
+    /// The fake app Import threads reads (CP11.19).
+    import: Mutex<FixtureImport>,
+}
+
+/// The other apps [`FixtureSettings`] pretends to find, with obviously made-up threads.
+pub struct FixtureImport {
+    /// What the usual places hold, for whichever source is asked.
+    pub usual: Vec<PathBuf>,
+    pub scan: Result<Scan, String>,
+    /// Ids whose import fails.
+    pub fail: Vec<String>,
+    /// The calls made: `usual <source>`, `scan <source> <path>`, `import <source> <ids>`.
+    pub calls: Vec<String>,
+}
+
+impl FixtureImport {
+    /// Five threads: two new ones, one imported before, one archived, one of a subagent, and one
+    /// empty thread left out.
+    pub fn sample_scan() -> Scan {
+        let listed = |id: &str, title: &str, at_ms: i64, messages: usize, folder: Option<&str>| {
+            Listed {
+                found: Found {
+                    id: id.into(),
+                    title: title.into(),
+                    created_ms: at_ms,
+                    updated_ms: at_ms,
+                    messages,
+                    folder: folder.map(str::to_string),
+                    archived: false,
+                    subagent: false,
+                },
+                imported: None,
+            }
+        };
+        let mut threads = vec![
+            listed(
+                "t1",
+                "Fix the parser's handling of empty input",
+                1_794_000_000_000,
+                42,
+                Some(r"C:\work\parser"),
+            ),
+            listed("t2", "Draft the release notes", 1_793_000_000_000, 8, None),
+            listed(
+                "t3",
+                "Why is the build slow on Windows?",
+                1_792_000_000_000,
+                1,
+                Some(r"C:\Users\me\projects\a-rather-long-folder-name\and-another-one\site"),
+            ),
+            listed("t4", "Old experiment", 1_760_000_000_000, 3, None),
+            listed("t5", "Count the TODO comments", 1_759_000_000_000, 4, Some(r"C:\work\parser")),
+        ];
+        threads[2].imported = Some("ses_before".into());
+        threads[3].found.archived = true;
+        threads[4].found.subagent = true;
+        Scan {
+            threads,
+            empty: 1,
+            missing: Vec::new(),
+        }
+    }
+}
+
+impl Default for FixtureImport {
+    fn default() -> Self {
+        Self {
+            usual: vec![PathBuf::from(r"C:\fixture\other-app\state.db")],
+            scan: Ok(Self::sample_scan()),
+            fail: Vec::new(),
+            calls: Vec::new(),
+        }
+    }
 }
 
 /// The fake GitHub: the answers [`FixtureSettings`] gives the update calls.
@@ -210,6 +286,7 @@ impl FixtureSettings {
             reads: Mutex::default(),
             unreachable: Mutex::default(),
             update: Mutex::default(),
+            import: Mutex::default(),
             athena: Mutex::new(FixtureAthena::sample()),
         }
     }
@@ -234,6 +311,11 @@ impl FixtureSettings {
     /// The fake GitHub's answers, to set before an update call and read after (CP10.6).
     pub fn github(&self) -> std::sync::MutexGuard<'_, FixtureUpdate> {
         self.update.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The fake app Import threads reads, to set before a step and read after (CP11.19).
+    pub fn import(&self) -> std::sync::MutexGuard<'_, FixtureImport> {
+        self.import.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// How many times everything was read.
@@ -609,6 +691,53 @@ impl SettingsApi for FixtureSettings {
         let mut update = self.update.lock().unwrap_or_else(|e| e.into_inner());
         update.calls.push("install".into());
         update.install.clone()
+    }
+
+    fn import_sources(&self) -> Vec<SourceInfo> {
+        athena_core::import::sources()
+    }
+
+    fn import_usual(&self, source: &str) -> Result<Vec<PathBuf>, String> {
+        let mut import = self.import();
+        import.calls.push(format!("usual {source}"));
+        Ok(import.usual.clone())
+    }
+
+    fn import_scan(&self, source: &str, picked: &Path) -> Result<Scan, String> {
+        let mut import = self.import();
+        import.calls.push(format!("scan {source} {}", picked.display()));
+        import.scan.clone()
+    }
+
+    fn import_threads(
+        &self,
+        source: &str,
+        _picked: &Path,
+        ids: &[String],
+        cancel: &AtomicBool,
+        progress: &dyn Fn(Progress),
+    ) -> Result<Outcome, String> {
+        let mut import = self.import();
+        import.calls.push(format!("import {source} {}", ids.join(",")));
+        let mut outcome = Outcome::default();
+        for (done, id) in ids.iter().enumerate() {
+            progress(Progress {
+                done,
+                total: ids.len(),
+            });
+            if cancel.load(Ordering::SeqCst) {
+                outcome.cancelled = true;
+                break;
+            }
+            if import.fail.contains(id) {
+                outcome
+                    .failed
+                    .push((id.clone(), "it has no messages".to_string()));
+            } else {
+                outcome.imported.push(format!("ses_{id}"));
+            }
+        }
+        Ok(outcome)
     }
 }
 

@@ -104,6 +104,11 @@ OpenAI-compatible endpoint (a local server such as Ollama, LM Studio or llama.cp
   when a turn finishes or fails while the window is not in front; a click opens the thread. A red
   count on the taskbar icon: the threads that finished, failed or wait and were not looked at, the
   sidebar's own marks, until each is opened or answered (a setting, on; CP11.16).
+- **Import threads** (Settings ▸ General; CP11.19): another app's threads copied into No project, from a
+  database picked or found in the usual places, ticked in a list (title, date, messages, folder), with
+  progress and Cancel, and what the database's version lacks said; titles, dates, model names, text, thinking, tool calls and results, and a valid
+  history to carry on with; the source is read from a copy and never written; what was imported is kept
+  in `imports.json`. Two sources: another coding agent and its Rust port (the names are in the app).
 - **Editor agent:** `athena-acp.exe` serves the Agent Client Protocol to Zed and t3code
   ([docs/acp/README.md](docs/acp/README.md)).
 

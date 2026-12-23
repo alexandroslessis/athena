@@ -362,6 +362,18 @@ pub fn effort_request_params(base_url: &str, effort: &str) -> HashMap<String, se
     }
 }
 
+/// What a thread from another app is stored as ([`Runtime::import_session`]).
+pub struct ImportedSession {
+    /// A new id ([`athena_store::Store::new_session_id`]).
+    pub id: String,
+    pub title: Option<String>,
+    pub provider: String,
+    pub model: String,
+    /// Milliseconds since the epoch, as the other app had them.
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
 pub struct RuntimeConfig {
     /// `%APPDATA%\athena`: sessions.db, SOUL.md, scratch/.
     pub data_dir: PathBuf,
@@ -812,6 +824,40 @@ impl Runtime {
             let _ = std::fs::remove_dir_all(&cwd);
         }
         created
+    }
+
+    /// A thread brought in from another app (`athena_core::import`): the caller's id, title,
+    /// times and messages, written whole. Like a thread of "No project" it works in its own
+    /// scratch folder ([`Self::create_scratch_session`]), and its system prompt is Athena's,
+    /// built now; the one it had there is not used. Blocking.
+    pub fn import_session(
+        &self,
+        thread: ImportedSession,
+        messages: &[Message],
+    ) -> Result<SessionRecord> {
+        let cwd = self.scratch_dir(&thread.id);
+        std::fs::create_dir_all(&cwd)?;
+        let stored = self
+            .system_prompt(&thread.provider, &thread.model, None, &cwd)
+            .and_then(|system_prompt| {
+                let record = SessionRecord {
+                    id: thread.id,
+                    title: thread.title,
+                    cwd: cwd.display().to_string().replace('\\', "/"),
+                    provider: thread.provider,
+                    model: thread.model,
+                    system_prompt,
+                    created_at: thread.created_at,
+                    updated_at: thread.updated_at,
+                    pinned: false,
+                };
+                self.store.insert_session(&record, messages)?;
+                Ok(record)
+            });
+        if stored.is_err() {
+            let _ = std::fs::remove_dir_all(&cwd);
+        }
+        stored
     }
 
     /// Whether `cwd` is session `id`'s own scratch folder (a session with no project folder).

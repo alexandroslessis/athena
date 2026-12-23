@@ -104,6 +104,7 @@ fn tree_labels(target: TreeTarget, can_paste: bool, any_open: bool) -> Vec<Strin
         target,
         can_paste,
         any_open,
+        can_mention: true,
         run: Rc::new(|_, _, _| {}),
     }))
 }
@@ -236,6 +237,7 @@ fn every_tree_item_runs_its_own_action(cx: &mut TestAppContext) {
         target: TreeTarget::Folder,
         can_paste: true,
         any_open: true,
+        can_mention: true,
         run: Rc::new(move |action, _, _| sink.borrow_mut().push(action)),
     });
     cx.update(|window, cx| {
@@ -907,7 +909,7 @@ fn the_file_views_menu_selects_all_and_copies_and_copy_contents_copies_the_file(
     let mut cx = open(cx, move |window, cx| {
         let view = cx.new(|_| crate::panel::viewer::FileView::new(app));
         view.update(cx, |v, cx| {
-            v.set_session(Some("t1".into()), cx);
+            v.set_place(Some(crate::panel::folders::Place::primary("t1")), None, cx);
             v.open("docs/notes.txt", None, window, cx);
         });
         view

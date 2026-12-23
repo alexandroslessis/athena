@@ -1,7 +1,8 @@
 # Diff and files
 
 The right panel (`Ctrl+Alt+B`, or its button in the title bar) shows the thread's folder two
-ways: **Diff** and **Files**, the two tabs at its top. Drag the panel's edge to make it wider;
+ways: **Diff** (its changes) and **Files** (its tree, or another of the project's folders), the two
+tabs at its top. Drag the panel's edge to make it wider;
 Athena remembers the size.
 
 ## Diff: what changed
@@ -27,9 +28,23 @@ A file-edit card in the conversation has **Open diff**, which opens this tab on 
 
 ## Files: browse the folder
 
-**Files** (`Alt+1`) is the thread's folder as a tree. Click a file to read it with its syntax
+**Files** (`Alt+1`) is a folder as a tree. Click a file to read it with its syntax
 colours; pictures show as pictures. From a file you can **Copy contents**, **Copy path** or
 **Open in editor**; a file with uncommitted changes offers its diff.
+
+**A project with more than one folder.** The **Files** tab then has an arrow beside it: it lists
+the project's folders, the primary one first and the one shown ticked (two folders of the same
+name show their paths). Pick one to see its tree. Everything in the tab is about the folder shown:
+the tree, **Go to file**, the file view, **New file**, **Rename**, **Delete** and the rest of the
+menu, **Reveal in File Explorer** and **Open in editor**. Each thread keeps its own choice, starting
+at the primary folder; a folder taken out of the project goes back to the primary one. A thread
+that works somewhere else (a worktree, a folder inside the project's, a folder of its own) has that
+folder last in the list, "(the agent's folder)", and starts there. A file link
+in the conversation opens in the folder that holds the file and switches the tree there. This only
+changes what you look at: the agent still works in the thread's own folder, and the **Diff** tab
+still shows that folder's changes. **Mention in the message** writes the full path for a file of
+another folder; it is greyed out for a file the agent cannot be given (one above the folder it works
+in).
 
 **Hidden and ignored files.** Files and folders whose name starts with a dot (`.github`, `.env`,
 `.ruff_cache`) are left out of the tree, and so is what your `.gitignore` hides (`target`,
@@ -42,7 +57,7 @@ shown in the tree, with the folders above it. `@` in the message box finds dot-f
 files too.
 
 **The right-click menu.** Right-click a file or folder, or the empty part of the list (the
-project's own folder):
+folder shown):
 
 - **New file** and **New folder** add a row at the top of the folder where you type the name;
   `Enter` makes it, `Esc` (or a click elsewhere) drops it. A name that is taken, has a character
@@ -68,7 +83,8 @@ project's own folder):
 
 Entries that your `.gitignore` hides get fewer items: nothing is made in them, cut, copied or
 mentioned, but they can be revealed, renamed and deleted. Everything here works inside the
-thread's folder only: a link or junction in it is never followed (it is shown, and refused for
+folder shown only (to copy between two of the project's folders, use Explorer): a link or junction
+in it is never followed (it is shown, and refused for
 these changes), and credentials (`.env`, keys) and the `.git` folder are not touched. There is no
 undo besides the Recycle Bin.
 

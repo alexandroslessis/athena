@@ -243,6 +243,9 @@ pub struct TreeMenu {
     pub can_paste: bool,
     /// A folder is open (Collapse all is off without one).
     pub any_open: bool,
+    /// The agent can be given it by an `@` reference (Mention is off when not: an entry of a
+    /// folder that holds the agent's, CP11.15).
+    pub can_mention: bool,
     pub run: Rc<dyn Fn(TreeAction, &mut Window, &mut App)>,
 }
 
@@ -267,6 +270,7 @@ pub fn tree_items(menu: TreeMenu) -> Vec<Item> {
         target,
         can_paste,
         any_open,
+        can_mention,
         run,
     } = menu;
     let item = |label: &'static str, icon: IconName, action: TreeAction| {
@@ -313,11 +317,10 @@ pub fn tree_items(menu: TreeMenu) -> Vec<Item> {
             item("Copy relative path", IconName::Link, TreeAction::CopyRelativePath),
         ]);
         if !ignored {
-            groups.push(vec![item(
-                "Mention in the message",
-                IconName::AtSign,
-                TreeAction::Mention,
-            )]);
+            groups.push(vec![
+                item("Mention in the message", IconName::AtSign, TreeAction::Mention)
+                    .enabled(can_mention),
+            ]);
         }
         groups.push(vec![
             item("Rename", IconName::Pencil, TreeAction::Rename),

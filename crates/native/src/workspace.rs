@@ -59,7 +59,11 @@ use crate::{
     model::{AppModel, ModelEvent, Selection, ToastLink, fixture},
     palette::{self, Item, Kind, Mode, Palette, PaletteEvent},
     settings::{Section, SettingsEvent, SettingsView, pages::Native},
-    panel::{RightPanel, RightPanelEvent, finder::{FileFinder, FinderEvent}},
+    panel::{
+        RightPanel, RightPanelEvent,
+        finder::{FileFinder, FinderEvent},
+        folders::Place,
+    },
     sidebar::{Sidebar, SidebarEvent, data::Snapshot, empty},
     theme::{self, DesignTheme as _, Themes},
     thread::{
@@ -334,8 +338,10 @@ impl Workspace {
             panel.diff().update(cx, |diff, cx| diff.set_list_height(diff_list, cx))
         });
         let show_hidden = state.show_hidden;
+        let panel_folders = state.panel_folders.clone();
         right_panel.update(cx, |panel, cx| {
-            panel.files().update(cx, |files, cx| files.set_show_hidden(show_hidden, cx))
+            panel.files().update(cx, |files, cx| files.set_show_hidden(show_hidden, cx));
+            panel.set_folder_choices(panel_folders, cx);
         });
         let subscriptions = vec![
             cx.subscribe_in(&right_panel, window, Self::on_panel_event),
@@ -448,6 +454,11 @@ impl Workspace {
                 self.changed(cx);
             }
             RightPanelEvent::Mention(reference) => self.mention(reference, window, cx),
+            RightPanelEvent::FolderChosen(session, folder) => {
+                if self.state.panel_folders.set(session, folder.as_deref()) {
+                    self.changed(cx);
+                }
+            }
         }
     }
 
@@ -652,21 +663,30 @@ impl Workspace {
         // Closing gives the focus back where it was (the composer, the tree).
         self.finder_return = window.focused(cx);
         let app = self.model.clone();
-        let finder = cx.new(|cx| FileFinder::new(app, session, window, cx));
+        // The folder the Files tab shows is the one searched.
+        let at = self
+            .right_panel
+            .read(cx)
+            .files()
+            .read(cx)
+            .place()
+            .filter(|at| at.session == session)
+            .unwrap_or_else(|| Place::primary(&session));
+        let finder = cx.new(|cx| FileFinder::new(app, at, window, cx));
         self.finder_subscription = Some(cx.subscribe_in(
             &finder,
             window,
-            |this, _, event: &FinderEvent, window, cx| match event {
+            |this, finder, event: &FinderEvent, window, cx| match event {
                 FinderEvent::Dismiss => this.close_finder(window, cx),
                 FinderEvent::Open(path) => {
-                    let file = OpenFileInPanel {
-                        path: path.clone(),
-                        line: None,
-                    };
+                    let at = finder.read(cx).place().clone();
                     // The file view takes it from here.
                     this.finder_return = None;
                     this.close_finder(window, cx);
-                    this.open_file_in_panel(&file, window, cx);
+                    this.open_right_panel(cx);
+                    this.right_panel
+                        .update(cx, |panel, cx| panel.open_picked(&at, path, window, cx));
+                    cx.notify();
                 }
             },
         ));

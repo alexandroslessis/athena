@@ -94,6 +94,63 @@ pub fn path_key(path: &str) -> String {
         .join("/")
 }
 
+/// The folders a thread's Files tab may show (CP11.15), and which one it starts on. Built from the
+/// store ([`crate::Core::thread_folders`], which decides) and from the list on screen (the native
+/// panel, which asks), by this one rule.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ThreadFolders {
+    /// The project's folders, the primary first, then the thread's own folder when it is none of
+    /// them ([`Self::apart`]).
+    pub list: Vec<String>,
+    /// The folder the agent works in.
+    pub own: String,
+    /// The thread's own folder is not one of the project's: a worktree, a folder inside one of
+    /// them, a scratch folder, a folder since taken out of the project.
+    pub apart: bool,
+}
+
+impl ThreadFolders {
+    pub fn new(project: &[String], own: &str) -> Self {
+        let mut list = project.to_vec();
+        let apart = !own.trim().is_empty() && !list.iter().any(|f| path_key(f) == path_key(own));
+        if apart {
+            list.push(own.to_string());
+        }
+        Self {
+            list,
+            own: own.to_string(),
+            apart,
+        }
+    }
+
+    /// The folder shown until another is chosen: the primary one, or the thread's own when that is
+    /// not one of the project's (the primary folder would be another copy of the files, or a
+    /// folder above them, and not what the agent works on).
+    pub fn start(&self) -> Option<&str> {
+        if self.apart {
+            self.list.last()
+        } else {
+            self.list.first()
+        }
+        .map(String::as_str)
+    }
+
+    /// The one of the folders that `asked` spells (case and slashes aside).
+    pub fn find(&self, asked: &str) -> Option<&str> {
+        self.list
+            .iter()
+            .find(|f| path_key(f) == path_key(asked))
+            .map(String::as_str)
+    }
+
+    /// The folder to show: the chosen one while it is still in the list, else [`Self::start`].
+    pub fn shown(&self, chosen: Option<&str>) -> Option<&str> {
+        chosen
+            .and_then(|chosen| self.find(chosen))
+            .or_else(|| self.start())
+    }
+}
+
 /// The git repository a folder is in (the nearest folder holding `.git`), if any. A network path
 /// (`\\server\share`, `//server`) is not looked into: this runs on every sidebar refresh, and each
 /// look would contact the server with the user's credentials (CP8.3 review).
@@ -738,6 +795,35 @@ impl crate::Core {
             None if Path::new(project).is_absolute() => vec![PathBuf::from(project)],
             None => Vec::new(),
         }
+    }
+
+    /// The folders the right panel may show for thread `session` ([`ThreadFolders`], CP11.15): of
+    /// the project the sidebar lists it under (the one it was put in by choice, else the one
+    /// holding its folder unless the thread is kept out: [`tree_with`]'s rule), and its own. The
+    /// panel reads and writes in these folders and no other. An error for a thread that is gone.
+    /// Blocking.
+    pub fn thread_folders(&self, session: &str) -> anyhow::Result<ThreadFolders> {
+        let record = self
+            .runtime
+            .store()
+            .session(session)?
+            .context("That thread no longer exists.")?;
+        let projects = self.projects();
+        let chosen = self
+            .project_data
+            .members()
+            .remove(session)
+            .and_then(|id| projects.iter().find(|p| p.id == id));
+        let by_folder = || {
+            (!self.project_data.kept_out().contains(session))
+                .then(|| project_for_path(&projects, &record.cwd))
+                .flatten()
+        };
+        let project = chosen.or_else(by_folder);
+        Ok(ThreadFolders::new(
+            project.map(|p| p.folders.as_slice()).unwrap_or_default(),
+            &record.cwd,
+        ))
     }
 
     /// Puts a session in a project by choice (`None`: back to its folder's project). Blocking.

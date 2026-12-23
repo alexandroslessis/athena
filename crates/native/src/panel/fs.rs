@@ -69,9 +69,11 @@ pub const BATCH: usize = 2_000;
 /// Why a path is not shown. `message()` is the sentence for the user.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refused {
-    /// The thread's folder is gone.
+    /// The folder shown is gone.
     NoFolder,
-    /// The path is not inside the thread's folder.
+    /// The folder asked for is not one of the thread's project's (CP11.15).
+    NotInProject,
+    /// The path is not inside the folder.
     Outside(String),
     /// The path is inside, but a link on the way leads out.
     Escapes(String),
@@ -90,12 +92,15 @@ pub enum Refused {
 impl Refused {
     pub fn message(&self) -> String {
         match self {
-            Refused::NoFolder => "This thread's folder no longer exists.".to_string(),
+            Refused::NoFolder => "This folder no longer exists.".to_string(),
+            Refused::NotInProject => {
+                "That folder is no longer one of this project's folders.".to_string()
+            }
             Refused::Outside(path) => {
-                format!("{path} is outside this thread's folder, so it is not shown here.")
+                format!("{path} is outside this folder, so it is not shown here.")
             }
             Refused::Escapes(path) => format!(
-                "{path} goes through a link that leads outside this thread's folder, so it is not followed."
+                "{path} goes through a link that leads outside this folder, so it is not followed."
             ),
             Refused::Sensitive => "That file holds credentials and isn't shown.".to_string(),
             Refused::NotFound(path) => format!("{path} was not found."),

@@ -69,6 +69,7 @@ use crate::sidebar::data::{
 use crate::panel::{
     backend as panel_backend,
     data::{DiffData, DiffList, DiffRequest, Entry},
+    folders::Place,
     fs::{Copied, FileRead, IndexSummary, Listing, Refused},
 };
 use crate::thread::composer::ask::{Answer, Choice};
@@ -460,12 +461,20 @@ pub trait Backend: Send + Sync + 'static {
     ) -> Result<String, String> {
         Err("Opening a file is not available here.".to_string())
     }
-    /// The Files tab: the entries of folder `dir` of the thread's folder (empty for the folder
+    /// Which of thread `session`'s folders holds the file the absolute `path` names, asked of the
+    /// disk (a link may spell a folder as a junction's target does); `None`: none. Blocks.
+    fn project_folder_of(&self, _session: &str, _path: &str) -> Option<String> {
+        None
+    }
+    /// The Files tab: the entries of folder `dir` of the shown folder (empty for the folder
     /// itself); `inherit_ignored`: `dir` is itself ignored by git (CP6.2). Reads the disk, so it
     /// blocks.
+    ///
+    /// Each `project_*` call says which folder it is about ([`Place`], CP11.15): one of the
+    /// folders of the thread's project or the thread's own, and no other.
     fn project_list(
         &self,
-        _session: &str,
+        _at: &Place,
         _dir: &str,
         _inherit_ignored: bool,
     ) -> Result<Listing, Refused> {
@@ -473,58 +482,58 @@ pub trait Backend: Send + Sync + 'static {
             "The file tree is not available here.".to_string(),
         ))
     }
-    /// The Files tab: reads the file `path` names (relative to the thread's folder, absolute or a
+    /// The Files tab: reads the file `path` names (relative to the shown folder, absolute or a
     /// `file:` link), or says why it is not shown. Blocks.
-    fn project_read(&self, _session: &str, _path: &str) -> Result<FileRead, Refused> {
+    fn project_read(&self, _at: &Place, _path: &str) -> Result<FileRead, Refused> {
         Err(Refused::Unreadable(
             "The file view is not available here.".to_string(),
         ))
     }
     /// The file view's "Copy contents": the whole file as text, or why not (too large, not text,
     /// refused). Blocks.
-    fn project_copy(&self, _session: &str, _path: &str) -> Result<Copied, String> {
+    fn project_copy(&self, _at: &Place, _path: &str) -> Result<Copied, String> {
         Err("Copying a file is not available here.".to_string())
     }
-    /// The finder's index: every file of the thread's folder that git does not ignore, in
+    /// The finder's index: every file of the shown folder that git does not ignore, in
     /// batches handed to `emit` (it returns `false` to stop). Blocks until the walk ends.
     fn project_index(
         &self,
-        _session: &str,
+        _at: &Place,
         _emit: &mut dyn FnMut(Vec<String>) -> bool,
     ) -> Result<IndexSummary, Refused> {
         Err(Refused::Unreadable(
             "The file finder is not available here.".to_string(),
         ))
     }
-    /// Opens a file of the thread's folder in the user's editor at `line` (as
+    /// Opens a file of the shown folder in the user's editor at `line` (as
     /// [`Backend::open_in_editor`], with the Files tab's path rules); the name of what opened it.
     fn project_open(
         &self,
-        _session: &str,
+        _at: &Place,
         _path: &str,
         _line: Option<u32>,
     ) -> Result<String, String> {
         Err("Opening a file is not available here.".to_string())
     }
     /// The Files tab's right-click menu (CP10.11): the absolute path of `path` (relative to the
-    /// thread's folder), for "Copy path". Same rules as the view.
-    fn project_abs(&self, _session: &str, _path: &str) -> Result<String, String> {
+    /// shown folder), for "Copy path". Same rules as the view.
+    fn project_abs(&self, _at: &Place, _path: &str) -> Result<String, String> {
         Err("Copying a path is not available here.".to_string())
     }
     /// "Reveal in File Explorer": shows `path` selected in its folder (a folder opens).
-    fn project_reveal(&self, _session: &str, _path: &str) -> Result<(), String> {
+    fn project_reveal(&self, _at: &Place, _path: &str) -> Result<(), String> {
         Err("Opening Explorer is not available here.".to_string())
     }
-    /// "Open in default app": what Windows does with `path`, a file or folder of the thread's
+    /// "Open in default app": what Windows does with `path`, a file or folder of the shown
     /// folder. Blocks.
-    fn project_open_default(&self, _session: &str, _path: &str) -> Result<(), String> {
+    fn project_open_default(&self, _at: &Place, _path: &str) -> Result<(), String> {
         Err("Opening files is not available here.".to_string())
     }
-    /// A new empty file, or a folder, `name` in the folder `dir` of the thread's folder; its path
+    /// A new empty file, or a folder, `name` in the folder `dir` of the shown folder; its path
     /// (`athena_core::file_ops`). Blocks.
     fn project_new(
         &self,
-        _session: &str,
+        _at: &Place,
         _dir: &str,
         _name: &str,
         _folder: bool,
@@ -532,13 +541,13 @@ pub trait Backend: Send + Sync + 'static {
         Err("Writing files is not available here.".to_string())
     }
     /// Renames `path` to `name` in the same folder; its new path. Blocks.
-    fn project_rename(&self, _session: &str, _path: &str, _name: &str) -> Result<String, String> {
+    fn project_rename(&self, _at: &Place, _path: &str, _name: &str) -> Result<String, String> {
         Err("Writing files is not available here.".to_string())
     }
     /// Pastes `items` into the folder `dest`: copied, or moved when `cut`; the new paths. Blocks.
     fn project_paste(
         &self,
-        _session: &str,
+        _at: &Place,
         _items: &[String],
         _dest: &str,
         _cut: bool,
@@ -546,11 +555,11 @@ pub trait Backend: Send + Sync + 'static {
         Err("Writing files is not available here.".to_string())
     }
     /// A copy of `path` beside it; its path. Blocks.
-    fn project_duplicate(&self, _session: &str, _path: &str) -> Result<String, String> {
+    fn project_duplicate(&self, _at: &Place, _path: &str) -> Result<String, String> {
         Err("Writing files is not available here.".to_string())
     }
     /// Moves `path` to the Recycle Bin. Blocks.
-    fn project_delete(&self, _session: &str, _path: &str) -> Result<(), String> {
+    fn project_delete(&self, _at: &Place, _path: &str) -> Result<(), String> {
         Err("Writing files is not available here.".to_string())
     }
     /// The editor "open in editor" starts from now on (Settings ▸ General, CP7.1; the model calls
@@ -1977,91 +1986,87 @@ impl Backend for CoreBackend {
         panel_backend::open_in_editor(&self.core, session, path, line, &editor)
     }
 
+    fn project_folder_of(&self, session: &str, path: &str) -> Option<String> {
+        panel_backend::project_folder_of(&self.core, session, path)
+    }
+
     fn project_list(
         &self,
-        session: &str,
+        at: &Place,
         dir: &str,
         inherit_ignored: bool,
     ) -> Result<Listing, Refused> {
-        panel_backend::project_list(&self.core, session, dir, inherit_ignored)
+        panel_backend::project_list(&self.core, at, dir, inherit_ignored)
     }
 
-    fn project_read(&self, session: &str, path: &str) -> Result<FileRead, Refused> {
-        panel_backend::project_read(&self.core, session, path)
+    fn project_read(&self, at: &Place, path: &str) -> Result<FileRead, Refused> {
+        panel_backend::project_read(&self.core, at, path)
     }
 
-    fn project_copy(&self, session: &str, path: &str) -> Result<Copied, String> {
-        panel_backend::project_copy(&self.core, session, path)
+    fn project_copy(&self, at: &Place, path: &str) -> Result<Copied, String> {
+        panel_backend::project_copy(&self.core, at, path)
     }
 
     fn project_index(
         &self,
-        session: &str,
+        at: &Place,
         emit: &mut dyn FnMut(Vec<String>) -> bool,
     ) -> Result<IndexSummary, Refused> {
-        panel_backend::project_index(&self.core, session, emit)
+        panel_backend::project_index(&self.core, at, emit)
     }
 
     fn project_open(
         &self,
-        session: &str,
+        at: &Place,
         path: &str,
         line: Option<u32>,
     ) -> Result<String, String> {
         let editor = self.editor.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        panel_backend::project_open(&self.core, session, path, line, &editor)
+        panel_backend::project_open(&self.core, at, path, line, &editor)
     }
 
-    fn project_abs(&self, session: &str, path: &str) -> Result<String, String> {
-        panel_backend::project_abs(&self.core, session, path)
+    fn project_abs(&self, at: &Place, path: &str) -> Result<String, String> {
+        panel_backend::project_abs(&self.core, at, path)
     }
 
-    fn project_reveal(&self, session: &str, path: &str) -> Result<(), String> {
-        panel_backend::project_reveal(&self.core, session, path)
+    fn project_reveal(&self, at: &Place, path: &str) -> Result<(), String> {
+        panel_backend::project_reveal(&self.core, at, path)
     }
 
-    fn project_open_default(&self, session: &str, path: &str) -> Result<(), String> {
-        panel_backend::project_open_default(&self.core, session, path)
+    fn project_open_default(&self, at: &Place, path: &str) -> Result<(), String> {
+        panel_backend::project_open_default(&self.core, at, path)
     }
 
     fn project_new(
         &self,
-        session: &str,
+        at: &Place,
         dir: &str,
         name: &str,
         folder: bool,
     ) -> Result<String, String> {
-        self.core
-            .file_new(session, dir, name, folder)
-            .map_err(|e| e.message())
+        panel_backend::project_new(&self.core, at, dir, name, folder)
     }
 
-    fn project_rename(&self, session: &str, path: &str, name: &str) -> Result<String, String> {
-        self.core
-            .file_rename(session, path, name)
-            .map_err(|e| e.message())
+    fn project_rename(&self, at: &Place, path: &str, name: &str) -> Result<String, String> {
+        panel_backend::project_rename(&self.core, at, path, name)
     }
 
     fn project_paste(
         &self,
-        session: &str,
+        at: &Place,
         items: &[String],
         dest: &str,
         cut: bool,
     ) -> Result<Vec<String>, String> {
-        self.core
-            .file_paste(session, items, dest, cut)
-            .map_err(|e| e.message())
+        panel_backend::project_paste(&self.core, at, items, dest, cut)
     }
 
-    fn project_duplicate(&self, session: &str, path: &str) -> Result<String, String> {
-        self.core
-            .file_duplicate(session, path)
-            .map_err(|e| e.message())
+    fn project_duplicate(&self, at: &Place, path: &str) -> Result<String, String> {
+        panel_backend::project_duplicate(&self.core, at, path)
     }
 
-    fn project_delete(&self, session: &str, path: &str) -> Result<(), String> {
-        self.core.file_delete(session, path).map_err(|e| e.message())
+    fn project_delete(&self, at: &Place, path: &str) -> Result<(), String> {
+        panel_backend::project_delete(&self.core, at, path)
     }
 
     fn open_folder(&self, session: &str, editor: Option<Editor>) -> Result<String, String> {
@@ -3674,26 +3679,27 @@ impl Backend for FixtureBackend {
         Ok("the fixture editor".to_string())
     }
 
+    // The fixture has one fake project whatever folder is asked for; it records what was asked.
     fn project_list(
         &self,
-        session: &str,
+        at: &Place,
         dir: &str,
         inherit_ignored: bool,
     ) -> Result<Listing, Refused> {
-        self.project().list(session, dir, inherit_ignored)
+        self.project().list(&at.session, dir, inherit_ignored)
     }
 
-    fn project_read(&self, session: &str, path: &str) -> Result<FileRead, Refused> {
-        self.project().read(session, path)
+    fn project_read(&self, at: &Place, path: &str) -> Result<FileRead, Refused> {
+        self.project().read(&at.session, path)
     }
 
-    fn project_copy(&self, session: &str, path: &str) -> Result<Copied, String> {
-        self.project().copy(session, path)
+    fn project_copy(&self, at: &Place, path: &str) -> Result<Copied, String> {
+        self.project().copy(&at.session, path)
     }
 
     fn project_index(
         &self,
-        _session: &str,
+        _at: &Place,
         emit: &mut dyn FnMut(Vec<String>) -> bool,
     ) -> Result<IndexSummary, Refused> {
         // The lock is not held while the walk emits: a disk project can take a while.
@@ -3710,21 +3716,21 @@ impl Backend for FixtureBackend {
         }
     }
 
-    fn project_abs(&self, _session: &str, path: &str) -> Result<String, String> {
+    fn project_abs(&self, _at: &Place, path: &str) -> Result<String, String> {
         self.project().abs(path)
     }
 
-    fn project_reveal(&self, _session: &str, path: &str) -> Result<(), String> {
+    fn project_reveal(&self, _at: &Place, path: &str) -> Result<(), String> {
         self.project().reveal(path)
     }
 
-    fn project_open_default(&self, _session: &str, path: &str) -> Result<(), String> {
+    fn project_open_default(&self, _at: &Place, path: &str) -> Result<(), String> {
         self.project().open_default(path)
     }
 
     fn project_new(
         &self,
-        _session: &str,
+        _at: &Place,
         dir: &str,
         name: &str,
         folder: bool,
@@ -3732,13 +3738,13 @@ impl Backend for FixtureBackend {
         self.project().new_entry(dir, name, folder)
     }
 
-    fn project_rename(&self, _session: &str, path: &str, name: &str) -> Result<String, String> {
+    fn project_rename(&self, _at: &Place, path: &str, name: &str) -> Result<String, String> {
         self.project().rename(path, name)
     }
 
     fn project_paste(
         &self,
-        _session: &str,
+        _at: &Place,
         items: &[String],
         dest: &str,
         cut: bool,
@@ -3746,23 +3752,23 @@ impl Backend for FixtureBackend {
         self.project().paste(items, dest, cut)
     }
 
-    fn project_duplicate(&self, _session: &str, path: &str) -> Result<String, String> {
+    fn project_duplicate(&self, _at: &Place, path: &str) -> Result<String, String> {
         self.project().duplicate(path)
     }
 
-    fn project_delete(&self, _session: &str, path: &str) -> Result<(), String> {
+    fn project_delete(&self, _at: &Place, path: &str) -> Result<(), String> {
         self.project().delete(path)
     }
 
     fn project_open(
         &self,
-        session: &str,
+        at: &Place,
         path: &str,
         line: Option<u32>,
     ) -> Result<String, String> {
         let editor = self.editor();
         self.editors_used.lock().unwrap_or_else(|e| e.into_inner()).push(editor);
-        self.project().open(session, path, line)
+        self.project().open(&at.session, path, line)
     }
 
     fn open_folder(&self, session: &str, editor: Option<Editor>) -> Result<String, String> {

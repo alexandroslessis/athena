@@ -65,6 +65,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::design::a11y::AccessibleExt as _;
+use athena_core::project_path::{lexical, plain};
+use athena_core::projects::path_key;
 use gpui_kit::{
     MouseDownEvent,
     MouseButton, DragMoveEvent, canvas,
@@ -459,6 +461,24 @@ impl DiffPanel {
             .then(|| shown.entries.iter().any(|e| names_file(path, &e.path)))
     }
 
+    /// The changed file that is `file` on disk, by its path in the repository (`None`: it is not
+    /// changed, or the working tree's changes have not been read). For a file of another of the
+    /// project's folders (CP11.15), where the name alone would match a file of the same name.
+    pub fn working_tree_change_at(&self, file: &std::path::Path) -> Option<String> {
+        let shown = self.shown.as_ref()?;
+        if shown.scope != Scope::WorkingTree {
+            return None;
+        }
+        let top = shown.list.top.as_ref()?;
+        let key = |p: &std::path::Path| path_key(&lexical(&plain(p)).to_string_lossy());
+        let wanted = key(file);
+        shown
+            .entries
+            .iter()
+            .find(|e| key(&top.join(&e.path)) == wanted)
+            .map(|e| e.path.clone())
+    }
+
     /// Whether `path` is open (its header says so; its hunks show once read).
     pub fn is_expanded(&self, path: &str) -> bool {
         self.expanded.contains(path)
@@ -504,7 +524,12 @@ impl DiffPanel {
         let found = self
             .shown
             .as_ref()
-            .and_then(|s| s.entries.iter().find(|e| names_file(path, &e.path)))
+            .and_then(|s| {
+                // The file of exactly that path before one it only ends like (`README.md` for
+                // `web/README.md`).
+                let exact = s.entries.iter().find(|e| e.path == path);
+                exact.or_else(|| s.entries.iter().find(|e| names_file(path, &e.path)))
+            })
             .map(|e| e.path.clone());
         match found {
             Some(found) => {

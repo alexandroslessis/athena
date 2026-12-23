@@ -120,6 +120,7 @@ fn tree_menu_cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElemen
                 can_paste: name == "folder",
                 // A folder is open in each, so Collapse all is on where it shows.
                 any_open: true,
+                can_mention: true,
                 run: Rc::new(|_, _, _| {}),
             });
             Held(menu::build(items, None, window, cx))

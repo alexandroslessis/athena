@@ -383,6 +383,11 @@ The editor agent (`crates/acp`, `athena-acp.exe`, [docs/acp/](acp/README.md)):
   bundle has 101. Every window, the gallery and the test apps register `AppAssets`, not Kit's
   `Assets`, or an icon outside the default set fails to load. Kit's `Icon::with_size` needs
   `component::Sizable` in scope.
+- **An observer that always notifies can draw for ever** (found in CP11.15). A view made while a window is drawn
+  (the `app-frame` story makes a `Workspace` in each frame) has its observers run after that frame; one that calls
+  `cx.notify()` whatever changed asks for another frame, which makes another view. The story never settled and the test
+  run filled 25 GB of memory. Notify from an observer only when what the view draws has changed, and note a change the
+  view makes itself where it makes it (`RightPanel::sync_strip`).
 - **Text needs a line height.** GPUI's default line height is about 1.6x the font size, so a 12 px
   label in a 16 px row overflows it by 3 px in the dump: set `.line_height(text::XS.line_height())`
   together with `.text_size(..)`.

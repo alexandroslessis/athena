@@ -44,6 +44,7 @@ use gpui_kit::{
     px, uniform_list,
 };
 
+use super::folders::Place;
 use super::fs::{IndexSummary, Refused};
 use crate::design::tokens::text;
 use crate::dev::ProbeExt as _;
@@ -258,7 +259,8 @@ pub enum Indexing {
 
 pub struct FileFinder {
     app: Entity<AppModel>,
-    session: String,
+    /// The thread and the folder whose files are searched: what the Files tab shows.
+    at: Place,
     query: Entity<InputState>,
     chunks: Vec<Arc<Chunk>>,
     files: usize,
@@ -285,17 +287,22 @@ impl Focusable for FileFinder {
 }
 
 impl FileFinder {
-    /// A finder over the files of thread `session`'s folder; the index starts at once.
+    /// A finder over the files of `at`'s folder; the index starts at once.
     pub fn new(
         app: Entity<AppModel>,
-        session: String,
+        at: Place,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let mut finder = Self::new_idle(app, window, cx);
-        finder.session = session;
+        finder.at = at;
         finder.start_index(cx);
         finder
+    }
+
+    /// The folder searched: a pick is a path inside it.
+    pub fn place(&self) -> &Place {
+        &self.at
     }
 
     fn new_idle(app: Entity<AppModel>, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -314,7 +321,7 @@ impl FileFinder {
             );
         Self {
             app,
-            session: String::new(),
+            at: Place::primary(""),
             query,
             chunks: Vec::new(),
             files: 0,
@@ -394,11 +401,11 @@ impl FileFinder {
             self.indexing = Indexing::Failed("Not connected to the core.".to_string());
             return;
         };
-        let session = self.session.clone();
+        let at = self.at.clone();
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Vec<String>>();
         let walk = cx.background_spawn(async move {
             // The batches go over the channel; a closed channel (the finder went away) stops it.
-            backend.project_index(&session, &mut |batch| tx.send(batch).is_ok())
+            backend.project_index(&at, &mut |batch| tx.send(batch).is_ok())
         });
         cx.spawn(async move |this, cx| {
             while let Some(batch) = rx.recv().await {

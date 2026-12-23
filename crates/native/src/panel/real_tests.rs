@@ -20,6 +20,7 @@ use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
 use super::data::{DiffRequest, Revert, Scope, TurnContext, parse_patch};
+use super::folders::Place;
 use crate::model::{AppModel, Backend, CoreBackend, Selection};
 use crate::testing::{draw, headless_app, layout, open_window};
 use crate::theme::ThemeChoice;
@@ -27,7 +28,7 @@ use crate::thread::model::RowKind;
 use crate::ui_state::UiState;
 use crate::workspace::Workspace;
 
-fn git(cwd: &Path, args: &[&str]) -> String {
+pub(super) fn git(cwd: &Path, args: &[&str]) -> String {
     let (ok, out) = athena_core::git::git(cwd, args);
     assert!(ok, "git {args:?} failed in {}", cwd.display());
     out
@@ -59,16 +60,16 @@ fn read(path: &Path) -> String {
 }
 
 /// A core on a temporary data folder with a session whose folder is `cwd`.
-struct CoreWorld {
-    backend: Arc<CoreBackend>,
-    core: Arc<Core>,
-    session: String,
+pub(super) struct CoreWorld {
+    pub(super) backend: Arc<CoreBackend>,
+    pub(super) core: Arc<Core>,
+    pub(super) session: String,
     // Drop order: the core, then the runtime that ran it, then the folders.
     _runtime: tokio::runtime::Runtime,
     _data: athena_testdir::TestDir,
 }
 
-fn core_world(cwd: &Path, base_url: &str) -> CoreWorld {
+pub(super) fn core_world(cwd: &Path, base_url: &str) -> CoreWorld {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -607,7 +608,7 @@ impl Respond for Agent {
     }
 }
 
-fn wait(
+pub(super) fn wait(
     cx: &mut HeadlessAppContext,
     what: &str,
     mut done: impl FnMut(&mut HeadlessAppContext) -> bool,
@@ -863,52 +864,53 @@ fn the_files_tab_lists_reads_and_refuses_through_the_real_core_for_a_threads_fol
     std::fs::write(repo.path().join(".gitignore"), "ignored/\n*.log\n").unwrap();
     let w = core_world(&sub, "http://127.0.0.1:9/v1");
     let b = &w.backend;
-    let listing = b.project_list(&w.session, "", false).unwrap();
+    let at = Place::primary(&w.session);
+    let listing = b.project_list(&at, "", false).unwrap();
     let names: Vec<(&str, bool)> = listing
         .entries
         .iter()
         .map(|e| (e.name.as_str(), e.ignored))
         .collect();
     assert_eq!(names, [("noise.log", true), ("x.txt", false)]);
-    let read = b.project_read(&w.session, "x.txt").unwrap();
+    let read = b.project_read(&at, "x.txt").unwrap();
     assert_eq!((read.rel.as_str(), read.size), ("x.txt", 2));
     // An absolute path inside the folder is the same file.
     let abs = sub.join("x.txt").to_string_lossy().into_owned();
-    assert_eq!(b.project_read(&w.session, &abs).unwrap().rel, "x.txt");
+    assert_eq!(b.project_read(&at, &abs).unwrap().rel, "x.txt");
     // Outside the folder (the repository's other files), credentials, missing.
     assert!(matches!(
-        b.project_read(&w.session, "../a.txt"),
+        b.project_read(&at, "../a.txt"),
         Err(super::fs::Refused::Outside(_))
     ));
     // A credentials file outside is refused for being outside (nothing outside is looked at);
     // one inside for what it is.
     let env = repo.path().join(".env").to_string_lossy().into_owned();
     assert!(matches!(
-        b.project_read(&w.session, &env),
+        b.project_read(&at, &env),
         Err(super::fs::Refused::Outside(_))
     ));
     std::fs::write(sub.join("id_ed25519"), "-----BEGIN").unwrap();
     assert_eq!(
-        b.project_read(&w.session, "id_ed25519"),
+        b.project_read(&at, "id_ed25519"),
         Err(super::fs::Refused::Sensitive)
     );
     std::fs::remove_file(sub.join("id_ed25519")).unwrap();
     assert!(matches!(
-        b.project_read(&w.session, "nope.txt"),
+        b.project_read(&at, "nope.txt"),
         Err(super::fs::Refused::NotFound(_))
     ));
     let mut found = Vec::new();
     let summary = b
-        .project_index(&w.session, &mut |batch| {
+        .project_index(&at, &mut |batch| {
             found.extend(batch);
             true
         })
         .unwrap();
     assert_eq!((found, summary.files), (vec!["x.txt".to_string()], 1));
     // A session that does not exist, and an editor request for a refused path, start nothing.
-    assert!(b.project_list("nope", "", false).is_err());
-    assert!(b.project_open(&w.session, &env, None).is_err());
-    assert!(b.project_open(&w.session, "../a.txt", None).is_err());
+    assert!(b.project_list(&Place::primary("nope"), "", false).is_err());
+    assert!(b.project_open(&at, &env, None).is_err());
+    assert!(b.project_open(&at, "../a.txt", None).is_err());
 }
 
 /// The Files tab's writes over the real core and a thread's folder (CP10.11): they go through
@@ -923,29 +925,30 @@ fn the_files_tabs_writes_go_through_the_real_core_inside_the_threads_folder() {
     std::fs::write(repo.path().join("outside.txt"), "o").unwrap();
     let w = core_world(&project, "http://127.0.0.1:9/v1");
     let b = &w.backend;
-    assert_eq!(b.project_new(&w.session, "src", "b.rs", false).unwrap(), "src/b.rs");
-    assert_eq!(b.project_new(&w.session, "", "docs", true).unwrap(), "docs");
+    let at = Place::primary(&w.session);
+    assert_eq!(b.project_new(&at, "src", "b.rs", false).unwrap(), "src/b.rs");
+    assert_eq!(b.project_new(&at, "", "docs", true).unwrap(), "docs");
     assert!(project.join("src/b.rs").is_file() && project.join("docs").is_dir());
-    assert_eq!(b.project_rename(&w.session, "src/b.rs", "c.rs").unwrap(), "src/c.rs");
+    assert_eq!(b.project_rename(&at, "src/b.rs", "c.rs").unwrap(), "src/c.rs");
     assert_eq!(
-        b.project_paste(&w.session, &["src/a.rs".to_string()], "docs", false).unwrap(),
+        b.project_paste(&at, &["src/a.rs".to_string()], "docs", false).unwrap(),
         ["docs/a.rs"]
     );
-    assert_eq!(b.project_duplicate(&w.session, "src/a.rs").unwrap(), "src/a copy.rs");
+    assert_eq!(b.project_duplicate(&at, "src/a.rs").unwrap(), "src/a copy.rs");
     // Refused: a name taken, outside the folder (by `..` and by its absolute path), a session
     // that does not exist.
-    assert!(b.project_new(&w.session, "src", "a.rs", false).unwrap_err().contains("already exists"));
-    assert!(b.project_rename(&w.session, "../outside.txt", "x.txt").unwrap_err().contains("outside"));
+    assert!(b.project_new(&at, "src", "a.rs", false).unwrap_err().contains("already exists"));
+    assert!(b.project_rename(&at, "../outside.txt", "x.txt").unwrap_err().contains("outside"));
     let abs = repo.path().join("outside.txt").to_string_lossy().into_owned();
-    assert!(b.project_duplicate(&w.session, &abs).unwrap_err().contains("outside"));
-    assert!(b.project_delete(&w.session, "../outside.txt").unwrap_err().contains("outside"));
-    assert!(b.project_new("nope", "", "x", false).is_err());
+    assert!(b.project_duplicate(&at, &abs).unwrap_err().contains("outside"));
+    assert!(b.project_delete(&at, "../outside.txt").unwrap_err().contains("outside"));
+    assert!(b.project_new(&Place::primary("nope"), "", "x", false).is_err());
     assert!(repo.path().join("outside.txt").is_file());
     // The absolute path follows the view's rules.
     let abs_outside = abs;
-    let abs = b.project_abs(&w.session, "src/a.rs").unwrap();
+    let abs = b.project_abs(&at, "src/a.rs").unwrap();
     assert!(abs.ends_with("src\\a.rs") && !abs.starts_with(r"\\\\?\\"), "{abs}");
-    assert!(b.project_abs(&w.session, "../outside.txt").is_err());
+    assert!(b.project_abs(&at, "../outside.txt").is_err());
     // "Open in default app": the same rules, and the opener is the test's (nothing is started).
     let asked = std::cell::RefCell::new(Vec::new());
     let open = |path: &str| {
@@ -977,7 +980,10 @@ fn open_in_editor_uses_the_editor_the_settings_chose() {
     w.backend.set_editor(Editor::Custom(r"C:\no\such\editor.exe {file}".into()));
     let error = w.backend.open_in_editor(&w.session, "a.txt", Some(1)).unwrap_err();
     assert!(error.contains("does not exist") && error.contains("editor.exe"), "{error}");
-    let error = w.backend.project_open(&w.session, "a.txt", None).unwrap_err();
+    let error = w
+        .backend
+        .project_open(&Place::primary(&w.session), "a.txt", None)
+        .unwrap_err();
     assert!(error.contains("editor.exe"), "{error}");
     // A bad command line is refused too.
     w.backend.set_editor(Editor::Custom("\"unclosed".into()));

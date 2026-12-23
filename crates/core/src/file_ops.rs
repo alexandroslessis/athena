@@ -1,12 +1,11 @@
 //! What the Files tab writes (CP10.11): a new file or folder, a rename, paste (copy or move),
-//! duplicate and delete (to the Recycle Bin), on the thread's folder. Typed calls on [`Core`]
-//! ([`Core::file_new`], [`Core::file_rename`], [`Core::file_paste`], [`Core::file_duplicate`],
-//! [`Core::file_delete`]) over plain functions that take the folder (the tests and the fixture
-//! backend call those). Every call **blocks** (disk, and the shell for the Recycle Bin): a front
-//! end calls it from a background task.
+//! duplicate and delete (to the Recycle Bin), in one folder. Plain functions that take that folder:
+//! the caller says which one (the native panel's `project_root`, which accepts only the folders
+//! [`crate::Core::thread_folders`] names, CP11.15). Every call **blocks** (disk, and the shell for
+//! the Recycle Bin): a front end calls it from a background task.
 //!
 //! **Same policy as the file view** ([`crate::project_path`], moved here from the native Files
-//! tab so one set of rules serves both): a path is relative to the thread's folder (an absolute
+//! tab so one set of rules serves both): a path is relative to the folder (an absolute
 //! one is taken if it is lexically below it) and is refused before the disk is asked when it is
 //! outside ([`FileOpError::Outside`]: `../x`, another drive, `\\host\share`); the app's data
 //! folder, credentials and git's own folder are refused ([`FileOpError::Sensitive`]); a name
@@ -43,16 +42,15 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::Core;
 use crate::files;
-use crate::project_path::{below, holds_kept_out, keep_out, lexical, odd_name, plain, private};
+use crate::project_path::{below, holds_kept_out, lexical, odd_name, plain, private};
 
 /// Why a write was refused or failed. [`Self::message`] is the sentence for the user.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FileOpError {
-    /// The thread's folder is gone (or the thread).
+    /// The folder is gone.
     NoFolder,
-    /// The path is not inside the thread's folder.
+    /// The path is not inside the folder.
     Outside(String),
     /// A link or junction is the entry or on the way: writes never go through one.
     Linked(String),
@@ -73,9 +71,9 @@ pub enum FileOpError {
 impl FileOpError {
     pub fn message(&self) -> String {
         match self {
-            FileOpError::NoFolder => "This thread's folder no longer exists.".to_string(),
+            FileOpError::NoFolder => "This folder no longer exists.".to_string(),
             FileOpError::Outside(path) => {
-                format!("{path} is outside this thread's folder, so it is not changed here.")
+                format!("{path} is outside this folder, so it is not changed here.")
             }
             FileOpError::Linked(path) => format!(
                 "{path} is, or is inside, a link, so it is not changed here (the link is never followed)."
@@ -107,7 +105,7 @@ const NAME_MAX: usize = 255;
 
 // --- where a path is --------------------------------------------------------------------------
 
-/// The thread's folder as the disk spells it, and as it was given.
+/// The folder written in, as the disk spells it and as it was given.
 struct Folder {
     given: PathBuf,
     canonical: PathBuf,
@@ -639,62 +637,10 @@ pub fn recycle(path: &Path) -> std::result::Result<(), String> {
     Ok(())
 }
 
-// --- on the core -------------------------------------------------------------------------------
-
-impl Core {
-    /// The folder of thread `session`, with the app's data folder kept out of it.
-    fn file_root(&self, session: &str) -> Result<PathBuf> {
-        keep_out(self.data_dir());
-        let record = self
-            .runtime()
-            .store()
-            .session(session)
-            .map_err(|e| FileOpError::Failed(format!("{e:#}")))?
-            .ok_or(FileOpError::NoFolder)?;
-        Ok(PathBuf::from(record.cwd))
-    }
-
-    /// A new empty file (`folder` false) or folder in the folder `dir` of the thread's folder;
-    /// its path below it. Blocks.
-    pub fn file_new(&self, session: &str, dir: &str, name: &str, folder: bool) -> Result<String> {
-        let root = self.file_root(session)?;
-        if folder {
-            new_folder(&root, dir, name)
-        } else {
-            new_file(&root, dir, name)
-        }
-    }
-
-    /// Renames `path` to `name`; its new path. Blocks.
-    pub fn file_rename(&self, session: &str, path: &str, name: &str) -> Result<String> {
-        rename(&self.file_root(session)?, path, name)
-    }
-
-    /// Pastes `items` into `dest` (copied, or moved when `cut`); the new paths. Blocks.
-    pub fn file_paste(
-        &self,
-        session: &str,
-        items: &[String],
-        dest: &str,
-        cut: bool,
-    ) -> Result<Vec<String>> {
-        paste(&self.file_root(session)?, items, dest, cut)
-    }
-
-    /// A copy of `path` beside it; its path. Blocks.
-    pub fn file_duplicate(&self, session: &str, path: &str) -> Result<String> {
-        duplicate(&self.file_root(session)?, path)
-    }
-
-    /// Moves `path` to the Recycle Bin. Blocks.
-    pub fn file_delete(&self, session: &str, path: &str) -> Result<()> {
-        delete(&self.file_root(session)?, path)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::project_path::keep_out;
     use std::cell::RefCell;
 
     struct World {

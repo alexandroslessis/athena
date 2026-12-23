@@ -205,6 +205,7 @@ register_stories![
     panel_files::PANEL_SKILL,
     panel_files::FILE_FINDER,
     panel_files::PANEL_FILES_EDIT,
+    panel_files::PANEL_FOLDERS,
     settings::SETTINGS,
     settings::SETTINGS_UPDATES,
     athena::ATHENA_MEMORY,

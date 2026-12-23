@@ -61,6 +61,7 @@ use gpui_kit::{
 
 use athena_core::skills::SkillDocument;
 
+use super::folders::Place;
 use super::fs::{Content, FileRead, Refused, TextFile, human_size};
 use crate::design::{
     MiddleTruncate, ToastSpec,
@@ -178,7 +179,11 @@ enum Phase {
 
 pub struct FileView {
     app: Entity<AppModel>,
-    session: Option<String>,
+    /// The thread and which of its folders files are read from.
+    at: Option<Place>,
+    /// That folder, when it is not the one the agent works in: a relative link in a file shown is
+    /// then made absolute, so it is read from this folder.
+    link_base: Option<String>,
     phase: Phase,
     /// What was asked for last is a skill, not a file.
     for_skill: bool,
@@ -245,7 +250,8 @@ impl FileView {
     pub fn new(app: Entity<AppModel>) -> Self {
         Self {
             app,
-            session: None,
+            at: None,
+            link_base: None,
             phase: Phase::Empty,
             for_skill: false,
             mode: ViewMode::Preview,
@@ -258,14 +264,27 @@ impl FileView {
         }
     }
 
-    /// Which thread's folder files are read from.
-    pub fn set_session(&mut self, session: Option<String>, cx: &mut Context<Self>) {
-        if self.session != session {
-            self.session = session;
+    /// Which folder of which thread files are read from; `link_base` is that folder when it is
+    /// not the agent's own. Another thread or folder empties the view.
+    pub fn set_place(&mut self, at: Option<Place>, link_base: Option<String>, cx: &mut Context<Self>) {
+        self.link_base = link_base;
+        if self.at != at {
+            self.at = at;
             self.generation += 1;
             self.phase = Phase::Empty;
             cx.notify();
         }
+    }
+
+    /// The list changed and the folder shown is the same one (perhaps named only now, or no
+    /// longer the agent's): what is shown stays.
+    pub fn name_folder(&mut self, at: Place, link_base: Option<String>) {
+        self.at = Some(at);
+        self.link_base = link_base;
+    }
+
+    fn session(&self) -> Option<String> {
+        self.at.as_ref().map(|at| at.session.clone())
     }
 
     pub fn set_in_diff(&mut self, in_diff: bool, cx: &mut Context<Self>) {
@@ -320,7 +339,7 @@ impl FileView {
         self.mode = ViewMode::Preview;
         cx.notify();
         let name = name.to_string();
-        let session = self.session.clone();
+        let session = self.session();
         cx.spawn_in(window, async move |this, cx| {
             let read = {
                 let name = name.clone();
@@ -532,7 +551,7 @@ impl FileView {
         cx.notify();
     }
 
-    /// Reads `path` (relative to the thread's folder, or absolute) and shows it, with `line`
+    /// Reads `path` (relative to the shown folder, or absolute) and shows it, with `line`
     /// selected. The read runs in the background; what is shown stays until it lands.
     pub fn open(
         &mut self,
@@ -541,7 +560,7 @@ impl FileView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (Some(session), Some(backend)) = (self.session.clone(), self.app.read(cx).backend())
+        let (Some(at), Some(backend)) = (self.at.clone(), self.app.read(cx).backend())
         else {
             self.phase = Phase::Failed {
                 asked: path.to_string(),
@@ -561,7 +580,7 @@ impl FileView {
         cx.spawn_in(window, async move |this, cx| {
             let read = {
                 let asked = asked.clone();
-                cx.background_spawn(async move { backend.project_read(&session, &asked) })
+                cx.background_spawn(async move { backend.project_read(&at, &asked) })
                     .await
             };
             let _ = this.update_in(cx, |this, window, cx| {
@@ -751,7 +770,7 @@ impl FileView {
 
     /// Opens the file in the user's editor (Zed, VS Code, or the system's default program).
     pub fn open_in_editor(&mut self, cx: &mut Context<Self>) {
-        let (Some(session), Some(backend)) = (self.session.clone(), self.app.read(cx).backend())
+        let (Some(at), Some(backend)) = (self.at.clone(), self.app.read(cx).backend())
         else {
             return;
         };
@@ -763,7 +782,7 @@ impl FileView {
         cx.spawn(async move |this, cx| {
             let opened = {
                 let path = path.clone();
-                cx.background_spawn(async move { backend.project_open(&session, &path, line) })
+                cx.background_spawn(async move { backend.project_open(&at, &path, line) })
                     .await
             };
             let _ = this.update(cx, |_, cx| {
@@ -792,7 +811,7 @@ impl FileView {
             cx.emit(ViewEvent::Notice(notice));
             return;
         }
-        let (Some(session), Some(backend)) = (self.session.clone(), self.app.read(cx).backend())
+        let (Some(at), Some(backend)) = (self.at.clone(), self.app.read(cx).backend())
         else {
             return;
         };
@@ -802,7 +821,7 @@ impl FileView {
         cx.spawn(async move |this, cx| {
             let read = {
                 let path = path.clone();
-                cx.background_spawn(async move { backend.project_copy(&session, &path) })
+                cx.background_spawn(async move { backend.project_copy(&at, &path) })
                     .await
             };
             let _ = this.update(cx, |_, cx| {
@@ -1264,7 +1283,14 @@ impl FileView {
                         let view = if shown.skill.is_some() {
                             markdown::document(view, cx)
                         } else {
-                            markdown::preview(view, cx, parent_dir(&shown.rel))
+                            let dir = parent_dir(&shown.rel);
+                            let dir = match &self.link_base {
+                                Some(base) => super::folders::join(base, &dir)
+                                    .to_string_lossy()
+                                    .replace('\\', "/"),
+                                None => dir,
+                            };
+                            markdown::preview(view, cx, dir)
                         };
                         div()
                             .id("file-markdown")

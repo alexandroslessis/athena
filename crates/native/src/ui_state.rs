@@ -147,6 +147,9 @@ pub struct UiState {
     /// The Files tab shows dot-files and ignored entries too (its "Show hidden and ignored
     /// files" button, CP10.11 and CP11.9); off by default.
     pub show_hidden: bool,
+    /// The folder of its project each thread's Files tab was left on, where that is not the
+    /// one it starts on (CP11.15).
+    pub panel_folders: crate::panel::folders::Choices,
     /// Open threads as tabs over the thread (Settings ▸ General ▸ "Show threads as tabs",
     /// CP11.5); off by default.
     pub thread_tabs: bool,
@@ -312,6 +315,7 @@ impl Default for UiState {
             settings_section: None,
             diff_list: None,
             show_hidden: false,
+            panel_folders: Default::default(),
             thread_tabs: false,
             tabs: Default::default(),
         }
@@ -447,6 +451,9 @@ impl UiState {
             show_hidden: part("show_hidden")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false),
+            panel_folders: part("panel_folders")
+                .map(|v| crate::panel::folders::Choices::from_json(&v))
+                .unwrap_or_default(),
             thread_tabs: part("thread_tabs")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false),
@@ -482,6 +489,25 @@ mod tests {
         assert_eq!(state, UiState::default().sanitized());
         assert!(state.sidebar.open && !state.right_panel.open);
         assert!(!state.window.has_position());
+    }
+
+    #[test]
+    fn the_panels_folder_per_thread_is_kept() {
+        let dir = tempdir().unwrap();
+        assert_eq!(UiState::load(dir.path()).panel_folders.get("t1"), None);
+        let mut state = UiState::default();
+        state.panel_folders.set("t1", Some(r"C:\work\web"));
+        state.save(dir.path()).unwrap();
+        let loaded = UiState::load(dir.path());
+        assert_eq!(loaded.panel_folders.get("t1"), Some(r"C:\work\web"));
+        // Not a list: none, and the rest of the file is read.
+        std::fs::write(
+            UiState::path(dir.path()),
+            r#"{"panel_folders":7,"show_hidden":true}"#,
+        )
+        .unwrap();
+        let loaded = UiState::load(dir.path());
+        assert!(loaded.show_hidden && loaded.panel_folders.get("t1").is_none());
     }
 
     #[test]

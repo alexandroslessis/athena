@@ -1,8 +1,16 @@
-//! The Files tab: the project's folder as a tree you open folder by folder, and the file view
+//! The Files tab: a folder as a tree you open folder by folder, and the file view
 //! ([`super::viewer`]) it opens files in. **Tree mode** shows a toolbar (refresh, a "Search files"
 //! field that opens the finder, collapse all) over the tree; **file mode** replaces it with the
-//! file and a back button, so a narrow panel is never split in two. The tree's root is the open
-//! thread's folder.
+//! file and a back button, so a narrow panel is never split in two.
+//!
+//! **Which folder (CP11.15):** one of the folders of the open thread's project
+//! ([`super::folders`]; the thread's own folder without one), chosen per thread in the tab's menu
+//! ([`FilesPanel::choose_folder`], [`FilesEvent::FolderChosen`]) and starting at the primary one
+//! (at the thread's own folder when that is none of the project's, [`Folders::start`]).
+//! Everything here is about that folder: the tree, the finder, the view, the writes, Reveal and
+//! Open in editor, each call carrying it ([`Place`]). Another folder forgets the tree and the file,
+//! as another thread does. A link in the conversation opens in the folder that holds it. The
+//! agent's folder does not change.
 //!
 //! **Lazy:** only the root is read when the tab is first shown; a folder is read when it is
 //! opened (on a background task, through the backend: [`crate::model::Backend::project_list`]),
@@ -69,6 +77,7 @@ use gpui_kit::{
 };
 use std::rc::Rc;
 
+use super::folders::{self, Choices, Folders, Place, same_folder};
 use super::tree::{Row, RowKind, Step, Tree};
 use super::viewer::{FileView, ViewEvent};
 use crate::design::{
@@ -183,6 +192,8 @@ pub enum FilesEvent {
     HiddenChanged(bool),
     /// "Mention in the message": the reference text (`@file:src/a.rs`, `@folder:src/`).
     Mention(String),
+    /// Thread's folder was chosen (`None`: back on the one it starts on); the workspace remembers it.
+    FolderChosen(String, Option<String>),
 }
 
 /// What was cut or copied in the tree, waiting for a paste.
@@ -219,6 +230,17 @@ pub struct FilesPanel {
     app: Entity<AppModel>,
     thread: Option<Entity<ThreadModel>>,
     session: Option<String>,
+    /// The thread's folders, as the list on screen has them.
+    folders: Folders,
+    /// They were taken from a list that shows an edit the backend had not done yet: what it
+    /// answered meanwhile may be a refusal.
+    early: bool,
+    /// Counts what was asked to open, so that an answer that comes late opens nothing.
+    opens: u64,
+    /// The one shown (`None`: the list has not named them yet; the backend takes the first shown).
+    folder: Option<String>,
+    /// The folder each thread was left on (kept in `native-ui.json`).
+    choices: Choices,
     tree: Tree,
     view: Entity<FileView>,
     mode: Mode,
@@ -254,10 +276,17 @@ impl FilesPanel {
     pub fn new(app: Entity<AppModel>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let view = cx.new(|_| FileView::new(app.clone()));
         let subscription = cx.subscribe_in(&view, window, Self::on_view_event);
+        // A project's folders are added and taken out while the tab is open.
+        let folders = cx.observe(&app, |this, _, cx| this.sync_folders(cx));
         Self {
             app,
             thread: None,
             session: None,
+            folders: Folders::default(),
+            early: false,
+            opens: 0,
+            folder: None,
+            choices: Choices::default(),
             tree: Tree::new(),
             view,
             mode: Mode::Tree,
@@ -273,7 +302,7 @@ impl FilesPanel {
             edit: None,
             ask: None,
             writing: 0,
-            _subscriptions: vec![subscription],
+            _subscriptions: vec![subscription, folders],
         }
     }
 
@@ -336,6 +365,26 @@ impl FilesPanel {
         let session = thread.as_ref().map(|t| t.read(cx).session().to_string());
         self.thread = thread;
         self.session = session.clone();
+        self.folders = session
+            .as_deref()
+            .map(|s| folders::folders_of(self.app.read(cx).snapshot(), s))
+            .unwrap_or_default();
+        self.early = self.app.read(cx).pending_edits() > 0;
+        self.folder = self.chosen_folder();
+        self.reset(cx);
+    }
+
+    /// The folder to show for the open thread: its choice while the project has it, else the one
+    /// it starts on ([`Folders::start`]).
+    fn chosen_folder(&self) -> Option<String> {
+        let session = self.session.as_deref()?;
+        self.folders
+            .shown(self.choices.get(session))
+            .map(str::to_string)
+    }
+
+    /// Forgets the tree and the file, and reads the folder now shown.
+    fn reset(&mut self, cx: &mut Context<Self>) {
         self.generation += 1;
         self.tree.clear();
         self.lists.clear();
@@ -345,11 +394,103 @@ impl FilesPanel {
         self.edit = None;
         self.ask = None;
         self.mode = Mode::Tree;
-        self.view.update(cx, |v, cx| v.set_session(session, cx));
+        let (at, base) = (self.place(), self.elsewhere().map(str::to_string));
+        self.view.update(cx, |v, cx| v.set_place(at, base, cx));
         if self.visible {
             self.show(cx);
         }
         cx.notify();
+    }
+
+    /// The list changed: a folder was added, taken out, or made the primary one.
+    fn sync_folders(&mut self, cx: &mut Context<Self>) {
+        let Some(session) = self.session.clone() else {
+            return;
+        };
+        // The list shows an edit at once, the backend refuses its folders until it is done: wait
+        // for that (the model tells again).
+        if self.app.read(cx).pending_edits() > 0 {
+            return;
+        }
+        let early = std::mem::take(&mut self.early);
+        let folders = folders::folders_of(self.app.read(cx).snapshot(), &session);
+        // A list being read again may not have the thread for a moment: what is shown stays.
+        if folders.list.is_empty() || folders == self.folders {
+            if early {
+                self.refresh(cx);
+            }
+            return;
+        }
+        let before = self.folder.take();
+        self.folders = folders;
+        self.folder = self.chosen_folder();
+        // Before the list named the folders, the one it starts on was read.
+        let was = before.as_deref().or(self.folders.start());
+        if was.zip(self.folder.as_deref()).is_some_and(|(a, b)| !same_folder(a, b)) {
+            self.reset(cx);
+            return;
+        }
+        let (at, base) = (self.place(), self.elsewhere().map(str::to_string));
+        if let Some(at) = at {
+            self.view.update(cx, |v, _| v.name_folder(at, base));
+        }
+        cx.notify();
+    }
+
+    /// The saved choices, from `native-ui.json`, when the app starts.
+    pub fn set_folder_choices(&mut self, choices: Choices, cx: &mut Context<Self>) {
+        self.choices = choices;
+        if self.session.is_some() {
+            self.folder = self.chosen_folder();
+            self.reset(cx);
+        }
+    }
+
+    /// Shows `folder`, one of the thread's (any other is ignored), and remembers it for this
+    /// thread.
+    pub fn choose_folder(&mut self, folder: &str, cx: &mut Context<Self>) {
+        let Some(session) = self.session.clone() else {
+            return;
+        };
+        let Some(folder) = self.folders.find(folder).map(str::to_string) else {
+            return;
+        };
+        let keep = (self.folders.start() != Some(folder.as_str())).then_some(folder.as_str());
+        if self.choices.set(&session, keep) {
+            cx.emit(FilesEvent::FolderChosen(session, keep.map(str::to_string)));
+        }
+        if self.folder.as_deref().is_some_and(|f| same_folder(f, &folder)) {
+            self.mode = Mode::Tree;
+            cx.notify();
+        } else {
+            self.folder = Some(folder);
+            self.reset(cx);
+        }
+    }
+
+    /// The open thread's folders: the project's, and the one the agent works in.
+    pub fn folders(&self) -> &Folders {
+        &self.folders
+    }
+
+    /// The folder shown.
+    pub fn folder(&self) -> Option<&str> {
+        self.folder.as_deref()
+    }
+
+    /// The thread and folder every call of the tab is about.
+    pub fn place(&self) -> Option<Place> {
+        Some(Place {
+            session: self.session.clone()?,
+            folder: self.folder.clone(),
+        })
+    }
+
+    /// The folder shown, when it is not the one the agent works in.
+    pub fn elsewhere(&self) -> Option<&str> {
+        self.folder
+            .as_deref()
+            .filter(|f| !same_folder(f, &self.folders.own))
     }
 
     /// Whether the tab is on screen: it reads nothing while it is not.
@@ -396,8 +537,7 @@ impl FilesPanel {
     }
 
     fn list(&mut self, dir: String, cx: &mut Context<Self>) {
-        let (Some(session), Some(backend)) = (self.session.clone(), self.app.read(cx).backend())
-        else {
+        let Some((at, backend)) = self.backend_call(cx) else {
             return;
         };
         let inherit = self.tree.is_ignored(&dir);
@@ -408,7 +548,7 @@ impl FilesPanel {
         cx.spawn(async move |this, cx| {
             let answer = {
                 let dir = dir.clone();
-                cx.background_spawn(async move { backend.project_list(&session, &dir, inherit) })
+                cx.background_spawn(async move { backend.project_list(&at, &dir, inherit) })
                     .await
             };
             let _ = this.update(cx, |this, cx| this.listed(generation, dir, answer, cx));
@@ -444,8 +584,9 @@ impl FilesPanel {
 
     // --- opening ---
 
-    /// Shows a file (a path relative to the project, absolute or a `file:` link), with `line`
-    /// selected. The tree catches up when the file has been read (its folders open, it is selected).
+    /// Shows a file the conversation names (relative to the agent's folder, absolute or a `file:`
+    /// link), with `line` selected: the tree goes to the project's folder that holds it
+    /// ([`folders::route`]).
     pub fn open(
         &mut self,
         path: &str,
@@ -453,6 +594,85 @@ impl FilesPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let Some(shown) = self.folder.clone() else {
+            self.open_shown(path, line, window, cx);
+            return;
+        };
+        let (folder, full) = folders::route(&self.folders, path);
+        if let Some(folder) = folder {
+            if !same_folder(&folder, &shown) {
+                self.choose_folder(&folder, cx);
+            }
+            self.open_shown(&full, line, window, cx);
+            return;
+        }
+        if self.folders.list.len() < 2 {
+            self.open_shown(path, line, window, cx);
+            return;
+        }
+        // None of the folders holds it as text. One may as the disk spells it (a junction's
+        // target, a short name): the backend looks, and refuses what is outside them all.
+        let Some((at, backend)) = self.backend_call(cx) else {
+            return;
+        };
+        self.opens += 1;
+        let (opens, generation) = (self.opens, self.generation);
+        cx.spawn_in(window, async move |this, cx| {
+            let found = {
+                let full = full.clone();
+                cx.background_spawn(async move { backend.project_folder_of(&at.session, &full) })
+                    .await
+            };
+            let _ = this.update_in(cx, |this, window, cx| {
+                // Something else was opened or shown meanwhile.
+                if this.opens != opens || this.generation != generation {
+                    return;
+                }
+                if let Some(folder) = found
+                    && !same_folder(&folder, &shown)
+                {
+                    this.choose_folder(&folder, cx);
+                }
+                this.open_shown(&full, line, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// A pick in the finder: `path` inside the folder that was searched.
+    pub fn open_picked(
+        &mut self,
+        at: &Place,
+        path: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.session.as_deref() != Some(at.session.as_str()) {
+            return;
+        }
+        if let Some(folder) = &at.folder
+            && !self.folder.as_deref().is_some_and(|f| same_folder(f, folder))
+        {
+            if self.folders.find(folder).is_none() {
+                let why = super::fs::Refused::NotInProject.message();
+                self.notice(toast::Kind::Error, "Could not open the file", why, cx);
+                return;
+            }
+            self.choose_folder(folder, cx);
+        }
+        self.open_shown(path, None, window, cx);
+    }
+
+    /// Shows a file of the folder shown. The tree catches up when the file has been read (its
+    /// folders open, it is selected).
+    fn open_shown(
+        &mut self,
+        path: &str,
+        line: Option<u32>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.opens += 1;
         self.mode = Mode::File;
         self.view.update(cx, |v, cx| v.open(path, line, window, cx));
         cx.notify();
@@ -460,6 +680,7 @@ impl FilesPanel {
 
     /// Shows the text of the skill `name`. It works without a thread: a skill belongs to none.
     pub fn open_skill(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.opens += 1;
         self.mode = Mode::File;
         self.view.update(cx, |v, cx| v.open_skill(name, window, cx));
         cx.notify();
@@ -534,7 +755,7 @@ impl FilesPanel {
             }
             RowKind::File => {
                 self.tree.select(&row.path);
-                self.open(&row.path, None, window, cx);
+                self.open_shown(&row.path, None, window, cx);
             }
         }
         cx.notify();
@@ -669,8 +890,13 @@ impl FilesPanel {
         };
         self.focus.focus(window, cx);
         let panel = cx.weak_entity();
+        let generation = self.generation;
+        let can_mention = path.as_deref().is_some_and(|path| {
+            folders::mention_path(&self.folders, self.folder.as_deref(), path).is_some()
+        });
         let items = menu::tree_items(TreeMenu {
             target,
+            can_mention,
             can_paste: self.clip.is_some(),
             any_open: self.tree.any_open(),
             run: Rc::new(move |action, window, cx| {
@@ -678,7 +904,12 @@ impl FilesPanel {
                 // After the menu has closed and given the focus back: a name typed in the tree
                 // takes the focus, and must keep it.
                 window.defer(cx, move |window, cx| {
-                    let _ = panel.update(cx, |this, cx| this.act(path.as_deref(), action, window, cx));
+                    let _ = panel.update(cx, |this, cx| {
+                        // The row was of the folder the menu opened on, not of another since.
+                        if this.generation == generation {
+                            this.act(path.as_deref(), action, window, cx);
+                        }
+                    });
                 });
             }),
         });
@@ -732,26 +963,33 @@ impl FilesPanel {
             .rows()
             .iter()
             .any(|r| r.is_entry() && r.path == path && r.is_dir());
+        // A reference is read against the agent's folder: one of another folder is a full path
+        // (as the composer's `@` menu names it).
+        let Some(path) = folders::mention_path(&self.folders, self.folder.as_deref(), path) else {
+            return;
+        };
         let chip = if folder {
             Chip::of(ChipKind::Folder, &format!("{path}/"))
         } else {
-            Chip::of(ChipKind::File, path)
+            Chip::of(ChipKind::File, &path)
         };
         cx.emit(FilesEvent::Mention(chip.text));
     }
 
-    fn backend_call(&self, cx: &Context<Self>) -> Option<(String, std::sync::Arc<dyn crate::model::Backend>)> {
-        Some((self.session.clone()?, self.app.read(cx).backend()?))
+    /// What a call needs: the folder shown when it is asked, so that an answer or a write is of
+    /// that folder whatever is shown when it lands.
+    fn backend_call(&self, cx: &Context<Self>) -> Option<(Place, std::sync::Arc<dyn crate::model::Backend>)> {
+        Some((self.place()?, self.app.read(cx).backend()?))
     }
 
     fn reveal_in_explorer(&mut self, path: &str, cx: &mut Context<Self>) {
-        let Some((session, backend)) = self.backend_call(cx) else {
+        let Some((at, backend)) = self.backend_call(cx) else {
             return;
         };
         let path = path.to_string();
         cx.spawn(async move |this, cx| {
             let shown = cx
-                .background_spawn(async move { backend.project_reveal(&session, &path) })
+                .background_spawn(async move { backend.project_reveal(&at, &path) })
                 .await;
             if let Err(why) = shown {
                 let _ = this.update(cx, |this, cx| {
@@ -763,13 +1001,13 @@ impl FilesPanel {
     }
 
     fn open_default(&mut self, path: &str, cx: &mut Context<Self>) {
-        let Some((session, backend)) = self.backend_call(cx) else {
+        let Some((at, backend)) = self.backend_call(cx) else {
             return;
         };
         let path = path.to_string();
         cx.spawn(async move |this, cx| {
             let opened = cx
-                .background_spawn(async move { backend.project_open_default(&session, &path) })
+                .background_spawn(async move { backend.project_open_default(&at, &path) })
                 .await;
             if let Err(why) = opened {
                 let _ = this.update(cx, |this, cx| {
@@ -781,14 +1019,14 @@ impl FilesPanel {
     }
 
     fn open_in_editor(&mut self, path: &str, cx: &mut Context<Self>) {
-        let Some((session, backend)) = self.backend_call(cx) else {
+        let Some((at, backend)) = self.backend_call(cx) else {
             return;
         };
         let path = path.to_string();
         cx.spawn(async move |this, cx| {
             let opened = {
                 let path = path.clone();
-                cx.background_spawn(async move { backend.project_open(&session, &path, None) })
+                cx.background_spawn(async move { backend.project_open(&at, &path, None) })
                     .await
             };
             let _ = this.update(cx, |this, cx| match opened {
@@ -800,13 +1038,13 @@ impl FilesPanel {
     }
 
     fn copy_abs_path(&mut self, path: &str, cx: &mut Context<Self>) {
-        let Some((session, backend)) = self.backend_call(cx) else {
+        let Some((at, backend)) = self.backend_call(cx) else {
             return;
         };
         let path = path.to_string();
         cx.spawn(async move |this, cx| {
             let abs = cx
-                .background_spawn(async move { backend.project_abs(&session, &path) })
+                .background_spawn(async move { backend.project_abs(&at, &path) })
                 .await;
             let _ = this.update(cx, |this, cx| match abs {
                 Ok(abs) => {
@@ -952,7 +1190,7 @@ impl FilesPanel {
             return;
         }
         let draft = self.tree.draft().map(|(dir, folder)| (dir.to_string(), folder));
-        let Some((session, backend)) = self.backend_call(cx) else {
+        let Some((at, backend)) = self.backend_call(cx) else {
             return;
         };
         if let Some(edit) = self.edit.as_mut() {
@@ -961,12 +1199,13 @@ impl FilesPanel {
         let generation = self.generation;
         self.writing += 1;
         cx.spawn_in(window, async move |this, cx| {
+            let asked = at.clone();
             let done = cx
                 .background_spawn(async move {
                     match (&rename, &draft) {
-                        (Some(path), _) => backend.project_rename(&session, path, &name),
+                        (Some(path), _) => backend.project_rename(&at, path, &name),
                         (None, Some((dir, folder))) => {
-                            backend.project_new(&session, dir, &name, *folder)
+                            backend.project_new(&at, dir, &name, *folder)
                         }
                         (None, None) => Err("There is nowhere to make it.".to_string()),
                     }
@@ -975,6 +1214,7 @@ impl FilesPanel {
             let _ = this.update_in(cx, |this, window, cx| {
                 this.writing = this.writing.saturating_sub(1);
                 if generation != this.generation {
+                    this.landed_late(&asked, "Could not save the name", done.err(), cx);
                     return;
                 }
                 if let Some(edit) = this.edit.as_mut() {
@@ -1016,26 +1256,45 @@ impl FilesPanel {
         cx.notify();
     }
 
+    /// A write of `asked` was answered after another folder or thread was shown: a failure is said
+    /// all the same (nothing on screen would), and the tree lists again if that folder is back.
+    fn landed_late(
+        &mut self,
+        asked: &Place,
+        failure: &'static str,
+        why: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(why) = why {
+            self.notice(toast::Kind::Error, failure, why, cx);
+        }
+        if self.place().as_ref() == Some(asked) {
+            self.refresh(cx);
+        }
+    }
+
     /// Runs `write` (a backend call) on a background task; `then` gets what it answered.
     fn write<T: Send + 'static>(
         &mut self,
         failure: &'static str,
-        write: impl FnOnce(&dyn crate::model::Backend, &str) -> Result<T, String> + Send + 'static,
+        write: impl FnOnce(&dyn crate::model::Backend, &Place) -> Result<T, String> + Send + 'static,
         then: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
-        let Some((session, backend)) = self.backend_call(cx) else {
+        let Some((at, backend)) = self.backend_call(cx) else {
             return;
         };
         let generation = self.generation;
         self.writing += 1;
         cx.spawn(async move |this, cx| {
+            let asked = at.clone();
             let done = cx
-                .background_spawn(async move { write(backend.as_ref(), &session) })
+                .background_spawn(async move { write(backend.as_ref(), &at) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.writing = this.writing.saturating_sub(1);
                 if generation != this.generation {
+                    this.landed_late(&asked, failure, done.err(), cx);
                     return;
                 }
                 match done {
@@ -1062,7 +1321,7 @@ impl FilesPanel {
             if clip.cut { "Could not move" } else { "Could not paste" },
             {
                 let clip = clip.clone();
-                move |backend, session| backend.project_paste(session, &clip.items, &dest, clip.cut)
+                move |backend, at| backend.project_paste(at, &clip.items, &dest, clip.cut)
             },
             move |this, pasted, cx| {
                 if clip.cut {
@@ -1079,7 +1338,7 @@ impl FilesPanel {
         let path = path.to_string();
         self.write(
             "Could not duplicate",
-            move |backend, session| backend.project_duplicate(session, &path),
+            move |backend, at| backend.project_duplicate(at, &path),
             |this, copy, cx| this.after_write(Some(copy), cx),
             cx,
         );
@@ -1117,7 +1376,7 @@ impl FilesPanel {
         let path = ask.path.clone();
         self.write(
             "Could not delete",
-            move |backend, session| backend.project_delete(session, &ask.path),
+            move |backend, at| backend.project_delete(at, &ask.path),
             move |this, (), cx| {
                 // What was waiting to be pasted from there is gone with it.
                 let below = format!("{path}/");

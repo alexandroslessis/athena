@@ -811,6 +811,9 @@ impl AppModel {
                 }
                 if this.queue.is_empty() {
                     this.refresh(cx);
+                    // The re-read may find the list as the edit already showed it: what waited for
+                    // the edit to be done (the Files tab's folders) is told here.
+                    cx.notify();
                 } else {
                     this.run_queue(cx);
                 }
@@ -819,7 +822,7 @@ impl AppModel {
         .detach();
     }
 
-    /// Edits not answered yet (tests).
+    /// Edits the list shows and the backend has not answered yet.
     pub fn pending_edits(&self) -> usize {
         self.queue.len()
     }

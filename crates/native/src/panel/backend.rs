@@ -28,9 +28,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use athena_core::Core;
+use athena_core::file_ops;
 use athena_core::git::{self, GIT_TIMEOUT};
 use athena_core::git_review;
 
+use super::folders::Place;
 use super::fs::{self, Refused};
 use crate::settings::editor::{Editor, Plan, plan};
 use super::data::{
@@ -502,73 +504,154 @@ fn launch_editor(
 
 // --- the Files tab --------------------------------------------------------------------------------
 
-/// The thread's folder, which the Files tab's paths are inside of.
-fn project_root(core: &Core, session: &str) -> Result<PathBuf, Refused> {
+/// **The one place that answers "which folder"** (CP11.15): the folder of `at`, which the Files
+/// tab's paths are inside of. It accepts only the folders of the thread's project and the thread's
+/// own (`Core::thread_folders`), whatever `at` asks for: a
+/// folder named in `native-ui.json`, or one taken out of the project since it was shown, is
+/// refused, never swapped for another, so a write cannot land where it was not asked for.
+fn project_root(core: &Core, at: &Place) -> Result<PathBuf, Refused> {
     // The app's own data folder is never shown, even in a project that holds it.
     fs::keep_out(core.data_dir());
-    let cwd = session_cwd(core, session).map_err(Refused::Unreadable)?;
-    if cwd.is_dir() {
-        Ok(cwd)
+    let folders = core
+        .thread_folders(&at.session)
+        .map_err(|e| Refused::Unreadable(format!("{e:#}")))?;
+    let folder = match &at.folder {
+        None => folders.start(),
+        Some(asked) => folders.find(asked),
+    };
+    let Some(folder) = folder else {
+        return Err(Refused::NotInProject);
+    };
+    let folder = PathBuf::from(folder);
+    if folder.is_dir() {
+        Ok(folder)
     } else {
         Err(Refused::NoFolder)
     }
 }
 
+/// [`project_root`] for the calls that answer with a sentence.
+fn root_said(core: &Core, at: &Place) -> Result<PathBuf, String> {
+    project_root(core, at).map_err(|r| r.message())
+}
+
+/// Which of the thread's folders holds the file `path` names (absolute), by the view's own rules
+/// ([`fs::locate`]: a folder reached through a junction is known by both spellings, and a path
+/// outside is refused before the disk is asked); the deepest of nested ones.
+pub fn project_folder_of(core: &Core, session: &str, path: &str) -> Option<String> {
+    let folders = core.thread_folders(session).ok()?;
+    folders
+        .list
+        .into_iter()
+        .filter_map(|folder| {
+            let root = project_root(core, &Place::of(session, &folder)).ok()?;
+            let rel = fs::locate(&root, path).ok()?.rel;
+            Some((rel.len(), folder))
+        })
+        .min_by_key(|(len, _)| *len)
+        .map(|(_, folder)| folder)
+}
+
 /// A folder's entries (see [`fs::list_dir`]).
 pub fn project_list(
     core: &Core,
-    session: &str,
+    at: &Place,
     dir: &str,
     inherit_ignored: bool,
 ) -> Result<fs::Listing, Refused> {
-    fs::list_dir(&project_root(core, session)?, dir, inherit_ignored)
+    fs::list_dir(&project_root(core, at)?, dir, inherit_ignored)
 }
 
 /// One file read and classified (see [`fs::read_file`]).
-pub fn project_read(core: &Core, session: &str, path: &str) -> Result<fs::FileRead, Refused> {
-    fs::read_file(&project_root(core, session)?, path)
+pub fn project_read(core: &Core, at: &Place, path: &str) -> Result<fs::FileRead, Refused> {
+    fs::read_file(&project_root(core, at)?, path)
 }
 
-/// A file of the thread's folder, whole, for the clipboard (see [`fs::copy_file`]).
-pub fn project_copy(core: &Core, session: &str, path: &str) -> Result<fs::Copied, String> {
-    fs::copy_file(&project_root(core, session).map_err(|r| r.message())?, path)
+/// A file of the shown folder, whole, for the clipboard (see [`fs::copy_file`]).
+pub fn project_copy(core: &Core, at: &Place, path: &str) -> Result<fs::Copied, String> {
+    fs::copy_file(&root_said(core, at)?, path)
 }
 
 /// The finder's index (see [`fs::index_files`]).
 pub fn project_index(
     core: &Core,
-    session: &str,
+    at: &Place,
     emit: &mut dyn FnMut(Vec<String>) -> bool,
 ) -> Result<fs::IndexSummary, Refused> {
-    fs::index_files(&project_root(core, session)?, fs::INDEX_LIMIT, emit)
+    fs::index_files(&project_root(core, at)?, fs::INDEX_LIMIT, emit)
 }
 
-/// Opens a file of the thread's folder in the editor. The same rules as the view (inside the
+/// Opens a file of the shown folder in the editor. The same rules as the view (inside the
 /// folder, no credentials, no link out), then [`launch_editor`]: the default-app fallback shows an
 /// executable in Explorer and never runs it.
 pub fn project_open(
     core: &Core,
-    session: &str,
+    at: &Place,
     path: &str,
     line: Option<u32>,
     editor: &Editor,
 ) -> Result<String, String> {
-    let root = project_root(core, session).map_err(|r| r.message())?;
-    let at = fs::locate_file(&root, path).map_err(|r| r.message())?;
-    launch_editor(core, &fs::plain(&at.abs), line, editor)
+    let root = root_said(core, at)?;
+    let file = fs::locate_file(&root, path).map_err(|r| r.message())?;
+    launch_editor(core, &fs::plain(&file.abs), line, editor)
 }
 
-/// The absolute path of `path` in the thread's folder, for "Copy path" (the same rules as the
+/// The absolute path of `path` in the shown folder, for "Copy path" (the same rules as the
 /// view: inside the folder, no credentials, no link out).
-pub fn project_abs(core: &Core, session: &str, path: &str) -> Result<String, String> {
-    let root = project_root(core, session).map_err(|r| r.message())?;
-    let at = fs::locate(&root, path).map_err(|r| r.message())?;
-    Ok(fs::plain(&at.abs).to_string_lossy().into_owned())
+pub fn project_abs(core: &Core, at: &Place, path: &str) -> Result<String, String> {
+    let root = root_said(core, at)?;
+    let found = fs::locate(&root, path).map_err(|r| r.message())?;
+    Ok(fs::plain(&found.abs).to_string_lossy().into_owned())
+}
+
+// The writes (CP10.11) are `athena_core::file_ops`', in the folder `project_root` answers.
+
+/// A new empty file, or a folder, `name` in the folder `dir`; its path.
+pub fn project_new(
+    core: &Core,
+    at: &Place,
+    dir: &str,
+    name: &str,
+    folder: bool,
+) -> Result<String, String> {
+    let root = root_said(core, at)?;
+    let made = if folder {
+        file_ops::new_folder(&root, dir, name)
+    } else {
+        file_ops::new_file(&root, dir, name)
+    };
+    made.map_err(|e| e.message())
+}
+
+/// Renames `path` to `name`; its new path.
+pub fn project_rename(core: &Core, at: &Place, path: &str, name: &str) -> Result<String, String> {
+    file_ops::rename(&root_said(core, at)?, path, name).map_err(|e| e.message())
+}
+
+/// Pastes `items` into `dest` (copied, or moved when `cut`); the new paths.
+pub fn project_paste(
+    core: &Core,
+    at: &Place,
+    items: &[String],
+    dest: &str,
+    cut: bool,
+) -> Result<Vec<String>, String> {
+    file_ops::paste(&root_said(core, at)?, items, dest, cut).map_err(|e| e.message())
+}
+
+/// A copy of `path` beside it; its path.
+pub fn project_duplicate(core: &Core, at: &Place, path: &str) -> Result<String, String> {
+    file_ops::duplicate(&root_said(core, at)?, path).map_err(|e| e.message())
+}
+
+/// Moves `path` to the Recycle Bin.
+pub fn project_delete(core: &Core, at: &Place, path: &str) -> Result<(), String> {
+    file_ops::delete(&root_said(core, at)?, path).map_err(|e| e.message())
 }
 
 /// Shows `path` in Explorer (selected in its folder; a folder opens), by the view's rules.
-pub fn project_reveal(core: &Core, session: &str, path: &str) -> Result<(), String> {
-    let root = project_root(core, session).map_err(|r| r.message())?;
+pub fn project_reveal(core: &Core, at: &Place, path: &str) -> Result<(), String> {
+    let root = root_said(core, at)?;
     let at = fs::locate(&root, path).map_err(|r| r.message())?;
     let target = fs::plain(&at.abs);
     // A folder opens in Explorer; anything else is shown selected in its folder.
@@ -580,10 +663,10 @@ pub fn project_reveal(core: &Core, session: &str, path: &str) -> Result<(), Stri
     athena_core::open_file::run(&plan)
 }
 
-/// "Open in default app": `path` of the thread's folder opened with what Windows associates with
+/// "Open in default app": `path` of the shown folder opened with what Windows associates with
 /// it (`athena_core::open_file::open_default`), by the view's rules. Blocks.
-pub fn project_open_default(core: &Core, session: &str, path: &str) -> Result<(), String> {
-    let root = project_root(core, session).map_err(|r| r.message())?;
+pub fn project_open_default(core: &Core, at: &Place, path: &str) -> Result<(), String> {
+    let root = root_said(core, at)?;
     open_default_in(&root, path, athena_core::open_file::system_open)
 }
 

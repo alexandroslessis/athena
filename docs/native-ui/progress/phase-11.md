@@ -3175,3 +3175,131 @@ without end marks, the calls of a finished reply, the "go on" message with no an
 fallback, a cut-off reply that is compressed for a fallback, the stitched parts, the joined entry, the title after the
 queue, the saved 11 to 20. `usage_counts_generation_speed_and_the_quota` passed in both full runs; nothing here
 touches it, left. Not run: `a11y-check.ps1`, the live checks.
+
+## CP11.15 — The Files tab's folder menu
+Model: Sonnet 5.6, effort high (subagent)
+
+### What changed
+
+1. **The split button** (`panel/mod.rs`, `split_tab`): with more than one folder the Files tab is the tab, a hairline on
+   hover and a chevron. Its menu lists the folders, primary first, the one shown ticked, a name that repeats with its
+   path (`panel/folders.rs`, `labels`). The chevron's tooltip: "Show another folder. The agent's folder does not
+   change." One folder: the tab as before.
+2. **The choice** is per thread (`FilesPanel::choose_folder`), kept in `native-ui.json` (`panel_folders`, only choices
+   other than the primary folder, 200 at most). A folder no longer in the project: the primary one.
+3. **One place answers "which folder"**: `panel/backend.rs::project_root`, against the new `Core::thread_folders` (the
+   sidebar's grouping rule). Every `project_*` call carries a `panel::folders::Place` (thread and folder), taken when
+   it is asked for. A folder that is not in the list is refused, never swapped for the primary one.
+4. **Everything follows**: tree, finder, file view (and its Markdown links), writes, Reveal, Open in editor and default
+   app. Another folder empties the tree, the clipboard, a name being typed and the delete question. A link in the
+   conversation is read against the agent's folder and opens in the project folder that holds it (`folders::route`).
+   "Mention in the message" writes a full path for a file outside the agent's folder, as `@` completion does. "Diff"
+   in the file view is offered by the file's place on disk when the folder is not the agent's.
+5. `athena_core`'s `Core::file_*` methods are gone; the panel calls `file_ops`' functions with `project_root`'s folder.
+6. Docs: user guide (panes), FEATURES, ARCHITECTURE, the module table.
+
+### Tests
+
+- `panel/folder_tests.rs`, over a real core: four folders (two called `api`, one missing), writes land in the folder
+  named and only there, `..` and absolute paths into a sibling or another project folder refused, folders that are not
+  the project's refused for every call, a removed folder, a thread moved by choice. And the window: the menu, the tree,
+  a new file, duplicate, mention, links, "Diff" not offered for a namesake, the finder, a missing folder, the saved
+  choice, the fall back, the keys (Tab, Enter, arrows, Escape), no chevron with one folder.
+- `panel/folders.rs` (routing, labels, choices), `ui_state.rs` (the saved choices).
+- Story `panel-folders`: `split`, `hover`, `menu`, `menu-same-names`, `other-folder`, light and dark.
+
+### Snapshot differences (not accepted)
+
+Two, both new (no baseline); no existing image differs. Each holds the five states of `panel-folders`:
+
+- `target/claude/snapshots/panel-folders-t3-light.actual.png`
+- `target/claude/snapshots/panel-folders-t3-dark.actual.png`
+
+`athena` 1147 passed, 4 ignored; `athena_core` 355 passed, 2 ignored; `cargo build --workspace --locked` ok;
+`scripts/native/check.ps1`: build, tests, names and docs ok, snapshots fail on the two new ones only. Not run:
+`a11y-check.ps1`, the live checks. `cargo clippy` stops on older `redundant clone` errors (the first in
+`athena_tools`); with `--no-deps` none of them is on a line this checkpoint wrote.
+
+### For the reviewer
+
+- **A frame that is made while it is drawn must not ask for another.** The first version had the panel redraw on every
+  notify of the Files tab; `app-frame` builds a `Workspace` in each draw, so it never settled and the three tests that
+  draw every story filled 25 GB of memory. The panel now redraws only when the folders or the one shown change
+  (`RightPanel::strip`). The `app-frame` story is what catches this.
+- **The thread's own folder is not always in the list.** A thread moved into a project by choice from elsewhere, one
+  whose folder was taken out of its project, or a scratch thread of a folderless project that got folders later: the
+  Files tab shows the project's folders only, so the agent's folder cannot be browsed and links to its files are
+  refused ("outside this folder"). That is the plan's "only the project's own folders", read strictly; before this
+  checkpoint the tab showed the thread's folder. If that is wrong, add the thread's folder to `thread_folders` and
+  `folders_of` as a last entry.
+- A thread whose folder is below the primary folder now starts at the primary folder ("starts at the primary folder").
+- The Diff tab, the details card and "Open in" stay on the agent's folder: the plan names the Files tab's things only.
+- Cut and Copy are forgotten on a folder switch, so nothing is pasted across folders.
+- `route` compares paths as text; the backend's `locate` is still what refuses a link or junction that leads out.
+- A choice for a folder that was removed stays in `native-ui.json` and applies again if the folder is added back.
+- Path policy to check, folder by folder: `project_root`, `Core::thread_folders`, `folders::route`,
+  `FilesPanel::open_picked`, the generation check of the tree's menu.
+
+### Checklist for the user
+
+1. Sidebar, a project's "…" menu, **Edit project…**: add a second folder. Open one of its threads and the right panel.
+2. The **Files** tab has an arrow. Hover it: the tooltip says the agent's folder does not change.
+3. Click it: both folders, the primary first and ticked. Pick the other: its tree shows.
+4. Right-click there, **New file**: the file appears in that folder on disk, not in the first one.
+5. `Ctrl+P`: it finds the shown folder's files.
+6. Click a file link in the conversation that is in the first folder: the tree goes back there.
+7. Switch to another thread and back: each keeps its folder. Restart: still so.
+8. Take the shown folder out of the project: the tab shows the primary folder, and the arrow goes with one folder.
+
+### Visual check (Sonnet 5.6)
+
+- `panel-folders-t3-light`: expected — split tab at top left of all five states, hairline on hover (state 2); menus (states 3, 4) hang from the chevron over the search row, unclipped; primary ticked, names aligned, both `structure` rows carry paths (long one shortened), `web` none; legible. Notes: the menu starts at the chevron, not at the button's left edge as "Open in" does; state 5 looks the same as state 1 (same fixture tree, the strip names no folder), so it does not show the switch.
+- `panel-folders-t3-dark`: expected — same layout; chevron hover fill and hairline visible (state 2); menu border and text legible, no clipping or overlap inside the menus. Same two notes.
+
+### Review (Opus 5.6)
+
+`/code-review high` and a reading of the whole diff. Main had not moved. Found and fixed:
+
+1. **A thread's own folder was lost** (the implementer's first doubt): a worktree thread, a scratch thread, one whose
+   folder left the project could no longer browse or link to the files its agent works on. The thread's own folder is
+   now accepted too: last in the menu, "(the agent's folder)", when it is none of the project's. The rule is one type,
+   `athena_core::projects::ThreadFolders`, used by `Core::thread_folders` (which decides) and by the panel (which asks);
+   it was written twice.
+2. **Where the tab starts** (the second doubt): such a thread, one in a folder below the primary one included, starts on
+   its own folder, as before this checkpoint; the primary folder would be another copy of the files, or hide them (a
+   worktree in an ignored folder). A thread working in one of the project's folders starts on the primary one, as the
+   plan says. **For the user to confirm.** A project with one folder shows the arrow for such a thread.
+3. **Stuck on a refusal:** the list shows a move or a new primary folder before the core has it; the tab listed at once,
+   was refused and never asked again. It now waits for the edit (`AppModel` tells when its queue is empty), and a
+   thread opened meanwhile lists again.
+4. **"Diff" could open a namesake:** `web/README.md` went to the root's `README.md` (`show_file` took the first path that
+   ends alike). The exact path comes first now.
+5. **A failed write was silent after a switch** (paste, delete, duplicate, a name): the notice now always shows, and the
+   tree lists again if that folder is back on screen.
+6. **"Mention in the message"** named files the runtime refuses when the folder shown holds the agent's. A file inside
+   the agent's folder is named relative to it; the item is off for the others (`folders::mention_path`).
+7. **A link spelled as the disk does** (a junction's target, a short name) was refused while another folder was shown.
+   When no folder holds a path as text, the backend looks (`project_folder_of`, by `fs::locate`'s rules).
+8. The `other-folder` story shows a tree of its own.
+
+**Path policy, folder by folder:** `project_root` never uses the asked text, only the list's own entry it matches, so
+`..`, `\\?\` and network spellings, a folder inside or above one of them and the data folder are refused (tested, for
+reads and writes), and so are paths into a sibling and junctions between two of the project's folders or out of them
+(tested). A folder missing on disk is refused and never made. A write carries the folder it was asked for.
+
+**The redraw loop:** the panel asked for a frame on every notify of the Files tab, and `app-frame` makes a new panel in
+each frame. It asks only when the strip changed; the review also notes the strip where the panel itself changes it
+(`sync_strip` in `set_thread` and `set_folder_choices`), so a panel made while drawing asks for nothing afterwards.
+
+**`Core::file_*`:** no caller was left in any crate (ACP and the agent's tools never used them).
+
+Left: the Diff tab stays on the agent's folder (the plan names the Files tab only). The menu opens at the arrow, not at
+the tab's left edge: the copied menu can only hang from its own button, and hung by its right corner it would leave the
+panel. "Diff" is not offered for a file of a folder the project spells through a junction (git names the target).
+
+New tests: junctions between folders, a thread apart from its project, a move, a late failure, Diff on a nested
+namesake (`panel/folder_tests.rs`); starts, mentions, labels (`panel/folders.rs`).
+
+Results: `athena` 1153 passed, 4 ignored; `athena_core` 355; `athena_tools` 443; `athena_runtime` 268 (lib) and 288
+(turns); `athena-acp` 92 and 68; `scripts/native/check.ps1` all ok. Accepted: `panel-folders-t3-light` and `-dark`, after
+looking at both; no other baseline changed. Not run: `a11y-check.ps1`, the live checks.

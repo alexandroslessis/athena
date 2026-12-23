@@ -4,8 +4,11 @@
 //! line 5 selected, syntax colours, line numbers), `markdown` (a rendered README), `image` (a
 //! decoded picture), `svg`, `binary`, and `refused` (a credentials file). And `file-finder`, the
 //! `Ctrl+P` dialog in three states: results with the matched characters bold, no match, and an
-//! index still being built. `panel-skill` (CP11.11) is a skill's text in the same view. References: `sidebar-filetree.png` (the tree), `sidebar-right.png`
-//! (the strip); t3code has no capture of the file view or the finder (the progress note says so).
+//! index still being built. `panel-skill` (CP11.11) is a skill's text in the same view, and
+//! `panel-folders` (CP11.15) the Files tab's split button and its folder menu. References:
+//! `sidebar-filetree.png` (the tree), `sidebar-right.png` (the strip); t3code has no capture of
+//! the file view or the finder (the progress note says so), and no folder menu (its threads have
+//! one folder; the split button is the details card's, `threadDetailsPanelStyles.ts`).
 //!
 //! The panels are given their data directly ([`crate::panel::files::FilesPanel::seed`],
 //! [`crate::panel::viewer::FileView::show_read`]): a story is drawn twice by the harness and cannot
@@ -237,6 +240,110 @@ pub static PANEL_FILES_EDIT: Story = Story {
     themes: Themes::T3,
     states: &EDIT_STATES,
     render: edit_cell,
+};
+
+// --- a project of more than one folder (CP11.15) ----------------------------------------------------
+
+const FOLDER_STATES: [State; 5] = [
+    at_rest("split"),
+    State {
+        name: "hover",
+        interaction: Interaction::Hover("panel-files-chevron"),
+    },
+    State {
+        name: "menu",
+        interaction: Interaction::Click("panel-folders"),
+    },
+    State {
+        name: "menu-same-names",
+        interaction: Interaction::Click("panel-folders"),
+    },
+    at_rest("other-folder"),
+];
+
+/// [`app`] with `t1`'s project holding `folders`.
+fn app_with(folders: &[&str], cx: &mut App) -> Entity<AppModel> {
+    let mut snapshot = fixture::snapshot();
+    let project = snapshot
+        .thread("t1")
+        .map(|t| t.project.clone())
+        .unwrap_or_default();
+    for p in &mut snapshot.projects {
+        if p.id == project {
+            p.folders = folders.iter().map(|f| f.to_string()).collect();
+        }
+    }
+    let backend = FixtureBackend::new(snapshot.clone());
+    let app = cx.new(|cx| {
+        AppModel::with_snapshot(Arc::clone(&backend) as _, snapshot, cx).with_clock(|| NOW_MS)
+    });
+    app.update(cx, |app, cx| app.open("t1", cx));
+    app
+}
+
+fn make_folders(name: &str, window: &mut Window, cx: &mut App) -> Entity<RightPanel> {
+    let folders: [&str; 3] = if name == "menu-same-names" {
+        [
+            r"C:\work\structure",
+            r"C:\work\clients\the-first-company-of-all\services\structure",
+            r"C:\work\web",
+        ]
+    } else {
+        [r"C:\work\structure", r"C:\work\web", r"C:\work\shared"]
+    };
+    let app = app_with(&folders, cx);
+    let thread = app.read(cx).thread().cloned();
+    let project = sample_project();
+    let other = name == "other-folder";
+    cx.new(|cx| {
+        let mut panel = RightPanel::new(app, window, cx);
+        panel.set_thread(thread, cx);
+        panel.show_tab(Tab::Files, cx);
+        let files = panel.files().clone();
+        files.update(cx, |f, cx| {
+            if other {
+                // `web`, with files of its own (the fake project's `docs`).
+                f.choose_folder(folders[1], cx);
+                let listing = project.list("docs", false).unwrap();
+                f.seed(vec![(String::new(), listing)], &[], None, cx);
+                return;
+            }
+            let listing = |dir: &str| (dir.to_string(), project.list(dir, false).unwrap());
+            f.seed(vec![listing(""), listing("src")], &["src"], Some("src/lib.rs"), cx);
+        });
+        panel
+    })
+}
+
+fn folders_cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
+    let name = state.name;
+    let panel = window.use_keyed_state(
+        gpui_kit::ElementId::Name(format!("panel-folders-{name}").into()),
+        cx,
+        |window, cx| make_folders(name, window, cx),
+    );
+    div()
+        .id("panel-folders-frame")
+        .w(px(WIDTH))
+        .h(px(HEIGHT))
+        .child(
+            Panel::pane("right-panel", Edge::Left)
+                .size_full()
+                .child(panel.read(cx).clone()),
+        )
+        .probe()
+        .into_any_element()
+}
+
+/// The Files tab of a thread whose project has three folders: the split button at rest and
+/// hovered, its menu, the menu with two folders of one name, and another folder chosen.
+pub static PANEL_FOLDERS: Story = Story {
+    name: "panel-folders",
+    title: "Right panel: a project's folders",
+    size: (WIDTH + 24., HEIGHT + 24.),
+    themes: Themes::T3,
+    states: &FOLDER_STATES,
+    render: folders_cell,
 };
 
 // --- the finder -------------------------------------------------------------------------------------

@@ -11055,3 +11055,156 @@ async fn a_subagents_commands_run_in_the_threads_python_environment() {
     assert!(child_result.contains("[child-sees-it]"), "{child_result}");
     assert!(child_result.contains("Test env, is active"), "{child_result}");
 }
+
+/// Phase 11 CP11.12: a skill another program writes, rewrites or deletes between two turns is what
+/// the next turn attaches, without a restart: in the user's folder, an outside folder and a
+/// repository's.
+#[tokio::test]
+async fn a_skill_another_program_writes_changes_or_deletes_applies_from_the_next_turn() {
+    let h = harness_budget(
+        |_| (0..60).map(|_| text_reply("ok")).collect(),
+        Arc::new(Bridge),
+        requests_without_the_pack(),
+    )
+    .await;
+    // An outside folder that is on (`athena_core` puts it in `external_dirs` before it exists).
+    let outside = h.work.path().join("outside-skills");
+    h.runtime
+        .skills()
+        .set_config(athena_tools::skills::SkillsConfig {
+            external_dirs: vec![outside.clone()],
+            ..h.runtime.skills().config()
+        });
+    let repo = repo_with_skills(&h, "repo", &[]);
+    let plain = h.work.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    // The stored first message of a new session in `cwd` asking `ask` (its `<context>` block).
+    let asked = |cwd: std::path::PathBuf, ask: String| {
+        let h = &h;
+        async move {
+            let session = session_at(h, &cwd);
+            run_turn(h, &session, &ask).await;
+            h.runtime.messages(&session).unwrap()[0].as_concat_text()
+        }
+    };
+    let cases = [
+        (
+            "own",
+            h.data.path().join("skills").join("mine"),
+            plain.clone(),
+            "zebra",
+        ),
+        ("outside", outside.clone(), plain.clone(), "giraffe"),
+        (
+            "project",
+            repo.join(".agents").join("skills"),
+            repo.clone(),
+            "walrus",
+        ),
+    ];
+    // The first turns build the index, so that a skill written afterwards is news to it.
+    for (_, _, cwd, word) in &cases {
+        asked(cwd.clone(), format!("say hello to the {word}")).await;
+    }
+    for (kind, folder, cwd, word) in cases {
+        let name = format!("{word}-steps");
+        let file = folder.join(&name).join("SKILL.md");
+        let tag = format!("<skill name=\"{name}\"");
+        // Another program adds it.
+        let first = format!("calibrate the {word} quasar lattice with the {word} spanner");
+        write_outside(&file, &name, &first, "First steps.");
+        let sent = asked(cwd.clone(), first.clone()).await;
+        assert!(
+            sent.contains(&tag) && sent.contains("First steps."),
+            "{kind}, added: {sent}"
+        );
+        // Rewrites it.
+        let second = format!("defragment the {word} nebula conduit with the {word} mallet");
+        write_outside(
+            &file,
+            &name,
+            &second,
+            "Second steps, rewritten at some length.",
+        );
+        let sent = asked(cwd.clone(), second.clone()).await;
+        assert!(
+            sent.contains(&tag) && sent.contains("Second steps"),
+            "{kind}, changed: {sent}"
+        );
+        assert!(!sent.contains("First steps."), "{kind}, changed: {sent}");
+        // Deletes it.
+        std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
+        let sent = asked(cwd.clone(), second.clone()).await;
+        assert!(!sent.contains(&tag), "{kind}, deleted: {sent}");
+    }
+}
+
+/// A `SKILL.md` as another program writes it (not through Athena, so no write hook runs).
+fn write_outside(file: &Path, name: &str, description: &str, body: &str) {
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(
+        file,
+        format!("---\nname: {name}\ndescription: {description}.\n---\n# {name}\n{body}\n"),
+    )
+    .unwrap();
+}
+
+/// Phase 11 CP11.12 and ground rule 6: a skill added while a thread is running reaches it by
+/// retrieval, by "/" and by `skill_view`, and the system prompt stays the same bytes (the list in
+/// it is frozen with the thread).
+#[tokio::test]
+async fn a_skill_added_mid_thread_reaches_it_without_touching_the_system_prompt() {
+    for profile in [BudgetProfile::Requests, BudgetProfile::Balanced] {
+        let h = harness_profile(
+            vec![
+                text_reply("one"),
+                tool_reply(&[("call_v", "skill_view", json!({"name": "quasar-steps"}))]),
+                text_reply("two"),
+            ],
+            profile,
+        )
+        .await;
+        let session = session_in(&h);
+        run_turn(&h, &session, "say hello").await;
+        let folder = h
+            .data
+            .path()
+            .join("skills")
+            .join("mine")
+            .join("quasar-steps");
+        let ask = "calibrate the zebra quasar lattice with the zebra spanner";
+        write_outside(
+            &folder.join("SKILL.md"),
+            "quasar-steps",
+            ask,
+            "Quasar body.",
+        );
+        run_turn(&h, &session, ask).await;
+
+        let requests = h.requests.lock().clone();
+        let system = system_of(&requests[0]);
+        assert!(
+            !system.contains("quasar-steps"),
+            "{profile:?}: listed before it existed"
+        );
+        for request in &requests[1..] {
+            assert_eq!(system_of(request), system, "{profile:?}");
+        }
+        // Retrieval (the default profile attaches it)...
+        if profile == BudgetProfile::Requests {
+            assert!(user_contents(&requests[1])[1].contains("<skill name=\"quasar-steps\""));
+        }
+        // ...`skill_view`, which reads the folder...
+        let result = sent_messages(requests.last().unwrap())
+            .into_iter()
+            .rfind(|m| m["role"] == "tool")
+            .unwrap();
+        assert!(
+            result["content"].as_str().unwrap().contains("Quasar body."),
+            "{result}"
+        );
+        // ...and "/".
+        let invoked = h.runtime.skill_command("/quasar-steps now").unwrap();
+        assert!(invoked.contains("Quasar body."), "{invoked}");
+    }
+}

@@ -48,6 +48,7 @@ use gpui_kit::{
 use super::composer::mention::{Typed, clipboard_item};
 use super::scroller::TimelineScroller;
 use super::skill_chip::Drawn;
+use athena_core::loaded::{LoadedBy, LoadedSkill, ThreadSkill};
 use athena_core::{CoreEvent, Outcome, RetryShown};
 use serde_json::Value;
 use tokio::sync::mpsc;
@@ -233,6 +234,11 @@ pub enum RowKind {
     Command {
         command: SharedString,
         text: SharedString,
+    },
+    /// The skills a message brought in, attached to it or named by it: "Skill loaded: name"
+    /// (CP11.12). What `skill_view` reads is shown by its work group's line instead.
+    Skills {
+        names: Vec<SharedString>,
     },
 }
 
@@ -440,6 +446,12 @@ pub struct ThreadModel {
     /// the loaded rows); `index_generation` drops a read that arrives after a newer one began.
     index: Vec<athena_core::transcript::UserMessage>,
     index_generation: u64,
+    /// The skills whose text the model of this thread has (CP11.12, the details card's "Skills"):
+    /// read from the store when the thread opens and after each turn, and added to as they
+    /// arrive. `skills_arrived`: what came since the last read began, put back on top of it.
+    skills: Vec<ThreadSkill>,
+    skills_arrived: Vec<LoadedSkill>,
+    skills_generation: u64,
     /// A jump to a message not loaded yet: older pages are read until it is.
     jump: Option<Jump>,
     /// Find in the thread (CP10.7, `find.rs`): the query, the core's matches, the one shown.
@@ -624,11 +636,15 @@ impl ThreadModel {
             refine_waiting: None,
             index: Vec::new(),
             index_generation: 0,
+            skills: Vec::new(),
+            skills_arrived: Vec::new(),
+            skills_generation: 0,
             jump: None,
             find: FindState::default(),
         };
         model.load_page(None, Load::First, cx);
         model.read_index(cx);
+        model.read_skills(cx);
         model.refresh_header(cx);
         model
     }
@@ -1169,6 +1185,7 @@ impl ThreadModel {
                 self.phase = ThreadPhase::Ready;
                 // The store changed under the turn (a compaction renumbers rows): the index too.
                 self.read_index(cx);
+                self.read_skills(cx);
                 self.refresh_find(cx);
                 self.continue_jump(cx);
                 cx.notify();
@@ -1308,6 +1325,12 @@ impl ThreadModel {
                 last_row,
             } => (
                 RowKind::Footer(Footer::new(files.clone(), None, None, *user_row, *last_row)),
+                None,
+            ),
+            HistoryItem::Skills { names } => (
+                RowKind::Skills {
+                    names: names.iter().map(|name| name.clone().into()).collect(),
+                },
                 None,
             ),
             HistoryItem::Failed { text } => (
@@ -1831,6 +1854,10 @@ impl ThreadModel {
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
+                // The dropped turn's skills went with it.
+                if done.is_ok() {
+                    this.read_skills(cx);
+                }
                 // On success `retrying` ends when the new turn starts (`TurnStarted`).
                 if let Err(why) = done {
                     this.retrying = false;
@@ -2055,6 +2082,89 @@ impl ThreadModel {
             });
         })
         .detach();
+    }
+
+    // --- the thread's skills (CP11.12) --------------------------------------------------------
+
+    /// The skills whose text the thread's model has, with how each came in.
+    pub fn skills(&self) -> &[ThreadSkill] {
+        &self.skills
+    }
+
+    /// Reads them from the store in the background (a compaction may have taken some out). A read
+    /// that started before a newer one is dropped; a failed one keeps the list as it is.
+    fn read_skills(&mut self, cx: &mut Context<Self>) {
+        if self.replaying {
+            return;
+        }
+        self.skills_generation += 1;
+        self.skills_arrived.clear();
+        let generation = self.skills_generation;
+        let (backend, session) = (self.backend.clone(), self.session.clone());
+        cx.spawn(async move |this, cx| {
+            let read = cx
+                .background_spawn(async move { backend.loaded_skills(&session) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.skills_generation != generation {
+                    return;
+                }
+                if let Ok(mut skills) = read {
+                    for arrived in &this.skills_arrived {
+                        athena_core::loaded::add(&mut skills, arrived);
+                    }
+                    this.skills = skills;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Skills' text entered the conversation: the thread's list takes them, and a message's (the
+    /// ones attached to it or named by it) get a "Skill loaded" line. What `skill_view` read is
+    /// shown by its work group.
+    fn skills_loaded(&mut self, loaded: &[LoadedSkill], cx: &mut Context<Self>) {
+        for skill in loaded {
+            athena_core::loaded::add(&mut self.skills, skill);
+            self.skills_arrived.push(skill.clone());
+        }
+        cx.notify();
+        let mut names: Vec<SharedString> = Vec::new();
+        for skill in loaded.iter().filter(|s| s.by != LoadedBy::Agent) {
+            let name = SharedString::from(skill.name.clone());
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        // Before the history is read the store has the message: the line comes with its page.
+        if names.is_empty() || (self.phase != ThreadPhase::Ready && !self.replaying) {
+            return;
+        }
+        let message = self
+            .rows
+            .iter()
+            .rposition(|row| matches!(row.kind, RowKind::User { .. }));
+        let below = message.map_or(0, |ix| ix + 1);
+        // A page read while the turn ran may show this line already.
+        let shown = self.rows[below..]
+            .iter()
+            .any(|row| matches!(&row.kind, RowKind::Skills { names: n } if *n == names));
+        if shown {
+            return;
+        }
+        // A steer is on screen from when it was sent and reaches the model after the next tool
+        // result: the line goes under its message, above what was streamed meanwhile, where the
+        // stored thread has it too.
+        if message.is_some() && below < self.rows.len() {
+            let key = self.key();
+            self.rows
+                .insert(below, Row::new(key, RowKind::Skills { names }, None));
+            self.scroller
+                .update(cx, |list, cx| list.splice(below..below, 1, cx));
+        } else {
+            self.push(RowKind::Skills { names }, None, cx);
+        }
     }
 
     // --- find in the thread (CP10.7, `find.rs`) -----------------------------------------------
@@ -2555,6 +2665,7 @@ impl ThreadModel {
         self.loading_older = false;
         self.scroller.update(cx, |list, cx| list.reset(0, cx));
         self.load_page(None, Load::First, cx);
+        self.read_skills(cx);
         cx.notify();
     }
 
@@ -2578,6 +2689,7 @@ impl ThreadModel {
                 Some(body.text(cx).to_string())
             }
             RowKind::Notice { text, .. } | RowKind::Command { text, .. } => Some(text.to_string()),
+            RowKind::Skills { names } => Some(super::skill_chip::loaded_text(names)),
             RowKind::Taint { short, full, .. } => Some(match full {
                 Some(full) => format!("{short}\n{full}"),
                 None => short.to_string(),
@@ -2876,6 +2988,7 @@ impl ThreadModel {
                 }
             }
             CoreEvent::Subagent { kind, payload, .. } => self.subagent(kind, payload, cx),
+            CoreEvent::SkillsLoaded { skills, .. } => self.skills_loaded(skills, cx),
             CoreEvent::Usage {
                 input_tokens,
                 output_tokens,
@@ -2899,6 +3012,10 @@ impl ThreadModel {
                         && let Some(live) = &mut self.live
                     {
                         live.rewritten = true;
+                    }
+                    // What was summarized away is no longer the model's.
+                    if kind == "compacted" {
+                        self.read_skills(cx);
                     }
                     self.push(
                         RowKind::Notice {
@@ -3011,6 +3128,7 @@ impl ThreadModel {
                 if !self.replaying {
                     self.refresh_header(cx);
                     self.read_index(cx);
+                    self.read_skills(cx);
                     self.refresh_find(cx);
                     cx.emit(ThreadEvent::TurnEnded);
                 }

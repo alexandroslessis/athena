@@ -72,6 +72,12 @@ pub enum CoreEvent {
         text: String,
         is_error: bool,
     },
+    /// Skills' text entered the conversation (CP11.12): attached to a message or named in it,
+    /// or read by the agent's `skill_view`. One event per message or result that brought them.
+    SkillsLoaded {
+        session_id: String,
+        skills: Vec<crate::loaded::LoadedSkill>,
+    },
     /// A line for the conversation's status row: `kind` names it (`compacting`, `compacted`,
     /// `fallback`, `quota`, `taint`), `text` is what it says (a `taint` one is a short line and
     /// what was read, `athena_tools::taint::split_notice`).
@@ -174,6 +180,7 @@ impl CoreEvent {
             | CoreEvent::ToolStarted { session_id, .. }
             | CoreEvent::ToolProgress { session_id, .. }
             | CoreEvent::ToolCompleted { session_id, .. }
+            | CoreEvent::SkillsLoaded { session_id, .. }
             | CoreEvent::Status { session_id, .. }
             | CoreEvent::Usage { session_id, .. }
             | CoreEvent::TurnStarted { session_id, .. }

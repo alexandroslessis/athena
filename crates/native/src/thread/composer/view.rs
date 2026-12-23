@@ -215,8 +215,10 @@ pub struct ComposerView {
     pub(super) trigger: Option<Trigger>,
     /// The trigger Escape put away: the menu stays closed until the trigger changes.
     pub(super) dismissed: Option<(u8, usize)>,
-    /// The highlighted row of the drawer.
+    /// The highlighted row of the drawer, and the command on it (the list may be read again
+    /// behind the open menu, CP11.12).
     pub(super) highlight: usize,
+    pub(super) highlighted_command: Option<String>,
     pub(super) list_scroll: ScrollHandle,
     /// The model picker: the model (provider, id) the arrows or the pointer chose (`None`: the
     /// current one, or the first match of a search; not a row number, which would name another
@@ -330,6 +332,7 @@ impl ComposerView {
             trigger: None,
             dismissed: None,
             highlight: 0,
+            highlighted_command: None,
             list_scroll: ScrollHandle::new(),
             model_highlight: None,
             model_reveal: false,
@@ -582,6 +585,9 @@ impl ComposerView {
         if self.typed_names.is_empty() || model.commands_loading() {
             return;
         }
+        // A list being read again may lack a skill added since the last look: a name it does not
+        // know waits for the new one. A name it knows does not wait: the message may be sent now.
+        let refreshing = model.commands_refreshing();
         let names: Vec<String> = model
             .commands()
             .into_iter()
@@ -598,8 +604,13 @@ impl ComposerView {
             if !whole || text.get(range.clone()) != Some(word.as_str()) {
                 continue;
             }
+            let spans = mention::skill_spans(&word, &names);
+            if spans.is_empty() && refreshing {
+                self.typed_names.push((range, word));
+                continue;
+            }
             found.extend(
-                mention::skill_spans(&word, &names)
+                spans
                     .into_iter()
                     .map(|(at, name)| (range.start + at.start..range.start + at.end, name))
                     .filter(|(at, _)| !self.given.iter().any(|g| g.contains(&at.start))),

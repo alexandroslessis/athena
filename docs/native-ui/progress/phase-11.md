@@ -2695,3 +2695,167 @@ failed, then passed when run alone (known to be flaky); `athena_tools` 439 (with
 `athena_runtime` 263 and the turns 264; `athena-acp` 91 and 68; `scripts/native/check.ps1` all ok, `athena` 1102.
 Accepted: the 8 images of the visual check, no other baseline changed. Not run: `a11y-check.ps1`, the live
 checks in `scripts/perf/`.
+
+## CP11.12 — Skills picked up at once, and shown when loaded
+Model: Sonnet 5.6, effort xhigh (subagent)
+
+### What changed
+
+1. **Confirmed by failing tests first, then fixed.** A skill another program added, changed or deleted
+   (the user's folder, an outside folder) did not reach the next turn, and the composer read its list
+   once per thread. `LocalIndex::query` now looks at the names, sizes and times of the skill files of
+   the user's folder and of every outside folder that is on (`sync_library`, as `sync_project` does
+   for a project); `Core::commands` starts the same look on a thread of its own (`check_library_soon`).
+   The composer reads its list again each time the menu opens and keeps the old one until the new one
+   is there (the highlight follows the command by its name). The walk takes each entry's kind from the
+   folder listing instead of asking for it (`skills.rs`, `skill_folders.rs`).
+2. **The system prompt is not touched.** A turn test holds it byte for byte across the change, and the
+   new skill reaches the running thread by retrieval, `/` and `skill_view`.
+3. **"Skill loaded: name"** (new `crates/core/src/loaded.rs`: what a message carries, what a
+   `skill_view` read, what the model still sees). A typed `CoreEvent::SkillsLoaded` from the turn
+   stream; `HistoryItem::Skills` from the stored messages; the line is in `thread/skill_chip.rs`: the
+   wrench on the left edge, each name a button that opens CP11.11's preview, one line for several. A
+   `skill_view` that read a whole skill is no card: its work group shows the line above the other
+   calls, and counts only those as steps. A supporting file, a failure and a stub stay cards.
+4. **Thread details** have a "Skills" row with the count; opened, each name with "automatically",
+   "by you" or "by the agent"; a click opens the preview. `Core::loaded_skills` reads it from the
+   stored messages (no schema change); the thread model reads it at open and after each turn, and adds
+   what arrives. What a compaction hid from the model is not listed.
+5. Docs: `docs/user/` (skills, projects-and-threads), FEATURES.md, ARCHITECTURE.md, the module table
+   in `docs/native-ui/README.md`. GAPS.md had no item for this.
+
+### Tests
+
+- Runtime turns: a skill written, changed and deleted in the user's, an outside and a project folder
+  between turns of one runtime; the system prompt unchanged.
+- Tools: `index.rs` (seen by the next query, the menu's check); core: `loaded.rs`, the stream's
+  events, and a real turn over a mock provider (both ways in as events, the same list after a restart).
+- Native: the composer's refresh (two), the line from history and live, once each
+  (`tests/skills.rs`), the details list live, after a turn and reopened (`header_tests.rs`), the left
+  edge. New stories `thread-loaded` and `thread-details-skills` with layout assertions.
+- `cargo build --workspace --locked`: ok.
+- `cargo test -p athena_tools --lib --locked`: 441 passed, 3 ignored, with a Git Bash process running.
+  Without one, `sandbox::tests::msys_programs_do_not_start_at_low` fails (the same note is at CP11.11;
+  the sandbox is not touched here).
+- `cargo test -p athena_core --locked`: 336 passed, 2 ignored. `athena_runtime --lib --test turns`: 263,
+  and 266 passed, 7 ignored. `athena-acp`: 91 and 68 passed.
+- `scripts/native/check.ps1`: build ok; `cargo test -p athena` 1110 passed, 4 ignored; names and docs ok;
+  FAILED on the four new images below only (no existing baseline differs, none accepted).
+- `cargo clippy --all-targets` on the changed crates, with `--cap-lints=warn` (the base has denied
+  lints): nothing on a changed line. Two redundant clones it found in new test code were removed after
+  the runs above; the tests touched were run again: ok.
+
+### Snapshot differences (not accepted)
+
+4 new images, no changed one, in `C:\Users\alexandros\repos\athena-n11\target\claude\snapshots\`
+(new ones have only `<name>.actual.png`). I did not look at them. The new screens have stories of their
+own, so that `thread-skills` and `thread-details` keep their baselines.
+
+| Image | What it shows |
+|---|---|
+| `thread-loaded-t3-light.actual.png`, `-t3-dark` | the line under a message (two names), the line above a work log for the agent's read with a terminal card under it; the pointer on a name |
+| `thread-details-skills-t3-light.actual.png`, `-t3-dark` | the card with "Skills 4" closed, and opened: each way in, one long name cut |
+
+### For the reviewer
+
+- **The check's cost** (the plan's focus). 400 skills, debug build, this PC: one look took 115 ms in
+  the last run (100 to 220 ms over several), 77 ms of it Windows listing the folders; the old walk (a
+  question per entry) took about 300 ms. It runs in `spawn_blocking` before a turn's retrieval (3 s limit) and on its own
+  thread for `/`. `rebuild_cost_on_a_few_hundred_skills` asserted a query under 100 ms; the query now
+  includes the look, so the bound is twice a look plus 100 ms. Not measured in release.
+- **A turn looks only when retrieval runs.** With pre-injection off (`balanced`, `tokens`) a turn does
+  not query the index; nothing reads it then either (`skill_view`, `skills_list` and `/` read the
+  files).
+- **A steer mid-turn:** its "Skill loaded" line is added when the event arrives, so it may stand below
+  rows streamed just before; reading the thread again puts it under the steer's message.
+- A `skill_view` is a card until its result is there, then the line.
+- A skill named with `/` shows both its chip and the line, as the plan lists "by '/'".
+- Only the new code was run through rustfmt (the base is not clean); `thread/details.rs` and
+  `gallery/design.rs` were left as written.
+- Not run: `a11y-check.ps1`, the live checks in `scripts/perf/`, the installer build.
+
+### Checklist for the user
+
+Rebuild and restart your app first.
+
+1. With a thread open, make `%APPDATA%\athena\skills\my-test\SKILL.md` with another program (a header
+   with `name: my-test` and `description:`, then a line of text). Type `/` in the message box: `my-test`
+   is listed. Delete the folder, open `/` again: it is gone. No restart.
+2. Ask for something a skill is for ("debug this failing test"). Under your message: **Skill loaded:**
+   with the name. Click it: the skill opens in the right panel.
+3. Ask the agent to read a skill with `skill_view`: a "Skill loaded" line among its steps, no card.
+4. With the window wide, show the thread details: **Skills** and a number. Click it: each name and how
+   it came in. Open another thread and come back: the same.
+5. `/compact`: a skill whose text was summarized away leaves the list.
+
+### Visual check (Sonnet 5.6)
+
+- `thread-loaded-t3-light`: unexpected — the hover fill on `release-notes` (right half, first skill line) also covers the following comma; otherwise the wrench, terminal icon and reply share one left edge, no clipping, overlap or duplicate rows.
+- `thread-loaded-t3-dark`: unexpected — the same: the faint hover fill on `release-notes` takes in the comma; otherwise legible and aligned, no duplicate rows.
+- `thread-details-skills-t3-light`: expected — closed and open card; "Skills 4" lines up with the rows above, the names with the "Skills" label, the long name ends in an ellipsis, nothing clipped or overlapping.
+- `thread-details-skills-t3-dark`: expected — the same layout; names, sources and the open row's fill are legible.
+
+### Review (Opus 5.6)
+
+Main had not moved since the branch was cut. `/code-review high` was run on the diff (nine findings:
+eight fixed, one recorded in GAPS.md), then my own pass over the code.
+
+**Fixed**
+
+1. A click on the name of a skill of the project's repository said "There is no skill named ... any more":
+   the preview only knew the user's and the outside folders, while the line and the details also name
+   project skills. `Core::skill_document` takes the thread and reads its repository's skills, through
+   their own checks, read-only ("This project").
+2. A known skill's name typed by hand waited for the list being read again: Enter right after the space
+   sent it as text, without the skill. Only a name the old list does not know waits now.
+3. Enter in the `/` menu could pick another command than the one highlighted when the new list landed: the
+   default highlight was "row 0". It follows the command, as a highlight moved by the keys did (not before
+   the first read, when only the built-in commands are there: `composer-commands` caught that).
+4. A look at the folders that is slow (a sleeping drive, thousands of folders) ran inside the three seconds
+   of a turn's retrieval, which then went without skills and memory every time. After one look of over a
+   second, the query answers from the index as it is and the look runs beside it. A query that wants no
+   skills does not look, and the menu starts one look at a time.
+5. A `SKILL.md` another program still held when it was first seen stayed out of the index: its size and
+   time were noted as seen though it could not be read. The next look asks again.
+6. A skill too long for the context that the agent read by its place (`writing/alpha`) was listed under that
+   place: a second entry beside `alpha`, and a click that found nothing.
+7. A steer's line stood below what was streamed since it was sent, until the thread was read again (the
+   implementer's doubt). It goes under the steer's message, where the stored thread has it.
+8. The details' list was read again only at a turn's end: it kept a dropped turn's skills through a Retry,
+   and a summarized skill through the rest of a turn that compacted. It is read again at both.
+9. In a low window the opened list ran out of the window and its end could not be reached. The card is no
+   taller than the area, and the list scrolls in what is left.
+10. The hover fill took in the comma (the visual check's two "unexpected"): it reached 3 px past the name on
+    both sides. It is as wide as a sent message's chip now, and the comma stands clear of it.
+11. A doc comment of the fixture's `user_messages` had moved to `loaded_skills`.
+
+**Checked, no change**
+
+- The check's cost: 113 ms for 400 skills in a release build too (66 ms listing the folders, the rest a `stat`
+  per file), so it is Windows' time, not ours. The listing holds sizes and times as well, but Windows
+  leaves them old for hard-linked files, which some installers make: the `stat` stays. It runs off the
+  async workers, before a request that takes seconds.
+- The test's bound (two looks and 100 ms): right, a query is one look and about a millisecond. The 100 ms
+  still catch a query that reads the files again.
+- Turns do not look with pre-injection off: nothing reads a stale index then. `skill_view`, `skills_list`
+  and `/` read the folders, and the background review's own query looks first.
+- A `/` skill has its chip and the line: the plan lists "by '/'", and a bundle's line names its members,
+  which the chip does not.
+- Races: a look only sets a mark and never holds the index's lock; two looks that cross cost one refresh
+  too many, never one too few. One line per message live, after a reload, a retry and a compaction (the line
+  is looked for since the last message).
+- Ground rules: no schema change, the system prompt is not touched, views go through the models, the
+  walks are off the UI thread and the async workers.
+
+**Left, recorded in GAPS.md**
+
+- 3.22: two steers the runtime joins into one message: a skill loaded by the second has no line and is not
+  in the list. The join is the runtime's; CP11.13 works on Steer.
+- Not in GAPS.md: a skill added since the last look, typed by hand and sent before the new list is there
+  (about a tenth of a second), goes as text.
+
+**Tests** (new ones for fixes 1 to 9, the Retry half of 8 excepted): `athena_core` 336 passed, 2 ignored;
+`athena_tools` 443 passed, 3 ignored (with a Git Bash running); `athena_runtime` 263, and the turns 266 passed,
+7 ignored; `athena-acp` 91 and 68; `scripts/native/check.ps1` all ok, `athena` 1116. Accepted: the 4 new images,
+looked at after fix 10; no other baseline changed. Not run: `a11y-check.ps1`, the live checks in
+`scripts/perf/`.

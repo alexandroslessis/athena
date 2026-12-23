@@ -266,22 +266,14 @@ pub struct TypedPrompt {
 /// for an ordinary message. The one reading of such a message: the thread, titles, find, retry
 /// and the queue all show this.
 pub fn typed_prompt(text: &str) -> Option<TypedPrompt> {
-    use athena_prompts::{coding, review};
     if let Some(typed) = typed_skills(text) {
         return Some(typed);
     }
     // The coding commands send a prompt of their own (`coding_command`); what follows the command
     // may itself name skills.
-    let (command, argument) = coding::plan_request(text)
-        .map(|task| ("plan", task))
-        .or_else(|| coding::init_request(text).map(|notes| ("init", notes)))
-        .or_else(|| review::learn_request(text).map(|request| ("learn", request)))
-        .or_else(|| {
-            // `/review` is sent as typed: only the skills loaded for it are taken out again.
-            let instructions = review_instructions(text)?;
-            typed_skills(instructions)?;
-            Some(("review", instructions.to_string()))
-        })?;
+    // `/review` is sent as typed: only the skills loaded for it are taken out again.
+    let (command, argument) = command_argument(text)
+        .filter(|(command, argument)| *command != "review" || typed_skills(argument).is_some())?;
     let (argument, skills) = match typed_skills(&argument) {
         Some(typed) => (typed.text, typed.skills),
         None => (argument, Vec::new()),
@@ -290,6 +282,17 @@ pub fn typed_prompt(text: &str) -> Option<TypedPrompt> {
         text: format!("/{command} {argument}").trim_end().to_string(),
         skills,
     })
+}
+
+/// A coding command's prompt as `(command, what follows it)`: the argument of `/plan`, `/init` or
+/// `/learn` (whose prompt the app wrote), or `/review`'s instructions (sent as typed).
+pub(crate) fn command_argument(text: &str) -> Option<(&'static str, String)> {
+    use athena_prompts::{coding, review};
+    coding::plan_request(text)
+        .map(|task| ("plan", task))
+        .or_else(|| coding::init_request(text).map(|notes| ("init", notes)))
+        .or_else(|| review::learn_request(text).map(|request| ("learn", request)))
+        .or_else(|| review_instructions(text).map(|i| ("review", i.to_string())))
 }
 
 /// [`typed_prompt`] for a message this app wrote to load skills or a bundle, and nothing else (what
@@ -432,8 +435,13 @@ pub fn split_command(command: &str) -> (&str, &str) {
 }
 
 impl Core {
-    /// The `/` menu: every entry. Blocking (reads the skills' folders).
+    /// The `/` menu: every entry. Blocking (reads the skills' folders). The front ends ask as the
+    /// menu opens, so the local index is told to look for other programs' changes too, on a thread
+    /// of its own (CP11.12).
     pub fn commands(&self) -> Vec<CommandEntry> {
+        if let Some(index) = self.runtime.index() {
+            index.check_library_soon();
+        }
         entries(&self.runtime.skills())
     }
 
@@ -555,12 +563,20 @@ impl Core {
     }
 
     /// The SKILL.md behind the skill chip `name` ([`crate::skills::document`]): a caller names a
-    /// skill, never a file. Blocking.
+    /// skill, never a file. `session_id`: the thread it was named in, whose repository's skills
+    /// count too. Blocking.
     pub fn skill_document(
         &self,
+        session_id: Option<&str>,
         name: &str,
     ) -> Result<crate::skills::SkillDocument, crate::skills::SkillError> {
-        crate::skills::document(&self.runtime.skills(), name)
+        let project = session_id
+            .and_then(|id| self.runtime.store().session(id).ok().flatten())
+            .filter(|record| !record.cwd.is_empty())
+            .and_then(|record| {
+                athena_tools::project_skills::find_root(Path::new(&record.cwd))
+            });
+        crate::skills::document(&self.runtime.skills(), project.as_deref(), name)
     }
 
     /// What `/name argument` is run with when the argument has the skills `names` as chips: a

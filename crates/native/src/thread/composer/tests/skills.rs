@@ -366,3 +366,106 @@ fn the_draft_the_queue_and_an_edit_keep_the_chips() {
         typed("then /deploy-checklist please now", &["deploy-checklist"])
     );
 }
+
+/// CP11.12: another program may add or remove a skill at any time, so the menu reads the list each
+/// time it opens; the list it had stays on screen until the new one is there.
+#[core::prelude::v1::test]
+fn each_time_the_menu_opens_the_list_is_read_again_and_the_old_one_stays_meanwhile() {
+    let mut rig = skills_rig();
+    rig.type_text("/lin");
+    assert_eq!(rig.entries(), ["lint"]);
+    rig.set_text("");
+    assert!(!rig.drawer_open());
+    // Another program adds a skill and removes one.
+    let mut catalog = FixtureBackend::default_catalog();
+    catalog.push(CommandSpec::from_core(
+        "linty-new",
+        "Added",
+        CommandOrigin::Skill,
+    ));
+    rig.backend.set_catalog(catalog);
+    rig.focus_input();
+    let window = rig.window;
+    rig.cx
+        .update_window(window, |_, window, cx| window.input("/lin", cx))
+        .unwrap();
+    assert_eq!(rig.entries(), ["lint"], "the list it had, meanwhile");
+    rig.settle();
+    assert_eq!(rig.entries(), ["linty-new"]);
+}
+
+/// CP11.12: a name typed by hand for a skill added since the last look becomes a chip once the list
+/// read on opening the menu is there.
+#[core::prelude::v1::test]
+fn a_new_skills_name_typed_by_hand_is_a_chip_once_the_list_is_read_again() {
+    let mut rig = skills_rig();
+    rig.type_text("/lin");
+    rig.set_text("");
+    let mut catalog = FixtureBackend::default_catalog();
+    catalog.push(CommandSpec::from_core(
+        "fresh-steps",
+        "Added",
+        CommandOrigin::Skill,
+    ));
+    rig.backend.set_catalog(catalog);
+    rig.focus_input();
+    let window = rig.window;
+    for keys in ["run /fresh-steps", " "] {
+        rig.cx
+            .update_window(window, |_, window, cx| window.input(keys, cx))
+            .unwrap();
+    }
+    rig.settle();
+    assert_eq!(rig.chip_texts(), ["/fresh-steps"]);
+}
+
+/// A name the list already has does not wait for the list being read again: Enter right after the
+/// space still sends the skill.
+#[core::prelude::v1::test]
+fn a_known_skills_name_is_a_chip_at_once_while_the_list_is_read_again() {
+    let mut rig = skills_rig();
+    rig.type_text("/lin");
+    rig.set_text("");
+    rig.focus_input();
+    let window = rig.window;
+    for keys in ["run /lint", " "] {
+        rig.cx
+            .update_window(window, |_, window, cx| window.input(keys, cx))
+            .unwrap();
+    }
+    assert_eq!(rig.chip_texts(), ["/lint"], "before the new list is there");
+    rig.settle();
+    assert_eq!(rig.typed(), typed("run /lint ", &["lint"]));
+}
+
+/// The first row keeps the highlight when the list read again puts another command before it.
+#[core::prelude::v1::test]
+fn enter_picks_the_command_that_was_highlighted_when_the_list_changes() {
+    let mut rig = skills_rig();
+    rig.type_text("/lin");
+    rig.set_text("");
+    let mut catalog = FixtureBackend::default_catalog();
+    for name in ["lin", "lint"] {
+        catalog.push(CommandSpec::from_core(name, "x", CommandOrigin::Skill));
+    }
+    rig.backend.set_catalog(catalog);
+    rig.focus_input();
+    let window = rig.window;
+    rig.cx
+        .update_window(window, |_, window, cx| window.input("/lin", cx))
+        .unwrap();
+    assert_eq!(rig.view_read(|v, cx| v.highlighted(cx)), 0);
+    rig.settle();
+    assert_eq!(rig.entries(), ["lin", "lint"]);
+    assert_eq!(rig.view_read(|v, cx| v.highlighted(cx)), 1, "still /lint");
+}
+
+/// Before the first read the menu has the built-in commands only: the best match of the whole list
+/// is highlighted when it comes, not the one that was first until then.
+#[core::prelude::v1::test]
+fn the_first_list_highlights_its_best_match() {
+    let mut rig = skills_rig();
+    rig.type_text("/in");
+    assert_eq!(rig.entries().first().map(String::as_str), Some("init"));
+    assert_eq!(rig.view_read(|v, cx| v.highlighted(cx)), 0);
+}

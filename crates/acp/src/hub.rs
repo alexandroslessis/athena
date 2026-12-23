@@ -245,7 +245,9 @@ impl Listener for Hub {
             | CoreEvent::ProcessFinished { .. }
             | CoreEvent::ReviewFinished { .. }
             | CoreEvent::CuratorStarted
-            | CoreEvent::CuratorFinished { .. } => false,
+            | CoreEvent::CuratorFinished { .. }
+            // The editor shows the tool call that read a skill; it has no row of its own for this.
+            | CoreEvent::SkillsLoaded { .. } => false,
         }
     }
 }

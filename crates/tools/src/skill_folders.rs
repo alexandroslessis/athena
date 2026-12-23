@@ -24,7 +24,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::project_skills::{canonical, within};
-use crate::skills::{EXCLUDED_DIRS, SUPPORT_DIRS, SkillEntry, skill_entry};
+use crate::skills::{EXCLUDED_DIRS, SUPPORT_DIRS, SkillEntry, is_skill_md, skill_entry};
 
 /// The folders under the user's home folder that other agent tools keep skills in. Named in the
 /// user guide (`docs/user/skills.md`): keep the two the same.
@@ -93,14 +93,19 @@ pub fn skill_files(root: &Path) -> Vec<PathBuf> {
         let Ok(entries) = std::fs::read_dir(dir) else {
             return;
         };
+        let cap = MAX_ENTRIES.min(budget.entries);
         let mut entries: Vec<(PathBuf, std::fs::Metadata)> = entries
             .flatten()
-            .take(MAX_ENTRIES.min(budget.entries))
+            .take(cap)
             .filter_map(|e| Some((e.path(), e.metadata().ok()?)))
             .collect();
         budget.entries = budget.entries.saturating_sub(entries.len().max(1));
         entries.sort_by(|a, b| a.0.cmp(&b.0));
-        let is_skill = plain_file(&dir.join("SKILL.md")).is_some();
+        // The listing says whether there is a `SKILL.md`; only one cut short is asked again.
+        let is_skill = entries
+            .iter()
+            .any(|(path, meta)| is_skill_md(path) && meta.is_file() && !is_link(meta))
+            || (entries.len() >= cap && plain_file(&dir.join("SKILL.md")).is_some());
         if is_skill {
             out.push(dir.join("SKILL.md"));
         }

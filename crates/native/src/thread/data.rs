@@ -58,6 +58,9 @@ pub enum HistoryItem {
         /// The skills loaded for it: the `/name`s of the text that are chips.
         skills: Vec<String>,
     },
+    /// The skills whose text came in with the message before (attached to it, or named by it):
+    /// the "Skill loaded" line (CP11.12).
+    Skills { names: Vec<String> },
     /// A reply (markdown).
     Assistant { text: String, at_ms: i64 },
     /// What the model thought before a reply; `duration_ms` when it was measured.
@@ -205,6 +208,15 @@ pub fn items_from_entries(
                             row: Some(message.row_id),
                             skills: Vec::new(),
                         });
+                        let mut names: Vec<String> = Vec::new();
+                        for skill in &message.skills {
+                            if !names.contains(&skill.name) {
+                                names.push(skill.name.clone());
+                            }
+                        }
+                        if !names.is_empty() {
+                            items.push(HistoryItem::Skills { names });
+                        }
                     }
                     Speaker::Assistant => {
                         if let Some(reasoning) =
@@ -400,6 +412,7 @@ mod tests {
             row_id,
             failed_turn: None,
             compaction: None,
+            skills: Vec::new(),
         })
     }
 

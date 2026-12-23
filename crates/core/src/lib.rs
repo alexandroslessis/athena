@@ -58,6 +58,7 @@ pub mod find;
 pub mod git;
 pub mod git_review;
 pub mod learning;
+pub mod loaded;
 pub mod lock;
 pub mod maintenance;
 pub mod memory;

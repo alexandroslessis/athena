@@ -48,6 +48,10 @@
 //!   it is, with a full warning bar and "over the window" in its name and tooltip (CP10.1).
 //! - **Requests**, under it: how many model requests the thread has made (`100`), from the
 //!   same controls, so it refreshes with the meter (CP10.1). No maximum and no bar.
+//! - **Skills** (CP11.12), at the bottom once the thread's model has any: the count; opened, each
+//!   skill with how it came in ("automatically", "by you", "by the agent"), a button that opens
+//!   its text in the right panel. The list is the thread model's ([`ThreadModel::skills`]); one a
+//!   compaction summarized away is not in it. t3code has no such row.
 //!
 //! **Hover shapes** (t3code's `threadDetailsPanelStyles.ts`): a row is one rounded rectangle; with
 //! two parts (the "Open in" label and its chevron) the whole rectangle takes a soft fill when the
@@ -77,7 +81,7 @@
 use crate::design::kit_menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::{
     Anchor, AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FontWeight, Hsla,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, Window,
     assets::IconName,
     component::{
@@ -94,10 +98,12 @@ use super::python_menu::{PythonMenuEvent, PythonPicker};
 use athena_core::python_env::api::PythonRow;
 use super::composer::data::{context_label, format_tokens};
 use super::header_data::{ChangesRow, GitState, GitSummary, HeaderInfo, PushState};
+use super::OpenSkillInPanel;
 use super::model::ThreadModel;
 use super::selector::{self, SplitIds};
 use crate::design::a11y::AccessibleExt as _;
 use crate::design::icons::{self, EditorLogo};
+use crate::design::scroll::ScrollAreaExt as _;
 use crate::design::{
     MiddleTruncate, Palette, Panel, ToastSpec, toast,
     tokens::{radius, text},
@@ -106,6 +112,7 @@ use crate::dev::ProbeExt as _;
 use crate::model::AppModel;
 use crate::settings::editor::{Editor, EditorChoice, EditorIcon, default_choice, unavailable};
 use crate::theme::DesignTheme as _;
+use athena_core::loaded::ThreadSkill;
 
 /// The card's width (`THREAD_DETAILS_CARD_WIDTH`).
 pub const WIDTH: f32 = 280.;
@@ -121,6 +128,8 @@ fn row_text() -> gpui_kit::Pixels {
 }
 /// The chevron's glyph (`THREAD_DETAILS_PANEL_CHEVRON_CLASS`: `size-4`).
 const CHEVRON: f32 = 16.;
+/// The most of the opened "Skills" list before it scrolls.
+const SKILLS_H: f32 = 240.;
 /// The parts of the "Open in" row (t3code: `group/details-split`).
 const OPEN_SPLIT: SplitIds = SplitIds {
     split: "details-open-split",
@@ -247,6 +256,9 @@ pub struct ThreadDetails {
     /// A turn was running at the last look (its end reads the Python row again: the agent's
     /// shell may have failed to activate the environment).
     was_live: bool,
+    /// The "Skills" row is opened, and its list's scroll.
+    skills_open: bool,
+    skills_scroll: ScrollHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -292,6 +304,8 @@ impl ThreadDetails {
             python_menu: None,
             python_subscription: None,
             was_live: false,
+            skills_open: false,
+            skills_scroll: ScrollHandle::new(),
             _subscriptions: subscriptions,
         };
         card.refresh_python(cx);
@@ -1226,6 +1240,139 @@ impl ThreadDetails {
             .into_any_element()
     }
 
+    /// The "Skills" row (CP11.12): how many skills the thread's model has; opened, each with how
+    /// it came in, a button that opens its text.
+    fn skills_rows(
+        &self,
+        skills: &[ThreadSkill],
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let count = skills.len();
+        let open = self.skills_open;
+        let this = cx.entity();
+        let fill = hover_fill(cx);
+        let muted = palette.muted_foreground.hsla();
+        let head = row_frame("details-skills", palette)
+            .flex_shrink_0()
+            .control(
+                gpui_kit::Role::Button,
+                format!("Skills: {count} loaded"),
+                palette.ring.hsla(),
+            )
+            .aria_expanded(open)
+            .cursor_pointer()
+            .hover(move |s| s.bg(fill))
+            .on_click(move |_, _, cx| {
+                this.update(cx, |this, cx| {
+                    this.skills_open = !this.skills_open;
+                    cx.notify();
+                });
+            })
+            .child(row_icon(IconName::Wrench, palette))
+            .child(
+                div()
+                    .id("details-skills-label")
+                    .flex_1()
+                    .min_w_0()
+                    .child("Skills")
+                    .probe_text("Skills"),
+            )
+            .child(
+                div()
+                    .id("details-skills-count")
+                    .flex_shrink_0()
+                    .text_color(muted)
+                    .child(count.to_string())
+                    .probe_text(count.to_string()),
+            )
+            .child(
+                div().flex_shrink_0().text_color(muted).child(
+                    Icon::new(if open {
+                        IconName::ChevronDown
+                    } else {
+                        IconName::ChevronRight
+                    })
+                    .with_size(KitSize::Size(px(14.))),
+                ),
+            )
+            .probe()
+            .into_any_element();
+        let mut rows = vec![head];
+        if open {
+            rows.push(self.skills_list(skills, palette, fill));
+        }
+        rows
+    }
+
+    fn skills_list(&self, skills: &[ThreadSkill], palette: &Palette, fill: Hsla) -> AnyElement {
+        let entries = skills.iter().enumerate().map(|(i, skill)| {
+            let ways = skill
+                .by
+                .iter()
+                .map(|by| by.words())
+                .collect::<Vec<_>>()
+                .join(", ");
+            let name = SharedString::from(skill.name.clone());
+            let open = skill.name.clone();
+            div()
+                .id(("details-skill", i))
+                .control(
+                    gpui_kit::Role::Button,
+                    format!("Open the skill {name}, loaded {ways}"),
+                    palette.ring.hsla(),
+                )
+                .flex()
+                .flex_col()
+                .flex_shrink_0()
+                .min_w_0()
+                .py(px(4.))
+                // Under the row's label: its inset, its icon and the gap.
+                .pl(px(36.))
+                .pr(px(10.))
+                .rounded(radius::LG)
+                .cursor_pointer()
+                .hover(move |s| s.bg(fill))
+                .on_click(move |_, window, cx| {
+                    window.dispatch_action(Box::new(OpenSkillInPanel { name: open.clone() }), cx);
+                })
+                .child(
+                    div()
+                        .id(("details-skill-name", i))
+                        .min_w_0()
+                        .truncate()
+                        .text_size(row_text())
+                        .line_height(text::SM.line_height())
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(palette.foreground.hsla().opacity(0.8))
+                        .child(name.clone())
+                        .probe_text(name),
+                )
+                .child(
+                    div()
+                        .id(("details-skill-ways", i))
+                        .min_w_0()
+                        .truncate()
+                        .text_size(text::XS.size())
+                        .line_height(text::XS.line_height())
+                        .text_color(palette.muted_foreground.hsla())
+                        .child(ways.clone())
+                        .probe_text(ways),
+                )
+                .probe()
+        });
+        div()
+            .id("details-skills-list")
+            .flex()
+            .flex_col()
+            .min_h_0()
+            .max_h(px(SKILLS_H))
+            .scroll_area(&self.skills_scroll)
+            .children(entries)
+            .probe()
+            .into_any_element()
+    }
+
     /// The requests row: a label and the count; no bar, there is no limit to show.
     fn requests_row(&self, requests: u64, palette: &Palette) -> AnyElement {
         let number = format!("{requests}");
@@ -1429,6 +1576,24 @@ impl Render for ThreadDetails {
                         d.child(self.context_row(used, max, &palette, cx))
                     })
                     .when_some(requests, |d, n| d.child(self.requests_row(n, &palette)))
+                    .probe()
+                    .into_any_element(),
+            );
+        }
+        let skills = self.thread.read(cx).skills().to_vec();
+        if !skills.is_empty() {
+            let first = sections.is_empty();
+            let rows = self.skills_rows(&skills, &palette, cx);
+            // In a low window this section gives way, and its list scrolls in what is left.
+            sections.push(
+                div()
+                    .id("details-skills-section")
+                    .flex()
+                    .flex_col()
+                    .min_h_0()
+                    .p(px(6.))
+                    .when(!first, |d| d.border_t_1().border_color(palette.border.hsla()))
+                    .children(rows)
                     .probe()
                     .into_any_element(),
             );

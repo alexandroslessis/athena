@@ -350,24 +350,42 @@ pub(crate) fn skill_entry(
     })
 }
 
+/// Whether `path` is named `SKILL.md` (Windows names ignore case).
+pub(crate) fn is_skill_md(path: &Path) -> bool {
+    path.file_name().is_some_and(|name| {
+        if cfg!(windows) {
+            name.eq_ignore_ascii_case("SKILL.md")
+        } else {
+            name == "SKILL.md"
+        }
+    })
+}
+
 /// Every `SKILL.md` under `root`, skipping excluded folders and the support folders of skills.
+/// Each folder is listed once and the listing says what each entry is: only a link is asked about
+/// again (the local index walks this before every turn, CP11.12).
 pub(crate) fn skill_files(root: &Path) -> Vec<PathBuf> {
     fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
         let Ok(entries) = std::fs::read_dir(dir) else {
             return;
         };
-        let mut entries: Vec<_> = entries.flatten().map(|e| e.path()).collect();
-        entries.sort();
-        let is_skill = dir.join("SKILL.md").is_file();
+        let mut entries: Vec<(PathBuf, std::fs::FileType)> = entries
+            .flatten()
+            .filter_map(|e| Some((e.path(), e.file_type().ok()?)))
+            .collect();
+        entries.sort_by(|a, b| a.0.cmp(&b.0));
+        let is_skill = entries.iter().any(|(path, kind)| {
+            is_skill_md(path) && (kind.is_file() || (kind.is_symlink() && path.is_file()))
+        });
         if is_skill {
             out.push(dir.join("SKILL.md"));
         }
-        for path in entries {
+        for (path, kind) in entries {
             let name = path
                 .file_name()
                 .and_then(|n| n.to_str())
                 .unwrap_or_default();
-            if !path.is_dir()
+            if !(kind.is_dir() || (kind.is_symlink() && path.is_dir()))
                 || EXCLUDED_DIRS.contains(&name)
                 || (is_skill && SUPPORT_DIRS.contains(&name))
             {

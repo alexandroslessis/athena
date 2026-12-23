@@ -153,6 +153,10 @@ pub struct ComposerModel {
     preparing: usize,
     next_attachment: u64,
     catalog: Catalog,
+    /// A list already read is being read again (the "/" menu opened), and the number of the last
+    /// read asked for.
+    refreshing: bool,
+    catalog_read: u64,
     mentions: Option<Mentions>,
     /// Bumped by every `@` request: an answer for an older word is dropped.
     mention_seq: u64,
@@ -211,6 +215,8 @@ impl ComposerModel {
             preparing: 0,
             next_attachment: 0,
             catalog: Catalog::Idle,
+            refreshing: false,
+            catalog_read: 0,
             mentions: None,
             mention_seq: 0,
             asks: Asks::default(),
@@ -822,7 +828,9 @@ impl ComposerModel {
             cx.emit(ComposerEvent::Sent { text: original.text });
             return true;
         }
-        if let Catalog::Ready(listed) = &self.catalog
+        // A list being read again may lack a skill added since the last look: the core decides.
+        if !self.refreshing
+            && let Catalog::Ready(listed) = &self.catalog
             && !mention::merged(listed.clone())
                 .iter()
                 .any(|c| c.name == name)
@@ -935,20 +943,53 @@ impl ComposerModel {
         matches!(self.catalog, Catalog::Idle | Catalog::Loading)
     }
 
+    /// Whether a list already read is being read again.
+    pub fn commands_refreshing(&self) -> bool {
+        self.refreshing
+    }
+
     /// Reads the core's commands (once; again after a failure).
     pub fn load_commands(&mut self, cx: &mut Context<Self>) {
         if matches!(self.catalog, Catalog::Loading | Catalog::Ready(_)) {
             return;
         }
         self.catalog = Catalog::Loading;
+        self.read_commands(cx);
+    }
+
+    /// Reads them again, for the "/" menu that just opened: another program may have added or
+    /// removed a skill since (CP11.12). The list read before stays until the new one is there.
+    pub fn refresh_commands(&mut self, cx: &mut Context<Self>) {
+        match self.catalog {
+            Catalog::Ready(_) => {
+                self.refreshing = true;
+                self.read_commands(cx);
+                cx.notify();
+            }
+            // The first read is on its way.
+            Catalog::Loading => {}
+            Catalog::Idle | Catalog::Failed(_) => self.load_commands(cx),
+        }
+    }
+
+    /// Asks the core for the list; only the answer to the last one asked counts.
+    fn read_commands(&mut self, cx: &mut Context<Self>) {
+        self.catalog_read += 1;
+        let read = self.catalog_read;
         let backend = self.backend.clone();
         cx.spawn(async move |this, cx| {
             let listed = cx.background_spawn(async move { backend.commands() }).await;
             let _ = this.update(cx, |this, cx| {
-                this.catalog = match listed {
-                    Ok(commands) => Catalog::Ready(commands),
-                    Err(why) => Catalog::Failed(why),
-                };
+                if this.catalog_read != read {
+                    return;
+                }
+                this.refreshing = false;
+                match listed {
+                    Ok(commands) => this.catalog = Catalog::Ready(commands),
+                    // A read that failed keeps the list read before.
+                    Err(_) if matches!(this.catalog, Catalog::Ready(_)) => {}
+                    Err(why) => this.catalog = Catalog::Failed(why),
+                }
                 cx.notify();
             });
         })

@@ -12,7 +12,8 @@
 //!   end; a group read from the store has only the messages' times (second resolution): the span
 //!   from its first call's message to its last, and the last command's own duration when it has
 //!   one;
-//! - the steps are the calls: "8 steps", "1 step".
+//! - the steps are the calls: "8 steps", "1 step". A `skill_view` that read a skill is not one of
+//!   them: the group shows it as the "Skill loaded" line above its cards (CP11.12).
 //!
 //! t3code: `apps/web/src/components/chat/TimelineWorkGroupRows.tsx` (`WorkGroupToggleTimelineRow`,
 //! `WorkingTimelineRow`), `MessagesTimeline.logic.ts` (`Worked for ${duration}`), `ChangedFilesTree.tsx`.
@@ -107,6 +108,28 @@ impl WorkGroup {
         self.entries.len() == 1
     }
 
+    /// The calls drawn as cards: not the `skill_view`s the "Skill loaded" line stands for.
+    pub fn calls(&self) -> impl DoubleEndedIterator<Item = &ToolEntry> + Clone {
+        self.entries
+            .iter()
+            .filter(|e| e.card.loaded_skill.is_none())
+    }
+
+    /// The skills the group's `skill_view`s read, each once, in the order read.
+    pub fn loaded_skills(&self) -> Vec<&str> {
+        let mut names: Vec<&str> = Vec::new();
+        for name in self
+            .entries
+            .iter()
+            .filter_map(|e| e.card.loaded_skill.as_deref())
+        {
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        names
+    }
+
     pub fn running(&self) -> bool {
         self.entries
             .iter()
@@ -145,13 +168,13 @@ impl WorkGroup {
             (false, Some(ms)) if ms > 0 => format!("Worked for {}", duration_label(ms)),
             (false, _) => "Worked".to_string(),
         };
-        let n = self.entries.len();
+        let n = self.calls().count();
         Summary {
             label,
             steps: format!("{n} {}", if n == 1 { "step" } else { "steps" }),
             running,
             failed: self
-                .entries
+                .calls()
                 .last()
                 .is_some_and(|e| e.card.status == Status::Failed),
         }

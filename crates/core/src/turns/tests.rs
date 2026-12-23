@@ -944,3 +944,144 @@ async fn a_prompt_sent_during_a_compaction_queues_and_runs_after_it() {
     assert!(more.is_err(), "a second Idle or event: {more:?}");
     assert!(!f.core.is_live(&f.session));
 }
+
+/// Asks for `skill_view` once, then answers in words.
+struct ViewsASkill {
+    count: AtomicUsize,
+}
+
+impl Respond for ViewsASkill {
+    fn respond(&self, _request: &Request) -> ResponseTemplate {
+        let n = self.count.fetch_add(1, Ordering::SeqCst);
+        let delta = if n == 0 {
+            json!({"role": "assistant", "tool_calls": [{"index": 0, "id": "call_1", "type": "function",
+                "function": {"name": "skill_view", "arguments": "{\"name\": \"tidy\"}"}}]})
+        } else {
+            json!({"role": "assistant", "content": "done"})
+        };
+        let finish = if n == 0 { "tool_calls" } else { "stop" };
+        let chunk = json!({"id": format!("v{n}"), "object": "chat.completion.chunk",
+            "model": "mock",
+            "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]});
+        ResponseTemplate::new(200).set_body_raw(
+            format!("data: {chunk}\n\ndata: [DONE]\n\n"),
+            "text/event-stream",
+        )
+    }
+}
+
+/// CP11.12: a skill the user named and one the agent reads are each an event of the turn, and the
+/// thread's list is read back from what is stored, so it is there after a restart too.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_skills_a_turn_loads_are_events_and_are_still_listed_after_a_restart() {
+    use crate::loaded::{LoadedBy, LoadedSkill};
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(ViewsASkill {
+            count: AtomicUsize::new(0),
+        })
+        .mount(&server)
+        .await;
+    let data = athena_testdir::tempdir().unwrap();
+    let work = athena_testdir::tempdir().unwrap();
+    let config = || RuntimeConfig {
+        data_dir: data.path().to_path_buf(),
+        ..RuntimeConfig::for_current_user().unwrap()
+    };
+    let core = Core::new(config(), tokio::runtime::Handle::current()).unwrap();
+    for name in ["demo", "tidy"] {
+        let skill = format!(
+            "---\nname: {name}\ndescription: A {name} skill.\n---\n\n# {name}\n\nDo the {name}.\n"
+        );
+        let created = core.runtime().skills().manage_tool(
+            &json!({"operations": [{"action": "create", "name": name, "content": skill}]}),
+        );
+        assert_eq!(created["success"], true, "{created}");
+    }
+    // Only what is asked for: the index attaches nothing by itself.
+    let mut knobs = core.runtime().budget();
+    knobs.skills_preload = 0;
+    core.runtime().set_budget(knobs);
+    let provider = ProviderConfig {
+        id: "mock".into(),
+        base_url: format!("{}/v1", server.uri()),
+        api_key: Some("key".into()),
+    };
+    let (record, _) = core
+        .create_session(NewSession {
+            provider: provider.clone(),
+            model: "mock".into(),
+            cwd: work.path().to_path_buf(),
+            title: Some("Skills".into()),
+            seeded: vec![],
+            parent: None,
+        })
+        .unwrap();
+    let mut events = core.subscribe();
+    let hooks = Arc::new(NoHooks {
+        provider: Some(provider),
+        options: Default::default(),
+    });
+    // As the composer sends a chip: the text with the skill loaded under it.
+    let typed = core
+        .skill_prompt("please /demo this", &["demo".to_string()])
+        .unwrap();
+    let (at, id) = (core.clone(), record.id.clone());
+    tokio::task::spawn_blocking(move || at.submit(&id, prompt(&typed), hooks))
+        .await
+        .unwrap()
+        .unwrap();
+    let mut loaded = Vec::new();
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while let Some(event) = events.recv().await {
+            match event {
+                CoreEvent::SkillsLoaded { skills, .. } => loaded.extend(skills),
+                CoreEvent::TurnEnded { .. } => break,
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("the turn ends");
+    let skill = |name: &str, by: LoadedBy| LoadedSkill {
+        name: name.into(),
+        by,
+    };
+    assert_eq!(
+        loaded,
+        [
+            skill("demo", LoadedBy::User),
+            skill("tidy", LoadedBy::Agent)
+        ]
+    );
+    let listed = |core: &Core| -> Vec<(String, Vec<LoadedBy>)> {
+        core.loaded_skills(&record.id)
+            .unwrap()
+            .into_iter()
+            .map(|s| (s.name, s.by))
+            .collect()
+    };
+    let expected = vec![
+        ("demo".to_string(), vec![LoadedBy::User]),
+        ("tidy".to_string(), vec![LoadedBy::Agent]),
+    ];
+    assert_eq!(listed(&core), expected);
+    // A click on a loaded name reads the skill, also one of the thread's repository.
+    let walrus = work.path().join(".agents").join("skills").join("walrus");
+    std::fs::create_dir_all(&walrus).unwrap();
+    std::fs::create_dir_all(work.path().join(".git")).unwrap();
+    std::fs::write(work.path().join(".git").join("HEAD"), "ref: refs/heads/main\n").unwrap();
+    std::fs::write(
+        walrus.join("SKILL.md"),
+        "---\nname: walrus\ndescription: A walrus skill.\n---\n\n# Walrus\n",
+    )
+    .unwrap();
+    let read = core.skill_document(Some(&record.id), "walrus").unwrap();
+    assert!(read.content.contains("# Walrus"));
+    assert!(core.skill_document(None, "walrus").is_err());
+    drop(core);
+    let reopened = Core::new(config(), tokio::runtime::Handle::current()).unwrap();
+    assert_eq!(listed(&reopened), expected);
+}

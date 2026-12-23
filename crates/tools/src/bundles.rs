@@ -278,6 +278,20 @@ fn load_bundle(path: &Path) -> Option<Bundle> {
     })
 }
 
+/// The skills a bundle message loaded (its "Skills loaded:" line); `None` for another message.
+pub fn bundle_loaded(text: &str) -> Option<Vec<String>> {
+    let rest = text.strip_prefix("[IMPORTANT: The user has invoked the \"")?;
+    let (_, rest) = rest.split_once("\" skill bundle")?;
+    let header = rest
+        .split("\n\n[Loaded as part of the \"")
+        .next()
+        .unwrap_or_default();
+    let names = header
+        .lines()
+        .find_map(|line| line.strip_prefix("Skills loaded: "))?;
+    Some(names.split(", ").map(str::to_string).collect())
+}
+
 /// The bundle and the user's instruction behind a bundle message, for showing it short.
 pub fn describe_bundle_invocation(text: &str) -> Option<(String, String)> {
     let rest = text.strip_prefix("[IMPORTANT: The user has invoked the \"")?;

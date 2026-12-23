@@ -21,8 +21,13 @@ word the list has skills only; commands such as `/plan` and `/compact` stay at t
 - Only a chip, or a name at the very start of the message, loads a skill. A `/name` inside a text
   you paste stays text.
 - **Click a chip**, in the message box or in a message you sent, to read the skill in the right
-  panel. The bundled skills and those of other tools are read-only there; your own have an **Edit**
-  button that opens them in **Settings ▸ Skills**.
+  panel. The bundled skills, those of other tools and the project's are read-only there; your own
+  have an **Edit** button that opens them in **Settings ▸ Skills**.
+
+Athena says when a skill's text goes into the conversation: a **Skill loaded: name** line (several
+share one) under your message for the ones attached because they fit it or named by you, and among
+the agent's steps for the ones it read itself. Click a name to read the skill. The thread's details
+card lists every one ([Thread details](projects-and-threads.md)).
 
 Athena comes with a set of skills (debugging, test-driven development, code review, GitHub,
 documents, research and more), and one about Athena itself, `athena`, which the agent loads when
@@ -58,8 +63,13 @@ These skills are read-only: neither you in the app nor the agent's skill tool ch
 two places hold a skill of the same name, yours wins, then the folder higher in the list (your
 additions come before the home folders). To change one, make your own skill with the same name.
 
-A change to the list counts from the next thread; an open thread keeps the list it started with,
-and can no longer load a skill from a folder you took out.
+A change to the list of folders counts from the next thread; an open thread keeps the list it
+started with, and can no longer load a skill from a folder you took out.
+
+A skill added, changed or deleted by you or another program, in your own folder or one of these, is
+picked up without a restart: from your next message, and in the `/` list when you open it. The list
+in an open thread's instructions stays as it was when the thread started, but the new skill is found
+with `/`, and attached or read when a task fits it.
 
 Other programs write these folders, so Athena checks what it reads there: a skill that fails the
 security scan (in its text, its name or the names of the folders it sits in), is too long or has

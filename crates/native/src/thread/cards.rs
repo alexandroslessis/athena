@@ -59,7 +59,7 @@ use super::tools::{
     Detail, LIVE_LINES, Node, Output, Screen, Status, Subtask, ToolCard, ToolKind, command_text,
 };
 use super::work::{Footer, ToolEntry, WorkGroup};
-use super::{OpenDiffTab, OpenScreen};
+use super::{OpenDiffTab, OpenScreen, skill_chip};
 use crate::design::{
     Palette,
     button::{self, Button, Variant},
@@ -127,10 +127,42 @@ fn id2(name: &'static str, a: usize, b: usize) -> ElementId {
 
 // --- a run of calls ---------------------------------------------------------------------------
 
-/// A group row: the card itself for one call, else the header and, opened, the list of calls.
+/// A group row: the "Skill loaded" line of the skills its `skill_view`s read (CP11.12), then its
+/// other calls: the card itself for one, else the header and, opened, the list of calls.
 pub fn work_row(model: &Entity<ThreadModel>, row: &Row, group: &WorkGroup, cx: &App) -> AnyElement {
     let key = row.key;
-    if let [only] = group.entries.as_slice() {
+    let loaded: Vec<SharedString> = group
+        .loaded_skills()
+        .into_iter()
+        .map(|name| name.to_string().into())
+        .collect();
+    let calls: Vec<&ToolEntry> = group.calls().collect();
+    if loaded.is_empty() {
+        return calls_view(model, row, group, &calls, cx);
+    }
+    let line = skill_chip::loaded_line(key, &loaded, cx).probe();
+    div()
+        .id(("work-skills", key as usize))
+        .flex()
+        .flex_col()
+        .gap(px(4.))
+        .child(line)
+        .when(!calls.is_empty(), |d| {
+            d.child(calls_view(model, row, group, &calls, cx))
+        })
+        .probe()
+        .into_any_element()
+}
+
+fn calls_view(
+    model: &Entity<ThreadModel>,
+    row: &Row,
+    group: &WorkGroup,
+    calls: &[&ToolEntry],
+    cx: &App,
+) -> AnyElement {
+    let key = row.key;
+    if let [only] = calls {
         return div()
             .id(("work", key as usize))
             .child(entry_view(model, key, only, cx))
@@ -141,7 +173,7 @@ pub fn work_row(model: &Entity<ThreadModel>, row: &Row, group: &WorkGroup, cx: &
     let now = model.read(cx).now_ms();
     let summary = group.summary(now);
     let toggle = model.clone();
-    let skipped = group.entries.len().saturating_sub(MAX_ENTRIES);
+    let skipped = calls.len().saturating_sub(MAX_ENTRIES);
     // t3code's turn fold (`MessagesTimeline.tsx`, `TurnFoldTimelineRow`; `WorkingTimelineRow`
     // while it runs): no icon, the label in muted text that turns foreground on hover, a 14 px
     // chevron right after it, `px-1` (here the label is on the edge and the hover fill reaches out,
@@ -211,9 +243,9 @@ pub fn work_row(model: &Entity<ThreadModel>, row: &Row, group: &WorkGroup, cx: &
         // t3code keeps the running call on screen under a folded run: its line (with the ring)
         // and the end of its output.
         .when(!group.open && summary.running, |d| {
-            let running: Vec<&ToolEntry> = group
-                .entries
+            let running: Vec<&ToolEntry> = calls
                 .iter()
+                .copied()
                 .rev()
                 .filter(|e| e.card.status == Status::Running)
                 .take(PREVIEW_CALLS)
@@ -246,8 +278,7 @@ pub fn work_row(model: &Entity<ThreadModel>, row: &Row, group: &WorkGroup, cx: &
                         )
                     })
                     .children(
-                        group
-                            .entries
+                        calls
                             .iter()
                             .skip(skipped)
                             .map(|e| entry_view(model, key, e, cx)),

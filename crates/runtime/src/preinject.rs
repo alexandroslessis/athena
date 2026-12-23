@@ -248,7 +248,7 @@ pub async fn retrieve(
     attached: (HashSet<String>, HashSet<String>),
 ) -> Option<Block> {
     let project = query.project_root.clone();
-    let for_hits = index.clone();
+    let (for_hits, for_look) = (index.clone(), index.clone());
     let work = tokio::task::spawn_blocking(move || -> anyhow::Result<(Option<Block>, Vec<MemoryHit>)> {
         let found = index.query(&query, &limits)?;
         let outside = index.outside_folders();
@@ -268,7 +268,10 @@ pub async fn retrieve(
         };
         Ok((block, shown))
     });
-    match tokio::time::timeout(QUERY_TIMEOUT, work).await {
+    let found = tokio::time::timeout(QUERY_TIMEOUT, work).await;
+    // Skill folders that are slow to look at are looked at beside the turn (CP11.12).
+    for_look.look_if_slow();
+    match found {
         Ok(Ok(Ok((block, shown)))) => {
             // Counted (batched, `MemoryStore::record_hits`) in a task of its own, outside the
             // time limit: a due batch waiting on a `memory.db` another process is writing must

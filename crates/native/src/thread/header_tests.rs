@@ -1658,6 +1658,132 @@ mod details {
         rig.settle();
     }
 
+    /// The skill whose text the right panel shows.
+    fn panel_skill(rig: &mut Rig) -> Option<String> {
+        let ws = rig.workspace.clone();
+        rig.settle();
+        rig.cx.update(|cx| {
+            let panel = ws.read(cx).right_panel().read(cx);
+            let view = panel.files().read(cx).view().read(cx);
+            view.skill().map(str::to_string)
+        })
+    }
+
+    /// CP11.12: the card says how many skills the thread's model has; opened it lists them with how
+    /// each came in. The list follows what arrives in a turn and is read again after it (so one a
+    /// compaction took out goes), and is the same for a reopened thread.
+    #[core::prelude::v1::test]
+    fn the_card_lists_the_threads_skills_live_and_as_stored() {
+        use athena_core::loaded::{LoadedBy, LoadedSkill, ThreadSkill};
+        let listed = |name: &str, by: &[LoadedBy]| ThreadSkill {
+            name: name.into(),
+            by: by.to_vec(),
+        };
+        let mut rig = rig_full(LARGE, true, None, |_, backend| {
+            backend.set_header("t1", branch_info());
+            backend.set_loaded_skills(
+                "t1",
+                vec![
+                    listed("lint", &[LoadedBy::Automatically]),
+                    listed("deploy-checklist", &[LoadedBy::User, LoadedBy::Agent]),
+                ],
+            );
+        });
+        // The row's name says the count; it is drawn beside "Skills".
+        let row = |rig: &mut Rig| {
+            rig.layout()
+                .get("details-skills")
+                .unwrap()
+                .label
+                .clone()
+                .unwrap_or_default()
+        };
+        assert_eq!(row(&mut rig), "Skills: 2 loaded");
+        assert!(rig.layout().get("details-skills-count").is_ok());
+        assert!(rig.layout().get("details-skills-list").is_err(), "closed");
+        rig.click("details-skills");
+        let l = rig.layout();
+        let entry = |ix: usize| {
+            l.get(&format!("details-skill:{ix}"))
+                .unwrap()
+                .label
+                .clone()
+                .unwrap_or_default()
+        };
+        assert_eq!(entry(0), "Open the skill lint, loaded automatically");
+        assert_eq!(
+            entry(1),
+            "Open the skill deploy-checklist, loaded by you, by the agent"
+        );
+        let mut check = l.check();
+        check
+            .inside("details-skills", "thread-details")
+            .inside("details-skills-list", "thread-details");
+        check.assert();
+        // A click opens the skill's text in the right panel.
+        rig.click("details-skill:1");
+        assert_eq!(panel_skill(&mut rig).as_deref(), Some("deploy-checklist"));
+        // The panel took the card's room: closed, the card is back.
+        ws_call(&mut rig, |ws, cx| ws.toggle_right_panel(cx));
+        // In a turn, what arrives is added.
+        rig.backend.emit(CoreEvent::SkillsLoaded {
+            session_id: "t1".into(),
+            skills: vec![LoadedSkill {
+                name: "release-notes".into(),
+                by: LoadedBy::Agent,
+            }],
+        });
+        rig.settle();
+        assert_eq!(row(&mut rig), "Skills: 3 loaded");
+        // The turn ends and the store no longer has "lint" (a compaction): the list follows it.
+        rig.backend
+            .set_loaded_skills("t1", vec![listed("release-notes", &[LoadedBy::Agent])]);
+        rig.backend.emit(
+            Recorded::TurnEnded {
+                outcome: "complete".into(),
+                error: None,
+                text: String::new(),
+                user_row: None,
+                last_row: None,
+            }
+            .to_core("t1"),
+        );
+        rig.settle();
+        assert_eq!(row(&mut rig), "Skills: 1 loaded");
+        // A thread with none has no row.
+        rig.open("t2");
+        assert!(rig.layout().get("details-skills").is_err());
+        // Reopened, it has its list again.
+        rig.open("t1");
+        assert_eq!(row(&mut rig), "Skills: 1 loaded");
+    }
+
+    /// In a low window the opened list gives way and scrolls: the card stays inside the window,
+    /// and the last skill can be reached.
+    #[core::prelude::v1::test]
+    fn the_opened_skills_stay_inside_a_low_window() {
+        use athena_core::loaded::{LoadedBy, ThreadSkill};
+        let mut rig = rig_full((1920., 480.), true, None, |_, backend| {
+            backend.set_header("t1", branch_info());
+            backend.update_controls("t1", |c| c.context = Some((27_000, 200_000)));
+            let skills = (0..12).map(|i| ThreadSkill {
+                name: format!("skill-{i}"),
+                by: vec![LoadedBy::User],
+            });
+            backend.set_loaded_skills("t1", skills.collect());
+        });
+        rig.click("details-skills");
+        let l = rig.layout();
+        let mut check = l.check();
+        check
+            .inside("thread-details", "main")
+            .inside("details-skills", "thread-details")
+            .inside("details-skills-list", "thread-details");
+        check.assert();
+        let list = l.bounds("details-skills-list");
+        assert!(list.size.height.as_f32() > 40., "{list:?}");
+    }
+
     #[core::prelude::v1::test]
     fn the_card_shows_only_where_it_fits_beside_the_text_column() {
         // The column is 736 wide and centred: the card (280), its margin from the edge (12) and the

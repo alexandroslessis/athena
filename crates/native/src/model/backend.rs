@@ -120,6 +120,14 @@ pub trait Backend: Send + Sync + 'static {
     ) -> Result<Vec<athena_core::transcript::UserMessage>, String> {
         Ok(Vec::new())
     }
+    /// The skills whose text the model of a thread has, with how each came in (CP11.12,
+    /// `Core::loaded_skills`). A store read and a pass over the messages: blocking.
+    fn loaded_skills(
+        &self,
+        _session: &str,
+    ) -> Result<Vec<athena_core::loaded::ThreadSkill>, String> {
+        Ok(Vec::new())
+    }
     /// Every match of `query` in a thread's whole conversation, loaded or not (find in the
     /// thread, CP10.7, `Core::find_in_thread`: typed messages and replies, not reasoning or tool
     /// calls). A store read and a pass over the text: blocking.
@@ -350,9 +358,13 @@ pub trait Backend: Send + Sync + 'static {
     fn skill_prompt(&self, _text: &str, _skills: &[String]) -> Result<String, String> {
         Err("Skills are not available here.".to_string())
     }
-    /// The text behind the chip of the skill `name` (`Core::skill_document`). Reads its file: it
-    /// blocks.
-    fn skill_document(&self, _name: &str) -> Result<athena_core::skills::SkillDocument, String> {
+    /// The text behind the chip of the skill `name`, named in the thread `session` (whose
+    /// repository's skills count too; `Core::skill_document`). Reads its file: it blocks.
+    fn skill_document(
+        &self,
+        _session: Option<&str>,
+        _name: &str,
+    ) -> Result<athena_core::skills::SkillDocument, String> {
         Err("Skills are not available here.".to_string())
     }
     /// Reads what an attachment holds before it is shown in the strip: its size and kind, the
@@ -1340,6 +1352,15 @@ impl Backend for CoreBackend {
             .map_err(|e| format!("{e:#}"))
     }
 
+    fn loaded_skills(
+        &self,
+        session: &str,
+    ) -> Result<Vec<athena_core::loaded::ThreadSkill>, String> {
+        self.core
+            .loaded_skills(session)
+            .map_err(|e| format!("{e:#}"))
+    }
+
     fn find_in_thread(
         &self,
         session: &str,
@@ -1787,9 +1808,13 @@ impl Backend for CoreBackend {
         self.core.skill_prompt(text, skills).map_err(command_error)
     }
 
-    fn skill_document(&self, name: &str) -> Result<athena_core::skills::SkillDocument, String> {
+    fn skill_document(
+        &self,
+        session: Option<&str>,
+        name: &str,
+    ) -> Result<athena_core::skills::SkillDocument, String> {
         self.core
-            .skill_document(name)
+            .skill_document(session, name)
             .map_err(|why| why.message().to_string())
     }
 
@@ -2135,6 +2160,8 @@ pub struct FixtureBackend {
     removal_blocked: Mutex<Option<String>>,
     sender: Mutex<Option<mpsc::UnboundedSender<CoreEvent>>>,
     histories: Mutex<HashMap<String, Arc<Vec<HistoryItem>>>>,
+    /// What [`Backend::loaded_skills`] answers, by thread.
+    loaded: Mutex<HashMap<String, Vec<athena_core::loaded::ThreadSkill>>>,
     /// Pages asked for, as `(session, before)`.
     pages: Mutex<Vec<(String, Option<usize>)>>,
     sent: Mutex<Vec<(String, String)>>,
@@ -2281,6 +2308,7 @@ impl FixtureBackend {
             removal_blocked: Mutex::default(),
             sender: Mutex::default(),
             histories: Mutex::default(),
+            loaded: Mutex::default(),
             pages: Mutex::default(),
             sent: Mutex::default(),
             replay: Mutex::default(),
@@ -2741,6 +2769,14 @@ impl FixtureBackend {
         })
     }
 
+    /// Gives a thread these loaded skills.
+    pub fn set_loaded_skills(&self, session: &str, skills: Vec<athena_core::loaded::ThreadSkill>) {
+        self.loaded
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(session.to_string(), skills);
+    }
+
     /// Gives a thread this history.
     pub fn set_history(&self, session: &str, items: Vec<HistoryItem>) {
         self.histories
@@ -2898,6 +2934,19 @@ impl Backend for FixtureBackend {
             before,
             limit,
         ))
+    }
+
+    fn loaded_skills(
+        &self,
+        session: &str,
+    ) -> Result<Vec<athena_core::loaded::ThreadSkill>, String> {
+        Ok(self
+            .loaded
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(session)
+            .cloned()
+            .unwrap_or_default())
     }
 
     /// The typed messages of the fixture history, as the core's index lists them.
@@ -3359,7 +3408,11 @@ impl Backend for FixtureBackend {
         Ok(format!("{text}\n\n{}", loaded.join("\n")))
     }
 
-    fn skill_document(&self, name: &str) -> Result<athena_core::skills::SkillDocument, String> {
+    fn skill_document(
+        &self,
+        _session: Option<&str>,
+        name: &str,
+    ) -> Result<athena_core::skills::SkillDocument, String> {
         if let Some(message) = self.scripted_failure() {
             return Err(message);
         }

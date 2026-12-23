@@ -153,6 +153,11 @@ double-click the title to rename it. The menu (also a right click there) has **R
   - **Requests** is how many model requests the thread has made (`100`). The tooltip says what is
     counted: the thread's own requests, its subagents' and the background review's included.
     There is no maximum; the provider's daily limit is on the **Usage** page.
+
+  Once the thread has skills, a **Skills** row follows with their number. Click it for each one's
+  name and how it came in: **automatically** (attached because it fit a message), **by you** (named
+  with `/`) or **by the agent**. Click a name to read the skill in the right panel. A skill whose
+  text a compaction summarized away is no longer listed.
 - **Switching branches:** click the branch row of the details card (its name or its arrow). A list
   opens with a filter field on top, your local branches and then the remote ones, most recently
   committed first, each with the age and subject of its last commit; the current one has a tick. A

@@ -26,6 +26,14 @@
 //!   the Skills screen, the curator, restore, import, `memory`) marks the index dirty and a
 //!   background thread refreshes it (writes never wait). [`LocalIndex::query`] refreshes first when
 //!   it is dirty, so it never answers from before a write. The runtime also marks it dirty at startup.
+//!   Another program (an editor, an installer, a `git pull`) runs no hook, so each query also
+//!   `stat`s the skill files of the user's folder and of every outside folder that is on
+//!   ([`LocalIndex::sync_library`], and the "/" menu asks for the same through
+//!   [`LocalIndex::check_library_soon`]): a skill added, changed or removed that way counts from
+//!   the next turn (CP11.12). The cost is a walk and a `stat` per file, inside the query's
+//!   `spawn_blocking`; a query that wants no skills does not look, and where a look is slow (a
+//!   sleeping drive, a folder of thousands) the query answers from the index as it is and the
+//!   look runs beside it ([`LocalIndex::look_if_slow`]).
 //! - **Threads.** Everything here is blocking SQLite: call it from `spawn_blocking` (the `*_async`
 //!   wrappers do) or a plain thread, never from an async worker (ground rule 5).
 //! - **Escaping.** User text never reaches `MATCH` as written: it is cut into lowercase
@@ -53,7 +61,7 @@ use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 use athena_memory::{MemoryStore, Target};
@@ -72,6 +80,9 @@ const SCHEMA_VERSION: i64 = 4;
 const MAX_PROJECTS: usize = 32;
 /// A file modified this recently is re-read even when its stat is unchanged (see the module doc).
 const RACY_NANOS: i64 = 2_000_000_000;
+/// A look at the skill folders that takes longer than this is not made inside a query: a turn
+/// waits three seconds for its retrieval and then goes without skills and memory.
+const SLOW_LOOK: Duration = Duration::from_secs(1);
 /// The stored mtime of a file read inside the racy window: never equal to a real one, so the
 /// next refresh reads it again (git's "smudged" index entry) however late that refresh comes.
 const SMUDGED_MTIME: i64 = -1;
@@ -193,6 +204,13 @@ pub struct LocalIndex {
     /// Repositories a query has named, least recently asked about first, and the last `stat`
     /// signature of each one's skill files (see [`Self::sync_project`]).
     projects: Mutex<Vec<(PathBuf, u64)>>,
+    /// The `stat` signature of the skill files in the user's folder and the outside folders that
+    /// are on, as the last [`Self::sync_library`] saw it.
+    library: Mutex<Option<u64>>,
+    /// The last look took longer than [`SLOW_LOOK`].
+    slow_look: AtomicBool,
+    /// A look on a thread of its own is running ([`Self::check_library_soon`]).
+    looking: AtomicBool,
 }
 
 impl LocalIndex {
@@ -232,6 +250,9 @@ impl LocalIndex {
             dirty: AtomicBool::new(true),
             worker: AtomicBool::new(false),
             projects: Mutex::new(Vec::new()),
+            library: Mutex::new(None),
+            slow_look: AtomicBool::new(false),
+            looking: AtomicBool::new(false),
         }))
     }
 
@@ -322,6 +343,58 @@ impl LocalIndex {
         }
     }
 
+    /// Looks at the user's skills folder and every outside folder that is on (`stat`s only: names,
+    /// sizes, times) and, when a `SKILL.md` appeared, changed or went since the last look, marks
+    /// the index dirty. Another program's writes run no hook, so this is what finds them (CP11.12).
+    /// Blocking. `true` when something changed.
+    pub fn sync_library(&self) -> bool {
+        let started = Instant::now();
+        let mut signature = DefaultHasher::new();
+        for (root, external) in self.skills.catalog_roots() {
+            stat_into(&library_files(&root, external), &mut signature);
+        }
+        let signature = signature.finish();
+        self.slow_look
+            .store(started.elapsed() > SLOW_LOOK, Ordering::SeqCst);
+        let mut seen = self.library.lock();
+        if *seen == Some(signature) {
+            return false;
+        }
+        *seen = Some(signature);
+        self.dirty.store(true, Ordering::SeqCst);
+        true
+    }
+
+    /// [`Self::sync_library`] and, when something changed, the refresh, on a thread of its own: for
+    /// the "/" menu, so that the next turn does not pay for it. Never blocks the caller; one look
+    /// at a time.
+    pub fn check_library_soon(self: &Arc<Self>) {
+        if self.looking.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let this = self.clone();
+        let spawned = std::thread::Builder::new()
+            .name("athena-skills-check".into())
+            .spawn(move || {
+                let changed = this.sync_library();
+                this.looking.store(false, Ordering::SeqCst);
+                if changed {
+                    this.notify_changed();
+                }
+            });
+        if spawned.is_err() {
+            self.looking.store(false, Ordering::SeqCst);
+        }
+    }
+
+    /// After a query: when the folders are slow to look at, the query did not look, so the look is
+    /// started now, for the next turn. Never blocks the caller.
+    pub fn look_if_slow(self: &Arc<Self>) {
+        if self.slow_look.load(Ordering::SeqCst) {
+            self.check_library_soon();
+        }
+    }
+
     /// Brings the index up to date with the skill folders and the memory files. Blocking.
     pub fn refresh(&self) -> Result<RefreshReport> {
         let mut conn = self.conn.lock();
@@ -382,6 +455,7 @@ impl LocalIndex {
             }
         }
         let mut report = RefreshReport::default();
+        let mut unread = false;
         let now = nanos(SystemTime::now());
         // (path, name, scope) of every indexed file in catalog priority order (the user's folders
         // first, then each repository's), and the current `active`.
@@ -391,11 +465,7 @@ impl LocalIndex {
         // Where skills are read from: `(root for categories, read-only, scope, files)`.
         let mut sources: Vec<(PathBuf, bool, String, Vec<PathBuf>)> = Vec::new();
         for (root, external) in self.skills.catalog_roots() {
-            let files = if external {
-                crate::skill_folders::skill_files(&root)
-            } else {
-                skills::skill_files(&root)
-            };
+            let files = library_files(&root, external);
             sources.push((root, external, GLOBAL.to_string(), files));
         }
         let projects: Vec<PathBuf> = self.projects.lock().iter().map(|(p, _)| p.clone()).collect();
@@ -432,6 +502,7 @@ impl LocalIndex {
                 let Ok(bytes) = std::fs::read(&skill_md) else {
                     // Locked or unreadable right now: keep what is indexed (re-read next time,
                     // since the stored stat no longer matches), or skip a file never indexed.
+                    unread = true;
                     match row {
                         Some(r) => {
                             if r.doc.is_some() {
@@ -553,6 +624,13 @@ impl LocalIndex {
                     "UPDATE skill_files SET active = ?1 WHERE path = ?2",
                     params![want as i64, path],
                 )?;
+            }
+        }
+        if unread {
+            // The looks saw this file as it is now: forgotten, so that the next one asks again.
+            *self.library.lock() = None;
+            for (_, signature) in self.projects.lock().iter_mut() {
+                *signature = 0;
             }
         }
         Ok(report)
@@ -679,7 +757,8 @@ impl LocalIndex {
         current != stored
     }
 
-    /// The best skills and memory entries for `query`. Blocking; refreshes first when dirty.
+    /// The best skills and memory entries for `query`. Blocking; looks at the skill folders first
+    /// ([`Self::sync_library`] and the repository's) and refreshes when dirty.
     /// Empty when the query has no usable words. A refresh that fails is logged and the query
     /// answers from the index as it is (better a stale hit than no context at all).
     pub fn query(&self, query: &IndexQuery, limits: &Limits) -> Result<Retrieval> {
@@ -692,6 +771,9 @@ impl LocalIndex {
             })
             // Matches no row: a session outside a repository sees the user's skills only.
             .unwrap_or_else(|| GLOBAL.to_string());
+        if limits.skills > 0 && !self.slow_look.load(Ordering::SeqCst) {
+            self.sync_library();
+        }
         if (self.dirty.load(Ordering::SeqCst) || self.tiers_stale())
             && let Err(e) = self.refresh()
         {
@@ -947,11 +1029,7 @@ impl LocalIndex {
         let mut signature = DefaultHasher::new();
         if project_skills::is_root(root) {
             for dir in project_skills::skill_dirs(root) {
-                for file in project_skills::skill_files(&dir.path) {
-                    if let Ok(meta) = std::fs::metadata(&file) {
-                        (file, meta.len(), meta.modified().ok()).hash(&mut signature);
-                    }
-                }
+                stat_into(&project_skills::skill_files(&dir.path), &mut signature);
             }
         }
         let signature = signature.finish();
@@ -991,6 +1069,24 @@ impl LocalIndex {
                 r.get::<_, i64>(0)
             })
             .unwrap_or(0) as usize
+    }
+}
+
+/// The `SKILL.md` files of one of the catalog's folders (the user's own, or an outside one).
+fn library_files(root: &Path, external: bool) -> Vec<PathBuf> {
+    if external {
+        crate::skill_folders::skill_files(root)
+    } else {
+        skills::skill_files(root)
+    }
+}
+
+/// Adds each file's name, size and time to `signature`: a change of any is a change of the folder.
+fn stat_into(files: &[PathBuf], signature: &mut DefaultHasher) {
+    for file in files {
+        if let Ok(meta) = std::fs::metadata(file) {
+            (file, meta.len(), meta.modified().ok()).hash(signature);
+        }
     }
 }
 
@@ -2163,6 +2259,148 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn a_skill_another_program_writes_is_seen_by_the_next_query() {
+        let dir = athena_testdir::tempdir().unwrap();
+        let skills = Arc::new(SkillStore::new(
+            dir.path().join("skills"),
+            Default::default(),
+        ));
+        let memory = Arc::new(MemoryStore::new(
+            dir.path().join("memories"),
+            Default::default(),
+        ));
+        let index =
+            LocalIndex::open(&dir.path().join("index.db"), skills.clone(), memory).unwrap();
+        let outside = dir.path().join("outside");
+        skills.set_config(crate::skills::SkillsConfig {
+            external_dirs: vec![outside.clone()],
+            ..Default::default()
+        });
+        let limits = Limits {
+            min_skill_score: 0.0,
+            ..Limits::default()
+        };
+        let names = |word: &str| -> Vec<String> {
+            index
+                .query(&q(word), &limits)
+                .unwrap()
+                .skills
+                .into_iter()
+                .map(|s| s.name)
+                .collect()
+        };
+        // The index is built and settled: nothing is dirty.
+        assert!(names("quasar").is_empty());
+        assert!(
+            !index.sync_library(),
+            "nothing changed since the query looked"
+        );
+        for (folder, name, word) in [
+            (skills.root().join("own"), "alpha", "quasar"),
+            (outside, "beta", "pulsar"),
+        ] {
+            let path = folder.join(name).join("SKILL.md");
+            let write = |word: &str| {
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(
+                    &path,
+                    format!(
+                        "---\nname: {name}\ndescription: Handles {word} telemetry.\n---\n{word}\n"
+                    ),
+                )
+                .unwrap();
+            };
+            write(word);
+            assert_eq!(names(word), [name], "added to {}", folder.display());
+            write("nebula");
+            assert_eq!(names("nebula"), [name], "changed in {}", folder.display());
+            assert!(names(word).is_empty(), "changed in {}", folder.display());
+            std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+            assert!(
+                names("nebula").is_empty(),
+                "deleted from {}",
+                folder.display()
+            );
+        }
+        drop(index);
+    }
+
+    #[test]
+    fn the_menus_check_refreshes_on_its_own_thread() {
+        let f = fixture();
+        f.index.refresh().unwrap();
+        f.index.sync_library();
+        f.index.refresh().unwrap();
+        assert_eq!(f.index.skill_count(), 0);
+        write_skill(
+            &f,
+            "x/alpha",
+            "alpha",
+            "Handles quasar telemetry.",
+            "quasar",
+        );
+        f.index.check_library_soon();
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        while f.index.skill_count() == 0 {
+            assert!(std::time::Instant::now() < deadline, "no refresh");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// A `SKILL.md` another program still holds when it is first seen is read once it is let go,
+    /// though its size and time are the ones already seen.
+    #[cfg(windows)]
+    #[test]
+    fn a_skill_locked_when_first_seen_is_read_by_a_later_query() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        let f = fixture();
+        let limits = Limits {
+            min_skill_score: 0.0,
+            ..Limits::default()
+        };
+        let found = || f.index.query(&q("quasar"), &limits).unwrap().skills.len();
+        assert_eq!(found(), 0);
+        write_skill(&f, "x/alpha", "alpha", "Handles quasar telemetry.", "quasar");
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(f.skills.root().join("x/alpha/SKILL.md"))
+            .unwrap();
+        assert_eq!(found(), 0, "held by another program");
+        drop(held);
+        assert_eq!(found(), 1);
+    }
+
+    /// Folders that are slow to look at: the query answers without looking, and the look made
+    /// beside it finds what changed. A query that wants no skills does not look either.
+    #[test]
+    fn a_slow_look_is_made_beside_the_query() {
+        let f = fixture();
+        let limits = Limits {
+            min_skill_score: 0.0,
+            ..Limits::default()
+        };
+        let found = || f.index.query(&q("quasar"), &limits).unwrap().skills.len();
+        assert_eq!(found(), 0);
+        f.index.slow_look.store(true, Ordering::SeqCst);
+        write_skill(&f, "x/alpha", "alpha", "Handles quasar telemetry.", "quasar");
+        assert_eq!(found(), 0, "as the index is");
+        f.index.look_if_slow();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while found() == 0 {
+            assert!(Instant::now() < deadline, "no look");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        write_skill(&f, "x/beta", "beta", "Handles quasar too.", "quasar");
+        let seen = *f.index.library.lock();
+        f.index
+            .query(&q("quasar"), &Limits { skills: 0, ..limits })
+            .unwrap();
+        assert_eq!(*f.index.library.lock(), seen, "no look without skills");
+        assert_eq!(found(), 2);
+    }
+
+    #[test]
     fn rebuild_cost_on_a_few_hundred_skills() {
         let f = fixture();
         generate(&f, 400);
@@ -2175,6 +2413,13 @@ pub(super) mod tests {
         let t = std::time::Instant::now();
         let walk = skills::skill_files(f.skills.root()).len();
         eprintln!("walk of {walk} files alone: {:?}", t.elapsed());
+        // The look every query and "/" menu takes for other programs' writes (CP11.12).
+        f.index.sync_library();
+        let t = std::time::Instant::now();
+        assert!(!f.index.sync_library());
+        let look = t.elapsed();
+        eprintln!("400 skills: look for changes {look:?}");
+        assert!(look < Duration::from_secs(2), "{look:?}");
         let t = std::time::Instant::now();
         let second = f.index.refresh().unwrap();
         let second_time = t.elapsed();
@@ -2188,7 +2433,7 @@ pub(super) mod tests {
         .unwrap();
         let third = f.index.refresh().unwrap();
         assert_eq!((third.files_read, third.updated), (1, 1));
-        // Queries stay fast.
+        // Queries stay fast: each one also takes that look (CP11.12).
         let t = std::time::Instant::now();
         for i in 0..50 {
             f.index
@@ -2204,7 +2449,10 @@ pub(super) mod tests {
         );
         // Generous bounds (debug build, shared CI disk): they catch an accidental O(n) re-read.
         assert!(second_time < Duration::from_secs(2), "{second_time:?}");
-        assert!(query_time < Duration::from_millis(100), "{query_time:?}");
+        assert!(
+            query_time < look * 2 + Duration::from_millis(100),
+            "{query_time:?} with a look of {look:?}"
+        );
     }
 
     #[tokio::test]

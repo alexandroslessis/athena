@@ -1,6 +1,7 @@
 //! A running turn's progress as [`CoreEvent`]s: the reply and reasoning as they stream, each tool
-//! call's start, progress and result, and the status lines (compression, the quota notice, the
-//! runtime's own notices such as a fallback or a taint warning).
+//! call's start, progress and result, the skills whose text came into the conversation (with the
+//! user's message or a `skill_view`, [`crate::loaded`]), and the status lines (compression, the
+//! quota notice, the runtime's own notices such as a fallback or a taint warning).
 
 use std::collections::HashMap;
 
@@ -10,6 +11,7 @@ use rmcp::model::Role;
 use serde_json::Value;
 
 use crate::events::CoreEvent;
+use crate::loaded::{self, LoadedBy, LoadedSkill};
 use crate::transcript::{tool_result_is_error, tool_result_text, without_think_tags};
 
 /// The compaction status lines (`COMPACTION_STATUS`, `COMPACTION_DONE_STATUS`). Plain words,
@@ -33,6 +35,8 @@ pub struct TurnStream {
     text: String,
     /// Tool call id → tool name, for the completion events.
     tools: HashMap<String, String>,
+    /// `skill_view` call id → its arguments, to name the skill when its result comes.
+    views: HashMap<String, Value>,
     /// The stream of a `/compact`, not of a turn: its status lines say no turn continues.
     asked_compaction: bool,
 }
@@ -43,6 +47,7 @@ impl TurnStream {
             session_id: session_id.to_string(),
             text: String::new(),
             tools: HashMap::new(),
+            views: HashMap::new(),
             asked_compaction: false,
         }
     }
@@ -120,6 +125,16 @@ impl TurnStream {
         let id = self.session_id.clone();
         let session_id = || id.clone();
         let mut events = Vec::new();
+        // The user's message as it joins the conversation: what it attaches and names.
+        if message.role == Role::User && message.is_user_visible() {
+            let skills = loaded::in_prompt(message);
+            if !skills.is_empty() {
+                events.push(CoreEvent::SkillsLoaded {
+                    session_id: session_id(),
+                    skills,
+                });
+            }
+        }
         for content in &message.content {
             match (&message.role, content) {
                 (Role::Assistant, MessageContent::Text(t)) if !t.text.is_empty() => {
@@ -150,6 +165,9 @@ impl TurnStream {
                         Err(_) => ("invalid tool call".to_string(), Value::Null),
                     };
                     self.tools.insert(request.id.clone(), name.clone());
+                    if name == "skill_view" {
+                        self.views.insert(request.id.clone(), args.clone());
+                    }
                     events.push(CoreEvent::ToolStarted {
                         session_id: session_id(),
                         tool_id: request.id.clone(),
@@ -158,13 +176,28 @@ impl TurnStream {
                     });
                 }
                 (_, MessageContent::ToolResponse(response)) => {
+                    let text = tool_result_text(content);
+                    let is_error = tool_result_is_error(content);
+                    let viewed = self
+                        .views
+                        .remove(&response.id)
+                        .and_then(|args| loaded::viewed(&args, &text, is_error));
                     events.push(CoreEvent::ToolCompleted {
                         session_id: session_id(),
                         tool_id: response.id.clone(),
                         name: self.tools.get(&response.id).cloned().unwrap_or_default(),
-                        text: tool_result_text(content),
-                        is_error: tool_result_is_error(content),
+                        text,
+                        is_error,
                     });
+                    if let Some(name) = viewed {
+                        events.push(CoreEvent::SkillsLoaded {
+                            session_id: session_id(),
+                            skills: vec![LoadedSkill {
+                                name,
+                                by: LoadedBy::Agent,
+                            }],
+                        });
+                    }
                 }
                 _ => {}
             }
@@ -235,6 +268,76 @@ mod tests {
                 CoreEvent::ToolCompleted { is_error: true, text, .. },
             ] if text == "no such tool"
         ));
+    }
+
+    /// CP11.12: the skills a message attaches and names, and the ones `skill_view` reads, are
+    /// told as they enter the conversation.
+    #[test]
+    fn skills_entering_the_conversation_are_events() {
+        let loaded = |events: &[CoreEvent]| -> Vec<(String, LoadedBy)> {
+            events
+                .iter()
+                .filter_map(|e| match e {
+                    CoreEvent::SkillsLoaded { session_id, skills } => {
+                        assert_eq!(session_id, "s1");
+                        Some(skills.clone())
+                    }
+                    _ => None,
+                })
+                .flatten()
+                .map(|s| (s.name, s.by))
+                .collect()
+        };
+        let text_block = |text: &str| rmcp::model::ContentBlock::text(text);
+        let mut stream = TurnStream::new("s1");
+        let mut prompt = Message::user().with_text("tidy up");
+        prompt.metadata.set_operation_note(
+            athena_store::PREINJECT_NOTE,
+            "skills",
+            serde_json::json!(["a", "b"]),
+        );
+        let events = stream.agent_event(AgentEvent::Message(prompt.clone()));
+        assert_eq!(
+            loaded(&events),
+            [
+                ("a".into(), LoadedBy::Automatically),
+                ("b".into(), LoadedBy::Automatically)
+            ]
+        );
+        // The same message as the model alone sees it (a steer's note, a handoff) says nothing.
+        let hidden = prompt.clone().with_visibility(false, true);
+        assert!(loaded(&stream.agent_event(AgentEvent::Message(hidden))).is_empty());
+        // `skill_view`: its result, not its call, and only when it gave the skill's text.
+        let call = |id: &str, name: &str| {
+            let args = serde_json::json!({"name": name})
+                .as_object()
+                .cloned()
+                .unwrap();
+            Message::assistant().with_tool_request(
+                id,
+                Ok(rmcp::model::CallToolRequestParams::new("skill_view").with_arguments(args)),
+            )
+        };
+        let events = stream.agent_event(AgentEvent::Message(call("v1", "deploy")));
+        assert!(loaded(&events).is_empty());
+        let body = r##"{"success":true,"name":"deploy","content":"# deploy"}"##;
+        let events = stream.agent_event(AgentEvent::Message(Message::user().with_tool_response(
+            "v1",
+            Ok(rmcp::model::CallToolResult::success(vec![text_block(body)])),
+        )));
+        assert!(
+            matches!(events[0], CoreEvent::ToolCompleted { .. }),
+            "{events:?}"
+        );
+        assert_eq!(loaded(&events), [("deploy".into(), LoadedBy::Agent)]);
+        stream.agent_event(AgentEvent::Message(call("v2", "gone")));
+        let events = stream.agent_event(AgentEvent::Message(Message::user().with_tool_response(
+            "v2",
+            Ok(rmcp::model::CallToolResult::error(vec![text_block(
+                r#"{"success":false,"error":"not found"}"#,
+            )])),
+        )));
+        assert!(loaded(&events).is_empty());
     }
 
     #[test]

@@ -244,6 +244,9 @@ pub struct ToolCard {
     /// (finding 12). `None` for commands (their card shows the command), edits (the diff's
     /// header shows the path) and delegations (each task shows its goal).
     pub call: Option<Arc<str>>,
+    /// A `skill_view` that read a whole skill: its name. The work log shows it as the
+    /// "Skill loaded" line, not as a card (CP11.12).
+    pub loaded_skill: Option<String>,
 }
 
 /// A call text longer than this (in characters) may be cut by the head's one line in a narrow
@@ -317,6 +320,7 @@ impl ToolCard {
             duration_ms: None,
             detail: Detail::None,
             call: None,
+            loaded_skill: None,
         };
         card.describe_call();
         card.describe_whole_call();
@@ -695,6 +699,9 @@ impl ToolCard {
         } else {
             Status::Done
         };
+        if self.name == "skill_view" {
+            self.loaded_skill = athena_core::loaded::viewed(&self.args, result, is_error);
+        }
         let error = if self.status == Status::Failed {
             let text = json
                 .as_ref()

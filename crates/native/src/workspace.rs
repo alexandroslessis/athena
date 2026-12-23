@@ -1907,6 +1907,10 @@ impl Workspace {
                 .absolute()
                 .top(px(crate::thread::details::GAP))
                 .right(px(crate::thread::details::GAP))
+                // No taller than the area: the card's list of skills scrolls instead.
+                .bottom(px(crate::thread::details::GAP))
+                .flex()
+                .flex_col()
                 .child(card)
         });
         // CP11.5: with tabs on, the bar is over the thread and the rest of the area (and the

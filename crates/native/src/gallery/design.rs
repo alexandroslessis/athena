@@ -728,6 +728,26 @@ mod tests {
         each_state(&crate::gallery::thread::THREAD_SKILLS, |_, layout, _, _, _| {
             assert_eq!(count(layout, "sent-skill"), 3);
         });
+        // CP11.12: the two lines (the message's two names, the one the agent read), the work
+        // log's card under its line, and the details card's row and list.
+        each_state(&crate::gallery::thread::THREAD_LOADED, |_, layout, check, _, _| {
+            assert_eq!(count(layout, "loaded-skill:"), 3);
+            assert_eq!(count(layout, "entry-head:"), 1);
+            for name in named(layout, "loaded-icon:") {
+                check.inside(&name, "thread-frame");
+            }
+        });
+        each_state(
+            &crate::gallery::details::THREAD_DETAILS_SKILLS,
+            |state, layout, check, _, _| {
+                let open = state.name == "skills-open";
+                assert_eq!(count(layout, "details-skill:"), if open { 4 } else { 0 });
+                check.inside("details-skills", "thread-details");
+                if open {
+                    check.inside("details-skills-list", "thread-details");
+                }
+            },
+        );
         each_state(&crate::gallery::panel_files::PANEL_SKILL, |state, layout, check, _, _| {
             let own = state.name == "skill-own";
             assert_eq!(layout.get("file-skill-settings").is_ok(), own);

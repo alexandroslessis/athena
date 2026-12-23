@@ -346,6 +346,94 @@ pub static THREAD_SKILLS: Story = Story {
     render: skills_cell,
 };
 
+// --- the "Skill loaded" lines (CP11.12) ---------------------------------------------------------
+
+/// The pointer is on the first name of the message's line in `hover`.
+const LOADED_STATES: [State; 2] = [
+    at_rest("lines"),
+    State {
+        name: "hover",
+        interaction: Interaction::Hover("loaded-skill:2000"),
+    },
+];
+
+/// A message with two skills attached, an agent that reads another and runs a command.
+fn loaded_history() -> Vec<crate::thread::data::HistoryItem> {
+    use crate::thread::data::HistoryItem;
+    let call = |id: &str, name: &str, args: serde_json::Value, result: String| HistoryItem::Tool {
+        id: id.into(),
+        name: name.into(),
+        args,
+        result: Some(result),
+        is_error: false,
+        at_ms: NOW_MS - 55_000,
+    };
+    vec![
+        HistoryItem::User {
+            text: "Cut the v0.5.9 release.".into(),
+            images: Vec::new(),
+            files: Vec::new(),
+            at_ms: NOW_MS - 60_000,
+            row: Some(1),
+            skills: Vec::new(),
+        },
+        HistoryItem::Skills {
+            names: vec!["release-notes".into(), "lint".into()],
+        },
+        call(
+            "v",
+            "skill_view",
+            serde_json::json!({"name": "deploy-checklist"}),
+            serde_json::json!({"success": true, "name": "deploy-checklist", "content": "x"})
+                .to_string(),
+        ),
+        call(
+            "t",
+            "terminal",
+            serde_json::json!({"command": "cargo test --workspace"}),
+            serde_json::json!({"output": "ok", "exit_code": 0}).to_string(),
+        ),
+        HistoryItem::Assistant {
+            text: "The tests pass; the notes are in `CHANGELOG.md`.".into(),
+            at_ms: NOW_MS - 50_000,
+        },
+    ]
+}
+
+fn loaded_cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
+    let name = state.name;
+    let view = window.use_keyed_state(
+        gpui_kit::ElementId::Name(format!("loaded-story-{name}").into()),
+        cx,
+        |window, cx| {
+            let backend = FixtureBackend::new(fixture::snapshot());
+            backend.set_history("loaded", loaded_history());
+            let model =
+                cx.new(|cx| ThreadModel::new("loaded", backend as _, cx).with_clock(|| NOW_MS));
+            ThreadView::new(model, None, window, cx)
+        },
+    );
+    div()
+        .id("thread-frame")
+        .w(px(720.))
+        .h(px(280.))
+        .flex()
+        .child(view)
+        .probe()
+        .into_any_element()
+}
+
+/// The "Skill loaded" line under a message that came with skills, and above the agent's work log
+/// for what `skill_view` read; the pointer on a name.
+pub static THREAD_LOADED: Story = Story {
+    name: "thread-loaded",
+    title: "Thread: skills loaded",
+    size: (760., 310.),
+    themes: Themes::T3,
+    states: &LOADED_STATES,
+    render: loaded_cell,
+};
+
 // --- attached files (CP8.7) ---------------------------------------------------------------------
 
 const FILE_STATES: [State; 3] = [

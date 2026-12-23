@@ -68,6 +68,7 @@ use super::markdown;
 use super::model::{Body, FOLD_LINES, Row, RowKind, ThreadModel, ThreadPhase, Thumb, folds};
 use super::navigator as nav;
 use super::scroller::Timeline;
+use super::skill_chip;
 use crate::design::{
     Button, EmptyState,
     button::{self, Variant, icon_button},
@@ -874,6 +875,13 @@ fn render_row(
             compaction_row(row, *tokens_before, *tokens_after, now_ms, cx)
         }
         RowKind::Command { command, text } => command_row(model, row, command, text, cx),
+        RowKind::Skills { names } => {
+            let line = skill_chip::loaded_line(row.key, names, cx);
+            let (whole, row_key) = (model.clone(), row.key);
+            crate::menu::copyable(line, move |cx| whole.read(cx).copy_text(row_key, cx))
+                .probe()
+                .into_any_element()
+        }
     };
     div()
         .id(("row", key))

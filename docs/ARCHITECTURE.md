@@ -344,6 +344,15 @@ that hides it from the model, frees it again), and how `preinject::strip` / `use
 thread view, `/undo`, rewind, the `/review` briefing and the compaction summarizer only what the user
 typed (session search's rows: `athena_store::without_attached_context`, the same cut).
 
+**Skills written by other programs** are seen without a restart: each index query first looks at the
+names, sizes and times of the skill files of the user's folder and every outside folder that is on
+(`LocalIndex::sync_library`, the project's folder has `sync_project`), and `Core::commands` (the `/`
+menu) starts the same look on its own thread. A look that takes over a second (a sleeping drive) is
+made beside the query from then on, so that a turn's retrieval keeps its three seconds. The system prompt's list stays as the thread was
+created with it. **Which skills' text a thread's model has** is read from the stored messages
+(`core/src/loaded.rs`: the `preinject` note, the names typed, the `skill_view` results still in
+view), for the "Skill loaded" lines (`CoreEvent::SkillsLoaded`) and the thread details.
+
 **Short tool schemas**: `prompts/tools/{skill_manage,session_search,memory,delegate_task}.json`
 carry only what a call needs plus `Details: skill_view athena-tools-guide`; the rest (every parameter,
 examples, gotchas, the old text) is the bundled skill `assets/skills/autonomous-ai-agents/athena-tools-guide`,

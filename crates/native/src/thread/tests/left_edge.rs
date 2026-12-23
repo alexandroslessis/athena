@@ -74,6 +74,7 @@ fn kind(kind: &RowKind) -> &'static str {
         RowKind::Taint { .. } => "taint",
         RowKind::Command { .. } => "command",
         RowKind::Compaction { .. } => "compaction",
+        RowKind::Skills { .. } => "skills",
     }
 }
 
@@ -117,6 +118,9 @@ fn every_kind_of_row_starts_on_one_left_edge() {
             tokens_before: 231_000,
             tokens_after: 40_000,
             at_ms: NOW_MS,
+        },
+        HistoryItem::Skills {
+            names: vec!["release-notes".into()],
         },
     ];
     let mut rig = rig_sized("s", Some(items), PAGE, (800., 8000.), false);
@@ -206,6 +210,9 @@ fn every_kind_of_row_starts_on_one_left_edge() {
         }
     }
     assert!(retries > 0, "a footer offers Retry");
+    for key in of(&all, "skills") {
+        starts_at(&layout, &format!("loaded-icon:{key}"), key, 0.);
+    }
     for key in of(&all, "notice") {
         starts_at(&layout, &format!("notice-text:{key}"), key, 0.);
     }

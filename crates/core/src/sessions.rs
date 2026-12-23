@@ -161,6 +161,18 @@ impl Core {
             .collect()
     }
 
+    /// The skills whose text the model of session `id` still has, with how each came in
+    /// ([`crate::loaded::in_context`], CP11.12): the thread details' "Skills" row. Read from the
+    /// stored messages, so a reopened thread has it too. Blocking (a store read).
+    pub fn loaded_skills(&self, id: &str) -> Result<Vec<crate::loaded::ThreadSkill>> {
+        let messages = self
+            .runtime
+            .store()
+            .load_messages(id)
+            .with_context(|| format!("reading the messages of {id}"))?;
+        Ok(crate::loaded::in_context(&messages))
+    }
+
     /// The messages the user typed in session `id`, oldest first, as a light index (stored row,
     /// first words, time; [`transcript::user_messages`]): the message navigator's marks for the
     /// whole thread, however much of it is loaded (CP10.4). Read from the store, not the runtime,

@@ -454,14 +454,21 @@ pub struct SkillDocument {
     pub path: String,
     /// Where it comes from, in the user's words ("Built in", "Outside folder", ...).
     pub origin: &'static str,
-    /// The app and the agent never write it (a bundled skill, one of another tool's folder).
+    /// Not the user's own to edit in the settings (a bundled skill, one of another tool's folder
+    /// or of the project's repository).
     pub read_only: bool,
 }
 
 /// The document behind the skill chip `name`. A caller names a skill, never a file: the name must
 /// be exactly one of the catalog (switched-off skills included) or a bundle's, and the text goes
 /// through the checks of the folder it is in, so this call reads no other file of the disk.
-pub fn document(store: &SkillStore, name: &str) -> Result<SkillDocument, SkillError> {
+/// `project` is the root of the repository of the thread the name was read in: its skills are
+/// attached and read there too (the user's own win a name clash, as they do then).
+pub fn document(
+    store: &SkillStore,
+    project: Option<&Path>,
+    name: &str,
+) -> Result<SkillDocument, SkillError> {
     // A bundle wins over a skill of its name, as it does when it is loaded.
     if let Some(bundle) = store.bundles().into_iter().find(|b| b.slug == name) {
         let mut content = format!("# {}\n\n{}\n\n", bundle.name, bundle.description);
@@ -481,7 +488,7 @@ pub fn document(store: &SkillStore, name: &str) -> Result<SkillDocument, SkillEr
         });
     }
     let skill = store
-        .catalog_all()
+        .catalog_all_for(project)
         .into_iter()
         .find(|s| s.name == name)
         .ok_or_else(|| {
@@ -513,12 +520,13 @@ pub fn document(store: &SkillStore, name: &str) -> Result<SkillDocument, SkillEr
         name: skill.name.clone(),
         content: content.trim_start_matches('\u{feff}').to_string(),
         path: path.display().to_string(),
-        origin: match (skill.external, bundled) {
-            (true, _) => "Outside folder",
-            (_, true) => "Built in",
+        origin: match (skill.is_project(), skill.external, bundled) {
+            (true, ..) => "This project",
+            (_, true, _) => "Outside folder",
+            (.., true) => "Built in",
             _ => "Your skill",
         },
-        read_only: skill.external || bundled,
+        read_only: skill.is_project() || skill.external || bundled,
     })
 }
 
@@ -766,13 +774,13 @@ mod tests {
     fn a_document_is_read_by_a_skills_name_and_never_by_a_path() {
         let (dir, store, config) = setup();
         create(&store, "deploy", SKILL, Some("devops")).unwrap();
-        let own = document(&store, "deploy").unwrap();
+        let own = document(&store, None, "deploy").unwrap();
         assert!(own.content.contains("# Deploy") && !own.read_only);
         assert_eq!(own.origin, "Your skill");
         assert!(own.path.ends_with("SKILL.md"));
         // Switched off it cannot be loaded, but a sent message still opens it.
         toggle(&store, &config, "deploy", false).unwrap();
-        assert!(document(&store, "deploy").is_ok());
+        assert!(document(&store, None, "deploy").is_ok());
 
         // Paths, the folder form the agent's lookup takes, and unknown names are refused.
         std::fs::write(dir.path().join("SKILL.md"), "secret").unwrap();
@@ -786,7 +794,7 @@ mod tests {
             "",
         ] {
             assert!(
-                matches!(document(&store, name), Err(SkillError::NotFound(_))),
+                matches!(document(&store, None, name), Err(SkillError::NotFound(_))),
                 "{name}"
             );
         }
@@ -799,13 +807,25 @@ mod tests {
             external_dirs: vec![dir.path().join("theirs")],
             ..store.config()
         });
-        let lint = document(&store, "lint").unwrap();
+        let lint = document(&store, None, "lint").unwrap();
         assert!(lint.read_only);
         assert_eq!(lint.origin, "Outside folder");
+        // A repository's skill, only for a thread that works in it.
+        let repo = dir.path().join("repo");
+        let theirs = repo.join(".agents").join("skills").join("walrus");
+        std::fs::create_dir_all(&theirs).unwrap();
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        std::fs::write(repo.join(".git").join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        std::fs::write(theirs.join("SKILL.md"), SKILL.replace("deploy", "walrus")).unwrap();
+        let root = athena_tools::project_skills::find_root(&repo).unwrap();
+        assert!(document(&store, None, "walrus").is_err());
+        let walrus = document(&store, Some(&root), "walrus").unwrap();
+        assert!(walrus.read_only);
+        assert_eq!(walrus.origin, "This project");
         store
             .save_bundle("Ship It", "All of it.", &["deploy".into()], "Slowly.", None)
             .unwrap();
-        let bundle = document(&store, "ship-it").unwrap();
+        let bundle = document(&store, None, "ship-it").unwrap();
         assert!(bundle.content.contains("- deploy") && bundle.content.contains("Slowly."));
         assert!(bundle.path.is_empty());
     }

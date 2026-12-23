@@ -10,7 +10,9 @@
 //! chevron clicked: the editor menu open, the chevron kept lit), `menu-editors` (the same menu on a
 //! machine with many editors, the default one, Cursor, chosen in Settings), and `changes-tip` (the
 //! Changes tooltip, drawn beside the card). `usage` (CP10.1): the Requests row under the context
-//! row, a prompt above the window ("over the window") and requests with no context yet. `stages`,
+//! row, a prompt above the window ("over the window") and requests with no context yet.
+//! `thread-details-skills` (CP11.12): the "Skills" row closed, and opened with a skill loaded each
+//! way. `stages`,
 //! and `menu-logos`: a card whose git is still being read (the folder, editor and context rows
 //! only) and one whose last git state is shown dimmed while the new one is read; and (CP11.2) the
 //! menu with every editor Athena finds, each with its logo. t3code's two themes.
@@ -229,6 +231,42 @@ pub fn every_editor() -> Vec<EditorChoice> {
     athena_core::editors::ids().map(EditorChoice::known).collect()
 }
 
+/// A thread's loaded skills, one of each way in (`thread-details-skills`).
+fn loaded_skills() -> Vec<athena_core::loaded::ThreadSkill> {
+    use athena_core::loaded::LoadedBy::{Agent, Automatically, User};
+    [
+        ("release-notes", vec![User]),
+        ("lint", vec![Automatically]),
+        ("deploy-checklist", vec![Agent]),
+        (
+            "write-a-design-document-before-changing-the-store",
+            vec![User, Agent],
+        ),
+    ]
+    .into_iter()
+    .map(|(name, by)| athena_core::loaded::ThreadSkill {
+        name: name.into(),
+        by,
+    })
+    .collect()
+}
+
+const SKILL_ROW_STATES: [State; 2] = [
+    at_rest("skills-closed"),
+    on("skills-open", Interaction::Click("details-skills")),
+];
+
+/// The "Skills" row of the card (CP11.12): the count, and opened the list with how each skill came
+/// in (a long name is cut).
+pub static THREAD_DETAILS_SKILLS: Story = Story {
+    name: "thread-details-skills",
+    title: "Thread details: skills",
+    size: (320., 520.),
+    themes: Themes::T3,
+    states: &SKILL_ROW_STATES,
+    render: cell,
+};
+
 /// The card of one description, over the fixture thread `t1`; `ix` is its place in the story.
 fn make(card: &Card, state: &str, ix: usize, cx: &mut App) -> Entity<ThreadDetails> {
     make_with(card, state, ix, |_| {}, cx)
@@ -245,6 +283,9 @@ fn make_with(
     let snapshot = fixture::snapshot();
     let backend = FixtureBackend::new(snapshot.clone());
     tweak(&backend);
+    if state.starts_with("skills") {
+        backend.set_loaded_skills("t1", loaded_skills());
+    }
     if state == "menu-editors" {
         backend.set_editors(many_editors());
     } else if state == "menu-logos" {

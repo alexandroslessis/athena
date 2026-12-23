@@ -19,6 +19,8 @@ use athena_llm::conversation::message::{Message, MessageContent, MessageErrorKin
 use rmcp::model::Role;
 use serde_json::{Value, json};
 
+use crate::loaded::LoadedSkill;
+
 /// The error a turn ended on, as `(kind, text)` from its last message (`ops::ExitOnError`
 /// yields a provider error as one): the turn is reported like the failed turn result.
 pub fn message_error(messages: &[Message]) -> Option<(MessageErrorKind, String)> {
@@ -167,6 +169,9 @@ pub struct MessageEntry {
     /// The marker a context compaction left (its text is the summary): the sizes it went
     /// between. `None` for every other message.
     pub compaction: Option<Compaction>,
+    /// The skills a user message brought in: attached to it, or loaded by its text
+    /// ([`crate::loaded::in_prompt`]). Empty for a reply.
+    pub skills: Vec<LoadedSkill>,
 }
 
 /// What a context compaction did, read from the marker it stored.
@@ -280,6 +285,7 @@ pub fn entries(messages: &[Message]) -> Vec<Entry> {
         if text.trim().is_empty() && reasoning.is_empty() && failed_turn.is_none() {
             continue;
         }
+        let skills = crate::loaded::in_prompt(message);
         let speaker = match message.role {
             Role::User => {
                 // The skills and memory the index attached are the model's, not the user's.
@@ -304,6 +310,7 @@ pub fn entries(messages: &[Message]) -> Vec<Entry> {
             row_id: row_id(index),
             failed_turn,
             compaction,
+            skills,
         }));
     }
     out

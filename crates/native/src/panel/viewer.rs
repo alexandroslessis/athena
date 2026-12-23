@@ -306,7 +306,8 @@ impl FileView {
         cx.notify();
     }
 
-    /// Shows the text of the skill `name`, read in the background.
+    /// Shows the text of the skill `name`, read in the background: one of the thread's repository
+    /// too, when a thread is open.
     pub fn open_skill(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(backend) = self.app.read(cx).backend() else {
             return;
@@ -319,11 +320,14 @@ impl FileView {
         self.mode = ViewMode::Preview;
         cx.notify();
         let name = name.to_string();
+        let session = self.session.clone();
         cx.spawn_in(window, async move |this, cx| {
             let read = {
                 let name = name.clone();
-                cx.background_spawn(async move { backend.skill_document(&name) })
-                    .await
+                cx.background_spawn(async move {
+                    backend.skill_document(session.as_deref(), &name)
+                })
+                .await
             };
             let _ = this.update(cx, |this, cx| {
                 if generation == this.generation {

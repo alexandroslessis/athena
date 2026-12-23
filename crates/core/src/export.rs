@@ -210,6 +210,7 @@ mod tests {
             row_id: 0,
             failed_turn: None,
             compaction: None,
+            skills: Vec::new(),
         })
     }
 

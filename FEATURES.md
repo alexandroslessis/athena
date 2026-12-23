@@ -19,7 +19,10 @@ OpenAI-compatible endpoint (a local server such as Ollama, LM Studio or llama.cp
   skills (bundled, learned, project skills, and read-only skills from other folders: `~\.agents`,
   `~\.claude` and `~\.codex` skills on by default, plus folders you add in Settings ▸ Skills,
   CP10.12), a background review, the curator, staging of proposed
-  changes for the user's approval, taint tracking for untrusted content.
+  changes for the user's approval, taint tracking for untrusted content. A skill another program
+  adds, changes or deletes is picked up without a restart (before each turn and when the `/` menu
+  opens), and the conversation says "Skill loaded: *name*" whenever a skill's text comes into it;
+  the thread details list the loaded ones and how each came in (CP11.12).
 - **Tools:** terminal with approvals (and an optional sandbox), file read, write and patch, search, web search and
   extract, vision, checkpoints, `run_script`, and delegation. The terminal and `run_script` show their
   output while they run: the running card opens on its last twelve lines (colours kept) and follows the

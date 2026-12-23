@@ -63,7 +63,7 @@ use serde_json::{Value, json};
 /// it's denied.
 const APPROVAL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
 
-pub use bundles::{Bundle, describe_bundle_invocation};
+pub use bundles::{Bundle, bundle_loaded, describe_bundle_invocation};
 pub use clarify::{
     ClarifyAnswer, ClarifyOutcome, ClarifyQuestion, ClarifyRequest, ClarifyResponse,
 };

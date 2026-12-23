@@ -109,7 +109,9 @@ impl ComposerView {
         };
         if changed_word {
             self.highlight = 0;
+            self.highlighted_command = None;
         }
+        let opens = !matches!(self.trigger, Some(Trigger::Command { .. }));
         if self
             .dismissed
             .is_some_and(|d| Some(d) != next.as_ref().map(Trigger::key))
@@ -124,12 +126,27 @@ impl ComposerView {
             Some(Trigger::Command { .. }) => {
                 self.model.update(cx, |m, cx| {
                     m.clear_mentions(cx);
-                    m.load_commands(cx);
+                    // As the menu opens the list is read again (CP11.12).
+                    if opens {
+                        m.refresh_commands(cx);
+                    } else {
+                        m.load_commands(cx);
+                    }
                 });
             }
             None => self.model.update(cx, |m, cx| m.clear_mentions(cx)),
         }
         self.trigger = next;
+        // The first row is the highlighted one: its command keeps the highlight when the list read
+        // again puts another before it (Enter picks what was seen). Not before the first read: only
+        // the built-in commands are there then, and the best match is still to come.
+        if changed_word
+            && matches!(self.trigger, Some(Trigger::Command { .. }))
+            && !self.model.read(cx).commands_loading()
+        {
+            let entries = self.entries(cx);
+            self.highlight_row(0, &entries);
+        }
         cx.notify();
     }
 
@@ -166,9 +183,27 @@ impl ComposerView {
         }
     }
 
-    /// The highlighted row's index.
+    /// The highlighted row's index: the row of the command that had the highlight (the first one,
+    /// or the one the keys or the pointer chose), which may have moved when the list was read again.
     pub fn highlighted(&self, cx: &App) -> usize {
-        self.highlight.min(self.entries(cx).len().saturating_sub(1))
+        let entries = self.entries(cx);
+        self.highlighted_command
+            .as_deref()
+            .and_then(|name| {
+                entries
+                    .iter()
+                    .position(|e| matches!(e, Entry::Command(c) if c.name == name))
+            })
+            .unwrap_or_else(|| self.highlight.min(entries.len().saturating_sub(1)))
+    }
+
+    /// Moves the highlight to row `ix` of `entries`.
+    fn highlight_row(&mut self, ix: usize, entries: &[Entry]) {
+        self.highlight = ix;
+        self.highlighted_command = match entries.get(ix) {
+            Some(Entry::Command(command)) => Some(command.name.clone()),
+            _ => None,
+        };
     }
 
     /// Whether the drawer shows (rows, a loading line or an empty line; in the middle of a
@@ -210,12 +245,13 @@ impl ComposerView {
             Key::Up | Key::Down => {
                 let at = self.highlighted(cx);
                 let last = entries.len() - 1;
-                self.highlight = match key {
+                let to = match key {
                     Key::Up => at.checked_sub(1).unwrap_or(last),
                     _ if at == last => 0,
                     _ => at + 1,
                 };
-                self.list_scroll.scroll_to_item(self.highlight);
+                self.highlight_row(to, &entries);
+                self.list_scroll.scroll_to_item(to);
                 cx.notify();
                 true
             }
@@ -421,8 +457,9 @@ impl ComposerView {
                 .on_hover(move |hovered, _, cx| {
                     if *hovered {
                         hover.update(cx, |this, cx| {
-                            if this.highlight != ix {
-                                this.highlight = ix;
+                            if this.highlighted(cx) != ix {
+                                let entries = this.entries(cx);
+                                this.highlight_row(ix, &entries);
                                 cx.notify();
                             }
                         });
@@ -497,7 +534,9 @@ impl ComposerView {
                 Some(m) if m.error.is_some() => "Could not search the files.",
                 _ => "No matching files or folders.",
             },
-            _ if model.commands_loading() => "Reading the commands...",
+            _ if model.commands_loading() || model.commands_refreshing() => {
+                "Reading the commands..."
+            }
             _ => "No matching command.",
         };
         div()

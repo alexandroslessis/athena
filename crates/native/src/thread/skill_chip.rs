@@ -1,6 +1,8 @@
-//! The skill chips of a sent or queued message (CP11.11): the `/name`s the message loaded a skill
-//! for, drawn as the composer draws them, each a button that opens the skill's text in the right
-//! panel ([`super::OpenSkillInPanel`]).
+//! The skills the conversation shows: the chips of a sent or queued message (CP11.11), and the
+//! "Skill loaded: name" line under a message whose text came with skills or above the agent's work
+//! log when `skill_view` read one (CP11.12, [`loaded_line`]). A chip is the `/name` the message
+//! loaded a skill for, drawn as the composer draws it; each chip and name is a button that opens the
+//! skill's text in the right panel ([`super::OpenSkillInPanel`]).
 //!
 //! The message is markdown, and GPUI Kit's view draws an object inside a line only for a node of
 //! the parsed text. So the text that is *drawn* has each such name as a link with an address of
@@ -9,23 +11,28 @@
 //! one by [`Drawn::place`]. A name in code (`` `/name` ``) or in a link stays what it is.
 //!
 //! t3code: `apps/web/src/components/ContextChip.tsx` (a context named in the text is its icon and
-//! name in the accent ink, medium weight, no fill, in the composer and in the sent message).
+//! name in the accent ink, medium weight, no fill, in the composer and in the sent message). The
+//! "Skill loaded" line is this app's own: t3code shows no such line.
 
 use std::ops::Range;
 
 use gpui_kit::{
-    AnyElement, App, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window,
+    AnyElement, App, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window,
+    assets::IconName,
     base::text::{InlineElement, InlineRenderContext},
     component::text::{MarkdownNode, MarkdownParseContext, MarkdownPlugin, markdown_ast::Node},
+    component::{Sizable as _, Size as KitSize},
     div, px,
 };
 
 use super::OpenSkillInPanel;
 use super::composer::mention::{Chip, Typed, skill_spans};
 use super::composer::strip::chip_body;
+use super::edge::{ICON_BOX, ICON_GAP};
 use crate::design::a11y::AccessibleExt as _;
-use crate::design::tokens::radius;
+use crate::design::icons::icon;
+use crate::design::tokens::{radius, text};
 use crate::dev::ProbeExt as _;
 use crate::theme::DesignTheme as _;
 
@@ -164,6 +171,112 @@ impl MarkdownPlugin for SkillChips {
         let baseline = (line + ascent - descent) / 2.;
         Some(InlineElement::new(sent_chip(name, at, line, cx)).with_baseline(baseline))
     }
+}
+
+/// What a loaded line says before the names.
+fn loaded_title(count: usize) -> &'static str {
+    if count == 1 {
+        "Skill loaded:"
+    } else {
+        "Skills loaded:"
+    }
+}
+
+/// A loaded line as text: what copy gives.
+pub fn loaded_text(names: &[SharedString]) -> String {
+    let joined = names
+        .iter()
+        .map(|n| n.as_ref())
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!("{} {joined}", loaded_title(names.len()))
+}
+
+/// The id number of name `i` of the loaded line of row `key` (ids are unique across the lines).
+pub fn loaded_id(key: u64, i: usize) -> usize {
+    key as usize * 1000 + i
+}
+
+/// The compact line "Skill loaded: name" (CP11.12): the skills whose text just came into the
+/// conversation, the skill icon on the conversation's edge and each name a button that opens it.
+/// Long lists wrap under the title.
+pub fn loaded_line(key: u64, names: &[SharedString], cx: &App) -> Stateful<Div> {
+    let palette = cx.design_theme().palette;
+    let row = key;
+    let key = key as usize;
+    let ink = palette.info_foreground.hsla();
+    let muted = palette.muted_foreground.hsla();
+    let line = text::SM.line_height();
+    let title = loaded_title(names.len());
+    let last = names.len().saturating_sub(1);
+    let names = names.iter().enumerate().map(|(i, name)| {
+        let open = name.clone();
+        let button = div()
+            .id(("loaded-skill", loaded_id(row, i)))
+            .control(
+                Role::Button,
+                format!("Open the skill {name}"),
+                palette.ring.hsla(),
+            )
+            .cursor_pointer()
+            // As a sent message's chip: the fill is the name's own, and a comma stands clear of it.
+            .px(px(1.))
+            .rounded(radius::SM)
+            .text_color(ink)
+            .font_weight(FontWeight::MEDIUM)
+            .hover(move |s| s.bg(ink.opacity(0.12)))
+            .on_click(move |_, window, cx| {
+                window.dispatch_action(
+                    Box::new(OpenSkillInPanel {
+                        name: open.to_string(),
+                    }),
+                    cx,
+                );
+            })
+            .child(name.clone())
+            .probe_text(name.to_string());
+        div()
+            .id(("loaded-name", loaded_id(row, i)))
+            .flex()
+            .min_w_0()
+            .child(button)
+            .children((i < last).then_some(","))
+            .probe()
+    });
+    div()
+        .id(("loaded", key))
+        .flex()
+        .gap(px(ICON_GAP))
+        .text_size(text::SM.size())
+        .line_height(line)
+        .text_color(muted)
+        .child(
+            div()
+                .id(("loaded-icon", key))
+                .flex()
+                .flex_shrink_0()
+                .items_center()
+                .w(px(ICON_BOX))
+                .h(line)
+                .child(icon(IconName::Wrench).with_size(KitSize::Size(px(14.))))
+                .probe(),
+        )
+        .child(
+            div()
+                .id(("loaded-names", key))
+                .flex()
+                .flex_wrap()
+                .min_w_0()
+                .gap_x(px(6.))
+                .child(
+                    div()
+                        .id(("loaded-title", key))
+                        .child(title)
+                        .probe_text(title),
+                )
+                .children(names)
+                .probe(),
+        )
 }
 
 /// The chip of skill `name` in a message, which opens it.

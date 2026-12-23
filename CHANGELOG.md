@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.9
+## 0.5.9 (2026-12-23)
 
 - **Skills anywhere in a message.** `/` opens the menu at any word, not only at the start (further in
   it lists skills only), and several skills can go into one message. A picked skill is a chip, in the

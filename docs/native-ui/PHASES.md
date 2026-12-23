@@ -21,7 +21,7 @@ Checkpoint by checkpoint history is in the git log (`native p<N> cp<x>: ...`), a
 | 8 | First run, polish, accessibility, the user's trial | done 2026-12-09 (trial ended: "these are fine, leave as is") |
 | 9 | Athena: rename, one app, docs, user guide, installer | done 2026-12-10 (CP9.1 to CP9.5 built and reviewed; released as v0.5.0) |
 | 10 | The backlog from real use (after v0.5.3) | done 2026-12-16 (CP10.1 to CP10.12 built and reviewed; CP10.1 to CP10.7 released as v0.5.4, CP10.8 to CP10.12 as v0.5.5) |
-| 11 | The second backlog (after v0.5.5) | window 1 done 2026-12-16 (CP11.1 to CP11.5, released as v0.5.6 on 2026-12-17); window 2 done 2026-12-22 (CP11.6 to CP11.10, released as v0.5.8 on 2026-12-22); window 3 done 2026-12-23 (CP11.11 to CP11.16, for v0.5.9, not released yet); replanned 2026-12-22 with the user's new list: windows 4 to 6 (CP11.17 to CP11.26, v0.5.10 to v0.5.12) to do; every question decided |
+| 11 | The second backlog (after v0.5.5) | window 1 done 2026-12-16 (CP11.1 to CP11.5, released as v0.5.6 on 2026-12-17); window 2 done 2026-12-22 (CP11.6 to CP11.10, released as v0.5.8 on 2026-12-22); window 3 done 2026-12-23 (CP11.11 to CP11.16, released as v0.5.9 on 2026-12-23); replanned 2026-12-22 with the user's new list: windows 4 to 6 (CP11.17 to CP11.26, v0.5.10 to v0.5.12) to do; every question decided |
 
 The finished app ships as **v0.5**.
 
@@ -649,7 +649,7 @@ The next window starts from the merged `main`, in the same worktree and branch.
 |---|---|---|---|
 | 1 | v0.5.6 (released 2026-12-17) | CP11.1 to CP11.5 | The interface: small fixes, icons, branch and Python env selectors, session tabs |
 | 2 | v0.5.8 (released 2026-12-22) | CP11.6 to CP11.10 | Fixes: the terminal pane goes; retry, project removal, provider names; the interface's small faults; the conversation's alignment |
-| 3 | v0.5.9 (built 2026-12-23, not released) | CP11.11 to CP11.16 | Every day: "/" and skills, the queue, request retries, the folder menu, the taskbar count |
+| 3 | v0.5.9 (released 2026-12-23) | CP11.11 to CP11.16 | Every day: "/" and skills, the queue, request retries, the folder menu, the taskbar count |
 | 4 | v0.5.10 | CP11.17 to CP11.20 | Threads: edit and send again, staged changes, imports |
 | 5 | v0.5.11 | CP11.21 to CP11.23 | Subagents: live, able to ask, each on its own model |
 | 6 | v0.5.12 | CP11.24 to CP11.26 | Background work and agents from other folders |

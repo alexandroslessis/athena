@@ -3670,3 +3670,132 @@ goes with the thread. Accepted: the log beside the checkpoints, the click on the
 3 ignored (with a Git Bash running); `athena_runtime` lib 268, turns 289, 7 ignored; `athena-acp` 92 and 68; `athena_llm` 464, 7 ignored
 (+ 2 and 5); `athena_agent` 8; `athena_memory` 101, 1 ignored; `athena_store` 35; `athena_prompts` 37; none failed. The workspace
 builds, `scripts/native/check.ps1` is ok. Not run: the live checks, `a11y-check.ps1`, a real provider.
+
+## CP11.18 — Staged changes that survive each other
+Model: Opus 5.6, effort high (subagent)
+
+### What changed
+
+1. **Planned again on the current text** (`crates/tools/src/staging/rebase.rs`, `SkillStore::replan`). Every time the page is read, each
+   waiting change is planned on the text as it is now. A patch goes on when its old text is there exactly once, letter for
+   letter; a new file while its path is free. The page shows the new diff and "Updated to the current text." (only when the diff
+   really is another one). Apply sends the diff that was shown; when what would be written is not that any more, it is refused
+   and shown again.
+2. **A conflict** has a badge and a sentence, no **Apply**, and **Adapt** when there is a text to fit it to
+   (`crates/runtime/src/adapt.rs`, prompt in `crates/prompts/src/adapt.rs`, the answer's checks in
+   `crates/tools/src/staging/adapt.rs`): one request, one repair. The answer becomes a new waiting change in the old one's place, its
+   diff open, badge **Adapted**, with the original's sources, reason, thread and origin. "Already in the file" is kept on the item,
+   which then offers **Discard** only.
+3. **By skill:** two or more changes of one skill are under one row, oldest first. **Review all** opens every diff; only then is there
+   **Apply all**, which stops at the first conflict and says what was applied. **Discard all** asks first.
+4. **Memory:** a change follows the entry it names through its later versions (`MemoryStore::entry_successor`); an entry reworded
+   under it is a conflict with **Adapt**. The memory approval queue is planned again the same way.
+5. **The item's file:** new optional fields, `adapted` and `already`, and (review) `in_project` in a skill's `bases`; the format stays 1.
+
+### Tests
+
+- `athena_tools` `staging/rebase_tests.rs` and `staging/adapt_tests.rs`: two patches in both orders, overlapping ones, a rewrite then a
+  patch, a file deleted since, the diff that was seen, taint kept, secrets refused, items of an older version.
+- `athena_runtime` `tests/turns.rs` "CP11.18: Adapt": a good answer, an unusable one, a failed request, against the mock model.
+- `athena_core` `staging_tests.rs` (6): the list, Apply all with a conflict in the middle, nothing applied when one diff is not the one
+  read, Adapt with the background review's model and with the main one.
+- `athena` `settings/athena/tests.rs` (4 new) and `real_tests.rs` (1 new, on a real core). Story `athena-staging`: four new states
+  (`same-skill`, `conflict`, `updated`, `adapted`).
+- Docs: user guide (skills, memory, models), FEATURES, GAPS (3.27 new), ARCHITECTURE, TESTING, PITFALLS ("The staging area").
+
+Results (`CARGO_TARGET_DIR=target/claude`, `--locked`): `athena` 1204 passed, 5 ignored (in `check.ps1`); `athena_core` 383, 2 ignored;
+`athena_tools` 484, 3 ignored (with a Git Bash running; without one `msys_programs_do_not_start_at_low` fails, as before);
+`athena_runtime` lib 270, turns 295, 7 ignored; `athena-acp` 92 and 68; `athena_llm` 464, 7 ignored (+ 2 and 5); `athena_agent` 8;
+`athena_memory` 102, 1 ignored; `athena_store` 35; `athena_prompts` 37. `cargo build --workspace --locked` ok.
+`scripts/native/check.ps1`: build, tests, names and docs ok; it ends as failed for the two snapshots below only.
+
+### Snapshot differences (not accepted)
+
+Two, not looked at by me. The story has four states more, so the image is twice as wide (7404 to 14812 px) and every pixel counts
+as different; of the old states, only the third (`stale-skill`) should have changed: the badge says **Conflict**, the note is the
+sentence alone, and there is no **Apply**.
+
+- `target/claude/snapshots/athena-staging-t3-light.diff.png`, `target/claude/snapshots/athena-staging-t3-light.actual.png`
+- `target/claude/snapshots/athena-staging-t3-dark.diff.png`, `target/claude/snapshots/athena-staging-t3-dark.actual.png`
+
+### For the reviewer
+
+- **The rule to break:** no text reaches a skill or memory that the user did not see as a diff. Read `apply_seen` and `Seen::covers`
+  (`rebase.rs`), `apply_all` and `adapt_waiting` (`crates/core/src/staging.rs`), `StagingStore::replace` (`adapt.rs`).
+- **To confirm: `Seen::SameChange` in Apply all.** The first change moves the text around the second, so the second's diff can't be byte for
+  byte the one that was read. Before anything is written every diff must be exactly the one shown; after that each must have the
+  same added and removed lines in the same files. A line the store adds to `sources` in the front matter may be missing (it is there already).
+- **To confirm: "is there already" as a conflict** though the old text occurs once: when a patch only adds to its old text and the
+  file has the new text, applying it would write it twice.
+- **To confirm: a whole-file rewrite, a removal or an archive** of a file that changed is always a conflict, also when the change was small.
+- **Adapt's model** is the background review's (Settings ▸ Models), else the main one. `Purpose::Adapt` is new in the ledger and the usage page
+  ("Adapting a staged change"); the governor refuses it below 5 % of a daily limit, like subagents. The skill file and the staged text go to that model;
+  text that looks like a secret is not sent.
+- **No Adapt** for the stores' own approval queues, nor when the file or skill is gone (GAPS.md 3.27).
+- Every waiting change is planned again at each read of the page: at most 200, in the background. Not measured.
+- The strict `StagingStore::apply` and `core::staging::apply` are still there for older callers; no screen uses them.
+- The badge "Stale" is now "Conflict" (the status in the file is still `stale`).
+- `cargo clippy` stops on errors that were there before (`redundant clone` in `athena_tools`, `signals/tests.rs` in `athena_runtime`); run with
+  `-W clippy::redundant_clone` it has nothing on the new code. I did not touch the old ones.
+- Not run: `a11y-check.ps1`, the live checks, a real model. I looked at no image.
+
+### Checklist for the user
+
+1. In a scratch thread, have the agent read a web page, then ask it to change two different paragraphs of one of your skills, in two
+   separate calls. **Settings ▸ Staging**: one row with the skill's name and two changes under it.
+2. **Review** the first and **Apply** it. The second is still there; when the first was near it, it says "Updated to the current text".
+   **Apply** it: both are in the skill.
+3. Make two such changes again, press **Review all**, then **Apply all**: "Applied 2 changes."
+4. Negative case: with one change waiting, edit the same sentence yourself in **Settings ▸ Skills**. Back in Staging it says **Conflict**, with
+   a sentence and no **Apply**; your text is untouched.
+5. Press **Adapt**: after a moment a new change is there with its diff open and the badge **Adapted**, naming the same web page. The
+   skill has not changed. **Apply** or **Discard** it.
+6. Stop your model server and press **Adapt** on a conflict: the error is under the row and the change still waits.
+7. Three changes with a conflict in the middle, **Apply all**: "Applied the first of 3", and why it stopped.
+8. **Discard all** asks first; **Cancel** keeps them.
+
+### Visual check (Sonnet 5.6)
+
+- `athena-staging-t3-light`: expected — third state: **Conflict**, the sentence alone, only Discard and Hide; new states `same-skill`, `conflict` (Adapt, no Apply), `updated` and `adapted` (diff open) match the note; no clipping or overlap; the other old states look unchanged.
+- `athena-staging-t3-dark`: expected — the same states and layout as light; badges, notes and diff lines are readable on black; no clipping or overlap.
+
+### Review (Opus 5.6)
+
+**The review focus: no text reaches a skill or memory that the user did not see as a diff.** One Apply holds: the diff is made again and must be
+the shown one byte for byte, and the write is pinned to the files (or the entry) that diff was made from, under the store's write lock. Adapt
+writes to `staging/` only, as a new item with its own id. **Apply all did not hold** (the first two below).
+
+Found and fixed, each with a test:
+
+1. **Apply all could write a line in another place than the one read.** It compared the added and removed lines and not where they are. When the
+   first change took "Wait: 30 s" out of one section and wrote it into another, the second ("Wait: 30 s" to "Wait: 0 s"), read in the first
+   section, was applied in the other. `Seen::SameChange` is now `Seen::Among` with `staging/together.rs`: the lines of the text that was read are
+   numbered, the diffs applied since are replayed on the numbers, and a change is the same one only when it takes away the very lines it was read
+   to take away and puts its own next to the same line. What can't be shown to be so stops there and is read again.
+2. **Apply all applied a change that was in conflict when it was read**, when an earlier one happened to clear its way. It stops there now.
+3. **Adapt could drop parts of a change.** A file the answer left out vanished with the old item, and an empty answer to a merge made a change that
+   only archived the skill. A part left out now stays as it was staged when its file has not changed; else the model is told to give it.
+4. **Adapt read through links**: a file behind a junction in a cloned repository's skill would have been sent to the model. Refused, as the writes do.
+5. **A change could follow a name to another skill** (the user makes one of the same name as the repository's). `FileBase::in_project`, a new optional
+   field, says which it was; the other one is a conflict without Adapt.
+6. **A change of a whole memory entry could move to another entry** that holds the same words, once its own was deleted. It is a conflict.
+7. **A new skill over a read-only copy from an outside folder could never be applied**: the check before the write took the copy for a clash. (Older
+   than this checkpoint, but the page would have said "read it again" for ever.)
+8. **Changes of one of the user's own skills were in separate groups** when their sessions were in different repositories. The group names a
+   repository only for a skill of that repository.
+
+Judged fine as built: "is there already" as a conflict; a whole-file rewrite, a removal or an archive of a changed file always a conflict; the
+background review's model for Adapt; 200 items planned again at each read, off the interface's thread. The item format only grows: items of an
+older version open, with nothing known about `in_project`.
+
+Left as it is: **Apply all** may stop although a person would call the change the same (the neighbours on both sides of an added line were changed
+too, or the file's last line got its line ending); what is left is then shown again.
+
+**Snapshots accepted** after the visual check above: `athena-staging-t3-light` and `athena-staging-t3-dark`. No other baseline changed.
+
+**Results** (`CARGO_TARGET_DIR=target/claude`, `--locked`): `athena` 1204 passed, 5 ignored; `athena_core` 386, 2 ignored; `athena_tools` 495,
+3 ignored; `athena_runtime` lib 270, turns 295, 7 ignored; `athena-acp` 92 and 68; `athena_llm` 464, 7 ignored (+ 2 and 5); `athena_agent` 8;
+`athena_memory` 102, 1 ignored; `athena_store` 35; `athena_prompts` 37. The workspace builds. `athena_core`'s
+`usage_counts_generation_speed_and_the_quota` failed once, with other test runs beside it, then passed in a whole run and 25 times alone: it reads
+a daily limit right after sending it to the ledger's thread. An old race in the test, not touched here. Not run: the live checks, `a11y-check.ps1`,
+a real model.

@@ -48,4 +48,5 @@ holding only `§` between two entries. Athena reads your changes the next time i
   characters (each one is part of every prompt, so bigger costs more).
 
 The agent's writes that follow something it read and you did not write (a web page, a file from a
-cloned repository) always wait in **Staging**, whatever these settings say.
+cloned repository) always wait in **Staging**, whatever these settings say. What happens there when the
+text changed in the meantime: [Skills](skills.md#the-curator-staging-and-review-results).

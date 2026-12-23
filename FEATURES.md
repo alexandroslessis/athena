@@ -26,7 +26,9 @@ OpenAI-compatible endpoint (a local server such as Ollama, LM Studio or llama.cp
   skills (bundled, learned, project skills, and read-only skills from other folders: `~\.agents`,
   `~\.claude` and `~\.codex` skills on by default, plus folders you add in Settings ▸ Skills,
   CP10.12), a background review, the curator, staging of proposed
-  changes for the user's approval, taint tracking for untrusted content. A skill another program
+  changes for the user's approval (a change still applies after another one to the same file, under
+  its new diff; one in conflict can be adapted by a model and is read again; the changes of one
+  skill apply or go together, CP11.18), taint tracking for untrusted content. A skill another program
   adds, changes or deletes is picked up without a restart (before each turn and when the `/` menu
   opens), and the conversation says "Skill loaded: *name*" whenever a skill's text comes into it;
   the thread details list the loaded ones and how each came in (CP11.12).
@@ -54,7 +56,7 @@ OpenAI-compatible endpoint (a local server such as Ollama, LM Studio or llama.cp
   is drawn with its own contrast so it shows in every theme), text
   sizes in pixels for the interface, the conversation and code (`Ctrl+=`, `Ctrl+-` and `Ctrl+0`
   change them all, as in Zed), and settings pages (each choice button as wide as its choice, CP11.9) for providers, models, budget, tools, sandbox,
-  keybindings, memory, skills, staging (one short line per item, the whole sources in its tooltip, CP11.1), review results and usage (an
+  keybindings, memory, skills, staging (one short line per item, the whole sources in its tooltip, CP11.1; grouped by skill, CP11.18), review results and usage (an
   endpoint is shown by its current name, a removed one by its last, two of one name by their hosts
   too, CP11.7). The mouse wheel scrolls only the
   list or page under the pointer, never what lies behind a menu or a dialog (v0.5.2). **Open in** (the

@@ -30,7 +30,7 @@ use serde_json::Value;
 
 use crate::db;
 use crate::store::{MemoryStore, Operation, Target, TurnFailures};
-use crate::tiers::{self, Extras};
+use crate::tiers::{self, Extras, Tier};
 
 /// A `core` entry untouched for this long is proposed for demotion.
 pub const STALE_DAYS: i64 = 60;
@@ -40,6 +40,8 @@ const REPROPOSE_DAYS: i64 = 30;
 const FLUSH_ENTRIES: usize = 20;
 /// ...or this long after the last write.
 const FLUSH_EVERY: Duration = Duration::from_secs(60);
+/// How many replacements [`MemoryStore::entry_successor`] follows.
+const MAX_SUCCESSORS: usize = 50;
 /// The tag that keeps a `core` entry out of the hygiene pass (the "pinned" entry).
 pub const PINNED_TAG: &str = "pinned";
 
@@ -296,6 +298,48 @@ impl MemoryStore {
             })
             .ok()
             .flatten()
+    }
+
+    /// What the entry `text` of a store became: the live entry at the end of its line of patches
+    /// and replacements. `None` when it is live itself, was removed, was edited by the user (their
+    /// edits erase the old text), or `memory.db` can't be used.
+    pub fn entry_successor(
+        &self,
+        target: Target,
+        tier: Tier,
+        scope: Option<&str>,
+        text: &str,
+    ) -> Option<String> {
+        let scope = match tier {
+            Tier::Project => scope?,
+            Tier::Core | Tier::Archive => "",
+        };
+        let mut inner = self.lock_inner();
+        let conn = inner.db(self.db_path(), false)?.conn();
+        let mut id: i64 = conn
+            .query_row(
+                "SELECT superseded_by FROM entry WHERE tier = ?1 AND scope = ?2 AND kind = ?3
+                 AND text = ?4 AND removed IS NOT NULL AND superseded_by IS NOT NULL
+                 ORDER BY removed DESC, id DESC LIMIT 1",
+                params![tier.name(), scope, target.kind(), text],
+                |r| r.get(0),
+            )
+            .ok()?;
+        // Bounded: a text that came back and left again could make the line a loop.
+        for _ in 0..MAX_SUCCESSORS {
+            let (text, live, next): (String, bool, Option<i64>) = conn
+                .query_row(
+                    "SELECT text, removed IS NULL, superseded_by FROM entry WHERE id = ?1",
+                    [id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .ok()?;
+            if live {
+                return Some(text);
+            }
+            id = next?;
+        }
+        None
     }
 
     /// Whether a live `project` or `archive` row has this id (a `memory:<id>` link's end).

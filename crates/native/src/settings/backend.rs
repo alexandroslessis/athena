@@ -559,7 +559,10 @@ impl CoreSettings {
             | Op::SkillCreate { .. }
             | Op::SkillEdit { .. }
             | Op::StagedApply { .. }
-            | Op::StagedDiscard { .. } => self.apply_reference(op),
+            | Op::StagedDiscard { .. }
+            | Op::StagedApplyAll(_)
+            | Op::StagedDiscardAll(_)
+            | Op::StagedAdapt { .. } => self.apply_reference(op),
         }
     }
 

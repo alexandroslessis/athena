@@ -83,6 +83,8 @@ pub mod settings;
 mod settings_tests;
 pub mod skills;
 pub mod staging;
+#[cfg(test)]
+mod staging_tests;
 pub mod stream;
 pub mod toolsets;
 pub mod transcript;

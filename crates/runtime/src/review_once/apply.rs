@@ -288,6 +288,7 @@ fn plan_skill(ctx: &ApplyContext, change: &SkillChange) -> Result<(SkillOp, File
                 file: "SKILL.md".into(),
                 fingerprint: None,
                 project: ctx.project.clone(),
+                in_project: Some(scope == SkillScope::Project),
             };
             Ok((op, base))
         }
@@ -346,6 +347,7 @@ fn plan_skill(ctx: &ApplyContext, change: &SkillChange) -> Result<(SkillOp, File
                 file: "SKILL.md".into(),
                 fingerprint: Some(now),
                 project: ctx.project.clone(),
+                in_project: Some(entry.is_project()),
             };
             Ok((op, base))
         }

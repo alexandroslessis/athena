@@ -24,7 +24,12 @@ use crate::{
     },
     settings::{
         Confirm, Section, SettingsView,
-        athena::{Editing, data::EntryRef, fixture::FixtureAthena, pages},
+        athena::{
+            Editing,
+            data::EntryRef,
+            fixture::{FixtureAthena, one_skill_three_changes},
+            pages,
+        },
         pages::Native,
         spec::RowState,
     },
@@ -49,10 +54,14 @@ const SKILLS: [State; 4] = [
     at_rest("edit-refused"),
     at_rest("new"),
 ];
-const STAGING: [State; 4] = [
+const STAGING: [State; 8] = [
     at_rest("waiting"),
     at_rest("memory-open"),
     at_rest("stale-skill"),
+    at_rest("same-skill"),
+    at_rest("conflict"),
+    at_rest("updated"),
+    at_rest("adapted"),
     at_rest("empty"),
 ];
 const LEARNED: [State; 2] = [at_rest("results"), at_rest("fresh")];
@@ -77,6 +86,19 @@ fn scene(section: Section, name: &str, view: &mut SettingsView, cx: &mut gpui_ki
         let item = &mut data.staged[0].waiting.item;
         item.status = "stale";
         item.error = Some("A skill named 'deploy-preview' exists now; this one was staged as new.".into());
+    }
+    if section == Section::Staging {
+        match name {
+            "same-skill" => data.staged = one_skill_three_changes(),
+            "conflict" => data.staged = vec![one_skill_three_changes().remove(1)],
+            "updated" => data.staged = vec![one_skill_three_changes().remove(2)],
+            "adapted" => {
+                let mut item = one_skill_three_changes().remove(0);
+                item.waiting.item.adapted = true;
+                data.staged = vec![item];
+            }
+            _ => {}
+        }
     }
     if name == "empty" || name == "fresh" {
         data.staged.clear();
@@ -104,7 +126,7 @@ fn scene(section: Section, name: &str, view: &mut SettingsView, cx: &mut gpui_ki
                     }
                 }
                 (Section::Skills, "new") => h.editing = Some(Editing::NewSkill),
-                (Section::Staging, "memory-open" | "stale-skill") => {
+                (Section::Staging, "memory-open" | "stale-skill" | "conflict" | "updated" | "adapted") => {
                     h.open_staged.insert(pages::staged_id(&data.staged[0]));
                 }
                 _ => {}

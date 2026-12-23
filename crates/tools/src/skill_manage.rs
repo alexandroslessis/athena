@@ -20,7 +20,7 @@ const MAX_NAME_LENGTH: usize = 64;
 /// The largest SKILL.md, in characters.
 pub const MAX_SKILL_CONTENT_CHARS: usize = 100_000;
 const MAX_SKILL_FILE_BYTES: usize = 1_048_576;
-const MAX_BATCH_OPS: usize = 20;
+pub(crate) const MAX_BATCH_OPS: usize = 20;
 /// The op that moves a skill into the archive after its content was merged into another one
 /// (the curator's merge proposals, Phase 8). Not an action a model's `skill_manage` call may
 /// use ([`SkillStore::parse_call`] refuses it); only code that builds ops itself does.
@@ -289,7 +289,7 @@ fn is_own_skill_md(file_path: &str) -> bool {
             .eq(["SKILL.md"])
 }
 
-fn validate_file_path(file_path: &str) -> Option<String> {
+pub(crate) fn validate_file_path(file_path: &str) -> Option<String> {
     if file_path.is_empty() {
         return Some("file_path is required.".into());
     }
@@ -806,7 +806,7 @@ impl SkillStore {
     /// Whether `op` changes a project skill (it is created there, or names one of the repository's
     /// and no skill of the user's own). Decided before the write: a delete removes the skill it
     /// would be looked up by.
-    fn is_project_op(&self, op: &SkillOp) -> bool {
+    pub fn is_project_op(&self, op: &SkillOp) -> bool {
         if op.action == "create" {
             return op.scope == SkillScope::Project;
         }
@@ -841,7 +841,7 @@ impl SkillStore {
     /// Refuses a write that a link inside a project skill's folder would carry elsewhere, and any
     /// write that lands in an outside skill folder however it is spelled (a skill folder of the
     /// user's own library, or a folder in it, may be a link or junction into one).
-    fn inside(&self, skill: &SkillEntry, target: &Path) -> Result<(), Value> {
+    pub(crate) fn inside(&self, skill: &SkillEntry, target: &Path) -> Result<(), Value> {
         if skill.is_project() {
             project_skills::ensure_inside(&skill.dir, target).map_err(err)?;
         }
@@ -1319,6 +1319,11 @@ pub struct FileBase {
     /// The repository the skill is looked up in (see [`SkillOp::project`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<PathBuf>,
+    /// Whether the skill was the repository's rather than one of the user's own: a name can come to
+    /// mean the other one, and a write must not follow it there. `None`: not known (an item of an
+    /// older version, or a caller that has just looked).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub in_project: Option<bool>,
 }
 
 /// What staging a skill write needs: the diff the user reviews and the bases it was made against.
@@ -1326,6 +1331,16 @@ pub struct FileBase {
 pub struct SkillPlan {
     pub diff: String,
     pub bases: Vec<FileBase>,
+}
+
+/// Why a staged batch does not go on against the files as they are now ([`SkillStore::replan`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Hold {
+    /// A file it was made against has changed in a way it can't follow (a sentence for the user).
+    /// `gone`: the skill or the file itself is no longer there, so nothing is left to adapt it to.
+    Conflict { why: String, gone: bool },
+    /// The files are as they were and the batch is refused anyway (its text fails a check).
+    Refused(String),
 }
 
 /// Why a staged skill write could not be applied.
@@ -1344,6 +1359,10 @@ pub fn fingerprint(bytes: &[u8]) -> String {
         hash = hash.wrapping_mul(0x100000001b3);
     }
     format!("{hash:016x}")
+}
+
+fn another_skill(name: &str) -> String {
+    format!("The name '{name}' means another skill now (yours, or the repository's) than when this was staged.")
 }
 
 fn file_diff(skill: &str, file: &str, old: Option<&str>, new: Option<&str>) -> String {
@@ -1382,9 +1401,76 @@ struct Planner<'a> {
     diff: String,
     /// The repository of the op being planned (see [`SkillOp::project`]).
     project: Option<PathBuf>,
+    /// The bases the batch was staged with, when it is planned again ([`SkillStore::replan`]).
+    /// `None`: a first plan, for which every file is as it should be.
+    staged: Option<&'a [FileBase]>,
+    /// The files read so far that are not what they were when the batch was staged.
+    moved: std::collections::HashSet<(String, String)>,
+    /// Set by the check that stopped a re-plan because of a moved file.
+    conflict: Option<Hold>,
+}
+
+/// How many times `old` is in `text`, letter for letter but for the line endings. Stricter than
+/// [`replace_in`], which also forgives whitespace: a change that moves to a text nobody reviewed it
+/// against must find exactly the words it was made for.
+fn exact_occurrences(text: &str, old: &str) -> usize {
+    let (text, old) = (text.replace("\r\n", "\n"), old.replace("\r\n", "\n"));
+    if old.is_empty() {
+        return 0;
+    }
+    // Overlapping ones count too ("aa" is twice in "aaa"): two readings are not one place.
+    text.char_indices()
+        .filter(|(i, _)| text[*i..].starts_with(&old))
+        .count()
 }
 
 impl Planner<'_> {
+    /// Stops a re-plan: what the batch was made against has changed.
+    fn conflict<T>(&mut self, gone: bool, why: String) -> Result<T, String> {
+        self.conflict = Some(Hold::Conflict { why: why.clone(), gone });
+        Err(why)
+    }
+
+    fn has_moved(&self, skill: &str, file: &str) -> bool {
+        self.moved
+            .contains(&(skill.to_string(), file.to_string()))
+    }
+
+    /// For an op that replaces or removes the whole of a file: it was made for the text that was
+    /// there, so a text that changed since stops it.
+    fn whole_file(&mut self, op: &SkillOp, file: &str) -> Result<(), String> {
+        let now = self.current(&op.name, file)?;
+        if !self.has_moved(&op.name, file) {
+            return Ok(());
+        }
+        let name = &op.name;
+        let removes = matches!(op.action.as_str(), "remove_file" | "delete" | ARCHIVE_ACTION);
+        match now {
+            None => self.conflict(true, format!("'{name}/{file}' no longer exists.")),
+            Some(_) if self.was_absent(name, file) => self.conflict(
+                false,
+                format!("'{name}/{file}' exists now; this change was staged as a new file."),
+            ),
+            Some(_) if removes => self.conflict(
+                false,
+                format!("'{name}/{file}' has changed since this was staged, and this change removes it."),
+            ),
+            Some(_) => self.conflict(
+                false,
+                format!("'{name}/{file}' has changed since this was staged, and this change replaces the whole file."),
+            ),
+        }
+    }
+
+    /// Whether the file was not there when the batch was staged.
+    fn was_absent(&self, skill: &str, file: &str) -> bool {
+        self.staged.is_some_and(|bases| {
+            bases
+                .iter()
+                .any(|b| b.skill == skill && b.file == file && b.fingerprint.is_none())
+        })
+    }
+
     /// The current text of a file (`None`: absent); the first read of a file on disk is a base.
     fn current(&mut self, skill: &str, file: &str) -> Result<Option<String>, String> {
         let key = (skill.to_string(), file.to_string());
@@ -1398,6 +1484,9 @@ impl Planner<'_> {
             return Ok(None);
         }
         let Some(entry) = self.store.find_any_for(self.project.as_deref(), skill) else {
+            if self.staged.is_some() {
+                return self.conflict(true, format!("Skill '{skill}' no longer exists."));
+            }
             return Err(format!(
                 "Skill '{skill}' not found. Use skills_list to see the available skills."
             ));
@@ -1412,18 +1501,41 @@ impl Planner<'_> {
                 "Skill '{skill}' is in a shared skill folder, which is read-only; it is not changed. Create a skill with the same name in your own library to customize it."
             ));
         }
+        let in_project = Some(entry.is_project());
+        let other = self.staged.is_some_and(|bases| {
+            bases.iter().any(|b| {
+                b.skill == skill
+                    && b.project == self.project
+                    && b.fingerprint.is_some()
+                    && b.in_project.is_some()
+                    && b.in_project != in_project
+            })
+        });
+        if other {
+            return self.conflict(true, another_skill(skill));
+        }
         // Pinned on the bytes, as `check_bases` reads them (a file that isn't UTF-8 is still a
         // file: it must not look absent and be shown as new).
         let bytes = std::fs::read(entry.dir.join(file)).ok();
         let text = bytes
             .as_ref()
             .map(|b| String::from_utf8_lossy(b).into_owned());
-        self.bases.push(FileBase {
+        let base = FileBase {
             skill: skill.to_string(),
             file: file.to_string(),
             fingerprint: bytes.as_deref().map(fingerprint),
             project: self.project.clone(),
-        });
+            in_project,
+        };
+        // A file the item holds no fingerprint of counts as changed: nobody can say it hasn't.
+        let same = |b: &FileBase| {
+            (&b.skill, &b.file, &b.project, &b.fingerprint)
+                == (&base.skill, &base.file, &base.project, &base.fingerprint)
+        };
+        if self.staged.is_some_and(|bases| !bases.iter().any(same)) {
+            self.moved.insert(key.clone());
+        }
+        self.bases.push(base);
         self.files.insert(key, text.clone());
         Ok(text)
     }
@@ -1438,6 +1550,7 @@ impl Planner<'_> {
     /// Replaces a whole file (a full rewrite of SKILL.md, or `write_file`): what the real write
     /// refuses, refused now.
     fn overwrite(&mut self, op: &SkillOp, file: &str, content: &str) -> Result<(), String> {
+        self.whole_file(op, file)?;
         let old = self.current(&op.name, file)?;
         let mut content = content.to_string();
         if file == "SKILL.md" {
@@ -1469,6 +1582,15 @@ impl Planner<'_> {
                     return Err(e);
                 }
                 if self.store.clash_for_create(op).is_some() {
+                    if self.staged.is_some() {
+                        return self.conflict(
+                            false,
+                            format!(
+                                "A skill named '{}' exists now; this one was staged as new.",
+                                op.name
+                            ),
+                        );
+                    }
                     return Err(format!("A skill named '{}' already exists.", op.name));
                 }
                 if op.scope == SkillScope::Project
@@ -1488,6 +1610,7 @@ impl Planner<'_> {
                     file: "SKILL.md".into(),
                     fingerprint: None,
                     project: op.project.clone(),
+                    in_project: Some(op.scope == SkillScope::Project),
                 });
                 let place = match op
                     .category
@@ -1518,10 +1641,34 @@ impl Planner<'_> {
                     }
                 }
                 let Some(text) = self.current(&op.name, &file)? else {
+                    if self.has_moved(&op.name, &file) {
+                        return self
+                            .conflict(true, format!("'{}/{file}' no longer exists.", op.name));
+                    }
                     return Err(format!("File not found: {file}"));
                 };
                 let old = op.old_string.as_deref().unwrap_or_default();
                 let new = op.new_string.as_deref().unwrap_or_default();
+                if self.has_moved(&op.name, &file) {
+                    // Text added next to words that stay ("a" becomes "a, b") finds those words
+                    // again after it went in once.
+                    let twice = exact_occurrences(new, old) > 0 && exact_occurrences(&text, new) > 0;
+                    let why = match exact_occurrences(&text, old) {
+                        1 if twice => Some("the text this change writes is there already"),
+                        1 => None,
+                        0 => Some("the text this change replaces is no longer there"),
+                        _ => Some("the text this change replaces is there more than once now"),
+                    };
+                    if let Some(why) = why {
+                        return self.conflict(
+                            false,
+                            format!(
+                                "'{}/{file}' has changed since this was staged: {why}.",
+                                op.name
+                            ),
+                        );
+                    }
+                }
                 let (updated, _) = replace_in(&text, old, new, op.replace_all)?;
                 if let Some(e) = validate_content_size(&updated, &file) {
                     return Err(e);
@@ -1563,6 +1710,7 @@ impl Planner<'_> {
                 if file == "SKILL.md" {
                     return self.overwrite(op, file, body);
                 }
+                self.whole_file(op, file)?;
                 let old = self.current(&op.name, file)?;
                 if let Some(threat) = scan_text(body, file) {
                     return Err(threat);
@@ -1575,6 +1723,7 @@ impl Planner<'_> {
                 if let Some(e) = validate_file_path(file) {
                     return Err(e);
                 }
+                self.whole_file(op, file)?;
                 let Some(old) = self.current(&op.name, file)? else {
                     return Err(format!("File '{file}' not found in skill '{}'.", op.name));
                 };
@@ -1582,6 +1731,7 @@ impl Planner<'_> {
                 Ok(())
             }
             ARCHIVE_ACTION => {
+                self.whole_file(op, "SKILL.md")?;
                 self.store.check_archive(op)?;
                 let Some(old) = self.current(&op.name, "SKILL.md")? else {
                     return Err(format!("Skill '{}' not found.", op.name));
@@ -1595,6 +1745,7 @@ impl Planner<'_> {
                 Ok(())
             }
             "delete" => {
+                self.whole_file(op, "SKILL.md")?;
                 let Some(old) = self.current(&op.name, "SKILL.md")? else {
                     return Err(format!("Skill '{}' not found.", op.name));
                 };
@@ -1627,8 +1778,25 @@ impl SkillStore {
     /// problem as the message the model would have got, or the diff and bases. The write itself
     /// checks everything again when it is applied ([`Self::apply_staged`]).
     pub fn plan(&self, ops: &[SkillOp]) -> Result<SkillPlan, String> {
+        self.plan_from(ops, None).map_err(|hold| match hold {
+            Hold::Conflict { why, .. } | Hold::Refused(why) => why,
+        })
+    }
+
+    /// Plans a staged batch again on the files as they are now. `bases` are the ones it was staged
+    /// with; a file that is still what they say is planned as it was. On a file that has changed
+    /// since, only what can't undo anybody's newer work goes on: a patch whose old text is there
+    /// exactly once, a new file whose path is still free. Anything else is a [`Hold::Conflict`].
+    ///
+    /// The plan's own bases are the files as they were read here: applying it
+    /// ([`Self::apply_staged`]) writes exactly its diff or nothing.
+    pub fn replan(&self, ops: &[SkillOp], bases: &[FileBase]) -> Result<SkillPlan, Hold> {
+        self.plan_from(ops, Some(bases))
+    }
+
+    fn plan_from(&self, ops: &[SkillOp], staged: Option<&[FileBase]>) -> Result<SkillPlan, Hold> {
         if let Some(error) = self.validate_ops(ops) {
-            return Err(error);
+            return Err(Hold::Refused(error));
         }
         let mut planner = Planner {
             store: self,
@@ -1637,14 +1805,31 @@ impl SkillStore {
             bases: Vec::new(),
             diff: String::new(),
             project: None,
+            staged,
+            moved: Default::default(),
+            conflict: None,
         };
         for (i, op) in ops.iter().enumerate() {
-            planner.step(op).map_err(|e| {
-                format!(
-                    "operations[{i}] ({} on '{}'): {e} Nothing was saved.",
-                    op.action, op.name
-                )
-            })?;
+            let Err(e) = planner.step(op) else { continue };
+            if let Some(hold) = planner.conflict.take() {
+                return Err(hold);
+            }
+            // The words are there, but the changed file no longer passes a check with them in
+            // (its size, its front matter): the change does not fit the new text either.
+            let file = op.file_path.as_deref().unwrap_or("SKILL.md");
+            if planner.has_moved(&op.name, file) {
+                return Err(Hold::Conflict {
+                    why: format!(
+                        "'{}/{file}' has changed since this was staged, and the change no longer fits it: {e}",
+                        op.name
+                    ),
+                    gone: false,
+                });
+            }
+            return Err(Hold::Refused(format!(
+                "operations[{i}] ({} on '{}'): {e} Nothing was saved.",
+                op.action, op.name
+            )));
         }
         Ok(SkillPlan {
             diff: planner.diff,
@@ -1658,7 +1843,9 @@ impl SkillStore {
         for base in bases {
             let entry = self.find_any_for(base.project.as_deref(), &base.skill);
             if base.file == "SKILL.md" && base.fingerprint.is_none() {
-                if entry.is_some() {
+                // (A read-only copy it takes the place of is no clash: `clash_for_create`.)
+                let clash = |e: &SkillEntry| !(e.external && base.in_project == Some(e.is_project()));
+                if entry.as_ref().is_some_and(clash) {
                     return stale(format!(
                         "A skill named '{}' exists now; this one was staged as new.",
                         base.skill
@@ -1669,6 +1856,9 @@ impl SkillStore {
             let Some(entry) = entry else {
                 return stale(format!("Skill '{}' no longer exists.", base.skill));
             };
+            if base.in_project.is_some_and(|was| was != entry.is_project()) {
+                return stale(another_skill(&base.skill));
+            }
             if base.file != "SKILL.md" && validate_file_path(&base.file).is_some() {
                 return stale(format!("'{}' is not a file a skill may hold.", base.file));
             }

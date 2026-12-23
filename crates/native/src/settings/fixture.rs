@@ -501,7 +501,10 @@ impl SettingsApi for FixtureSettings {
             | Op::SkillCreate { .. }
             | Op::SkillEdit { .. }
             | Op::StagedApply { .. }
-            | Op::StagedDiscard { .. } => {
+            | Op::StagedDiscard { .. }
+            | Op::StagedApplyAll(_)
+            | Op::StagedDiscardAll(_)
+            | Op::StagedAdapt { .. } => {
                 return self.athena.lock().unwrap_or_else(|e| e.into_inner()).apply(op);
             }
         }

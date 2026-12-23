@@ -1,6 +1,7 @@
 //! The agent runtime the desktop app talks to: create and open sessions, start a turn and
 //! receive its events, cancel it, list a provider's models.
 
+mod adapt;
 pub mod agent_loop;
 pub mod budget;
 mod commands;
@@ -58,6 +59,7 @@ use parking_lot::Mutex;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
+pub use adapt::AdaptOutcome;
 pub use curator::{CuratorModel, CuratorOutcome};
 pub use athena_tools::{
     ClarifyAnswer, ClarifyOutcome, ClarifyQuestion, ClarifyRequest, ClarifyResponse, ProcessNotice,

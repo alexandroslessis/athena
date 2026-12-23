@@ -867,7 +867,8 @@ The editor agent (`crates/acp`, `athena-acp.exe`, [docs/acp/](acp/README.md)):
   whole conversation, untrusted text included); the curator has its own tools and a clean taint.
   Clean sessions are untouched: same code path, same request counts.
 - **Where.** `staging/<id>.json` in the data folder: `{v, id, kind: memory|skill, op, diff, reason,
-  session_id, sources, created, status: pending|stale, error}`. `v` is the format (1); a file from a
+  session_id, sources, created, status: pending|stale, error}`, and since CP11.18 `adapted` and
+  `already`, written only when set. `v` is the format (1; fields are only added); a file from a
   newer format, a damaged file or one whose `id` isn't its name is skipped and *left on disk*. Ids are
   12 lowercase hex characters (`valid_id` accepts 8 to 32 hex, so no id can be a path or a Windows
   device name). Files are written whole to a temporary file and renamed; at most 200 files (damaged
@@ -886,14 +887,40 @@ The editor agent (`crates/acp`, `athena-acp.exe`, [docs/acp/](acp/README.md)):
 - **`op` is the kind's payload**, so the review and the curator reuse the store: `memory` is `{target,
   operations}` (each patch/remove pinned to the entry it was reviewed against), `skill` is
   `{operations, origin, bases}`. A new kind needs a payload and an arm in `StagingStore::apply`.
+- **The item on disk is what was staged; what the user sees is planned again on the current text**
+  (CP11.18, `staging/rebase.rs`). `StagingStore::refresh` returns a diff and a `Fit`: `AsStaged`,
+  `Updated` (it still fits, the diff is a new one), `Conflict`, `AlreadyThere` or `Refused`. A
+  `patch` on a file that changed goes on only when its old text is there exactly once, letter for
+  letter (none of the loose matching the agent's own patches get); a new file while its path is
+  free; a whole-file rewrite, a removal or an archive of a file that changed is always a conflict.
+  Nothing is written back to the item by a refresh. A name can come to mean another skill (the
+  user's own wins over the repository's): `FileBase::in_project` says which it was, and a change does
+  not follow the name.
+- **Apply takes the diff the user looked at** (`apply_seen`): it plans once more, and a diff that is
+  not the shown one is refused (`NotSeen`) and shown again. `Seen::Exact` is byte for byte.
+  `Seen::Among` is only for the changes of **Apply all**, whose surroundings the earlier ones just
+  moved: the same added and removed lines, **at the lines they were read at** (`staging/together.rs`
+  numbers the lines and replays the diffs applied so far). The same words alone are not enough: an
+  earlier change can write them in another section, and a patch then follows them there. A change in
+  conflict when it was read is never applied by **Apply all**, even when an earlier one clears its
+  way. Don't use `Among` for a single Apply, and don't call the strict `StagingStore::apply` from a
+  screen.
+- **Adapt never writes to a store.** `Runtime::adapt_staged` asks a model once (one repair), and
+  `staging/adapt.rs` checks the answer: only files and entries of the original change, the skill's
+  validators, the threat scan, no secrets. The result takes the original's place as a new item with
+  the *original's* `sources`, `reason`, `session_id` and origin, so what came from untrusted content
+  stays marked. A file the answer leaves out keeps its staged part when that file has not changed,
+  and is asked for when it has: the original goes, so nothing of it may vanish. The staged text and the file are data in that prompt; the user's reading of the new
+  diff is the safeguard, not the prompt.
 - **Apply re-checks everything, and goes through the stores.** Memory: `MemoryStore::apply` (limits,
   threat scan, the pinned entry still there: otherwise the item is `stale`). Skills: a new
   `SkillStore::apply_staged` takes the skills write lock, compares each file the batch was reviewed
   against (`FileBase`: FNV-1a fingerprint of the file at staging, or "must not exist") and then runs
   the ordinary `apply_ops` (validators, threat scan of the whole skill, git commit, index hook). A
   changed file, a deleted or newly created skill make the item stale; any other failure leaves it
-  pending; both keep the item with its `error` and write nothing (the batch is all-or-nothing). A
-  patch is stale when *any* change hit its file, even one elsewhere in it: strict on purpose.
+  pending; both keep the item with its `error` and write nothing (the batch is all-or-nothing). The
+  bases it compares are the ones of the plan just shown, so a file that changes between that plan
+  and the write is still caught.
   Staging a skill batch simulates it first (`SkillStore::plan`: later ops see earlier ones), so most
   mistakes reach the model at once; Apply is still the real check.
 - **The user's Apply is not tainted.** It calls the stores directly (`Runtime::apply_staged`), not a
@@ -909,8 +936,8 @@ The editor agent (`crates/acp`, `athena-acp.exe`, [docs/acp/](acp/README.md)):
   still use the old per-store queues (`pending/memory/`, `skills/.pending/`).
 - **A staged item is attacker-influenced text.** Whatever shows diff, reason, sources and errors must
   render them as plain text (never markup), show the `<U+XXXX>` forms as sent, truncate nothing (the
-  diff box scrolls), show a stale item's reason with Reject only and a failed Apply's message on the
-  card. A new field added to the item must go through the same text path.
+  diff box scrolls), show a stale item's reason without an Apply (Adapt and Discard only) and a failed
+  Apply's message on the card. A new field added to the item must go through the same text path.
 - **Sessions built without a data folder can't stage** (`StagingStore::usable`): a tainted write is
   then refused, never written (fail closed). Only tests build such sessions.
 
@@ -1107,7 +1134,8 @@ The editor agent (`crates/acp`, `athena-acp.exe`, [docs/acp/](acp/README.md)):
 - **The model read the skills minutes before the answer is delivered.** `propose::deliver` compares
   the plan's base fingerprint of every skill the ops touch with the one the job was read with; a
   difference refuses the proposal (never "rebase" the model's text onto the user's edit). After
-  staging, the item's own bases make it stale instead.
+  staging, the item is planned again on the user's text: a patch that still fits goes on under a new
+  diff, a rewritten SKILL.md is a conflict.
 - **A skill with files besides SKILL.md is never archived by a merge**: the model saw only SKILL.md.
   It may be the kept one (the message says so); two such skills in a cluster = no job.
 - **The threshold is 0.35, not "about half"**: Jaccard of shingle sets is `s / (2 - s)` for a shared

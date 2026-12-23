@@ -111,10 +111,60 @@ fn staged(
                 created: THEN_MS,
                 status: "pending",
                 error: None,
+                // "skill: patch release-checklist"
+                skill: match kind {
+                    "skill" => summary.rsplit(' ').next().unwrap_or_default().into(),
+                    _ => String::new(),
+                },
+                project: String::new(),
+                updated: false,
+                adapted: false,
+                already: false,
+                can_adapt: false,
             },
         },
         thread: thread.map(str::to_string),
     }
+}
+
+/// Why the fixture's change in conflict no longer fits.
+pub const CONFLICT: &str = "In 'release-checklist/SKILL.md', the text this change replaces is no longer there.";
+
+fn release_patch(id: &str, line: u32, old: &str, new: &str) -> Staged {
+    let diff = format!(
+        "--- a/release-checklist/SKILL.md\n+++ b/release-checklist/SKILL.md\n@@ -{line},3 +{line},3 @@\n Run the steps **in order**.\n \n-{old}\n+{new}\n"
+    );
+    staged(
+        Queue::Staging,
+        id,
+        "skill",
+        "skill: patch release-checklist",
+        &diff,
+        Some("Port the config loader"),
+    )
+}
+
+/// Three waiting changes of one skill: one as it was staged, one in conflict, and one whose diff
+/// was made again on the current text.
+pub fn one_skill_three_changes() -> Vec<Staged> {
+    let first = release_patch("2a1b2c3d4e5f", 8, "1. Tag the commit.", "1. Tag the commit on main.");
+    let mut conflict = release_patch(
+        "3a1b2c3d4e5f",
+        8,
+        "2. Build it.",
+        "2. Build the installer twice and compare.",
+    );
+    conflict.waiting.item.status = "stale";
+    conflict.waiting.item.error = Some(CONFLICT.into());
+    conflict.waiting.item.can_adapt = true;
+    let mut updated = release_patch(
+        "4a1b2c3d4e5f",
+        16,
+        "See the notes.",
+        "See the notes, then tell the team.",
+    );
+    updated.waiting.item.updated = true;
+    vec![first, conflict, updated]
 }
 
 fn with_sources(mut staged: Staged, sources: &[&str]) -> Staged {
@@ -515,6 +565,46 @@ impl FixtureAthena {
                 self.staged
                     .retain(|s| !(s.waiting.queue == *queue && s.waiting.item.id == *id));
                 return Ok(Done::say("Discarded. Nothing was changed."));
+            }
+            Op::StagedApplyAll(read) => {
+                let same = |s: &Staged, r: &super::data::Read| {
+                    s.waiting.queue == r.queue && s.waiting.item.id == r.id
+                };
+                for (at, seen) in read.iter().enumerate() {
+                    let item = self.staged.iter().find(|s| same(s, seen));
+                    let item = &item.ok_or("One of these changes is gone.")?.waiting.item;
+                    if let Some(why) = item.error.clone().filter(|_| item.status == "stale") {
+                        return Err(match at {
+                            0 => format!("Nothing was applied. {why}"),
+                            _ => format!("Applied the first {at} of {}. {why}", read.len()),
+                        });
+                    }
+                    self.staged.retain(|s| !same(s, seen));
+                }
+                return Ok(Done::say(format!("Applied {} changes.", read.len())));
+            }
+            Op::StagedDiscardAll(items) => {
+                self.staged.retain(|s| {
+                    !items
+                        .iter()
+                        .any(|(queue, id)| s.waiting.queue == *queue && s.waiting.item.id == *id)
+                });
+                return Ok(Done::say(format!(
+                    "Discarded {} changes. Nothing was written.",
+                    items.len()
+                )));
+            }
+            Op::StagedAdapt { queue, id } => {
+                let found = self
+                    .staged
+                    .iter_mut()
+                    .find(|s| s.waiting.queue == *queue && s.waiting.item.id == *id);
+                let item = &mut found.ok_or("That change is gone.")?.waiting.item;
+                item.id = "5a1b2c3d4e5f".into();
+                item.diff = item.diff.replace("-2. Build it.", "-2. Build the installer.");
+                (item.status, item.error) = ("pending", None);
+                (item.adapted, item.can_adapt) = (true, false);
+                return Ok(Done::say("Read the new change, then apply or discard it."));
             }
             _ => return Err("That is not a change of these pages.".into()),
         }

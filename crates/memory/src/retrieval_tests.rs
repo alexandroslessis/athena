@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 
 use crate::retrieval::{HitRef, STALE_DAYS};
 use crate::store::{MemoryConfig, MemoryStore, Target, TurnFailures};
+use crate::tiers::Tier;
 
 const A: &str = "project:c:/work/repo-a";
 const B: &str = "project:c:/work/repo-b";
@@ -381,4 +382,35 @@ fn a_demotion_rechecks_that_the_entry_is_still_there_and_still_passes_the_scan()
         .unwrap_err();
     assert!(!refused.1, "{refused:?}");
     assert_eq!(store.entries(Target::Memory).len(), 2);
+}
+
+// ---- what an entry became -------------------------------------------------------------------
+
+#[test]
+fn a_patched_entry_is_followed_to_the_one_that_is_live_now() {
+    let (_dir, store) = store();
+    let patch = |scope: Option<&str>, tier: &str, old: &str, new: &str| {
+        let done = store.tool_in(
+            &json!({"target": "memory", "operations": [{"action": "patch", "tier": tier, "old_text": old, "content": new}]}),
+            &mut TurnFailures::default(),
+            scope,
+        );
+        assert_eq!(done["success"], true, "{done}");
+    };
+    for (scope, name, tier) in [(None, "core", Tier::Core), (Some(A), "project", Tier::Project)] {
+        put(&store, scope, name, "Builds with make on Linux");
+        let now = |text: &str| store.entry_successor(Target::Memory, tier, scope, text);
+        assert_eq!(now("Builds with make on Linux"), None, "{name}: live itself");
+        patch(scope, name, "make", "ninja");
+        patch(scope, name, "Linux", "Windows");
+        assert_eq!(now("Builds with make on Linux").as_deref(), Some("Builds with ninja on Windows"));
+        assert_eq!(now("Builds with ninja on Linux").as_deref(), Some("Builds with ninja on Windows"));
+        assert_eq!(now("never stored"), None);
+        // Another store's entry of the same text is another entry.
+        assert_eq!(store.entry_successor(Target::User, tier, scope, "Builds with make on Linux"), None);
+        assert_eq!(store.entry_successor(Target::Memory, Tier::Project, Some(B), "Builds with make on Linux"), None);
+    }
+    // Removed, or rewritten by the user: nothing it became.
+    store.edit_entry(Target::Memory, "Builds with ninja on Windows", Some("Builds with cargo"));
+    assert_eq!(store.entry_successor(Target::Memory, Tier::Core, None, "Builds with make on Linux"), None);
 }

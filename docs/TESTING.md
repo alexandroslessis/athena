@@ -492,6 +492,13 @@ scan, staged writes applied / discarded / refused when stale, the `write_approva
 tested in `athena_core` (`memory.rs`, `skills.rs`). Stories: `athena-memory`, `athena-skills`, `athena-staging`,
 `athena-learned`.
 
+**Staged changes that survive each other (CP11.18).** `athena_tools` `staging/rebase_tests.rs` (two patches of one file in both orders,
+overlapping ones, a rewrite then a patch, a file deleted since, the diff that was seen, memory entries reworded), `staging/together_tests.rs` (**Apply all**: the same change at the same lines, or not) and
+`staging/adapt_tests.rs` (what an answer may touch, taint kept, an older item file opens); `athena_runtime` `tests/turns.rs`, "CP11.18:
+Adapt" (a good answer, an unusable one with its repair, a failed request); `athena_core` `staging_tests.rs` (the list, **Apply all** with
+a conflict in the middle, Adapt with either model); `settings/athena/tests.rs` (the group, no Apply for a conflict, the adapted
+change's diff opens).
+
 **The Files tab.** `panel/files_tests.rs` drives the workspace over the fixture backend's *virtual* project
 (`panel/fixture_files.rs`: a Rust-ish project with an ignored `target/`, a credentials file, a link that leaves the
 project, a binary, a picture, an SVG, a non-UTF-8 file, a file claimed to be 34 MB) and, where `.gitignore` files or the

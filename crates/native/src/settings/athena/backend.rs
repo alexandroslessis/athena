@@ -197,6 +197,18 @@ impl CoreSettings {
                     .map_err(|f| f.message().to_string())?;
                 Ok(Done::say("Discarded. Nothing was changed."))
             }
+            Op::StagedApplyAll(read) => staging::apply_all(runtime, read)
+                .map(Done::say)
+                .map_err(|f| f.message().to_string()),
+            Op::StagedDiscardAll(items) => Ok(Done::say(match staging::discard_all(runtime, items) {
+                1 => "Discarded 1 change. Nothing was written.".to_string(),
+                n => format!("Discarded {n} changes. Nothing was written."),
+            })),
+            Op::StagedAdapt { queue, id } => core
+                .handle()
+                .block_on(staging::adapt_waiting(runtime, core.data_dir(), *queue, id))
+                .map(Done::say)
+                .map_err(|f| f.message().to_string()),
             _ => Err("That is not a change of these pages.".into()),
         }
     }

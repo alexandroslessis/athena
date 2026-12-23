@@ -9,7 +9,8 @@
 //! Phase 7 (the review) and Phase 8 (the curator's merges and skill patches) put their writes here
 //! too, through [`StagingStore::stage_memory_ops`] and [`StagingStore::stage_skill_ops`].
 //!
-//! **An item** is `{ v, id, kind, op, diff, reason, session_id, sources, created, status, error }`:
+//! **An item** is `{ v, id, kind, op, diff, reason, session_id, sources, created, status, error,
+//! adapted, already }`:
 //! - `v`: the format version ([`FORMAT`]); a file written by a newer version is left alone.
 //! - `kind`: `memory` or `skill`; `op` is that kind's payload: `{target, operations}` (the
 //!   `memory` tool's operations, each patch/remove pinned to the entry it was reviewed against) or
@@ -20,13 +21,24 @@
 //!   a session does not drop what it staged).
 //! - `status` is `pending`, or `stale` when the last apply found that what the write was reviewed
 //!   against has changed; `error` is why the last apply failed.
+//! - `adapted` (absent: no): a model rewrote it for a text that had changed (`staging/adapt.rs`);
+//!   `already` (absent: no): the text a model found to say this already.
+//!
+//! The format only grows by fields that may be absent: an item staged by an older version opens
+//! here, and one staged here opens in an older version, which ignores what it doesn't know. (So no
+//! new `status` either: an older version could not read the item at all.)
+//!
+//! **When the text has changed since**, a write goes on where it still fits, shown as a new diff
+//! (`staging/rebase.rs`: [`StagingStore::refresh`] for the page, [`StagingStore::apply_seen`] for
+//! its Apply); a real conflict can be adapted by a model into a new item (`staging/adapt.rs`).
 //!
 //! **Applying re-checks everything**, because the world may have changed since: it goes through the
 //! same store methods as a direct write (the memory limits and threat scan, the skill validators,
 //! the threat scan of every file, the git commit and the local-index hook), after a check that the
 //! entries and files it was made against are unchanged (pinned memory entries; [`FileBase`]
 //! fingerprints for skills). A write that fails stays in the list with its error, never half
-//! applied, and never replaces newer content silently. The user's own Apply doesn't go through the
+//! applied, and never replaces newer content silently. [`StagingStore::apply`] is the strict form,
+//! for code that applies an item as it was staged. The user's own Apply doesn't go through the
 //! tools, so taint doesn't stage it again.
 //!
 //! Files are written whole to a temporary file and renamed into place; a file that can't be read
@@ -38,6 +50,10 @@
 //!
 //! (its `write_approval` queues, kept as they are in the stores, are per store and
 //! switched on by a setting).
+
+pub mod adapt;
+pub mod rebase;
+mod together;
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -128,6 +144,12 @@ pub struct StagedItem {
     pub status: Status,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// A model rewrote the change for a text that had changed since it was staged.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub adapted: bool,
+    /// The text (a fingerprint of it) that a model found to say this already.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub already: Option<String>,
 }
 
 fn first_format() -> u32 {
@@ -167,6 +189,15 @@ impl StagedItem {
     /// One line for a list: what the write does.
     pub fn summary(&self) -> String {
         display_line(&self.raw_summary())
+    }
+
+    /// A skill write's first operation: what it changes (a merge: the skill that is kept). `None`
+    /// for a memory write.
+    pub fn first_skill_op(&self) -> Option<SkillOp> {
+        let payload: SkillPayload = (self.kind == Kind::Skill)
+            .then(|| serde_json::from_value(self.op.clone()).ok())
+            .flatten()?;
+        payload.operations.into_iter().next()
     }
 
     fn raw_summary(&self) -> String {
@@ -377,6 +408,8 @@ impl StagingStore {
             created: chrono::Utc::now().timestamp_millis(),
             status: Status::Pending,
             error: None,
+            adapted: false,
+            already: None,
         };
         self.write(&item)?;
         Ok((item, true))
@@ -394,7 +427,7 @@ impl StagingStore {
     /// like a direct one and checks everything again; on failure the item stays with the reason.
     pub fn apply(&self, id: &str, memory: &MemoryStore, skills: &SkillStore) -> Applied {
         let _guard = lock();
-        let Some(mut item) = self.get(id) else {
+        let Some(item) = self.get(id) else {
             return Applied::Missing;
         };
         let outcome = match item.kind {
@@ -403,19 +436,11 @@ impl StagingStore {
         };
         match outcome {
             Ok(message) => {
-                if let Err(e) = std::fs::remove_file(self.path(id)) {
-                    tracing::warn!("applied staged item {id} but could not remove it: {e}");
-                }
+                self.applied(id);
                 Applied::Done(message)
             }
             Err((error, stale)) => {
-                item.error = Some(error.clone());
-                if stale {
-                    item.status = Status::Stale;
-                }
-                if let Err(e) = self.write(&item) {
-                    tracing::warn!("could not record why staged item {id} failed: {e}");
-                }
+                self.record_failure(item, &error, stale);
                 Applied::Failed { error, stale }
             }
         }
@@ -697,6 +722,10 @@ type Failure = (String, bool);
 fn apply_memory(memory: &MemoryStore, op: &Value) -> Result<String, Failure> {
     let payload: MemoryPayload = serde_json::from_value(op.clone())
         .map_err(|e| (format!("This staged item is damaged: {e}."), false))?;
+    write_memory(memory, &payload)
+}
+
+fn write_memory(memory: &MemoryStore, payload: &MemoryPayload) -> Result<String, Failure> {
     if !memory.enabled(payload.target) {
         return Err((
             format!(
@@ -735,18 +764,19 @@ fn apply_skill(skills: &SkillStore, op: &Value) -> Result<String, Failure> {
         .map_err(|e| (format!("This staged item is damaged: {e}."), false))?;
     match skills.apply_staged(&payload.operations, payload.origin, &payload.bases) {
         Err(StagedSkillError::Stale(message)) => Err((message, true)),
-        Ok(result) if result["success"] == json!(true) => Ok(result["message"]
+        Ok(result) => skill_result(&result),
+    }
+}
+
+fn skill_result(result: &Value) -> Result<String, Failure> {
+    if result["success"] == json!(true) {
+        return Ok(result["message"]
             .as_str()
             .unwrap_or("Skill changes saved.")
-            .to_string()),
-        Ok(result) => Err((
-            result["error"]
-                .as_str()
-                .unwrap_or("The write failed.")
-                .to_string(),
-            false,
-        )),
+            .to_string());
     }
+    let error = result["error"].as_str().unwrap_or("The write failed.");
+    Err((error.to_string(), false))
 }
 
 #[cfg(test)]

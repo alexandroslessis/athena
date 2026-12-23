@@ -30,7 +30,7 @@ use athena_core::toolsets::Toolset;
 use athena_core::usage::UsageReport;
 use serde_json::Value;
 
-use super::athena::data::{EntryRef, Learned, Overview, Queue, SkillDetail, SkillsData, Staged};
+use super::athena::data::{EntryRef, Learned, Overview, Queue, Read, SkillDetail, SkillsData, Staged};
 
 pub use crate::model::update::UpdateProgress;
 pub use athena_core::update::{Check as UpdateCheck, Release as UpdateRelease};
@@ -281,6 +281,13 @@ pub enum Op {
         seen_diff: String,
     },
     StagedDiscard { queue: Queue, id: String },
+    /// Applies the changes of one skill, in order, each with the diff the user looked at; stops
+    /// at the first that does not go in and says what was applied.
+    StagedApplyAll(Vec<Read>),
+    StagedDiscardAll(Vec<(Queue, String)>),
+    /// Has a model fit a waiting write in conflict to the current text: a new waiting write takes
+    /// its place. One model request (two at the worst), so it can take a while.
+    StagedAdapt { queue: Queue, id: String },
 }
 
 /// A folder of the app the screens can open.

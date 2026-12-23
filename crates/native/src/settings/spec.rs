@@ -439,6 +439,9 @@ pub enum Press {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RowState {
     Saving,
+    /// Something slower than a save (a model request), said in these words; the row's buttons
+    /// wait for it.
+    Working(&'static str),
     /// Done; the text is what the core said (empty: just "Saved").
     Saved(String),
     /// The core refused it (its text): nothing changed.

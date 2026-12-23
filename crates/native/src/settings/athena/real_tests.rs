@@ -335,6 +335,55 @@ fn staged_writes_apply_discard_and_are_refused_when_stale() {
 }
 
 #[test]
+fn staged_changes_of_one_skill_apply_together_from_the_diffs_that_were_listed() {
+    let w = world();
+    let runtime = w.core.runtime();
+    let text = skill_md("steps", "First.\nSecond.\nThird.");
+    w.api
+        .apply(&Op::SkillCreate { name: "steps".into(), category: String::new(), content: text })
+        .unwrap();
+    let patch = |old: &str, new: &str| {
+        let reply = runtime.staging().stage_skill_call(
+            &runtime.skills(),
+            &json!({"operations": [{"action": "patch", "name": "steps", "old_string": old, "new_string": new}]}),
+            athena_tools::WriteOrigin::Foreground,
+            &meta(),
+        );
+        assert_eq!(reply["success"], true, "{reply}");
+        std::thread::sleep(std::time::Duration::from_millis(3));
+    };
+    patch("First.", "One.");
+    patch("First.", "The first.");
+    patch("Third.", "Three.");
+    let read = |items: &[Staged]| {
+        Op::StagedApplyAll(
+            items
+                .iter()
+                .map(|s| super::data::Read {
+                    queue: s.waiting.queue,
+                    id: s.waiting.item.id.clone(),
+                    diff: s.waiting.item.diff.clone(),
+                })
+                .collect(),
+        )
+    };
+    let why = w.api.apply(&read(&w.staged())).unwrap_err();
+    assert!(why.starts_with("Applied the first of 3."), "{why}");
+    let left = w.staged();
+    assert_eq!(left.len(), 2);
+    assert!(left[0].waiting.item.can_adapt && left[1].waiting.item.updated, "{left:#?}");
+    // No model is set up here: Adapt says so and the change stays.
+    let (queue, id) = (left[0].waiting.queue, left[0].waiting.item.id.clone());
+    let why = w.api.apply(&Op::StagedAdapt { queue, id: id.clone() }).unwrap_err();
+    assert!(why.contains("No model is set up"), "{why}");
+    w.api.apply(&Op::StagedDiscardAll(vec![(queue, id)])).unwrap();
+    w.api.apply(&read(&w.staged())).unwrap();
+    let now = w.api.skill("steps").unwrap().content;
+    assert!(now.contains("One.") && now.contains("Second.") && now.contains("Three."), "{now}");
+    assert!(w.staged().is_empty());
+}
+
+#[test]
 fn the_approval_queues_are_listed_applied_and_discarded() {
     let w = world();
     let runtime = w.core.runtime();

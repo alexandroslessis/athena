@@ -685,6 +685,7 @@ pub fn edit_seen(
         file: "SKILL.md".into(),
         fingerprint: Some(athena_tools::skill_manage::fingerprint(&bytes)),
         project: None,
+        in_project: None,
     };
     let op = SkillOp {
         action: "edit".into(),

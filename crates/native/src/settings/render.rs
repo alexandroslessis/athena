@@ -924,6 +924,7 @@ impl SettingsView {
         };
         let status = match &state {
             Some(RowState::Saving) => Some(("Saving…".to_string(), palette.muted_foreground)),
+            Some(RowState::Working(what)) => Some((what.to_string(), palette.muted_foreground)),
             Some(RowState::Saved(message)) if message.is_empty() => Some(("Saved".to_string(), palette.success)),
             Some(RowState::Saved(message)) => Some((message.clone(), palette.success)),
             Some(RowState::Failed(why)) => Some((why.clone(), palette.error)),

@@ -15,7 +15,7 @@ use athena_tools::SkillStore;
 use athena_tools::curator::{ARCHIVE_AFTER_DAYS, INTERVAL_HOURS, MIN_IDLE_HOURS, STALE_AFTER_DAYS};
 
 use crate::events::{CoreEvent, EventBus};
-use crate::providers::Settings;
+use crate::providers::{ModelChoice, Settings};
 
 /// The curator's action name, as the (`curator-run`).
 pub const CURATOR_RUN: &str = "curator-run";
@@ -137,15 +137,23 @@ pub fn curator_model(runtime: &Runtime, data_dir: &Path) -> Option<CuratorModel>
         return None;
     }
     let settings = Settings::load(data_dir);
-    let chosen = settings
-        .aux_models
-        .curator
-        .as_ref()
-        .or(settings.aux_models.review.as_ref())
-        .and_then(|choice| {
-            let provider = settings.provider(&choice.provider)?;
-            Some((provider, choice.model.clone(), choice.effort.clone()))
-        });
+    let aux = &settings.aux_models;
+    side_model(&settings, aux.curator.as_ref().or(aux.review.as_ref()))
+}
+
+/// The model that fits a waiting change to a changed text (`staging::adapt_waiting`): the
+/// background review's if one is chosen, else the main model. `None` when neither is set up.
+pub(crate) fn adapt_model(data_dir: &Path) -> Option<CuratorModel> {
+    let settings = Settings::load(data_dir);
+    side_model(&settings, settings.aux_models.review.as_ref())
+}
+
+/// The chosen side-job model, else the main one.
+fn side_model(settings: &Settings, choice: Option<&ModelChoice>) -> Option<CuratorModel> {
+    let chosen = choice.and_then(|choice| {
+        let provider = settings.provider(&choice.provider)?;
+        Some((provider, choice.model.clone(), choice.effort.clone()))
+    });
     let (provider, model, effort) = match chosen {
         Some(chosen) => chosen,
         None => (settings.active()?, settings.model.clone()?, None),
@@ -153,7 +161,7 @@ pub fn curator_model(runtime: &Runtime, data_dir: &Path) -> Option<CuratorModel>
     if !provider.ready() || model.trim().is_empty() {
         return None;
     }
-    // The window the user set (the model's own, else the endpoint's); the curator runs
+    // The window the user set (the model's own, else the endpoint's); a side job runs
     // without asking the endpoint.
     let context_length = provider.window_setting(&model);
     Some(CuratorModel {

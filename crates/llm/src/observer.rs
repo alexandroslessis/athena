@@ -43,10 +43,12 @@ pub enum Purpose {
     Delegate,
     /// `/btw` side questions.
     Btw,
+    /// Fitting a staged change to a text that has changed since (the user pressed Adapt).
+    Adapt,
 }
 
 impl Purpose {
-    pub const ALL: [Purpose; 8] = [
+    pub const ALL: [Purpose; 9] = [
         Purpose::Main,
         Purpose::Review,
         Purpose::Curator,
@@ -55,6 +57,7 @@ impl Purpose {
         Purpose::Compress,
         Purpose::Delegate,
         Purpose::Btw,
+        Purpose::Adapt,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -67,6 +70,7 @@ impl Purpose {
             Purpose::Compress => "compress",
             Purpose::Delegate => "delegate",
             Purpose::Btw => "btw",
+            Purpose::Adapt => "adapt",
         }
     }
 

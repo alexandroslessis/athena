@@ -13,6 +13,7 @@ use super::super::spec::{Block, Control, Press, RowSpec, RowState};
 use super::super::tests::{LARGE, MEDIUM, Rig, SMALL, rig};
 use super::super::Section;
 use super::data::{EntryRef, Queue};
+use super::fixture::one_skill_three_changes;
 use super::{Editing, pages};
 use crate::design::toast::ToastSpec;
 use crate::thread::OpenScreen;
@@ -548,8 +549,121 @@ fn a_single_waiting_item_opens_itself_and_a_stale_one_says_so() {
     let id = "staged:staging:0a1b2c3d4e5f";
     assert!(rig.has(&format!("block:{id}:0")));
     let row = rig.row_of(Section::Staging, id).unwrap();
-    assert!(row.badges.iter().any(|(b, _)| b == "Stale"));
+    assert!(row.badges.iter().any(|(b, _)| b == "Conflict"));
     assert!(row.note.unwrap().contains("changed since"));
+}
+
+const SAME_SKILL: &str = "staged-skill:release-checklist";
+
+fn buttons(row: &RowSpec) -> Vec<String> {
+    match &row.control {
+        Control::Buttons(buttons) => buttons.iter().map(|b| b.id.clone()).collect(),
+        _ => Vec::new(),
+    }
+}
+
+#[test]
+fn changes_of_one_skill_are_together_and_apply_all_waits_for_every_diff() {
+    for size in [SMALL, MEDIUM, LARGE] {
+        let mut rig = rig(size);
+        rig.fixture().update_reference(|h| h.staged.extend(one_skill_three_changes()));
+        rig.show(Section::Staging);
+        let ids = ["2a1b2c3d4e5f", "3a1b2c3d4e5f", "4a1b2c3d4e5f"].map(|id| format!("staged:staging:{id}"));
+        let group = rig.row_of(Section::Staging, SAME_SKILL).unwrap();
+        assert_eq!(group.children.iter().map(|c| c.id.clone()).collect::<Vec<_>>(), ids);
+        assert_eq!(buttons(&group), ["review", "discard"]);
+        rig.button(SAME_SKILL, "apply");
+        rig.button(&ids[0], "review");
+        rig.button(SAME_SKILL, "apply");
+        assert!(rig.fixture().ops().is_empty(), "nothing applies unseen");
+        rig.button(SAME_SKILL, "review");
+        let group = rig.row_of(Section::Staging, SAME_SKILL).unwrap();
+        assert_eq!(buttons(&group), ["apply", "discard", "hide"]);
+        let layout = rig.layout();
+        let mut check = layout.check();
+        for id in &ids {
+            check
+                .inside(&format!("row:{id}"), &format!("row:{SAME_SKILL}"))
+                .inside(&format!("diff:block:{id}:0"), &format!("row:{id}"));
+        }
+        check.assert();
+    }
+}
+
+#[test]
+fn apply_all_sends_the_diffs_in_order_and_says_where_it_stopped() {
+    let mut rig = rig(MEDIUM);
+    rig.fixture().update_reference(|h| h.staged = one_skill_three_changes());
+    rig.show(Section::Staging);
+    rig.button(SAME_SKILL, "review");
+    rig.button(SAME_SKILL, "apply");
+    let sent = match rig.fixture().ops().last() {
+        Some(Op::StagedApplyAll(read)) => read.clone(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(sent.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["2a1b2c3d4e5f", "3a1b2c3d4e5f", "4a1b2c3d4e5f"]);
+    assert!(sent[0].diff.contains("+1. Tag the commit on main."));
+    assert!(matches!(rig.state_of(SAME_SKILL), Some(RowState::Failed(why)) if why.starts_with("Applied the first 1 of 3.")));
+    assert!(rig.has(&format!("status:{SAME_SKILL}")));
+    let group = rig.row_of(Section::Staging, SAME_SKILL).unwrap();
+    assert_eq!(group.children.len(), 2);
+    // Down to one, the row that says how it went is still there.
+    rig.button("staged:staging:3a1b2c3d4e5f", "discard");
+    rig.accept();
+    assert_eq!(rig.row_of(Section::Staging, SAME_SKILL).unwrap().children.len(), 1);
+    rig.button(SAME_SKILL, "discard");
+    assert_eq!(rig.question().as_deref(), Some("Discard this change?"));
+    rig.accept();
+    assert!(matches!(rig.fixture().ops().last(), Some(Op::StagedDiscardAll(items)) if items.len() == 1));
+    assert!(rig.has("empty:staged"));
+}
+
+#[test]
+fn a_conflict_offers_adapt_and_the_adapted_change_is_read_before_it_applies() {
+    let mut rig = rig(MEDIUM);
+    rig.fixture().update_reference(|h| h.staged = vec![one_skill_three_changes().remove(1)]);
+    rig.show(Section::Staging);
+    let old = "staged:staging:3a1b2c3d4e5f";
+    let row = rig.row_of(Section::Staging, old).unwrap();
+    assert_eq!(buttons(&row), ["adapt", "discard", "hide"], "no apply for a conflict");
+    assert!(row.note.unwrap().contains("no longer there"));
+    // A failure stays under the row.
+    rig.fixture().fail_next(Some("The request failed."));
+    rig.button(old, "adapt");
+    assert!(matches!(rig.state_of(old), Some(RowState::Failed(why)) if why == "The request failed."));
+    rig.button(old, "adapt");
+    let new = "staged:staging:5a1b2c3d4e5f";
+    assert!(!rig.has(&format!("row:{old}")));
+    assert!(rig.has(&format!("block:{new}:0")), "its diff is open");
+    let row = rig.row_of(Section::Staging, new).unwrap();
+    assert_eq!(buttons(&row), ["apply", "discard", "hide"]);
+    assert!(row.badges.iter().any(|(b, _)| b == "Adapted"));
+    assert!(rig.toasts().iter().any(|t| t.title == "Adapt finished"));
+    assert!(!rig.fixture().ops().iter().any(|op| matches!(op, Op::StagedApply { .. })));
+}
+
+#[test]
+fn an_updated_change_says_so_and_one_that_is_there_already_can_only_go() {
+    let mut rig = rig(MEDIUM);
+    rig.fixture().update_reference(|h| h.staged = vec![one_skill_three_changes().remove(2)]);
+    rig.show(Section::Staging);
+    let id = "staged:staging:4a1b2c3d4e5f";
+    let row = rig.row_of(Section::Staging, id).unwrap();
+    assert_eq!(row.note.as_deref(), Some("Updated to the current text."));
+    assert_eq!(buttons(&row), ["apply", "discard", "hide"]);
+    rig.with(|v, _, cx| {
+        v.show_reference(
+            |h| {
+                let Some(Ok(items)) = &mut h.staged else { panic!() };
+                let item = &mut items[0].waiting.item;
+                (item.status, item.already, item.updated) = ("stale", true, false);
+            },
+            cx,
+        )
+    });
+    let row = rig.row_of(Section::Staging, id).unwrap();
+    assert_eq!(buttons(&row), ["discard", "hide"]);
+    assert!(row.note.unwrap().contains("already says this"));
 }
 
 #[test]

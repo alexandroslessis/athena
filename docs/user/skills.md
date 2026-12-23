@@ -133,5 +133,12 @@ If Athena runs with another data folder (`ATHENA_HOME`), it looks in no home fol
   write while **Settings ▸ Maintenance ▸ Memory ▸ Ask before it saves** is on. Each says in one line
   what was read (files by name, web addresses by host; hover to see them whole), the thread and the
   age, and shows its diff, with **Apply** and **Discard**.
+  - When the text changed since, a change that still fits says "Updated to the current text" and
+    shows a new diff. Only the diff you see is applied.
+  - A change that no longer fits is marked **Conflict**. **Adapt** has a model fit it to the current
+    text (one request, two at most, to the **Background review** model of **Settings ▸ Models**). The
+    new change waits there with its own diff; nothing is applied until you press **Apply**.
+  - Changes to the same skill are together. **Review all** opens their diffs, then **Apply all**
+    applies them in order and stops at the first that does not fit, and **Discard all** drops them.
 - **Settings ▸ Review results** shows what the background reviews learned since Athena started, the
   learned skills, and the history of skill changes.

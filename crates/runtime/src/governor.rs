@@ -6,7 +6,7 @@
 //! conversation. With no limit known (not set in Settings and none learned from a 429) it allows
 //! everything.
 //!
-//! | requests left | main turn | `btw`, `compress` | `delegate`, `approval` | `review`, `curator`, `title` |
+//! | requests left | main turn | `btw`, `compress` | `delegate`, `approval`, `adapt` | `review`, `curator`, `title` |
 //! |---|---|---|---|---|
 //! | 20% or more | allowed | allowed | allowed | allowed |
 //! | under 20% | allowed | allowed | allowed | denied (deferred) |
@@ -57,7 +57,7 @@ pub fn decide(usage: &Usage, purpose: Purpose, provider: &str) -> Verdict {
         ));
     }
     let background = matches!(purpose, Purpose::Review | Purpose::Curator | Purpose::Title);
-    let optional = background || matches!(purpose, Purpose::Delegate | Purpose::Approval);
+    let optional = background || matches!(purpose, Purpose::Delegate | Purpose::Approval | Purpose::Adapt);
     if under(CRITICAL_PERCENT) {
         if optional {
             return Verdict::Deny(format!(
@@ -175,6 +175,7 @@ mod tests {
             Purpose::Approval,
             Purpose::Compress,
             Purpose::Btw,
+            Purpose::Adapt,
         ] {
             assert_eq!(verdict_for(&list, purpose), Verdict::Allow, "{purpose:?}");
         }
@@ -190,7 +191,8 @@ mod tests {
                 Purpose::Curator,
                 Purpose::Title,
                 Purpose::Approval,
-                Purpose::Delegate
+                Purpose::Delegate,
+                Purpose::Adapt
             ]
         );
         let main = verdict_for(&list, Purpose::Main);

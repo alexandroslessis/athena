@@ -928,6 +928,75 @@ pub fn staged_line(item: &Item, thread: Option<&str>, now_ms: i64) -> String {
     about.join(" · ")
 }
 
+/// Where a staged write stands against the text as it is now.
+fn staged_note(item: &Item) -> Option<String> {
+    if item.already {
+        return Some("The current text already says this. Discard it if you agree.".into());
+    }
+    if item.status == "stale" {
+        let why = item.error.as_deref().unwrap_or("The text has changed since this was staged.");
+        return Some(if item.can_adapt {
+            format!("{why} Adapt has a model fit it to the current text, for you to read again.")
+        } else {
+            why.to_string()
+        });
+    }
+    let mut said = Vec::new();
+    if item.updated {
+        said.push("Updated to the current text.".to_string());
+    }
+    if item.adapted {
+        said.push("Written by a model to fit the current text.".to_string());
+    }
+    if let Some(error) = &item.error {
+        said.push(format!("It could not be applied: {error}"));
+    }
+    (!said.is_empty()).then(|| said.join(" "))
+}
+
+/// The row id of the skill whose changes a staged write is drawn with; `None` for memory.
+pub fn staged_group(staged: &Staged) -> Option<String> {
+    let item = &staged.waiting.item;
+    match (item.skill.as_str(), item.project.as_str()) {
+        ("", _) => None,
+        (skill, "") => Some(format!("staged-skill:{skill}")),
+        (skill, project) => Some(format!("staged-skill:{skill}@{project}")),
+    }
+}
+
+/// The waiting changes of one skill under one row, in the order they are applied.
+fn staged_skill(ctx: &Ctx, id: &str, items: &[&Staged]) -> RowSpec {
+    let first = &items[0].waiting.item;
+    let all_open = items
+        .iter()
+        .all(|s| ctx.athena.open_staged.contains(&staged_id(s)));
+    let count = match items.len() {
+        1 => "1 change left".to_string(),
+        n => format!("{n} changes to this skill, oldest first"),
+    };
+    let row = RowSpec::new(id, display_line(&first.skill))
+        .badge("Skill", Tone::Neutral)
+        .describe(if first.project.is_empty() {
+            count
+        } else {
+            format!("{count} · {}", first.project)
+        })
+        .children(items.iter().map(|s| staged_row(ctx, s)).collect());
+    // Everything is applied under its diff, together as one by one.
+    row.buttons(if all_open {
+        vec![
+            button("apply", "Apply all", Look::Primary),
+            button("discard", "Discard all", Look::Danger),
+            button("hide", "Hide all", Look::Ghost),
+        ]
+    } else {
+        vec![
+            button("review", "Review all", Look::Outline),
+            button("discard", "Discard all", Look::Danger),
+        ]
+    })
+}
+
 fn staged_row(ctx: &Ctx, staged: &Staged) -> RowSpec {
     let id = staged_id(staged);
     let item = &staged.waiting.item;
@@ -945,26 +1014,52 @@ fn staged_row(ctx: &Ctx, staged: &Staged) -> RowSpec {
     if !item.sources.is_empty() {
         row = row.description_tip(item.sources.join("\n"));
     }
-    if item.status == "stale" {
-        row = row.badge("Stale", Tone::Warn);
+    if item.adapted {
+        row = row.badge("Adapted", Tone::Neutral);
     }
-    if let Some(error) = &item.error {
-        row = row.note(format!("It could not be applied: {error}"));
+    let conflict = item.status == "stale";
+    if item.already {
+        row = row.badge("Already there", Tone::Good);
+    } else if conflict {
+        row = row.badge("Conflict", Tone::Warn);
+    }
+    if let Some(note) = staged_note(item) {
+        row = row.note(note);
     }
     if open {
-        row.buttons(vec![
-            button("apply", "Apply", Look::Primary),
-            button("discard", "Discard", Look::Danger),
-            button("hide", "Hide", Look::Ghost),
-        ])
-        .block(Block::Diff(ctx.athena.diff_of(&id, &item.diff)))
+        // What is in conflict can't be applied as it is: there is no button that would.
+        let mut buttons = Vec::new();
+        if item.can_adapt {
+            buttons.push(button("adapt", "Adapt", Look::Primary));
+        } else if !conflict {
+            buttons.push(button("apply", "Apply", Look::Primary));
+        }
+        buttons.push(button("discard", "Discard", Look::Danger));
+        buttons.push(button("hide", "Hide", Look::Ghost));
+        row.buttons(buttons)
+            .block(Block::Diff(ctx.athena.diff_of(&id, &item.diff)))
     } else {
         row.buttons(vec![button("review", "Review", Look::Outline)])
     }
 }
 
 fn staging_page(ctx: &Ctx, items: &[Staged]) -> Vec<GroupSpec> {
-    let rows: Vec<RowSpec> = items.iter().map(|s| staged_row(ctx, s)).collect();
+    let mut rows: Vec<RowSpec> = Vec::new();
+    for staged in items {
+        let group = staged_group(staged).filter(|id| ctx.athena.grouped.contains(id));
+        match group {
+            None => rows.push(staged_row(ctx, staged)),
+            // At the place of its oldest change.
+            Some(id) if rows.iter().all(|r| r.id != id) => {
+                let same: Vec<&Staged> = items
+                    .iter()
+                    .filter(|s| staged_group(s).as_deref() == Some(id.as_str()))
+                    .collect();
+                rows.push(staged_skill(ctx, &id, &same));
+            }
+            Some(_) => {}
+        }
+    }
     let mut groups = vec![
         GroupSpec::new(
             "staged",

@@ -166,9 +166,9 @@ is not available from Zed or t3code yet.
 **Settings ▸ Models** also has:
 
 - **Side jobs:** the models for **Compression** (summarising a long conversation), **Approvals**
-  (judging risky commands in the Auto mode), **Thread titles** and **Background review**. "Same as
-  the default model" unless you pick another, for example a small, cheap one. **Reset all** puts
-  them all back.
+  (judging risky commands in the Auto mode), **Thread titles** and **Background review** (also used by
+  **Adapt** in **Settings ▸ Staging**). "Same as the default model" unless you pick another, for
+  example a small, cheap one. **Reset all** puts them all back.
 - **Fallbacks:** when the default endpoint cannot answer (its daily quota is used up, it is down,
   or it lacks the model), the request moves to the next fallback, in order. Note that each fallback
   receives your conversation when that happens.

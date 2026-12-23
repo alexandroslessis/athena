@@ -36,9 +36,9 @@ use crate::thread::diff::Diff;
 use gpui_kit::{App, AppContext as _, Context, PathPromptOptions, Window};
 
 use super::api::Op;
-use super::spec::Press;
+use super::spec::{Press, RowState};
 use super::{Confirm, Section, SettingsEvent, SettingsView, Then};
-use data::{EntryRef, Learned, Overview, SkillDetail, SkillsData, Staged};
+use data::{EntryRef, Learned, Overview, Read as Seen, SkillDetail, SkillsData, Staged};
 
 /// The row of the skill folders group that says how a change of the list went.
 const FOLDERS_ROW: &str = "skillfolders.about";
@@ -77,6 +77,9 @@ pub struct Athena {
     pub notes: BTreeMap<String, Text>,
     /// The staged writes whose diff is shown, by row id.
     pub open_staged: BTreeSet<String>,
+    /// The skills whose waiting changes are drawn together, by row id: those with two or more, and
+    /// one that had until some were decided (its row says how that went).
+    pub grouped: BTreeSet<String>,
     /// The first item was opened once (a list with one item shows it).
     opened_first: bool,
     /// The skills list's filter: `all`, `on`, `off` or `own`.
@@ -94,6 +97,31 @@ pub struct Athena {
 }
 
 impl Athena {
+    /// Works out [`Self::grouped`] for the list just read.
+    fn regroup(&mut self) {
+        let mut waiting: BTreeMap<String, usize> = BTreeMap::new();
+        if let Some(Ok(items)) = &self.staged {
+            for group in items.iter().filter_map(pages::staged_group) {
+                *waiting.entry(group).or_default() += 1;
+            }
+        }
+        self.grouped.retain(|id| waiting.contains_key(id));
+        self.grouped
+            .extend(waiting.into_iter().filter(|(_, n)| *n > 1).map(|(id, _)| id));
+    }
+
+    /// The waiting changes of the group `row`, in order.
+    fn group_items(&self, row: &str) -> Vec<Staged> {
+        match &self.staged {
+            Some(Ok(items)) => items
+                .iter()
+                .filter(|s| pages::staged_group(s).as_deref() == Some(row))
+                .cloned()
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
     /// The drawn lines of staged item `row`'s diff `text` (parsed once per text).
     pub fn diff_of(&self, row: &str, text: &str) -> Arc<Diff> {
         let mut diffs = self.diffs.borrow_mut();
@@ -175,7 +203,18 @@ impl SettingsView {
             Err(_) => BTreeSet::new(),
         };
         self.athena.diffs.get_mut().retain(|id, _| ids.contains(id));
+        // A change a model just adapted took another's place: its diff is there to be read.
+        if let (Ok(items), Some(Ok(before))) = (&read, &self.athena.staged) {
+            let known: BTreeSet<String> = before.iter().map(pages::staged_id).collect();
+            let new = items
+                .iter()
+                .filter(|s| s.waiting.item.adapted)
+                .map(pages::staged_id)
+                .filter(|id| !known.contains(id));
+            self.athena.open_staged.extend(new);
+        }
         self.athena.staged = Some(read);
+        self.athena.regroup();
     }
 
     /// Gives the pages what the core would have said, without reading (stories and snapshots).
@@ -186,6 +225,7 @@ impl SettingsView {
         }
         self.athena.detail_ask += 1;
         f(&mut self.athena);
+        self.athena.regroup();
         cx.notify();
     }
 
@@ -397,6 +437,8 @@ impl SettingsView {
             self.toggle_file(file, cx);
         } else if row.starts_with("staged:") {
             self.press_staged(row, &button, cx);
+        } else if row.starts_with("staged-skill:") {
+            self.press_staged_group(row, &button, cx);
         } else if let Some(name) = row.strip_prefix("learned:") {
             if self.editor_dirty(cx) {
                 return self.failed(row, "Save or cancel the open editor first.", cx);
@@ -599,6 +641,10 @@ impl SettingsView {
             _ => None,
         };
         let Some(found) = found else { return };
+        let group = pages::staged_group(&found);
+        if self.is_busy(row) || group.is_some_and(|group| self.is_busy(&group)) {
+            return;
+        }
         let (queue, id) = (found.waiting.queue, found.waiting.item.id.clone());
         match button {
             "review" => {
@@ -616,11 +662,21 @@ impl SettingsView {
                 Op::StagedApply {
                     queue,
                     id,
-                    seen_diff: found.waiting.item.diff.clone(),
+                    seen_diff: found.waiting.item.diff,
                 },
                 Then::Notice("Change applied"),
                 cx,
             ),
+            "adapt" if found.waiting.item.can_adapt => {
+                self.write(
+                    row,
+                    Op::StagedAdapt { queue, id },
+                    Then::Notice("Adapt finished"),
+                    cx,
+                );
+                self.rows
+                    .insert(row.to_string(), RowState::Working("Adapting it to the current text…"));
+            }
             "discard" => self.ask(
                 Confirm {
                     title: "Discard this change?".into(),
@@ -632,6 +688,69 @@ impl SettingsView {
                     danger: true,
                     row: row.to_string(),
                     op: Some(Op::StagedDiscard { queue, id }),
+                },
+                cx,
+            ),
+            _ => {}
+        }
+    }
+
+    /// Whether a change of this row is being made.
+    fn is_busy(&self, row: &str) -> bool {
+        matches!(
+            self.rows.get(row),
+            Some(RowState::Saving | RowState::Working(_))
+        )
+    }
+
+    /// The buttons over the waiting changes of one skill.
+    fn press_staged_group(&mut self, row: &str, button: &str, cx: &mut Context<Self>) {
+        let items = self.athena.group_items(row);
+        let ids: Vec<String> = items.iter().map(pages::staged_id).collect();
+        let Some(first) = items.first() else { return };
+        if self.is_busy(row) || ids.iter().any(|id| self.is_busy(id)) {
+            return;
+        }
+        match button {
+            "review" => {
+                self.athena.open_staged.extend(ids);
+                cx.notify();
+            }
+            "hide" => {
+                self.athena.open_staged.retain(|id| !ids.contains(id));
+                cx.notify();
+            }
+            // Only offered while every diff is open: these are the diffs that are applied.
+            "apply" if ids.iter().all(|id| self.athena.open_staged.contains(id)) => {
+                let read = items
+                    .iter()
+                    .map(|s| Seen {
+                        queue: s.waiting.queue,
+                        id: s.waiting.item.id.clone(),
+                        diff: s.waiting.item.diff.clone(),
+                    })
+                    .collect();
+                self.write(row, Op::StagedApplyAll(read), Then::Notice("Changes applied"), cx);
+            }
+            "discard" => self.ask(
+                Confirm {
+                    title: match items.len() {
+                        1 => "Discard this change?".into(),
+                        n => format!("Discard all {n} changes?"),
+                    },
+                    detail: format!(
+                        "What waits for the skill \"{}\" is dropped without being written. This cannot be undone.",
+                        first.waiting.item.skill
+                    ),
+                    accept: "Discard all".into(),
+                    danger: true,
+                    row: row.to_string(),
+                    op: Some(Op::StagedDiscardAll(
+                        items
+                            .iter()
+                            .map(|s| (s.waiting.queue, s.waiting.item.id.clone()))
+                            .collect(),
+                    )),
                 },
                 cx,
             ),

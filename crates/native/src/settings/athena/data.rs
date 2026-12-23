@@ -3,7 +3,7 @@
 
 pub use athena_core::memory::{CoreStore, EntryRef, Overview, ProjectStore};
 pub use athena_core::skills::{Curation, SkillDetail, SkillFolder, SkillInfo};
-pub use athena_core::staging::{Item, Queue, Waiting};
+pub use athena_core::staging::{Item, Queue, Read, Waiting};
 
 /// One installed skill and what the curator knows of it.
 #[derive(Clone, Debug, PartialEq)]

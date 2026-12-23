@@ -1612,6 +1612,7 @@ impl SettingsView {
                     Op::MemoryDelete(_) => Then::Notice("Memory deleted"),
                     Op::SkillArchive(_) => Then::Notice("Skill archived"),
                     Op::StagedDiscard { .. } => Then::Notice("Change discarded"),
+                    Op::StagedDiscardAll(_) => Then::Notice("Changes discarded"),
                     _ => Then::Nothing,
                 };
                 self.write(&c.row, op, then, cx);

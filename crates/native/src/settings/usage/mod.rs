@@ -174,6 +174,7 @@ pub fn purpose_label(purpose: &str) -> String {
         "compress" => "Compression",
         "delegate" => "Delegated agent",
         "btw" => "Side question (/btw)",
+        "adapt" => "Adapting a staged change",
         other => other,
     }
     .to_string()

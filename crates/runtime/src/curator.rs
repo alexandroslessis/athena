@@ -19,6 +19,7 @@ mod seen;
 mod tests;
 
 pub(crate) use gate::Gate;
+pub(crate) use propose::learn_limit;
 
 use std::path::PathBuf;
 use std::sync::Arc;

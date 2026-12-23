@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.10
+## 0.5.10 (2026-12-23)
 
 - **Edit a message you sent.** The pencil under a message of yours, between **Retry** and **Copy**,
   turns it into an editor with everything the message box has (`/`, `@`, attachments). Sending it cuts

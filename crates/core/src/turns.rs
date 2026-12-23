@@ -32,6 +32,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use athena_agent::events::AgentEvent;
+use athena_agent::retry::RetryEvent;
 use athena_runtime::session_actor::Promoted;
 use athena_llm::conversation::message::{Message, MessageErrorKind};
 use athena_runtime::{ProviderConfig, RuntimeEvent, TurnOptions, TurnStatus};
@@ -1064,6 +1065,7 @@ impl TurnRun {
         let mut last_input: Option<usize> = None;
         // Whether this turn's end leaves a queued prompt to start: decided once, here. After an
         // `Idle` the queue is no longer this turn's to run (a "Send now" may be starting one).
+        let mut titling = None;
         let more = loop {
             let event = tokio::select! {
                 event = turn.events.recv() => event,
@@ -1131,6 +1133,13 @@ impl TurnRun {
                     if matches!(&event, AgentEvent::Message(m) if m.is_tool_response()) {
                         call_started = Instant::now();
                     }
+                    if let AgentEvent::Retry(retry) = &event {
+                        self.core.retries.note(&id, retry);
+                        // The failed try and the wait are not the reply's time either.
+                        if matches!(retry, RetryEvent::Trying { .. }) {
+                            call_started = Instant::now();
+                        }
+                    }
                     let mut delivered = false;
                     for event in stream.agent_event(event) {
                         delivered |= matches!(event, CoreEvent::SteerDelivered { .. });
@@ -1161,6 +1170,8 @@ impl TurnRun {
                     .await;
                 }
                 RuntimeEvent::TurnFinished(status) => {
+                    // A Stop during the wait drops it without a word.
+                    self.core.retries.note(&id, &RetryEvent::Over);
                     let end = self.ending(status, &stream).await;
                     self.core.publish(CoreEvent::TurnEnded {
                         session_id: id.clone(),
@@ -1172,17 +1183,8 @@ impl TurnRun {
                         .await;
                     // With a prompt queued, the session stays live into its turn: an idle in
                     // between would end the turn on the page.
-                    let more = self.settle().await;
-                    if let Some(Titling {
-                        model: Some((provider, model, effort)),
-                        opening,
-                    }) = self.titling.take()
-                        && complete
-                    {
-                        self.title(&provider, &model, effort.as_deref(), &opening)
-                            .await;
-                    }
-                    break more;
+                    titling = self.titling.take().filter(|_| complete);
+                    break self.settle().await;
                 }
             }
         };
@@ -1196,6 +1198,16 @@ impl TurnRun {
             }
         })
         .await;
+        // Last: a title whose provider is busy is tried again for minutes, and the queue and the
+        // model picked meanwhile do not wait for it.
+        if let Some(Titling {
+            model: Some((provider, model, effort)),
+            opening,
+        }) = titling
+        {
+            self.title(&provider, &model, effort.as_deref(), &opening)
+                .await;
+        }
     }
 
     /// The finished turn as the user sees it: a provider error from the last message counts as
@@ -1282,7 +1294,13 @@ impl TurnRun {
         let titled = runtime.ledger().scoped(
             athena_llm::observer::Purpose::Title,
             Some(id),
-            athena_runtime::generate_title_with_effort(provider, model, effort, opening),
+            athena_runtime::generate_title_with_effort(
+                provider,
+                model,
+                effort,
+                opening,
+                runtime.budget().http_retries,
+            ),
         );
         match titled.await {
             Ok(Some(title)) => {

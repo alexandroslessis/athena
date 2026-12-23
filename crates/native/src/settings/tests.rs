@@ -1570,3 +1570,37 @@ fn a_download_shows_progress_and_belongs_to_the_app_not_the_screen() {
     rig.keys("escape");
     assert!(update_state(&mut rig).starts_with("Downloading"));
 }
+
+/// CP11.14: how often a failed request is tried again is a General row over the budget's knob, 0
+/// to 10, and no longer one of the Budget page.
+#[test]
+fn general_sets_how_often_a_failed_request_is_tried_again() {
+    let mut rig = rig(MEDIUM);
+    rig.show(Section::General);
+    let id = "cfg:budget.http_retries";
+    let row = rig
+        .rows(Section::General)
+        .into_iter()
+        .find(|r| r.id == id)
+        .expect("the row");
+    assert_eq!(row.title, "Retry failed requests");
+    assert!(rig.rows(Section::Budget).iter().all(|r| r.id != id));
+    // The page's last row: scrolled to, it is whole, its field beside its words.
+    rig.with(|v, _, _| v.pin_page_to_end());
+    rig.layout()
+        .check()
+        .inside(&format!("row:{id}"), "settings-page")
+        .same_row(&format!("text:{id}"), &format!("control:{id}"))
+        .inside(&format!("input:{id}"), &format!("row:{id}"))
+        .no_overflow(&format!("label:{id}"))
+        .assert();
+    for (text, refused) in [("0", false), ("10", false), ("11", true)] {
+        rig.press(id, Press::Text(text.into()));
+        match rig.state_of(id) {
+            Some(RowState::Failed(why)) if refused => assert!(why.contains("0 to 10"), "{why}"),
+            Some(RowState::Saved(_)) if !refused => {}
+            other => panic!("{text}: {other:?}"),
+        }
+    }
+    assert_eq!(rig.fixture().data().get("budget.http_retries"), &json!(10));
+}

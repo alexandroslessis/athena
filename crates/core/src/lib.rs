@@ -17,6 +17,7 @@
 //! | `find.rs` | find in the thread (`Ctrl+F`): every message's shown text searched, matches in order |
 //! | `projects.rs` | the sidebar's project tree |
 //! | `branch.rs`, `archive.rs`, `workspace.rs` | the side files |
+//! | `request_retry.rs` | a failed request that waits to be tried again: its state, Retry now |
 //! | `turns.rs` | a prompt and its turn: submit, the queue, the turn's loop, titles |
 //! | `commands.rs` | the `/` menu: catalog, completion, running a command; what a message was |
 //! | `attachments.rs` | images and files attached in the composer |
@@ -71,6 +72,7 @@ pub mod projects;
 pub mod providers;
 pub mod python_env;
 pub mod questions;
+pub mod request_retry;
 pub mod sessions;
 pub mod settings;
 #[cfg(test)]
@@ -98,6 +100,7 @@ use tokio::sync::mpsc;
 
 pub use events::{CoreEvent, EventBus, Listener, QuestionKind};
 pub use lock::{AppLock, LockError};
+pub use athena_agent::retry::RetryEvent;
 pub use questions::{APPROVAL_CHOICES, Ask, OpenQuestion};
 pub use sessions::{Branch, BranchError, BranchPoint, BranchRequest, NewSession, SessionSummary};
 pub use turns::{
@@ -120,6 +123,8 @@ pub struct Core {
     generation: usage::Generation,
     /// Each session's last main-loop request's prompt size (`usage.rs`, how full the context is).
     context: usage::LastContext,
+    /// Failed requests that are being tried again (`request_retry.rs`).
+    retries: request_retry::Retries,
     /// Background actions followed by name: the curator's run (`maintenance.rs`).
     actions: Arc<maintenance::Actions>,
     /// Branch → the session it was branched from (`branch.rs`).
@@ -171,6 +176,7 @@ impl Core {
             actions: Arc::default(),
             models: Default::default(),
             generation: usage::Generation::load(&data_dir),
+            retries: Default::default(),
             context: usage::LastContext::default(),
             data_dir,
             events,

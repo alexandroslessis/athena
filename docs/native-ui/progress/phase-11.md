@@ -3021,3 +3021,157 @@ gallery states). `athena_core` 348 passed, 2 ignored; `athena_tools` 443, 3 igno
 all ok after six baselines were looked at and accepted (`composer-t3`, `composer-queue-t3`,
 `composer-skills-t3`, light and dark); no other image changed. Not run: `a11y-check.ps1`, the live checks
 in `scripts/perf/`.
+
+## CP11.14 — Request retries that can be seen and set
+Model: Opus 5.6, effort high (subagent)
+
+### What changed
+
+1. **What is tried again** (`athena_llm::retry::should_retry`, one rule for every request): rate limits,
+   overload, 5xx, 408 and 425, timeouts, dropped connections, a stream that ends early or stops decoding.
+   Not: a wrong key, an unknown model, a refused or too long request, a used-up quota (also a `Retry-After`
+   of an hour or more). The waits: 5, 10, 20, 40, 40 s and up to a tenth more; a `Retry-After` is taken as given
+   (600 s at most). An error frame inside a stream is classified by the status it carries. A stream without a
+   `finish_reason`, `[DONE]` or a final usage frame has been cut off (`ProviderError::stream_cut`).
+2. **One place** (`crates/agent/src/retry.rs`, new, and `InferenceRunner`): `Provider::stream` sends once and
+   reports. The wait is a check of the loop (`RetryWait`), after the tools and before a steer. Of a reply that
+   broke midway:
+   - **text**: it stays; when the wait is over the model is asked to go on, with a hidden message (as Zed does);
+   - **a whole tool call**: it runs, once, and its result goes with the next request; half a call is dropped;
+   - **thinking alone**: dropped (in the thread too) and thought again. Zed keeps it.
+
+   Titles, summaries and the approval judge have no loop: `Provider::complete` tries again by itself, silently.
+3. **The row**: `AgentEvent::Retry` -> `CoreEvent::Retry` (`Waiting`, `Trying`, `Over`) -> `thread/retry.rs`, under the
+   newest row in the dots' place. `Core::retry_now`, and `Core::retrying` for a thread opened during the wait. A
+   subagent's (`subagent.retry`) is a line under its task, without buttons.
+4. **Settings ▸ General ▸ "Retry failed requests"**, 0 to 10, 4 when empty. The plan says the knob was not in
+   Settings; it was, as "Network retries" on Budget and limits. It moved. All profiles now have 4.
+5. **The editor agent** sends the wait as a status line (a thought in Zed), a subagent's on its card.
+6. Docs: user guide (settings, projects-and-threads), ARCHITECTURE, PITFALLS, TESTING, FEATURES, GAPS 3.25.
+
+### Tests
+
+- Runtime (`turns.rs`, banner "CP11.14"): 429 with and without `Retry-After`, 500 twice then fine, 401, 0 tries, a
+  stream cut before any text, after text, after a whole tool call (it runs once), a subagent's, the fallback
+  chain, Stop and Retry now in the wait, usage and the ledger's counts. Changed: `a_failing_nudge_review…` and
+  `a_response_that_breaks_half_way…` now run with 0 tries (they are about other things).
+- `athena_llm`: classification, waits, stream ends; a real TCP connection dropped mid-reply. Core: the events,
+  `retrying`, `retry_now`, Stop. Native: `thread/tests/retry.rs`, the settings row, the story `thread-retry` with
+  layout assertions. ACP: the line, in unit tests and end to end.
+- `cargo build --workspace --locked`: ok. `athena_llm` 462, 7 ignored (+ 2 and 5); `athena_agent` 8; `athena_runtime` lib
+  267, turns 285, 7 ignored; `athena_core` 352, 2 ignored; `athena_tools` 443, 3 ignored; `athena_memory`,
+  `athena_store`, `athena_prompts` pass; `athena-acp` 92 and 68; `athena` 1137, 4 ignored.
+- `settings_tests::usage_counts_generation_speed_and_the_quota` (`athena_core`) failed once, while the native check ran
+  beside it, and passed in a second full run and six runs of its module. Nothing here touches it; cause not found.
+- `scripts/native/check.ps1`: build, tests, names and docs ok; FAILED on the four images below only.
+
+### Snapshot differences (not accepted)
+
+In `C:\Users\alexandros\repos\athena-n11\target\claude\snapshots\`. I did not look at them.
+
+| Image | Files | Why |
+|---|---|---|
+| `thread-retry-t3-light`, `-t3-dark` | `.actual.png` | new story: `waiting`, `long`, `trying`, `subagent` |
+| `settings-t3-light`, `-t3-dark` | `.diff.png`, `.actual.png` | "Network retries" left the Budget page, and the story's refused value is now on "Tool result size"; the new General row where the page shows it |
+
+### For the reviewer
+
+- **The broken stream** (the plan's focus): `InferenceRunner::keep_partial`, `resumes`, and the start of `run`. The
+  cut reply is stored at once; the "go on" message only with the next request, so a Stop in the wait leaves none. A
+  steer in the wait takes its place. An empty answer to "go on" ends the turn (the cut came after the last word).
+  When all tries fail, a call that had arrived whole with the last one is not run and not stored.
+- **Counts.** The ledger counts every try (each is a POST). The governor is asked again before each try only with
+  a fallback chain; without one it is asked at the turn's start, as before, so tries at the edge of a daily
+  limit can pass it by up to the limit set here.
+- **Every provider of a chain has its own tries**: with the default 4, a primary that is down costs over a minute
+  before the fallback answers (it was seconds). A choice the plan does not settle; the user may want fewer
+  tries when a fallback is set.
+- **A server that never marks a stream's end** is now taken for a dropped connection on every reply. Real
+  OpenAI-compatible servers send `[DONE]`; none was tried here.
+- Generic 4xx were retried before, and no longer are. Garbage in a stream is now tried again.
+- A saved value of 11 to 20 is refused now: the default 4 is used.
+- Side jobs keep their quicker waits (1 s, doubling); an auxiliary compression model keeps at most one retry.
+- "Attempt 2 of 4" counts the retries, as in Zed: the first request is not one of the four.
+- After a reopen a continued reply is two messages (GAPS 3.25).
+- `set_turn_wait_for_tests` is a hidden public function of `athena_llm`, one pace per process.
+- Not run: `a11y-check.ps1`, the live checks in `scripts/perf/`. Clippy: `athena_tools` fails it by itself (not
+  touched here); with its errors as warnings, nothing on the changed lines when I ran it, before the last edits.
+
+### Checklist for the user
+
+Rebuild and restart your app first.
+
+1. **Settings ▸ General ▸ Retry failed requests** is there (empty: 4) and gone from Budget and limits. 11 is refused.
+2. With a local model: stop its server, send a message. Under it: the error, "Trying again in 5 seconds · Attempt 1
+   of 4", counting down. Start the server and press **Retry now**: the reply comes and the row goes.
+3. Again, and press the row's **Stop** in the wait: "Stopped." at once.
+4. Again, with the setting on 1, and wait: the row goes, the last error stays, and **Retry** works.
+5. Stop the server while a long reply streams, then start it: the text goes on where it stopped, nothing twice.
+6. With the setting on 0: the error shows at once, no row.
+
+### Visual check (Sonnet 5.6)
+
+- `thread-retry-t3-light`: expected — `waiting`, `long`, `trying`, `subagent` frames: the row's icon and text share the left edge of the other rows, buttons are vertically centred, countdown, "Retry now" and "Stop" read clearly; long errors end in "…" before the buttons; the subagent's line wraps before "· Attempt 1 of 4", nothing clipped.
+- `thread-retry-t3-dark`: expected — same layout; grey countdown, button outlines (faint) and orange subagent line are legible on black.
+- `settings-t3-light`: expected — only the Budget and limits frame changed (x 9846-11000, y 1249-1303): "Network retries" is gone and "Tool result size", with the red refused field, is in its place. The new General row is below the fold, so no frame shows it.
+- `settings-t3-dark`: expected — same single change at the same position; the General row is not visible here either.
+
+### Review (Opus 5.6)
+
+Verdict: **accepted**, with the fixes below. `main` had not moved; no merge. `/code-review high` ran on the diff (six
+findings, all fixed: items 1 to 5 and 7), then a pass of my own.
+
+**The broken stream**
+
+1. The hidden "go on" message could stay as the last stored message (the next request failed for good, or the model
+   had nothing to add): the user's next prompt was then merged with it. It is stored only with an answer now
+   (`InferenceOutput::nudge`).
+2. A continuation that failed before its first word forgot that it was one (`resume`): the turn ended with half
+   an answer and no error. Kept over any number of failures, and over a switch or a compression.
+3. A cut-off reply that moved to a fallback with a smaller window never got its compression
+   (`AutoCompress::check` saw the model's own message last): it now asks `resumes()`.
+4. A reply that was over (a `finish_reason` or `[DONE]` seen) had its calls judged as if cut off: a call whose
+   arguments are empty or not strict JSON was dropped. Only a real cut drops half a call now.
+5. The length continuation (`LengthContinuation`) lost the order of the parts when one of them had been cut by
+   the connection. Parts and nudges are both in its trail (`ops::goes_on`), joined without a line break.
+6. A second try that only thought, after text, put the rest in a new row (`drop_last_try`): it goes on in the row.
+
+A whole tool call runs once, also when the next request fails: checked in the code and by the tests.
+
+**One place retries**
+
+7. The thread's title was asked for before the queue moved on, so its silent tries (minutes, with a busy
+   provider) held the user's next prompt (CP11.13). The title comes last now. The app sets no title model; the
+   editor agent does.
+8. No limit multiplies: loop requests send once, `complete` has the only inner tries, a subagent has its own runner. Stop
+   drops the wait; Retry now before or after the wait does nothing.
+
+**The points left to the review**
+
+- (a) *Fallbacks*: **changed**. A provider that fails while a later one of the chain can take the request gets one quick
+  try more (5 s; none when it asks for more than 10 s), then the fallback answers. The last one that can gets all
+  tries. A blip does not move the thread, a dead primary costs seconds. **For the user to confirm.** A per-minute 429
+  still waits and does not switch, as before.
+- (b) *Governor without a chain*: left. A turn's own steps pass a daily limit the same way, the ledger counts
+  every try, and a provider's own daily 429 is never tried again. In GAPS 3.25.
+- (c) *A server without end marks*: **fixed**. It is learned per server (`openai_compatible::marks_end`): one that has
+  never marked an end is believed when it closes the response after an answer. A broken connection, no answer
+  and half a call are a cut from any server.
+- (d) *4xx*: right as it is. 408 and 425 (and 429) pass by themselves; any other 4xx says the same the second time.
+- (e) *Saved 11 to 20*: **changed**, read as 10, in `ConfigRecord::load`, so that Settings shows what applies.
+- (f) *A continued reply after a reopen*: **fixed**, `transcript::entries` joins the parts (also in an export). With new
+  thinking between them they stay two messages, as they are live. The rest of GAPS 3.25.
+- (g) *Thinking alone is dropped*: right. There is no answer in it yet, and the next try thinks again.
+
+9. `athena_agent`'s tests did not build on their own (tokio's `test-util`): a dev-dependency.
+
+**Images** (looked at, accepted: `thread-retry-t3`, `settings-t3`, light and dark). The new General row is in a new
+story state, `general-end`, and has a layout assertion. Of the other settings cells only the Budget row differs.
+
+**Tests**: `athena_llm` 464, 7 ignored (+ 2 and 5); `athena_agent` 8; `athena_runtime` lib 268, turns 288, 7 ignored;
+`athena_core` 355, 2 ignored; `athena_tools` 443, 3 ignored; `athena_memory` 101, 1 ignored; `athena_store` and
+`athena_prompts` 35 and 37; `athena-acp` 92 and 68; `athena` 1138, 4 ignored; `scripts/native/check.ps1` ok. New ones: a server
+without end marks, the calls of a finished reply, the "go on" message with no answer, one quick try before a
+fallback, a cut-off reply that is compressed for a fallback, the stitched parts, the joined entry, the title after the
+queue, the saved 11 to 20. `usage_counts_generation_speed_and_the_quota` passed in both full runs; nothing here
+touches it, left. Not run: `a11y-check.ps1`, the live checks.

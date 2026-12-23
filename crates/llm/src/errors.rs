@@ -23,6 +23,14 @@ pub enum ProviderError {
     #[error("Server error: {0}")]
     ServerError(String),
 
+    /// athena (CP11.14): a failure of the server that names when to come back (a 503 or a 529
+    /// with a `Retry-After`).
+    #[error("Server error: {details}")]
+    Overloaded {
+        details: String,
+        retry_delay: Duration,
+    },
+
     #[error("Network error: {0}")]
     NetworkError(String),
 
@@ -59,7 +67,18 @@ pub enum ProviderError {
     },
 }
 
+/// How [`ProviderError::stream_cut`] begins.
+pub const STREAM_CUT: &str = "The connection closed before the reply was finished";
+
 impl ProviderError {
+    /// The stream ended, or its connection broke, before the reply was whole (athena, CP11.14).
+    pub fn stream_cut(cause: Option<&dyn std::fmt::Display>) -> Self {
+        ProviderError::NetworkError(match cause {
+            Some(cause) => format!("{STREAM_CUT}: {cause}"),
+            None => STREAM_CUT.to_string(),
+        })
+    }
+
     pub fn stream_decode_error(error: impl std::fmt::Display) -> Self {
         ProviderError::NetworkError(format!("Stream decode error: {error}"))
     }
@@ -70,7 +89,7 @@ impl ProviderError {
             ProviderError::Authentication(_) => "auth",
             ProviderError::ContextLengthExceeded(_) => "context_length",
             ProviderError::RateLimitExceeded { .. } => "rate_limit",
-            ProviderError::ServerError(_) => "server",
+            ProviderError::ServerError(_) | ProviderError::Overloaded { .. } => "server",
             ProviderError::NetworkError(_) => "network",
             ProviderError::RequestFailed(_) => "request",
             ProviderError::InvalidValue(_) => "invalid_value",
@@ -80,6 +99,32 @@ impl ProviderError {
             ProviderError::EndpointNotFound(_) => "endpoint_not_found",
             ProviderError::CreditsExhausted { .. } => "credits_exhausted",
             ProviderError::Refusal { .. } => "refusal",
+        }
+    }
+
+    /// The error in one short line, for a status row (athena, CP11.14): without the request's URL
+    /// and id, which the error of a failed turn keeps.
+    pub fn summary(&self) -> String {
+        const LONGEST: usize = 200;
+        let mut text = self.to_string();
+        if let Some(id) = crate::http_status::parse_request_id_suffix(&text) {
+            let suffix = crate::http_status::request_id_message_suffix(Some(&id));
+            text.truncate(text.len() - suffix.len());
+        }
+        // "Server error (503 ...) at https://.../chat/completions: busy".
+        if let Some(at) = text.find(" at http") {
+            let after = text[at..].find(": ").map_or(text.len(), |colon| at + colon);
+            text.replace_range(at..after, "");
+        }
+        let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let line = line
+            .strip_prefix("Server error: ")
+            .filter(|rest| rest.starts_with("Server error ("))
+            .unwrap_or(&line);
+        let line = line.trim_end_matches([':', ' ']);
+        match line.char_indices().nth(LONGEST) {
+            Some((end, _)) => format!("{}…", line[..end].trim_end()),
+            None => line.to_string(),
         }
     }
 
@@ -98,6 +143,7 @@ impl ProviderError {
             | ProviderError::NotImplemented(details)
             | ProviderError::EndpointNotFound(details) => Some(details),
             ProviderError::RateLimitExceeded { details, .. }
+            | ProviderError::Overloaded { details, .. }
             | ProviderError::CreditsExhausted { details, .. }
             | ProviderError::Refusal { details, .. } => Some(details),
         }
@@ -224,6 +270,33 @@ mod tests {
     use reqwest::StatusCode;
     use std::io::{Read, Write};
     use std::net::TcpListener;
+
+    #[test]
+    fn the_summary_is_one_line_without_the_request() {
+        let error = crate::http_status::map_http_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            Some(serde_json::json!({"error": {"message": "The model is\n overloaded"}})),
+            "https://openrouter.ai/api/v1/chat/completions",
+            Some("req_1"),
+        );
+        assert_eq!(
+            error.summary(),
+            "Server error (503 Service Unavailable): The model is overloaded"
+        );
+        let bare = crate::http_status::map_http_error(
+            StatusCode::BAD_GATEWAY,
+            None,
+            "http://localhost:1/v1/chat/completions",
+            None,
+        );
+        assert_eq!(bare.summary(), "Server error (502 Bad Gateway)");
+        assert_eq!(
+            ProviderError::stream_cut(None).summary(),
+            format!("Network error: {STREAM_CUT}")
+        );
+        let long = ProviderError::ServerError("é".repeat(500)).summary();
+        assert_eq!(long.chars().count(), 201);
+    }
 
     #[tokio::test]
     async fn direct_reqwest_error_redacts_unsupported_scheme_url() {

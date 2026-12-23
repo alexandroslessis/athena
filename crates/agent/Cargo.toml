@@ -21,3 +21,6 @@ tokio-util.workspace = true
 tracing.workspace = true
 tracing-futures.workspace = true
 uuid.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }

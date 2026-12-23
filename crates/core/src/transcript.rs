@@ -15,6 +15,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
+use athena_agent::retry::CONTINUE_NUDGE;
 use athena_llm::conversation::message::{Message, MessageContent, MessageErrorKind};
 use rmcp::model::Role;
 use serde_json::{Value, json};
@@ -223,6 +224,8 @@ pub fn entries(messages: &[Message]) -> Vec<Entry> {
     let mut out = Vec::new();
     // Tool results arrive in a later message; they're filled into their call's entry.
     let mut calls: HashMap<String, usize> = HashMap::new();
+    // The last reply with text: its entry and its stored message.
+    let mut reply: Option<(usize, usize)> = None;
     for (index, message) in messages
         .iter()
         .enumerate()
@@ -285,6 +288,20 @@ pub fn entries(messages: &[Message]) -> Vec<Entry> {
         if text.trim().is_empty() && reasoning.is_empty() && failed_turn.is_none() {
             continue;
         }
+        // The rest of a reply that a broken stream cut off is one with it, as it was while it
+        // streamed (the words that asked for it are hidden). New thinking stands between two.
+        if message.role == Role::Assistant && reasoning.is_empty() && failed_turn.is_none() {
+            if let Some((at, stored)) = reply
+                && stored + 2 == index
+                && messages[index - 1].as_concat_text() == CONTINUE_NUDGE
+                && let Some(Entry::Message(cut_off)) = out.get_mut(at)
+            {
+                cut_off.text.push_str(&text);
+                cut_off.row_id = row_id(index);
+                reply = Some((at, index));
+                continue;
+            }
+        }
         let skills = crate::loaded::in_prompt(message);
         let speaker = match message.role {
             Role::User => {
@@ -302,6 +319,9 @@ pub fn entries(messages: &[Message]) -> Vec<Entry> {
             tokens_before: notice.tokens_before,
             tokens_after: notice.tokens_after,
         });
+        if message.role == Role::Assistant && failed_turn.is_none() && compaction.is_none() {
+            reply = Some((out.len(), index));
+        }
         out.push(Entry::Message(MessageEntry {
             speaker,
             text,
@@ -599,6 +619,54 @@ mod tests {
             ]
         );
         assert_eq!(typed_prompts(&stored)[0].1, "ship it");
+    }
+
+    /// A reply that a broken stream cut in the middle of a word reads as it did while it streamed.
+    #[test]
+    fn a_reply_that_was_cut_off_and_continued_is_one() {
+        let said = |text: &str| Message::assistant().with_text(text);
+        let go_on = || {
+            Message::user()
+                .with_text(CONTINUE_NUDGE)
+                .with_visibility(false, true)
+        };
+        let stored = vec![
+            Message::user().with_text("the answer?"),
+            said("The answer is fo"),
+            go_on(),
+            said("rty-t"),
+            go_on(),
+            said("wo."),
+            Message::user().with_text("thanks"),
+            said("Welcome."),
+        ];
+        let all = entries(&stored);
+        let shown: Vec<(String, Option<usize>)> = texts(&all)
+            .into_iter()
+            .map(|(_, text)| text)
+            .zip(all.iter().map(Entry::row_id))
+            .collect();
+        // Its row is the last part's: a branch through it keeps all of it.
+        assert_eq!(
+            shown,
+            [
+                ("the answer?".to_string(), Some(1)),
+                ("The answer is forty-two.".to_string(), Some(6)),
+                ("thanks".to_string(), Some(7)),
+                ("Welcome.".to_string(), Some(8)),
+            ]
+        );
+
+        // With new thinking, a prompt or an error between them they stay apart, as they streamed.
+        let apart = [
+            vec![go_on(), said("rty.").with_thinking("Where was I?", "")],
+            vec![Message::user().with_text("in French"), said("rty.")],
+            vec![go_on(), Message::from_provider_error(&ProviderError::stream_cut(None))],
+        ];
+        for rest in apart {
+            let stored: Vec<Message> = stored[..2].iter().cloned().chain(rest).collect();
+            assert_eq!(texts(&entries(&stored))[1].1, "The answer is fo");
+        }
     }
 
     #[test]

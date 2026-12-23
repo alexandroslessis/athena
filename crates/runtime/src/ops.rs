@@ -15,6 +15,7 @@ use anyhow::Result;
 use async_trait::async_trait;
 use athena_agent::inference::is_empty_response_marker;
 use athena_agent::operation::{Emitter, assistant_turn_count, ends_turn, messages_since_kickoff};
+use athena_agent::retry::CONTINUE_NUDGE;
 use athena_agent::tool::ToolProvider;
 use athena_llm::conversation::Conversation;
 use athena_llm::conversation::message::{Message, MessageContent, ToolRequest};
@@ -92,6 +93,8 @@ pub struct TurnState {
     pub call_count: usize,
     /// The `/steer` texts delivered this turn (the user's words, read for signals).
     pub steers: Vec<String>,
+    /// The user's Retry now for a failed request that waits (CP11.14).
+    pub retry_now: Arc<athena_agent::retry::RetryNow>,
 }
 
 pub type SharedTurnState = Arc<Mutex<TurnState>>;
@@ -892,6 +895,13 @@ impl LengthContinuation {
                 last.clone().with_visibility(true, false),
             ));
         }
+        // The parts that a broken stream cut this one into belong to the answer too.
+        let mut at = conversation.len() - 1;
+        while at >= 2 && goes_on(conversation.messages(), at) {
+            state.length_trail.extend(conversation.messages()[at - 1].id.clone());
+            state.length_trail.extend(conversation.messages()[at - 2].id.clone());
+            at -= 2;
+        }
         state.length_trail.push(id);
         state.length_continuations += 1;
         let n = state.length_continuations;
@@ -910,13 +920,15 @@ impl LengthContinuation {
         let trail = std::mem::take(&mut state.length_trail);
         state.length_continuations = 0;
         let mut joined = String::new();
-        for message in conversation.messages() {
+        for (index, message) in conversation.messages().iter().enumerate() {
             if !message.id.as_ref().is_some_and(|id| trail.contains(id)) {
                 continue;
             }
             if message.role == Role::Assistant {
                 let part = visible_text(message);
-                if !joined.is_empty()
+                // A connection breaks anywhere in a word: nothing goes between those.
+                if !goes_on(conversation.messages(), index)
+                    && !joined.is_empty()
                     && !joined.ends_with(char::is_whitespace)
                     && !part.starts_with(char::is_whitespace)
                     && !part.is_empty()
@@ -935,6 +947,15 @@ impl LengthContinuation {
         effects.push(assistant_notice(&answer, emit));
         done(effects)
     }
+}
+
+/// Whether the reply at `at` is the rest of the one before it, which a broken stream cut off
+/// (`athena_agent::retry`).
+pub(crate) fn goes_on(messages: &[Arc<Message>], at: usize) -> bool {
+    at >= 2
+        && messages[at].role == Role::Assistant
+        && messages[at - 1].as_concat_text() == CONTINUE_NUDGE
+        && messages[at - 2].role == Role::Assistant
 }
 
 // ---- empty responses ----------------------------------------------------------------------------

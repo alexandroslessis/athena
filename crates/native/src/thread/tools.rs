@@ -32,6 +32,7 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
+use super::retry::RequestRetry;
 use super::{ansi, diff};
 
 /// A running command's card shows this many lines of its output, then it scrolls inside.
@@ -192,6 +193,8 @@ pub struct Subtask {
     pub summary: String,
     pub duration_s: Option<f64>,
     pub tools: Vec<SubTool>,
+    /// Its failed request is being tried again (CP11.14); gone when it ends.
+    pub retry: Option<RequestRetry>,
     pub open: bool,
 }
 
@@ -359,6 +362,7 @@ impl ToolCard {
         if let Detail::Delegate(tasks) = &mut self.detail {
             for task in tasks.iter_mut().filter(|t| t.status == Status::Running) {
                 task.status = Status::Failed;
+                task.retry = None;
             }
         }
     }
@@ -639,6 +643,7 @@ impl ToolCard {
                         summary: String::new(),
                         duration_s: None,
                         tools: Vec::new(),
+                        retry: None,
                         open: false,
                     })
                     .collect();
@@ -1015,10 +1020,12 @@ impl ToolCard {
                     summary: String::new(),
                     duration_s: None,
                     tools: Vec::new(),
+                    retry: None,
                     open: false,
                 });
             }
             let task = &mut tasks[index];
+            task.retry = None;
             task.status = match str_of(result, "status") {
                 Some("completed") | Some("complete") | Some("ok") | Some("success") => Status::Done,
                 Some("running") => Status::Running,

@@ -49,13 +49,14 @@ use super::composer::mention::{Typed, clipboard_item};
 use super::scroller::TimelineScroller;
 use super::skill_chip::Drawn;
 use athena_core::loaded::{LoadedBy, LoadedSkill, ThreadSkill};
-use athena_core::{CoreEvent, Outcome, RetryShown};
+use athena_core::{CoreEvent, Outcome, RetryEvent, RetryShown};
 use serde_json::Value;
 use tokio::sync::mpsc;
 
 use super::data::{Attachment, FileChip, HistoryItem, HistoryPage, PAGE};
 use super::find::{FindState, Painted};
 use super::header_data::{Exported, GitState, HeaderInfo};
+use super::retry::RequestRetry;
 use super::tools::{ChangedFile, Detail, Status, SubTool, ToolCard, ToolKind, changed_files};
 use super::work::{Footer, ToolEntry, Usage, WorkGroup};
 use crate::model::Backend;
@@ -429,6 +430,8 @@ pub struct ThreadModel {
     /// unfinished calls of the history are an older, stopped turn's; the review found them
     /// spinning when a prompt was sent before the history was read).
     ended_seen: bool,
+    /// The running turn's failed request that is being tried again (CP11.14, `retry.rs`).
+    retry: Option<RequestRetry>,
     next_key: u64,
     clock: fn() -> i64,
     /// History's reasoning rows start open (the gallery's "reasoning open" state).
@@ -626,6 +629,7 @@ impl ThreadModel {
             live: None,
             waiting: Vec::new(),
             ended_seen: false,
+            retry: None,
             next_key: 0,
             clock: crate::model::system_now_ms,
             open_reasoning: false,
@@ -1381,8 +1385,9 @@ impl ThreadModel {
         {
             live.work = None;
         }
-        // The dots move from the old newest row to this one: both are measured.
-        if let Some(ix) = self.activity_row().and_then(|key| self.index_of(key)) {
+        // The dots (or the retry) move from the old newest row to this one: both are measured.
+        let sign = self.activity_row().or_else(|| self.retry_row());
+        if let Some(ix) = sign.and_then(|key| self.index_of(key)) {
             self.remeasure(ix, cx);
         }
         let key = self.key();
@@ -1624,8 +1629,12 @@ impl ThreadModel {
         (self.clock)()
     }
 
-    /// Whether a work group of the running turn is running a call (its header counts seconds).
+    /// Whether a clock on screen counts: a work group of the running turn runs a call (its header
+    /// counts seconds), or a failed request waits for its next try (the seconds left).
     pub fn counting(&self) -> bool {
+        if self.retry.as_ref().is_some_and(|retry| retry.until_ms.is_some()) {
+            return true;
+        }
         let Some(key) = self.live.as_ref().and_then(|l| l.work_rows.last().copied()) else {
             return false;
         };
@@ -1636,11 +1645,105 @@ impl ThreadModel {
     /// The row the "still producing" dots sit under: the newest one, while a turn runs and does
     /// not wait for the user. A reasoning row being streamed into says so itself (its shine).
     pub fn activity_row(&self) -> Option<u64> {
-        if self.live.is_none() || !self.waiting.is_empty() {
+        if self.live.is_none() || !self.waiting.is_empty() || self.retry.is_some() {
             return None;
         }
         let row = self.rows.last()?;
         (!matches!(row.kind, RowKind::Reasoning { live: true, .. })).then_some(row.key)
+    }
+
+    /// The failed request that is being tried again.
+    pub fn request_retry(&self) -> Option<&RequestRetry> {
+        self.retry.as_ref()
+    }
+
+    /// The row [`super::retry::retry_row`] is drawn under: the newest one, in place of the dots.
+    pub fn retry_row(&self) -> Option<u64> {
+        self.retry.as_ref()?;
+        self.rows.last().map(|row| row.key)
+    }
+
+    /// The turn's request failed and is tried again, or that is over.
+    fn request_retried(&mut self, event: &RetryEvent, now_ms: i64, cx: &mut Context<Self>) {
+        if self.live.is_none() && *event != RetryEvent::Over {
+            self.live = Some(LiveTurn::partial());
+        }
+        self.end_reasoning(now_ms, cx);
+        if let RetryEvent::Waiting {
+            dropped_thinking: true,
+            ..
+        } = event
+        {
+            self.drop_last_try(cx);
+        }
+        self.retry = RequestRetry::after(self.retry.take(), event, now_ms);
+        // Its height can differ from what was there (the buttons of the wait).
+        if let Some(ix) = self.rows.len().checked_sub(1) {
+            self.remeasure(ix, cx);
+        }
+        cx.notify();
+    }
+
+    /// Takes the thinking of a failed try off the screen: the next one thinks again, and showing
+    /// both would read as one thought said twice. Whitespace the try had begun a reply with goes
+    /// too.
+    fn drop_last_try(&mut self, cx: &mut Context<Self>) {
+        let reply = self.live.as_ref().and_then(|live| live.text);
+        let mut from = self.rows.len();
+        if reply.is_some() && self.rows.last().map(|row| row.key) == reply {
+            from -= 1;
+        }
+        if from > 0
+            && matches!(self.rows[from - 1].kind, RowKind::Reasoning { body: Body::Live(_), .. })
+        {
+            from -= 1;
+        }
+        let count = self.rows.len() - from;
+        if count == 0 {
+            return;
+        }
+        self.rows.truncate(from);
+        // The try was to go on with the reply above: the next one does, in that row.
+        let cut_off = self.rows.last().filter(|row| {
+            matches!(row.kind, RowKind::Assistant { body: Body::Live(_) })
+        });
+        let cut_off = cut_off.map(|row| row.key);
+        if let Some(live) = &mut self.live {
+            live.text = cut_off;
+        }
+        self.scroller
+            .update(cx, |list, cx| list.splice(from..from + count, 0, cx));
+    }
+
+    /// Retry now: the wait ends and the request goes out (the core's event moves the row on).
+    pub fn retry_request_now(&mut self, cx: &mut Context<Self>) {
+        let (backend, session) = (self.backend.clone(), self.session.clone());
+        cx.background_spawn(async move { backend.retry_now(&session) })
+            .detach();
+    }
+
+    /// The retry row's Stop: ends the turn, as the composer's does.
+    pub fn stop_turn(&mut self, cx: &mut Context<Self>) {
+        let (backend, session) = (self.backend.clone(), self.session.clone());
+        cx.spawn(async move |this, cx| {
+            let stopped = cx
+                .background_spawn(async move { backend.stop(&session) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if let Err(why) = stopped {
+                    this.push(
+                        RowKind::Notice {
+                            error: true,
+                            text: format!("Could not stop the turn: {why}").into(),
+                            compaction: false,
+                        },
+                        None,
+                        cx,
+                    );
+                }
+            });
+        })
+        .detach();
     }
 
     /// The approvals and questions already open when the model was made (the thread was opened
@@ -1711,6 +1814,12 @@ impl ThreadModel {
                     }
                 }
             }
+        }
+        // Opened while a failed request waits: the row, with the time that is left.
+        if self.retry.is_none()
+            && let Some(event) = self.backend.retrying(&self.session)
+        {
+            self.retry = RequestRetry::after(None, &event, (self.clock)());
         }
         self.sync_wait((self.clock)());
         self.scroller.update(cx, |list, cx| list.remeasure(cx));
@@ -2893,6 +3002,9 @@ impl ThreadModel {
             // Everything is done; a turn still shown as running missed its end.
             CoreEvent::Idle { .. } => {
                 self.waiting.clear();
+                if self.retry.is_some() {
+                    self.request_retried(&RetryEvent::Over, now_ms, cx);
+                }
                 if self.live.is_some() && self.phase == ThreadPhase::Ready && !self.replaying {
                     let keep_from = self.rows.len();
                     let whole = self.live.take().is_some_and(|live| live.missed_steer);
@@ -3030,7 +3142,8 @@ impl ThreadModel {
                     cx.notify();
                 }
             }
-            CoreEvent::Subagent { kind, payload, .. } => self.subagent(kind, payload, cx),
+            CoreEvent::Subagent { kind, payload, .. } => self.subagent(kind, payload, now_ms, cx),
+            CoreEvent::Retry { retry, .. } => self.request_retried(retry, now_ms, cx),
             CoreEvent::SkillsLoaded { skills, .. } => self.skills_loaded(skills, cx),
             CoreEvent::Usage {
                 input_tokens,
@@ -3077,6 +3190,9 @@ impl ThreadModel {
             CoreEvent::TurnEnded { end, .. } => {
                 self.ended_seen = true;
                 self.waiting.clear();
+                if self.retry.is_some() {
+                    self.request_retried(&RetryEvent::Over, now_ms, cx);
+                }
                 self.sync_wait(now_ms);
                 self.end_reasoning(now_ms, cx);
                 let streamed = self.live.as_ref().is_some_and(|live| live.text.is_some());
@@ -3369,7 +3485,8 @@ impl ThreadModel {
 
     /// A subagent's activity under the running `delegate_task` card (the `subagent.*`:
     /// `start`, `tool`, `complete`; its thinking and progress text are not shown).
-    fn subagent(&mut self, kind: &str, payload: &Value, cx: &mut Context<Self>) {
+    /// `retry` a failed request of its own that waits or is tried again.
+    fn subagent(&mut self, kind: &str, payload: &Value, now_ms: i64, cx: &mut Context<Self>) {
         let Some(call) = self.live.as_ref().and_then(|l| l.delegate.clone()) else {
             return;
         };
@@ -3403,7 +3520,14 @@ impl ThreadModel {
                     preview: text("tool_preview").to_string(),
                     failed: false,
                 }),
+                "subagent.retry" => {
+                    let Some(event) = RequestRetry::event_of(payload) else {
+                        return false;
+                    };
+                    task.retry = RequestRetry::after(task.retry.take(), &event, now_ms);
+                }
                 "subagent.complete" => {
+                    task.retry = None;
                     task.status = match text("status") {
                         "completed" | "complete" | "ok" | "success" => Status::Done,
                         _ => Status::Failed,
@@ -3413,6 +3537,12 @@ impl ThreadModel {
                 }
                 _ => return false,
             }
+            // On the call's own line too: the tasks show only on the open card.
+            let retried = tasks.iter().any(|task| task.retry.is_some());
+            e.card.subtitle = match retried {
+                true => "Trying a request again".to_string(),
+                false => String::new(),
+            };
             true
         });
         if changed == Some(true) {

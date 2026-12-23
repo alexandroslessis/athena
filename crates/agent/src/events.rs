@@ -42,6 +42,8 @@ pub enum AgentEvent {
         kind: &'static str,
         text: String,
     },
+    /// A failed request is tried again (CP11.14).
+    Retry(crate::retry::RetryEvent),
     /// Live progress from inside a running tool call (the terminal's output tail).
     /// Emitted from the tool's own thread, throttled there.
     ToolProgress {

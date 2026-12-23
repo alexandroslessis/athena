@@ -39,8 +39,9 @@ const fn at_rest(name: &'static str) -> State {
     }
 }
 
-const STATES: [State; 11] = [
+const STATES: [State; 12] = [
     at_rest("general"),
+    at_rest("general-end"),
     at_rest("providers"),
     at_rest("form"),
     at_rest("models"),
@@ -96,9 +97,9 @@ fn make(name: &str, window: &mut Window, cx: &mut App) -> Entity<SettingsView> {
             "budget" => {
                 view.preset_text("cfg:budget.max_iterations", "0");
                 view.preset_state(
-                    "cfg:budget.http_retries",
+                    "cfg:budget.result_size_pct",
                     RowState::Failed(
-                        "budget.http_retries must be a whole number from 0 to 20".into(),
+                        "budget.result_size_pct must be a whole number from 1 to 400".into(),
                     ),
                 );
                 view.preset_state("cfg:budget.profile", RowState::Saved(String::new()));
@@ -107,7 +108,8 @@ fn make(name: &str, window: &mut Window, cx: &mut App) -> Entity<SettingsView> {
             // Models ▸ Context window: the default model on Auto (the endpoint's 32k as the
             // placeholder), one model with its own window and the Custom badge,
             // Another model (the page scrolled to its end).
-            "context" => view.pin_page_to_end(),
+            // General's last group: how a turn runs, Steer and the retries (CP11.14).
+            "context" | "general-end" => view.pin_page_to_end(),
             "confirm" => view.preset_confirm(Confirm {
                 title: "Delete \"Old spike: websocket reconnect\"?".into(),
                 detail:
@@ -141,7 +143,7 @@ fn cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
         .into_any_element()
 }
 
-/// The settings screen in eleven states.
+/// The settings screen in twelve states.
 pub static SETTINGS: Story = Story {
     name: "settings",
     title: "Settings",

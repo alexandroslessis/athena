@@ -179,6 +179,89 @@ fn ended(events: &[CoreEvent]) -> Vec<(Outcome, String)> {
         .collect()
 }
 
+/// A core whose endpoint answers 503 to the first `failures` requests, then `fine`; the waits
+/// before a try are a minute (nothing here sits one out: Stop and Retry now end them).
+async fn failing(failures: usize) -> Fixture {
+    struct Flaky(AtomicUsize, usize);
+    impl Respond for Flaky {
+        fn respond(&self, _request: &Request) -> ResponseTemplate {
+            if self.0.fetch_add(1, Ordering::SeqCst) < self.1 {
+                return ResponseTemplate::new(503)
+                    .set_body_json(json!({"error": {"message": "busy"}}));
+            }
+            let chunk = json!({"id": "r", "object": "chat.completion.chunk", "model": "mock",
+                "choices": [{"index": 0, "delta": {"role": "assistant", "content": "fine"},
+                             "finish_reason": "stop"}]});
+            ResponseTemplate::new(200)
+                .set_body_raw(format!("data: {chunk}\n\ndata: [DONE]\n\n"), "text/event-stream")
+        }
+    }
+    athena_llm::retry::set_turn_wait_for_tests(Duration::from_secs(60));
+    let mut f = fixture().await;
+    f._server.reset().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(Flaky(AtomicUsize::new(0), failures))
+        .mount(&f._server)
+        .await;
+    f.release.take();
+    f
+}
+
+fn waits(event: &CoreEvent) -> bool {
+    matches!(event, CoreEvent::Retry { retry: RetryEvent::Waiting { .. }, .. })
+}
+
+/// CP11.14: the failure and its wait are events, a thread opened meanwhile is told, and Retry now
+/// ends the wait.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_request_waits_in_sight_until_retry_now() {
+    let mut f = failing(1).await;
+    assert!(!f.core.retry_now(&f.session), "nothing waits");
+    f.submit(prompt("hello")).await.unwrap();
+    let before = f.until(waits).await;
+    let Some(CoreEvent::Retry {
+        session_id,
+        retry: RetryEvent::Waiting { error, attempt, of, wait, .. },
+    }) = before.last()
+    else {
+        panic!("no wait");
+    };
+    assert_eq!((session_id, *attempt, *of), (&f.session, 1, 4));
+    assert!(error.contains("busy") && !error.contains('\n'), "{error}");
+    assert!(*wait >= Duration::from_secs(60));
+    assert!(matches!(
+        f.core.retrying(&f.session),
+        Some(RetryEvent::Waiting { attempt: 1, wait: left, .. }) if left <= *wait
+    ));
+    assert!(f.core.retry_now(&f.session));
+    let after = f.until(|e| matches!(e, CoreEvent::Idle { .. })).await;
+    let steps: Vec<&RetryEvent> = after
+        .iter()
+        .filter_map(|e| match e {
+            CoreEvent::Retry { retry, .. } => Some(retry),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(steps, [&RetryEvent::Trying { attempt: 1, of: 4 }, &RetryEvent::Over]);
+    assert_eq!(texts(&after), "fine");
+    assert_eq!(ended(&after)[0].0, Outcome::Complete);
+    assert_eq!(f.core.retrying(&f.session), None);
+    assert!(!f.core.retry_now(&f.session));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stop_during_a_retrys_wait_ends_the_turn_at_once() {
+    let mut f = failing(usize::MAX).await;
+    f.submit(prompt("hello")).await.unwrap();
+    f.until(waits).await;
+    f.core.stop(&f.session);
+    // `until` gives up after 30 s, half the wait.
+    let after = f.until(|e| matches!(e, CoreEvent::Idle { .. })).await;
+    assert_eq!(ended(&after)[0].0, Outcome::Interrupted);
+    assert_eq!(f.core.retrying(&f.session), None);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_prompt_sent_while_a_turn_runs_queues_and_runs_next_with_no_gateway() {
     let mut f = fixture().await;

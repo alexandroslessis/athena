@@ -8,20 +8,22 @@ use reqwest::Response;
 #[cfg(test)]
 use reqwest::StatusCode;
 use serde_json::Value;
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use tokio::pin;
 use tokio_stream::StreamExt;
-use tokio_util::codec::{FramedRead, LinesCodec};
+use tokio_util::codec::{FramedRead, LinesCodec, LinesCodecError};
 use tokio_util::io::StreamReader;
 
 use super::api_client::ApiClient;
-use super::base::{stream_from_single_message, MessageStream, Provider};
+use super::base::{collect_stream, stream_from_single_message, MessageStream, Provider};
 use super::retry::{ProviderRetry, RetryConfig};
 use crate::conversation::message::Message;
 use crate::errors::ProviderError;
 use crate::formats::openai::{
     create_request, get_cost, get_usage, record_response_metadata, response_to_message,
-    response_to_streaming_message,
+    response_to_streaming_message_from,
 };
 use crate::model::ModelConfig;
 use crate::request_log::{start_log, LoggerHandleExt, RequestLogHandle};
@@ -34,10 +36,9 @@ pub struct OpenAiCompatibleProvider {
     /// Path prefix prepended to `chat/completions` (e.g. `"deployments/{name}/"` for Azure).
     completions_prefix: String,
     supports_streaming: bool,
-    /// Retries of a failed request; `None` keeps [`RetryConfig`]'s default.
+    /// Retries of a side job's request ([`Provider::complete`]); `None` keeps [`RetryConfig`]'s
+    /// default.
     max_retries: Option<usize>,
-    /// Retry only transient failures (5xx, network, rate limits), never a 4xx.
-    transient_only: bool,
 }
 
 impl OpenAiCompatibleProvider {
@@ -48,16 +49,7 @@ impl OpenAiCompatibleProvider {
             completions_prefix,
             supports_streaming: true,
             max_retries: None,
-            transient_only: false,
         }
-    }
-
-    /// Never retries a client error (4xx): for a one-shot side job whose 400 means "this server
-    /// doesn't take that request" (athena's review asking for `response_format`), where the
-    /// caller falls back itself and a retry would only spend the same request again.
-    pub fn with_transient_only(mut self) -> Self {
-        self.transient_only = true;
-        self
     }
 
     pub fn with_supports_streaming(mut self, supports_streaming: bool) -> Self {
@@ -65,8 +57,8 @@ impl OpenAiCompatibleProvider {
         self
     }
 
-    /// How many times a failed request is retried (transient errors and rate limits; a daily
-    /// usage limit is never retried).
+    /// How many times [`Provider::complete`] tries a failed request again
+    /// ([`crate::retry::should_retry`]). [`Provider::stream`] tries once: its caller retries.
     pub fn with_max_retries(mut self, max_retries: usize) -> Self {
         self.max_retries = Some(max_retries);
         self
@@ -79,22 +71,21 @@ impl OpenAiCompatibleProvider {
     ) -> Result<MessageStream, ProviderError> {
         let mut log = start_log(model_config, &payload)?;
         let path = format!("{}chat/completions", self.completions_prefix);
-        let response = self
-            .with_retry(|| async {
-                handle_status(
-                    self.api_client
-                        .request(&path)
-                        .model_headers(model_config)?
-                        .streaming(self.supports_streaming)
-                        .response_post(&payload)
-                        .await?,
-                )
-                .await
-            })
+        let response = async {
+            handle_status(
+                self.api_client
+                    .request(&path)
+                    .model_headers(model_config)?
+                    .streaming(self.supports_streaming)
+                    .response_post(&payload)
+                    .await?,
+            )
             .await
-            .inspect_err(|e| {
-                let _ = log.error(e);
-            })?;
+        }
+        .await
+        .inspect_err(|e| {
+            let _ = log.error(e);
+        })?;
         if self.supports_streaming {
             stream_openai_compat(response, log)
         } else {
@@ -154,9 +145,6 @@ impl Provider for OpenAiCompatibleProvider {
         if let Some(max_retries) = self.max_retries {
             config.max_retries = max_retries;
         }
-        if self.transient_only {
-            config = config.transient_only();
-        }
         config
     }
 
@@ -208,7 +196,40 @@ impl Provider for OpenAiCompatibleProvider {
             tools,
             self.supports_streaming,
         )?;
-        self.stream_payload(model_config, payload).await
+        // athena (CP11.14): one try, and one more after a refused key was refreshed. The agent's
+        // loop decides about every other failure (`athena_agent::retry`).
+        let once = RetryConfig {
+            max_retries: 0,
+            ..Provider::retry_config(self)
+        };
+        self.with_retry_config(
+            || self.stream_payload(model_config, payload.clone()),
+            once,
+        )
+        .await
+    }
+
+    /// A side job's request, read to its end. athena (CP11.14): nobody watches it and nothing of
+    /// it is shown, so a failed one, also one that broke midway, is asked again whole and
+    /// silently.
+    async fn complete(
+        &self,
+        model_config: &ModelConfig,
+        system: &str,
+        messages: &[Arc<Message>],
+        tools: &[Tool],
+    ) -> Result<(Message, ProviderUsage), ProviderError> {
+        let payload = self.build_request(
+            model_config,
+            system,
+            messages,
+            tools,
+            self.supports_streaming,
+        )?;
+        self.with_retry(|| async {
+            collect_stream(self.stream_payload(model_config, payload.clone()).await?).await
+        })
+        .await
     }
 }
 
@@ -236,19 +257,41 @@ pub(crate) fn annotate_request_id(
     error
 }
 
+/// athena (CP11.14): whether the server at `url` has been seen to mark the end of a reply, since
+/// the app started ([`response_to_streaming_message_from`]).
+fn marks_end(url: &reqwest::Url) -> Arc<AtomicBool> {
+    type Servers = HashMap<String, Arc<AtomicBool>>;
+    static SERVERS: LazyLock<Mutex<Servers>> = LazyLock::new(Mutex::default);
+    let mut server = url.clone();
+    server.set_query(None);
+    let mut servers = SERVERS.lock().unwrap_or_else(PoisonError::into_inner);
+    servers.entry(server.into()).or_default().clone()
+}
+
+/// Takes the server at `base_url` for one that marks the end of its replies, without a first one.
+#[doc(hidden)]
+pub fn set_marks_end_for_tests(base_url: &str) {
+    let url = format!("{}/chat/completions", base_url.trim_end_matches('/'));
+    marks_end(&url.parse().expect("a URL")).store(true, Ordering::Relaxed);
+}
+
 pub fn stream_openai_compat(
     response: Response,
     mut log: Option<Box<dyn RequestLogHandle>>,
 ) -> Result<MessageStream, ProviderError> {
+    let marks_end = marks_end(response.url());
     let request_id = extract_request_id(response.headers());
     let stream = response.bytes_stream().map_err(std::io::Error::other);
 
     Ok(Box::pin(try_stream! {
         let stream_reader = StreamReader::new(stream);
-        let framed = FramedRead::new(stream_reader, LinesCodec::new())
-            .map_err(Error::from);
+        let framed = FramedRead::new(stream_reader, LinesCodec::new()).map_err(|e| match e {
+            // The connection dropped or went silent past the read timeout (athena, CP11.14).
+            LinesCodecError::Io(e) => Error::from(ProviderError::stream_cut(Some(&e))),
+            e => Error::from(e),
+        });
 
-        let message_stream = response_to_streaming_message(framed);
+        let message_stream = response_to_streaming_message_from(framed, marks_end);
         pin!(message_stream);
         while let Some(message) = message_stream.next().await {
             let (message, mut usage) = message.map_err(|e|

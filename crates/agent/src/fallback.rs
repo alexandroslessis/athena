@@ -14,8 +14,10 @@
 //!   (the runner lives one turn), and the next turn starts at the primary again, unless the gate
 //!   says the primary is known to be out of requests until its reset.
 //! - A switch happens only before anything of the response was delivered. A response that breaks
-//!   half way keeps today's behaviour (what arrived stays, the error follows); it never goes to
-//!   another provider, which would answer the question twice.
+//!   half way never goes to another provider, which would answer the question twice: it is tried
+//!   again where it broke, or the error follows what arrived ([`crate::retry`]).
+//! - A failure of the moment is tried once more where it was while a later provider can take the
+//!   request, and as often as the user set at the last one that can ([`crate::retry`]).
 //! - A target the request does not fit is asked to compress first (the turn's compress step reads
 //!   [`FallbackShared`]); if it still does not fit, the target is skipped.
 
@@ -106,6 +108,9 @@ pub(crate) struct ChainRun {
     pub pending: Option<Pending>,
     /// Targets compression was already asked for in this turn.
     pub compress_asked: HashSet<usize>,
+    /// What happened before the provider that is being tried again (CP11.14): the error that
+    /// started the move and each position's, for the final error.
+    pub earlier: (Option<ProviderError>, Vec<String>),
 }
 
 pub(crate) struct Pending {

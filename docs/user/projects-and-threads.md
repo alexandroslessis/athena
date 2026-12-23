@@ -236,6 +236,23 @@ double-click the title to rename it. The menu (also a right click there) has **R
   be timed the line ends with the turn's speed, such as `· 100 tok/s` (the turn's output tokens
   over the time spent generating them, not waiting for tools).
 
+### When a request fails
+
+A request to the model that fails for a passing reason (a rate limit, an overloaded or broken server, a
+lost connection, a reply that breaks off) is tried again by itself. A row at the end of the
+conversation shows the error, how long the wait is and which attempt comes next ("Trying again in 9
+seconds · Attempt 2 of 4"):
+
+- **Retry now** does not wait.
+- **Stop** ends the turn.
+
+The waits are 5, 10, 20 and 40 seconds, or what the server asks for. A reply that broke off goes on where it
+stopped, and a command that already ran is not run again. When every attempt fails, the turn ends with
+the last error and you can **Retry** the message. A wrong key, an unknown model, a request the server
+refuses and a used-up quota are not tried again. How often: **Settings ▸ General ▸ Retry failed
+requests**. With a [fallback](providers-and-models.md#side-jobs-and-fallbacks) set, an endpoint that is
+down is tried only once more before the fallback answers. A subagent's wait shows under its task.
+
 ## Project instructions
 
 If the project's folder has a file of instructions for agents, the agent reads it at the start of

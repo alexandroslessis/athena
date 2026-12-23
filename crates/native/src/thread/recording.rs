@@ -284,6 +284,7 @@ impl Recorded {
                     "subagent.tool" => "subagent.tool",
                     "subagent.thinking" => "subagent.thinking",
                     "subagent.complete" => "subagent.complete",
+                    "subagent.retry" => "subagent.retry",
                     _ => "subagent.progress",
                 },
                 payload: payload.clone(),

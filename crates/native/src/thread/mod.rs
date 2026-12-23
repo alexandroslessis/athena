@@ -12,7 +12,8 @@
 //! position kept across width changes), the message navigator ([`navigator`]), long prompts
 //! folded and Retry on each prompt ([`view`], [`model`]). CP10.7: find in the thread ([`find`]:
 //! `Ctrl+F`, the core's search over the whole conversation, the matches highlighted). CP11.10: every
-//! row starts on one left edge ([`edge`]).
+//! row starts on one left edge ([`edge`]). CP11.14: a failed request that is tried again shows
+//! under the newest row ([`retry`]).
 
 use gpui_kit::Action;
 use serde::Deserialize;
@@ -39,6 +40,7 @@ pub mod markdown;
 pub mod model;
 pub mod navigator;
 pub mod recording;
+pub mod retry;
 pub mod scroller;
 pub mod skill_chip;
 #[cfg(test)]

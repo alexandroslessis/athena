@@ -147,6 +147,12 @@ Read the existing tests near the area you change before writing a new one; the h
   come first) is not re-asked and nothing is duplicated; an in-stream error as the FIRST frame does move to b; a working primary
   makes the same requests as without a chain; a smaller window compresses first (the summary request goes to b) and the real request fits; a
   fallback nothing can make fit is skipped and never sent the request; a session resumes on the primary after a restart.
+- Retries (CP11.14): `turns.rs` (after the `CP11.14` banner) over `duo` and `flaky` with a pace of 20 ms
+  (`set_turn_wait_for_tests`) and mock servers known to mark the end of a stream (`set_marks_end_for_tests`): 429
+  with and without `Retry-After`, 500 twice, 401, 0 tries, a stream cut before any
+  text, after text, after a whole tool call (it runs once), Stop and Retry now in the wait, usage and the ledger counted
+  once per try; `crates/core/src/turns/tests.rs` (the events, `retrying`, `retry_now`); `crates/llm/tests/request_observer.rs`
+  (`stream` sends once, `complete` tries again); `crates/native/src/thread/tests/retry.rs` and the `thread-retry` story (the row).
 - The store's writer: `crates/store/src/writer/tests.rs` (order, a waiting write after queued ones,
   read-after-write from both connections and another thread, another `Store` on the file after a flush, batches, the
   256 cap, superseded upserts, failures per session and reported once, a refused id, a commit that fails, a write

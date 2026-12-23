@@ -314,6 +314,84 @@ async fn a_steered_prompt_goes_in_at_the_next_step_and_the_rest_wait() {
     assert!(!f.core.is_live(&f.session));
 }
 
+/// [`NoHooks`] with a title model.
+struct Titled(NoHooks, ProviderConfig);
+
+impl TurnHooks for Titled {
+    fn settings(&self, record: &SessionRecord) -> TurnSettings {
+        TurnSettings {
+            titles_configured: true,
+            title_model: Some((self.1.clone(), "titles".into(), None)),
+            ..self.0.settings(record)
+        }
+    }
+
+    fn options(&self, session_id: &str) -> TurnOptions {
+        self.0.options(session_id)
+    }
+}
+
+/// CP11.14: a title that is tried again for as long as its provider asks holds nothing up.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_queued_prompt_does_not_wait_for_the_title() {
+    let mut f = fixture(1).await;
+    let busy = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(
+            ResponseTemplate::new(429)
+                .insert_header("retry-after", "600")
+                .set_body_json(json!({"error": {"message": "slow down"}})),
+        )
+        .mount(&busy)
+        .await;
+    let provider = f.hooks.provider.clone();
+    let (record, _) = f
+        .core
+        .create_session(NewSession {
+            provider: provider.clone().unwrap(),
+            model: "mock".into(),
+            cwd: f.work.path().to_path_buf(),
+            title: None,
+            seeded: vec![],
+            parent: None,
+        })
+        .unwrap();
+    f.session = record.id;
+    let titles = ProviderConfig {
+        id: "busy".into(),
+        base_url: format!("{}/v1", busy.uri()),
+        api_key: None,
+    };
+    let hooks: Arc<dyn TurnHooks> = Arc::new(Titled(
+        NoHooks {
+            provider,
+            options: Default::default(),
+        },
+        titles,
+    ));
+    let (core, id) = (f.core.clone(), f.session.clone());
+    let submit = |turn: SubmitTurn| {
+        let (core, id, hooks) = (core.clone(), id.clone(), hooks.clone());
+        tokio::task::spawn_blocking(move || core.submit(&id, turn, hooks))
+    };
+    submit(prompt("a")).await.unwrap().unwrap();
+    let question = f.question().await;
+    submit(prompt("b")).await.unwrap().unwrap();
+    f.core.answer_clarify(&question, "yes".into());
+    let events = f.idle().await;
+    assert_eq!(
+        outcomes(&events),
+        [("a", Outcome::Complete), ("b", Outcome::Complete)]
+    );
+    // The title was asked for, once: its wait is still going on.
+    let asked = tokio::time::timeout(Duration::from_secs(20), async {
+        while busy.received_requests().await.unwrap().is_empty() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    });
+    asked.await.expect("a title request");
+}
+
 /// Steer off: nothing goes in; the queued prompt is the next turn.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_queued_prompt_with_steer_off_waits_for_the_turn_to_end() {

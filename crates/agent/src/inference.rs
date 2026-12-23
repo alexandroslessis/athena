@@ -5,7 +5,6 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use anyhow::Result;
 use async_trait::async_trait;
-use futures::StreamExt;
 use athena_llm::base::{MessageStream, Provider};
 use athena_llm::conversation::message::{InferenceMetadata, Message, MessageContent};
 use athena_llm::conversation::token_usage::ProviderUsage;
@@ -15,13 +14,18 @@ use athena_llm::conversation::{
 };
 use athena_llm::errors::ProviderError;
 use athena_llm::model::ModelConfig;
+use futures::StreamExt;
 use tracing_futures::Instrument;
 
 use crate::events::AgentEvent;
 use crate::fallback::{switch_notice, Bound, ChainRun, FallbackChain, FallbackTarget, Pending};
 use crate::operation::{
     applied, messages_since_kickoff, not_applicable, trailing_error, Emitter, Inference,
-    InferenceInput, MachineSession, Operation, OperationResult, CLIENT_LOG,
+    InferenceInput, MachineSession, Operation, OperationResult, RunStatus, StepResult, CLIENT_LOG,
+};
+use crate::retry::{
+    Failure, Retries, RetryEvent, RetryRun, CONTINUE_NUDGE, LONGEST_WAIT_BEFORE_FALLBACK,
+    TRIES_BEFORE_FALLBACK,
 };
 
 pub struct PreparedInferenceRequest {
@@ -214,6 +218,10 @@ pub fn record_chat_usage(span: &tracing::Span, usage: &ProviderUsage) {
 struct InferenceOutput {
     accumulator: Conversation,
     additional_messages: Vec<Message>,
+    /// The words that ask a cut-off reply to go on ([`CONTINUE_NUDGE`]): stored only with an
+    /// answer to them. A request that got none is asked again with its own, and a turn that ends
+    /// there leaves nothing that the user's next message would be read together with.
+    nudge: Option<Message>,
     usage: Vec<ProviderUsage>,
 }
 
@@ -226,6 +234,9 @@ pub struct InferenceRunner<'a, S, E> {
     /// The providers after this one that a failing request may move to (Phase 12).
     chain: Option<FallbackChain>,
     run: Mutex<ChainRun>,
+    /// How often a failing request is tried again (CP11.14), and where it is with that.
+    retries: Retries,
+    retry: Mutex<RetryRun>,
     effect: std::marker::PhantomData<fn() -> E>,
 }
 
@@ -240,6 +251,8 @@ enum Opened {
     Stream(MessageStream, Serving),
     /// Every provider that could serve it failed (or none was allowed): the error to show.
     Failed(ProviderError),
+    /// It failed and is tried again where it was, after a wait (`InferenceRunner::retry_later`).
+    Retry,
     /// The conversation does not fit the next provider's window: compress, then ask again.
     Compress,
 }
@@ -432,6 +445,8 @@ impl<'a, S: Sync, E: InferenceEffect> InferenceRunner<'a, S, E> {
             empty_response_retries: DEFAULT_EMPTY_RESPONSE_RETRIES,
             chain: None,
             run: Mutex::new(ChainRun::default()),
+            retries: Retries::default(),
+            retry: Mutex::new(RetryRun::default()),
             effect: std::marker::PhantomData,
         }
     }
@@ -441,6 +456,109 @@ impl<'a, S: Sync, E: InferenceEffect> InferenceRunner<'a, S, E> {
     pub fn with_fallback(mut self, chain: FallbackChain) -> Self {
         self.chain = (!chain.targets.is_empty()).then_some(chain);
         self
+    }
+
+    /// How often a request that failed is tried again (see [`crate::retry`]). The host's loop then
+    /// calls [`Self::wait_to_retry`] before each request.
+    pub fn with_retries(mut self, retries: Retries) -> Self {
+        self.retries = retries;
+        self
+    }
+
+    fn retrying(&self) -> MutexGuard<'_, RetryRun> {
+        self.retry.lock().unwrap()
+    }
+
+    /// Notes `error` for another try, after a wait. `false`: there is none (it is no failure of
+    /// the moment, or the tries are used up). `successor`: another provider can serve the request,
+    /// so this one gets one quick try and no more.
+    fn retry_later(&self, error: &ProviderError, successor: bool) -> bool {
+        let mut retry = self.retrying();
+        let of = if successor {
+            self.retries.limit.min(TRIES_BEFORE_FALLBACK)
+        } else {
+            self.retries.limit
+        };
+        if retry.used >= of || !athena_llm::retry::should_retry(error) {
+            return false;
+        }
+        let wait = athena_llm::retry::turn_wait(error, retry.used + 1);
+        if successor && wait > LONGEST_WAIT_BEFORE_FALLBACK {
+            return false;
+        }
+        retry.used += 1;
+        tracing::warn!(
+            "request failed, trying again in {wait:?} ({}/{of}): {error}",
+            retry.used,
+        );
+        retry.pending = Some(Failure {
+            error: error.summary(),
+            wait,
+            of,
+            dropped_thinking: false,
+        });
+        true
+    }
+
+    /// Whether `error`, from the provider at `index`, may send the request (`tokens` long) to a
+    /// later provider of the chain: one that takes requests now, and whose window it fits or was
+    /// not compressed for yet.
+    fn has_successor(
+        &self,
+        chain: &FallbackChain,
+        index: usize,
+        tokens: usize,
+        error: &ProviderError,
+    ) -> bool {
+        if athena_llm::fallback::classify(error).is_none() {
+            return false;
+        }
+        let run = self.run.lock().unwrap();
+        (index + 1..=chain.targets.len()).any(|next| {
+            let limit = chain.targets[next - 1].fit_limit;
+            let fits = limit.is_none_or(|limit| tokens <= limit);
+            (fits || !run.compress_asked.contains(&next)) && chain.gate.allow(next).is_ok()
+        })
+    }
+
+    /// Waits as long as the last failure asks for (nothing when there was none). The user sees the
+    /// wait and can end it ([`crate::retry::RetryNow`]); Stop drops this.
+    pub async fn wait_to_retry(&self, emit: &Emitter) {
+        let (failure, attempt) = {
+            let mut retry = self.retrying();
+            let Some(failure) = retry.pending.take() else {
+                return;
+            };
+            retry.shown = true;
+            (failure, retry.used)
+        };
+        let (of, wait) = (failure.of, failure.wait);
+        self.retries
+            .now
+            .wait(wait, || {
+                emit.emit(AgentEvent::Retry(RetryEvent::Waiting {
+                    error: failure.error,
+                    attempt,
+                    of,
+                    wait,
+                    dropped_thinking: failure.dropped_thinking,
+                }))
+            })
+            .await;
+        emit.emit(AgentEvent::Retry(RetryEvent::Trying { attempt, of }));
+    }
+
+    /// Whether a reply cut off in its text is to be continued: the turn is not over, although the
+    /// model spoke last.
+    pub fn resumes(&self) -> bool {
+        self.retrying().resume
+    }
+
+    /// The user need not see the retry any more.
+    fn retry_over(&self, emit: &Emitter) {
+        if std::mem::take(&mut self.retrying().shown) {
+            emit.emit(AgentEvent::Retry(RetryEvent::Over));
+        }
     }
 
     /// How often an empty reply is requested again before the empty-response marker is given.
@@ -477,6 +595,7 @@ impl<'a, S: Sync, E: InferenceEffect> InferenceRunner<'a, S, E> {
                         model: primary.model_name.clone(),
                     },
                 ),
+                Err(error) if self.retry_later(&error, false) => Opened::Retry,
                 Err(error) => Opened::Failed(error),
             };
         };
@@ -493,8 +612,8 @@ impl<'a, S: Sync, E: InferenceEffect> InferenceRunner<'a, S, E> {
 
         // Where this request starts: after a compression asked for a target, at that target;
         // else where the turn is now, unless the gate refuses that provider.
-        let mut trail: Vec<String> = Vec::new();
-        let mut first_error: Option<ProviderError> = None;
+        // A provider that is tried again keeps what happened before it.
+        let (mut first_error, mut trail) = std::mem::take(&mut self.run.lock().unwrap().earlier);
         let mut cause: Option<Cause> = None;
         let pending = self.run.lock().unwrap().pending.take();
         let start = match pending {
@@ -517,7 +636,7 @@ impl<'a, S: Sync, E: InferenceEffect> InferenceRunner<'a, S, E> {
                         // no request is spent finding out.
                         let name = label(current);
                         trail.push(format!("{name}: {why}"));
-                        first_error = Some(ProviderError::RateLimitExceeded {
+                        first_error.get_or_insert(ProviderError::RateLimitExceeded {
                             details: why,
                             retry_delay: None,
                         });
@@ -590,6 +709,11 @@ impl<'a, S: Sync, E: InferenceEffect> InferenceRunner<'a, S, E> {
                 }
                 Err(error) => error,
             };
+            let successor = self.has_successor(chain, index, tokens, &error);
+            if self.retry_later(&error, successor) {
+                self.run.lock().unwrap().earlier = (first_error, trail);
+                return Opened::Retry;
+            }
             let Some(trigger) = athena_llm::fallback::classify(&error) else {
                 // Not the provider's failure (auth, a bad request, context length...): the same
                 // request fails anywhere, and a wrong key is for the user to see.
@@ -610,6 +734,9 @@ impl<'a, S: Sync, E: InferenceEffect> InferenceRunner<'a, S, E> {
                 quota: trigger.is_quota(),
             });
             first_error.get_or_insert(error);
+            // The next provider has its own tries.
+            self.retrying().used = 0;
+            self.retry_over(emit);
             match self.pick(chain, index + 1, tokens, &label, &mut trail) {
                 Pick::Use(next) => index = next,
                 Pick::Compress(next) => {
@@ -682,7 +809,10 @@ impl<'a, S: Sync, E: InferenceEffect> InferenceRunner<'a, S, E> {
             trail,
         });
         // The conversation is rebuilt after the compression, so what this call prepared is dropped.
-        self.output().additional_messages.clear();
+        let mut output = self.output();
+        output.additional_messages.clear();
+        output.nudge = None;
+        drop(output);
         Opened::Compress
     }
 
@@ -737,14 +867,76 @@ impl<'a, S: Sync, E: InferenceEffect> InferenceRunner<'a, S, E> {
 
     fn take_output(&self) -> Vec<E> {
         let output = std::mem::take(&mut *self.output());
+        let answered = output
+            .accumulator
+            .iter()
+            .any(|message| !message.content.is_empty());
         let mut effects: Vec<E> = output
-            .additional_messages
+            .nudge
+            .filter(|_| answered)
             .into_iter()
+            .chain(output.additional_messages)
             .map(E::from)
             .collect();
         effects.extend(output.usage.into_iter().map(E::record_usage));
         effects.extend(output.accumulator.into_iter().map(E::from));
         effects
+    }
+
+    /// What stays of a reply whose stream broke and that is tried again: its text and the tool
+    /// calls that had arrived whole. Thinking alone is dropped. `going_on`: the reply was itself
+    /// the rest of one that had been cut off, which still wants its rest when nothing of this one
+    /// stays.
+    fn keep_partial(&self, going_on: bool) {
+        let mut output = self.output();
+        let (mut text, mut calls, mut thinking) = (false, false, false);
+        for content in output
+            .accumulator
+            .iter()
+            .flat_map(|message| &message.content)
+        {
+            match content {
+                MessageContent::Text(part) => text |= !part.text.trim().is_empty(),
+                MessageContent::ToolRequest(_) => calls = true,
+                _ => thinking |= is_thinking(content),
+            }
+        }
+        let mut retry = self.retrying();
+        if text || calls {
+            // After a tool call the results ask for the next reply by themselves.
+            retry.resume = !calls;
+        } else {
+            output.accumulator.clear();
+            retry.resume = going_on;
+            if let Some(failure) = &mut retry.pending {
+                failure.dropped_thinking = thinking;
+            }
+        }
+    }
+
+    /// Whether the model, asked to go on, had nothing to add: the stream had broken after the last
+    /// word, and the answer is what was there. What it thought about that is the user's to read.
+    fn nothing_more(&self) -> bool {
+        let mut output = self.output();
+        let added = output
+            .accumulator
+            .iter()
+            .flat_map(|message| &message.content)
+            .any(|content| match content {
+                MessageContent::Text(text) => !text.text.trim().is_empty(),
+                content => !is_thinking(content),
+            });
+        if added {
+            return false;
+        }
+        output.nudge = None;
+        output.additional_messages.clear();
+        let messages = output.accumulator.messages_mut();
+        messages.retain(|message| !is_empty_response(message));
+        for message in messages {
+            Arc::make_mut(message).metadata.agent_visible = false;
+        }
+        true
     }
 
     fn emit_message(&self, message: Message, emit: &Emitter) {
@@ -761,6 +953,25 @@ impl<'a, S: Sync, E: InferenceEffect> InferenceRunner<'a, S, E> {
     ) -> Result<OperationResult<E>> {
         tracing::Span::current().record("error.type", err.telemetry_type());
         tracing::error!("LLM provider error: {err}");
+        self.retry_over(emit);
+        {
+            // The turn ends here: a call that had arrived whole before the stream broke is not run.
+            let mut output = self.output();
+            output.accumulator.messages_mut().retain_mut(|message| {
+                if !message.is_tool_call() {
+                    return true;
+                }
+                let message = Arc::make_mut(message);
+                message
+                    .content
+                    .retain(|content| !matches!(content, MessageContent::ToolRequest(_)));
+                !message.content.is_empty()
+            });
+            // The error is no answer to it.
+            if output.accumulator.iter().all(|m| m.content.is_empty()) {
+                output.nudge = None;
+            }
+        }
         let mut message = Message::from_provider_error(err);
         attach_operation_logs(&mut message, operation_logs);
         self.emit_message(message, emit);
@@ -790,7 +1001,8 @@ impl<S: MachineSession, E: InferenceEffect> Inference<S, E> for InferenceRunner<
         let Ok(turn) = messages_since_kickoff(conversation) else {
             return false;
         };
-        trailing_error(conversation).is_none() && request_base(conversation, turn).is_some()
+        trailing_error(conversation).is_none()
+            && (self.resumes() || request_base(conversation, turn).is_some())
     }
 
     async fn prepare_session(&self, session: &S) -> Result<Option<S>> {
@@ -809,8 +1021,22 @@ impl<S: MachineSession, E: InferenceEffect> Inference<S, E> for InferenceRunner<
             return not_applicable();
         }
 
-        let Some(mut messages_for_provider) = request_base(conversation, messages) else {
-            return not_applicable();
+        // A reply that was cut off is asked to go on, unless something was said since (a steer,
+        // the budget's summary request).
+        let resume = std::mem::take(&mut self.retrying().resume);
+        let mut nudge: Option<Message> = None;
+        let mut messages_for_provider = match request_base(conversation, messages) {
+            Some(messages) => messages,
+            None if resume => {
+                nudge = Some(
+                    Message::user()
+                        .with_text(CONTINUE_NUDGE)
+                        .with_visibility(false, true)
+                        .with_generated_id_if_missing(),
+                );
+                messages_for_provider(conversation, messages, false)
+            }
+            None => return not_applicable(),
         };
         let mut operation_logs = pending_operation_logs(messages);
 
@@ -818,7 +1044,10 @@ impl<S: MachineSession, E: InferenceEffect> Inference<S, E> for InferenceRunner<
             .thinking_effort()
             .map(|effort| self.model_config.clone().with_thinking_effort(effort))
             .unwrap_or_else(|| self.model_config.clone());
-        let model_config = match session.max_tokens_override() {
+        // A request that is tried again keeps its one-shot output cap.
+        let kept_cap = self.retrying().max_tokens.take();
+        let max_tokens = session.max_tokens_override().or(kept_cap);
+        let model_config = match max_tokens {
             Some(tokens) => model_config.with_max_tokens(Some(tokens)),
             None => model_config,
         };
@@ -833,11 +1062,15 @@ impl<S: MachineSession, E: InferenceEffect> Inference<S, E> for InferenceRunner<
                 .request_preparer
                 .prepare(session, conversation, input)
                 .await?;
-
-            for message in &additional_messages {
+            let going_on = nudge.is_some();
+            for message in nudge.iter().chain(&additional_messages) {
                 messages_for_provider.push(Arc::new(message.clone()));
             }
-            self.output().additional_messages = additional_messages;
+            {
+                let mut output = self.output();
+                output.nudge = nudge;
+                output.additional_messages = additional_messages;
+            }
 
             let provider_name = self.provider.get_name();
             // The fallback chain takes the same messages, finished for its own provider.
@@ -861,7 +1094,7 @@ impl<S: MachineSession, E: InferenceEffect> Inference<S, E> for InferenceRunner<
                 let opened = self
                     .open_stream(
                         &model_config,
-                        session.max_tokens_override(),
+                        max_tokens,
                         &system_prompt,
                         &conversation_for_provider,
                         fallback_base.as_deref(),
@@ -874,10 +1107,17 @@ impl<S: MachineSession, E: InferenceEffect> Inference<S, E> for InferenceRunner<
                     Opened::Failed(err) => {
                         return self.error_outcome(&err, &mut operation_logs, emit)
                     }
+                    Opened::Retry => {
+                        let mut retry = self.retrying();
+                        retry.max_tokens = max_tokens;
+                        retry.resume = going_on;
+                        drop(retry);
+                        return applied(self.take_output());
+                    }
                     // The turn's compress step makes the conversation fit the next provider; this
                     // runs again after it.
                     Opened::Compress => {
-                        self.output().additional_messages.clear();
+                        self.retrying().resume = going_on;
                         return applied(Vec::<E>::new());
                     }
                 };
@@ -901,8 +1141,16 @@ impl<S: MachineSession, E: InferenceEffect> Inference<S, E> for InferenceRunner<
                 while let Some(result) = stream.next().await {
                     let (msg_opt, usage_opt) = match result {
                         Ok(chunk) => chunk,
-                        Err(err) => return self.error_outcome(&err, &mut operation_logs, emit),
+                        Err(err) => {
+                            if !self.retry_later(&err, false) {
+                                return self.error_outcome(&err, &mut operation_logs, emit);
+                            }
+                            self.keep_partial(going_on);
+                            self.retrying().max_tokens = max_tokens;
+                            return applied(self.take_output());
+                        }
                     };
+                    self.retry_over(emit);
                     if let Some(usage) = usage_opt {
                         record_chat_usage(&tracing::Span::current(), &usage);
                         let mut output = self.output();
@@ -929,17 +1177,29 @@ impl<S: MachineSession, E: InferenceEffect> Inference<S, E> for InferenceRunner<
                     }
                 }
 
-                let empty_output = {
-                    let output = self.output();
-                    !output
+                // The whole reply is here (also one with nothing in it): the next failure starts
+                // from the full number of tries.
+                self.retrying().used = 0;
+                self.retry_over(emit);
+
+                let limit_reached = self
+                    .output()
+                    .accumulator
+                    .iter()
+                    .any(|message| message.metadata.output_token_limit_reached);
+                if going_on && !limit_reached && self.nothing_more() {
+                    return Ok(OperationResult::Applied(StepResult {
+                        effects: self.take_output(),
+                        applied_step: None,
+                        status: RunStatus::Yielded,
+                    }));
+                }
+                let empty_output = !limit_reached
+                    && self
+                        .output()
                         .accumulator
                         .iter()
-                        .any(|message| message.metadata.output_token_limit_reached)
-                        && output
-                            .accumulator
-                            .iter()
-                            .all(|message| is_empty_response(message))
-                };
+                        .all(|message| is_empty_response(message));
                 if !empty_output || successful_tool_response || emit.cancel_token().is_cancelled() {
                     break empty_output;
                 }

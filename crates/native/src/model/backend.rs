@@ -315,6 +315,14 @@ pub trait Backend: Send + Sync + 'static {
     fn stop(&self, _session: &str) -> Result<(), String> {
         Err("Stopping is not available here.".to_string())
     }
+    /// The failed request the thread's running turn is trying again, for a thread opened
+    /// meanwhile (CP11.14, `Core::retrying`; afterwards `CoreEvent::Retry` tells). Cheap.
+    fn retrying(&self, _session: &str) -> Option<athena_core::RetryEvent> {
+        None
+    }
+    /// Retry now: ends the wait before the next try (CP11.14, `Core::retry_now`); nothing
+    /// happens when the turn waits no more.
+    fn retry_now(&self, _session: &str) {}
     /// `/compact [focus]`: summarizes the thread's conversation now, to free up context
     /// (`Core::compact_session`). It runs as a turn of its own: its events (the `compacting` and
     /// `compacted` status lines, its end) arrive through [`Backend::events`]. Refused while a turn
@@ -1826,6 +1834,14 @@ impl Backend for CoreBackend {
         Ok(())
     }
 
+    fn retrying(&self, session: &str) -> Option<athena_core::RetryEvent> {
+        self.core.retrying(session)
+    }
+
+    fn retry_now(&self, session: &str) {
+        self.core.retry_now(session);
+    }
+
     fn compact(&self, session: &str, focus: &str) -> Result<(), String> {
         let core = &self.core;
         // The compaction runs on the core's runtime: this is a GPUI background thread, not one
@@ -2191,6 +2207,8 @@ pub struct FixtureBackend {
     /// How many times the model list was read, and whether the next reads fail (CP8.10).
     choice_reads: Mutex<usize>,
     choices_fail: Mutex<Option<String>>,
+    /// What [`Backend::retrying`] answers.
+    retrying: Mutex<Option<athena_core::RetryEvent>>,
     /// What the composer asked for, in order.
     composer_log: Mutex<Vec<ComposerOp>>,
     /// The `@` menu's entries (those whose text holds the word asked for are returned).
@@ -2240,6 +2258,7 @@ pub enum ComposerOp {
         picks: Picks,
     },
     Stop(String),
+    RetryNow(String),
     /// `/compact`, with what the summary should keep.
     Compact {
         session: String,
@@ -2331,6 +2350,7 @@ impl FixtureBackend {
             choice_reads: Mutex::new(0),
             choices_fail: Mutex::new(None),
             composer_log: Mutex::default(),
+            retrying: Mutex::default(),
             paths: Mutex::new(Self::default_paths()),
             catalog: Mutex::new(Self::default_catalog()),
             checkouts: Mutex::new(HashMap::new()),
@@ -2782,6 +2802,11 @@ impl FixtureBackend {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert(session.to_string(), skills);
+    }
+
+    /// What a thread opened during a turn is told of its failed request (CP11.14).
+    pub fn set_retrying(&self, retry: Option<athena_core::RetryEvent>) {
+        *self.retrying.lock().unwrap_or_else(|e| e.into_inner()) = retry;
     }
 
     /// Gives a thread this history.
@@ -3454,6 +3479,14 @@ impl Backend for FixtureBackend {
             return Err(message);
         }
         Ok(())
+    }
+
+    fn retrying(&self, _session: &str) -> Option<athena_core::RetryEvent> {
+        self.retrying.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    fn retry_now(&self, session: &str) {
+        self.log_composer(ComposerOp::RetryNow(session.to_string()));
     }
 
     /// Records the compaction and, as the core does when it works, plays its turn: started, the

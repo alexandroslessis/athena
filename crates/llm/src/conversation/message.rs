@@ -257,7 +257,9 @@ impl From<&crate::errors::ProviderError> for MessageErrorKind {
         match err {
             ProviderError::Authentication(_) => MessageErrorKind::Authentication,
             ProviderError::RateLimitExceeded { .. } => MessageErrorKind::RateLimit,
-            ProviderError::ServerError(_) => MessageErrorKind::ServerError,
+            ProviderError::ServerError(_) | ProviderError::Overloaded { .. } => {
+                MessageErrorKind::ServerError
+            }
             ProviderError::NetworkError(_) => MessageErrorKind::Network,
             ProviderError::ContextLengthExceeded(_) => MessageErrorKind::ContextLengthExceeded,
             ProviderError::CreditsExhausted { .. } => MessageErrorKind::CreditsExhausted,

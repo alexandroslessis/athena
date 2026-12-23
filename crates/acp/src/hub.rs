@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use athena_core::{Ask, CoreEvent, Listener, OpenQuestion};
+use athena_core::{Ask, CoreEvent, Listener, OpenQuestion, RetryEvent};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
@@ -185,6 +185,22 @@ impl Listener for Hub {
             CoreEvent::Status { kind, text, .. } => {
                 self.emit(id, "status.update", json!({"kind": kind, "text": text}))
             }
+            // A failed request that is tried again (CP11.14): an editor has no row that counts
+            // down, so the wait is a line; that the try began needs none.
+            CoreEvent::Retry {
+                retry:
+                    RetryEvent::Waiting {
+                        error,
+                        attempt,
+                        of,
+                        wait,
+                        ..
+                    },
+                ..
+            } => {
+                let text = athena_core::request_retry::wait_line(error, *attempt, *of, *wait);
+                self.emit(id, "status.update", json!({"kind": "retry", "text": text}))
+            }
             CoreEvent::TitleChanged { title, .. } => self.emit(
                 id,
                 "session.title",
@@ -238,6 +254,7 @@ impl Listener for Hub {
             // The gateway's own frames (`session.usage`, `message.complete`, `session.info`),
             // built from more than the event by its turn hooks (`gateway/turn.rs`).
             CoreEvent::Usage { .. }
+            | CoreEvent::Retry { .. }
             | CoreEvent::TurnEnded { .. }
             | CoreEvent::QueueChanged { .. }
             | CoreEvent::QueuedFailed { .. }
@@ -263,6 +280,37 @@ mod tests {
             out.push(serde_json::from_str(&frame).unwrap());
         }
         out
+    }
+
+    /// CP11.14: the wait before a failed request is tried again is one status line; the try itself
+    /// and its end say nothing.
+    #[test]
+    fn a_retrys_wait_is_a_status_line() {
+        let hub = Hub::default();
+        let (outbox, mut page) = mpsc::unbounded_channel();
+        hub.subscribe("s1", &outbox);
+        let send = |retry| {
+            hub.deliver(&CoreEvent::Retry {
+                session_id: "s1".into(),
+                retry,
+            })
+        };
+        assert!(send(RetryEvent::Waiting {
+            error: "Server error (503 Service Unavailable): busy".into(),
+            attempt: 1,
+            of: 4,
+            wait: std::time::Duration::from_secs(5),
+            dropped_thinking: false,
+        }));
+        assert!(!send(RetryEvent::Trying { attempt: 1, of: 4 }));
+        assert!(!send(RetryEvent::Over));
+        let frames = frames(&mut page);
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0]["params"]["type"], "status.update");
+        assert_eq!(
+            frames[0]["params"]["payload"]["text"],
+            "Server error (503 Service Unavailable): busy. Trying again in 5 seconds (attempt 1 of 4)."
+        );
     }
 
     /// The card goes out, in the payload's field order, and only to

@@ -23,7 +23,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::borrow::{Borrow, Cow};
 use std::collections::HashMap;
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 
 type ToolCallData = HashMap<
     i32,
@@ -1179,11 +1180,7 @@ fn stream_error_text(value: &Value) -> Option<String> {
 /// rate-limits with a bare `{"statusCode": 429, "message": …}` on an HTTP 200 must not be
 /// silently skipped, or a failed turn is reported as an empty successful one.
 fn classify_choiceless_frame(value: &Value) -> Option<ProviderError> {
-    let status = ["status", "statusCode", "code"].iter().find_map(|key| {
-        let raw = value.get(*key)?;
-        raw.as_i64()
-            .or_else(|| raw.as_str().and_then(|s| s.parse::<i64>().ok()))
-    });
+    let status = frame_status(value);
 
     let has_error_signal = status.is_some_and(|s| s >= 400)
         || value.get("type").and_then(|t| t.as_str()) == Some("error")
@@ -1202,7 +1199,43 @@ fn classify_choiceless_frame(value: &Value) -> Option<ProviderError> {
             Some(s) => format!("Gateway returned status {s} mid-stream"),
             None => "Unknown server error".to_string(),
         });
-    Some(ProviderError::ServerError(details))
+    Some(in_stream_error(status, details, value))
+}
+
+/// The failure an error frame reports, by the status it names as for an HTTP response; without
+/// one it is the server's (athena, CP11.14: a refusal is not tried again, a rate limit waits as
+/// long as it asks).
+fn in_stream_error(status: Option<i64>, details: String, frame: &Value) -> ProviderError {
+    if crate::http_status::is_context_length_exceeded(Some(frame), &details) {
+        return ProviderError::ContextLengthExceeded(details);
+    }
+    match status {
+        Some(429) => ProviderError::RateLimitExceeded {
+            details,
+            retry_delay: crate::http_status::extract_retry_after(
+                &reqwest::header::HeaderMap::new(),
+                Some(frame),
+            ),
+        },
+        Some(401 | 403) => ProviderError::Authentication(details),
+        Some(402) => ProviderError::CreditsExhausted {
+            details,
+            top_up_url: None,
+        },
+        Some(status) if (400..500).contains(&status) && status != 408 && status != 425 => {
+            ProviderError::RequestFailed(details)
+        }
+        _ => ProviderError::ServerError(details),
+    }
+}
+
+/// A `status`, `statusCode` or `code` that is a number, also a stringified one.
+fn frame_status(value: &Value) -> Option<i64> {
+    ["status", "statusCode", "code"].iter().find_map(|key| {
+        let raw = value.get(*key)?;
+        raw.as_i64()
+            .or_else(|| raw.as_str().and_then(|s| s.parse::<i64>().ok()))
+    })
 }
 
 /// Parse one SSE `data:` payload.
@@ -1230,7 +1263,11 @@ fn parse_streaming_chunk(line: &str) -> Result<Option<StreamingChunk>, ProviderE
             .get("message")
             .and_then(|m| m.as_str())
             .unwrap_or("Unknown server error");
-        return Err(ProviderError::ServerError(message.to_string()));
+        return Err(in_stream_error(
+            frame_status(error),
+            message.to_string(),
+            &value,
+        ));
     }
 
     if value.get("object").and_then(|o| o.as_str()) == Some("error") {
@@ -1238,7 +1275,11 @@ fn parse_streaming_chunk(line: &str) -> Result<Option<StreamingChunk>, ProviderE
             .get("message")
             .and_then(|m| m.as_str())
             .unwrap_or("Unknown server error");
-        return Err(ProviderError::ServerError(message.to_string()));
+        return Err(in_stream_error(
+            frame_status(&value),
+            message.to_string(),
+            &value,
+        ));
     }
 
     if value
@@ -1267,8 +1308,24 @@ fn output_token_limit_marker(id: Option<String>) -> Message {
     message
 }
 
+/// [`response_to_streaming_message_from`] for a server that marks the end of its replies.
 pub fn response_to_streaming_message<S>(
+    stream: S,
+) -> impl Stream<Item = anyhow::Result<(Option<Message>, Option<ProviderUsage>)>> + 'static
+where
+    S: Stream<Item = anyhow::Result<String>> + Unpin + Send + 'static,
+{
+    response_to_streaming_message_from(stream, Arc::new(AtomicBool::new(true)))
+}
+
+/// Reads the lines of a streamed reply. `marks_end`: whether the server has been seen to say that
+/// a reply is over (a finish reason, `[DONE]`, the usage in a last chunk); set here when this one
+/// does. athena (CP11.14): a stream that ends without a word was cut off when its server marks
+/// the end of its replies. A server that never did may just not know the custom: what it sent
+/// before it closed the response is its reply, not something to ask for again.
+pub fn response_to_streaming_message_from<S>(
     mut stream: S,
+    marks_end: Arc<AtomicBool>,
 ) -> impl Stream<Item = anyhow::Result<(Option<Message>, Option<ProviderUsage>)>> + 'static
 where
     S: Stream<Item = anyhow::Result<String>> + Unpin + Send + 'static,
@@ -1292,12 +1349,29 @@ where
         let mut output_token_limit_reached = false;
         let mut output_token_limit_metadata_emitted = false;
         let mut usage_emitted = false;
+        // athena (CP11.14): why the reply is not whole. What had arrived is given first (the text
+        // held back for a tag, a tool call that was complete), then this error.
+        let mut cut: Option<anyhow::Error> = None;
+        // The server said that the reply is over: `[DONE]`, or the usage in a chunk of its own
+        // with nothing after it.
+        let mut finished = false;
+        // Something of an answer was given (text or a tool call, not only thinking), and a tool
+        // call was dropped because only a part of it had come.
+        let mut answered = false;
+        let mut lost_call = false;
 
         'outer: while let Some(response) = stream.next().await {
-            let response_str = response?;
+            let response_str = match response {
+                Ok(line) => line,
+                Err(error) => {
+                    cut = Some(error);
+                    break 'outer;
+                }
+            };
             let line = strip_data_prefix(&response_str);
 
             if line.is_some_and(|l| l == "[DONE]") {
+                finished = true;
                 break 'outer;
             }
 
@@ -1305,10 +1379,16 @@ where
                 continue
             }
 
-            let Some(chunk) = parse_streaming_chunk(
+            let parsed = parse_streaming_chunk(
                 line.ok_or_else(|| anyhow!("unexpected stream format"))?
-            )? else {
-                continue  // metadata-only frame
+            );
+            let chunk = match parsed {
+                Ok(Some(chunk)) => chunk,
+                Ok(None) => continue, // metadata-only frame
+                Err(error) => {
+                    cut = Some(error.into());
+                    break 'outer;
+                }
             };
             if let Some(model) = &chunk.model {
                 last_seen_model = Some(model.clone());
@@ -1343,6 +1423,7 @@ where
                 }
             }
             output_token_limit_reached |= last_finish_reason.as_deref() == Some("length");
+            finished = chunk.choices.is_empty() && chunk.usage.is_some();
 
             if chunk.choices.is_empty() {
                 usage_emitted |= usage.is_some();
@@ -1364,21 +1445,36 @@ where
                     Some("tool_calls" | "length")
                 );
 
+                // Nothing more is read after this call.
+                let mut last = false;
                 if !is_complete {
                     let mut done = false;
                     while !done {
                         if let Some(response_chunk) = stream.next().await {
-                            let response_str = response_chunk?;
+                            let response_str = match response_chunk {
+                                Ok(line) => line,
+                                Err(error) => {
+                                    cut = Some(error);
+                                    break;
+                                }
+                            };
                             if let Some(line) = strip_data_prefix(&response_str) {
                                 if line == "[DONE]" {
-                                    break 'outer;
+                                    finished = true;
+                                    last = true;
+                                    break;
                                 }
 
                                 // A metadata frame here must NOT fall through to the
                                 // empty-choices branch below, which ends accumulation and
                                 // would truncate this tool call's arguments.
-                                let Some(tool_chunk) = parse_streaming_chunk(line)? else {
-                                    continue
+                                let tool_chunk = match parse_streaming_chunk(line) {
+                                    Ok(Some(chunk)) => chunk,
+                                    Ok(None) => continue,
+                                    Err(error) => {
+                                        cut = Some(error.into());
+                                        break;
+                                    }
                                 };
                                 if let Some(model) = &tool_chunk.model {
                                     last_seen_model = Some(model.clone());
@@ -1442,14 +1538,33 @@ where
                                         done = true;
                                     }
                                 } else {
+                                    finished = tool_chunk.usage.is_some();
                                     done = true;
                                 }
                             }
                         } else {
+                            last = true;
                             break;
                         }
                     }
                 }
+                last |= cut.is_some();
+                if last && !finished && last_finish_reason.is_none() {
+                    // A call runs only when all of it arrived: arguments that read as an object.
+                    // None at all is a call that was cut before them, unless the server closed the
+                    // response there and does not mark the end of its replies.
+                    let may_be_bare = cut.is_none() && !marks_end.load(Ordering::Relaxed);
+                    let before = tool_call_data.len();
+                    tool_call_data.retain(|_, (_, _, arguments, _)| {
+                        (may_be_bare && arguments.is_empty())
+                            || serde_json::from_str::<Value>(arguments).is_ok_and(|a| a.is_object())
+                    });
+                    lost_call = tool_call_data.len() < before;
+                    if tool_call_data.is_empty() {
+                        break 'outer;
+                    }
+                }
+                answered = true;
 
                 let _metadata: Option<ProviderMetadata> = if !accumulated_reasoning.is_empty() {
                     let mut map = ProviderMetadata::new();
@@ -1591,7 +1706,10 @@ where
                 yield (
                     Some(msg),
                     usage,
-                )
+                );
+                if last {
+                    break 'outer;
+                }
             } else if chunk.choices[0].delta.content.is_some() || chunk.choices[0].delta.reasoning_text().is_some() {
                 let mut content = Vec::new();
 
@@ -1615,6 +1733,7 @@ where
                     }
 
                     if !filtered.content.is_empty() {
+                        answered |= !filtered.content.trim().is_empty();
                         content.push(MessageContentBlock::text(filtered.content));
                     }
                 }
@@ -1648,6 +1767,20 @@ where
         }
 
         let filtered = think_filter.finish();
+        answered |= !filtered.content.trim().is_empty();
+
+        // A reply whose end was seen (a finish reason, the usage or `[DONE]`) is whole, whatever
+        // became of the connection after it; one without any of them was cut off, unless its
+        // server is not known to mark the end and closed the response after an answer.
+        if finished || last_finish_reason.is_some() {
+            marks_end.store(true, Ordering::Relaxed);
+            if let Some(error) = cut.take() {
+                tracing::warn!("the stream broke after the whole reply: {error:#}");
+            }
+        } else if cut.is_none() && (lost_call || !answered || marks_end.load(Ordering::Relaxed)) {
+            cut = Some(ProviderError::stream_cut(None).into());
+        }
+
         let mut trailing_thinking = String::new();
         if !saw_structured_reasoning {
             trailing_thinking.push_str(&pending_inline_thinking);
@@ -1683,6 +1816,10 @@ where
 
         if output_token_limit_reached && !output_token_limit_metadata_emitted {
             yield (Some(output_token_limit_marker(last_response_id.clone())), None)
+        }
+
+        if let Some(error) = cut {
+            Err(error)?;
         }
 
         if !usage_emitted && (last_response_id.is_some() || last_finish_reason.is_some()) {
@@ -5196,7 +5333,7 @@ data: [DONE]"#;
     }
 
     #[test]
-    fn test_error_frames_still_surface_as_server_error() {
+    fn test_error_frames_still_surface_as_errors() {
         // Skipping choice-less frames must not swallow gateway error frames, which are also
         // choice-less. Every one of these is handled ahead of the metadata skip.
         for line in [
@@ -5218,13 +5355,230 @@ data: [DONE]"#;
             r#"{"type":"error","message":"upstream exploded"}"#,
         ] {
             match parse_streaming_chunk(line) {
-                Err(ProviderError::ServerError(msg)) => assert!(
-                    msg.contains("upstream exploded"),
-                    "message preserved for {line}, got {msg:?}"
-                ),
-                other => panic!("expected ServerError for {line}, got {other:?}"),
+                Err(error) => {
+                    let kind = if line.contains("429") {
+                        "rate_limit"
+                    } else {
+                        "server"
+                    };
+                    assert_eq!(error.telemetry_type(), kind, "{line}");
+                    assert!(
+                        error.to_string().contains("upstream exploded"),
+                        "message preserved for {line}, got {error:?}"
+                    );
+                }
+                other => panic!("expected an error for {line}, got {other:?}"),
             }
         }
+    }
+
+    /// CP11.14: what an error frame says decides whether the request is tried again.
+    #[test]
+    fn an_error_frame_is_read_by_the_status_it_names() {
+        let read = |line: &str| parse_streaming_chunk(line).unwrap_err();
+        let limited = read(
+            r#"{"error":{"code":429,"message":"slow down","metadata":{"retry_after_seconds":7}}}"#,
+        );
+        assert_eq!(
+            limited,
+            ProviderError::RateLimitExceeded {
+                details: "slow down".into(),
+                retry_delay: Some(std::time::Duration::from_secs(7)),
+            }
+        );
+        assert!(crate::retry::should_retry(&limited));
+        assert!(crate::retry::should_retry(&read(
+            r#"{"error":{"code":502,"message":"upstream closed"},"choices":[{"index":0,"delta":{"content":""},"finish_reason":"error"}]}"#
+        )));
+        for (line, kind) in [
+            (r#"{"error":{"code":401,"message":"bad key"}}"#, "auth"),
+            (r#"{"error":{"code":400,"message":"bad tools"}}"#, "request"),
+            (
+                r#"{"error":{"code":402,"message":"no credits"}}"#,
+                "credits_exhausted",
+            ),
+            (
+                r#"{"error":{"code":"context_length_exceeded","message":"too much"}}"#,
+                "context_length",
+            ),
+        ] {
+            let error = read(line);
+            assert_eq!(error.telemetry_type(), kind, "{line}");
+            assert!(!crate::retry::should_retry(&error), "{line}");
+        }
+    }
+
+    /// What a stream of `lines` gives before its error, and that error. `broken`: the connection
+    /// drops after them (else it closes).
+    async fn read_cut(
+        lines: &[&str],
+        broken: bool,
+    ) -> (Vec<MessageContentBlock>, Option<ProviderError>) {
+        read_from(lines, broken, &Arc::new(AtomicBool::new(true))).await
+    }
+
+    /// [`read_cut`] from a server that is known to mark the end of its replies or not.
+    async fn read_from(
+        lines: &[&str],
+        broken: bool,
+        marks_end: &Arc<AtomicBool>,
+    ) -> (Vec<MessageContentBlock>, Option<ProviderError>) {
+        let mut lines: Vec<anyhow::Result<String>> =
+            lines.iter().map(|line| Ok(format!("data: {line}"))).collect();
+        if broken {
+            lines.push(Err(ProviderError::stream_cut(Some(&"reset by peer")).into()));
+        }
+        let mut stream = std::pin::pin!(response_to_streaming_message_from(
+            tokio_stream::iter(lines),
+            marks_end.clone()
+        ));
+        let mut content = Vec::new();
+        while let Some(item) = stream.next().await {
+            match item {
+                Ok((message, _)) => content.extend(message.into_iter().flat_map(|m| m.content)),
+                Err(error) => return (content, Some(error.downcast().unwrap())),
+            }
+        }
+        (content, None)
+    }
+
+    const TEXT: &str = r#"{"id":"r","choices":[{"index":0,"delta":{"content":"Hello"}}]}"#;
+    const CALL: &str = r#"{"id":"r","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"terminal","arguments":"{\"command\":"}}]}}]}"#;
+    const CALL_REST: &str = r#"{"id":"r","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":" \"ls\"}"}}]}}]}"#;
+    const SECOND_CALL: &str = r#"{"id":"r","choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"id":"c2","type":"function","function":{"name":"terminal","arguments":""}}]}}]}"#;
+
+    fn calls(content: &[MessageContentBlock]) -> Vec<&str> {
+        content
+            .iter()
+            .filter_map(|block| match block {
+                MessageContentBlock::ToolRequest(request) => {
+                    assert!(request.tool_call.is_ok());
+                    Some(request.id.as_str())
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_stream_that_ends_early_is_an_error_after_what_arrived() {
+        for broken in [false, true] {
+            let (content, error) = read_cut(&[], broken).await;
+            assert!(content.is_empty());
+            assert!(crate::retry::should_retry(&error.unwrap()));
+
+            let (content, error) = read_cut(&[TEXT], broken).await;
+            assert_eq!(content, vec![MessageContentBlock::text("Hello")]);
+            assert!(crate::retry::should_retry(&error.unwrap()));
+
+            // The tag filter holds back text that may start a tag: it is not lost.
+            let held = r#"{"id":"r","choices":[{"index":0,"delta":{"content":" a <"}}]}"#;
+            let (content, _) = read_cut(&[TEXT, held], broken).await;
+            let text: String = content.iter().filter_map(|c| c.as_text()).collect();
+            assert_eq!(text, "Hello a <");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_cut_stream_gives_only_the_tool_calls_that_are_whole() {
+        for broken in [false, true] {
+            // Arguments cut in the middle, and none at all: the call is dropped, never run.
+            for lines in [&[TEXT, CALL][..], &[TEXT, SECOND_CALL]] {
+                let (content, error) = read_cut(lines, broken).await;
+                assert!(calls(&content).is_empty(), "{content:?}");
+                assert!(error.is_some());
+            }
+            let (content, error) = read_cut(&[CALL, CALL_REST], broken).await;
+            assert_eq!(calls(&content), ["c1"]);
+            assert!(error.is_some());
+            let (content, error) = read_cut(&[CALL, CALL_REST, SECOND_CALL], broken).await;
+            assert_eq!(calls(&content), ["c1"]);
+            assert!(error.is_some());
+        }
+    }
+
+    /// A server that never says that a reply is over: closing the response is its way.
+    #[tokio::test]
+    async fn a_server_that_never_marks_the_end_is_believed_when_it_closes_the_response() {
+        let stop = r#"{"id":"r","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}"#;
+        let thought = r#"{"id":"r","choices":[{"index":0,"delta":{"reasoning_content":"Hm"}}]}"#;
+        let unknown = Arc::new(AtomicBool::new(false));
+
+        let (content, error) = read_from(&[TEXT], false, &unknown).await;
+        assert_eq!(content, vec![MessageContentBlock::text("Hello")]);
+        assert_eq!(error, None);
+        let (content, error) = read_from(&[TEXT, CALL, CALL_REST], false, &unknown).await;
+        assert_eq!(calls(&content), ["c1"]);
+        assert_eq!(error, None);
+        // A call without arguments, which nothing says was cut.
+        let (content, error) = read_from(&[CALL, CALL_REST, SECOND_CALL], false, &unknown).await;
+        assert_eq!(calls(&content), ["c1", "c2"]);
+        assert_eq!(error, None);
+
+        // Nothing, only thinking and a half call are no reply, nor is anything whose connection
+        // broke.
+        for (lines, broken) in [
+            (&[][..], false),
+            (&[thought], false),
+            (&[TEXT, CALL], false),
+            (&[CALL, CALL_REST], true),
+            (&[TEXT], true),
+        ] {
+            let (_, error) = read_from(lines, broken, &unknown).await;
+            assert!(crate::retry::should_retry(&error.unwrap()), "{lines:?}");
+        }
+        assert!(!unknown.load(Ordering::Relaxed));
+
+        // Once it marked an end, a reply without one was cut off.
+        assert_eq!(read_from(&[TEXT, stop], false, &unknown).await.1, None);
+        assert!(unknown.load(Ordering::Relaxed));
+        assert!(read_from(&[TEXT], false, &unknown).await.1.is_some());
+    }
+
+    /// Of a reply that is over every call is given as it came, also when `[DONE]` or a broken
+    /// connection follows a call that was still open.
+    #[tokio::test]
+    async fn the_calls_of_a_reply_that_is_over_are_not_judged_as_cut_off() {
+        let call = |id: &str, arguments: &str, reason: &str| {
+            json!({"id": "r", "choices": [{"index": 0, "finish_reason": reason, "delta": {
+                "tool_calls": [{"index": 0, "id": id, "type": "function",
+                    "function": {"name": "todo_list", "arguments": arguments}}]}}]})
+            .to_string()
+        };
+        // The whole call in one chunk with "stop", without arguments.
+        let bare = call("c1", "", "stop");
+        for broken in [false, true] {
+            for lines in [&[bare.as_str()][..], &[bare.as_str(), "[DONE]"]] {
+                let (content, error) = read_cut(lines, broken).await;
+                assert_eq!(calls(&content), ["c1"], "{lines:?}");
+                assert_eq!(error, None);
+            }
+        }
+        // `[DONE]` with no finish reason before it.
+        let (content, error) = read_cut(&[CALL, CALL_REST, "[DONE]"], false).await;
+        assert_eq!(calls(&content), ["c1"]);
+        assert_eq!(error, None);
+    }
+
+    #[tokio::test]
+    async fn a_reply_whose_end_was_seen_is_whole_whatever_happens_to_the_connection() {
+        let stop = r#"{"id":"r","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}"#;
+        let call_end =
+            r#"{"id":"r","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}"#;
+        let usage = r#"{"id":"r","choices":[],"usage":{"prompt_tokens":7,"completion_tokens":3,"total_tokens":10}}"#;
+        for broken in [false, true] {
+            for end in [stop, usage, "[DONE]"] {
+                let (content, error) = read_cut(&[TEXT, end], broken).await;
+                assert_eq!(content, vec![MessageContentBlock::text("Hello")]);
+                assert_eq!(error, None, "{end}");
+            }
+            let (content, error) = read_cut(&[CALL, CALL_REST, call_end], broken).await;
+            assert_eq!(calls(&content), ["c1"]);
+            assert_eq!(error, None);
+        }
+        // Usage sent with every chunk says nothing about the end.
+        let running = r#"{"id":"r","choices":[{"index":0,"delta":{"content":"Hello"}}],"usage":{"prompt_tokens":7,"completion_tokens":1,"total_tokens":8}}"#;
+        assert!(read_cut(&[running], true).await.1.is_some());
     }
 
     #[tokio::test]

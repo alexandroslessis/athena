@@ -233,7 +233,8 @@ impl Agent {
         // The budget profile lives in the desktop config (`budget.profile`).
         std::fs::write(
             home.path().join("desktop-config.json"),
-            json!({"budget": {"profile": profile}}).to_string(),
+            // One retry: a real wait (5 s) for the test that needs it, not the default's minute.
+            json!({"budget": {"profile": profile, "http_retries": 1}}).to_string(),
         )
         .unwrap();
         Self::spawn(model, home, work)
@@ -601,10 +602,18 @@ async fn cancel_ends_the_turn_with_cancelled() {
 
 #[tokio::test]
 async fn a_provider_error_answers_an_error() {
-    // No scripted reply: the mock answers 500.
+    // No scripted reply: the mock answers 500, to the retry too (CP11.14).
     let (mut agent, session) = Agent::with_session(Vec::new()).await;
     let answer = agent.prompt(&session, "hi").await;
     assert!(answer["error"]["message"].is_string(), "{answer}");
+    // The wait was one line, before it.
+    let waits = agent
+        .updates(&session)
+        .iter()
+        .filter_map(|u| u["content"]["text"].as_str())
+        .filter(|text| text.contains("Trying again in") && text.contains("(attempt 1 of 1)"))
+        .count();
+    assert_eq!(waits, 1);
 }
 
 #[tokio::test]

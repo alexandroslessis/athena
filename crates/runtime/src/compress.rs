@@ -1071,19 +1071,24 @@ impl Summarizer {
 }
 
 impl AutoCompress {
+    /// `resuming`: the model is asked to go on with a reply that was cut off
+    /// (`InferenceRunner::resumes`).
     pub async fn check(
         &self,
         session: &TurnSession,
         conversation: &Conversation,
+        resuming: bool,
         emit: &Emitter,
     ) -> Checked {
-        // Only right before a model call: the last message the model sees is from the user side.
-        let next_is_inference = conversation
-            .messages()
-            .iter()
-            .rev()
-            .find(|message| message.is_agent_visible())
-            .is_some_and(|message| message.role == Role::User);
+        // Only right before a model call: the last message the model sees is from the user side,
+        // or a reply that is to go on.
+        let next_is_inference = resuming
+            || conversation
+                .messages()
+                .iter()
+                .rev()
+                .find(|message| message.is_agent_visible())
+                .is_some_and(|message| message.role == Role::User);
         {
             let state = self.state.lock();
             if !next_is_inference

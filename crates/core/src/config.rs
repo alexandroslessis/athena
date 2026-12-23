@@ -109,6 +109,17 @@ fn migrate(record: &mut Value) -> bool {
     true
 }
 
+/// Up to CP11.14 a failed request could be tried again 20 times, now 10: who had set more gets the
+/// most there is, not the default that a refused value falls back to. On every start; the file
+/// follows with the next save.
+fn limit_retries(record: &mut Value) {
+    const MOST: u64 = athena_runtime::budget::MAX_HTTP_RETRIES;
+    let retries = record.pointer_mut("/budget/http_retries");
+    if let Some(retries) = retries.filter(|n| n.as_u64().is_some_and(|n| n > MOST)) {
+        *retries = json!(MOST);
+    }
+}
+
 /// Writes `bytes` to a file of its own beside `path` and moves it over `path` (a reader sees the
 /// old file or the new one, never a part). The file of its own is removed when the move fails.
 pub(crate) fn replace_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
@@ -146,6 +157,7 @@ impl ConfigRecord {
         {
             tracing::warn!("saving the migrated settings failed: {error}");
         }
+        limit_retries(&mut record);
         Self {
             data_dir: data_dir.to_path_buf(),
             record: Mutex::new(record),
@@ -275,6 +287,22 @@ mod tests {
             ConfigRecord::load(dir.path()).value("memory.write_approval"),
             true
         );
+    }
+
+    #[test]
+    fn more_retries_than_the_most_are_read_as_the_most() {
+        for (saved, read) in [(json!(3), json!(3)), (json!(10), json!(10)), (json!(15), json!(10))] {
+            let dir = athena_testdir::tempdir().unwrap();
+            std::fs::write(
+                dir.path().join("desktop-config.json"),
+                json!({"budget": {"http_retries": saved}, "config_version": 2}).to_string(),
+            )
+            .unwrap();
+            let record = ConfigRecord::load(dir.path());
+            assert_eq!(record.value("budget.http_retries"), read, "{saved}");
+            let knobs = athena_runtime::budget::from_config(&record.value("budget"));
+            assert_eq!(json!(knobs.http_retries), read);
+        }
     }
 
     #[test]

@@ -6,6 +6,7 @@ use std::sync::Arc;
 use athena_agent::operation::{
     ConversationEffect, Emitter, OperationResult, RunStatus, StepResult,
 };
+use athena_agent::retry::CONTINUE_NUDGE;
 use athena_llm::conversation::Conversation;
 use athena_llm::conversation::message::{Message, MessageContent};
 use rmcp::model::{CallToolRequestParams, CallToolResult, ContentBlock, ErrorData};
@@ -281,6 +282,42 @@ fn a_cut_off_answer_is_continued_up_to_the_knob_then_stitched() {
             }
         }
     }
+}
+
+/// One of the parts was itself cut in two by a broken stream, in the middle of a word.
+#[test]
+fn the_parts_of_a_broken_stream_are_stitched_in_their_place() {
+    let knobs = BudgetKnobs {
+        length_continuations: 2,
+        ..BudgetKnobs::BALANCED
+    };
+    let length = LengthContinuation::new(SharedTurnState::default(), &knobs);
+    let emit = emitter();
+    let said = |text: &str| with_id(Message::assistant().with_text(text));
+    let go_on = || with_id(Message::user().with_text(CONTINUE_NUDGE));
+    let mut messages = vec![user("go"), said("one tw"), go_on(), cut_off(said("o three"))];
+    let checked = length.check(&conversation(messages.clone()), &emit);
+    messages.extend(appended_messages(&checked));
+    messages.extend([said("fo"), go_on(), cut_off(said("ur"))]);
+    let checked = length.check(&conversation(messages.clone()), &emit);
+    assert_eq!(next(&checked), Some(Next::Done));
+    assert_eq!(appended(&checked), ["one two three\nfour"]);
+    // All of the parts and of the words between them are hidden, once.
+    let hidden: Vec<String> = checked
+        .as_ref()
+        .unwrap()
+        .iter()
+        .flat_map(|outcome| &outcome.effects)
+        .filter_map(|effect| match effect {
+            AthenaEffect::UpdateMessage(message) => {
+                assert!(!message.is_user_visible() && !message.is_agent_visible());
+                message.id.clone()
+            }
+            _ => None,
+        })
+        .collect();
+    let parts: Vec<String> = messages[1..].iter().filter_map(|m| m.id.clone()).collect();
+    assert_eq!(hidden, parts);
 }
 
 #[test]

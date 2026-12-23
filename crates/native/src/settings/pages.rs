@@ -287,6 +287,17 @@ fn general(ctx: &Ctx) -> Vec<GroupSpec> {
                 )
                 .note("Applies to messages queued afterwards.")
                 .keywords("queue follow up mid turn interrupt"),
+                // The budget's knob (CP11.14), here because it is about every request's failure
+                // and not about spending: the profiles all have the same number.
+                RowSpec::new(cfg("budget.http_retries"), "Retry failed requests")
+                    .describe("How often a request that failed on a rate limit, a server error or a dropped connection is tried again (0 to 10). 0: never. Also for titles, reviews and subagents.")
+                    .field(
+                        FieldSpec::new(FieldKind::Number, ctx.data.number("budget.http_retries"))
+                            .placeholder("4")
+                            .unit("retries"),
+                    )
+                    .note("Applies from the next turn.")
+                    .keywords("network retry error timeout 429 500 overloaded connection budget"),
             ],
         ),
     ]
@@ -865,7 +876,6 @@ fn budget(ctx: &Ctx) -> Vec<GroupSpec> {
             "Limits",
             vec![
                 count(ctx, "budget.max_iterations", "Steps per turn", "The most model calls one turn may make (1 to 10,000). Empty: the profile's.", "steps"),
-                count(ctx, "budget.http_retries", "Network retries", "How often a failed request is tried again (0 to 20).", "retries"),
                 count(ctx, "budget.result_size_pct", "Tool result size", "How large a tool result may be, as a percentage of the profile's base (1 to 400).", "%"),
                 count(ctx, "budget.read_file_max_lines", "Lines per file read", "The most lines one read of a file returns (1 to 100,000).", "lines"),
                 count(ctx, "budget.delegate_max_children", "Subagents at once", "How many subagents one delegation may start (1 to 50).", "agents"),

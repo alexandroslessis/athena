@@ -3,7 +3,8 @@
 //! recorded turn (`crates/native/fixtures/thread-session.json`, made by a real core) replayed
 //! whole, cut off mid-stream, ending in an error, and a long thread scrolled up (the "Scroll
 //! to end" button). `thread-edge` (CP11.10): every kind of row on one left edge, with the notice
-//! about untrusted content closed and open. t3code's two themes; the references are named in `thread/view.rs` and
+//! about untrusted content closed and open. `thread-retry` (CP11.14): a failed request that is tried
+//! again. t3code's two themes; the references are named in `thread/view.rs` and
 //! `thread/markdown.rs` (`app-thread-dark.png`, `app-codeblock_closeup-dark.png`).
 //!
 //! The views live in the story window's element state (`use_keyed_state`), so the history read
@@ -16,6 +17,7 @@ use gpui_kit::{
     Styled as _, Window, div, px,
 };
 
+use athena_core::{CoreEvent, RetryEvent};
 use serde_json::json;
 
 use super::{Interaction, State, Story, Themes};
@@ -1494,6 +1496,112 @@ pub static THREAD_EDGE: Story = Story {
         },
     ],
     render: edge_cell,
+};
+
+/// The call and the reply so far of the turn whose request fails (CP11.14).
+fn retry_recording(delegate: bool) -> Recording {
+    let mut events = vec![Recorded::TurnStarted];
+    if delegate {
+        events.push(Recorded::ToolStarted {
+            tool: "d1".into(),
+            name: "delegate_task".into(),
+            args: json!({"tasks": [{"goal": "Find where the parser reads a frame"},
+                                   {"goal": "List the tests of the parser"}]}),
+        });
+        for (i, goal) in ["Find where the parser reads a frame", "List the tests of the parser"]
+            .iter()
+            .enumerate()
+        {
+            events.push(Recorded::Subagent {
+                phase: "subagent.start".into(),
+                payload: json!({"subagent_id": format!("s{i}"), "task_index": i, "goal": goal}),
+            });
+        }
+        events.push(Recorded::Subagent {
+            phase: "subagent.retry".into(),
+            payload: json!({"subagent_id": "s0", "task_index": 0, "state": "waiting",
+                "error": RETRY_ERROR, "attempt": 1, "of": 4, "wait_ms": 5_300}),
+        });
+    } else {
+        events.push(Recorded::Text {
+            text: "The parser reads one frame at a time, so a frame that is cut".into(),
+        });
+    }
+    Recording {
+        prompt: "Why does the parser stop early?".into(),
+        events,
+    }
+}
+
+const RETRY_ERROR: &str = "Server error (503 Service Unavailable): the model is overloaded";
+
+fn retry_cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
+    let name = state.name;
+    let view = window.use_keyed_state(
+        gpui_kit::ElementId::Name(format!("retry-story-{name}").into()),
+        cx,
+        |window, cx| {
+            let backend = FixtureBackend::new(fixture::snapshot());
+            backend.set_history("rec", Vec::new());
+            let model = cx.new(|cx| {
+                let mut model =
+                    ThreadModel::new("rec", backend as _, cx).with_clock(|| NOW_MS);
+                model.replay(&retry_recording(name == "subagent"), cx);
+                let mut say = |retry| {
+                    let session_id = "rec".to_string();
+                    model.on_event(&CoreEvent::Retry { session_id, retry }, cx);
+                };
+                let waiting = |error: &str, attempt, seconds| RetryEvent::Waiting {
+                    error: error.into(),
+                    attempt,
+                    of: 4,
+                    wait: std::time::Duration::from_secs(seconds),
+                    dropped_thinking: false,
+                };
+                match name {
+                    "waiting" => say(waiting(RETRY_ERROR, 2, 12)),
+                    "long" => say(waiting(
+                        "Rate limit exceeded: the free tier of this model allows 20 requests per \
+                         minute for each key, and this key has sent more than that",
+                        4,
+                        95,
+                    )),
+                    "trying" => {
+                        say(waiting(RETRY_ERROR, 2, 12));
+                        say(RetryEvent::Trying { attempt: 2, of: 4 });
+                    }
+                    _ => model.expand_all(cx),
+                }
+                model
+            });
+            ThreadView::new(model, None, window, cx)
+        },
+    );
+    div()
+        .id("thread-frame")
+        .w(px(560.))
+        .h(px(260.))
+        .flex()
+        .child(view)
+        .probe()
+        .into_any_element()
+}
+
+/// CP11.14: a failed request that is tried again, under the newest row: the wait with its
+/// countdown, an error too long for the line, the try on its way, and a subagent's own under its
+/// task.
+pub static THREAD_RETRY: Story = Story {
+    name: "thread-retry",
+    title: "Thread: a request tried again",
+    size: (620., 300.),
+    themes: Themes::T3,
+    states: &[
+        at_rest("waiting"),
+        at_rest("long"),
+        at_rest("trying"),
+        at_rest("subagent"),
+    ],
+    render: retry_cell,
 };
 
 /// A compaction: the divider it leaves in the history, and the live status lines with the fold

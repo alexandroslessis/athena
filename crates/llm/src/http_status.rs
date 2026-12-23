@@ -40,7 +40,7 @@ pub fn sanitize_url(raw: &str) -> String {
 /// rate-limit window.
 const MAX_RETRY_AFTER_SECS: f64 = 3600.0;
 
-/// Extract a retry delay from a 429 response. Prefers the body's
+/// Extract a retry delay from a 429 or a failure of the server. Prefers the body's
 /// `error.metadata.retry_after_seconds` (OpenRouter shape, more precise than
 /// the integer header) and falls back to the RFC 7231 `Retry-After` header
 /// in either its delay-seconds form or its HTTP-date form.
@@ -114,7 +114,7 @@ fn parse_http_date(value: &str) -> Option<SystemTime> {
     None
 }
 
-fn is_context_length_exceeded(payload: Option<&Value>, message: &str) -> bool {
+pub(crate) fn is_context_length_exceeded(payload: Option<&Value>, message: &str) -> bool {
     let payload_exceeded = payload
         .and_then(|payload| payload.get("error"))
         .is_some_and(|error| {
@@ -141,7 +141,7 @@ fn is_context_length_exceeded(payload: Option<&Value>, message: &str) -> bool {
     payload_exceeded || is_context_length_exceeded_message(message)
 }
 
-fn is_context_length_exceeded_message(text: &str) -> bool {
+pub(crate) fn is_context_length_exceeded_message(text: &str) -> bool {
     let text_lower = text.to_lowercase();
 
     let direct_context_phrases = [
@@ -257,8 +257,8 @@ pub fn map_http_error_to_provider_error(
     map_http_error(status, payload, url, None)
 }
 
-/// Fold a 429's retry hint into the error so the agent's retry loop honors
-/// the server-requested delay. Non-429 errors pass through unchanged.
+/// Fold the retry hint of a 429 or of a failure of the server into the error, so that a retry
+/// waits as long as the server asks. Other errors pass through unchanged.
 fn apply_retry_after(
     err: ProviderError,
     headers: &HeaderMap,
@@ -269,8 +269,25 @@ fn apply_retry_after(
             details,
             retry_delay: extract_retry_after(headers, payload),
         },
+        // athena (CP11.14): an overloaded server says when to come back too.
+        ProviderError::ServerError(details) => match extract_retry_after(headers, payload) {
+            Some(retry_delay) => ProviderError::Overloaded {
+                details,
+                retry_delay,
+            },
+            None => ProviderError::ServerError(details),
+        },
         other => other,
     }
+}
+
+/// Whether a status outside the 5xx is a failure of the moment, not of the request (athena,
+/// CP11.14): 408, the server gave up waiting; 425, too early.
+fn is_transient_status(status: StatusCode) -> bool {
+    matches!(
+        status,
+        StatusCode::REQUEST_TIMEOUT | StatusCode::TOO_EARLY
+    )
 }
 
 /// Folds the request id into the message text so every variant carries it without a new field.
@@ -322,11 +339,13 @@ pub fn map_http_error(
             details: extract_message(),
             retry_delay: None,
         },
-        _ if status.is_server_error() => ProviderError::ServerError(format!(
-            "Server error ({}) at {url}: {}",
-            status,
-            extract_message()
-        )),
+        _ if status.is_server_error() || is_transient_status(status) => {
+            ProviderError::ServerError(format!(
+                "Server error ({}) at {url}: {}",
+                status,
+                extract_message()
+            ))
+        }
         _ => ProviderError::RequestFailed(format!(
             "Request failed with status {} at {url}: {}",
             status,
@@ -379,7 +398,7 @@ async fn read_response_body_with_limit(
         let mut body = Vec::new();
 
         while let Some(chunk) = stream.try_next().await.map_err(|e| {
-            ProviderError::RequestFailed(format!("Failed to read response body: {e}"))
+            ProviderError::NetworkError(format!("Failed to read response body: {e}"))
         })? {
             if chunk.len() > limit.saturating_sub(body.len()) {
                 return Err(ProviderError::RequestFailed(format!(
@@ -811,6 +830,33 @@ mod tests {
         let headers = headers_with_retry_after("17");
         let delay = extract_retry_after(&headers, None);
         assert_eq!(delay, Some(Duration::from_secs(17)));
+    }
+
+    /// CP11.14: a 503 that says when to come back keeps it; a refused request has no hint.
+    #[test]
+    fn a_failing_servers_retry_after_is_kept() {
+        let headers = headers_with_retry_after("17");
+        let with_hint = |status: u16| {
+            let error = map_http_error(
+                StatusCode::from_u16(status).unwrap(),
+                Some(json!({"error": {"message": "busy"}})),
+                "http://test/v1",
+                None,
+            );
+            apply_retry_after(error, &headers, None)
+        };
+        for status in [408, 429, 503, 529] {
+            let error = with_hint(status);
+            assert_eq!(
+                crate::retry::requested_wait(&error),
+                Some(Duration::from_secs(17)),
+                "{status}"
+            );
+        }
+        assert_eq!(crate::retry::requested_wait(&with_hint(400)), None);
+        assert!(with_hint(503)
+            .to_string()
+            .starts_with("Server error: Server error (503"));
     }
 
     #[test]

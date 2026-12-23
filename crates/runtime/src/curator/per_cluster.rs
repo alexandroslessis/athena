@@ -82,7 +82,7 @@ impl Runtime {
                 detail: format!("{found}.\n\nSkipped: {why}\n"),
             };
         }
-        let llm = match model.provider.one_shot_provider(budget.http_retries) {
+        let llm = match model.provider.provider_with(budget.http_retries) {
             Ok(llm) => llm,
             Err(error) => {
                 self.curator_gate.lock().finished(Instant::now(), false);

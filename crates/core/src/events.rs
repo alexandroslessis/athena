@@ -17,6 +17,7 @@
 use std::sync::{Arc, Mutex};
 
 use athena_runtime::{ProcessNotice, TurnStatus};
+use athena_agent::retry::RetryEvent;
 use serde_json::Value;
 use tokio::sync::mpsc;
 
@@ -98,6 +99,15 @@ pub enum CoreEvent {
         session_id: String,
         kind: String,
         text: String,
+    },
+    /// The turn's request failed and is tried again (CP11.14): the wait (its error, "attempt 2 of
+    /// 4", how long), then the try, then [`RetryEvent::Over`] once a try is being answered or
+    /// there is none left (the turn then ends with the error). A wait ends early with
+    /// [`crate::Core::retry_now`]. The turn's end ends it too, without an `Over` after a Stop.
+    /// A subagent's comes as [`CoreEvent::Subagent`], `subagent.retry`.
+    Retry {
+        session_id: String,
+        retry: RetryEvent,
     },
     /// A model call's token counts and how long it took to generate (the provider's own timing
     /// when it reports one, else the call's wall time; `None` when neither is known). A front end
@@ -196,6 +206,7 @@ impl CoreEvent {
             | CoreEvent::SteerDelivered { session_id, .. }
             | CoreEvent::SkillsLoaded { session_id, .. }
             | CoreEvent::Status { session_id, .. }
+            | CoreEvent::Retry { session_id, .. }
             | CoreEvent::Usage { session_id, .. }
             | CoreEvent::TurnStarted { session_id, .. }
             | CoreEvent::TurnEnded { session_id, .. }

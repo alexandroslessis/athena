@@ -7,13 +7,13 @@
 //! | failure | switch? |
 //! |---|---|
 //! | a daily/monthly quota 429 (`(800 of 800)`, "free-models-per-day", "usage limit reached", a Retry-After of an hour or more) | yes: it resets hours away |
-//! | 5xx, or no answer (timeout, connection refused), after the provider layer's own retries | yes |
+//! | 5xx (and 408, 425), or no answer (timeout, connection refused), after the turn's retries | yes |
 //! | model not found (404 or 400 saying the model is unknown / invalid / does not exist) | yes |
-//! | a per-minute 429 (Retry-After of seconds): the existing back-off already waited | no |
+//! | a per-minute 429 (Retry-After of seconds): the retries already waited | no |
 //! | 401 / 403: a wrong key is the user's to fix; switching would hide it | no |
 //! | 400, 422 and any other 4xx: the request is wrong, it fails anywhere | no |
 //! | context too long (413, 400 "maximum context"): compression handles it | no |
-//! | 402 credits exhausted, content refusals, stream decode errors | no |
+//! | 402 credits exhausted, content refusals, a stream that broke or did not decode | no |
 //!
 //! [`classify`] is the only place that decides; the agent's `InferenceRunner` asks it.
 
@@ -23,7 +23,7 @@ use crate::errors::ProviderError;
 
 /// A Retry-After of at least this long is not a per-minute rate limit but a quota window
 /// (`extract_retry_after` clamps every hint to one hour, so a quota hint reads as exactly this).
-const QUOTA_RETRY_AFTER: Duration = Duration::from_secs(3600);
+pub(crate) const QUOTA_RETRY_AFTER: Duration = Duration::from_secs(3600);
 
 /// Why the request moves to the next provider.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,7 +68,7 @@ impl Trigger {
     }
 }
 
-/// `Some(trigger)` when `error` (the final one, after the provider layer's retries) sends the
+/// `Some(trigger)` when `error` (the final one, after the retries) sends the
 /// request to the next provider of the chain; `None` for every other failure.
 pub fn classify(error: &ProviderError) -> Option<Trigger> {
     match error {
@@ -76,9 +76,17 @@ pub fn classify(error: &ProviderError) -> Option<Trigger> {
             details,
             retry_delay,
         } => is_daily_quota(details, *retry_delay).then_some(Trigger::DailyQuota),
-        ProviderError::ServerError(_) => Some(Trigger::ServerError),
-        // A stream that broke while decoding is a protocol problem, not an outage.
-        ProviderError::NetworkError(message) if message.starts_with("Stream decode error") => None,
+        ProviderError::ServerError(_) | ProviderError::Overloaded { .. } => {
+            Some(Trigger::ServerError)
+        }
+        // A stream that broke (while decoding, or its connection) is no outage: the provider
+        // answered.
+        ProviderError::NetworkError(message)
+            if message.starts_with("Stream decode error")
+                || message.starts_with(crate::errors::STREAM_CUT) =>
+        {
+            None
+        }
         ProviderError::NetworkError(_) => Some(Trigger::Unreachable),
         ProviderError::RequestFailed(message) | ProviderError::EndpointNotFound(message) => {
             is_model_not_found(message).then_some(Trigger::ModelNotFound)
@@ -323,7 +331,7 @@ mod tests {
 
     #[test]
     fn server_errors_and_no_answer_switch() {
-        for status in [500, 502, 503, 504, 529] {
+        for status in [408, 425, 500, 502, 503, 504, 529] {
             let error = from_response(
                 status,
                 json!({"error": {"message": "upstream unavailable"}}),
@@ -340,13 +348,14 @@ mod tests {
                 Some(Trigger::Unreachable)
             );
         }
-        // A stream that stopped decoding is a protocol problem, not an outage.
-        assert_eq!(
-            classify(&ProviderError::NetworkError(
-                "Stream decode error: bad chunk".into()
-            )),
-            None
-        );
+        // A stream that broke is no outage.
+        for error in [
+            ProviderError::stream_decode_error("bad chunk"),
+            ProviderError::stream_cut(None),
+            ProviderError::stream_cut(Some(&"reset by peer")),
+        ] {
+            assert_eq!(classify(&error), None);
+        }
     }
 
     #[test]

@@ -203,6 +203,9 @@ impl Turn {
             "subagent.start" | "subagent.tool" | "subagent.complete" => {
                 self.subagent(kind, payload)
             }
+            // A child's failed request that waits to be tried again (CP11.14); the try and its
+            // end need no line.
+            "subagent.retry" if payload["state"] == "waiting" => self.subagent(kind, payload),
             "tool.progress" => self.tool_progress(payload),
             "tool.start" => self.tool_start(payload),
             "tool.complete" => self.tool_complete(payload),
@@ -271,6 +274,16 @@ impl Turn {
             )
             .trim_end()
             .to_string(),
+            "subagent.retry" => {
+                let number = |key: &str| payload[key].as_u64().unwrap_or(0);
+                let line = athena_core::request_retry::wait_line(
+                    payload["error"].as_str().unwrap_or_default(),
+                    number("attempt") as usize,
+                    number("of") as usize,
+                    std::time::Duration::from_millis(number("wait_ms")),
+                );
+                format!("  \u{b7} {line}")
+            }
             _ => {
                 let status = payload["status"].as_str().unwrap_or("done");
                 let tools = payload["tool_count"].as_u64().unwrap_or(0);
@@ -762,6 +775,26 @@ mod tests {
         assert!(
             text.contains("find the bug") && text.contains("read_file src/main.rs"),
             "{text}"
+        );
+        // Its failed request: a line for the wait (CP11.14), none for the try.
+        let wait = turn.event(
+            "subagent.retry",
+            &json!({"state": "waiting", "error": "Server error (503): busy", "attempt": 1,
+                    "of": 4, "wait_ms": 5000, "task_index": 0}),
+        );
+        let text = updates(&wait)[0]["content"][0]["content"]["text"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(
+            text.ends_with(
+                "Server error (503): busy. Trying again in 5 seconds (attempt 1 of 4).\n"
+            ),
+            "{text}"
+        );
+        assert!(
+            turn.event("subagent.retry", &json!({"state": "trying", "attempt": 1, "of": 4}))
+                .is_empty()
         );
         let done = turn.event(
             "tool.complete",

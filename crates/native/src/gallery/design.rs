@@ -831,6 +831,35 @@ mod tests {
         });
     }
 
+    /// CP11.14: the row of a failed request that is tried again: the error on one line however long
+    /// it is, the buttons beside it, all on the row's edge.
+    #[core::prelude::v1::test]
+    fn the_retry_story_keeps_the_error_on_one_line_beside_its_buttons() {
+        each_state(&crate::gallery::thread::THREAD_RETRY, |state, layout, check, _, palette| {
+            if state.name == "subagent" {
+                let lines = layout
+                    .dump()
+                    .entries
+                    .iter()
+                    .filter(|e| e.path.last().is_some_and(|n| n.starts_with("subtask-retry:")))
+                    .count();
+                assert_eq!(lines, 1, "the first of the two tasks");
+                assert!(layout.get("request-retry").is_err());
+                return;
+            }
+            let trying = state.name == "trying";
+            assert_eq!(layout.get("request-retry-now").is_ok(), !trying);
+            assert!(layout.get("activity").is_err(), "the row stands in the dots' place");
+            check
+                .inside("request-retry", "thread-frame")
+                .inside("request-retry-stop", "request-retry")
+                .text_color("request-retry-progress", color(palette.muted_foreground));
+            let error = layout.bounds("request-retry-error");
+            assert!(error.size.height.as_f32() < 24., "{}: {error:?}", state.name);
+            assert!(error.right() <= layout.bounds("request-retry-stop").left());
+        });
+    }
+
     #[core::prelude::v1::test]
     fn a_thread_row_stacks_project_title_and_branch() {
         for story in [&THREAD_ROW, &THREAD_STATUS] {

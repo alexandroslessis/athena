@@ -38,6 +38,7 @@ use anyhow::{Context as _, Result};
 use athena_agent::events::AgentEvent;
 use athena_agent::inference::InferenceRunner;
 use athena_agent::operation::Emitter;
+use athena_agent::retry::Retries;
 use athena_agent::tool::{ToolOperation, ToolProvider};
 use athena_llm::api_client::{ApiClient, AuthMethod};
 use athena_llm::base::Provider;
@@ -85,27 +86,13 @@ impl ProviderConfig {
             .with_provider_id(self.id.clone()))
     }
 
-    /// A provider with the default retry count (side jobs; turns use [`Self::provider_with`]).
-    fn provider(&self) -> Result<Arc<dyn Provider>> {
-        self.provider_with(budget::BudgetKnobs::BALANCED.http_retries)
-    }
-
-    /// A provider that retries a failed HTTP request `http_retries` times (the budget knob).
+    /// A provider whose side jobs (`Provider::complete`) try a failed request again
+    /// `http_retries` times, silently (the budget knob). The requests of an agent loop are
+    /// tried again by the loop, by the same knob ([`retries`]).
     fn provider_with(&self, http_retries: usize) -> Result<Arc<dyn Provider>> {
         Ok(Arc::new(
             OpenAiCompatibleProvider::new(self.id.clone(), self.client()?, String::new())
                 .with_max_retries(http_retries),
-        ))
-    }
-
-    /// [`Self::provider_with`] that never retries a client error (4xx): the evidence review
-    /// handles a refused request itself (it asks again without `response_format`), and a retry
-    /// would spend the same refused request again.
-    fn one_shot_provider(&self, http_retries: usize) -> Result<Arc<dyn Provider>> {
-        Ok(Arc::new(
-            OpenAiCompatibleProvider::new(self.id.clone(), self.client()?, String::new())
-                .with_max_retries(http_retries)
-                .with_transient_only(),
         ))
     }
 
@@ -278,6 +265,14 @@ fn summarizer_for(
     })
 }
 
+/// How a turn's loop tries a failed request again; `state` holds the user's Retry now.
+fn retries(budget: &budget::BudgetKnobs, state: &ops::SharedTurnState) -> Retries {
+    Retries {
+        limit: budget.http_retries,
+        now: state.lock().retry_now.clone(),
+    }
+}
+
 /// The tools' share of the budget knobs (`athena_tools` doesn't know the profiles).
 fn tool_limits(budget: &budget::BudgetKnobs) -> athena_tools::ToolLimits {
     athena_tools::ToolLimits {
@@ -300,19 +295,21 @@ pub async fn generate_title(
     model: &str,
     opening: &str,
 ) -> Result<Option<String>> {
-    generate_title_with_effort(provider, model, None, opening).await
+    let http_retries = budget::BudgetKnobs::BALANCED.http_retries;
+    generate_title_with_effort(provider, model, None, opening, http_retries).await
 }
 
-/// [`generate_title`] with the title model's own reasoning effort (`auxiliary.title_generation`);
-/// `None` turns reasoning off for titles.
+/// [`generate_title`] with the title model's own reasoning effort (`auxiliary.title_generation`;
+/// `None` turns reasoning off for titles) and the user's limit of retries.
 pub async fn generate_title_with_effort(
     provider: &ProviderConfig,
     model: &str,
     effort: Option<&str>,
     opening: &str,
+    http_retries: usize,
 ) -> Result<Option<String>> {
     use athena_prompts::titles;
-    let llm = provider.provider()?;
+    let llm = provider.provider_with(http_retries)?;
     let snippet: String = opening
         .chars()
         .take(titles::MAX_TITLE_INPUT_CHARS)
@@ -1445,7 +1442,7 @@ impl Runtime {
         let governor = self.governor();
         // Smart approvals judge with the approval model, else the turn's.
         let guard: Option<Arc<dyn athena_tools::approval::ApprovalGuard>> = match &aux.approval {
-            Some(aux) => aux.provider.provider().ok().map(|llm| {
+            Some(aux) => aux.provider.provider_with(budget.http_retries).ok().map(|llm| {
                 Arc::new(SmartGuard {
                     llm,
                     model: aux.model.clone(),
@@ -1456,7 +1453,7 @@ impl Runtime {
             }),
             // Under `requests` there is no fallback to the main model: a flagged command asks.
             None if !budget.side_jobs_may_use_main_model() => None,
-            None => provider.provider().ok().map(|llm| {
+            None => provider.provider_with(budget.http_retries).ok().map(|llm| {
                 Arc::new(SmartGuard {
                     llm,
                     model: open.record.lock().model.clone(),
@@ -1844,7 +1841,8 @@ impl Runtime {
                 }),
                 inference: {
                     let runner = InferenceRunner::new(llm, model_config)
-                        .with_empty_response_retries(budget.empty_response_retries);
+                        .with_empty_response_retries(budget.empty_response_retries)
+                        .with_retries(retries(&budget, &state));
                     match fallback_chain {
                         Some(chain) => runner.with_fallback(chain),
                         None => runner,
@@ -2654,7 +2652,7 @@ impl Runtime {
                 }),
             }
         }
-        let llm = provider.provider()?;
+        let llm = provider.provider_with(self.budget().http_retries)?;
         let config = ModelConfig::new(&model).with_max_tokens(Some(2048));
         let (reply, _) = self
             .ledger
@@ -2725,6 +2723,17 @@ impl Runtime {
         };
         state.lock().pending_steer = text.map(str::to_string);
         true
+    }
+
+    /// Retry now (CP11.14): the running turn's failed request is tried again without waiting any
+    /// longer. `false` when nothing waits.
+    pub fn retry_now(&self, session_id: &str) -> bool {
+        let now = self
+            .sessions
+            .get(session_id)
+            .and_then(|handle| handle.turn_state())
+            .map(|state| state.lock().retry_now.clone());
+        now.is_some_and(|now| now.wake())
     }
 
     pub fn cancel(&self, session_id: &str) {
@@ -3438,7 +3447,7 @@ pub async fn smart_review(
 ) -> Result<athena_tools::approval::Verdict> {
     use athena_tools::approval::ApprovalGuard as _;
     let guard = SmartGuard {
-        llm: provider.provider()?,
+        llm: provider.provider_with(budget::BudgetKnobs::BALANCED.http_retries)?,
         model: model.to_string(),
         base_url: provider.base_url.clone(),
         effort: None,

@@ -269,7 +269,8 @@ impl Runtime {
                 model.provider.provider_with(budget.http_retries)?,
                 model_config,
             )
-            .with_empty_response_retries(budget.empty_response_retries),
+            .with_empty_response_retries(budget.empty_response_retries)
+            .with_retries(crate::retries(&budget, &state)),
             cancel,
         };
         let result = agent.run(&runtime, &emit).await;

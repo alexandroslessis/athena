@@ -51,9 +51,9 @@ second program that builds its own `Runtime`.
 | Crate | Package | Role |
 |---|---|---|
 | `crates/native` | `athena` | The app (`athena.exe`) and `athena-gallery.exe`: windows, views, design layer, themes, settings, the first-run page. No backend logic; it calls `athena_core` through `model/` (the `Backend` trait with `CoreBackend`, and `FixtureBackend` for `--fixture`, tests and the gallery). Modules: [native-ui/README.md](native-ui/README.md) |
-| `crates/core` | `athena_core` | The application layer: `Core` over the runtime; typed `CoreEvent`s (`events.rs`); the questions (`questions.rs`, the runtime's `UserBridge`); sessions, projects, branch, archive and workspace moves and their side files; turns (`turns.rs`: submit, the queue, titles); the `/` menu (`commands.rs`); attachments; files, git and the review pane (`files.rs`, `git.rs`, `git_review.rs`); the Files tab's writes (`file_ops.rs`: new, rename, paste, duplicate, delete to the Recycle Bin) over the path rules shared with the file view (`project_path.rs`); the editors installed (`editors.rs`); export; the config record and Settings put on the runtime (`config.rs`, `settings.rs`); providers, endpoints, auxiliary models and the fallback chain; usage and the request ledger's numbers; toolsets, skills, memory, staging, learning; maintenance and the curator; the app lock (`lock.rs`) |
+| `crates/core` | `athena_core` | The application layer: `Core` over the runtime; typed `CoreEvent`s (`events.rs`); the questions (`questions.rs`, the runtime's `UserBridge`); sessions, projects, branch, archive and workspace moves and their side files; turns (`turns.rs`: submit, the queue, titles); a failed request that waits to be tried again (`request_retry.rs`); the `/` menu (`commands.rs`); attachments; files, git and the review pane (`files.rs`, `git.rs`, `git_review.rs`); the Files tab's writes (`file_ops.rs`: new, rename, paste, duplicate, delete to the Recycle Bin) over the path rules shared with the file view (`project_path.rs`); the editors installed (`editors.rs`); export; the config record and Settings put on the runtime (`config.rs`, `settings.rs`); providers, endpoints, auxiliary models and the fallback chain; usage and the request ledger's numbers; toolsets, skills, memory, staging, learning; maintenance and the curator; the app lock (`lock.rs`) |
 | `crates/runtime` | `athena_runtime` | Sessions and turns over the agent: `Runtime`. `lib.rs` (API), `session.rs`, `session_actor.rs` (each session's actor), `queued_steer.rs` (a queued prompt joining the running turn), `agent_loop.rs` and `ops.rs` (the loop and its checks), `delegate.rs` + `subagents.rs`, `compress.rs`, `review.rs` (agentic review), `signals.rs` (learning signals), `skill_outcomes.rs`, `review_once.rs` (the evidence review), `review_schedule.rs`, `curator.rs` + `curator/`, `mcp.rs` (an MCP client, stdio and HTTP), `commands.rs`, `guards.rs`, `ledger.rs` + `governor.rs` (request accounting), `budget.rs` (budget profiles), `preinject.rs`, `context_pack.rs`, `deferred.rs`, `fallback.rs`, `turnlock.rs` |
-| `crates/agent` | `athena_agent` | The agent's steps (adapted from Goose): stream a reply (`inference.rs`, with the fallback chain), run tool calls (`tool.rs`); the loop that drives them is the runtime's `agent_loop.rs`. `events.rs` has `AgentEvent` |
+| `crates/agent` | `athena_agent` | The agent's steps (adapted from Goose): stream a reply (`inference.rs`, with the fallback chain and the tries of a failed request, `retry.rs`), run tool calls (`tool.rs`); the loop that drives them is the runtime's `agent_loop.rs`. `events.rs` has `AgentEvent` |
 | `crates/llm` | `athena_llm` | Messages, the OpenAI-compatible provider, retries (adapted from Goose). `observer.rs` reports every model POST (purpose, session, provider) to the request ledger; `discovery.rs` lists an endpoint's `/models` and fills gaps from `canonical/` (a trimmed, compiled-in model catalogue: PITFALLS, "The model catalog") |
 | `crates/tools` | `athena_tools` | Every agent tool and `SessionTools` (the per-session tool set). One module per family; `paths.rs` and `path_policy.rs` (where edits and commands may go); `approval.rs` (the dangerous-command check); `script.rs` + `script_guard.rs` (`run_script`); `taint.rs` and `staging.rs` (what the session read that the user did not write, and the writes it leaves for the user); `index.rs` (the local FTS5 index `index.db` over skills and memory); `sandbox.rs` + `sandbox_labels.rs` (the OS sandbox); `checkpoints.rs`; `skills.rs`, `skill_manage.rs`, `skill_folders.rs`, `project_skills.rs`, `provenance.rs`, `curator.rs` |
 | `crates/memory` | `athena_memory` | The memory store and tool: `store.rs` (the API every caller uses), `db.rs` (`memory.db`), `sync.rs` (the files as an exported view), `tiers.rs`, `notes.rs`, `similar.rs`, `retrieval.rs`, `threats.rs`, `tool.rs` |
@@ -281,8 +281,8 @@ a `while True:` over a fixed list of `if`s.
   set), then asks the checks in a fixed order; the first that acts ends the pass, its effects are applied
   (`TurnRuntime::apply_effects`: memory, the store's queue, events), and its `Next` decides:
   `Continue` / `Retry(reason)` start another pass, `Done` ends the run; a pass where nothing acts ends it too.
-  Order: iteration budget, validate tool calls, run tools, unanswered calls, `/steer`, length continuation,
-  empty response, provider error, compression, inference (`AgentLoop::check`). One pass is one action, and
+  Order: iteration budget, validate tool calls, run tools, unanswered calls, the wait before a failed request
+  is tried again, `/steer`, length continuation, empty response, provider error, compression, inference (`AgentLoop::check`). One pass is one action, and
   every pass starts again at the top (after tools ran the budget is asked before the next request).
 - **Checks** are plain methods (`ops.rs`, `AutoCompress::check` in `compress.rs`) returning
   `Checked = Result<Option<Outcome>>`: `None` = nothing to do here; else effects plus `Next`. `Reason` names
@@ -291,6 +291,19 @@ a `while True:` over a fixed list of `if`s.
   The agent crate's `ToolOperation` and `InferenceRunner` keep their Goose `Operation` / `Inference` traits; the
   loop maps their result (`Applied` + `Continuing` -> `Continue`). The inference step's own empty-reply retries
   and the fallback chain stay inside `InferenceRunner` (one model call's business).
+- **A failed request is tried again in one place** (CP11.14): the provider layer sends a loop's request once
+  (`Provider::stream`) and reports; `InferenceRunner` decides (`crates/agent/src/retry.rs`: up to `http_retries`
+  tries per failing request, 5 s and doubling, a `Retry-After` as given; one while a fallback can take over),
+  and the wait is a check of its own
+  (`RetryWait`), after the tools, so that Stop drops it like any other and Retry now (`Runtime::retry_now`)
+  ends it. What fails and is tried again: rate limits, overload, 5xx, timeouts, dropped connections, a stream
+  that ends early (`athena_llm::retry::should_retry`). Of a reply cut off midway the text stays and the model is
+  asked to go on (`CONTINUE_NUDGE`, hidden, stored only with an answer to it; `transcript::entries` reads the
+  parts as one reply); a tool call that had arrived whole runs first, once. Steps:
+  `AgentEvent::Retry` -> `CoreEvent::Retry` -> the row in the thread (`crates/native/src/thread/retry.rs`); a
+  subagent's go as `subagent.retry` to its card, a review's and the curator's nowhere. Side jobs without a loop
+  (titles, summaries, the approval judge) call `Provider::complete`, which does its own tries, silently, up
+  to the same limit.
 - **Stop.** The token is checked before each check, and each check is raced against Stop with `biased`
   priority for the check: one that finishes in the poll that sees Stop keeps its result (tools rely on it), one
   still waiting is dropped. `finalize` then saves the interrupted step's leftovers (the inference step's
@@ -578,12 +591,14 @@ answers "model not found", which moves on.
 
 **What switches** (`classify`; the table is in the module doc): a daily-quota 429 (the "N of N" body, "usage
 limit reached", "free-models-per-day", "per day", a Retry-After of an hour or more), our own governor at 0 for
-the provider (no request is sent), 5xx or no answer after the provider layer's own retries, and an unknown
+the provider (no request is sent), 5xx or no answer after its tries, and an unknown
 model (404, or 400 saying "not a valid model" / "does not exist"). **Never** 401 / 403 (a wrong key is the
 user's to fix, and the conversation would leave for a provider the user did not choose for that failure), 400,
-422, 413 / context too long (compression handles it), 402, a per-minute 429 (the existing back-off), a stream
-that stopped decoding. `should_retry` no longer retries a daily-quota 429 or a missing model (they would cost
-`http_retries` extra requests of the scarce quota before the switch).
+422, 413 / context too long (compression handles it), 402, a per-minute 429 (it is waited out), a stream
+that broke. `should_retry` no longer retries a daily-quota 429 or a missing model (they would cost
+`http_retries` extra requests of the scarce quota before the switch). While a later provider of the chain can
+take the request, one that fails gets a single quick try more (`TRIES_BEFORE_FALLBACK`; none when its
+`Retry-After` is over 10 s); the last one that can gets all `http_retries` (CP11.14).
 
 **One request, not the session.** The runner is built per turn and keeps the chain position in a `ChainRun`:
 after a switch the rest of the TURN stays on the fallback (no flapping between providers mid-turn), and the
@@ -598,8 +613,10 @@ model-specific). Tool results already executed are not re-run: only the model ca
 
 **A response is never delivered twice.** A request moves only before anything of its response reached the
 front end: an HTTP error before the stream, or an error as the stream's first item (the runner peeks it). Once a
-chunk was delivered, a failing stream ends the turn as it always did (what arrived stays, the error follows);
-it is never re-asked on another provider (that would answer twice).
+chunk was delivered, a failing stream stays with its provider: what arrived stays, and the same provider is
+asked to go on from it while there are tries (above), else the turn ends with the error. The question is never
+asked again on another provider (that would answer twice); only the request to go on, when it fails before its
+first chunk, moves like any other.
 
 **Every provider keeps its own limits.** The gate asks `Governor::check(provider, Main)` for each position
 before a request goes there, so a switch cannot spend a quota the user capped; a refused fallback is skipped and

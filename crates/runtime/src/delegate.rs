@@ -14,6 +14,7 @@ use async_trait::async_trait;
 use athena_agent::events::AgentEvent;
 use athena_agent::inference::InferenceRunner;
 use athena_agent::operation::Emitter;
+use athena_agent::retry::RetryEvent;
 use athena_agent::tool::{ToolOperation, ToolProvider};
 use athena_llm::base::Provider;
 use athena_llm::conversation::Conversation;
@@ -352,8 +353,42 @@ impl Relay {
                     }
                 }
             }
+            // Shown on the child's line of the card.
+            AgentEvent::Retry(event) => self.send("subagent.retry", retry_payload(&event)),
             _ => {}
         }
+    }
+}
+
+/// The text of the last reply, whole: one that a broken stream cut off is stored as its parts,
+/// each but the first asked for with [`CONTINUE_NUDGE`].
+fn last_reply(messages: &[Arc<Message>]) -> String {
+    let Some(mut at) = messages.iter().rposition(|m| m.role == Role::Assistant) else {
+        return String::new();
+    };
+    let mut text = messages[at].as_concat_text();
+    while crate::ops::goes_on(messages, at) {
+        at -= 2;
+        text.insert_str(0, &messages[at].as_concat_text());
+    }
+    text
+}
+
+/// A child's [`RetryEvent`] for the card: `state` is `waiting`, `trying` or `over`.
+fn retry_payload(event: &RetryEvent) -> Value {
+    match event {
+        RetryEvent::Waiting {
+            error,
+            attempt,
+            of,
+            wait,
+            ..
+        } => json!({"state": "waiting", "error": error, "attempt": attempt, "of": of,
+                    "wait_ms": wait.as_millis() as u64}),
+        RetryEvent::Trying { attempt, of } => {
+            json!({"state": "trying", "attempt": attempt, "of": of})
+        }
+        RetryEvent::Over => json!({"state": "over"}),
     }
 }
 
@@ -668,7 +703,8 @@ impl Delegator {
                 fallback: None,
             }),
             inference: InferenceRunner::new(self.llm.clone(), model_config)
-                .with_empty_response_retries(self.budget.empty_response_retries),
+                .with_empty_response_retries(self.budget.empty_response_retries)
+                .with_retries(crate::retries(&self.budget, &state)),
             cancel: cancel.clone(),
         };
         let outcome = agent.run(&runtime, &emit).await;
@@ -700,7 +736,7 @@ impl Delegator {
         };
         let summary = last
             .filter(|m| m.error_kind().is_none())
-            .map(|m| m.as_concat_text())
+            .map(|_| last_reply(&messages))
             .unwrap_or_default();
         let truncated = state.lock().summary_requested;
         let (status, exit_reason) = if cancel.is_cancelled() {
@@ -773,6 +809,7 @@ impl Delegator {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use athena_agent::retry::CONTINUE_NUDGE;
 
     #[test]
     fn child_prompt_has_context_and_workspace() {
@@ -781,6 +818,25 @@ mod tests {
         assert!(block.contains("CONTEXT:\nthe bug is in parser.rs"));
         assert!(block.contains("WORKSPACE PATH:\nC:/proj"));
         assert!(block.ends_with("parent's context window."));
+    }
+
+    #[test]
+    fn a_reply_that_was_cut_off_is_reported_whole() {
+        let said = |text: &str| Arc::new(Message::assistant().with_text(text));
+        let asked = |text: &str| Arc::new(Message::user().with_text(text));
+        let messages = [
+            asked("look"),
+            said("Earlier. "),
+            asked("more"),
+            said("The bug "),
+            asked(CONTINUE_NUDGE),
+            said("is in "),
+            asked(CONTINUE_NUDGE),
+            said("parser.rs."),
+        ];
+        assert_eq!(last_reply(&messages), "The bug is in parser.rs.");
+        assert_eq!(last_reply(&messages[..2]), "Earlier. ");
+        assert_eq!(last_reply(&messages[..1]), "");
     }
 
     #[test]

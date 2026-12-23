@@ -839,6 +839,9 @@ fn render_row(
     };
     // The sign that the reply is still being produced, under the newest row (finding 36).
     let producing = model.read(cx).activity_row() == Some(row.key);
+    let retrying = (model.read(cx).retry_row() == Some(row.key))
+        .then(|| model.read(cx).request_retry())
+        .flatten();
     let content = match &row.kind {
         RowKind::User {
             text,
@@ -898,6 +901,10 @@ fn render_row(
                 .max_w(px(LANE))
                 .min_w_0()
                 .child(content)
+                // A failed request that is tried again, in the dots' place (CP11.14).
+                .when_some(retrying, |d, retry| {
+                    d.child(super::retry::retry_row(model, row.key, retry, cx))
+                })
                 .when(producing, |d| {
                     let color = cx.design_theme().palette.muted_foreground.hsla();
                     d.child(

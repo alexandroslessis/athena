@@ -11,8 +11,9 @@
 //!   ([`TurnRuntime::load`], which also takes the one-shot output cap a retry asked for), then
 //!   asks the checks in this fixed order; the first one with an [`Outcome`] ends the pass, its
 //!   effects are applied, and its [`Next`] says whether another pass follows:
-//!   iteration budget, tool-call validation, run tools, unanswered calls, `/steer`, length
-//!   continuation, empty response, provider error, compression, inference. A pass where no check
+//!   iteration budget, tool-call validation, run tools, unanswered calls, the wait before a
+//!   failed request is tried again, `/steer`, length continuation, empty response, provider
+//!   error, compression, inference. A pass where no check
 //!   has anything to do ends the run. (So the plan's "prepare, infer, validate, run tools,
 //!   post-checks, maybe compress" is the life of a turn over several passes; within a pass the
 //!   checks that react to the last reply come before the next request, and every pass starts
@@ -22,6 +23,12 @@
 //!   Stop keeps its result (tools rely on it: PITFALLS.md, "After Stop, a tool call must finish
 //!   without waiting"), and one still waiting is dropped and remembered as the interrupted check.
 //!   Effects of a check that finished are applied even when Stop came meanwhile.
+//! - **A failed request that is tried again** (CP11.14; `athena_agent::retry`): the inference step
+//!   ends its pass with what is kept of the reply (nothing, its text, its whole tool calls). The
+//!   next pass runs those calls, waits, and only then lets a steer in and asks again: a call never
+//!   runs twice, and what the user says during the wait goes with the next request. The wait is a
+//!   check like the others, so Stop ends the turn at once. The budget's check is passed over
+//!   while a cut-off reply is to be continued: its text is not the turn's answer.
 //! - **After Stop** ([`AgentLoop::finalize`]): the interrupted check's leftovers first (the
 //!   inference step's streamed output and usage), then a "Tool call was interrupted before
 //!   completing" answer for every tool call of the turn nothing answered, then the leftovers of
@@ -148,6 +155,7 @@ enum Check {
     Validate,
     Tools,
     Unhandled,
+    RetryWait,
     Steer,
     Length,
     Empty,
@@ -156,11 +164,12 @@ enum Check {
     Infer,
 }
 
-const PASS: [Check; 10] = [
+const PASS: [Check; 11] = [
     Check::Budget,
     Check::Validate,
     Check::Tools,
     Check::Unhandled,
+    Check::RetryWait,
     Check::Steer,
     Check::Length,
     Check::Empty,
@@ -177,6 +186,7 @@ impl Check {
             Check::Validate => "validate_tool_calls",
             Check::Tools => "tools",
             Check::Unhandled => "unhandled_tool_calls",
+            Check::RetryWait => "retry_wait",
             Check::Steer => "steer",
             Check::Length => "length_continuation",
             Check::Empty => "empty_response",
@@ -246,6 +256,7 @@ impl AgentLoop<'_> {
         for check in PASS {
             if (check == Check::Steer && self.steer.is_none())
                 || (check == Check::Compress && self.compress.is_none())
+                || (check == Check::Budget && self.inference.resumes())
             {
                 continue;
             }
@@ -310,6 +321,10 @@ impl AgentLoop<'_> {
                 .await?,
             )),
             Check::Unhandled => self.unhandled.check(session, conversation, emit).await,
+            Check::RetryWait => {
+                self.inference.wait_to_retry(emit).await;
+                Ok(None)
+            }
             Check::Steer => match &self.steer {
                 Some(steer) => steer.check(conversation, emit).await,
                 None => Ok(None),
@@ -318,7 +333,10 @@ impl AgentLoop<'_> {
             Check::Empty => self.empty.check(conversation, emit),
             Check::ExitOnError => ops::exit_on_error(conversation),
             Check::Compress => match &self.compress {
-                Some(compress) => compress.check(session, conversation, emit).await,
+                Some(compress) => {
+                    let resuming = self.inference.resumes();
+                    compress.check(session, conversation, resuming, emit).await
+                }
                 None => Ok(None),
             },
             Check::Infer => self.infer(session, emit).await,

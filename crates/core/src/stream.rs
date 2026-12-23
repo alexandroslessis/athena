@@ -86,6 +86,10 @@ impl TurnStream {
             AgentEvent::Message(message) => self.message(&message),
             // A status line for the conversation (a fallback, a taint warning).
             AgentEvent::Status { kind, text } => vec![self.status(kind, text)],
+            AgentEvent::Retry(retry) => vec![CoreEvent::Retry {
+                session_id: self.session_id.clone(),
+                retry,
+            }],
             AgentEvent::ToolProgress {
                 tool_call_id,
                 name,

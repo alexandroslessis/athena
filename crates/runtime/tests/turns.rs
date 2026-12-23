@@ -327,11 +327,15 @@ fn runtime_with(data_dir: &Path, bridge: Arc<dyn UserBridge>) -> Runtime {
     runtime_with_budget(data_dir, bridge, test_budget(None))
 }
 
+/// The first wait before a failed request is tried again, in this suite (five seconds in the app).
+const RETRY_PACE: Duration = Duration::from_millis(20);
+
 fn runtime_with_budget(
     data_dir: &Path,
     bridge: Arc<dyn UserBridge>,
     budget: BudgetKnobs,
 ) -> Runtime {
+    athena_llm::retry::set_turn_wait_for_tests(RETRY_PACE);
     Runtime::new(
         RuntimeConfig {
             data_dir: data_dir.to_path_buf(),
@@ -7141,15 +7145,18 @@ async fn a_failing_nudge_review_is_not_restarted_every_turn() {
             text_reply("Done."),
             text_reply("Done again."),
         ],
-        // A stream the provider breaks: the review ends on an error (no retry), at once.
+        // A stream the provider breaks: the review ends on an error, at once (0 tries).
         (0..6)
             .map(|_| "data: {not json\n\ndata: [DONE]\n\n".to_string())
             .collect(),
-        review_budget(
-            BudgetProfile::Balanced,
-            athena_runtime::budget::ReviewMode::Nudges,
-            Duration::from_millis(200),
-        ),
+        athena_runtime::budget::BudgetKnobs {
+            http_retries: 0,
+            ..review_budget(
+                BudgetProfile::Balanced,
+                athena_runtime::budget::ReviewMode::Nudges,
+                Duration::from_millis(200),
+            )
+        },
         None,
         Arc::new(Bridge),
     )
@@ -10239,10 +10246,12 @@ async fn mock_provider(
         base_url: format!("{}/v1", server.uri()),
         api_key: Some("key".into()),
     };
+    // Like every known server: a stream without its end was cut off.
+    athena_llm::openai_compatible::set_marks_end_for_tests(&config.base_url);
     (server, config, log)
 }
 
-/// Provider "a" and provider "b" under a budget whose provider layer retries `http_retries` times.
+/// Provider "a" and provider "b" under a budget that tries a failed request again `http_retries` times.
 async fn duo(a: Handler, b: Handler, http_retries: usize) -> Duo {
     let (sa, a_cfg, a_log) = mock_provider("a", a).await;
     let (sb, b_cfg, b_log) = mock_provider("b", b).await;
@@ -10291,6 +10300,17 @@ impl Duo {
             .start_turn(session, &self.a, options, text)
             .unwrap();
         collect(turn).await
+    }
+
+    /// The messages of request `n` to a, without the system prompt.
+    fn sent(&self, n: usize) -> Vec<String> {
+        self.a_log.lock()[n].1["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|message| message["role"] != "system")
+            .map(|message| message["content"].as_str().unwrap_or_default().to_string())
+            .collect()
     }
 
     fn a_count(&self) -> usize {
@@ -10684,7 +10704,8 @@ async fn breaks_half_way(tail: &str) {
                 .set_body_string(partial.clone())
         }),
         Box::new(|_| ok("must not be asked")),
-        3,
+        // No tries: with some, a itself is asked to go on (CP11.14, below).
+        0,
     )
     .await;
     let session = d.session();
@@ -11250,5 +11271,854 @@ async fn a_skill_added_mid_thread_reaches_it_without_touching_the_system_prompt(
         // ...and "/".
         let invoked = h.runtime.skill_command("/quasar-steps now").unwrap();
         assert!(invoked.contains("Quasar body."), "{invoked}");
+    }
+}
+
+// ---- CP11.14: a failed request that is tried again -----------------------------------------------
+
+use athena_agent::retry::{CONTINUE_NUDGE, RetryEvent};
+
+/// A stream that ends with its chunks: no `[DONE]`, as when the connection closes.
+fn cut(chunks: Vec<Value>) -> ResponseTemplate {
+    let body = sse(chunks);
+    ResponseTemplate::new(200)
+        .insert_header("content-type", "text/event-stream")
+        .set_body_string(body.trim_end().trim_end_matches("data: [DONE]"))
+}
+
+fn said(text: &str) -> Value {
+    delta(json!({"role": "assistant", "content": text}), None)
+}
+
+/// A provider that is busy until `seconds` from now.
+fn busy(seconds: f64) -> ResponseTemplate {
+    ResponseTemplate::new(429).set_body_json(json!({"error": {
+        "message": "slow down", "metadata": {"retry_after_seconds": seconds}
+    }}))
+}
+
+fn stream(body: String) -> ResponseTemplate {
+    ResponseTemplate::new(200)
+        .insert_header("content-type", "text/event-stream")
+        .set_body_string(body)
+}
+
+/// One provider that answers with `handler`, and `limit` retries.
+async fn flaky(limit: usize, handler: Handler) -> Duo {
+    duo(handler, Box::new(|_| ok("never asked")), limit).await
+}
+
+fn retry_events(events: &[RuntimeEvent]) -> Vec<RetryEvent> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            RuntimeEvent::Agent(AgentEvent::Retry(event)) => Some(event.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// [`retry_events`] as words: "wait 1/4", "try 1/4", "over".
+fn retry_steps(events: &[RuntimeEvent]) -> Vec<String> {
+    retry_events(events)
+        .iter()
+        .map(|event| match event {
+            RetryEvent::Waiting { attempt, of, .. } => format!("wait {attempt}/{of}"),
+            RetryEvent::Trying { attempt, of } => format!("try {attempt}/{of}"),
+            RetryEvent::Over => "over".to_string(),
+        })
+        .collect()
+}
+
+/// The text the user saw streaming in.
+fn streamed(events: &[RuntimeEvent]) -> String {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            RuntimeEvent::Agent(AgentEvent::Message(m))
+                if m.role == rmcp::model::Role::Assistant && m.is_user_visible() =>
+            {
+                Some(m.as_concat_text())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// (input, output) tokens of every usage the turn reported.
+fn reported_usage(events: &[RuntimeEvent]) -> Vec<(i32, i32)> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            RuntimeEvent::Agent(AgentEvent::Usage(usage)) => Some((
+                usage.usage.input_tokens.unwrap_or(0),
+                usage.usage.output_tokens.unwrap_or(0),
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+fn stored_error(d: &Duo, session: &str) -> Option<String> {
+    let messages = d.runtime.messages(session).unwrap();
+    let error = messages.last()?.content.iter().find_map(|c| c.as_error())?;
+    Some(error.message.clone())
+}
+
+/// Reads the turn's events until a wait began.
+async fn until_waiting(turn: &mut athena_runtime::Turn) -> Vec<RuntimeEvent> {
+    let mut events = Vec::new();
+    loop {
+        let event = tokio::time::timeout(Duration::from_secs(20), turn.events.recv())
+            .await
+            .expect("a wait")
+            .expect("the turn goes on");
+        let waiting = matches!(
+            event,
+            RuntimeEvent::Agent(AgentEvent::Retry(RetryEvent::Waiting { .. }))
+        );
+        events.push(event);
+        if waiting {
+            return events;
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_request_that_failed_twice_is_tried_again_and_the_turn_completes() {
+    let d = flaky(
+        4,
+        Box::new(|n| match n {
+            0 => error_status(500, "boom"),
+            1 => error_status(503, "still booting"),
+            _ => ok("fine"),
+        }),
+    )
+    .await;
+    let session = d.session();
+    let events = d.turn(&session, TurnOptions::default(), "hello").await;
+    assert_eq!(finished_status(&events), TurnStatus::Completed);
+    assert_eq!(d.texts(&session), ["hello", "fine"]);
+    assert_eq!(
+        retry_steps(&events),
+        ["wait 1/4", "try 1/4", "wait 2/4", "try 2/4", "over"]
+    );
+    let errors: Vec<String> = retry_events(&events)
+        .into_iter()
+        .filter_map(|event| match event {
+            RetryEvent::Waiting {
+                error,
+                dropped_thinking,
+                ..
+            } => {
+                assert!(!dropped_thinking);
+                Some(error)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        errors,
+        [
+            "Server error (500 Internal Server Error): boom",
+            "Server error (503 Service Unavailable): still booting"
+        ]
+    );
+    // One request a try, never the provider layer's tries times the loop's; the governor's count
+    // is the provider's.
+    assert_eq!(d.a_count(), 3);
+    wait_used(&d.runtime, "a", 3).await;
+    assert_eq!(d.runtime.ledger().usage("a").used, 3);
+    assert_eq!(
+        d.runtime.ledger().usage("a").by_purpose.get("main"),
+        Some(&3)
+    );
+    // The same request each time.
+    let log = d.a_log.lock();
+    assert!(log.iter().all(|(_, body)| *body == log[0].1));
+    // The tokens of the one reply.
+    assert_eq!(reported_usage(&events), [(100, 10)]);
+    let totals = d.runtime.store().usage_totals(&session).unwrap();
+    assert_eq!((totals.calls, totals.input_tokens), (1, 100));
+}
+
+#[tokio::test]
+async fn a_429_waits_as_long_as_the_server_asks_else_the_computed_time() {
+    let d = flaky(
+        4,
+        Box::new(|n| match n {
+            0 => busy(1.2),
+            1 => error_status(429, "slow down"),
+            _ => ok("fine"),
+        }),
+    )
+    .await;
+    let session = d.session();
+    let began = std::time::Instant::now();
+    let events = d.turn(&session, TurnOptions::default(), "hello").await;
+    assert_eq!(finished_status(&events), TurnStatus::Completed);
+    let waits: Vec<Duration> = retry_events(&events)
+        .iter()
+        .filter_map(|event| match event {
+            RetryEvent::Waiting { wait, .. } => Some(*wait),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(waits.len(), 2);
+    assert_eq!(waits[0], Duration::from_secs_f64(1.2));
+    // The second wait of this suite's quick pace.
+    assert!(
+        waits[1] >= RETRY_PACE * 2 && waits[1] < RETRY_PACE * 3,
+        "{waits:?}"
+    );
+    assert!(began.elapsed() >= waits[0] + waits[1]);
+}
+
+#[tokio::test]
+async fn a_refusal_ends_the_turn_at_its_first_answer() {
+    for (status, message) in [
+        (401, "Invalid API key"),
+        (404, "model \"model-a\" not found"),
+        (400, "messages: field required"),
+        (413, "Request entity too large"),
+    ] {
+        let d = flaky(4, Box::new(move |_| error_status(status, message))).await;
+        let session = d.session();
+        let events = d.turn(&session, TurnOptions::default(), "hello").await;
+        assert_eq!(d.a_count(), 1, "{status}");
+        assert!(retry_events(&events).is_empty(), "{status}");
+        assert!(
+            stored_error(&d, &session).unwrap().contains(message),
+            "{status}"
+        );
+    }
+    let d = flaky(4, Box::new(|_| daily_429())).await;
+    let session = d.session();
+    let events = d.turn(&session, TurnOptions::default(), "hello").await;
+    assert_eq!(d.a_count(), 1);
+    assert!(retry_events(&events).is_empty());
+}
+
+#[tokio::test]
+async fn when_every_try_fails_the_turn_ends_with_the_last_error() {
+    let d = flaky(2, Box::new(|n| error_status(500, &format!("boom {n}")))).await;
+    let session = d.session();
+    let events = d.turn(&session, TurnOptions::default(), "hello").await;
+    assert_eq!(d.a_count(), 3);
+    assert_eq!(
+        retry_steps(&events),
+        ["wait 1/2", "try 1/2", "wait 2/2", "try 2/2", "over"]
+    );
+    assert!(stored_error(&d, &session).unwrap().contains("boom 2"));
+}
+
+#[tokio::test]
+async fn with_no_retries_a_failure_ends_the_turn_and_a_cut_off_call_does_not_run() {
+    let d = flaky(0, Box::new(|_| error_status(503, "busy"))).await;
+    let session = d.session();
+    let events = d.turn(&session, TurnOptions::default(), "hello").await;
+    assert_eq!(d.a_count(), 1);
+    assert!(retry_events(&events).is_empty());
+    assert!(stored_error(&d, &session).unwrap().contains("busy"));
+
+    let d = flaky(0, Box::new(|_| cut(vec![said("Writing."), write_call()]))).await;
+    let session = d.session();
+    d.turn(&session, TurnOptions::default(), "hello").await;
+    assert_eq!(d.a_count(), 1);
+    assert!(!d.work.path().join("once.txt").exists());
+    // The text stays above the error; the call that never ran is not in the thread.
+    assert_eq!(d.texts(&session)[1], "Writing.");
+    assert!(stored_error(&d, &session).unwrap().contains("closed"));
+    assert!(
+        d.runtime
+            .messages(&session)
+            .unwrap()
+            .iter()
+            .all(|m| !m.is_tool_call())
+    );
+}
+
+/// A whole call that appends a line to `once.txt`, so that a second run would show.
+fn write_call() -> Value {
+    let args = json!({"command": "echo ran >> once.txt"}).to_string();
+    delta(
+        json!({"role": "assistant", "tool_calls": [{"index": 0, "id": "w1", "type": "function",
+               "function": {"name": "terminal", "arguments": args}}]}),
+        None,
+    )
+}
+
+#[tokio::test]
+async fn a_stream_broken_before_any_text_is_asked_again_whole() {
+    let d = flaky(
+        4,
+        Box::new(|n| match n {
+            0 => cut(vec![]),
+            1 => cut(vec![said("")]),
+            _ => ok("fine"),
+        }),
+    )
+    .await;
+    let session = d.session();
+    let events = d.turn(&session, TurnOptions::default(), "hello").await;
+    assert_eq!(finished_status(&events), TurnStatus::Completed);
+    assert_eq!(d.texts(&session), ["hello", "fine"]);
+    assert_eq!(streamed(&events), "fine");
+    let log = d.a_log.lock();
+    assert_eq!(log.len(), 3);
+    assert!(log.iter().all(|(_, body)| *body == log[0].1));
+}
+
+#[tokio::test]
+async fn a_stream_broken_after_text_goes_on_from_that_text() {
+    let d = flaky(
+        4,
+        Box::new(|n| match n {
+            0 => cut(vec![said("The answer "), said("is fo")]),
+            1 => cut(vec![said("rty")]),
+            2 => error_status(502, "bad gateway"),
+            _ => ok("-two."),
+        }),
+    )
+    .await;
+    let session = d.session();
+    let events = d.turn(&session, TurnOptions::default(), "hello").await;
+    assert_eq!(finished_status(&events), TurnStatus::Completed);
+    // Shown once, in order, with nothing between.
+    assert_eq!(streamed(&events), "The answer is forty-two.");
+    // The tries of one failing reply add up, until a whole reply.
+    assert_eq!(
+        retry_steps(&events),
+        [
+            // The second try failed before it was answered: straight on to the next wait.
+            "wait 1/4", "try 1/4", "over", "wait 2/4", "try 2/4", "wait 3/4", "try 3/4", "over"
+        ]
+    );
+    assert_eq!(
+        d.texts(&session),
+        [
+            "hello",
+            "The answer is fo",
+            CONTINUE_NUDGE,
+            "rty",
+            CONTINUE_NUDGE,
+            "-two."
+        ]
+    );
+    let visible: Vec<String> = d
+        .runtime
+        .messages(&session)
+        .unwrap()
+        .iter()
+        .filter(|m| m.is_user_visible())
+        .map(|m| m.as_concat_text())
+        .collect();
+    assert_eq!(visible, ["hello", "The answer is fo", "rty", "-two."]);
+    // Each request is the last one plus what came since (the prompt cache stays good), and the
+    // failed one is asked again as it was.
+    let log = d.a_log.lock();
+    let sent: Vec<&Vec<Value>> = log
+        .iter()
+        .map(|(_, body)| body["messages"].as_array().unwrap())
+        .collect();
+    assert_eq!(sent.len(), 4);
+    assert_eq!(sent[1][..sent[0].len()], sent[0][..]);
+    assert_eq!(sent[1].len(), sent[0].len() + 2);
+    assert_eq!(sent[1][sent[0].len()]["content"], "The answer is fo");
+    assert_eq!(sent[1].last().unwrap()["content"], CONTINUE_NUDGE);
+    assert_eq!(sent[2][..sent[1].len()], sent[1][..]);
+    assert_eq!(sent[2], sent[3]);
+    assert_eq!(reported_usage(&events), [(100, 10)]);
+}
+
+#[tokio::test]
+async fn a_reply_cut_off_after_its_last_word_ends_the_turn_when_nothing_follows() {
+    let d = flaky(
+        4,
+        Box::new(|n| match n {
+            0 => cut(vec![said("All done.")]),
+            _ => stream(sse(vec![delta(json!({"content": ""}), Some("stop"))])),
+        }),
+    )
+    .await;
+    let session = d.session();
+    let events = d.turn(&session, TurnOptions::default(), "hello").await;
+    assert_eq!(finished_status(&events), TurnStatus::Completed);
+    assert_eq!(d.a_count(), 2);
+    assert_eq!(d.texts(&session), ["hello", "All done."]);
+
+    // Also when a try between the two failed, and when the model thinks about it first.
+    let thought = delta(
+        json!({"role": "assistant", "reasoning_content": "Nothing is missing."}),
+        None,
+    );
+    let d = flaky(
+        4,
+        Box::new(move |n| match n {
+            0 => cut(vec![said("All done.")]),
+            1 => error_status(502, "bad gateway"),
+            2 => stream(sse(vec![
+                thought.clone(),
+                delta(json!({"content": ""}), Some("stop")),
+            ])),
+            _ => ok("fine"),
+        }),
+    )
+    .await;
+    let session = d.session();
+    let events = d.turn(&session, TurnOptions::default(), "hello").await;
+    assert_eq!(finished_status(&events), TurnStatus::Completed);
+    assert_eq!(
+        retry_steps(&events),
+        ["wait 1/4", "try 1/4", "wait 2/4", "try 2/4", "over"]
+    );
+    assert_eq!(d.a_count(), 3, "it is not asked for an answer again");
+    d.turn(&session, TurnOptions::default(), "thanks").await;
+    assert_eq!(d.sent(3), ["hello", "All done.", "thanks"]);
+}
+
+#[tokio::test]
+async fn a_reply_that_cannot_be_continued_leaves_no_request_to_continue_it() {
+    let d = flaky(
+        1,
+        Box::new(|n| match n {
+            0 => cut(vec![said("Half an ans")]),
+            1 => error_status(500, "boom"),
+            _ => ok("fine"),
+        }),
+    )
+    .await;
+    let session = d.session();
+    d.turn(&session, TurnOptions::default(), "hello").await;
+    assert_eq!(d.a_count(), 2);
+    assert!(stored_error(&d, &session).unwrap().contains("boom"));
+    assert!(!d.texts(&session).iter().any(|text| text == CONTINUE_NUDGE));
+    // Else the next prompt would be read together with it.
+    d.turn(&session, TurnOptions::default(), "never mind").await;
+    assert_eq!(d.sent(2).last().unwrap(), "never mind");
+    assert!(!d.sent(2).iter().any(|text| text.contains(CONTINUE_NUDGE)));
+}
+
+/// A server that ends its streams without a word: its replies are whole.
+#[tokio::test]
+async fn a_server_that_never_marks_the_end_of_a_reply_is_asked_once() {
+    let server = MockServer::start().await;
+    let log = Arc::new(Mutex::new(Vec::new()));
+    // Its own path: the mock servers' ports are used again by tests that do mark the end.
+    Mock::given(method("POST"))
+        .and(path("/plain/v1/chat/completions"))
+        .respond_with(Mock2 {
+            n: Default::default(),
+            log: log.clone(),
+            handler: Box::new(|n| match n {
+                0 => cut(vec![said("Writing."), write_call()]),
+                _ => cut(vec![said("Writ"), said("ten.")]),
+            }),
+        })
+        .mount(&server)
+        .await;
+    let mut d = flaky(4, Box::new(|_| ok("never asked"))).await;
+    d.a.base_url = format!("{}/plain/v1", server.uri());
+    let session = d.session();
+    let events = d.turn(&session, TurnOptions::default(), "write").await;
+    assert_eq!(finished_status(&events), TurnStatus::Completed);
+    assert!(retry_events(&events).is_empty());
+    assert_eq!(log.lock().len(), 2);
+    assert_eq!(streamed(&events), "Writing.Written.");
+    let wrote = std::fs::read_to_string(d.work.path().join("once.txt")).unwrap();
+    assert_eq!(wrote.matches("ran").count(), 1, "{wrote:?}");
+}
+
+#[tokio::test]
+async fn a_tool_call_that_arrived_whole_runs_once_and_its_result_goes_with_the_next_try() {
+    let d = flaky(
+        4,
+        Box::new(|n| match n {
+            0 => cut(vec![said("Writing."), write_call()]),
+            1 => error_status(500, "boom"),
+            _ => ok("Written."),
+        }),
+    )
+    .await;
+    let session = d.session();
+    let events = d.turn(&session, TurnOptions::default(), "write").await;
+    assert_eq!(finished_status(&events), TurnStatus::Completed);
+    let wrote = std::fs::read_to_string(d.work.path().join("once.txt")).unwrap();
+    assert_eq!(wrote.matches("ran").count(), 1, "{wrote:?}");
+    let log = d.a_log.lock();
+    assert_eq!(log.len(), 3);
+    let last = log[2].1["messages"].as_array().unwrap();
+    let results = last.iter().filter(|m| m["role"] == "tool").count();
+    assert_eq!(results, 1);
+    // The result asks for the next reply by itself.
+    assert_eq!(last.last().unwrap()["role"], "tool");
+    assert_eq!(log[1].1, log[2].1);
+    // The call ran before the wait began.
+    let ran = events.iter().position(|event| {
+        matches!(event, RuntimeEvent::Agent(AgentEvent::Message(m)) if m.is_tool_response())
+    });
+    let waited = events
+        .iter()
+        .position(|event| matches!(event, RuntimeEvent::Agent(AgentEvent::Retry(_))));
+    assert!(ran.unwrap() < waited.unwrap());
+}
+
+#[tokio::test]
+async fn a_tool_call_that_was_cut_off_never_runs() {
+    let half = delta(
+        json!({"role": "assistant", "tool_calls": [{"index": 0, "id": "w1", "type": "function",
+               "function": {"name": "terminal", "arguments": "{\"command\": \"echo ran >> onc"}}]}),
+        None,
+    );
+    let d = flaky(
+        4,
+        Box::new(move |n| match n {
+            0 => cut(vec![said("Writing."), half.clone()]),
+            _ => ok(" Never mind."),
+        }),
+    )
+    .await;
+    let session = d.session();
+    let events = d.turn(&session, TurnOptions::default(), "write").await;
+    assert_eq!(finished_status(&events), TurnStatus::Completed);
+    assert_eq!(std::fs::read_dir(d.work.path()).unwrap().count(), 0);
+    assert_eq!(streamed(&events), "Writing. Never mind.");
+    assert_eq!(
+        d.texts(&session),
+        ["write", "Writing.", CONTINUE_NUDGE, " Never mind."]
+    );
+}
+
+#[tokio::test]
+async fn thinking_that_nothing_followed_is_dropped_and_thought_again() {
+    let thought = |text: &str| delta(json!({"role": "assistant", "reasoning_content": text}), None);
+    let (first, second) = (thought("Let me th"), thought("Let me think."));
+    let d = flaky(
+        4,
+        Box::new(move |n| match n {
+            0 => cut(vec![first.clone()]),
+            _ => stream(sse(vec![
+                second.clone(),
+                delta(json!({"content": "Yes."}), Some("stop")),
+            ])),
+        }),
+    )
+    .await;
+    let session = d.session();
+    let events = d.turn(&session, TurnOptions::default(), "hello").await;
+    assert_eq!(finished_status(&events), TurnStatus::Completed);
+    assert!(matches!(
+        retry_events(&events)[0],
+        RetryEvent::Waiting {
+            dropped_thinking: true,
+            ..
+        }
+    ));
+    let stored = format!("{:?}", d.runtime.messages(&session).unwrap());
+    assert!(stored.contains("Let me think.") && !stored.contains("Let me th\""));
+    let log = d.a_log.lock();
+    assert_eq!(log[0].1, log[1].1);
+}
+
+#[tokio::test]
+async fn stop_during_the_wait_ends_the_turn_at_once() {
+    // The computed wait is short here, so the second failure says how long.
+    let d = flaky(
+        4,
+        Box::new(|n| match n {
+            0 => cut(vec![said("Half an ans")]),
+            _ => busy(60.),
+        }),
+    )
+    .await;
+    let session = d.session();
+    let mut turn = d
+        .runtime
+        .start_turn(&session, &d.a, TurnOptions::default(), "hello")
+        .unwrap();
+    until_waiting(&mut turn).await;
+    until_waiting(&mut turn).await;
+    let began = std::time::Instant::now();
+    d.runtime.cancel(&session);
+    let events = collect(turn).await;
+    assert_eq!(finished_status(&events), TurnStatus::Cancelled);
+    assert!(began.elapsed() < Duration::from_secs(5));
+    assert_eq!(d.a_count(), 2);
+    // Nothing of the try that failed: words that ask the model to go on would be read together
+    // with the next prompt.
+    assert_eq!(d.texts(&session), ["hello", "Half an ans"]);
+    assert!(!d.runtime.retry_now(&session));
+    // The next turn starts as after any Stop, with all its tries.
+    let mut turn = d
+        .runtime
+        .start_turn(&session, &d.a, TurnOptions::default(), "again")
+        .unwrap();
+    let events = until_waiting(&mut turn).await;
+    assert_eq!(retry_steps(&events), ["wait 1/4"]);
+    assert_eq!(d.sent(2), ["hello", "Half an ans", "again"]);
+    d.runtime.cancel(&session);
+    collect(turn).await;
+}
+
+#[tokio::test]
+async fn retry_now_ends_the_wait_and_only_a_wait() {
+    let d = flaky(
+        4,
+        Box::new(|n| match n {
+            0 => busy(60.),
+            _ => ok("fine"),
+        }),
+    )
+    .await;
+    let session = d.session();
+    assert!(!d.runtime.retry_now(&session));
+    let mut turn = d
+        .runtime
+        .start_turn(&session, &d.a, TurnOptions::default(), "hello")
+        .unwrap();
+    until_waiting(&mut turn).await;
+    let began = std::time::Instant::now();
+    assert!(d.runtime.retry_now(&session));
+    assert!(!d.runtime.retry_now(&session), "one click, one try");
+    let events = collect(turn).await;
+    assert_eq!(finished_status(&events), TurnStatus::Completed);
+    assert!(began.elapsed() < Duration::from_secs(20));
+    assert_eq!(retry_steps(&events), ["try 1/4", "over"]);
+    assert_eq!(d.a_count(), 2);
+}
+
+#[tokio::test]
+async fn a_steer_during_the_wait_goes_with_the_next_try() {
+    let d = flaky(
+        4,
+        Box::new(|n| match n {
+            0 => stream(tool_reply(&[(
+                "c1",
+                "terminal",
+                json!({"command": "echo hi"}),
+            )])),
+            1 => busy(60.),
+            _ => ok("fine"),
+        }),
+    )
+    .await;
+    let session = d.session();
+    let mut turn = d
+        .runtime
+        .start_turn(&session, &d.a, TurnOptions::default(), "hello")
+        .unwrap();
+    until_waiting(&mut turn).await;
+    assert!(d.runtime.steer(&session, "in French"));
+    assert!(d.runtime.retry_now(&session));
+    let events = collect(turn).await;
+    assert_eq!(finished_status(&events), TurnStatus::Completed);
+    let log = d.a_log.lock();
+    assert_eq!(log.len(), 3);
+    assert!(log[2].1.to_string().contains("in French"));
+}
+
+#[tokio::test]
+async fn a_provider_with_a_fallback_gets_one_quick_try_and_the_last_one_all_of_them() {
+    let d = duo(
+        Box::new(|_| error_status(503, "a is down")),
+        Box::new(|n| match n {
+            0 => error_status(500, "b hiccups"),
+            _ => ok("answered on b"),
+        }),
+        2,
+    )
+    .await;
+    let session = d.session();
+    let events = d.turn(&session, d.chain(None), "hello").await;
+    assert_eq!(finished_status(&events), TurnStatus::Completed);
+    assert_eq!((d.a_count(), d.b_count()), (2, 2));
+    assert_eq!(
+        retry_steps(&events),
+        ["wait 1/1", "try 1/1", "over", "wait 1/2", "try 1/2", "over"]
+    );
+    assert_eq!(switch_notices(&events).len(), 1);
+
+    // A server that asks for a long wait is left at once.
+    let d = duo(
+        Box::new(|_| error_status(503, "a is down").insert_header("retry-after", "60")),
+        Box::new(|_| ok("answered on b")),
+        2,
+    )
+    .await;
+    let session = d.session();
+    let events = d.turn(&session, d.chain(None), "hello").await;
+    assert_eq!((d.a_count(), d.b_count()), (1, 1));
+    assert!(retry_events(&events).is_empty());
+
+    // With the fallback out of requests there is nobody to take over: all the tries again.
+    let d = duo(
+        Box::new(|_| error_status(503, "a is down")),
+        Box::new(|_| daily_429()),
+        2,
+    )
+    .await;
+    let session = d.session();
+    d.turn(&session, d.chain(None), "hello").await;
+    assert_eq!((d.a_count(), d.b_count()), (2, 1));
+    let events = d.turn(&session, d.chain(None), "hello again").await;
+    assert_eq!((d.a_count(), d.b_count()), (5, 1));
+    assert_eq!(
+        retry_steps(&events),
+        ["wait 1/2", "try 1/2", "wait 2/2", "try 2/2", "over"]
+    );
+
+    // All of it fails: the first provider's error, and what happened at each.
+    let d = duo(
+        Box::new(|_| error_status(503, "a is down")),
+        Box::new(|_| error_status(500, "b is down")),
+        1,
+    )
+    .await;
+    let session = d.session();
+    d.turn(&session, d.chain(None), "hello").await;
+    assert_eq!((d.a_count(), d.b_count()), (2, 2));
+    let error = stored_error(&d, &session).unwrap();
+    let (first, trail) = error.split_once("Fallback chain:").unwrap();
+    assert!(first.contains("a is down"), "{error}");
+    assert!(
+        trail.contains("a is down") && trail.contains("b is down"),
+        "{error}"
+    );
+}
+
+/// The rest of a cut-off reply may have to come from a fallback with a smaller window: the
+/// conversation is compressed for it as for any request.
+#[tokio::test]
+async fn a_cut_off_reply_goes_on_at_a_fallback_after_a_compression() {
+    let big = "word ".repeat(10_000);
+    let d = duo(
+        Box::new(move |n| match n {
+            0..4 => ok(&big),
+            4 => cut(vec![said("The answer is fo")]),
+            _ => daily_429(),
+        }),
+        Box::new(|n| match n {
+            0 => ok("## Goal\nsummary written on b"),
+            _ => ok("rty-two."),
+        }),
+        3,
+    )
+    .await;
+    let session = d.session();
+    for text in ["first", "second", "third", "fourth"] {
+        d.turn(&session, TurnOptions::default(), text).await;
+    }
+    let events = d.turn(&session, d.chain(Some(40_000)), "fifth").await;
+    assert_eq!(finished_status(&events), TurnStatus::Completed);
+    assert_eq!(streamed(&events), "The answer is forty-two.");
+    let b = d.b_log.lock().clone();
+    let purposes: Vec<&str> = b.iter().map(|(purpose, _)| purpose.as_str()).collect();
+    assert_eq!(purposes, ["compress", "main"]);
+    let sent = b[1].1["messages"].as_array().unwrap();
+    let last: Vec<&str> = sent[sent.len() - 2..]
+        .iter()
+        .map(|message| message["content"].as_str().unwrap())
+        .collect();
+    assert_eq!(last, ["The answer is fo", CONTINUE_NUDGE]);
+}
+
+#[tokio::test]
+async fn a_stream_that_breaks_midway_stays_with_its_provider() {
+    let d = duo(
+        Box::new(|n| match n {
+            0 => cut(vec![said("One, ")]),
+            _ => ok("two."),
+        }),
+        Box::new(|_| ok("never asked")),
+        1,
+    )
+    .await;
+    let session = d.session();
+    let events = d.turn(&session, d.chain(None), "count").await;
+    assert_eq!(streamed(&events), "One, two.");
+    assert_eq!((d.a_count(), d.b_count()), (2, 0));
+}
+
+#[tokio::test]
+async fn a_subagents_retry_is_on_its_card_and_its_report_is_whole() {
+    let d = flaky(
+        4,
+        Box::new(|n| match n {
+            0 => stream(tool_reply(&[(
+                "d1",
+                "delegate_task",
+                json!({"goal": "find the bug"}),
+            )])),
+            1 => error_status(503, "busy"),
+            2 => cut(vec![said("The bug is ")]),
+            3 => ok("in parser.rs."),
+            _ => ok("Found."),
+        }),
+    )
+    .await;
+    let session = d.session();
+    let events = d.turn(&session, TurnOptions::default(), "hello").await;
+    assert_eq!(finished_status(&events), TurnStatus::Completed);
+    // Not the parent's: its own request never failed.
+    assert!(retry_events(&events).is_empty());
+    let steps: Vec<(String, u64)> = events
+        .iter()
+        .filter_map(|event| match event {
+            RuntimeEvent::Agent(AgentEvent::Subagent {
+                kind: "subagent.retry",
+                payload,
+            }) => {
+                assert_eq!(payload["task_index"], 0);
+                assert!(payload["subagent_id"].is_string());
+                Some((
+                    payload["state"].as_str().unwrap().to_string(),
+                    payload["attempt"].as_u64().unwrap_or(0),
+                ))
+            }
+            _ => None,
+        })
+        .collect();
+    let steps: Vec<(&str, u64)> = steps.iter().map(|(s, n)| (s.as_str(), *n)).collect();
+    assert_eq!(
+        steps,
+        [
+            ("waiting", 1),
+            ("trying", 1),
+            ("over", 0),
+            ("waiting", 2),
+            ("trying", 2),
+            ("over", 0)
+        ]
+    );
+    let done = events
+        .iter()
+        .find_map(|event| match event {
+            RuntimeEvent::Agent(AgentEvent::Subagent {
+                kind: "subagent.complete",
+                payload,
+            }) => Some(payload.clone()),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(done["summary"], "The bug is in parser.rs.");
+}
+
+#[tokio::test]
+async fn a_title_is_asked_again_by_the_users_limit() {
+    for (limit, title, requests) in [(1, Some("Fix the parser"), 2), (0, None, 1)] {
+        let (_server, provider, log) = mock_provider(
+            "a",
+            Box::new(|n| match n {
+                0 => error_status(503, "busy"),
+                _ => ok("Fix the parser"),
+            }),
+        )
+        .await;
+        let result = athena_runtime::generate_title_with_effort(
+            &provider, "m", None, "the parser is broken", limit,
+        )
+        .await;
+        assert_eq!(result.ok().flatten().as_deref(), title);
+        assert_eq!(log.lock().len(), requests);
     }
 }

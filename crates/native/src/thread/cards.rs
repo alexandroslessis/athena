@@ -944,6 +944,20 @@ fn subtask_view(
                 )))
                 .probe(),
         )
+        // Its failed request waits or is tried again (CP11.14): under its line, open or not.
+        .when_some(task.retry.as_ref(), |d, retry| {
+            let now_ms = model.read(cx).now_ms();
+            d.child(
+                div()
+                    .id(id2("subtask-retry", entry as usize, i))
+                    .ml(px(edge::NEST))
+                    .min_w_0()
+                    .text_size(text::XS.size())
+                    .text_color(palette.warning_foreground.hsla())
+                    .child(super::retry::subtask_line(retry, now_ms))
+                    .probe(),
+            )
+        })
         .when(task.open, |d| {
             d.child(
                 div()

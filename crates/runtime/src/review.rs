@@ -290,7 +290,8 @@ async fn review(job: ReviewJob) -> Result<(Vec<String>, Option<u64>)> {
         },
         compress: None,
         inference: InferenceRunner::new(llm, model_config)
-            .with_empty_response_retries(budget.empty_response_retries),
+            .with_empty_response_retries(budget.empty_response_retries)
+            .with_retries(crate::retries(&budget, &state)),
         cancel: cancel.clone(),
     };
     let result = agent.run(&runtime, &emit).await;

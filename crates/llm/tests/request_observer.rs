@@ -128,6 +128,52 @@ async fn every_retry_attempt_is_observed() {
     assert_eq!(server.received_requests().await.unwrap().len(), 3);
 }
 
+/// A stream is asked for once: the agent's loop retries it (CP11.14). A side job's request is
+/// asked again also when its stream broke after the 200.
+#[tokio::test]
+async fn a_stream_is_tried_once_and_a_side_job_again_when_its_stream_broke() {
+    unsafe { std::env::set_var("ATHENA_PROVIDER_SKIP_BACKOFF", "true") };
+    let server = MockServer::start().await;
+    let half = json!({"id": "c", "choices": [{"index": 0, "delta": {"content": "hal"}}]});
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(503))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(format!("data: {half}\n\n")))
+        .up_to_n_times(1)
+        .with_priority(2)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .respond_with(ok_stream())
+        .with_priority(3)
+        .mount(&server)
+        .await;
+    // A server that marks the end of its replies: the half one was cut off.
+    athena_llm::openai_compatible::set_marks_end_for_tests(&format!("{}/v1", server.uri()));
+    let provider = provider_for(&server);
+    let opened = provider
+        .stream(&ModelConfig::new("test-model"), "", &[], &[])
+        .await;
+    assert!(opened.is_err());
+    assert_eq!(server.received_requests().await.unwrap().len(), 1);
+
+    let (reply, _) = provider
+        .complete(
+            &ModelConfig::new("test-model"),
+            "",
+            &[Arc::new(Message::user().with_text("hello"))],
+            &[],
+        )
+        .await
+        .unwrap();
+    assert_eq!(reply.as_concat_text(), "hi");
+    assert_eq!(server.received_requests().await.unwrap().len(), 3);
+}
+
 #[tokio::test]
 async fn a_request_outside_a_context_still_works_and_is_not_counted() {
     let server = MockServer::start().await;

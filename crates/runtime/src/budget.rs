@@ -172,7 +172,8 @@ pub struct BudgetKnobs {
     pub invalid_tool_retries: u32,
     /// Re-asks of a tool call the output limit cut off.
     pub truncated_tool_retries: u32,
-    /// Retries of a failed HTTP request (a daily-limit 429 is never retried).
+    /// How often a failed request is tried again, 0 to 10 (Settings ▸ General, "Retry failed
+    /// requests"; which failures: `athena_llm::retry::should_retry`).
     pub http_retries: usize,
     /// Compression thresholds.
     pub compress_at: CompressAt,
@@ -232,7 +233,7 @@ impl BudgetKnobs {
         length_continuations: 4,
         invalid_tool_retries: 3,
         truncated_tool_retries: 4,
-        http_retries: 3,
+        http_retries: 4,
         compress_at: CompressAt {
             small_window: 0.75,
             large_window: 0.50,
@@ -283,9 +284,9 @@ pub fn for_profile(profile: BudgetProfile) -> BudgetKnobs {
             length_continuations: 2,
             invalid_tool_retries: 2,
             truncated_tool_retries: 2,
-            // 3 retries; a daily-limit 429 is not retried at all (the retry layer already
-            // refuses those), so this is the balanced value.
-            http_retries: 3,
+            // The balanced value: only a failure of the moment is tried again, never a used-up
+            // quota.
+            http_retries: 4,
             compress_at: CompressAt {
                 small_window: 0.90,
                 large_window: 0.85,
@@ -363,6 +364,10 @@ pub const OVERRIDE_KEYS: [&str; 25] = [
     "review_per_hour",
 ];
 
+/// The most retries of a failed request (Zed has 4 and no setting; past ten the waits alone are
+/// longer than five minutes).
+pub const MAX_HTTP_RETRIES: u64 = 10;
+
 /// Checks one `budget.<key>` value and applies it to `knobs`. `null` clears an override (nothing
 /// to apply). Out-of-range values are refused, not clamped: 0 for the result size, the
 /// continuation and strike caps and the iteration budgets would persist every result to disk, or
@@ -396,7 +401,7 @@ pub fn apply_override(
         "length_continuations" => knobs.length_continuations = count(key, value, 1, 50)? as u32,
         "invalid_tool_retries" => knobs.invalid_tool_retries = count(key, value, 1, 50)? as u32,
         "truncated_tool_retries" => knobs.truncated_tool_retries = count(key, value, 1, 50)? as u32,
-        "http_retries" => knobs.http_retries = count(key, value, 0, 20)? as usize,
+        "http_retries" => knobs.http_retries = count(key, value, 0, MAX_HTTP_RETRIES)? as usize,
         "compress_at_small_window" => knobs.compress_at.small_window = fraction(key, value)?,
         "compress_at_large_window" => knobs.compress_at.large_window = fraction(key, value)?,
         // At most `requests`' ×4: the base is 15% of the window, so ×4 is 60% of it already,
@@ -507,6 +512,7 @@ pub fn from_config(budget: &serde_json::Value) -> BudgetKnobs {
     knobs
 }
 
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -521,7 +527,7 @@ mod tests {
         assert_eq!(k.length_continuations, 4); // ops.rs MAX_LENGTH_CONTINUATIONS
         assert_eq!(k.invalid_tool_retries, 3); // ops.rs MAX_INVALID_TOOL_RETRIES
         assert_eq!(k.truncated_tool_retries, 4); // ops.rs MAX_TRUNCATED_TOOL_RETRIES
-        assert_eq!(k.http_retries, 3); // retry.rs DEFAULT_MAX_RETRIES
+        assert_eq!(k.http_retries, 4); // 3 until CP11.14 (Zed's number)
         assert_eq!(k.compress_at.small_window, 0.75); // compress.rs
         assert_eq!(k.compress_at.large_window, 0.50);
         assert_eq!(k.result_size_pct, 100); // ops.rs result_size_limit
@@ -581,7 +587,7 @@ mod tests {
                 r.truncated_tool_retries,
                 r.http_retries
             ),
-            (2, 2, 3)
+            (2, 2, 4)
         );
         assert_eq!(
             (r.compress_at.small_window, r.compress_at.large_window),
@@ -804,6 +810,7 @@ mod tests {
         assert_eq!(knobs.read_file_max_lines, 2000);
     }
 
+
     #[test]
     fn zero_is_refused_for_the_caps_that_would_break_a_turn() {
         use serde_json::json;
@@ -828,6 +835,8 @@ mod tests {
         // 0 means "don't retry" for these two.
         assert!(check_config_value("empty_response_retries", &json!(0)).is_ok());
         assert!(check_config_value("http_retries", &json!(0)).is_ok());
+        assert!(check_config_value("http_retries", &json!(10)).is_ok());
+        assert!(check_config_value("http_retries", &json!(11)).is_err());
         // Other shapes: negative, fractional, text, a fraction out of range, an unknown key.
         assert!(check_config_value("max_iterations", &json!(-1)).is_err());
         assert!(check_config_value("max_iterations", &json!(1.5)).is_err());

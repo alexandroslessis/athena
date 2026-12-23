@@ -239,7 +239,7 @@ impl Env {
         let (llm, model, base_url, context_length, effort_params, provider_id) =
             match &options.aux.review {
                 Some(aux) => (
-                    aux.provider.one_shot_provider(budget.http_retries)?,
+                    aux.provider.provider_with(budget.http_retries)?,
                     aux.model.clone(),
                     aux.provider.base_url.clone(),
                     aux.context_length,
@@ -247,7 +247,7 @@ impl Env {
                     aux.provider.id.clone(),
                 ),
                 None => (
-                    provider.one_shot_provider(budget.http_retries)?,
+                    provider.provider_with(budget.http_retries)?,
                     view.model.clone(),
                     provider.base_url.clone(),
                     options.context_length,

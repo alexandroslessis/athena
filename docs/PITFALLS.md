@@ -912,7 +912,7 @@ The editor agent (`crates/acp`, `athena-acp.exe`, [docs/acp/](acp/README.md)):
 - Under `requests` (`review_mode = idle_once`) the scheduler (`review_schedule.rs`) runs
   it; `Runtime::review_once` runs it on demand and answers `Skipped("a review of this session is
   running")` while any review of the session (scheduled, agentic, `/refine`) holds it.
-- Its provider never retries a 4xx (`with_transient_only`): a 400 to `response_format` is answered
+- Its provider never retries a 4xx but 408, 425 and 429 (`retry::should_retry`, as for every request): a 400 to `response_format` is answered
   by the review itself (one text request), and a plain retry would spend the same refused
   request again. The "refused json_schema" memory is per process and keyed by base URL + model,
   and is kept only when the text request then goes through. Tests share it: a mock server can
@@ -1654,7 +1654,7 @@ The editor agent (`crates/acp`, `athena-acp.exe`, [docs/acp/](acp/README.md)):
   "does nothing" is usually one of these: look in the log. A wrong model id on a discovering provider is not
   checked ahead; it shows as a skipped fallback ("does not serve the model") when it is needed.
 - **The next turn tries the primary again**, so while the primary is down each turn spends one failed request
-  (and its `http_retries`) before the fallback answers. Only a daily quota is remembered: the provider's own
+  (and one more after five seconds: `athena_agent::retry::TRIES_BEFORE_FALLBACK`) before the fallback answers. Only a daily quota is remembered: the provider's own
   "N of N" 429, or our configured limit, keeps the primary refused until its reset (in memory: a restart asks
   again). To stop asking a dead primary, switch the model (or remove it from use) rather than waiting.
 - **Prompt caching restarts on the new provider**, and the notice says so. A long conversation re-read on the
@@ -1663,8 +1663,8 @@ The editor agent (`crates/acp`, `athena-acp.exe`, [docs/acp/](acp/README.md)):
   rewrite history"), and a fallback it still does not fit is skipped. The compress step judges a fallback by the
   estimate of the whole request (characters / 4), not by the last usage the primary reported.
 - **A half-delivered response is not re-asked on the fallback.** If the stream breaks after text reached the
-  user, the turn ends with the error as before: switching would answer the question twice. Only a failure
-  before the first chunk moves the request.
+  user, the same provider is asked to go on (below), and when its tries are used up the turn ends with the
+  error: switching would answer the question twice. Only a failure before the first chunk moves the request.
 - **Changed retry rules** (`should_retry`): a daily-quota 429 (any of the wordings in `fallback.rs`, a
   Retry-After of an hour or more) and a missing model are no longer retried by the provider layer; before, the
   missing model cost `http_retries` extra requests, and a quota 429 whose body lacked the old markers was slept
@@ -1677,6 +1677,31 @@ The editor agent (`crates/acp`, `athena-acp.exe`, [docs/acp/](acp/README.md)):
   compression summary uses the fallback only while the turn runs on it). A primary at its quota still makes
   those jobs wait or fail as before; the governor's "background jobs wait under 20%" keeps them from
   spending the last requests.
+
+## Trying a failed request again (CP11.14)
+
+- **One place retries.** `Provider::stream` sends once; the agent's `InferenceRunner` tries again.
+  `Provider::complete` (side jobs, no loop) has its own tries inside. A `ProviderRetry` around a `stream` call, or a
+  loop around `complete`, multiplies the limits.
+- **A stream has to say that it ended, if its server ever does.** An end without a `finish_reason`, `[DONE]` or a
+  final usage frame is a dropped connection (`ProviderError::stream_cut`), which is tried again, once the server
+  at that URL has marked an end since the app started (`openai_compatible::marks_end`). A server that never did is
+  believed when it closes the response after an answer: it would be asked again after every reply. A connection
+  that breaks, a reply with no answer in it and half a tool call are a cut from any server. In a test the first
+  reply of a mock decides (and `wiremock` reuses ports): end the body with `data: [DONE]`, or call
+  `set_marks_end_for_tests` before a stream that is to count as cut.
+- **A test whose provider fails waits for real** (5, 10, 20, 40 s) unless it sets `http_retries: 0` or a pace,
+  `athena_llm::retry::set_turn_wait_for_tests`. The pace is one per process: every test of a binary that
+  sets it uses the same value. `athena-acp`'s black-box tests run another process and set `http_retries: 1`.
+- **The hidden "go on" message is stored only with an answer to it.** The partial reply is stored at once; a Stop,
+  another failure or the last error after it leaves nothing that the next prompt would be read together with
+  (consecutive user messages are merged). What reads the stored replies must join the parts
+  (`transcript::entries`, `ops::goes_on`): they are cut anywhere in a word.
+- **Attempts add up over one reply**: a reply that breaks, goes on and breaks again is on its second try. Only
+  a whole reply (or another provider of the chain) starts the count again.
+- **A title is asked for after the queue has moved on**: its tries take minutes when its provider is busy, and
+  whatever is awaited before `run_queued` in `turns.rs` holds the user's next prompt.
+- **A 408 and a 425 are server errors here**, and other 4xx are never tried again (a generic 400 was).
 
 ## Shared messages (`Conversation(Vec<Arc<Message>>)`)
 
@@ -1840,7 +1865,7 @@ The editor agent (`crates/acp`, `athena-acp.exe`, [docs/acp/](acp/README.md)):
 ## The agent loop (`crates/runtime/src/agent_loop.rs`)
 
 - **One pass, one action, and every pass starts at the top.** The checks are asked in a fixed order
-  (budget, validate, tools, unanswered calls, `/steer`, length, empty, provider error, compression, inference) and the
+  (budget, validate, tools, unanswered calls, a retry's wait, `/steer`, length, empty, provider error, compression, inference) and the
   first that acts ends the pass. Do not "fall through" to the next check after one acted, or skip back to the middle:
   after tools ran the iteration budget must be asked again before the next request, a repaired tool call is
   re-validated against a fresh snapshot, and so on. A new rule is a new check in `PASS` (and in `AgentLoop::check`)

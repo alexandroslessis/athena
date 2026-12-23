@@ -103,3 +103,73 @@ async fn streams_text_and_reassembles_a_tool_call() {
     assert_eq!(sent["messages"][1]["role"], "user");
     assert_eq!(sent["tools"][0]["function"]["name"], "read_file");
 }
+
+/// A real connection dropped in the middle of a reply (athena, CP11.14): what had arrived is given,
+/// then an error of the network that says so and may be tried again.
+#[tokio::test]
+async fn a_connection_dropped_mid_reply_gives_the_text_and_then_a_network_error() {
+    use futures::StreamExt;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        // The request, whole, so that closing sends no reset before the reply is read.
+        let mut request = Vec::new();
+        let mut buffer = [0u8; 4096];
+        loop {
+            let read = socket.read(&mut buffer).await.unwrap();
+            request.extend_from_slice(&buffer[..read]);
+            let text = String::from_utf8_lossy(&request).to_lowercase();
+            let Some(head) = text.find("\r\n\r\n") else {
+                continue;
+            };
+            let length: usize = text
+                .lines()
+                .find_map(|line| line.strip_prefix("content-length: "))
+                .unwrap()
+                .trim()
+                .parse()
+                .unwrap();
+            if request.len() >= head + 4 + length {
+                break;
+            }
+        }
+        let frame = format!("data: {}\n\n", chunk(json!({"content": "Half a"}), None));
+        // Chunked, and never the last chunk.
+        let reply = format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\n\r\n{:x}\r\n{frame}\r\n",
+            frame.len()
+        );
+        socket.write_all(reply.as_bytes()).await.unwrap();
+        socket.flush().await.unwrap();
+        socket.shutdown().await.unwrap();
+    });
+
+    let client = ApiClient::new(
+        format!("http://{address}/v1"),
+        AuthMethod::BearerToken("test-key".into()),
+    )
+    .unwrap();
+    let provider = OpenAiCompatibleProvider::new("test".into(), client, String::new());
+    let mut stream = provider
+        .stream(
+            &ModelConfig::new("test-model"),
+            "",
+            &[Message::user().with_text("hello").into()],
+            &[],
+        )
+        .await
+        .unwrap();
+    let mut text = String::new();
+    let error = loop {
+        match stream.next().await.expect("an error ends the stream") {
+            Ok((message, _)) => text.extend(message.map(|m| m.as_concat_text())),
+            Err(error) => break error,
+        }
+    };
+    assert_eq!(text, "Half a");
+    assert!(error.to_string().contains(athena_llm::errors::STREAM_CUT), "{error}");
+    assert!(athena_llm::retry::should_retry(&error));
+}

@@ -570,6 +570,112 @@ async fn a_retry_refused_after_its_cut_puts_the_conversation_back() {
     assert_eq!(f.stored().len(), 6);
 }
 
+/// The same with a compaction in the way: the cut takes its summary with it, which brings the
+/// summarized turns back under other rows, and the refused start still puts back all of it, the
+/// summary too.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_retry_of_a_compacted_thread_puts_the_conversation_back() {
+    let mut f = fixture().await;
+    f.release.take();
+    four_turns(&mut f).await;
+    f.compact(None).await.unwrap();
+    f.until(|e| matches!(e, CoreEvent::Idle { .. })).await;
+    let before = f.stored();
+    let visible = |messages: &[athena_llm::conversation::message::Message]| -> Vec<bool> {
+        messages.iter().map(|m| m.is_agent_visible()).collect()
+    };
+    // The first row the compaction hid, and the last prompt, after the summary.
+    let last = before
+        .iter()
+        .rposition(|m| m.as_concat_text() == "fourth")
+        .unwrap();
+    for row in [5, last + 1] {
+        let hooks: Arc<dyn TurnHooks> = Arc::new(ProviderGoesAway {
+            inner: f.hooks.clone(),
+            asked: AtomicUsize::new(0),
+        });
+        let (core, id) = (f.core.clone(), f.session.clone());
+        let refused = tokio::task::spawn_blocking(move || {
+            core.retry_prompt(&id, row, RetryShown::default(), hooks)
+        })
+        .await
+        .unwrap();
+        assert!(
+            matches!(refused, Err(SubmitError::Failed(_))),
+            "{refused:?}"
+        );
+        assert_eq!(ids(&f.stored()), ids(&before), "row {row}");
+        assert_eq!(visible(&f.stored()), visible(&before), "row {row}");
+    }
+}
+
+/// The app closed after a retry's cut that took a compaction with it: what the cut left is not the
+/// beginning of what there was, and the next start still knows it and puts everything back.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cut_through_a_compaction_is_taken_back_at_the_next_start() {
+    let mut f = fixture().await;
+    f.release.take();
+    four_turns(&mut f).await;
+    f.compact(None).await.unwrap();
+    f.until(|e| matches!(e, CoreEvent::Idle { .. })).await;
+    let before = f.stored();
+    for keep in [0, 4] {
+        let mut cut = f.core.begin_cut(&f.session, before.clone(), keep).unwrap();
+        f.core.make_cut(&f.session, &mut cut).unwrap();
+        assert!(f.stored().len() < before.len());
+        drop(cut);
+        f.core.finish_cuts();
+        assert_eq!(ids(&f.stored()), ids(&before), "keep {keep}");
+    }
+    // Only the messages that were set aside may go.
+    let mut other = before.clone();
+    other.pop();
+    let mut cut = f.core.begin_cut(&f.session, other, 0).unwrap();
+    let refused = f.core.make_cut(&f.session, &mut cut);
+    assert!(
+        matches!(refused, Err(SubmitError::Invalid(_))),
+        "{refused:?}"
+    );
+    cut.drop_unused();
+    assert_eq!(ids(&f.stored()), ids(&before));
+}
+
+/// A prompt with a picture is stored by its turn, once the picture is prepared. One that cannot
+/// be leaves no prompt, and the cut made for it is undone when the turn ends.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_turn_that_ends_before_its_prompt_is_stored_puts_the_conversation_back() {
+    let mut f = fixture().await;
+    f.release.take();
+    for text in ["first", "second"] {
+        f.submit(prompt(text)).await.unwrap();
+        f.until(|e| matches!(e, CoreEvent::Idle { .. })).await;
+    }
+    let before = ids(&f.stored());
+    f.submit(SubmitTurn {
+        image_data: vec![b"no picture".to_vec()],
+        truncate: Some(Truncate::BeforeRow(1)),
+        ..prompt("in other words")
+    })
+    .await
+    .unwrap();
+    let events = f.until(|e| matches!(e, CoreEvent::Idle { .. })).await;
+    let end = events
+        .iter()
+        .find_map(|e| match e {
+            CoreEvent::TurnEnded { end, .. } => Some(end.clone()),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(end.outcome, Outcome::Error);
+    assert!(end.restored);
+    assert!(end.persisted.user_row_ids.is_empty(), "{:?}", end.persisted);
+    assert_eq!(ids(&f.stored()), before);
+    // The next one goes on from there.
+    f.submit(prompt("third")).await.unwrap();
+    f.until(|e| matches!(e, CoreEvent::Idle { .. })).await;
+    assert_eq!(f.stored().len(), 6);
+}
+
 /// A row that no longer holds the prompt the front end shows (a compaction inserted rows before it,
 /// another window cut the thread) is refused, and nothing is deleted.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

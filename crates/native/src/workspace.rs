@@ -272,6 +272,9 @@ pub struct Workspace {
     sidebar_hidden: bool,
     /// The composer under the open thread, or in the new-thread screen.
     composer_view: Option<Entity<ComposerView>>,
+    /// The edits of sent messages that were open when their threads were left, by thread, until
+    /// the app closes (a draft of the message box is kept longer, in `native-ui.json`).
+    unsent_edits: std::collections::HashMap<String, crate::thread::model::editing::UnsentEdit>,
     composer_subscription: Option<Subscription>,
     /// What tells the user a thread waits (CP5.3, [`crate::notify`]); none in a fixture.
     notifier: Option<Rc<dyn Notifier>>,
@@ -401,6 +404,7 @@ impl Workspace {
             main_width: 0.,
             sidebar_hidden: false,
             composer_view: None,
+            unsent_edits: Default::default(),
             composer_subscription: None,
             notifier: None,
             notify_policy: Policy::new(notifications),
@@ -512,6 +516,19 @@ impl Workspace {
         // A menu or a selection of the thread left behind is not this one's.
         crate::menu::close(window, cx);
         crate::select::clear(cx);
+        // An edit of a sent message that was not sent waits for its thread.
+        if let Some((session, edit)) = self.thread_view.as_ref().and_then(|left| {
+            let left = left.read(cx);
+            let session = left.model().read(cx).session().to_string();
+            left.unsent_edit(cx).map(|edit| (session, edit))
+        }) {
+            self.unsent_edits.insert(session, edit);
+        }
+        if let Some(thread) = &thread
+            && let Some(edit) = self.unsent_edits.remove(thread.read(cx).session())
+        {
+            thread.update(cx, |thread, cx| thread.go_on_editing(edit, cx));
+        }
         let composer = self.composer_view.clone();
         self.thread_view = thread
             .clone()
@@ -560,6 +577,8 @@ impl Workspace {
             let key = match model.read(cx).target() {
                 Target::Thread(id) => id.clone(),
                 Target::Draft(project) => new_thread_key(project),
+                // The thread view makes that one, and it keeps no draft.
+                Target::Edit(sent) => sent.session.clone(),
             };
             let draft = self.state.drafts.typed(&key).cloned();
             cx.new(|cx| ComposerView::new(model, key, draft, window, cx))
@@ -1972,16 +1991,21 @@ impl Workspace {
             }
             Selection::None => empty::no_active_thread().into_any_element(),
         };
-        let dropping = self
-            .composer_view
-            .clone()
+        // A sent message open in its editor takes what is dropped; else the message box does.
+        let edited = self
+            .thread_view
+            .as_ref()
+            .filter(|_| matches!(model.selected(), Selection::Thread(_)))
+            .and_then(|thread| thread.read(cx).open_editor(cx).cloned());
+        let dropping = edited
+            .or_else(|| self.composer_view.clone())
             .filter(|_| {
                 cx.has_active_drag()
                     && matches!(model.selected(), Selection::Thread(_) | Selection::Draft(_))
             })
             .map(|view| {
-                let running = view.read(cx).turn_running(cx);
-                (view, running)
+                let goes = crate::thread::composer::drop::goes_with(&view, cx);
+                (view, goes)
             });
         let details_slot = details.map(|card| {
             div()
@@ -2048,7 +2072,7 @@ impl Workspace {
             .children(details_slot)
             // Files dragged from outside may be dropped anywhere here (CP8.7); the layer is
             // last, over everything, and only while something is dragged.
-            .when_some(dropping, |d, (view, running)| {
+            .when_some(dropping, |d, (view, goes)| {
                 d.child(
                     div()
                         .id("drop-slot")
@@ -2057,7 +2081,7 @@ impl Workspace {
                         .left_0()
                         .size_full()
                         .child(crate::thread::composer::drop::layer(
-                            view, running, false, &palette,
+                            view, goes, false, &palette,
                         )),
                 )
             })

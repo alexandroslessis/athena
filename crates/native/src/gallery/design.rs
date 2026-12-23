@@ -756,6 +756,59 @@ mod tests {
         });
     }
 
+    /// CP11.17: the editor is where the message was, with the focus colour's border only while it
+    /// has the keyboard, and only the rows after it are dimmed.
+    #[core::prelude::v1::test]
+    fn the_edit_states_show_the_editor_in_the_messages_place() {
+        each_state(
+            &crate::gallery::thread::THREAD_EDIT,
+            |state, layout, check, _, palette| {
+                let card = layout.get("message-edit");
+                let border = card
+                    .unwrap_or_else(|e| panic!("{}: {e}", state.name))
+                    .border;
+                let expected = match state.name {
+                    "unfocused" => palette.muted_foreground,
+                    _ => palette.ring,
+                };
+                assert_eq!(border, Some(expected.hsla().into()), "{}", state.name);
+                check
+                    .inside("message-edit", "thread-frame")
+                    .inside("message-edit-actions", "message-edit");
+                let card = layout.bounds("message-edit");
+                let dimmed: Vec<_> = layout
+                    .dump()
+                    .entries
+                    .iter()
+                    .filter(|e| e.path.last().is_some_and(|n| n.starts_with("dimmed:")))
+                    .collect();
+                assert_eq!(dimmed.len(), 3, "{}", state.name);
+                assert!(dimmed.iter().all(|e| e.bounds.top() >= card.bottom()));
+                match state.name {
+                    "attachments" => {
+                        check
+                            .inside("attachment-tiles", "message-edit")
+                            .inside("attachment-files", "message-edit");
+                    }
+                    "question" => {
+                        check
+                            .inside("message-edit-ask", "message-edit")
+                            .inside("message-edit-ask-text", "message-edit-ask")
+                            .same_row("message-edit-anyway", "message-edit-keep");
+                    }
+                    "menu" => {
+                        check.inside("composer-suggest", "thread-frame");
+                    }
+                    _ => {}
+                }
+                // The menu reaches past the card on purpose.
+                if state.name != "menu" {
+                    check.no_overflow("message-edit");
+                }
+            },
+        );
+    }
+
     /// CP11.13: a queued prompt is two lines and an ellipsis until opened; every one that may
     /// go in early has its Steer switch.
     #[core::prelude::v1::test]

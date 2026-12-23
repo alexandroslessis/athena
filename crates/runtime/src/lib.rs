@@ -1169,14 +1169,15 @@ impl Runtime {
             let signal = signals::rewind_signal(conversation.messages(), keep, via, |m| {
                 m.metadata.operation_note(COMMAND_NOTE, "command").is_some()
             });
-            conversation.messages_mut().truncate(keep);
-            // Rewound past a compaction's handoff: the turns it summarized come back.
-            compress::undo(&mut conversation);
+            compress::cut(&mut conversation, keep);
             (conversation.clone(), signal)
         };
         *open.context.lock() = None;
         self.store
             .replace_messages(session_id, conversation.messages())?;
+        // For the files written since a message: which of them came before the one that is sent
+        // in the place of what was cut (`athena_tools::checkpoints::edits`).
+        self.checkpoints.log_cut(session_id, conversation.len());
         open.tools.reset_todos(restore_todos(&conversation));
         if let Some(signal) = signal {
             // The skills used in the dropped turns didn't work out (`skill_outcomes.rs`).
@@ -2792,6 +2793,7 @@ impl Runtime {
         // async workers. The store's error is returned; the leftovers are best effort.
         let (store, scratch) = (self.store.clone(), self.scratch_dir(session_id));
         let data_dir = self.config.data_dir.clone();
+        let checkpoints = self.checkpoints.clone();
         let id = session_id.to_string();
         tokio::task::spawn_blocking(move || {
             let cwd = store.session(&id).ok().flatten().map(|s| s.cwd);
@@ -2832,6 +2834,7 @@ impl Runtime {
                 }
             }
             athena_tools::taint::forget(&data_dir, &id);
+            checkpoints.forget_writes(&id);
             Ok::<(), anyhow::Error>(())
         })
         .await

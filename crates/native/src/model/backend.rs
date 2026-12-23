@@ -19,6 +19,11 @@
 //! before it, `Truncate::BeforeRow`, as one step, after checking that the row still holds what the
 //! thread shows) and Branch ([`Backend::branch`]: `Core::branch` through the turn's last reply).
 //!
+//! Editing a sent message (CP11.17) is [`Backend::edit_prompt`]: `Core::edit_prompt`, the thread cut
+//! before the message, the files put back and the new text sent, as one step; or, with nothing
+//! changed, what would stay as it is, to ask the user about. What went with the message is read
+//! again for its editor ([`Backend::sent_attachments`]).
+//!
 //! The thread view (CP4.1) reads a thread's history a page at a time ([`Backend::history`]: the
 //! stored messages through `athena_core::transcript::entries`, read from the store, so opening a
 //! thread does not wake its session in the runtime) and, in a `--dev` build of the app only, sends
@@ -49,7 +54,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use athena_core::{
-    BranchError, BranchPoint, BranchRequest, Core, CoreEvent, RetryShown, SubmitError, SubmitTurn,
+    BranchError, BranchPoint, BranchRequest, Core, CoreEvent, EditEffects, Edited, RetryShown,
+    SubmitError, SubmitTurn,
     archive::Filter,
     projects::{self, NodeKind, ProjectEdit, ProjectRemoval, TreeRow},
     workspace::MoveError,
@@ -75,10 +81,13 @@ use crate::panel::{
 use crate::thread::composer::ask::{Answer, Choice};
 use crate::thread::composer::attach::{self, Prepared, Refusal};
 use crate::thread::composer::data::{
-    Controls, Mode, ModelChoices, ModelEntry, Pick, Picks, QueueOp, QueuedItem, SendRequest, Sent,
+    Controls, Mode, ModelChoices, ModelEntry, Pick, Picks, QueueOp, QueuedItem, Resent,
+    SendRequest, Sent, SentMessage,
 };
 use crate::thread::composer::mention::{CommandOrigin, CommandSpec, Suggestion};
-use crate::thread::data::{Attachment, FileChip, HistoryItem, HistoryPage, items_from_entries, page};
+use crate::thread::data::{
+    Attachment, FileChip, HistoryItem, HistoryPage, items_from_entries, page,
+};
 use athena_core::git::{Branches, DeleteError};
 use athena_core::python_env::api::{PythonMenu, PythonResolved, PythonRow};
 use athena_core::python_env::{Scope as PythonScope, Toolchain};
@@ -156,6 +165,26 @@ pub trait Backend: Send + Sync + 'static {
         _shown: RetryShown<'_>,
     ) -> Result<(), String> {
         Err("Retry is not available here.".to_string())
+    }
+    /// Sends the message `sent` again as `request` (CP11.17): the thread is cut before it and the
+    /// files the agent changed since are put back, or, with nothing changed, the answer says what
+    /// would stay as it is. `agreed`: what the user was asked about and said yes to. A refusal
+    /// changes nothing. The new turn's events arrive through [`Backend::events`].
+    fn edit_prompt(
+        &self,
+        _sent: &SentMessage,
+        _request: &SendRequest,
+        _agreed: Option<&EditEffects>,
+    ) -> Result<Resent, String> {
+        Err("Editing a message is not available here.".to_string())
+    }
+    /// The images and files that went with the message `sent`, ready to go with it again, each
+    /// or why it can't (its file is gone). Reads the store and decodes images: it blocks.
+    fn sent_attachments(
+        &self,
+        _sent: &SentMessage,
+    ) -> Result<Vec<Result<Prepared, Refusal>>, String> {
+        Ok(Vec::new())
     }
     /// Branch from here: a new thread with the conversation through stored row `through_row`;
     /// the new thread's id.
@@ -614,6 +643,15 @@ struct SavedAttachments {
 }
 
 impl SavedAttachments {
+    /// `text` with the lines that name the files under it.
+    fn named_in(&self, text: &str) -> String {
+        if self.references.is_empty() {
+            text.to_string()
+        } else {
+            format!("{text}\n\n{}", self.references.join("\n"))
+        }
+    }
+
     /// Removes what was written (a prompt the core did not take leaves no copies behind).
     fn discard(&self) {
         for path in &self.written {
@@ -1113,6 +1151,14 @@ impl CoreBackend {
                     saved.written.push(image.path.clone());
                     saved.images.push(image.path.display().to_string());
                 }
+                // It went with the message being edited: named again. It is not a copy of this
+                // send, so a send that fails must not remove it.
+                (attach::Kind::File, attach::Source::Path(path))
+                    if let Some(attached) = self.core.already_attached(session, path) =>
+                {
+                    copy.add(attached.bytes as u64);
+                    saved.references.push(attached.ref_text);
+                }
                 (attach::Kind::File, source) => {
                     let attached = match source {
                         // Copied a piece at a time: the file may be as large as the limit.
@@ -1417,6 +1463,74 @@ impl Backend for CoreBackend {
             })
     }
 
+    /// Asked first, then saved: a message that waits for the user's answer leaves no copies of
+    /// its attachments behind, and neither does one the core refuses.
+    fn edit_prompt(
+        &self,
+        sent: &SentMessage,
+        request: &SendRequest,
+        agreed: Option<&EditEffects>,
+    ) -> Result<Resent, String> {
+        let core = &self.core;
+        let session = sent.session.as_str();
+        self.provider_of(session)
+            .map_err(|why| format!("Nothing was changed: {why}"))?;
+        let refused = |why: SubmitError| match why {
+            SubmitError::Busy => {
+                "A turn is running in this thread: send the edit when it finishes.".to_string()
+            }
+            other => other.message().to_string(),
+        };
+        let hooks = self.hooks();
+        let effects = core
+            .edit_effects(session, sent.row, sent.shown(), &*hooks)
+            .map_err(refused)?;
+        if effects.leaves_something() && agreed != Some(&effects) {
+            return Ok(Resent::Ask(Box::new(effects)));
+        }
+        let saved = self.save_attachments(session, &request.attachments, &request.copy.0)?;
+        let turn = SubmitTurn {
+            admission_id: Some(request.admission_id.clone()).filter(|id| !id.is_empty()),
+            text: saved.named_in(&request.text),
+            images: saved.images.clone(),
+            ..SubmitTurn::default()
+        };
+        // The turn is spawned on the core's runtime; this is a GPUI background thread.
+        let _runtime = core.handle().enter();
+        match core.edit_prompt(session, sent.row, sent.shown(), turn, agreed, hooks) {
+            Ok(Edited::Sent { put_back, .. }) => Ok(Resent::Sent { put_back }),
+            Ok(Edited::Ask(effects)) => {
+                saved.discard();
+                Ok(Resent::Ask(effects))
+            }
+            Err(why) => {
+                saved.discard();
+                Err(refused(why))
+            }
+        }
+    }
+
+    fn sent_attachments(
+        &self,
+        sent: &SentMessage,
+    ) -> Result<Vec<Result<Prepared, Refusal>>, String> {
+        let with = self
+            .core
+            .sent_with(&sent.session, sent.row, sent.shown())
+            .map_err(|why| why.message().to_string())?;
+        let limits = self.attach_limits();
+        // Named as the thread names them (`images_of`).
+        let images =
+            with.images.into_iter().enumerate().map(|(ix, bytes)| {
+                attach::prepare_bytes(bytes, &format!("image {}", ix + 1), &limits)
+            });
+        let files = with
+            .files
+            .iter()
+            .map(|path| attach::prepare_path(path, &limits));
+        Ok(images.chain(files).collect())
+    }
+
     fn branch(&self, session: &str, through_row: usize) -> Result<String, String> {
         let core = &self.core;
         let request = BranchRequest {
@@ -1681,10 +1795,7 @@ impl Backend for CoreBackend {
         // Images are saved for the prompt, other files copied into the thread's folder and named
         // in it (`@file:`): the core's own checks run here, and its sentence is what is shown.
         let saved = self.save_attachments(session, &request.attachments, &request.copy.0)?;
-        let mut text = request.text.clone();
-        if !saved.references.is_empty() {
-            text = format!("{text}\n\n{}", saved.references.join("\n"));
-        }
+        let text = saved.named_in(&request.text);
         if let Some(effort) = &picks.effort {
             core.pick_effort(session, effort.clone());
         }
@@ -2195,6 +2306,8 @@ pub struct FixtureBackend {
     sent: Mutex<Vec<(String, String)>>,
     replay: Mutex<Option<Recording>>,
     thread_ops: Mutex<Vec<ThreadOp>>,
+    /// What an edited message leaves as it is or puts back (nothing, unless a test or story says).
+    edit_effects: Mutex<EditEffects>,
     /// The header's answers set by a test or a story (a thread without one gets
     /// [`FixtureBackend::default_header`]).
     headers: Mutex<HashMap<String, HeaderInfo>>,
@@ -2303,9 +2416,15 @@ pub enum ComposerOp {
     Answer { prompt_id: String, answer: Answer },
 }
 
-/// A turn footer's action that reached a [`FixtureBackend`].
+/// An action on a turn or a message that reached a [`FixtureBackend`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ThreadOp {
+    /// An edited message was sent; `agreed`: the user was asked first and said yes.
+    Edit {
+        sent: SentMessage,
+        request: SendRequest,
+        agreed: bool,
+    },
     Retry { session: String, user_row: usize },
     Branch { session: String, through_row: usize },
 }
@@ -2344,6 +2463,7 @@ impl FixtureBackend {
             sent: Mutex::default(),
             replay: Mutex::default(),
             thread_ops: Mutex::default(),
+            edit_effects: Mutex::default(),
             headers: Mutex::default(),
             header_reads: Mutex::default(),
             held_git: Mutex::default(),
@@ -2838,7 +2958,21 @@ impl FixtureBackend {
         *self.replay.lock().unwrap_or_else(|e| e.into_inner()) = Some(recording);
     }
 
-    /// The footer actions received so far (Retry, Branch), in order.
+    /// What the next edited messages do besides cutting the thread.
+    pub fn set_edit_effects(&self, effects: EditEffects) {
+        *self.edit_effects.lock().unwrap_or_else(|e| e.into_inner()) = effects;
+    }
+
+    /// The fixture's history of `session`, each typed message with its row.
+    fn items_of(&self, session: &str) -> Vec<HistoryItem> {
+        let histories = self.histories.lock().unwrap_or_else(|e| e.into_inner());
+        super::fixture::with_rows(match histories.get(session) {
+            Some(items) => items.to_vec(),
+            None => super::fixture::history(session),
+        })
+    }
+
+    /// The actions received so far (Retry, Branch, an edited message), in order.
     pub fn thread_ops(&self) -> Vec<ThreadOp> {
         self.thread_ops
             .lock()
@@ -2991,22 +3125,25 @@ impl Backend for FixtureBackend {
         &self,
         session: &str,
     ) -> Result<Vec<athena_core::transcript::UserMessage>, String> {
-        let items = self
-            .histories
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(session)
-            .cloned()
-            .unwrap_or_else(|| Arc::new(super::fixture::history(session)));
-        Ok(super::fixture::with_rows(items.to_vec())
+        let items = self.items_of(session);
+        let compaction = items
+            .iter()
+            .rposition(|item| matches!(item, HistoryItem::Compaction { .. }));
+        Ok(items
             .into_iter()
-            .filter_map(|item| match item {
+            .enumerate()
+            .filter_map(|(ix, item)| match item {
                 HistoryItem::User {
                     text,
                     at_ms,
                     row: Some(row),
                     ..
-                } => Some(athena_core::transcript::UserMessage { row, text, at_ms }),
+                } => Some(athena_core::transcript::UserMessage {
+                    row,
+                    text,
+                    at_ms,
+                    compacted: compaction.is_some_and(|at| at >= ix),
+                }),
                 _ => None,
             })
             .collect())
@@ -3069,20 +3206,103 @@ impl Backend for FixtureBackend {
         if let Some(message) = &*self.failure.lock().unwrap_or_else(|e| e.into_inner()) {
             return Err(message.clone());
         }
-        let mut histories = self.histories.lock().unwrap_or_else(|e| e.into_inner());
-        let items = histories
-            .get(session)
-            .map(|items| items.to_vec())
-            .unwrap_or_else(|| super::fixture::history(session));
-        let mut items = super::fixture::with_rows(items);
+        let mut items = self.items_of(session);
         if let Some(at) = items
             .iter()
             .position(|i| matches!(i, HistoryItem::User { row: Some(r), .. } if *r == user_row))
         {
             items.truncate(at + 1);
         }
-        histories.insert(session.to_string(), Arc::new(items));
+        self.set_history(session, items);
         Ok(())
+    }
+
+    /// Records the edit and, as the core does, asks first about what stays as it is; else the
+    /// history is cut before the message and ends in the new one.
+    fn edit_prompt(
+        &self,
+        sent: &SentMessage,
+        request: &SendRequest,
+        agreed: Option<&EditEffects>,
+    ) -> Result<Resent, String> {
+        self.thread_ops
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(ThreadOp::Edit {
+                sent: sent.clone(),
+                request: request.clone(),
+                agreed: agreed.is_some(),
+            });
+        if let Some(message) = self.scripted_failure() {
+            return Err(message);
+        }
+        let effects = self
+            .edit_effects
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if effects.leaves_something() && agreed != Some(&effects) {
+            return Ok(Resent::Ask(Box::new(effects)));
+        }
+        let mut items = self.items_of(&sent.session);
+        let at = items
+            .iter()
+            .position(|i| matches!(i, HistoryItem::User { row: Some(r), .. } if *r == sent.row))
+            .ok_or("That message is no longer in the thread.")?;
+        items.truncate(at);
+        items.push(HistoryItem::User {
+            text: request.shown_text().to_string(),
+            images: crate::thread::composer::ComposerModel::row_images(&request.attachments),
+            files: crate::thread::composer::ComposerModel::row_files(&request.attachments),
+            at_ms: super::fixture::NOW_MS,
+            row: Some(sent.row),
+            skills: request.skills.clone(),
+        });
+        self.set_history(&sent.session, items);
+        // A replay set with `replay_on_submit` plays out.
+        self.submit(&sent.session, &request.text)?;
+        Ok(Resent::Sent {
+            put_back: effects.put_back,
+        })
+    }
+
+    fn sent_attachments(
+        &self,
+        sent: &SentMessage,
+    ) -> Result<Vec<Result<Prepared, Refusal>>, String> {
+        if let Some(message) = self.scripted_failure() {
+            return Err(message);
+        }
+        let limits = self.attach_limits();
+        let found = self
+            .items_of(&sent.session)
+            .into_iter()
+            .find_map(|item| match item {
+                HistoryItem::User {
+                    row, images, files, ..
+                } if row == Some(sent.row) => Some((images, files)),
+                _ => None,
+            });
+        let (images, files) = found.ok_or("That message is no longer in the thread.")?;
+        let images = images
+            .into_iter()
+            .map(|image| attach::prepare_bytes(image.bytes.to_vec(), &image.name, &limits));
+        // The fixture has no such files on disk.
+        let files = files.into_iter().map(|file| {
+            let size = file
+                .size
+                .ok_or_else(|| Refusal(format!("{}: No such file.", file.name)))?;
+            let source = attach::Source::Path(PathBuf::from("/fixture").join(&file.name));
+            Ok(Prepared {
+                key: attach::duplicate_key(&source),
+                name: file.name,
+                size: size as usize,
+                kind: attach::Kind::File,
+                source,
+                thumb: None,
+            })
+        });
+        Ok(images.chain(files).collect())
     }
 
     fn branch(&self, session: &str, through_row: usize) -> Result<String, String> {
@@ -3545,6 +3765,8 @@ impl Backend for FixtureBackend {
                     final_assistant_row_id: None,
                 },
                 compaction: true,
+                restored: false,
+                files_left: Vec::new(),
             }),
         });
         self.emit(CoreEvent::Idle { session_id });

@@ -181,6 +181,7 @@ register_stories![
     thread::THREAD_TIMELINE,
     thread::THREAD_FILES,
     thread::THREAD_SKILLS,
+    thread::THREAD_EDIT,
     thread::THREAD_LOADED,
     thread::THREAD_NAVIGATOR,
     thread::THREAD_COMPACTION,

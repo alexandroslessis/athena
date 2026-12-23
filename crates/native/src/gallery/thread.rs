@@ -4,7 +4,7 @@
 //! whole, cut off mid-stream, ending in an error, and a long thread scrolled up (the "Scroll
 //! to end" button). `thread-edge` (CP11.10): every kind of row on one left edge, with the notice
 //! about untrusted content closed and open. `thread-retry` (CP11.14): a failed request that is tried
-//! again. t3code's two themes; the references are named in `thread/view.rs` and
+//! again. `thread-edit` (CP11.17): a sent message as its editor. t3code's two themes; the references are named in `thread/view.rs` and
 //! `thread/markdown.rs` (`app-thread-dark.png`, `app-codeblock_closeup-dark.png`).
 //!
 //! The views live in the story window's element state (`use_keyed_state`), so the history read
@@ -13,11 +13,11 @@
 use std::sync::Arc;
 
 use gpui_kit::{
-    AnyElement, App, AppContext as _, InteractiveElement as _, IntoElement, ParentElement as _,
-    Styled as _, Window, div, px,
+    AnyElement, App, AppContext as _, Focusable as _, InteractiveElement as _, IntoElement,
+    ParentElement as _, Styled as _, Window, div, px,
 };
 
-use athena_core::{CoreEvent, RetryEvent};
+use athena_core::{CoreEvent, EditEffects, RetryEvent, StayingFile, WhyStays};
 use serde_json::json;
 
 use super::{Interaction, State, Story, Themes};
@@ -346,6 +346,151 @@ pub static THREAD_SKILLS: Story = Story {
     themes: Themes::T3,
     states: &SKILL_STATES,
     render: skills_cell,
+};
+
+// --- a sent message edited in place (CP11.17) ---------------------------------------------------
+
+const EDIT_STATES: [State; 6] = [
+    at_rest("focused"),
+    // The keyboard is elsewhere: the edit stays open.
+    at_rest("unfocused"),
+    at_rest("attachments"),
+    // A skill, a file and a folder named in the message.
+    at_rest("chips"),
+    // What would stay as it is, asked about first.
+    at_rest("question"),
+    // The `/` menu, over the rows beside it.
+    at_rest("menu"),
+];
+
+/// What the question of the `question` state names.
+pub(super) fn edit_effects() -> EditEffects {
+    let staying = |path: &str, why| StayingFile {
+        path: path.into(),
+        why,
+    };
+    EditEffects {
+        staying: vec![
+            staying("src/parser.rs", WhyStays::ChangedSince),
+            staying("src/lexer.rs", WhyStays::WithTheOthers),
+        ],
+        commands: vec!["cargo test -p parser".into(), "cargo fmt".into()],
+        memory: 1,
+        ..EditEffects::default()
+    }
+}
+
+fn edit_cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
+    let name = state.name;
+    let view = window.use_keyed_state(
+        gpui_kit::ElementId::Name(format!("edit-story-{name}").into()),
+        cx,
+        |window, cx| {
+            use crate::thread::data::{FileChip, HistoryItem};
+            let user = |text: &str, row: usize| HistoryItem::User {
+                text: text.into(),
+                images: Vec::new(),
+                files: Vec::new(),
+                at_ms: NOW_MS - 60_000,
+                row: Some(row),
+                skills: Vec::new(),
+            };
+            let reply = |text: &str| HistoryItem::Assistant {
+                text: text.into(),
+                at_ms: NOW_MS - 50_000,
+            };
+            let edited = "Make the parser accept trailing commas in lists and in calls, and add a \
+                          test for each.";
+            let edited = match name {
+                "attachments" => HistoryItem::User {
+                    text: edited.into(),
+                    images: fixture::images(),
+                    files: vec![FileChip {
+                        name: "grammar.md".into(),
+                        size: Some(4_200),
+                    }],
+                    at_ms: NOW_MS - 60_000,
+                    row: Some(3),
+                    skills: Vec::new(),
+                },
+                "chips" => HistoryItem::User {
+                    text: "Make @file:src/parser.rs accept trailing commas, run /lint on it, and \
+                           add a test for each to @folder:tests/ please."
+                        .into(),
+                    images: Vec::new(),
+                    files: Vec::new(),
+                    at_ms: NOW_MS - 60_000,
+                    row: Some(3),
+                    skills: vec!["lint".into()],
+                },
+                _ => user(edited, 3),
+            };
+            let backend = FixtureBackend::new(fixture::snapshot());
+            backend.set_history(
+                "edit",
+                vec![
+                    user("What does the parser do with a trailing comma?", 1),
+                    reply("It stops with `expected an expression`."),
+                    edited,
+                    reply("Done: `parse_list` and `parse_call` take one, with a test for each."),
+                    user("Now the same for tuples", 5),
+                    reply("Tuples take one too."),
+                ],
+            );
+            let model =
+                cx.new(|cx| ThreadModel::new("edit", backend as _, cx).with_clock(|| NOW_MS));
+            ThreadView::new(model, None, window, cx)
+        },
+    );
+    // First the history is read, then the message opens, then its editor is there. Each step is
+    // made after the frame: what a model says while its window is drawn reaches no observer.
+    let step = window.use_keyed_state(
+        gpui_kit::ElementId::Name(format!("edit-story-step-{name}").into()),
+        cx,
+        |_, _| 0,
+    );
+    let model = view.read(cx).model().clone();
+    match *step.read(cx) {
+        0 if !model.read(cx).rows().is_empty() => {
+            step.update(cx, |s, _| *s = 1);
+            let key = model.read(cx).rows()[2].key;
+            cx.defer(move |cx| model.update(cx, |m, cx| m.begin_edit(key, cx)));
+        }
+        1 => {
+            if let Some(editor) = view.read(cx).editor().cloned() {
+                step.update(cx, |s, _| *s = 2);
+                let thread = view.clone();
+                window.defer(cx, move |window, cx| match name {
+                    "unfocused" => window.focus(&thread.focus_handle(cx), cx),
+                    "question" => {
+                        let composer = editor.read(cx).model().clone();
+                        composer.update(cx, |m, cx| m.seed_question(edit_effects(), cx));
+                    }
+                    "menu" => editor.update(cx, |e, cx| e.set_text("/", window, cx)),
+                    _ => {}
+                });
+            }
+        }
+        _ => {}
+    }
+    div()
+        .id("thread-frame")
+        .w(px(720.))
+        .h(px(560.))
+        .flex()
+        .child(view)
+        .probe()
+        .into_any_element()
+}
+
+/// The second message of a thread as its editor, the rows after it dimmed.
+pub static THREAD_EDIT: Story = Story {
+    name: "thread-edit",
+    title: "Thread: a sent message edited",
+    size: (760., 600.),
+    themes: Themes::T3,
+    states: &EDIT_STATES,
+    render: edit_cell,
 };
 
 // --- the "Skill loaded" lines (CP11.12) ---------------------------------------------------------

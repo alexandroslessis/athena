@@ -32,6 +32,9 @@
 //! the history was read) is read back from the store when it ends: its streamed rows began in the
 //! middle, or the history may hold part of it. A turn seen whole stays as it streamed.
 //!
+//! A sent message is edited in place ([`editing`], CP11.17): the rows from it on go when the turn
+//! that replaces it starts.
+//!
 //! t3code: `apps/web/src/components/ChatView.tsx` (the open thread, its live turn),
 //! `chat/MessagesTimeline.tsx` and `MessagesTimeline.logic.ts` (rows from items and the live
 //! turn, the reasoning row, the older-history loading).
@@ -50,6 +53,7 @@ use super::scroller::TimelineScroller;
 use super::skill_chip::Drawn;
 use athena_core::loaded::{LoadedBy, LoadedSkill, ThreadSkill};
 use athena_core::{CoreEvent, Outcome, RetryEvent, RetryShown};
+use editing::Editing;
 use serde_json::Value;
 use tokio::sync::mpsc;
 
@@ -62,6 +66,8 @@ use super::work::{Footer, ToolEntry, Usage, WorkGroup};
 use crate::model::Backend;
 use crate::model::backend::CompletionScope;
 use crate::panel::data::{DiffRequest, Scope, TurnContext, merge_turn_files};
+
+pub mod editing;
 
 /// A row's markdown: text from history, or the `TextViewState` a turn streamed into.
 #[derive(Clone)]
@@ -411,6 +417,14 @@ pub struct ThreadModel {
     retry_ask: Option<u64>,
     /// A retry was sent and the core has not answered yet: no other Retry meanwhile.
     retrying: bool,
+    /// The sent message being edited in place (CP11.17, `model/editing.rs`), and how many were.
+    editing: Option<Editing>,
+    edits: u64,
+    /// An edit to open again once its message is read ([`Self::go_on_editing`]).
+    unsent: Option<editing::UnsentEdit>,
+    /// The core cut the thread for a prompt this model did not send, and its turn has yet to
+    /// start.
+    cut_elsewhere: bool,
     /// Where a selection in a card puts the focus (the view's), so that Ctrl+C is not a text
     /// field's.
     selection_home: Option<gpui_kit::FocusHandle>,
@@ -474,6 +488,8 @@ pub struct ThreadModel {
 
 /// A prompt the composer sent: what its row shows once its turn starts.
 struct ExpectedPrompt {
+    /// It takes the place of the message being edited: the rows from there on go.
+    replaces: bool,
     files: Vec<FileChip>,
     id: String,
     typed: Typed,
@@ -585,9 +601,12 @@ pub enum ThreadEvent {
     ExportFailed(String),
     /// A live turn ended: the folder may have changed (the right panel's diff reads again).
     TurnEnded,
-    /// Another branch was checked out from the thread details: the folder's files changed (the
-    /// right panel's diff and file tree read again).
+    /// Another branch was checked out from the thread details, or the files of a turn were put
+    /// back: the folder's files changed (the right panel's diff and file tree read again).
     CheckoutChanged,
+    /// The turn of an edited message ended before its prompt was stored, and the core put the
+    /// thread back: the message's editor is open again (CP11.17).
+    EditGivenBack,
 }
 
 impl EventEmitter<ThreadEvent> for ThreadModel {}
@@ -621,6 +640,10 @@ impl ThreadModel {
             expanded_rows: Default::default(),
             retry_ask: None,
             retrying: false,
+            editing: None,
+            edits: 0,
+            unsent: None,
+            cut_elsewhere: false,
             selection_home: None,
             retried: None,
             start: 0,
@@ -1052,6 +1075,12 @@ impl ThreadModel {
         self.loading_older
     }
 
+    /// Whether the running turn's rows are to be read again at its end (tests).
+    #[cfg(test)]
+    pub(crate) fn live_is_partial(&self) -> bool {
+        self.live.as_ref().is_some_and(|live| live.partial)
+    }
+
     /// Whether a turn is streaming into the thread.
     pub fn is_live(&self) -> bool {
         self.live.is_some()
@@ -1209,6 +1238,7 @@ impl ThreadModel {
             self.resume_running(cx);
         }
         self.continue_jump(cx);
+        self.open_unsent(cx);
         cx.notify();
     }
 
@@ -1864,6 +1894,7 @@ impl ThreadModel {
     pub fn can_retry_prompt(&self, key: u64) -> bool {
         self.live.is_none()
             && !self.retrying
+            && self.editing_ix().is_none()
             && self.phase == ThreadPhase::Ready
             && self
                 .index_of(key)
@@ -2735,6 +2766,7 @@ impl ThreadModel {
     /// prompt; an older turn is branched from instead) and no turn runs.
     pub fn can_retry(&self, key: u64) -> bool {
         self.live.is_none()
+            && self.editing_ix().is_none()
             && self
                 .rows
                 .iter()
@@ -2887,6 +2919,7 @@ impl ThreadModel {
         files: Vec<FileChip>,
     ) {
         self.expected.push(ExpectedPrompt {
+            replaces: false,
             files,
             id: id.to_string(),
             typed: typed.into(),
@@ -3002,6 +3035,7 @@ impl ThreadModel {
             // Everything is done; a turn still shown as running missed its end.
             CoreEvent::Idle { .. } => {
                 self.waiting.clear();
+                self.edit_done();
                 if self.retry.is_some() {
                     self.request_retried(&RetryEvent::Over, now_ms, cx);
                 }
@@ -3043,6 +3077,7 @@ impl ThreadModel {
                     self.show_user_with(typed, images, files, now_ms, cx);
                 }
             }
+            CoreEvent::ThreadCut { .. } => self.thread_cut(cx),
             CoreEvent::TurnStarted { admission_id, .. } => {
                 self.ended_seen = true;
                 // The composer's prompt: its row is shown now that its turn has begun (unless
@@ -3055,11 +3090,16 @@ impl ThreadModel {
                 if !self.replaying {
                     self.read_turn_base(cx);
                 }
+                // An edited message's: the core cut the thread before that message.
+                let cut = prompt.as_ref().is_some_and(|prompt| prompt.replaces);
+                let uncut =
+                    std::mem::take(&mut self.cut_elsewhere) || (cut && !self.cut_edited(cx));
                 // Before the history is read, the store may already hold part of this turn
                 // (its prompt): the end reconciles.
                 self.live = Some(LiveTurn {
                     // A replay is whole by definition (the gallery's thread is never "read").
-                    partial: self.phase != ThreadPhase::Ready && !self.replaying,
+                    partial: (self.phase != ThreadPhase::Ready && !self.replaying) || uncut,
+                    missed_steer: uncut,
                     started_ms: now_ms,
                     ..LiveTurn::default()
                 });
@@ -3187,8 +3227,12 @@ impl ThreadModel {
                     live.text = None;
                 }
             }
+            CoreEvent::TurnEnded { end, .. } if end.restored => {
+                self.turn_given_back(end, now_ms, cx);
+            }
             CoreEvent::TurnEnded { end, .. } => {
                 self.ended_seen = true;
+                self.edit_done();
                 self.waiting.clear();
                 if self.retry.is_some() {
                     self.request_retried(&RetryEvent::Over, now_ms, cx);

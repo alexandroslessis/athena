@@ -75,6 +75,9 @@ With the find bar open (`Ctrl+F`):
 | `@` | Mention a file or folder |
 | `/` | Commands and skills at the start of a message; skills anywhere else in it |
 
+In a sent message you are [editing](projects-and-threads.md#edit-a-sent-message), the same keys work; `Enter`
+restarts the thread from that message, and `Esc` cancels the edit.
+
 ## When the agent asks
 
 With an approval or a question showing above the message box:

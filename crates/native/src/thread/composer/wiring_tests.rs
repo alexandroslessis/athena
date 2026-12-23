@@ -295,6 +295,47 @@ impl Ws {
         })
     }
 
+    /// The open thread's first message opens in its editor.
+    fn edit_first_message(&mut self) {
+        let model = self.model.clone();
+        self.cx.update(|cx| {
+            let thread = model.read(cx).thread().cloned().expect("a thread");
+            thread.update(cx, |t, cx| {
+                let key = t
+                    .rows()
+                    .iter()
+                    .find(|r| matches!(r.kind, RowKind::User { row: Some(_), .. }))
+                    .expect("a message")
+                    .key;
+                t.begin_edit(key, cx);
+            });
+        });
+        self.settle();
+    }
+
+    fn editor(&mut self) -> Option<Entity<ComposerView>> {
+        let ws = self.ws.clone();
+        self.cx.update(|cx| {
+            let view = ws.read(cx).thread_view().cloned()?;
+            view.read(cx).editor().cloned()
+        })
+    }
+
+    fn write_in_editor(&mut self, text: &str) {
+        let editor = self.editor().expect("an editor");
+        self.cx
+            .update_window(self.window, |_, window, cx| {
+                editor.update(cx, |e, cx| e.set_text(text, window, cx))
+            })
+            .unwrap();
+        self.settle();
+    }
+
+    fn edited_text(&mut self) -> Option<String> {
+        let editor = self.editor()?;
+        Some(self.cx.update(|cx| editor.read(cx).text(cx)))
+    }
+
     fn draft(&mut self, key: &str) -> Option<String> {
         let ws = self.ws.clone();
         self.cx
@@ -360,6 +401,47 @@ fn a_sent_message_leaves_no_draft_behind() {
     ws.settle();
     assert_eq!(ws.composer_text(), "");
     assert_eq!(ws.draft("t1"), None);
+}
+
+/// CP11.17: an edit of a sent message that was not sent is there again when its thread is.
+#[core::prelude::v1::test]
+fn an_unsent_edit_waits_for_its_thread() {
+    let mut ws = workspace((1100., 700.), UiState::default(), None);
+    ws.open("t1");
+    ws.edit_first_message();
+    let sent = ws.edited_text().unwrap();
+    // Nothing was written: there is nothing to go on with.
+    ws.open("t2");
+    ws.open("t1");
+    assert_eq!(ws.edited_text(), None);
+    ws.edit_first_message();
+    ws.write_in_editor("in other words");
+    ws.open("t2");
+    assert_eq!(ws.edited_text(), None, "it is t1's");
+    assert_eq!(ws.composer_text(), "", "and no draft of the message box");
+    ws.open("t1");
+    assert_eq!(ws.edited_text().as_deref(), Some("in other words"));
+    assert_eq!(ws.draft("t1"), None);
+    // A turn runs when the thread is opened: the message cannot be edited, its pencil opens the
+    // edit later.
+    ws.open("t2");
+    ws.backend.update_controls("t1", |c| c.running = true);
+    ws.open("t1");
+    assert_eq!(ws.edited_text(), None);
+    ws.open("t2");
+    ws.backend.update_controls("t1", |c| c.running = false);
+    ws.open("t1");
+    assert_eq!(ws.edited_text().as_deref(), Some("in other words"));
+    // Cancelled, it is gone.
+    let editor = ws.editor().unwrap();
+    ws.cx
+        .update(|cx| editor.update(cx, |e, cx| e.cancel_edit(cx)));
+    ws.settle();
+    ws.open("t2");
+    ws.open("t1");
+    assert_eq!(ws.edited_text(), None);
+    ws.edit_first_message();
+    assert_eq!(ws.edited_text(), Some(sent));
 }
 
 #[core::prelude::v1::test]
@@ -695,6 +777,59 @@ mod dropping {
         ws.file_drag(FileDropEvent::Exited);
         assert!(!ws.shows("drop-layer"));
         assert!(ws.attached().is_empty());
+    }
+
+    /// CP11.17: an open edit takes them, wherever they are dropped, and the layer says so. Not
+    /// once it is being sent.
+    #[core::prelude::v1::test]
+    fn files_dropped_while_a_sent_message_is_edited_go_to_it() {
+        let dir = tempdir().unwrap();
+        let paths = files(&dir);
+        let mut ws = workspace((1200., 800.), UiState::default(), None);
+        ws.open("t1");
+        ws.edit_first_message();
+        let main = ws.bounds("main");
+        for at in [main.center(), ws.bounds("composer").center()] {
+            ws.hover_files(at, &paths);
+            assert!(ws.shows("drop-layer"));
+            let editor = ws.editor().unwrap();
+            let goes = ws
+                .cx
+                .update(|cx| crate::thread::composer::drop::goes_with(&editor, cx));
+            assert_eq!(goes, crate::thread::composer::drop::GoesWith::Edited);
+            ws.file_drag(FileDropEvent::Submit { position: at });
+            assert!(ws.attached().is_empty(), "the message box has none");
+            let editor = ws.editor().unwrap();
+            let names = ws.cx.update(|cx| {
+                let model = editor.read(cx).model().clone();
+                let names: Vec<String> = model
+                    .read(cx)
+                    .attachments()
+                    .iter()
+                    .map(|a| a.name.clone())
+                    .collect();
+                model.update(cx, |m, cx| {
+                    for id in m.attachments().iter().map(|a| a.id).collect::<Vec<_>>() {
+                        m.remove_attachment(id, cx);
+                    }
+                });
+                names
+            });
+            assert!(
+                names.ends_with(&["a.pdf".into(), "b.txt".into()]),
+                "{names:?}"
+            );
+        }
+        let editor = ws.editor().unwrap();
+        ws.cx
+            .update_window(ws.window, |_, window, cx| {
+                editor.update(cx, |e, cx| e.submit(false, window, cx))
+            })
+            .unwrap();
+        ws.settle();
+        let at = ws.bounds("main").center();
+        ws.drop_files(at, &paths);
+        assert_eq!(ws.attached(), ["a.pdf", "b.txt"]);
     }
 
     #[core::prelude::v1::test]

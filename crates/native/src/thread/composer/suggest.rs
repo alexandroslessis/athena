@@ -18,6 +18,9 @@
 //! no arguments runs on Enter; with arguments, Enter and Tab complete it. Every pick closes the
 //! drawer; what may follow is said in muted text after the name ([`ComposerView::ghost_hint`]).
 //!
+//! In a sent message's editor (CP11.17) the drawer is over that card, or under it when the card
+//! stands near the window's top ([`menu_place`]).
+//!
 //! t3code: `components/chat/ComposerCommandMenu.tsx` and `ComposerCommandMenuLayer.tsx` (the
 //! drawer, its rows, the empty texts), `composer-logic.ts` (`detectComposerTrigger`),
 //! `useComposerMenuState.ts` (the highlight, Enter, Tab and Escape). Reference screenshots:
@@ -33,11 +36,12 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Window,
     assets::IconName,
     component::{Sizable as _, Size as KitSize, input::InlineToken},
-    div,
+    deferred, div,
     prelude::FluentBuilder as _,
     px, relative,
 };
 
+use super::editor::{MenuPlace, menu_place};
 use super::mention::{
     self, Chip, ChipKind, CommandOrigin, CommandSpec, MentionKind, Suggestion, Trigger,
 };
@@ -398,35 +402,48 @@ impl ComposerView {
         }
         let entries = self.entries(cx);
         let highlighted = self.highlighted(cx);
-        // Never taller than what is above the card: the window less the card and its margins.
-        let room = (window.viewport_size().height.as_f32() - 220.).max(96.);
+        // Never taller than what is above the card: the window less the card and its margins. A
+        // sent message's editor may stand anywhere in the thread.
+        let height = window.viewport_size().height.as_f32();
+        let editor = self.model.read(cx).sent_message().is_some();
+        let place = if editor {
+            menu_place(self.card.get(), height)
+        } else {
+            MenuPlace::Above((height - 220.).max(96.))
+        };
+        let (MenuPlace::Above(room) | MenuPlace::Below(room)) = place;
         let max_height = MAX_HEIGHT.min(room);
         let body: AnyElement = match self.suggest_trigger() {
             Some(trigger) if entries.is_empty() => self.empty_line(trigger, palette, cx),
             _ => self.entry_list(&entries, highlighted, max_height, palette, cx),
         };
-        Some(
-            div()
-                .id("composer-suggest")
-                .occlude()
-                .absolute()
-                .bottom(relative(1.))
-                .left(px(INSET))
-                .right(px(INSET))
-                .mb(px(6.))
-                .flex()
-                .flex_col()
-                .rounded(menu::LIST.radius)
-                .border_1()
-                // t3code's popovers are `dropdown-glass` (the panel tokens).
-                .border_color(palette.panel_edge.hsla())
-                .bg(palette.panel_surface.over(palette.background).hsla())
-                .text_color(palette.popover_foreground.hsla())
-                .overflow_hidden()
-                .child(body)
-                .probe()
-                .into_any_element(),
-        )
+        let drawer = div()
+            .id("composer-suggest")
+            .occlude()
+            .absolute()
+            .map(|d| match place {
+                MenuPlace::Above(_) => d.bottom(relative(1.)).mb(px(6.)),
+                MenuPlace::Below(_) => d.top(relative(1.)).mt(px(6.)),
+            })
+            .left(px(INSET))
+            .right(px(INSET))
+            .flex()
+            .flex_col()
+            .rounded(menu::LIST.radius)
+            .border_1()
+            // t3code's popovers are `dropdown-glass` (the panel tokens).
+            .border_color(palette.panel_edge.hsla())
+            .bg(palette.panel_surface.over(palette.background).hsla())
+            .text_color(palette.popover_foreground.hsla())
+            .overflow_hidden()
+            .child(body)
+            .probe();
+        // Over the rows beside it, which are drawn after it, and past the list's edges.
+        Some(if editor {
+            deferred(drawer).into_any_element()
+        } else {
+            drawer.into_any_element()
+        })
     }
 
     fn entry_list(

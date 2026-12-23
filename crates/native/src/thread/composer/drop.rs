@@ -3,7 +3,9 @@
 //! place to drop them, and while they are over it a layer says so. What is dropped goes where the
 //! paperclip's files go ([`ComposerView::attach_paths`]): several at once, each checked by itself
 //! (a folder is refused with a sentence, the files beside it are attached); during a turn they
-//! wait for the next message.
+//! wait for the next message. While a sent message is open in its editor they go to that one,
+//! wherever they are dropped (the layer says so): it has no paperclip, and sent without them it
+//! would have cut the thread for nothing.
 //!
 //! [`layer`] is drawn over the main area only while something is dragged
 //! (`App::has_active_drag`), as its last child, so it lies over whatever would otherwise take the
@@ -13,8 +15,8 @@
 //! t3code: `apps/web/src/components/ChatView.tsx` (the drop zone over the whole chat column).
 
 use gpui_kit::{
-    AnyElement, Entity, ExternalPaths, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, Styled as _,
+    AnyElement, App, Entity, ExternalPaths, InteractiveElement as _, IntoElement,
+    ParentElement as _, SharedString, Styled as _,
     assets::IconName,
     component::{Sizable as _, Size as KitSize},
     div,
@@ -32,12 +34,37 @@ use crate::dev::ProbeExt as _;
 /// What the layer says first.
 pub const TITLE: &str = "Drop to attach";
 
-/// What it says under that.
-pub fn detail(running: bool) -> &'static str {
-    if running {
-        "They go with your next message; the running turn goes on."
+/// Which message the files go with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GoesWith {
+    /// The one in the message box.
+    Message,
+    /// The same, while a turn runs: it is the next one.
+    Next,
+    /// The sent message open in its editor.
+    Edited,
+}
+
+/// Which message the files dropped on `view` go with.
+pub fn goes_with(view: &Entity<ComposerView>, cx: &App) -> GoesWith {
+    let view = view.read(cx);
+    if view.model().read(cx).sent_message().is_some() {
+        GoesWith::Edited
+    } else if view.turn_running(cx) {
+        GoesWith::Next
     } else {
-        "Images are sent to the model; other files are copied into the thread's folder."
+        GoesWith::Message
+    }
+}
+
+/// What it says under that.
+pub fn detail(goes: GoesWith) -> &'static str {
+    match goes {
+        GoesWith::Message => {
+            "Images are sent to the model; other files are copied into the thread's folder."
+        }
+        GoesWith::Next => "They go with your next message; the running turn goes on.",
+        GoesWith::Edited => "They go with the message you are editing.",
     }
 }
 
@@ -45,13 +72,13 @@ pub fn detail(running: bool) -> &'static str {
 /// it, for the gallery; else it shows only then.
 pub fn layer(
     view: Entity<ComposerView>,
-    running: bool,
+    goes: GoesWith,
     shown: bool,
     palette: &Palette,
 ) -> AnyElement {
     const GROUP: &str = "drop-layer";
     let veil = palette.background.hsla().opacity(0.85);
-    let says: SharedString = detail(running).into();
+    let says: SharedString = detail(goes).into();
     let card = div()
         .id("drop-card")
         .flex()
@@ -83,7 +110,7 @@ pub fn layer(
                 .text_size(text::XS.size())
                 .line_height(text::XS.line_height())
                 .text_color(palette.muted_foreground.hsla())
-                .child(says.clone())
+                .child(says)
                 .probe(),
         )
         .when(!shown, |d| {

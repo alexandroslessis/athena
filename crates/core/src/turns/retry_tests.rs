@@ -506,6 +506,42 @@ async fn case(rig: &mut Rig, failure: Failure, name: &str, shape: Shape, with: W
         "{what}"
     );
     assert_eq!(stored.len(), 2, "{what}: {stored:?}");
+    edited(rig, &session, shape, with, &typed.shown, &what).await;
+}
+
+/// The same prompt typed again and sent in place of the first (CP11.17): it is stored as if it
+/// had been sent the first time, and nothing of the old turn is left.
+async fn edited(rig: &mut Rig, session: &str, shape: Shape, with: With, first: &str, what: &str) {
+    let old = rig.stored(session);
+    let again = rig.typed(session, shape, with);
+    let good = rig.good.clone();
+    let (core, id, hooks) = (rig.core.clone(), session.to_string(), rig.hooks(&good));
+    let (message_id, shown) = (old[0].id.clone(), first.to_string());
+    let turn = again.turn.clone();
+    let sent = tokio::task::spawn_blocking(move || {
+        let shown = RetryShown {
+            message_id: message_id.as_deref(),
+            text: Some(&shown),
+        };
+        core.edit_prompt(&id, 1, shown, turn, None, hooks)
+    })
+    .await
+    .unwrap();
+    assert!(
+        matches!(&sent, Ok(crate::Edited::Sent { put_back, .. }) if put_back.is_empty()),
+        "{what}: {sent:?}"
+    );
+    let end = rig.end(session).await;
+    assert_eq!(end.outcome, Outcome::Complete, "{what}: {:?}", end.error);
+    assert!(!end.restored, "{what}");
+    let stored = rig.stored(session);
+    assert_eq!(stored.len(), 2, "{what}: {stored:?}");
+    assert_ne!(stored[0].id, old[0].id, "{what}");
+    assert_eq!(resent(&stored[0]).trim(), again.turn.text.trim(), "{what}");
+    assert_eq!(images(&stored[0]), again.turn.images.len(), "{what}");
+    let (text, files) = reopened(&stored[0], rig.work.path());
+    assert_eq!(text.trim(), again.shown.trim(), "{what}");
+    assert_eq!(files, again.files, "{what}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

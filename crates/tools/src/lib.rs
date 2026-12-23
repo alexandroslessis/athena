@@ -280,6 +280,12 @@ pub struct SessionTools {
     hints: Arc<parking_lot::Mutex<hints::HintTracker>>,
     checkpoints: Option<Arc<checkpoints::Checkpoints>>,
     web: Option<Arc<web::Web>>,
+    /// The message this session's writes are logged under when the call itself does not say
+    /// (a subagent's: the thread's message that started it, [`checkpoints::edits`]).
+    edit_origin: parking_lot::Mutex<Option<checkpoints::edits::EditOrigin>>,
+    /// One file write at a time, with its lines in the edit log: calls of one message run at
+    /// once, and two of them may write the same file.
+    writing: tokio::sync::Mutex<()>,
     /// Projects already checkpointed this turn (one snapshot per project per turn).
     turn_checkpoints: Arc<parking_lot::Mutex<std::collections::HashSet<String>>>,
     /// The mode picked for this session (`/yolo`, an editor's mode menu); `None` follows Settings.
@@ -349,6 +355,8 @@ impl SessionTools {
             checkpoints: config.checkpoints,
             web: config.web,
             turn_checkpoints: Default::default(),
+            edit_origin: Default::default(),
+            writing: Default::default(),
             vision: Default::default(),
             limits: Default::default(),
             mode: Default::default(),
@@ -426,6 +434,11 @@ impl SessionTools {
             tracing::warn!("the checkpoint before {tool} did not finish: {e}");
         }
         written
+    }
+
+    /// Whose writes these tools make, when a call does not say (a subagent's tools).
+    pub fn set_edit_origin(&self, origin: Option<checkpoints::edits::EditOrigin>) {
+        *self.edit_origin.lock() = origin;
     }
 
     /// `/yolo` for this session (off: the session follows Settings again).
@@ -2515,6 +2528,22 @@ impl<S: Send + Sync + 'static> ToolProvider<S> for SessionTools {
         call: CallToolRequestParams,
         emit: &Emitter,
     ) -> Result<CallToolResult, ErrorData> {
+        let origin = self.edit_origin.lock().clone();
+        self.call_from(origin, request_id, call, emit).await
+    }
+}
+
+impl SessionTools {
+    /// A tool call of the message `origin` names: a file it writes is logged with what it held
+    /// before ([`checkpoints::edits`]), so that sending an earlier message again can put it back.
+    /// `None`: a call of no message of a thread (`/bg`); its writes are not logged.
+    pub async fn call_from(
+        &self,
+        origin: Option<checkpoints::edits::EditOrigin>,
+        request_id: &str,
+        call: CallToolRequestParams,
+        emit: &Emitter,
+    ) -> Result<CallToolResult, ErrorData> {
         let args = Value::Object(call.arguments.unwrap_or_else(JsonObject::new));
         if call.name == "vision_analyze" {
             return Ok(self.vision_analyze(&args).await);
@@ -2526,7 +2555,17 @@ impl<S: Send + Sync + 'static> ToolProvider<S> for SessionTools {
         {
             return Ok(refused.into_result());
         }
+        // Held until the write's last line is in the log.
+        let writes = matches!(call.name.as_ref(), "write_file" | "patch");
+        let writing = match writes {
+            true => Some(self.writing.lock().await),
+            false => None,
+        };
         let written = self.checkpoint_before(&call.name, &args).await;
+        let logged = match origin.filter(|_| writes) {
+            Some(origin) => self.log_begin(origin, request_id, &args).await,
+            None => None,
+        };
         let mut result = self
             .dispatch_checked(&call.name, args.clone(), Some((request_id, emit)))
             .await
@@ -2534,15 +2573,23 @@ impl<S: Send + Sync + 'static> ToolProvider<S> for SessionTools {
         // The two follow-ups below touch the disk, so they run on the blocking pool; after Stop
         // they must not wait, or the call's result is lost ([`off_worker_unless_stopped`]).
         let cancel = Some(emit.cancel_token());
-        if let (Some(path), Some(checkpoints)) = (written, self.checkpoints.clone())
+        if let Some(checkpoints) = self.checkpoints.clone()
+            && (written.is_some() || logged.is_some())
             && result.is_error != Some(true)
         {
-            // Hashes the file and updates the checkpoint store.
+            // Hashes the file, updates the checkpoint store and ends the write's log entry.
             let home = self.home.clone();
-            let _ =
-                off_worker_unless_stopped(cancel, move || checkpoints.record_write(&path, &home))
-                    .await;
+            let _ = off_worker_unless_stopped(cancel, move || {
+                if let Some((begun, path)) = logged {
+                    checkpoints.log_wrote(&begun, &path);
+                }
+                if let Some(path) = written {
+                    checkpoints.record_write(&path, &home);
+                }
+            })
+            .await;
         }
+        drop(writing);
         // A newly visited subdirectory's context file to the result (reads
         // AGENTS.md / CLAUDE.md from disk).
         let (tracker, name, cwd, hint_args) = (
@@ -2562,6 +2609,26 @@ impl<S: Send + Sync + 'static> ToolProvider<S> for SessionTools {
             text.text.push_str(&hints);
         }
         Ok(result)
+    }
+
+    /// Notes in the thread's edit log that `write_file` or `patch` is about to write, with what
+    /// the file holds now. Waited for, so it is there before the write.
+    async fn log_begin(
+        &self,
+        origin: checkpoints::edits::EditOrigin,
+        request_id: &str,
+        args: &Value,
+    ) -> Option<(checkpoints::edits::Begun, PathBuf)> {
+        let checkpoints = self.checkpoints.clone()?;
+        let path = self.resolve(args.get("path")?.as_str()?);
+        let (home, call) = (self.home.clone(), request_id.to_string());
+        tokio::task::spawn_blocking(move || {
+            let begun = checkpoints.log_begin(&origin, &call, &path, &home)?;
+            Some((begun, path))
+        })
+        .await
+        .ok()
+        .flatten()
     }
 }
 

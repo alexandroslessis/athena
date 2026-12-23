@@ -112,6 +112,9 @@ double-click the title to rename it. The menu (also a right click there) has **R
   later turns would be lost, Athena says so first ("Retry from here also deletes the 2 later turns
   after this message.") and waits for **Retry anyway**. Files the agent changed stay as they are:
   Retry does not undo them.
+- **Edit message:** the pencil beside **Retry** opens the message where it stands, with its text,
+  skills and attachments. Change it and press `Enter` (or the return arrow at its top right):
+  the thread restarts from that point. See [Edit a sent message](#edit-a-sent-message).
 - **Branch from here:** the button under a reply starts a new thread with the conversation up to
   that reply. The original stays as it was.
 - **Copy message:** the button beside a message, or right-click it.
@@ -260,6 +263,32 @@ the last error and you can **Retry** the message. A wrong key, an unknown model,
 refuses and a used-up quota are not tried again. How often: **Settings ▸ General ▸ Retry failed
 requests**. With a [fallback](providers-and-models.md#side-jobs-and-fallbacks) set, an endpoint that is
 down is tried only once more before the fallback answers. A subagent's wait shows under its task.
+
+### Edit a sent message
+
+Point at any of your messages and press the pencil (**Edit message**). The message turns into an
+editor in place, and everything below it is dimmed: that part is **deleted** when you send. `Enter`
+sends, `Shift+Enter` makes a new line, `Esc` or the **×** leaves everything as it was. You can add
+and remove attachments (files dropped anywhere on the thread go to the message you are editing), and `@`
+and `/` work as in the message box. The model, the effort and the mode
+are the ones chosen under the thread. No copy of the old conversation is kept: to keep it, use **Branch
+from here** first.
+
+**The files.** What the agent wrote with its file tools since that message goes back to what it was
+before, and Athena names the files. This needs **Settings ▸ General ▸ File checkpoints** to have been on
+when they were written. If one of the files was changed by something else since (you, a command,
+another program), or has no copy, **no** file is put back.
+
+**What stays.** Before it changes anything, Athena lists what it cannot undo: those files, the commands
+that ran and the programs they started, changes to memory and to skills, MCP tools (but not those that
+say they only read), and what subagents did. **Send anyway** goes on, **Keep editing** goes back to the
+text. What a background review learned is not in the list.
+
+The pencil is grey while a turn runs, and for a message from before the conversation was compacted (the
+agent has only a summary of that part). If the new turn cannot start, the thread and the files are put
+back and your edit is still open; if Athena closes before your message is saved, they are put back when it
+starts again. When you open another thread, the text of an edit you have not sent is kept until you come
+back, or until Athena closes; attachments you added to it are not.
 
 ## Project instructions
 

@@ -72,7 +72,8 @@ The editor agent (`crates/acp`, `athena-acp.exe`, [docs/acp/](acp/README.md)):
   stand-in; ACP can't delete messages from the editor's view, so after `/undo` Zed still shows
   them until the thread is reopened. If Zed gains truncate for external agents: map its message
   ids to our rows (side file), call `session.rewind` on truncate, then the edited prompt is a
-  normal `session/prompt`.
+  normal `session/prompt`. The app has it since CP11.17 (`Core::edit_prompt`, which also puts the
+  files back and asks first); the agent: GAPS.md, 3.26.
 - **Editors need `athena-acp.exe`, a console program.** A Windows GUI-subsystem program launched by
   Zed with pipes exits (code 0) right after `initialize`. `athena-acp.exe`
   (`crates/acp/src/bin/athena-acp.rs`) is a console program, built and shipped by the installer.
@@ -591,7 +592,16 @@ The editor agent (`crates/acp`, `athena-acp.exe`, [docs/acp/](acp/README.md)):
 - **Retry deletes rows by position** (`Core::retry_prompt`, row ids are message positions). A compaction inserts rows (agent-only
   copies, its notice) before older ones, so a row id the view read earlier can name another message: the native view passes the
   prompt's text (`shown`) and the core refuses a row that no longer holds it. The cut is undone when the turn then cannot start
-  (`Core::submit`, `undo_cut`).
+  (`Core::submit`, `undo_cut`), and when it ends before its prompt was stored (`TurnEnd::restored`, CP11.17: read the thread again).
+  Every cut for a new prompt goes through `Core::begin_cut`, which puts the messages in `cuts/` first and holds the thread: a cut made
+  beside it loses them when the app closes before the prompt is stored, or when a queued prompt starts before the cut is undone.
+- **What the agent wrote since a message is not found by message or call ids** (CP11.17, `checkpoints/edits.rs`): some servers give every
+  reply the same id, a call's id comes back after a cut, and the store's times are whole seconds. The edit log has a line for each cut
+  with how many messages it kept, and the writes since a message are those after the last cut at or before its place. So every path
+  that deletes messages logs its cut (`Runtime::rewind` does): one that does not makes a later edit count writes of turns that are gone.
+- **The image in a sent row may be a thumbnail** (at most 256 px, for a message sent in this run of the app): to send it again, read it
+  from the store (`Core::sent_with`), never from the row. A file that went with the message is named again, not copied, and is not in
+  the list of files a failed send removes (`SavedAttachments::written`), or a refused edit would delete the original.
 - **What loads a skill is the list of names beside the text, never the text.** A draft, a queued prompt, a send and a sent row are
   `mention::Typed { text, skills }`; the core gets the names and `commands::typed_prompt` reads text and names back from the stored
   message. A caller that passes only the text loses the chips (and must not find them again by looking for `/name`: a pasted log would

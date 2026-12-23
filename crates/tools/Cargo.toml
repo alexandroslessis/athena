@@ -30,6 +30,7 @@ rusqlite.workspace = true
 fancy-regex = "0.14"
 unicode-normalization = "0.1"
 rust-embed.workspace = true
+sha2 = "0.10"
 serde_yaml = "0.9"
 toml = "0.9"
 tempfile.workspace = true

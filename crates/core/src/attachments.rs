@@ -501,6 +501,22 @@ fn attached(cwd: &Path, target: &Path, bytes: u64) -> Attached {
     }
 }
 
+/// The file at `path` when it already lies in `cwd`'s attachments folder (it went with an earlier
+/// message, which is being sent again): named as it is, with no copy. It is that message's file
+/// too, so whoever cleans up after a send that failed must leave it. `None` for any other file.
+/// Blocking.
+pub fn already_attached(cwd: &Path, path: &Path) -> Option<Attached> {
+    let folder = cwd.join(".athena").join("attachments");
+    let real = std::fs::canonicalize(path).ok()?;
+    let meta = std::fs::metadata(&real)
+        .ok()
+        .filter(std::fs::Metadata::is_file)?;
+    if real.parent()? != std::fs::canonicalize(&folder).ok()? {
+        return None;
+    }
+    Some(attached(cwd, &folder.join(real.file_name()?), meta.len()))
+}
+
 /// The file at `path` copied into `cwd`'s `.athena/attachments`, streamed: never more than a
 /// chunk of it in memory. It is written under a passing name and renamed when whole, so a stopped,
 /// refused or failed copy leaves nothing. Blocking.
@@ -655,6 +671,12 @@ impl Core {
         attach_file(Path::new(&record.cwd), name, source)
     }
 
+    /// [`already_attached`] in the session's folder. Blocking.
+    pub fn already_attached(&self, session_id: &str, path: &Path) -> Option<Attached> {
+        let record = self.runtime.store().session(session_id).ok().flatten()?;
+        already_attached(Path::new(&record.cwd), path)
+    }
+
     /// [`attach_path`] into the session's folder. Blocking.
     pub fn attach_path(
         &self,
@@ -737,6 +759,29 @@ mod tests {
             CANCELLED
         );
         assert_eq!(names(&folder), ["data (2).bin", "data.bin"]);
+    }
+
+    #[test]
+    fn a_file_that_went_with_an_earlier_message_is_named_again_without_a_copy() {
+        let dir = athena_testdir::tempdir().unwrap();
+        let cwd = dir.path().join("work");
+        let source = dir.path().join("my notes.txt");
+        std::fs::create_dir_all(&cwd).unwrap();
+        std::fs::write(&source, "hello").unwrap();
+        assert_eq!(already_attached(&cwd, &source), None, "no folder yet");
+        let first = attach_path(&cwd, "", &source, 100, &CopyProgress::default()).unwrap();
+        let copy = cwd.join(&first.ref_path);
+        assert_eq!(already_attached(&cwd, &copy), Some(first));
+        assert_eq!(names(copy.parent().unwrap()), ["my notes.txt"]);
+        // Its source is another file; one below the folder, or gone, is none.
+        assert_eq!(already_attached(&cwd, &source), None);
+        let below = copy.parent().unwrap().join("sub");
+        std::fs::create_dir_all(&below).unwrap();
+        std::fs::write(below.join("x.txt"), "x").unwrap();
+        assert_eq!(already_attached(&cwd, &below.join("x.txt")), None);
+        assert_eq!(already_attached(&cwd, &below), None);
+        std::fs::remove_file(&copy).unwrap();
+        assert_eq!(already_attached(&cwd, &copy), None);
     }
 
     /// Copies of one name finishing at once (two threads of one folder, two dropped files called

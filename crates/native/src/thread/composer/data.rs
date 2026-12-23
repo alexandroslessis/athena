@@ -1,7 +1,8 @@
-//! The composer's data, with no GPUI in it: what a send is ([`SendRequest`], [`Sent`]), the queue
-//! behind a running turn ([`QueuedItem`]), the controls' state ([`Controls`], [`Mode`], the
-//! reasoning efforts, the model list and its filter) and the drafts kept in `native-ui.json`
-//! ([`Drafts`]: one per thread, bounded, an empty one removed).
+//! The composer's data, with no GPUI in it: what a send is ([`SendRequest`], [`Sent`]; for an
+//! edited message [`SentMessage`], [`Resent`]), the queue behind a running turn ([`QueuedItem`]),
+//! the controls' state ([`Controls`], [`Mode`], the reasoning efforts, the model list and its
+//! filter) and the drafts kept in `native-ui.json` ([`Drafts`]: one per thread, bounded, an empty
+//! one removed).
 //!
 //! t3code: `apps/web/src/components/chat/ComposerFooterControls.tsx` (`ComposerPermissionsSection`:
 //! the permission modes, their names and descriptions), `ComposerModelEffort.tsx` (the effort
@@ -116,6 +117,39 @@ pub enum Sent {
     Queued,
     /// The text went into the running turn.
     Steered,
+}
+
+/// A sent message that is edited in the thread (CP11.17): where it is, and what the thread shows
+/// there. A row is a position, so the core refuses when it holds another message by now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SentMessage {
+    pub session: String,
+    /// The stored message's row id.
+    pub row: usize,
+    pub message_id: Option<String>,
+    /// Its text as the thread shows it.
+    pub text: String,
+    /// How many images and files the thread shows with it.
+    pub attached: usize,
+}
+
+impl SentMessage {
+    /// What the core compares the row with.
+    pub fn shown(&self) -> athena_core::RetryShown<'_> {
+        athena_core::RetryShown {
+            message_id: self.message_id.as_deref(),
+            text: Some(&self.text),
+        }
+    }
+}
+
+/// What the core did with an edited message.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Resent {
+    /// The thread was cut before it and the new text sent; the files that were put back.
+    Sent { put_back: Vec<String> },
+    /// Nothing was changed: this stays as it is, and the user is asked first.
+    Ask(Box<athena_core::EditEffects>),
 }
 
 /// One prompt waiting behind the running turn, as the core's queue lists it.

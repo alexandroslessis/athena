@@ -384,7 +384,11 @@ fn cell_drop(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
         },
     );
     let over = (name != "copying").then(|| {
-        drop::layer(view.clone(), name == "drop-running", true, &palette)
+        let goes = match name {
+            "drop-running" => drop::GoesWith::Next,
+            _ => drop::GoesWith::Message,
+        };
+        drop::layer(view.clone(), goes, true, &palette)
     });
     let h = if name == "copying" { 260. } else { 320. };
     div()

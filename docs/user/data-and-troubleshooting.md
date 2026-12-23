@@ -21,7 +21,8 @@ folder, set the environment variable `ATHENA_HOME` to it before starting Athena.
 | Memory | `memory.db`, and `memories\MEMORY.md`, `memories\USER.md` |
 | Your theme files | `themes\` |
 | Working folders of threads without a project folder | `scratch\` |
-| Copies of files from before the agent changed them | `checkpoints\` |
+| Copies of files from before the agent changed them, and the list of what it changed per thread | `checkpoints\` |
+| Messages taken out of a thread by **Retry** or an edited message, for the moment until the new one is stored | `cuts\` |
 | Attached pictures and files | `images\`, `uploads\` |
 | Writes waiting for your yes | `staging\` |
 | The editor agent's log | `logs\acp.log` |

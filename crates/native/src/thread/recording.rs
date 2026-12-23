@@ -329,6 +329,8 @@ impl Recorded {
                         text: text.clone(),
                         partial: false,
                         compaction: false,
+                        restored: false,
+                        files_left: Vec::new(),
                         persisted: PersistedTurn {
                             row_ids: Vec::new(),
                             user_row_ids: user_row.iter().copied().collect(),

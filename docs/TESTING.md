@@ -631,6 +631,16 @@ light / dark switches, for a person to judge hover, press and focus by hand (the
   file (byte for byte) and the stash list untouched, and the "this turn" diff names only what changed after it.
   `a_turn_base_is_taken_with_no_commit_yet_and_in_a_conflicted_merge`: the two cases `git stash create` had no base for.
 - Stories `thread-timeline` (folded, expanded, Retry on hover, the confirmation) and `thread-navigator` (rest, hover), both themes.
+- **A sent message edited (CP11.17).** What can be lost is tested where it is done: `athena_tools` `checkpoints/edits.rs` (the log, all or
+  nothing, a file changed since, undoing), `athena_core` `edit_prompt/tests.rs` (a real runtime and a mock provider that writes files:
+  what the provider sees after the cut, the files back, checkpoints off, a file changed by hand, a subagent's writes, a turn that cannot
+  start or ends before its prompt is stored puts everything back, what the question names, the app closed at each point of the cut
+  (`next_start` opens the same data again)), `turns/retry_tests.rs` (every message shape
+  is edited too), `athena_runtime` `a_turns_file_writes_are_logged_under_their_messages_and_can_be_undone`. The interface:
+  `thread/tests/edit.rs` (the pencil and its reasons, the keys, the dimmed rows, the question, the rows at the turn's start, a refusal, an
+  edit given back, a send that waits for its attachments, a cut made by another view), `composer/wiring_tests.rs` (files dropped on an
+  open edit, an unsent edit across threads), `composer/real_tests/edit.rs` (on a real core: image and file go again, a refused edit removes nothing, a file goes
+  back or stays). Story `thread-edit` (focused, unfocused, attachments, chips, question, menu), both themes.
 
 ### Selection, copy and menus
 

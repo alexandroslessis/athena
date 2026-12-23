@@ -2307,6 +2307,105 @@ async fn rollback_restores_the_files_and_undoes_the_turn() {
     );
 }
 
+/// CP11.17: every file write of a turn is in the thread's edit log under the message that holds
+/// its call, a subagent's under the `delegate_task` call; undoing them gives the files back.
+#[tokio::test]
+async fn a_turns_file_writes_are_logged_under_their_messages_and_can_be_undone() {
+    let h = harness(vec![
+        // Two calls of one message on one file, which run at once.
+        tool_reply(&[
+            (
+                "c1",
+                "patch",
+                json!({"path": "a.txt", "old_string": "one", "new_string": "1"}),
+            ),
+            (
+                "c2",
+                "patch",
+                json!({"path": "a.txt", "old_string": "two", "new_string": "2"}),
+            ),
+        ]),
+        tool_reply(&[
+            (
+                "c1",
+                "patch",
+                json!({"path": "a.txt", "old_string": "nowhere", "new_string": "x"}),
+            ),
+            (
+                "d1",
+                "delegate_task",
+                json!({"tasks": [{"goal": "write b.txt"}]}),
+            ),
+        ]),
+        // The subagent, then the thread's last reply.
+        tool_reply(&[(
+            "c1",
+            "write_file",
+            json!({"path": "new/b.txt", "content": "made"}),
+        )]),
+        text_reply("Written."),
+        text_reply("Done."),
+    ])
+    .await;
+    std::fs::write(h.work.path().join("a.txt"), "one two").unwrap();
+    let checkpoints = h.runtime.checkpoints();
+    checkpoints.set_enabled(true);
+    let session = session_in(&h);
+    let events = run_turn(&h, &session, "change the files").await;
+    assert_eq!(finished_status(&events), TurnStatus::Completed);
+    let text = |name: &str| std::fs::read_to_string(h.work.path().join(name)).ok();
+    assert_eq!(text("a.txt").as_deref(), Some("1 2"));
+    assert_eq!(text("new/b.txt").as_deref(), Some("made"));
+
+    let messages = h.runtime.messages(&session).unwrap();
+    let callers: Vec<String> = messages
+        .iter()
+        .filter(|m| m.is_tool_call())
+        .map(|m| m.id.clone().unwrap())
+        .collect();
+    let writes = checkpoints.logged_writes(&session);
+    let logged: Vec<(&str, &str, Option<&str>, bool)> = writes
+        .iter()
+        .map(|w| {
+            (
+                w.message.as_str(),
+                w.call.as_str(),
+                w.within.as_deref(),
+                w.after.is_some(),
+            )
+        })
+        .collect();
+    let (first, second) = (callers[0].as_str(), callers[1].as_str());
+    let mut in_first: Vec<&str> = logged[..2].iter().map(|w| w.1).collect();
+    in_first.sort();
+    assert_eq!(in_first, ["c1", "c2"]);
+    assert!(
+        logged[..2].iter().all(|w| w.0 == first && w.3),
+        "{logged:?}"
+    );
+    // The patch that found nothing left no end (the thread renames its repeated call id); the
+    // subagent's call id says nothing of whose it is.
+    let mut rest = logged[2..].to_vec();
+    rest.sort_by_key(|w| w.2);
+    assert_eq!(
+        rest,
+        [
+            (second, "c1_2", None, false),
+            (second, "c1", Some("d1"), true),
+        ]
+    );
+
+    let plan = checkpoints.plan_put_back(&writes);
+    checkpoints
+        .put_back(&session, Path::new("C:/no-home"), &plan)
+        .unwrap();
+    assert_eq!(text("a.txt").as_deref(), Some("one two"));
+    assert_eq!(text("new/b.txt"), None);
+    // The log goes with the thread.
+    h.runtime.delete_session(&session).await.unwrap();
+    assert!(checkpoints.logged_writes(&session).is_empty());
+}
+
 #[tokio::test]
 async fn rollback_without_checkpoints_says_how_to_enable_them() {
     let h = harness(vec![]).await;

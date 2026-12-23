@@ -25,6 +25,8 @@ use crate::model::{AppModel, CoreBackend, Selection};
 use crate::testing::headless_app;
 use crate::thread::model::RowKind;
 
+mod edit;
+
 /// Answers every chat request with `reply-<n>`; the first one only once the test releases it.
 struct Replies {
     count: AtomicUsize,

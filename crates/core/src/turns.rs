@@ -28,6 +28,7 @@
 //! A prompt leaves the queue in one command of the session's actor, into one of these, so it is
 //! never sent twice; until then it stays there, so a turn that ends or fails loses none.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -37,16 +38,21 @@ use athena_runtime::session_actor::Promoted;
 use athena_llm::conversation::message::{Message, MessageErrorKind};
 use athena_runtime::{ProviderConfig, RuntimeEvent, TurnOptions, TurnStatus};
 use athena_store::SessionRecord;
+use athena_tools::checkpoints::edits::PutBack;
 use serde::{Deserialize, Serialize};
 use tokio::sync::oneshot;
 
 use crate::Core;
+use crate::cuts::{Held, same_messages};
 use crate::events::CoreEvent;
 use crate::stream::TurnStream;
 use crate::transcript::{self, PersistedTurn};
 
 /// How often a running turn tells the front end it is still running.
 const HEARTBEAT: Duration = Duration::from_secs(5);
+
+/// How long a prompt waits for a cut of its session to be settled (files put back take a moment).
+const CUT_WAIT: Duration = Duration::from_secs(60);
 
 /// A prompt to run in a session. Queued, it is kept as JSON under these (the page's) names.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -163,6 +169,12 @@ pub struct TurnEnd {
     /// The end of a `/compact` ([`Core::compact_session`]), not of a prompt's turn: it has no reply
     /// and names no rows, and the stored conversation was rewritten.
     pub compaction: bool,
+    /// The turn cut the conversation (a retry, an edited message) and ended before its prompt was
+    /// stored: the conversation, and the files an edit had put back, are as they were before the
+    /// cut. It names no rows.
+    pub restored: bool,
+    /// With `restored`: the files that did not get the agent's changes back ([`files_left`]).
+    pub files_left: Vec<PathBuf>,
 }
 
 /// The settings a turn of a session runs with (the front end's Settings).
@@ -238,6 +250,55 @@ impl TurnHooks for NoHooks {
     }
 }
 
+/// A cut of a conversation before a prompt, from before anything is changed until the prompt is
+/// stored: what puts it back when the prompt's turn never gets going.
+pub(crate) struct Cut {
+    before: Vec<Message>,
+    /// How many of them stay.
+    keep: usize,
+    /// The messages the cut left, as they are stored after it (`None`: not cut yet). Not a prefix
+    /// of `before` when the cut took a compaction with it: that brings back what it had
+    /// summarized and drops its copies.
+    kept: Option<Vec<Message>>,
+    /// The files an edited message's sending put back ([`Core::edit_prompt`]).
+    pub(crate) files: PutBack,
+    /// The same on disk, should the app close meanwhile, and the hold on the session.
+    held: Held,
+}
+
+impl Cut {
+    /// Nothing was changed after all.
+    pub(crate) fn drop_unused(self) {
+        self.held.done();
+    }
+}
+
+/// What became of a cut that was to be undone.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Undone {
+    /// The conversation is as it was; the files that did not get the agent's changes back.
+    Back(Vec<PathBuf>),
+    /// Nothing was put back: nothing was dropped, or the session went on since.
+    Not,
+    /// The store could not be read or written. What the cut took is still set aside, and is put
+    /// back when a core starts ([`Core::start`]).
+    Later,
+}
+
+/// The files that did not get the agent's changes back when a cut was undone, as a sentence.
+pub fn files_left(files: &[PathBuf]) -> Option<String> {
+    let names: Vec<String> = files
+        .iter()
+        .map(|f| athena_tools::display_path(f))
+        .collect();
+    (!names.is_empty()).then(|| {
+        format!(
+            "Not given the agent's changes back (changed by something else, or not writable): {}.",
+            names.join(", ")
+        )
+    })
+}
+
 /// What the loop needs to title a new session after its first turn.
 struct Titling {
     model: Option<(ProviderConfig, String, Option<String>)>,
@@ -253,14 +314,19 @@ impl Core {
         turn: SubmitTurn,
         hooks: Arc<dyn TurnHooks>,
     ) -> Result<Submitted, SubmitError> {
-        // The user is back: a queue that waited after a Stop runs again.
-        if !turn.shown
-            && let Some(handle) = self.runtime.existing_session_handle(session_id)
+        if !turn.shown {
+            self.user_is_back(session_id);
+        }
+        self.submit_as_is(session_id, turn, hooks)
+    }
+
+    /// The user sends something: a queue that waited after a Stop runs again.
+    pub(crate) fn user_is_back(&self, session_id: &str) {
+        if let Some(handle) = self.runtime.existing_session_handle(session_id)
             && let Err(error) = handle.resume_queue()
         {
             tracing::warn!("resuming {session_id}'s queue: {error}");
         }
-        self.submit_as_is(session_id, turn, hooks)
     }
 
     /// [`Self::submit`] for a prompt the user is not sending now (a queued one's turn has come).
@@ -270,6 +336,19 @@ impl Core {
         turn: SubmitTurn,
         hooks: Arc<dyn TurnHooks>,
     ) -> Result<Submitted, SubmitError> {
+        self.submit_with(session_id, turn, None, hooks)
+    }
+
+    /// [`Self::submit_as_is`], with the cut it is to make when that is begun already
+    /// ([`Self::begin_cut`], and files put back for it): a refusal writes the agent's work back
+    /// into them, as it puts back the conversation.
+    pub(crate) fn submit_with(
+        self: &Arc<Self>,
+        session_id: &str,
+        turn: SubmitTurn,
+        cut: Option<Cut>,
+        hooks: Arc<dyn TurnHooks>,
+    ) -> Result<Submitted, SubmitError> {
         let id = session_id.to_string();
         let admission_id = turn
             .admission_id
@@ -277,40 +356,77 @@ impl Core {
             .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
         // A session the idle sweep archived is back in use: back in the sidebar too.
         self.reopened(&id);
-        if self.runtime.is_running(&id) {
+        let mut cut = cut;
+        let until = Instant::now() + CUT_WAIT;
+        while self.runtime.is_running(&id) || (cut.is_none() && self.cuts.is_held(&id)) {
             // A cut can't wait behind the turn: the front end stops it and sends again.
             if turn.truncate.is_some() {
-                return Err(SubmitError::Busy);
+                return Err(self.refused(&id, cut, 0, SubmitError::Busy));
             }
             // Anything else waits its turn.
             hooks.follow(&id);
             if let Some(admission_id) = self.enqueue_as(&id, turn.clone(), false, true, &*hooks) {
                 return Ok(Submitted::Queued { admission_id });
             }
-            // The turn ended in between: this prompt starts now.
+            // The turn ended in between: this prompt starts now. Not while a cut is being made or
+            // undone, though: started then, it would be on a conversation without the messages
+            // the undoing brings back, and so lose them.
+            if self.cuts.is_held(&id) {
+                if Instant::now() > until {
+                    return Err(SubmitError::Busy);
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
         }
         // A cut drops rows from the store before the turn can start; should the start then be
         // refused (the provider's daily quota, another window's turn, a provider that cannot be
         // built), the conversation is put back as it was, so a refusal changes nothing (CP8.4).
-        let before_cut = match turn.truncate {
-            Some(cut) => Some(self.cut(&id, cut)?),
-            None => None,
-        };
-        let started = self.start_submitted(&id, turn, admission_id, hooks);
-        if started.is_err()
-            && let Some((before, kept)) = before_cut
+        if cut.is_none()
+            && let Some(at) = turn.truncate
         {
-            self.undo_cut(&id, &before, kept);
+            cut = self.begin_truncate(&id, at)?;
         }
-        started
+        if let Some(begun) = &mut cut
+            && let Err(error) = self.make_cut(&id, begun)
+        {
+            return Err(self.refused(&id, cut, 0, error));
+        }
+        self.start_submitted(&id, turn, admission_id, &mut cut, hooks)
+            // The runtime may have stored the prompt before it refused.
+            .map_err(|error| self.refused(&id, cut, 1, error))
     }
 
-    /// [`Self::submit`] after its cut: the turn starts (or is refused).
+    /// The refusal of a prompt whose cut is undone with it; it says so when that could not be done
+    /// whole.
+    fn refused(&self, id: &str, cut: Option<Cut>, more: usize, error: SubmitError) -> SubmitError {
+        let Some(cut) = cut else {
+            return error;
+        };
+        let more = match self.undo_cut(id, cut, more) {
+            Undone::Back(files) => files_left(&files),
+            Undone::Not => None,
+            Undone::Later => Some(
+                "The thread's messages could not be put back now. They will be when Athena is \
+                 started again."
+                    .to_string(),
+            ),
+        };
+        match more {
+            Some(more) => {
+                SubmitError::Failed(format!("{}. {more}", error.message().trim_end_matches('.')))
+            }
+            None => error,
+        }
+    }
+
+    /// [`Self::submit`] after its cut: the turn starts (and takes `cut` with it, for a turn that
+    /// ends before its prompt is stored), or is refused.
     fn start_submitted(
         self: &Arc<Self>,
         session_id: &str,
         turn: SubmitTurn,
         admission_id: String,
+        cut: &mut Option<Cut>,
         hooks: Arc<dyn TurnHooks>,
     ) -> Result<Submitted, SubmitError> {
         let id = session_id.to_string();
@@ -392,6 +508,7 @@ impl Core {
             last_before,
             titling,
             compaction: false,
+            cut: cut.take(),
         };
         self.handle.spawn(run.run(running, gate));
         Ok(Submitted::Started { admission_id })
@@ -417,7 +534,7 @@ impl Core {
         hooks: Arc<dyn TurnHooks>,
     ) -> Result<String, SubmitError> {
         let id = session_id.to_string();
-        if self.runtime.is_running(&id) {
+        if self.runtime.is_running(&id) || self.cuts.is_held(&id) {
             return Err(SubmitError::Busy);
         }
         let record = self
@@ -462,6 +579,7 @@ impl Core {
             last_before: None,
             titling: None,
             compaction: true,
+            cut: None,
         };
         self.handle.spawn(run.run(running, None));
         Ok(admission_id)
@@ -493,41 +611,8 @@ impl Core {
         shown: RetryShown<'_>,
         hooks: Arc<dyn TurnHooks>,
     ) -> Result<Submitted, SubmitError> {
-        if self.runtime.is_running(session_id) {
-            return Err(SubmitError::Busy);
-        }
-        let messages = self
-            .runtime
-            .messages(session_id)
-            .map_err(|e| SubmitError::Failed(format!("{e:#}")))?;
-        let Some(prompt) = messages
-            .get(transcript::kept_before_row(user_row))
-            .filter(|m| transcript::is_typed(m))
-        else {
-            return Err(SubmitError::Invalid(
-                "That message is no longer in the thread.".to_string(),
-            ));
-        };
-        if !shown.is(prompt) {
-            return Err(SubmitError::Invalid(
-                "This thread changed since it was shown (compacted, or changed in another \
-                 window): nothing was deleted. Open it again, then retry."
-                    .to_string(),
-            ));
-        }
-        // The provider before the cut: `submit` resolves it only after cutting.
-        let record = self
-            .runtime
-            .store()
-            .session(session_id)
-            .ok()
-            .flatten()
-            .ok_or_else(|| SubmitError::Invalid(format!("Unknown session {session_id}")))?;
-        if hooks.settings(&record).provider.is_none() {
-            return Err(SubmitError::Failed(
-                "Nothing was changed: no provider is configured.".to_string(),
-            ));
-        }
+        let (messages, at) = self.sendable_again(session_id, user_row, shown, &*hooks)?;
+        let prompt = &messages[at];
         // What was typed: its `@file:` references (attached files) are read again, and the
         // runtime's "[Attached image: ...]" lines are not doubled (the images go as images).
         let text = athena_tools::references::typed_text(prompt)
@@ -546,57 +631,190 @@ impl Core {
         )
     }
 
-    /// Restore / edit / regenerate: drops that user turn and everything after it. Returns the
-    /// conversation as it was and how many of its messages were kept (for [`Self::undo_cut`]).
-    fn cut(&self, id: &str, cut: Truncate) -> Result<(Vec<Message>, usize), SubmitError> {
+    /// What can refuse a retry or an edited message, checked before anything is changed: the
+    /// session's messages and the prompt's place in them. Blocking.
+    pub(crate) fn sendable_again(
+        &self,
+        session_id: &str,
+        user_row: usize,
+        shown: RetryShown<'_>,
+        hooks: &dyn TurnHooks,
+    ) -> Result<(Vec<Message>, usize), SubmitError> {
+        let found = self.prompt_at(session_id, user_row, shown)?;
+        // The provider before the cut: `submit` resolves it only after cutting.
+        let record = self
+            .runtime
+            .store()
+            .session(session_id)
+            .ok()
+            .flatten()
+            .ok_or_else(|| SubmitError::Invalid(format!("Unknown session {session_id}")))?;
+        if hooks.settings(&record).provider.is_none() {
+            return Err(SubmitError::Failed(
+                "Nothing was changed: no provider is configured.".to_string(),
+            ));
+        }
+        Ok(found)
+    }
+
+    /// The session's messages and the place in them of the prompt shown at `user_row`, while no
+    /// turn runs. Blocking.
+    pub(crate) fn prompt_at(
+        &self,
+        session_id: &str,
+        user_row: usize,
+        shown: RetryShown<'_>,
+    ) -> Result<(Vec<Message>, usize), SubmitError> {
+        if self.runtime.is_running(session_id) {
+            return Err(SubmitError::Busy);
+        }
+        let messages = self
+            .runtime
+            .messages(session_id)
+            .map_err(|e| SubmitError::Failed(format!("{e:#}")))?;
+        let at = transcript::kept_before_row(user_row);
+        let Some(prompt) = messages.get(at).filter(|m| transcript::is_typed(m)) else {
+            return Err(SubmitError::Invalid(
+                "That message is no longer in the thread.".to_string(),
+            ));
+        };
+        if !shown.is(prompt) {
+            return Err(SubmitError::Invalid(
+                "This thread changed since it was shown (compacted, or changed in another \
+                 window): nothing was deleted. Open it again, then retry."
+                    .to_string(),
+            ));
+        }
+        Ok((messages, at))
+    }
+
+    /// Restore / edit / regenerate: that user turn and everything after it are to go. `None` when
+    /// nothing is named.
+    fn begin_truncate(&self, id: &str, at: Truncate) -> Result<Option<Cut>, SubmitError> {
         let messages = self
             .runtime
             .messages(id)
             .map_err(|e| SubmitError::Failed(format!("{e:#}")))?;
-        let keep = match cut {
-            Truncate::BeforeRow(row) => Some(transcript::kept_before_row(row).min(messages.len())),
+        let keep = match at {
+            Truncate::BeforeRow(row) => transcript::kept_before_row(row).min(messages.len()),
             Truncate::BeforeUserMessage(ordinal) => {
-                Some(transcript::user_turn_index(&messages, ordinal).unwrap_or(messages.len()))
+                transcript::user_turn_index(&messages, ordinal).unwrap_or(messages.len())
             }
-            Truncate::Nothing => None,
+            Truncate::Nothing => return Ok(None),
         };
-        let Some(keep) = keep else {
-            let kept = messages.len();
-            return Ok((messages, kept));
-        };
-        let kept = self
-            .runtime
-            .rewind(id, keep)
-            .map_err(|e| SubmitError::Failed(format!("{e:#}")))?
-            .len();
-        Ok((messages, kept))
+        self.begin_cut(id, messages, keep).map(Some)
     }
 
-    /// Puts back the conversation a cut dropped, when the turn after it could not start. Only
-    /// while nothing else wrote to the session since the cut (no turn runs, and it holds what the
-    /// cut kept, or that and the refused prompt): another window's rows are never overwritten.
-    fn undo_cut(&self, id: &str, before: &[Message], kept: usize) {
-        if before.len() <= kept || self.runtime.is_running(id) {
-            return;
+    /// Begins a cut of the session's `messages` to the first `keep`: they are set aside on disk,
+    /// and no other prompt starts in the session until the cut is settled. Nothing is changed yet.
+    pub(crate) fn begin_cut(
+        &self,
+        id: &str,
+        messages: Vec<Message>,
+        keep: usize,
+    ) -> Result<Cut, SubmitError> {
+        let log = self.runtime.checkpoints().log_place(id);
+        let held = self.cuts.hold(id, keep, log, &messages)?;
+        Ok(Cut {
+            before: messages,
+            keep,
+            kept: None,
+            files: PutBack::default(),
+            held,
+        })
+    }
+
+    /// Makes the cut: only what was set aside is deleted.
+    pub(crate) fn make_cut(&self, id: &str, cut: &mut Cut) -> Result<(), SubmitError> {
+        let failed = |e: anyhow::Error| SubmitError::Failed(format!("{e:#}"));
+        let now = self.runtime.messages(id).map_err(failed)?;
+        if !same_messages(&now, &cut.before) {
+            return Err(SubmitError::Invalid(
+                "This thread changed in another window just now: nothing was deleted. Open it \
+                 again, then send."
+                    .to_string(),
+            ));
         }
-        let now = match self.runtime.messages(id) {
-            Ok(now) => now,
-            Err(error) => {
-                tracing::warn!("{id}: the cut before a refused turn could not be undone: {error:#}");
-                return;
+        cut.kept = Some(self.runtime.rewind(id, cut.keep).map_err(failed)?);
+        Ok(())
+    }
+
+    /// Puts back the conversation a cut dropped, and the agent's work in the files, when the turn
+    /// after it never got going. Only while nothing else wrote to the session since the cut (no
+    /// turn runs, and it holds what the cut kept, and at most `more` messages after it: the
+    /// refused prompt): another window's rows are never overwritten. When the conversation is not
+    /// put back the files are left as well: they fit the cut one.
+    pub(crate) fn undo_cut(&self, id: &str, cut: Cut, more: usize) -> Undone {
+        let kept = match &cut.kept {
+            Some(kept) if self.runtime.is_running(id) => {
+                tracing::warn!("{id}: a turn runs; the cut to {} is not undone", kept.len());
+                cut.held.done();
+                return Undone::Not;
+            }
+            Some(kept) if kept.len() < cut.before.len() => kept,
+            // Nothing was dropped: only files may have been put back.
+            _ => {
+                let left = self.undo_files(id, &cut.files);
+                let undone = !cut.files.is_empty();
+                cut.held.done();
+                return match undone {
+                    true => Undone::Back(left),
+                    false => Undone::Not,
+                };
             }
         };
-        if now.len() > kept + 1 || now.iter().zip(before).take(kept).any(|(a, b)| a.id != b.id) {
+        let later = |error: anyhow::Error| {
+            tracing::warn!("{id}: the cut before a refused turn could not be undone: {error:#}");
+            Undone::Later
+        };
+        let now = match self.runtime.messages(id) {
+            Ok(now) => now,
+            Err(error) => return later(error),
+        };
+        let as_cut = (kept.len()..=kept.len() + more).contains(&now.len())
+            && same_messages(&now[..kept.len()], kept);
+        if !as_cut {
             tracing::warn!("{id}: the conversation changed after the cut; it is not put back");
-            return;
+            cut.held.done();
+            return Undone::Not;
         }
-        match self.runtime.store().replace_messages(id, before) {
-            // The open conversation reloads from the store at its next read.
-            Ok(()) => drop(self.runtime.messages(id)),
-            Err(error) => {
-                tracing::warn!("{id}: the cut before a refused turn could not be undone: {error:#}")
+        if let Err(error) = self.runtime.store().replace_messages(id, &cut.before) {
+            return later(error);
+        }
+        self.runtime.checkpoints().log_cut_undone(id);
+        // The open conversation reloads from the store at its next read.
+        drop(self.runtime.messages(id));
+        let left = self.undo_files(id, &cut.files);
+        cut.held.done();
+        Undone::Back(left)
+    }
+
+    /// A turn ended whose prompt a cut was made for: undone when the prompt was never stored.
+    /// Blocking.
+    fn settle_cut(&self, id: &str, cut: Cut) -> Undone {
+        match self.runtime.messages(id) {
+            Ok(stored)
+                if cut
+                    .kept
+                    .as_ref()
+                    .is_some_and(|kept| stored.len() != kept.len()) =>
+            {
+                cut.held.done();
+                Undone::Not
             }
+            // As it was cut, or not to be read (which undoing finds out as well).
+            _ => self.undo_cut(id, cut, 0),
         }
+    }
+
+    /// Writes the agent's work back into the files an edited message's sending had put back;
+    /// returns the ones that did not take it.
+    fn undo_files(&self, id: &str, files: &PutBack) -> Vec<PathBuf> {
+        let left = self.runtime.checkpoints().undo_put_back(files);
+        for path in &left {
+            tracing::warn!("{id}: {} was left as it is", path.display());
+        }
+        left
     }
 
     /// An untitled session takes its first message's first line as its title until the title
@@ -975,7 +1193,7 @@ fn from_queue(item: &serde_json::Value) -> Option<SubmitTurn> {
 
 /// The images a stored prompt carried, as the bytes the runtime takes (an image whose data does
 /// not decode is left out).
-fn prompt_images(message: &athena_llm::conversation::message::Message) -> Vec<Vec<u8>> {
+pub(crate) fn prompt_images(message: &athena_llm::conversation::message::Message) -> Vec<Vec<u8>> {
     use base64::Engine as _;
     use athena_llm::conversation::message::MessageContent;
     message
@@ -1006,6 +1224,8 @@ struct TurnRun {
     /// A `/compact` ([`Core::compact_session`]), not a prompt: its status lines say so, and it
     /// names no rows (the conversation it rewrote holds no prompt or reply of its own).
     compaction: bool,
+    /// The cut made for this turn's prompt, until the prompt is stored.
+    cut: Option<Cut>,
 }
 
 impl TurnRun {
@@ -1035,6 +1255,18 @@ impl TurnRun {
         }
     }
 
+    /// [`Core::settle_cut`] from the loop, before the session is settled: a prompt sent meanwhile
+    /// waits for it.
+    async fn settle_cut(&mut self) -> Undone {
+        let Some(cut) = self.cut.take() else {
+            return Undone::Not;
+        };
+        let id = self.session_id.clone();
+        self.blocking(move |core, _| core.settle_cut(&id, cut))
+            .await
+            .unwrap_or(Undone::Later)
+    }
+
     async fn run(mut self, mut turn: athena_runtime::Turn, gate: Option<oneshot::Receiver<()>>) {
         if let Some(gate) = gate {
             let _ = gate.await;
@@ -1045,6 +1277,11 @@ impl TurnRun {
         } else {
             TurnStream::new(&id)
         };
+        if self.cut.is_some() {
+            self.core.publish(CoreEvent::ThreadCut {
+                session_id: id.clone(),
+            });
+        }
         // TurnStarted first: for a queued prompt it names the admission (the page turns that
         // queue card into the user's bubble), before the hook's session state (whose queue no
         // longer lists the prompt).
@@ -1076,6 +1313,7 @@ impl TurnRun {
                 }
             };
             let Some(event) = event else {
+                self.settle_cut().await;
                 break self.settle().await;
             };
             match event {
@@ -1172,7 +1410,11 @@ impl TurnRun {
                 RuntimeEvent::TurnFinished(status) => {
                     // A Stop during the wait drops it without a word.
                     self.core.retries.note(&id, &RetryEvent::Over);
-                    let end = self.ending(status, &stream).await;
+                    // A prompt that needs preparing (images, a web page, the index) is stored by
+                    // the turn itself: one that failed or was stopped before that has cut the
+                    // conversation for nothing.
+                    let undone = self.settle_cut().await;
+                    let end = self.ending(status, &stream, undone).await;
                     self.core.publish(CoreEvent::TurnEnded {
                         session_id: id.clone(),
                         status: end.status.clone(),
@@ -1212,7 +1454,11 @@ impl TurnRun {
 
     /// The finished turn as the user sees it: a provider error from the last message counts as
     /// a failure, with the provider and model that failed.
-    async fn ending(&self, status: TurnStatus, stream: &TurnStream) -> TurnEnd {
+    async fn ending(&self, status: TurnStatus, stream: &TurnStream, undone: Undone) -> TurnEnd {
+        let (restored, files_left) = match undone {
+            Undone::Back(left) => (true, left),
+            Undone::Not | Undone::Later => (false, Vec::new()),
+        };
         let (mut outcome, mut error) = match &status {
             TurnStatus::Completed => (Outcome::Complete, None),
             TurnStatus::Cancelled => (Outcome::Interrupted, None),
@@ -1263,7 +1509,9 @@ impl TurnRun {
             text,
             partial,
             compaction: self.compaction,
-            persisted: if self.compaction {
+            restored,
+            files_left,
+            persisted: if self.compaction || restored {
                 transcript::persisted_turn(&stored, stored.len())
             } else {
                 let last_before = self.last_before.as_deref();

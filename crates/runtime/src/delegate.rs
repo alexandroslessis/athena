@@ -24,6 +24,7 @@ use athena_store::Store;
 use athena_tools::{
     ClarifyOutcome, ClarifyRequest, ProcessNotice, SessionTools, UserBridge,
     approval::{ApprovalChoice, CommandApproval},
+    checkpoints::edits::EditOrigin,
 };
 use rmcp::model::{CallToolRequestParams, CallToolResult, ContentBlock, ErrorData, Role, Tool};
 use serde_json::{Value, json};
@@ -115,11 +116,19 @@ impl ToolProvider<TurnSession> for DelegatingTools {
         if call.name.starts_with("mcp__") {
             return Ok(call_mcp(&self.delegator.mcp, &self.inner, call).await);
         }
+        let origin = edit_origin(session, request_id);
         if call.name != "delegate_task" {
-            return self.inner.call(session, request_id, call, emit).await;
+            return self.inner.call_from(origin, request_id, call, emit).await;
         }
         let args = Value::Object(call.arguments.unwrap_or_default());
-        let result = self.delegator.delegate(&args, request_id, emit).await;
+        let origin = origin.map(|origin| EditOrigin {
+            within: Some(request_id.to_string()),
+            ..origin
+        });
+        let result = self
+            .delegator
+            .delegate(&args, request_id, origin, emit)
+            .await;
         let failed = result.get("success") == Some(&Value::Bool(false));
         let text = serde_json::to_string(&result).unwrap_or_default();
         Ok(if failed {
@@ -128,6 +137,22 @@ impl ToolProvider<TurnSession> for DelegatingTools {
             CallToolResult::success(vec![ContentBlock::text(text)])
         })
     }
+}
+
+/// The message of the thread that holds the call, for the log of the files it writes
+/// (`athena_tools::checkpoints::edits`).
+fn edit_origin(session: &TurnSession, request_id: &str) -> Option<EditOrigin> {
+    let message = session.conversation.messages().iter().rev().find(|m| {
+        m.content
+            .iter()
+            .filter_map(MessageContent::as_tool_request)
+            .any(|request| request.id == request_id)
+    })?;
+    Some(EditOrigin {
+        session: session.id.clone(),
+        message: message.id.clone()?,
+        within: None,
+    })
 }
 
 /// Calls an MCP tool. What a server returns is text the user didn't write, so the session is
@@ -224,6 +249,8 @@ struct ChildTask<'a> {
     goal: &'a str,
     context: Option<&'a str>,
     delegation_id: &'a str,
+    /// The message the child works for, for the files it writes; none for a `/bg`.
+    origin: Option<EditOrigin>,
 }
 
 /// `base` with `extra`'s fields over it (a subagent event's payload).
@@ -443,7 +470,14 @@ fn capped(summary: &str) -> String {
 impl Delegator {
     /// `delegate_task`: validates the tasks, runs one child per task in parallel, and returns
     /// `{"results": [...], "total_duration_seconds"}`.
-    pub async fn delegate(&self, args: &Value, request_id: &str, emit: &Emitter) -> Value {
+    /// `origin`: the call, for the log of the files the children write.
+    pub async fn delegate(
+        &self,
+        args: &Value,
+        request_id: &str,
+        origin: Option<EditOrigin>,
+        emit: &Emitter,
+    ) -> Value {
         // The legacy single-goal shape is accepted as a one-task batch.
         let tasks: Vec<Value> = match args.get("tasks") {
             Some(Value::Array(tasks)) => tasks.clone(),
@@ -500,6 +534,7 @@ impl Delegator {
         let runs = specs.into_iter().map(|(index, goal, context)| {
             let base_prompt = base_prompt.clone();
             let delegation_id = &delegation_id;
+            let origin = origin.clone();
             async move {
                 let task = ChildTask {
                     index,
@@ -507,6 +542,7 @@ impl Delegator {
                     goal: &goal,
                     context: context.as_deref(),
                     delegation_id,
+                    origin,
                 };
                 self.run_child(task, &base_prompt, request_id, emit).await
             }
@@ -536,6 +572,7 @@ impl Delegator {
             goal,
             context: None,
             delegation_id: task_id,
+            origin: None,
         };
         self.run_child(task, &base_prompt, task_id, emit).await
     }
@@ -553,6 +590,7 @@ impl Delegator {
             goal,
             context,
             delegation_id,
+            origin,
         } = task;
         let started = Instant::now();
         let subagent_id = format!(
@@ -573,6 +611,7 @@ impl Delegator {
             &scratch,
         ));
         tools.begin_turn();
+        tools.set_edit_origin(origin);
         // The child sees the skills of its parent's repository, wherever its shell goes.
         tools.inherit_project(&self.parent.tools);
         tools.set_vision(self.supports_vision);

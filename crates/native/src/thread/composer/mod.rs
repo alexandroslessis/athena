@@ -4,6 +4,9 @@
 //! the footer, the queue above it); [`data`] has the parts with no GPUI in them (the modes, the
 //! efforts, the model list and its filter, the queue, the drafts kept in `native-ui.json`).
 //!
+//! The same model and view are the editor of a sent message, in place in the thread
+//! ([`editor`], CP11.17).
+//!
 //! t3code: `apps/web/src/components/chat/ChatComposer.tsx` and `Composer*`; references and the
 //! parts left out are named in [`view`]'s header. Later checkpoints add `@` mentions, the `/`
 //! menu and attachments (CP5.2) and the approval and question panels (CP5.3).
@@ -12,6 +15,7 @@ pub mod ask;
 pub mod attach;
 pub mod data;
 pub mod drop;
+pub mod editor;
 pub mod mention;
 pub mod model;
 pub mod panel;

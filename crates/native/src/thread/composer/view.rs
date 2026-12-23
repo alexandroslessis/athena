@@ -42,6 +42,9 @@
 //! loads nothing; one copied here carries its chips on the clipboard beside the text. A click on a
 //! chip opens the skill in the right panel ([`crate::thread::OpenSkillInPanel`]).
 //!
+//! **A sent message's editor** (CP11.17) is this view over a model whose target is that message: the
+//! same input, menus, chips and strip in a card of its own ([`super::editor`]).
+//!
 //! Not copied: the speech button and the context row under the card (the checkout and the branch:
 //! the branch is in the header and the thread details card, CP11.1), the stash menu. The context
 //! meter is not here: it moved to the
@@ -56,11 +59,11 @@ use std::rc::Rc;
 
 use crate::design::a11y::AccessibleExt as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, ClickEvent, ClipboardEntry, Context, ElementId, Entity,
-    EntityInputHandler as _, EventEmitter, FocusHandle, Focusable, FontWeight,
-    ImageFormat, InteractiveElement as _, IntoElement, MouseDownEvent, ParentElement as _, Pixels,
-    Point, Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Task, Window,
+    AnyElement, App, AppContext as _, Bounds, ClickEvent, ClipboardEntry, Context, ElementId,
+    Entity, EntityInputHandler as _, EventEmitter, FocusHandle, Focusable, FontWeight, ImageFormat,
+    InteractiveElement as _, IntoElement, MouseDownEvent, ParentElement as _, Pixels, Point,
+    Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
+    Task, Window,
     assets::IconName,
     base,
     component::{
@@ -78,6 +81,7 @@ use gpui_kit::{
 
 use super::ask::Nav;
 use super::data::{EFFORTS, MODELS_SHOWN, Mode, ModelEntry, effort_label, sendable, visible_queue};
+use super::editor;
 use super::mention::{self, AppCommand, Chip, Trigger, Typed};
 use super::model::{Choices, ComposerEvent, ComposerModel};
 use super::strip;
@@ -87,7 +91,7 @@ use crate::design::{
     button::{Size, Variant, contrast, icon_button},
     icons::icon,
     toast::{Kind, ToastSpec},
-    tokens::{Color, Palette, radius, text},
+    tokens::{Color, Palette, TextSize, radius, text},
 };
 use crate::dev::ProbeExt as _;
 use crate::model::backend::AttachmentSource;
@@ -157,6 +161,7 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("up", PrevMode, Some(MODES_CONTEXT)),
         KeyBinding::new("right", NextMode, Some(MODES_CONTEXT)),
         KeyBinding::new("down", NextMode, Some(MODES_CONTEXT)),
+        KeyBinding::new("escape", editor::CancelEdit, Some(editor::CONTEXT)),
     ]);
 }
 
@@ -202,7 +207,7 @@ pub struct ComposerView {
     key: String,
     pub(super) input: Entity<TextareaState>,
     search: Entity<InputState>,
-    focus: FocusHandle,
+    pub(super) focus: FocusHandle,
     pub(super) menu: Option<Menu>,
     /// The menu that closed itself on a mouse-down outside it, and where that press went down:
     /// the click that the same press makes on the menu's chip must not open it again.
@@ -261,6 +266,11 @@ pub struct ComposerView {
     /// How far the card sits left of the centre, under the text column moved for the details
     /// card (CP8.10, `ThreadView::set_lane_shift`).
     lane_shift: f32,
+    /// Where a sent message's editor was last drawn in the window: its menu goes where there is
+    /// room.
+    pub(super) card: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// What had the keyboard in that editor when it was last drawn.
+    pub(super) keyboard: Option<FocusHandle>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -281,12 +291,19 @@ impl ComposerView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        // In a sent message's editor the thread scrolls, not the input, up to a taller limit.
+        let edits = model.read(cx).sent_message().is_some();
+        let (least, most, hint) = if edits {
+            (1, editor::MAX_ROWS, editor::PLACEHOLDER)
+        } else {
+            (MIN_ROWS, MAX_ROWS, PLACEHOLDER)
+        };
         let input = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .context_menu(false)
-                .auto_grow(MIN_ROWS, MAX_ROWS)
+                .auto_grow(least, most)
                 .submit_on_enter(true)
-                .placeholder(PLACEHOLDER)
+                .placeholder(hint)
         });
         let draft = draft.filter(|d| !d.text.is_empty());
         let seen_len = draft.as_ref().map_or(0, |d| d.text.len());
@@ -350,12 +367,17 @@ impl ComposerView {
             ask_shown_at: None,
             ask_focus: cx.focus_handle(),
             answer_input,
-            input_hint: PLACEHOLDER,
+            input_hint: hint,
             file_picker: real_file_picker(),
             lane_shift: 0.,
+            card: Rc::default(),
+            keyboard: None,
             _subscriptions: subscriptions,
         };
         view.focus_input(window, cx);
+        if edits {
+            view.begin_editor(window, cx);
+        }
         view.want_commands(cx);
         view
     }
@@ -962,7 +984,7 @@ impl ComposerView {
         }
     }
 
-    /// After an edit was sent or cancelled: the draft that was in the input comes back.
+    /// After a queued prompt's edit was sent or cancelled: the draft that was in the input comes back.
     fn restore_stash(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(stash) = self.stash.take() {
             self.set_typed(&stash, window, cx);
@@ -1250,6 +1272,9 @@ pub fn stop_colors(palette: &Palette) -> (Color, Color, Color) {
 
 impl Render for ComposerView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.model.read(cx).sent_message().is_some() {
+            return self.editor_card(window, cx);
+        }
         let (palette, dark) = {
             let theme = cx.design_theme();
             (theme.palette, theme.appearance.is_dark())
@@ -1276,9 +1301,8 @@ impl Render for ComposerView {
         let copy = self.copy_line(&palette, cx);
         let drawer = self.suggest_drawer(&palette, window, cx);
         let ask_panel = self.ask_panel(&palette, dark, cx);
-        let ghost = self.ghost_line(&palette, cx);
-        // Only for a hint: every key moves the text's end, and each move asks for another frame.
-        let measure = self.ghost_hint(cx).map(|_| self.measure_end(cx));
+        // A pixel larger than the messages (v0.5.1).
+        let input = self.input_box("composer-input", "Message", text::COMPOSER, &palette, cx);
 
         // The surface and its 1 px outline (`--chat-composer-outline`: white at 5% in the dark,
         // black at 8% in the light; the theme's foreground at those strengths, so another theme's
@@ -1341,80 +1365,7 @@ impl Render for ComposerView {
                     .text_size(text::SM.size())
                     .text_color(palette.foreground.hsla())
                     .children(strip)
-                    .child(
-                        div()
-                            .id("composer-input")
-                            .relative()
-                            .w_full()
-                            .capture_action(cx.listener(|this, _: &MoveUp, window, cx| {
-                                if this.suggest_key(Key::Up, window, cx) {
-                                    cx.stop_propagation();
-                                }
-                            }))
-                            .capture_action(cx.listener(|this, _: &MoveDown, window, cx| {
-                                if this.suggest_key(Key::Down, window, cx) {
-                                    cx.stop_propagation();
-                                }
-                            }))
-                            .capture_action(cx.listener(|this, enter: &Enter, window, cx| {
-                                // Enter picks; Shift+Enter and Ctrl+Enter are the input's.
-                                if !enter.secondary
-                                    && !enter.shift
-                                    && this.suggest_key(Key::Enter, window, cx)
-                                {
-                                    cx.stop_propagation();
-                                }
-                            }))
-                            // Tab accepts a suggestion; with none open it moves on, as in
-                            // every other control (the message box is not a focus trap).
-                            .capture_action(cx.listener(|this, _: &IndentInline, window, cx| {
-                                if !this.suggest_key(Key::Tab, window, cx) {
-                                    window.focus_next(cx);
-                                }
-                                cx.stop_propagation();
-                            }))
-                            .capture_action(cx.listener(|_, _: &OutdentInline, window, cx| {
-                                window.focus_prev(cx);
-                                cx.stop_propagation();
-                            }))
-                            .capture_action(cx.listener(|this, _: &Escape, window, cx| {
-                                if this.suggest_key(Key::Escape, window, cx) || this.escape_ask(window, cx) {
-                                    cx.stop_propagation();
-                                }
-                            }))
-                            .capture_action(cx.listener(|this, _: &Paste, _, cx| {
-                                if this.paste_attachments(cx) {
-                                    cx.stop_propagation();
-                                }
-                            }))
-                            .capture_action(cx.listener(|this, _: &Copy, _, cx| this.copy_chips(cx)))
-                            .capture_action(cx.listener(|this, _: &Cut, _, cx| this.copy_chips(cx)))
-                            .field_menu(&self.input)
-                            .child(
-                                Textarea::new(&self.input)
-                                    // The conversation's size, a pixel larger than the messages
-                                    // (v0.5.1): Kit's own `text_sm` would hold it at 14 px.
-                                    .text_size(text::COMPOSER.size())
-                                    .line_height(text::COMPOSER.line_height())
-                                    .aria_label("Message")
-                                    .token(strip::chip_element)
-                                    .on_token_click(|event, window, cx| {
-                                        if let Some(name) = Chip::skill_of_id(event.token().id()) {
-                                            let name = name.to_string();
-                                            window.dispatch_action(
-                                                Box::new(OpenSkillInPanel { name }),
-                                                cx,
-                                            );
-                                        }
-                                    })
-                                    .appearance(false)
-                                    .bordered(false),
-                            )
-                            // After the input, so that it reads the frame's own layout.
-                            .children(measure)
-                            .children(ghost)
-                            .probe(),
-                    ),
+                    .child(input),
             )
             .children(copy)
             .child(footer)
@@ -1452,12 +1403,101 @@ impl Render for ComposerView {
                     .child(card)
             )
             .probe()
+            .into_any_element()
     }
 }
 
 impl ComposerView {
+    /// The input with its keys: the menus' while one is open, a new line, a paste that attaches,
+    /// chips on the clipboard, and Escape for whatever is open over it.
+    pub(super) fn input_box(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        size: TextSize,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let ghost = self.ghost_line(palette, cx);
+        // Only for a hint: every key moves the text's end, and each move asks for another frame.
+        let measure = self.ghost_hint(cx).map(|_| self.measure_end(cx));
+        div()
+            .id(id)
+            .relative()
+            .w_full()
+            .capture_action(cx.listener(|this, _: &MoveUp, window, cx| {
+                if this.suggest_key(Key::Up, window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &MoveDown, window, cx| {
+                if this.suggest_key(Key::Down, window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(|this, enter: &Enter, window, cx| {
+                // Enter picks; Shift+Enter and Ctrl+Enter are the input's.
+                if !enter.secondary && !enter.shift && this.suggest_key(Key::Enter, window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            // Tab accepts a suggestion; with none open it moves on, as in every other control (the
+            // message box is not a focus trap).
+            .capture_action(cx.listener(|this, _: &IndentInline, window, cx| {
+                if !this.suggest_key(Key::Tab, window, cx) {
+                    window.focus_next(cx);
+                }
+                cx.stop_propagation();
+            }))
+            .capture_action(cx.listener(|_, _: &OutdentInline, window, cx| {
+                window.focus_prev(cx);
+                cx.stop_propagation();
+            }))
+            .capture_action(cx.listener(|this, _: &Escape, window, cx| {
+                if this.suggest_key(Key::Escape, window, cx)
+                    || this.escape_ask(window, cx)
+                    || this.escape_edit(cx)
+                {
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &Paste, _, cx| {
+                if this.paste_attachments(cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &Copy, _, cx| this.copy_chips(cx)))
+            .capture_action(cx.listener(|this, _: &Cut, _, cx| this.copy_chips(cx)))
+            .field_menu(&self.input)
+            .child(
+                Textarea::new(&self.input)
+                    // Kit's own `text_sm` would hold it at 14 px, whatever the conversation's size.
+                    .text_size(size.size())
+                    .line_height(size.line_height())
+                    .aria_label(label)
+                    .token(strip::chip_element)
+                    .on_token_click(|event, window, cx| {
+                        if let Some(name) = Chip::skill_of_id(event.token().id()) {
+                            let name = name.to_string();
+                            window.dispatch_action(Box::new(OpenSkillInPanel { name }), cx);
+                        }
+                    })
+                    .appearance(false)
+                    .bordered(false),
+            )
+            // After the input, so that it reads the frame's own layout.
+            .children(measure)
+            .children(ghost)
+            .probe()
+            .into_any_element()
+    }
+
     /// While a send copies files into the thread's folder: how far it is, and Stop.
-    fn copy_line(&self, palette: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn copy_line(
+        &self,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let copying = self.model.read(cx).copying()?.clone();
         let total = copying.total.max(1);
         let done = copying.watch.0.done().min(total);

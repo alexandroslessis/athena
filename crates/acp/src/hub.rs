@@ -265,7 +265,9 @@ impl Listener for Hub {
             | CoreEvent::CuratorFinished { .. }
             // The editor shows the tool call that read a skill; it has no row of its own for this.
             | CoreEvent::SteerDelivered { .. }
-            | CoreEvent::SkillsLoaded { .. } => false,
+            | CoreEvent::SkillsLoaded { .. }
+            // The editor that sent the prompt asked for the cut.
+            | CoreEvent::ThreadCut { .. } => false,
         }
     }
 }

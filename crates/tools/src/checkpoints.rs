@@ -18,6 +18,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::hints::{canonical, is_under};
 
+pub mod edits;
+
 const REFS_PREFIX: &str = "refs/athena";
 const GIT_TIMEOUT: Duration = Duration::from_secs(30);
 /// Directories with more files than this aren't snapshotted (`_MAX_FILES`).
@@ -995,15 +997,24 @@ fn isolated_git() -> std::process::Command {
 }
 
 /// Runs git with the timeout; stdout and stderr trimmed (NUL-separated output kept as is).
-fn run(mut command: std::process::Command) -> GitOutput {
+fn run(command: std::process::Command) -> GitOutput {
+    let (ok, out, err) = run_raw(command);
+    let out = String::from_utf8_lossy(&out).into_owned();
+    let out = if out.contains('\0') {
+        out
+    } else {
+        out.trim().to_string()
+    };
+    (ok, out, err)
+}
+
+/// Runs git with the timeout: whether it succeeded, its output byte for byte (a file's content),
+/// and its trimmed stderr.
+fn run_raw(mut command: std::process::Command) -> (bool, Vec<u8>, String) {
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(error) => {
-            return (
-                false,
-                String::new(),
-                format!("git could not start: {error}"),
-            );
+            return (false, Vec::new(), format!("git could not start: {error}"));
         }
     };
     let mut stdout = child.stdout.take().expect("piped stdout");
@@ -1032,24 +1043,17 @@ fn run(mut command: std::process::Command) -> GitOutput {
             }
         }
     };
-    let out = String::from_utf8_lossy(&out_reader.join().unwrap_or_default()).into_owned();
+    let out = out_reader.join().unwrap_or_default();
     let err = String::from_utf8_lossy(&err_reader.join().unwrap_or_default())
         .trim()
         .to_string();
     match status {
         None => (
             false,
-            String::new(),
+            Vec::new(),
             format!("git timed out after {}s", GIT_TIMEOUT.as_secs()),
         ),
-        Some(status) => {
-            let out = if out.contains('\0') {
-                out
-            } else {
-                out.trim().to_string()
-            };
-            (status.success(), out, err)
-        }
+        Some(status) => (status.success(), out, err),
     }
 }
 

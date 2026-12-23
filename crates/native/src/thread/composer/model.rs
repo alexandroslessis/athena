@@ -18,6 +18,10 @@
 //! core could not start comes back as [`ComposerEvent::Restore`]. `/compact` is ours too
 //! (`Backend::compact`): the core runs it as a turn, so it shows like one and needs no row here.
 //!
+//! The same model is the editor of a sent message ([`Target::Edit`], CP11.17, `model/edit.rs`): the
+//! text, the chips, the menus and the attachments are these, and a send goes to
+//! `Backend::edit_prompt` instead.
+//!
 //! The newest read wins: events bump a generation and a read that started before the newest
 //! event is read again, so a slow read cannot show a turn as idle after it started.
 //!
@@ -34,13 +38,18 @@ use athena_core::CoreEvent;
 use super::ask::{Answer, Asks, Request};
 use super::attach::{self, Attachment, MAX_ATTACHMENTS};
 use super::data::{
-    Controls, ModelChoices, Pick, Picks, QueueOp, QueuedItem, SendRequest, Sent, sendable,
+    Controls, ModelChoices, Pick, Picks, QueueOp, QueuedItem, SendRequest, Sent, SentMessage,
+    sendable,
 };
 use super::mention::{self, AppCommand, CommandOrigin, CommandSpec, Suggestion, Typed};
 use crate::model::Backend;
 use crate::model::backend::{AttachmentSource, CommandAnswer, CompletionScope};
 use crate::model::models::ModelList;
 use crate::thread::ThreadModel;
+
+mod edit;
+
+pub(crate) use edit::some_names;
 
 /// What the composer is for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -49,6 +58,9 @@ pub enum Target {
     Thread(String),
     /// A new thread in the project with this id (nothing is stored until the first send).
     Draft(String),
+    /// A sent message, edited where it stands in the thread. It has no footer of its own: the
+    /// model, the effort and the mode are the thread's.
+    Edit(SentMessage),
 }
 
 /// The model picker's list.
@@ -170,6 +182,8 @@ pub struct ComposerModel {
     responding: HashSet<String>,
     /// The copy the send on its way is making, and how much it has to copy.
     copying: Option<Copying>,
+    /// What only the editor of a sent message has.
+    edit: edit::Edit,
 }
 
 /// The files a send is copying into the thread's folder.
@@ -227,9 +241,11 @@ impl ComposerModel {
             asks: Asks::default(),
             responding: HashSet::new(),
             copying: None,
+            edit: Default::default(),
         };
         model.adopt_copy(cx);
         model.refresh(cx);
+        model.begin_sent(cx);
         model
     }
 
@@ -243,6 +259,7 @@ impl ComposerModel {
     pub fn session(&self) -> Option<&str> {
         match &self.target {
             Target::Thread(id) => Some(id),
+            Target::Edit(sent) => Some(&sent.session),
             Target::Draft(_) => None,
         }
     }
@@ -447,7 +464,7 @@ impl ComposerModel {
     /// Reads the controls again, in the background. One read at a time; an event during a read
     /// makes it read again when it lands.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
-        if self.reading.is_some() {
+        if self.reading.is_some() || matches!(self.target, Target::Edit(_)) {
             return;
         }
         let started = self.generation;
@@ -458,6 +475,7 @@ impl ComposerModel {
                 .background_spawn(async move {
                     match target {
                         Target::Thread(session) => backend.controls(&session),
+                        Target::Edit(sent) => backend.controls(&sent.session),
                         Target::Draft(_) => backend.draft_controls(),
                     }
                 })
@@ -718,6 +736,14 @@ impl ComposerModel {
     /// attached, while a send is on its way, or while an attachment is still being read.
     pub fn send(&mut self, typed: impl Into<Typed>, steer: bool, cx: &mut Context<Self>) {
         let original: Typed = typed.into();
+        if self.wait_for_sent(&original) {
+            return;
+        }
+        self.edit.agreed = None;
+        self.send_now(original, steer, cx);
+    }
+
+    fn send_now(&mut self, original: Typed, steer: bool, cx: &mut Context<Self>) {
         let empty = !sendable(&original.text) && self.attachments.is_empty();
         if self.sending || self.preparing > 0 || empty {
             return;
@@ -812,6 +838,7 @@ impl ComposerModel {
             Target::Thread(session) => {
                 self.dispatch(&session, request, Picks::default(), original, cx)
             }
+            Target::Edit(sent) => self.dispatch_edit(sent, request, original, cx),
             Target::Draft(project) => {
                 self.sending = true;
                 cx.notify();
@@ -866,6 +893,9 @@ impl ComposerModel {
         original: Typed,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.refused_in_edit(name, cx) {
+            return true;
+        }
         if let Some(app) = AppCommand::named(name) {
             if app == AppCommand::Compact {
                 self.compact(argument, original.text, cx);
@@ -898,6 +928,13 @@ impl ComposerModel {
             let _ = this.update(cx, |this, cx| {
                 this.sending = false;
                 match answered {
+                    // A message is replaced by a message: an answer is no turn.
+                    Ok(CommandAnswer::Output(text)) if this.sent_message().is_some() => {
+                        cx.emit(ComposerEvent::Problem {
+                            title: format!("/{name} sends no message"),
+                            why: text,
+                        });
+                    }
                     Ok(CommandAnswer::Output(text)) => {
                         this.show_answer(&typed.text, &text, cx);
                         cx.emit(ComposerEvent::Sent { text: original.text });
@@ -979,10 +1016,14 @@ impl ComposerModel {
 
     /// The catalog the `/` menu searches: the core's (once read), the reports and the app's.
     pub fn commands(&self) -> Vec<CommandSpec> {
-        match &self.catalog {
+        let mut all = match &self.catalog {
             Catalog::Ready(listed) => mention::merged(listed.clone()),
             _ => mention::merged(Vec::new()),
+        };
+        if self.sent_message().is_some() {
+            all.retain(|c| c.origin == CommandOrigin::Skill || !edit::only_answers(&c.name));
         }
+        all
     }
 
     /// Whether the core's commands are still being read.
@@ -1070,6 +1111,7 @@ impl ComposerModel {
         let backend = self.backend.clone();
         let scope = match &self.target {
             Target::Thread(id) => CompletionScope::Thread(id.clone()),
+            Target::Edit(sent) => CompletionScope::Thread(sent.session.clone()),
             Target::Draft(project) => CompletionScope::Project(project.clone()),
         };
         let asked = word.to_string();
@@ -1164,12 +1206,10 @@ impl ComposerModel {
                 for prepared in read {
                     match prepared {
                         Ok(prepared) => this.take_prepared(prepared, cx),
-                        Err(refusal) => cx.emit(ComposerEvent::Problem {
-                            title: "Could not attach".into(),
-                            why: refusal.0,
-                        }),
+                        Err(refusal) => this.not_attached(refusal, cx),
                     }
                 }
+                this.send_waiting(cx);
                 cx.notify();
             });
         })
@@ -1191,6 +1231,10 @@ impl ComposerModel {
             });
             return;
         }
+        self.keep(prepared);
+    }
+
+    fn keep(&mut self, prepared: attach::Prepared) {
         self.next_attachment += 1;
         let attachment = prepared.into_attachment(self.next_attachment);
         self.keep_thumb(&attachment);
@@ -1228,7 +1272,7 @@ impl ComposerModel {
     }
 
     /// The images of the attachments as the thread's row shows them.
-    fn row_images(attachments: &[Attachment]) -> Vec<crate::thread::data::Attachment> {
+    pub(crate) fn row_images(attachments: &[Attachment]) -> Vec<crate::thread::data::Attachment> {
         attachments
             .iter()
             .filter(|a| a.kind == attach::Kind::Image)
@@ -1243,7 +1287,7 @@ impl ComposerModel {
     }
 
     /// The other files of the attachments as the thread's row shows them.
-    fn row_files(attachments: &[Attachment]) -> Vec<crate::thread::data::FileChip> {
+    pub(crate) fn row_files(attachments: &[Attachment]) -> Vec<crate::thread::data::FileChip> {
         attachments
             .iter()
             .filter(|a| a.kind == attach::Kind::File)
@@ -1591,6 +1635,8 @@ impl ComposerModel {
                             },
                         ),
                         Target::Draft(_) => backend.set_default_model(&provider, &model),
+                        // Its editor has no footer to pick in.
+                        Target::Edit(_) => Ok(()),
                     }
                 })
                 .await;
@@ -1618,6 +1664,7 @@ impl ComposerModel {
         let effort = effort.map(str::to_string);
         match self.target.clone() {
             Target::Draft(_) => self.picks.effort = Some(effort),
+            Target::Edit(_) => {}
             Target::Thread(session) => self.apply_pick(session, Pick::Effort(effort), cx),
         }
     }
@@ -1629,6 +1676,7 @@ impl ComposerModel {
         cx.notify();
         match self.target.clone() {
             Target::Draft(_) => self.picks.mode = Some(mode),
+            Target::Edit(_) => {}
             Target::Thread(session) => self.apply_pick(session, Pick::Mode(mode), cx),
         }
     }

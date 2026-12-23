@@ -41,7 +41,7 @@ fn long_reply(i: usize) -> String {
         .join("\n\n")
 }
 
-fn user_item(text: &str, row: usize) -> HistoryItem {
+pub(super) fn user_item(text: &str, row: usize) -> HistoryItem {
     HistoryItem::User {
         text: text.into(),
         images: Vec::new(),
@@ -52,7 +52,7 @@ fn user_item(text: &str, row: usize) -> HistoryItem {
     }
 }
 
-fn reply_item(text: &str) -> HistoryItem {
+pub(super) fn reply_item(text: &str) -> HistoryItem {
     HistoryItem::Assistant {
         text: text.into(),
         at_ms: NOW_MS,

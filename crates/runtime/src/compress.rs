@@ -954,6 +954,13 @@ fn hidden(message: &Message) -> Message {
     hidden
 }
 
+/// Cuts the conversation to its first `keep` messages. Cut past a compaction's handoff, the turns
+/// it summarized come back ([`undo`]), so what is left is not always the first `keep` as they were.
+pub fn cut(conversation: &mut Conversation, keep: usize) {
+    conversation.messages_mut().truncate(keep);
+    undo(conversation);
+}
+
 /// After a rewind that cut off the handoff: the messages it summarized are the model's again,
 /// its stub copies and notices go. `false` when the conversation still has its handoff (or
 /// was never compacted).

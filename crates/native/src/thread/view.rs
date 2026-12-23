@@ -59,12 +59,13 @@ use gpui_kit::{
 };
 
 use super::cards;
-use super::composer::ComposerView;
 use super::composer::attach::format_size;
+use super::composer::{ComposerModel, ComposerView, ComposerViewEvent, Target};
 use super::data::{FileChip, reasoning_label};
 use super::edge::{self, ICON_BOX, ICON_GAP};
 use super::find::{self, FindBar, FindBarEvent};
 use super::markdown;
+use super::model::editing::UnsentEdit;
 use super::model::{Body, FOLD_LINES, Row, RowKind, ThreadModel, ThreadPhase, Thumb, folds};
 use super::navigator as nav;
 use super::scroller::Timeline;
@@ -100,6 +101,8 @@ pub struct TimelinePane {
     model: Entity<ThreadModel>,
     /// The text column's place (`ThreadView::set_lane_shift`).
     shift: f32,
+    /// The editor of the sent message being edited: drawn in the place of its row.
+    editor: Option<Entity<ComposerView>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -115,6 +118,7 @@ impl TimelinePane {
         Self {
             model,
             shift: 0.,
+            editor: None,
             _subscriptions: subscriptions,
         }
     }
@@ -128,6 +132,7 @@ impl Render for TimelinePane {
         let scroller = model.scroller().clone();
         let rows = self.model.clone();
         let shift = self.shift;
+        let editor = self.editor.clone();
         // While the find bar is open (CP10.7) it covers the timeline's top: the first row starts
         // below it and a match scrolled into view stops below it.
         let clearance = if model.find_state().is_open() {
@@ -136,7 +141,7 @@ impl Render for TimelinePane {
             0.
         };
         Timeline::new("timeline-list", scroller, move |ix, window, cx| {
-            render_row(&rows, ix, shift, window, cx)
+            render_row(&rows, ix, shift, editor.as_ref(), window, cx)
         })
         .rows(ROW_PAD, crate::design::tokens::scale::space(ROW_GAP))
         .insets(TOP_INSET.max(clearance), 24.)
@@ -166,6 +171,15 @@ pub struct ThreadView {
     lane_shift: f32,
     /// The find bar (`Ctrl+F`, CP10.7), made the first time it opens and kept (its query stays).
     find_bar: Option<Entity<FindBar>>,
+    /// The editor of the sent message being edited (CP11.17), for as long as the model has one.
+    editor: Option<MessageEditor>,
+}
+
+/// The view that edits a sent message, made for one [`super::model::editing::Editing`] (its `id`).
+struct MessageEditor {
+    id: u64,
+    view: Entity<ComposerView>,
+    _subscriptions: [Subscription; 2],
 }
 
 impl Focusable for ThreadView {
@@ -179,13 +193,14 @@ impl ThreadView {
     pub fn new(
         model: Entity<ThreadModel>,
         composer: Option<Entity<ComposerView>>,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let scroller = model.read(cx).scroller().clone();
         let subscriptions = vec![
-            cx.observe(&model, |this, _, cx| {
+            cx.observe_in(&model, window, |this, _, window, cx| {
                 this.tick(cx);
+                this.sync_editor(window, cx);
                 cx.notify();
             }),
             // The list notifies on every scroll: redraw (the jump button) and load older rows
@@ -212,7 +227,7 @@ impl ThreadView {
         if let Some(composer) = &composer {
             composer.update(cx, |c, cx| c.set_lane_shift(0., cx));
         }
-        Self {
+        let mut view = Self {
             model,
             focus,
             composer,
@@ -224,8 +239,92 @@ impl ThreadView {
             ticker: None,
             lane_shift: 0.,
             find_bar: None,
+            editor: None,
         }
-        .ticking_from_the_start(cx)
+        .ticking_from_the_start(cx);
+        view.sync_editor(window, cx);
+        view
+    }
+
+    /// Makes the editor of the message the model says is edited, or drops it when the edit is over.
+    /// It is kept, with what was written in it, while its new turn has yet to store its prompt: the
+    /// model may give the edit back.
+    fn sync_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let model = self.model.read(cx);
+        let (editing, drawn) = (model.editing().cloned(), model.editing_ix().is_some());
+        if let Some(editor) = &self.editor {
+            // It leaves the screen with the keyboard in it: the message box has it next.
+            if !drawn && editor.view.read(cx).has_focus(window, cx) {
+                match &self.composer {
+                    Some(composer) => composer.read(cx).input().clone().update(cx, |input, cx| {
+                        input.focus(window, cx);
+                    }),
+                    None => window.focus(&self.focus, cx),
+                }
+            }
+        }
+        if editing.as_ref().map(|e| e.id) == self.editor.as_ref().map(|e| e.id) {
+            return;
+        }
+        self.editor = editing.map(|editing| {
+            let (thread, backend) = (self.model.clone(), self.model.read(cx).backend());
+            let key = editing.sent.session.clone();
+            let model = gpui_kit::AppContext::new(cx, |cx| {
+                ComposerModel::new(Target::Edit(editing.sent), backend, Some(thread), cx)
+            });
+            let view = gpui_kit::AppContext::new(cx, |cx| {
+                ComposerView::new(model, key, Some(editing.typed), window, cx)
+            });
+            let subscriptions = [
+                // Its row grows and shrinks with it.
+                cx.observe(&view, |this, _, cx| {
+                    this.model.update(cx, |m, cx| m.remeasure_edited(cx));
+                }),
+                // Its toasts go the way of the message box's. Its text is no draft.
+                cx.subscribe(&view, |this, _, event: &ComposerViewEvent, cx| {
+                    if let (ComposerViewEvent::Notice(_), Some(composer)) = (event, &this.composer)
+                    {
+                        composer.update(cx, |_, cx| cx.emit(event.clone()));
+                    }
+                }),
+            ];
+            MessageEditor {
+                id: editing.id,
+                view,
+                _subscriptions: subscriptions,
+            }
+        });
+        let view = self.editor.as_ref().map(|editor| editor.view.clone());
+        self.pane.update(cx, |pane, cx| {
+            pane.editor = view;
+            cx.notify();
+        });
+    }
+
+    /// The editor of the sent message being edited (tests).
+    pub fn editor(&self) -> Option<&Entity<ComposerView>> {
+        self.editor.as_ref().map(|editor| &editor.view)
+    }
+
+    /// The editor on the screen, while it can still take something: files dropped on the thread
+    /// go to it, and it is kept when the thread is left.
+    pub fn open_editor(&self, cx: &App) -> Option<&Entity<ComposerView>> {
+        let editor = self.editor()?;
+        let open = self.model.read(cx).editing_ix().is_some()
+            && !editor.read(cx).model().read(cx).sending();
+        open.then_some(editor)
+    }
+
+    /// The edit to go on with when the thread is opened again: its text and chips, if they were
+    /// changed ([`ThreadModel::go_on_editing`]).
+    pub fn unsent_edit(&self, cx: &App) -> Option<UnsentEdit> {
+        let model = self.model.read(cx);
+        let Some(editor) = self.open_editor(cx) else {
+            return model.unsent_edit().cloned();
+        };
+        let sent = model.editing()?.sent.clone();
+        let typed = editor.read(cx).typed(cx);
+        (typed.text != sent.text).then_some(UnsentEdit { sent, typed })
     }
 
     /// `Ctrl+F`: opens the find bar over the timeline (or, open already, selects its query) and
@@ -797,6 +896,7 @@ fn render_row(
     model: &Entity<ThreadModel>,
     ix: usize,
     shift: f32,
+    editor: Option<&Entity<ComposerView>>,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
@@ -842,7 +942,18 @@ fn render_row(
     let retrying = (model.read(cx).retry_row() == Some(row.key))
         .then(|| model.read(cx).request_retry())
         .flatten();
+    // The message being edited is its editor; what sending it would delete is dimmed.
+    let edited = editor.zip(model.read(cx).editing_ix());
+    let editor = edited.filter(|(_, at)| *at == ix).map(|(view, _)| view);
+    let dimmed_by = edited.filter(|(_, at)| *at < ix).map(|(view, _)| view);
     let content = match &row.kind {
+        RowKind::User { .. } if editor.is_some() => div()
+            .id(("user-edit", key))
+            .flex()
+            .justify_end()
+            .child(div().w(relative(0.8)).min_w_0().children(editor.cloned()))
+            .probe()
+            .into_any_element(),
         RowKind::User {
             text,
             images,
@@ -925,6 +1036,25 @@ fn render_row(
                 })
                 .probe(),
         )
+        .when_some(dimmed_by, |d, editor| {
+            let editor = editor.clone();
+            let ground = cx.design_theme().palette.background;
+            d.relative().child(
+                // a11y: a click beside the editor, whose X and Escape have a name and a key.
+                div()
+                    .id(("dimmed", key))
+                    .absolute()
+                    // The space between two rows too.
+                    .inset_0()
+                    .bg(ground.with_alpha(204).hsla())
+                    // The wheel still scrolls the thread.
+                    .block_mouse_except_scroll()
+                    .on_click(move |_, window, cx| {
+                        editor.update(cx, |editor, cx| editor.leave_edit(window, cx));
+                    })
+                    .probe(),
+            )
+        })
         .probe()
         .into_any_element()
 }
@@ -968,6 +1098,15 @@ fn message_actions(
     let retry = matches!(row.kind, RowKind::User { .. });
     let can_retry = retry && model.read(cx).can_retry_prompt(key);
     let retry_model = model.clone();
+    let edit = model.read(cx).edit_offer(key).map(|offer| {
+        let model = model.clone();
+        let tip = offer.err().unwrap_or("Edit message");
+        icon_button(("edit-prompt", key as usize), IconName::Pencil, tip)
+            .variant(Variant::GhostMuted)
+            .size(button::Size::Xs)
+            .disabled(offer.is_err())
+            .on_click(move |_, _, cx| model.update(cx, |m, cx| m.begin_edit(key, cx)))
+    });
     div()
         .id(("actions", key as usize))
         .when_some(actions.focus, |d, focus| d.track_focus(&focus))
@@ -997,6 +1136,7 @@ fn message_actions(
                 )
             })
         })
+        .children(edit)
         .child(
             icon_button(
                 ("copy-message", key as usize),

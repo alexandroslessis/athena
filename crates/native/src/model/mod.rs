@@ -587,7 +587,8 @@ impl AppModel {
                 // What the thread waits on arrived while it was not open: it is shown now.
                 let waiting: Vec<Request> = match &target {
                     Target::Thread(id) => self.asks.of(id).cloned().collect(),
-                    Target::Draft(_) => Vec::new(),
+                    // (A sent message's editor is the thread view's, not made here.)
+                    Target::Draft(_) | Target::Edit(_) => Vec::new(),
                 };
                 let composer = cx.new(|cx| ComposerModel::new(target, backend, thread, cx));
                 if !waiting.is_empty() {

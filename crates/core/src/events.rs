@@ -118,6 +118,10 @@ pub enum CoreEvent {
         output_tokens: Option<i64>,
         seconds: Option<f64>,
     },
+    /// The thread was cut for the turn that starts next ([`CoreEvent::TurnStarted`] follows): the
+    /// messages from some prompt on are deleted. The front end that asked for it (a retry, an
+    /// edited message) knows where; one that shows the thread and did not reads it again.
+    ThreadCut { session_id: String },
     /// A turn started (`admission_id`: the front end's id for the prompt that started it).
     TurnStarted {
         session_id: String,
@@ -208,6 +212,7 @@ impl CoreEvent {
             | CoreEvent::Status { session_id, .. }
             | CoreEvent::Retry { session_id, .. }
             | CoreEvent::Usage { session_id, .. }
+            | CoreEvent::ThreadCut { session_id }
             | CoreEvent::TurnStarted { session_id, .. }
             | CoreEvent::TurnEnded { session_id, .. }
             | CoreEvent::QueueChanged { session_id }

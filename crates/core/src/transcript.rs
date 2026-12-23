@@ -191,6 +191,8 @@ pub struct UserMessage {
     pub text: String,
     /// Milliseconds since the epoch.
     pub at_ms: i64,
+    /// The thread was compacted after it: it can't be edited (`edit_prompt.rs`).
+    pub compacted: bool,
 }
 
 /// How many characters of a message [`user_messages`] keeps: more than a navigator card shows.
@@ -385,6 +387,7 @@ pub fn shown_prompt(message: &Message, cwd: Option<&Path>) -> ShownPrompt {
 /// attached to a prompt (found in `cwd`) name it when it has no words of its own. Cut to
 /// [`FIRST_WORDS`].
 pub fn user_messages(messages: &[Message], cwd: Option<&Path>) -> Vec<UserMessage> {
+    let compaction = crate::edit_prompt::last_compaction(messages);
     messages
         .iter()
         .enumerate()
@@ -400,6 +403,7 @@ pub fn user_messages(messages: &[Message], cwd: Option<&Path>) -> Vec<UserMessag
                 row: row_id(index),
                 text: first_words(&text, FIRST_WORDS),
                 at_ms: message.created.saturating_mul(1000),
+                compacted: compaction.is_some_and(|at| at >= index),
             }
         })
         .collect()

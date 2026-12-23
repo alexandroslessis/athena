@@ -3494,3 +3494,179 @@ Start the new build (`target/release` after the merge, or the installer once rel
 15. With a number showing, restart **Windows Explorer** in Task Manager: the number comes back. Change the display scale: it is
     sharp again.
 16. **Settings ▸ General ▸ Show a count on the taskbar icon** off: the number goes; on: it is back.
+
+## CP11.17 — Edit a sent message and send it again
+Model: Opus 5.6, effort xhigh (subagent)
+
+### What changed
+
+1. **The pencil** (`thread/view.rs`, `thread/model/editing.rs`), between Retry and Copy under every sent message. The row
+   becomes an editor (`thread/composer/editor.rs`): the message box's own view and model with a third target
+   (`Target::Edit`, `thread/composer/model/edit.rs`), so mentions, skills, paste, drop and attachments are the same code. Border
+   in the focus colour, dashed without focus, X and Return at the top right, Esc / Enter / Shift+Enter, the rows below dimmed.
+   Model, effort and mode are the composer's current ones. Zed was read for the behaviour; nothing of it is copied, and
+   t3code has no such editor (the headers say so).
+2. **The send** (`athena_core::edit_prompt`, `Core::edit_prompt`) is retry's path: `sendable_again` (split out of `retry_prompt`),
+   `Truncate::BeforeRow`, `cut`, `undo_cut`, `Runtime::rewind`. Unchanged text sends.
+3. **The files.** A checkpoint is a whole project once per turn and does not say which thread wrote what, so it cannot tell
+   "changed by something else since". New: an edit log per thread, `checkpoints/edits/<session>.jsonl`
+   (`crates/tools/src/checkpoints/edits.rs`): before and after each `write_file` and `patch`, with the old content as a blob in
+   the checkpoint store, under the checkpoints' own rules. Put back **all or none**; each file is checked again right before it
+   is written. The question (**Send anyway** / **Keep editing**) names the files that stay and why, commands, processes,
+   memory, skills and subagents, and comes back from the core with nothing changed. What was agreed to is compared
+   again at the send: if it changed meanwhile, it is asked again.
+4. **Not offered** while a turn runs, for a message before a compaction, and while another message is edited; the tooltip says why.
+   The core refuses the first two as well.
+5. **After the cut** the navigator, skills, find and header are read again when the new turn starts. Usage rows and branches are
+   not touched.
+6. **Rule 6:** only the end is cut (test: the rows before the message keep their ids and order, and the provider sees them and
+   nothing of what was cut).
+7. **The editor agent** does not offer it: ACP v1 has no request for it. GAPS.md 3.26, with the other limits.
+
+Two bugs of the existing Retry were found on the way and fixed, because an edit goes the same way:
+
+- `undo_cut` compared the kept messages with the *old* conversation by position. After a cut that took a compaction with it that
+  never matched, and the messages stayed deleted. It compares with what the cut really kept now.
+- A turn that was accepted and then ended **before its prompt was stored** (an image, a web page or the index to prepare first; a
+  Stop there) left the thread cut and the prompt lost. It is put back now, `TurnEnd::restored` says so, and the interface
+  reads the thread again and opens the edit again.
+
+### What happens when a step fails
+
+| Step | If it fails |
+|---|---|
+| Reading the effects, the checks | Nothing was changed; the edit stays open with its text |
+| Putting the files back | The files already written get the agent's work again; no cut |
+| The cut | The files get the agent's work again |
+| Starting the turn (quota, provider, busy) | Messages and files as before; the edit stays open |
+| The turn ends before its prompt is stored | The same, and the edit opens again |
+| The turn fails later (the provider is down) | The thread stays cut, with the new message in it: Retry is there |
+| Athena is closed or killed between the cut and the stored prompt | Messages and files are put back at the next start (`cuts.rs`, from the review) |
+
+When something else wrote to the thread since the cut, neither the messages nor the files are put back, and the log says so.
+
+### Tests
+
+- `athena_tools` `edits` (11), `athena_core` `edit_prompt` (14, a real runtime with a mock provider that writes files) and
+  `turns/retry_tests.rs` (every message shape of CP11.7's table is edited too), `athena_runtime`
+  `a_turns_file_writes_are_logged_under_their_messages_and_can_be_undone`.
+- `athena`: `thread/tests/edit.rs` (15), `composer/real_tests/edit.rs` (4, on a real core in temporary folders), the layout test
+  `the_edit_states_show_the_editor_in_the_messages_place`. Story `thread-edit` (focused, unfocused, attachments, question, menu).
+- Docs: user guide (threads, shortcuts, data), FEATURES, GAPS (3.2 reworded, 3.26 new), ARCHITECTURE, TESTING, PITFALLS, the
+  module table.
+
+Results (`CARGO_TARGET_DIR=target/claude`, `--locked`): `athena` 1192 passed, 5 ignored (in `check.ps1`); `athena_core` 372, 2 ignored;
+`athena_tools` 454, 3 ignored (with a Git Bash running); `athena_runtime` lib 268, turns 289, 7 ignored; `athena-acp` 92 and 68;
+`athena_llm` 464, 7 ignored (+ 2 and 5); `athena_agent` 8; `athena_memory` 101, 1 ignored; `athena_store` 35; `athena_prompts` 37;
+none failed. `cargo build --workspace --locked` ok. `scripts/native/check.ps1`: build, tests, names and docs ok; it ends as failed
+for the six snapshots below only.
+
+### Snapshot differences (not accepted)
+
+Six, not looked at by me. Two new, without a baseline:
+
+- `target/claude/snapshots/thread-edit-t3-light.actual.png`
+- `target/claude/snapshots/thread-edit-t3-dark.actual.png`
+
+Four changed, by about 1700 pixels each; the pencil between Retry and Copy under the hovered message should be all of it:
+
+- `target/claude/snapshots/thread-timeline-t3-light.diff.png`, `target/claude/snapshots/thread-timeline-t3-light.actual.png`
+- `target/claude/snapshots/thread-timeline-t3-dark.diff.png`, `target/claude/snapshots/thread-timeline-t3-dark.actual.png`
+- `target/claude/snapshots/thread-skills-t3-light.diff.png`, `target/claude/snapshots/thread-skills-t3-light.actual.png`
+- `target/claude/snapshots/thread-skills-t3-dark.diff.png`, `target/claude/snapshots/thread-skills-t3-dark.actual.png`
+
+### For the reviewer
+
+- **Data loss, the places to read:** `Checkpoints::put_back` / `undo_put_back` and `replace` (`edits.rs`), `Core::submit_with`,
+  `undo_cut` and the `TurnFinished` arm (`turns.rs`), `not_by` and `writes_from` (which writes count as "since this message"),
+  `SavedAttachments` in `model/backend.rs` (a refused edit must not delete the original attachments).
+- **To confirm: all or none.** One file that cannot go back keeps every file where it is. The plan says "nothing is reverted";
+  the question then says "not put back without the others".
+- **To confirm: a new log instead of the checkpoints themselves.** Writes made before this version are not in it: those files are
+  named as "what was in it before is not known", and stay.
+- **To confirm: a click on the dimmed rows** cancels only an untouched edit; one with changes gets the keyboard back. Zed
+  always cancels. Losing the focus never ends the edit.
+- Commands that send no message (`/new`, `/model`, `/usage`, `/sandbox`...) are not in the editor's menu and are refused there.
+- What an MCP tool did and what the background review learned are **not** named by the question (GAPS.md 3.26). What a command wrote is
+  named as the command, not as files.
+- An unsent edit is lost when another thread is opened; so is the text of a refused send whose thread was left meanwhile.
+- `sha2` is a new dependency line of `athena_tools` (it was in `Cargo.lock` already).
+- Retry still leaves files as they are, as the plan has it only for an edit.
+- Not run: `a11y-check.ps1`, the live checks, a real provider. I looked at no image.
+
+### Checklist for the user
+
+1. Point at an older message of yours: **Retry**, a pencil, **Copy**. Press the pencil: the message is an editor, the rest is dimmed.
+2. Click into the message box below: the editor's border is dashed. Click back: it is solid. `Esc`: everything as before.
+3. In a scratch project, ask for a file `a.txt` with "one", then for "two" in it. Edit the second message to ask for "three", press
+   `Enter`: "1 file was put back", the later messages go, and the new turn starts from "one".
+4. Do it again, but change `a.txt` in another program first: a question names the file. **Keep editing**: nothing changed.
+   **Send anyway**: the thread restarts, your file is as you left it.
+5. Have the agent run a command, then edit the message before it: the question names the command.
+6. Turn off **Settings ▸ General ▸ File checkpoints**, let the agent write a file, edit the message: the file is named as staying.
+7. While a turn runs, point at a message: the pencil is grey and says why. After `/compact`, the same for the messages before it.
+8. Edit a message with an image: the image is in the editor; remove it or leave it, and send.
+9. Choose another model under the thread, then edit a message and send: the new turn uses that model.
+10. Stop your model server and send an edit: the error row shows, and your new message stays in the thread with **Retry**.
+
+### Visual check (Sonnet 5.6)
+
+- `thread-edit-t3-light`: expected — five states: focus-colour border (panel 1, and 3 to 5), dashed when unfocused (panel 2, very faint: hard to see without zooming), X and Return top right, two thumbnails and a file row with their X (panel 3), question box with both buttons (panel 4), slash menu (panel 5), rows below dimmed; no clipping or overlap. No story shows a mention or skill chip inside the editor.
+- `thread-edit-t3-dark`: expected — same as light; the dashed border (panel 2) is faint too.
+- `thread-timeline-t3-light`: expected — only the footer under the hovered "And the navigator?" (panel 3) changed: a pencil between Retry and Copy, time and Retry moved left.
+- `thread-timeline-t3-dark`: expected — same as light.
+- `thread-skills-t3-light`: expected — only the footer under the first message (right panel) changed: the pencil added, time and Retry moved left.
+- `thread-skills-t3-dark`: expected — same as light.
+
+### Review (Opus 5.6)
+
+Fresh eyes on the whole diff, and `/code-review high` on it: six findings (1, 4, 5, 6, 8 and 9 below), all real.
+
+**Found and fixed: lost messages and files**
+
+1. **A prompt queued behind the edited one could cost the messages.** The turn's end freed the thread before the cut was
+   undone: a prompt that started in that gap stored itself, and the undo then gave up. A thread whose cut is not settled is
+   *held* now: another prompt waits for it, or is queued.
+2. **Athena closed between the cut and the stored prompt** (seconds, with an image or a web page to prepare) left the thread cut
+   and the prompt lost, for Retry as well. New: `crates/core/src/cuts.rs`. The messages go to `cuts/<session>.json` in the data
+   folder before the first change; a file still there at the next start is finished: messages and files are put back,
+   unless the new prompt is in the thread. The file is held open, so a second Athena or the editor agent leaves it alone.
+   No schema change.
+3. **A put-back could leave the project through a link.** The path was checked when the agent wrote it; a folder replaced by a
+   junction since led the write elsewhere. Such a file counts as changed since (nothing is put back), and it is checked
+   again right before each write.
+4. **Files that could not get the agent's work back** after an undone cut were only in the log. The error and the thread's notice
+   name them, and no longer say "Nothing was changed" beside that.
+5. **An attachment pasted while the message's own were read** was forgotten at the send, and Enter pressed then sent
+   without one that could not be read. A send waits for all of them, and stays open when one is refused.
+
+**Found and fixed: the rest**
+
+6. Files dropped on the open edit went to the message box: they go to the edit, and the layer says so.
+7. The question names MCP tools (`server: tool`, those marked read-only left out); a subagent that called one is named as having acted.
+8. A thread opened while an edit or a retry of it was still being sent kept the deleted rows on screen: the core says
+   `CoreEvent::ThreadCut`, and a view that did not send it reads the thread again.
+9. An edit not sent waits for its thread: text and skills, in memory, until Athena closes.
+10. The question named files in a random order (a reply's calls run at once): three of the new tests failed in 4 runs of 12.
+    Sorted by path; ten runs in a row passed.
+11. The dashed border is `muted_foreground`; story state `chips` (a skill, a file, a folder). The story made its steps while its
+    window was drawn, where an observer hears nothing, and only passed by the number of frames.
+
+**Confirmed by reading and by the tests:** all or none, with each file checked again before its write; a blob is verified by its
+hash; the two Retry fixes and their tests; only the end is cut (rule 6); file, git and store work on `spawn_blocking`; the log
+goes with the thread. Accepted: the log beside the checkpoints, the click on the dimmed rows, the commands refused in the editor.
+
+**Left, and why**
+
+- What a background review learned from the turns that go is not named: the review does not record which turn it read.
+- Killed in the instant between a file's rename and its log line, that one file stays as it was put back; the log names it.
+- A file the checkpoints do not keep (too large, ignored) has its agent's version in memory only while an edit is sent.
+- A folder the agent made stays, empty. The text of a refused send whose thread was left meanwhile is lost.
+
+**Snapshots accepted after looking** (light and dark): `thread-edit-t3` (new, six states; the dashed border is easy to see now),
+`thread-timeline-t3` and `thread-skills-t3` (only the pencil in the footer under the message). No other baseline changed.
+
+**Results** (`CARGO_TARGET_DIR=target/claude`, `--locked`): `athena` 1199 passed, 5 ignored; `athena_core` 377, 2 ignored; `athena_tools` 456,
+3 ignored (with a Git Bash running); `athena_runtime` lib 268, turns 289, 7 ignored; `athena-acp` 92 and 68; `athena_llm` 464, 7 ignored
+(+ 2 and 5); `athena_agent` 8; `athena_memory` 101, 1 ignored; `athena_store` 35; `athena_prompts` 37; none failed. The workspace
+builds, `scripts/native/check.ps1` is ok. Not run: the live checks, `a11y-check.ps1`, a real provider.

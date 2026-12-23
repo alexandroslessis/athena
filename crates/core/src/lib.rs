@@ -19,6 +19,8 @@
 //! | `branch.rs`, `archive.rs`, `workspace.rs` | the side files |
 //! | `request_retry.rs` | a failed request that waits to be tried again: its state, Retry now |
 //! | `turns.rs` | a prompt and its turn: submit, the queue, the turn's loop, titles |
+//! | `edit_prompt.rs` | a sent message sent again in other words: the files put back, what is not undone |
+//! | `cuts.rs` | what a retry or an edited message deletes, set aside on disk until the new prompt is stored |
 //! | `commands.rs` | the `/` menu: catalog, completion, running a command; what a message was |
 //! | `attachments.rs` | images and files attached in the composer |
 //! | `lock.rs` | "Athena is already open": one app per data folder |
@@ -47,7 +49,9 @@ pub mod config;
 mod config_file;
 #[cfg(test)]
 mod context_tests;
+mod cuts;
 pub mod delegation;
+pub mod edit_prompt;
 pub mod editors;
 pub mod endpoints;
 pub mod events;
@@ -98,6 +102,7 @@ use athena_runtime::{Runtime, RuntimeConfig};
 use athena_tools::approval::ApprovalChoice;
 use tokio::sync::mpsc;
 
+pub use edit_prompt::{EditEffects, Edited, SentWith, StayingFile, WhyStays};
 pub use events::{CoreEvent, EventBus, Listener, QuestionKind};
 pub use lock::{AppLock, LockError};
 pub use athena_agent::retry::RetryEvent;
@@ -105,7 +110,7 @@ pub use questions::{APPROVAL_CHOICES, Ask, OpenQuestion};
 pub use sessions::{Branch, BranchError, BranchPoint, BranchRequest, NewSession, SessionSummary};
 pub use turns::{
     NoHooks, Outcome, RetryShown, SubmitError, SubmitTurn, Submitted, Truncate, TurnEnd, TurnHooks,
-    TurnSettings,
+    TurnSettings, files_left,
 };
 
 /// The application layer over one data folder's runtime.
@@ -133,6 +138,8 @@ pub struct Core {
     workspaces: Arc<workspace::Workspaces>,
     /// Archived sessions and the auto-archive sweep (`archive.rs`).
     archive: archive::Archive,
+    /// The cuts whose new prompt is not known to be stored (`cuts.rs`).
+    cuts: Arc<cuts::Cuts>,
     /// A branch request's idempotency key → the branch it made (a retried request gets it again).
     branch_keys: Mutex<HashMap<String, String>>,
     /// Projects' icons and folderless members (`projects.json`, `project_data.rs`).
@@ -169,6 +176,7 @@ impl Core {
             branches: branch::Links::load(&data_dir),
             workspaces: Arc::new(workspace::Workspaces::load(&data_dir)),
             archive: archive::Archive::load(&data_dir),
+            cuts: Arc::new(cuts::Cuts::new(&data_dir)),
             config: Arc::new(config::ConfigRecord::load(&data_dir)),
             project_data,
             python_envs: python_env::store::PythonEnvs::load(&data_dir),
@@ -188,13 +196,15 @@ impl Core {
     /// Puts the stored Settings on the runtime, once, right after [`Core::new`]: every front end
     /// calls it before it serves anything (`Core::new` applies nothing). In order: the config
     /// record's keys (`apply_settings`: approvals, sandbox, ledger limits, budget, checkpoints,
-    /// memory, switched-off tools), the auto-archive sweep when it is on, the scheduled curator
+    /// memory, switched-off tools), what a retry or an edited message had cut when the app closed
+    /// (`finish_cuts`), the auto-archive sweep when it is on, the scheduled curator
     /// when `background` (the desktop app and the native UI; not the ACP agent, which may run
     /// beside the desktop app on the same folder), and the skills switched off in Settings ▸
     /// Skills. It also deletes 0.5.5's editor-icon cache when it is still there
     /// (`editors::remove_icon_cache`; nothing when it is gone). Blocking (files and the store): call it off the async workers.
     pub fn start(&self, background: bool) {
         self.apply_settings();
+        self.finish_cuts();
         self.sweep_archive();
         editors::remove_icon_cache(&self.data_dir);
         if background {

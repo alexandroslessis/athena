@@ -127,6 +127,7 @@ core modules under `crates/core/src/`.
 | Settings: Usage | `settings/usage/` | `usage.rs` (reads `Store::usage_rows_since` and the ledger) | `settings/usage/tests.rs` |
 | First run | `onboarding.rs` | `endpoints.rs` | `onboarding/tests.rs` |
 | Palette, keys, themes, text size | `palette.rs`, `keymap.rs`, `theme/`, `design/tokens.rs` | none | `keymap.rs`, `workspace_tests.rs` |
+| A sent message edited and sent again | `thread/model/editing.rs`, `thread/composer/editor.rs`, `composer/model/edit.rs` | `edit_prompt.rs`, `turns.rs` (the cut and its undo), `cuts.rs` (what is cut, on disk until the new prompt is stored); tools `checkpoints/edits.rs` | `thread/tests/edit.rs`, `composer/real_tests/edit.rs`, core `edit_prompt/tests.rs` |
 | `/branch`, `/btw`, `/bg`, `/undo`, `/retry` | the thread footer and composer | `branch.rs`, `sessions.rs`, runtime `side_question`, `background`, `rewind` | core and turn tests |
 | Subagents | tool cards (`thread/tools.rs`) | runtime `delegate.rs`, `subagents.rs`; core `delegation.rs` | `turns.rs` |
 | Shell sandbox | Settings ▸ Sandbox | tools `sandbox.rs`, `sandbox_labels.rs`; `commands.rs` `/sandbox` | tools unit tests |
@@ -143,6 +144,15 @@ core modules under `crates/core/src/`.
    side jobs' models and the fallback chain: use it for every runtime call that takes options),
    then `runtime.start_turn(...)` (or `start_turn_with_images`, `start_turn_with_call` for
    `/review`'s scripted first tool call).
+   An edited message (`Core::edit_prompt`, `edit_prompt.rs`) is the same submit with the cut before that
+   message: the core first reads what cannot be undone and returns it as a question with nothing
+   changed; agreed to, it puts the files back (`checkpoints/edits.rs`), cuts and submits. A step that
+   fails writes the files and the messages back, and so does a turn that ended before its prompt was
+   stored (`TurnEnd::restored`: the front end reads the thread again; `TurnEnd::files_left` names a
+   file that did not get the agent's work back). A cut, Retry's too, writes the messages it takes to
+   `cuts/<session>.json` first (`cuts.rs`), and the file goes when the new prompt is stored or the
+   messages are back: one that is there at the start is finished then (`Core::start`), so Athena
+   closed in between loses nothing. While a thread's cut is open, another prompt to it waits.
 3. `Runtime::start_turn` (`runtime/src/lib.rs`): loads the session from the store, builds the system
    prompt once per session (`athena_prompts`, kept for caching), builds `SessionTools` minus
    disabled toolsets, wraps them in the per-turn ops (`ops.rs`: `GuardedTools` checks paths,
@@ -431,7 +441,8 @@ Data folder (`%APPDATA%\athena`, or `ATHENA_HOME`):
 | `memories/notes/<slug>.md` | `athena_memory` (`notes.rs`): the long-form bodies of project and archive entries, linked from the entry as `file:notes/<slug>.md`; deleted when the user removes the entry or resets memory |
 | `memories/MEMORY.md`, `memories/USER.md` | `athena_memory`: the exported view of `memory.db`'s `core` entries, re-imported when edited by hand; `*.bak.pre-memory-db.<time>` are the copies made before the first migration (never deleted by us) |
 | `skills/` (+ `.usage.json`, `.archive/`) | `athena_tools::skills`, curator |
-| `checkpoints/` | `athena_tools::checkpoints` |
+| `checkpoints/` | `athena_tools::checkpoints`; `checkpoints/edits/<session>.jsonl`: every `write_file` and `patch` of a thread with what the file held before (`checkpoints/edits.rs`), what an edited message puts back; removed with the thread |
+| `cuts/` | `athena_core::cuts`: `<session>.json`, the messages a Retry or an edited message takes out of the thread, there only until the new prompt is stored |
 | `images/`, `uploads/` | attachments |
 | `model-overrides.json` | the user's per-model "takes images" answers (Settings ▸ Models) |
 | `themes/` | the user's Zed theme files (read at start, watched) |

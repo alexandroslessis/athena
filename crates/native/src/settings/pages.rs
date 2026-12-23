@@ -29,6 +29,8 @@ use crate::thread::composer::data::Mode;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Native {
     pub notifications: bool,
+    /// The count on the taskbar icon (CP11.16).
+    pub taskbar_count: bool,
     pub editor: Editor,
     /// The editors found on this machine (the app model's list), in the order Automatic picks them.
     pub editors: Vec<EditorChoice>,
@@ -46,6 +48,7 @@ impl Default for Native {
     fn default() -> Self {
         Self {
             notifications: true,
+            taskbar_count: true,
             editor: Editor::Auto,
             editors: Vec::new(),
             theme: None,
@@ -212,6 +215,10 @@ fn general(ctx: &Ctx) -> Vec<GroupSpec> {
                     .describe("Show a Windows notification when a turn finishes or fails, or a thread waits for you, while this window is not where you look (a waiting thread also flashes the taskbar).")
                     .toggle(native.notifications)
                     .keywords("alerts taskbar toast approval question finished done turn"),
+                RowSpec::new("native.taskbar_count", "Show a count on the taskbar icon")
+                    .describe("The threads that finished, failed or wait for you, until you open or answer them.")
+                    .toggle(native.taskbar_count)
+                    .keywords("badge number unread red notifications"),
                 editor,
             ],
         ),

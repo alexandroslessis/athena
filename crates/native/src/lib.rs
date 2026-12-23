@@ -33,6 +33,7 @@ pub mod settings;
 pub mod sidebar;
 pub mod spike;
 pub mod tabs;
+pub mod taskbar;
 #[cfg(any(test, feature = "dev"))]
 pub mod testing;
 pub mod theme;

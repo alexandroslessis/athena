@@ -21,6 +21,7 @@ mod panel_files;
 mod settings;
 mod sidebar;
 mod tabs;
+mod taskbar;
 mod usage;
 mod welcome;
 #[cfg(all(test, feature = "snapshots"))]
@@ -153,6 +154,7 @@ register_stories![
     frame::APP_FRAME,
     tabs::APP_FRAME_TABS,
     tabs::TAB_BAR,
+    taskbar::TASKBAR_COUNT,
     frame::SETTINGS_MODAL,
     frame::SETTINGS_MODAL_NARROW,
     sidebar::SIDEBAR,

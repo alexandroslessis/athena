@@ -433,7 +433,9 @@ an edit shows its path and the diff of the running call, free text, a multi-sele
 the panel. `wiring_tests.rs::asking`: a request for a thread that is not open is kept and shown on open, the sidebar mark
 (Approval / Input) clears on Settled and on a finished turn. `notify_tests.rs`: the frame's notices with a recording
 `Notifier` and a forced window state (focus rules, one notice per wait, hold and settled-before, the setting off, a click
-opens the thread). `real_tests.rs`: a real `Core` + a scripted wiremock provider asks a question and then a flagged
+opens the thread), and the count on the taskbar icon with a recording `Taskbar` (CP11.16: counted until opened or answered,
+equal to the sidebar's marks, the thread on screen, no blink between queued prompts, the setting). `taskbar/`: the picture, the worker's order and the icon
+handles, with no taskbar; story `taskbar-count`. `real_tests.rs`: a real `Core` + a scripted wiremock provider asks a question and then a flagged
 `chmod 777` (a file that does not exist in the test's own temp folder); the composer's model answers both, for allow and
 for deny, and the turn's reply shows the outcome; stopping a waiting turn closes the panel. Snapshots `composer-asks`
 (approval of a command and of an edit, question with choices and with free text, a second request queued, a narrow card; since the review also "Always allow" asking for its confirmation, an edit whose diff is not in the timeline, a command with hidden characters shown escaped; review tests: an early key, a held Enter on the next request, focus not taken from outside the composer, escaped characters, the narrow two-pair wrap)
@@ -442,7 +444,7 @@ for deny, and the turn's reply shows the outcome; stopping a waiting turn closes
 --dev-answer once|deny --dump <file>`; the app answers through the open thread's composer model, writes the element dump of
 each panel while it is on screen (`<file>.question`, `<file>.approval`) and the script checks the panels' names in the dumps,
 the mock's `ANSWERS colour=blue command=ran|denied` in the streamed and the stored reply. No notification is made in that
-mode. Hand-only: the Windows toast and the taskbar flash (`OsNotifier`), clicking the toast, the feel of the keys.
+mode. Hand-only: the Windows toast and the taskbar flash (`OsNotifier`), the count on the real taskbar (`OsTaskbar`), clicking the toast, the feel of the keys.
 
 **What covers a live turn in the thread view.** *A recorded fixture session of every event kind replays in the
 gallery:* `thread::recording` (the recorder test and the replay round trip) and the stories `thread`, `thread-live`

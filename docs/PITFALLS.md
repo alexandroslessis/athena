@@ -540,6 +540,14 @@ The editor agent (`crates/acp`, `athena-acp.exe`, [docs/acp/](acp/README.md)):
   `OsNotifier` is built only in the real app (not with `--fixture` or `--dev-answer`); tests use a
   recording `Notifier` and `Workspace::force_window_active`, because a headless window has no focus
   to ask. Never construct an `OsNotifier` in a test or a check: it would flash the user's taskbar.
+- **The count on the taskbar icon** (`taskbar/`, CP11.16). What counts is `sidebar::data::need_you`, over the same
+  `status_of` the rows are drawn from: a new mark goes there, never into the badge. *Failed* and *unread* mean "not looked
+  at": opening the thread clears both, and `AppModel::in_front` (the frame tells it) decides whether a turn that ends in the
+  open thread was seen. A thread's row says Working until `Idle`, not until `TurnEnded`: with prompts queued the next turn
+  follows at once, and clearing it between the two made the row and the count blink. Windows forgets an overlay when Explorer
+  restarts and refuses one before the button exists; both are answered at `TaskbarButtonCreated` (`TaskbarCreated` says that
+  the main screen's scale changed). Never construct an `OsTaskbar` in a test: it needs a real window. The calls wait for
+  Explorer, so they stay on the worker thread, each inside a COM apartment of its own.
 - **`no_overflow` ignores what is under a probed `ask-body`** (it scrolls, like `threads` and `timeline-list`): check the parts of
   a long question with `inside` on a short one.
 - **The timeline's list keeps heights it measured, and counts unmeasured rows as 0 px** (`thread/scroller.rs`). A row

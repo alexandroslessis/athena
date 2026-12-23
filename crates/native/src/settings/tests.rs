@@ -238,7 +238,10 @@ fn a_row_puts_its_label_and_control_on_one_line_when_wide_and_stacks_when_narrow
     let l = small.layout();
     let (label, control) = (l.bounds("label:native.notifications"), l.bounds("control:native.notifications"));
     assert!(control.top() >= label.bottom() - px(1.), "stacked: the control is under the label");
-    l.check().inside("card:app", "settings-page").no_overflow("label:native.notifications").assert();
+    // The card is taller than the page here (it scrolls): only its sides have to be inside.
+    let (card, page) = (l.bounds("card:app"), l.bounds("settings-page"));
+    assert!(card.left() >= page.left() && card.right() <= page.right(), "{card:?} {page:?}");
+    l.check().no_overflow("label:native.notifications").assert();
 }
 
 fn rig_small_general() -> Rig {
@@ -816,6 +819,23 @@ fn notifications_and_the_editor_are_kept_by_the_workspace_and_the_editor_reaches
     assert!(matches!(rig.backend.editor(), Editor::Custom(_)));
 }
 
+/// CP11.16: the count on the taskbar icon is on by default, under Notifications.
+#[test]
+fn the_taskbar_count_is_on_by_default_and_kept_by_the_workspace() {
+    let mut rig = rig(MEDIUM);
+    rig.show(Section::General);
+    let l = rig.layout();
+    assert!(l.bounds("row:native.taskbar_count").top() >= l.bounds("row:native.notifications").bottom());
+    l.check()
+        .same_row("text:native.taskbar_count", "control:native.taskbar_count")
+        .no_overflow("label:native.taskbar_count")
+        .assert();
+    assert!(rig.ws_state(|s| s.taskbar_count));
+    rig.press("native.taskbar_count", Press::Toggle(false));
+    assert!(!rig.ws_state(|s| s.taskbar_count));
+    assert!(rig.ws_state(|s| s.notifications), "a switch of its own");
+}
+
 /// CP11.5: "Show threads as tabs" is off by default and switches the workspace's tabs.
 #[test]
 fn the_tabs_switch_is_off_by_default_and_kept_by_the_workspace() {
@@ -1090,7 +1110,8 @@ fn the_old_approvals_choice_is_gone_from_the_sandbox_page() {
 
 #[test]
 fn general_offers_the_five_modes_as_the_default_for_new_threads() {
-    let mut rig = rig(MEDIUM);
+    // Large: at the medium size the row is at the fold (CP11.16 added one above it).
+    let mut rig = rig(LARGE);
     rig.show(Section::General);
     let row = rig
         .rows(Section::General)
@@ -1425,6 +1446,12 @@ fn the_wheel_over_an_open_select_moves_its_list_or_the_page_never_both() {
 
     // Five editors fit: the page takes the wheel.
     rig.with(|v, _, cx| v.show(Section::General, cx));
+    // The row starts below the fold here.
+    while rig.layout().bounds("trigger:native.editor").bottom() > px(400.) {
+        let before = rig.page_offset();
+        rig.wheel_over("settings-page");
+        assert!(rig.page_offset() > before, "the page scrolls to the row");
+    }
     rig.click("trigger:native.editor");
     let before = rig.page_offset();
     rig.wheel_over("options:native.editor");

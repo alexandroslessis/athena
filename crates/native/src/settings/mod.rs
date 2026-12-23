@@ -248,6 +248,8 @@ pub enum SettingsEvent {
     Notice(ToastSpec),
     /// Notifications switched on or off (`native-ui.json`).
     Notifications(bool),
+    /// The count on the taskbar icon switched on or off (`native-ui.json`, CP11.16).
+    TaskbarCount(bool),
     /// "Show threads as tabs" switched on or off (`native-ui.json`, CP11.5).
     Tabs(bool),
     /// The editor "open in editor" starts.
@@ -1197,6 +1199,11 @@ impl SettingsView {
             ("native.notifications", Press::Toggle(on)) => {
                 self.native.notifications = on;
                 cx.emit(SettingsEvent::Notifications(on));
+                self.saved(row, "", cx);
+            }
+            ("native.taskbar_count", Press::Toggle(on)) => {
+                self.native.taskbar_count = on;
+                cx.emit(SettingsEvent::TaskbarCount(on));
                 self.saved(row, "", cx);
             }
             ("native.tabs", Press::Toggle(on)) => {

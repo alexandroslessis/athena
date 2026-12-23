@@ -3303,3 +3303,194 @@ namesake (`panel/folder_tests.rs`); starts, mentions, labels (`panel/folders.rs`
 Results: `athena` 1153 passed, 4 ignored; `athena_core` 355; `athena_tools` 443; `athena_runtime` 268 (lib) and 288
 (turns); `athena-acp` 92 and 68; `scripts/native/check.ps1` all ok. Accepted: `panel-folders-t3-light` and `-dark`, after
 looking at both; no other baseline changed. Not run: `a11y-check.ps1`, the live checks.
+
+## CP11.16 — The red count on the taskbar
+Model: Opus 5.6, effort medium (subagent)
+
+### What changed
+
+1. **The count** (`sidebar/data.rs`, `need_you`): the threads whose `status_of` (what a row shows) is Approval, Input,
+   Failed or Unread, each once, without the thread on screen in the window in front. `AppModel::need_you` gives it.
+2. **The marks mean "not looked at"** (`model/mod.rs`). The frame tells the model whether the window is in front
+   (`set_in_front`). A turn that ends in the open thread while the window is behind marks it, which it did not before;
+   the window coming to the front clears that thread only. Opening a thread clears *Failed* too, not only *Unread*.
+3. **The picture** (`taskbar/icon.rs`): a red disc, white figures from the bundled Inter Bold, drawn for the taskbar's
+   exact pixels (16, 24, 32 at 100, 150, 200 %) with `tiny-skia` and `ttf-parser` (both already in `Cargo.lock`).
+4. **Windows** (`taskbar/os.rs`, behind the `Taskbar` trait): one worker thread, a COM apartment per update,
+   `SetOverlayIcon` with "3 threads need you", the icon destroyed after the call. `TaskbarButtonCreated` (and a changed
+   screen) is heard by a window subclass, and the count is shown again.
+5. **The setting** (`taskbar_count` in `native-ui.json`, on): General, under **Notifications**. `notify.rs` is untouched.
+6. No count with `--fixture` or `--dev-send`. Docs: user guide (settings, threads, modes), FEATURES, ARCHITECTURE,
+   TESTING, PITFALLS, the module table.
+
+The marks are not kept over a restart (they never were), so a new start has no count: step 3's "if the marks are kept".
+
+### Tests
+
+- `sidebar/data.rs`: the count over thread states. `notify_tests.rs`: a recording taskbar over the frame (counted until
+  opened or answered, equal to the sidebar's marks, two reasons, focus, the thread on screen, archive, the setting).
+- `taskbar/`: labels, sizes, the drawing; the worker (newest count, again after Explorer's restart); the icon's pixels
+  as Windows holds them; 1000 icons made and freed; the subclass on a hidden window, freed with it. Ignored, run by
+  hand once and passing: `the_calls_go_through` (the real COM calls, on a window that is never shown).
+- Story `taskbar-count`: 1, 9, 9+ at 100, 150 and 200 %.
+- Three older settings tests expected General to fit without scrolling; the new row pushed them past the fold. They now
+  use the large window, scroll first, or check the card's sides only.
+
+### Snapshot differences (not accepted)
+
+Four, not looked at by me. Two new, without a baseline:
+
+- `target/claude/snapshots/taskbar-count-t3-light.actual.png`
+- `target/claude/snapshots/taskbar-count-t3-dark.actual.png`
+
+Two changed (the new row should show in the `general` state and nowhere else but General):
+
+- `target/claude/snapshots/settings-t3-light.diff.png`, `target/claude/snapshots/settings-t3-light.actual.png`
+- `target/claude/snapshots/settings-t3-dark.diff.png`, `target/claude/snapshots/settings-t3-dark.actual.png`
+
+`athena` 1167 passed, 5 ignored; `cargo build --workspace --locked` ok; `scripts/native/check.ps1`: build, tests, names and
+docs ok, snapshots fail on these four only. Not run: the other crates' tests (only a feature of the `windows` crate
+changed for them), `a11y-check.ps1`, the live checks.
+
+### For the reviewer
+
+- **A decision to confirm: opening a thread clears its "Failed" mark in the sidebar**, and a failure watched on screen
+  leaves none. Before, *Failed* stayed until the next turn. The plan asks for a count that is exactly the sidebar's marks
+  and that goes down when a thread is opened; both hold only if the mark goes. The thread itself still shows the error.
+- **"Focusing the window alone changes nothing"** is read as: the other threads keep their marks. The open thread is then
+  on screen, which the plan says never counts, so its own finished or failed mark goes.
+- A thread at work again is not counted even if it finished unseen before: its row says Working.
+- With Settings open over a thread, that thread still counts as looked at, as for notifications.
+- COM: `Apartment`, `set_overlay` (drop order: icon, object, apartment), why a worker (the call waits for Explorer).
+- Handles: `Icon`; and the `Listener` box, freed at `WM_NCDESTROY`.
+- The subclass is on GPUI's window: check `heard` for anything that could reach back into GPUI (it only sends).
+- The badge's scale is the main taskbar's; a second monitor at another scale gets it scaled by Windows.
+- **Not seen by me:** the badge on a real taskbar, and an Explorer restart. Our app was started once without `--fixture`
+  (`target/native-test`, 6 s) and exited with 0.
+
+### Checklist for the user
+
+1. Start a turn in one thread, open another thread. When the turn ends, Athena's taskbar icon shows a red **1**.
+2. Make a second thread wait for an approval and go to another program: **2**. Hover the sidebar: two marked threads.
+3. Click Athena's window: the number stays. Open the finished thread: **1**. Answer the approval: no number.
+4. Leave Athena behind another window while the open thread's turn runs: **1** when it ends; click Athena: gone.
+5. Make a turn fail (a wrong model name) in another thread: it counts; open it: gone, in the sidebar too.
+6. With a number showing, restart **Windows Explorer** in Task Manager: the number comes back with the taskbar.
+7. **Settings ▸ General ▸ Show a count on the taskbar icon** off: the number goes; on: it is back.
+8. If you use another display scale (150 %, 200 %): the figure is sharp.
+
+### Visual check (Sonnet 5.6)
+
+- `taskbar-count-t3-light`: expected — 1, 9 and 9+ centred in the disc (margins equal to within a pixel) and legible at 100, 150 and 200 %; "9+" at 100 % is the tightest, still readable.
+- `taskbar-count-t3-dark`: expected — the same.
+- `settings-t3-light`: expected — only the General states differ (wide and narrow): the new row, switch on, sits between Notifications and Editor, aligned with them; narrow puts the switch under the text as its neighbours do.
+- `settings-t3-dark`: expected — the same.
+- `composer-commands-t3-light`: expected — menu, muted hint after `/diff`, report card above the box; aligned.
+- `composer-commands-t3-dark`: expected — the same, legible.
+- `composer-skills-t3-light`: expected — skills-only menu, chips with wrench, narrow box wraps, queued chip with Steer and Send now.
+- `composer-skills-t3-dark`: expected — the same, legible.
+- `thread-skills-t3-light`: expected — chips on the text line, hover fill on `lint`, footer under the hovered message.
+- `thread-skills-t3-dark`: expected — the same.
+- `panel-skill-t3-light`: expected — 40 px strip, header, meta row and preview aligned; Edit on the own skill only.
+- `panel-skill-t3-dark`: expected — the same.
+- `thread-loaded-t3-light`: expected — "Skill(s) loaded" rows on the tool rows' left edge (icon and text columns), names blue, hover fill on the pointed one.
+- `thread-loaded-t3-dark`: expected — the same; the hover fill is faint but visible.
+- `thread-details-skills-t3-light`: expected — Skills row in line with the card's rows, list indented under the label, long name cut with an ellipsis.
+- `thread-details-skills-t3-dark`: expected — the same.
+- `composer-t3-light`: expected — empty, typed, long, running (red Stop) and queued states aligned.
+- `composer-t3-dark`: expected — the same; the long message's scrollbar has a black track (right edge, state 3), as before this window.
+- `composer-queue-t3-light`: expected — two lines then an ellipsis, unfolded list, Steer outlined when on, none on `/review`, the waiting line.
+- `composer-queue-t3-dark`: expected — the same, legible.
+- `thread-retry-t3-light`: expected — error in one line, countdown and attempt below, buttons right; on the subagent's card the status wraps with a leading "·".
+- `thread-retry-t3-dark`: expected — the same.
+- `panel-folders-t3-light`: expected — split tab, hairline on hover, both menus unclipped with the tick and paths aligned; the other folder shows its own tree.
+- `panel-folders-t3-dark`: expected — the same.
+
+### Review (Opus 5.6)
+
+Verdict: **accepted**, with the fixes below. `main` had not moved; no merge. `/code-review high` ran on the diff (one
+finding, item 1), then a pass of my own over every file.
+
+**Fixed**
+
+1. **The count blinked at the end of every turn.** `TurnEnded` cleared "Working" and set the mark at once; the list read
+   that followed could say "live" again until `Idle`, and with prompts queued the next turn started a moment later. So
+   the badge went 0, 1, 0 between two queued prompts, and the sidebar's row with it. The row now says Working until
+   `Idle` (`model/mod.rs`), as the notifications already did. Test: `a_thread_with_prompts_queued_counts_once_all_have_run`.
+2. **Another display scale.** The badge is drawn for the taskbar's scale, but only `WM_DISPLAYCHANGE` redrew it, which is
+   about the resolution. The subclass now also hears `TaskbarCreated`, which Explorer broadcasts when the main screen's
+   scale has changed.
+3. `theme::fonts` is `pub(crate)`, not `pub`.
+
+**Checked, no change needed**
+
+- *COM.* One worker thread; an STA per update, entered and left on that thread, the object and the icon dropped before
+  it on every path, an early `?` included. The interface's thread never waits for Explorer. At exit the senders go with
+  the workspace and the window, so the worker ends; a call in flight on a window that is gone returns an error, which is
+  logged. The badge goes with the window's button.
+- *Handles.* `Icon` is destroyed after the call (the taskbar keeps its own copy); an icon that fails to be made leaves
+  nothing. 1000 icons leak none.
+- *The subclass.* Installed once, on the window's thread; removed at `WM_NCDESTROY` before its box is freed;
+  `DefSubclassProc` afterwards does not touch the box. It only sends on a channel, so nothing reaches back into GPUI.
+- *The count.* One function over `status_of`, which the rows and the tabs draw from; archived and deleted threads are not
+  in the list it counts. The setting off sends 0 at once.
+- *The marks are not kept.* `unread` and `failed` are sets in `AppModel`, written nowhere: a new start has no count.
+- *Rules.* `tiny-skia` 0.11.4 and `ttf-parser` 0.25.1 were in `Cargo.lock` already; no schema change; nothing of the
+  runtime is called from a view.
+
+**The two changes of behaviour: kept, for the user to confirm**
+
+- **Opening a thread clears its "Failed" mark**, and a failure watched on screen leaves none (before, it stayed until the
+  next turn). The plan needs it: the count is the sidebar's marks, and goes down when a thread is opened.
+- **The open thread is marked when its turn ends while the window is behind**, until the window is in front again. The plan
+  needs it too: it finished and was not looked at.
+
+**Left.** A panic of the core's thread while a turn is being closed sends no `Idle` (as before); the row then says Working
+until a restart. The badge on the real taskbar, Explorer's restart and a changed scale are for the user (checklist).
+
+**Images** (looked at, accepted: `taskbar-count-t3`, `settings-t3`, light and dark). In `settings-t3` only the General
+states differ, by the new row. No other baseline changed.
+
+**Tests.** `athena` 1168 passed, 5 ignored; `the_calls_go_through` (the real COM calls) run by hand: passed. `athena_llm` 464, 7
+ignored (+ 2 and 5); `athena_agent` 8; `athena_core` 354 and `usage_counts_generation_speed_and_the_quota` failed, all 355 on
+the second run (known to be flaky); `athena_tools` 443, 3 ignored (with a Git Bash running); `athena_runtime` lib 268, turns
+288, 7 ignored; `athena-acp` 92 and 68; `athena_memory` 101, 1 ignored; `athena_store` 35; `athena_prompts` 37;
+`cargo build --workspace --locked` ok; `scripts/native/check.ps1`: all ok. Not run: `a11y-check.ps1`, the live checks, the
+installer build.
+
+Window 3's docs (rule 9): TESTING, PITFALLS, the statuses in AGENTS.md and the native UI README, the `CHANGELOG.md` entry for
+0.5.9 (undated, no version bumped), window 3 marked done in PHASES.md. FEATURES, ARCHITECTURE, GAPS (3.22 to 3.25) and the
+user guide were kept by each checkpoint; `scripts/perf/README.md` has nothing new (no live check was added).
+
+## Window 3 (v0.5.9): checklist for the user
+
+Start the new build (`target/release` after the merge, or the installer once released).
+
+1. In the message box type `fix the login test with /sys`: the menu lists skills only; `Enter` makes a chip. Add a second
+   skill and send: the sent message shows both chips and, under it, **Skill loaded:** with the names. Click a chip: its text
+   opens in the right panel.
+2. Paste a text with `/something` in it from another program: it stays text. `/pl`, `Enter` at the start: `/plan` with a
+   grey hint after it.
+3. Make `%APPDATA%\athena\skills\my-test\SKILL.md` with another program (a header with `name: my-test` and `description:`,
+   then a line of text). Type `/`: it is listed, without a restart. Delete the folder, type `/` again: gone.
+4. With the window wide, the thread details have **Skills** and a number; click it: each name and how it came in.
+5. While the agent works through several tool calls, queue a long message: two lines and "…"; a click shows all of it.
+   Press **Steer**: after the running tool it appears in the conversation, and the turn goes on.
+6. Queue two and press **Send now** on the second: the turn stops and that one runs. Queue one and press the red **Stop**:
+   it stays, and a line says that the queue waits. Send a message: that runs, then the queued one.
+7. **Settings ▸ General**: **Steer queued messages by default** (off), **Retry failed requests** (empty: 4; 11 is refused).
+8. Stop your local model server and send a message: the error, a countdown and "Attempt 1 of 4". Start the server, press
+   **Retry now**: the reply comes and the row goes. Again, with **Stop** in the wait: it ends at once.
+9. Stop the server while a long reply streams, then start it: the text goes on where it stopped, nothing twice.
+10. With a fallback set (**Settings ▸ Models**), stop the first endpoint: one try more after about 5 seconds, then the
+    fallback answers.
+11. Give a project a second folder (**Edit project…**) and open one of its threads: the **Files** tab has an arrow. Pick the
+    other folder: its tree, `Ctrl+P` and **New file** are in that folder. Another thread keeps its own choice.
+12. Start a turn in one thread and open another. When it ends, Athena's taskbar icon shows a red **1**. Make a second thread
+    wait for an approval: **2**. Click Athena's window: still **2**. Open the finished one: **1**; answer the other: none.
+13. Leave Athena behind another window while the open thread's turn runs: **1** when it ends; click Athena: gone. With two
+    messages queued there, the number comes once, at the end of the last.
+14. Make a turn fail in another thread (a wrong model name): it is marked **Failed** and counted. Open it: both go.
+15. With a number showing, restart **Windows Explorer** in Task Manager: the number comes back. Change the display scale: it is
+    sharp again.
+16. **Settings ▸ General ▸ Show a count on the taskbar icon** off: the number goes; on: it is back.

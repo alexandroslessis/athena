@@ -68,7 +68,13 @@ tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 
-# The taskbar flash and the toast of a waiting thread (src/notify.rs; Windows only). All three are
+# The picture of the count on the taskbar icon (src/taskbar/icon.rs): the figures' outlines from the
+# bundled Inter, filled. Both already in Cargo.lock (GPUI's SVG renderer), at these versions.
+tiny-skia = "0.11.4"
+ttf-parser = "0.25.1"
+
+# The taskbar flash and the toast of a waiting thread (src/notify.rs), and the count on the
+# taskbar icon (src/taskbar/os.rs; Windows only). All three are
 # already in Cargo.lock: the workspace's `windows`, the window handle GPUI's windows implement, and
 # a toast crate.
 [target.'cfg(windows)'.dependencies]

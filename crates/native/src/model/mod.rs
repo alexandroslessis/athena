@@ -6,7 +6,10 @@
 //! What it holds: the last [`Snapshot`] (projects and threads), which thread is open
 //! ([`Selection`]), and the marks the core's list does not have (a thread that finished while the
 //! user was in another is *unread*, one whose last turn failed is *failed*; both for this run, as
-//! t3code's `lastVisitedAt` is per browser).
+//! t3code's `lastVisitedAt` is per browser). Both say "not looked at yet": opening the thread
+//! takes them away, and a turn that ends in the thread on screen in the window in front leaves
+//! none ([`AppModel::on_screen`]). With the threads that wait they are the number on the taskbar
+//! icon ([`AppModel::need_you`], CP11.16).
 //!
 //! How it works, and why the list never waits:
 //! - **Edits are optimistic.** [`AppModel::apply`] changes the snapshot at once
@@ -41,7 +44,7 @@ use athena_runtime::TurnStatus;
 
 use crate::design::toast::{Kind, ToastSpec};
 use crate::settings::editor::{Editor, EditorChoice};
-use crate::sidebar::data::{Marks, Op, Snapshot};
+use crate::sidebar::data::{self, Marks, Op, Snapshot};
 use crate::thread::composer::ask::{Asks, Request};
 use crate::thread::composer::data::{Picks, SendRequest};
 use crate::thread::composer::{ComposerEvent, ComposerModel, Target};
@@ -151,6 +154,8 @@ pub struct AppModel {
     selected: Selection,
     unread: HashSet<String>,
     failed: HashSet<String>,
+    /// The window is the one in front (the frame says so): what is open in it is looked at.
+    in_front: bool,
     /// Threads whose turn ended and that have not gone idle yet (prompts queued), and whether
     /// any of those turns failed: announced once, on `Idle`.
     ended: HashMap<String, bool>,
@@ -235,6 +240,7 @@ impl AppModel {
             selected: Selection::None,
             unread: HashSet::new(),
             failed: HashSet::new(),
+            in_front: true,
             ended: HashMap::new(),
             working: HashSet::new(),
             waiting: HashSet::new(),
@@ -455,6 +461,37 @@ impl AppModel {
         }
     }
 
+    /// The thread the user is looking at: the open one, while the window is in front.
+    pub fn on_screen(&self) -> Option<&str> {
+        self.open_thread().filter(|_| self.in_front)
+    }
+
+    /// How many threads need the user (the count on the taskbar icon): the sidebar's own marks,
+    /// but for the thread on screen.
+    pub fn need_you(&self) -> usize {
+        data::need_you(&self.snapshot.threads, &self.marks(), self.on_screen())
+    }
+
+    /// The window came to the front, or went behind another. Coming to the front shows the open
+    /// thread, whose marks go; the other threads keep theirs.
+    pub fn set_in_front(&mut self, in_front: bool, cx: &mut Context<Self>) {
+        if self.in_front == in_front {
+            return;
+        }
+        self.in_front = in_front;
+        if let Some(id) = self.on_screen().map(str::to_string)
+            && self.looked_at(&id)
+        {
+            cx.notify();
+        }
+    }
+
+    /// The user has seen the thread: it is neither unread nor failed any more. Says whether it was.
+    fn looked_at(&mut self, id: &str) -> bool {
+        let unread = self.unread.remove(id);
+        self.failed.remove(id) || unread
+    }
+
     /// Marks a thread finished-and-unseen, or not (fixtures and the stories; a core event does it
     /// in the app).
     pub fn set_unread(&mut self, id: &str, unread: bool, cx: &mut Context<Self>) {
@@ -630,12 +667,12 @@ impl AppModel {
 
     // --- choosing ---------------------------------------------------------------------------
 
-    /// Opens a thread (it is seen: no longer unread).
+    /// Opens a thread (it is seen: no longer unread or failed).
     pub fn open(&mut self, id: &str, cx: &mut Context<Self>) {
         if self.snapshot.thread(id).is_none() {
             return;
         }
-        self.unread.remove(id);
+        self.looked_at(id);
         self.selected = Selection::Thread(id.to_string());
         self.sync_thread(cx);
         cx.notify();
@@ -918,14 +955,19 @@ impl AppModel {
                 status,
                 end,
             } => {
-                self.set_flags(&session_id, Some(false), None);
+                // Its row goes on saying Working until `Idle`: with prompts queued behind it the
+                // next turn follows at once, and the row and the count on the taskbar would blink.
                 let failed = match &status {
                     TurnStatus::Cancelled => false,
                     TurnStatus::Failed(_) => true,
                     TurnStatus::Completed => end.error.is_some(),
                 };
+                // In the thread on screen the end is seen as it happens.
+                let seen = self.on_screen() == Some(session_id.as_str());
                 if failed {
-                    self.failed.insert(session_id.clone());
+                    if !seen {
+                        self.failed.insert(session_id.clone());
+                    }
                     let why = match &status {
                         TurnStatus::Failed(why) => Some(why.clone()),
                         _ => end.error.clone(),
@@ -939,9 +981,7 @@ impl AppModel {
                         .action("Open thread");
                     spec.ttl = None;
                     self.toast(spec, Some(ToastLink::Thread(session_id.clone())), cx);
-                } else if status == TurnStatus::Completed
-                    && self.open_thread() != Some(session_id.as_str())
-                {
+                } else if status == TurnStatus::Completed && !seen {
                     self.unread.insert(session_id.clone());
                 }
                 if status == TurnStatus::Cancelled {

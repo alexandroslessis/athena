@@ -96,7 +96,9 @@ OpenAI-compatible endpoint (a local server such as Ollama, LM Studio or llama.cp
   SHA-256 file (a mismatch or a failed download leaves nothing behind), and on a second question
   starts it and closes the app; the installer waits for the running Athena to exit (Phase 10,
   CP10.6). Windows notifications when a thread waits for the user and (v0.5.2)
-  when a turn finishes or fails while the window is not in front; a click opens the thread.
+  when a turn finishes or fails while the window is not in front; a click opens the thread. A red
+  count on the taskbar icon: the threads that finished, failed or wait and were not looked at, the
+  sidebar's own marks, until each is opened or answered (a setting, on; CP11.16).
 - **Editor agent:** `athena-acp.exe` serves the Agent Client Protocol to Zed and t3code
   ([docs/acp/README.md](docs/acp/README.md)).
 

@@ -56,6 +56,14 @@ searches threads, projects and actions together. A project shows its newest thre
 **Show more** lists the rest. Each thread shows its age at the right: `now`, `5m`, `3h`, `2d`, then
 months from 30 days (`1mo`, `2mo`) and years from 12 months (`1y`); a month is counted as 30 days.
 
+**What needs you:** a thread that finished, failed or waits for an answer while you were elsewhere
+is marked in the list, and the marked threads are counted in red on Athena's taskbar icon (**9+**
+above nine). A finished or failed thread keeps its mark until you open it, a waiting one until you
+answer; bringing the window to the front clears only the thread it shows. The thread in front of
+you is never counted. The marks do not outlast a restart. To hide the number: **Settings ▸ General ▸
+Show a count on the taskbar icon**. (If it never shows, look at Windows' own **Show badges on taskbar
+apps**, in the taskbar's settings.)
+
 **Right-click a thread** (or point at it for the quick buttons) for:
 
 - **Rename** (also `F2`, or double-click the thread in the sidebar or the title above the

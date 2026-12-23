@@ -398,6 +398,29 @@ pub fn status_of(thread: &ThreadItem, marks: &Marks<'_>) -> Option<RowStatus> {
     }
 }
 
+impl RowStatus {
+    /// The thread has something for the user: it finished, failed or waits, and was not looked at
+    /// (a thread at work has not, yet).
+    pub fn needs_you(self) -> bool {
+        match self {
+            RowStatus::Approval | RowStatus::Input | RowStatus::Failed | RowStatus::Unread => true,
+            RowStatus::Working => false,
+        }
+    }
+}
+
+/// How many threads need the user: the number on the taskbar icon (CP11.16, `crate::taskbar`).
+/// Counted from the status each row shows, so it is what the sidebar says, a thread once whatever
+/// its reasons. `on_screen` is the thread open in the window in front, which never counts: the
+/// user is looking at it.
+pub fn need_you(threads: &[ThreadItem], marks: &Marks<'_>, on_screen: Option<&str>) -> usize {
+    threads
+        .iter()
+        .filter(|thread| on_screen != Some(thread.id.as_str()))
+        .filter(|thread| status_of(thread, marks).is_some_and(RowStatus::needs_you))
+        .count()
+}
+
 /// The dot a closed folder shows for the threads it hides (t3code's `resolveSidebarFolderDot`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FolderDot {
@@ -852,6 +875,37 @@ mod tests {
             Some(RowStatus::Approval),
             "waiting beats all"
         );
+    }
+
+    #[core::prelude::v1::test]
+    fn the_count_is_the_rows_that_need_the_user_each_once() {
+        let set = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<HashSet<_>>();
+        let (unread, failed) = (set(&["done", "both", "busy"]), set(&["failed", "both", "asks"]));
+        let marks = Marks {
+            unread: Some(&unread),
+            failed: Some(&failed),
+        };
+        let mut threads: Vec<ThreadItem> = ["rest", "done", "failed", "both", "busy", "asks", "input"]
+            .iter()
+            .map(|id| thread(id, id, "p", 0))
+            .collect();
+        threads[4].working = true;
+        threads[5].waiting = true;
+        threads[5].working = true;
+        threads[6].waiting = true;
+        threads[6].asking = true;
+        // done, failed, both, asks and input; not the one at rest, nor the one at work.
+        assert_eq!(need_you(&threads, &marks, None), 5);
+        assert_eq!(need_you(&threads, &marks, Some("asks")), 4, "the user looks at it");
+        assert_eq!(need_you(&threads, &marks, Some("rest")), 5);
+        assert_eq!(need_you(&[], &marks, None), 0);
+        // One by one it is what the row shows.
+        for t in &threads {
+            assert_eq!(
+                need_you(std::slice::from_ref(t), &marks, None) == 1,
+                status_of(t, &marks).is_some_and(RowStatus::needs_you)
+            );
+        }
     }
 
     #[core::prelude::v1::test]

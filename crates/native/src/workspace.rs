@@ -56,6 +56,7 @@ use crate::{
     dev::ProbeExt as _,
     keymap::{self, *},
     notify::{self, Attention, Notifier, Policy},
+    taskbar::Taskbar,
     model::{AppModel, ModelEvent, Selection, ToastLink, fixture},
     palette::{self, Item, Kind, Mode, Palette, PaletteEvent},
     settings::{Section, SettingsEvent, SettingsView, pages::Native},
@@ -275,6 +276,10 @@ pub struct Workspace {
     /// What tells the user a thread waits (CP5.3, [`crate::notify`]); none in a fixture.
     notifier: Option<Rc<dyn Notifier>>,
     notify_policy: Policy,
+    /// Where the count of the threads that need the user is shown (CP11.16, [`crate::taskbar`]);
+    /// none in a fixture. `badge` is the count it shows.
+    taskbar: Option<Rc<dyn Taskbar>>,
+    badge: usize,
     /// Requests held back before they are announced, by thread.
     holding: HashMap<String, Task<()>>,
     /// Reads the clicks on a notification.
@@ -351,7 +356,12 @@ impl Workspace {
             cx.observe_in(&model, window, |this, _, window, cx| {
                 this.sync_thread_view(window, cx);
                 this.check_first_run(window, cx);
+                this.sync_badge(cx);
                 cx.notify();
+            }),
+            // The thread on screen is looked at only while the window is in front.
+            cx.observe_window_activation(window, |this, window, cx| {
+                this.window_activated(window, cx);
             }),
         ];
         let mut this = Self {
@@ -394,6 +404,8 @@ impl Workspace {
             composer_subscription: None,
             notifier: None,
             notify_policy: Policy::new(notifications),
+            taskbar: None,
+            badge: 0,
             holding: HashMap::new(),
             clicks: None,
             active_override: None,
@@ -745,6 +757,7 @@ impl Workspace {
     fn native_prefs(&self, cx: &App) -> Native {
         Native {
             notifications: self.state.notifications,
+            taskbar_count: self.state.taskbar_count,
             editor: self.state.editor.clone(),
             editors: self.model.read(cx).editors().to_vec(),
             theme: self.state.theme.clone(),
@@ -919,6 +932,10 @@ impl Workspace {
             }
             SettingsEvent::Notifications(on) => {
                 self.set_notifications(*on);
+                self.changed(cx);
+            }
+            SettingsEvent::TaskbarCount(on) => {
+                self.set_taskbar_count(*on, cx);
                 self.changed(cx);
             }
             SettingsEvent::Tabs(on) => self.set_thread_tabs(*on, cx),
@@ -1099,8 +1116,57 @@ impl Workspace {
 
     /// Makes the frame believe the window is in front (`Some(true)`) or behind (`Some(false)`):
     /// for tests, since a headless window has no focus to ask.
-    pub fn force_window_active(&mut self, active: Option<bool>) {
+    pub fn force_window_active(
+        &mut self,
+        active: Option<bool>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         self.active_override = active;
+        self.window_activated(window, cx);
+    }
+
+    /// Whether the window is the one in front.
+    fn in_front(&self, window: &Window) -> bool {
+        self.active_override
+            .unwrap_or_else(|| window.is_window_active())
+    }
+
+    // --- the count on the taskbar icon (CP11.16) ------------------------------------------------
+
+    /// Gives the frame the taskbar (the app's `taskbar::OsTaskbar`, or a test's).
+    pub fn set_taskbar(&mut self, taskbar: Rc<dyn Taskbar>, window: &Window, cx: &mut Context<Self>) {
+        self.taskbar = Some(taskbar);
+        self.window_activated(window, cx);
+    }
+
+    /// Shows the count or not (the `taskbar_count` setting).
+    pub fn set_taskbar_count(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.state.taskbar_count = on;
+        self.sync_badge(cx);
+    }
+
+    /// The window came to the front or went behind: the open thread is looked at, or not any more.
+    fn window_activated(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let in_front = self.in_front(window);
+        self.model.update(cx, |m, cx| m.set_in_front(in_front, cx));
+        self.sync_badge(cx);
+    }
+
+    /// Shows the count of the threads that need the user, when it is not the one shown.
+    fn sync_badge(&mut self, cx: &App) {
+        let Some(taskbar) = &self.taskbar else {
+            return;
+        };
+        let count = if self.state.taskbar_count {
+            self.model.read(cx).need_you()
+        } else {
+            0
+        };
+        if count != self.badge {
+            self.badge = count;
+            taskbar.show(count);
+        }
     }
 
     /// Turns announcing on or off (the `notifications` setting).
@@ -1139,9 +1205,7 @@ impl Workspace {
         let Some(attention) = attention else {
             return;
         };
-        let active = self
-            .active_override
-            .unwrap_or_else(|| window.is_window_active());
+        let active = self.in_front(window);
         let open = self.model.read(cx).open_thread().map(str::to_string);
         if !self
             .notify_policy
@@ -1168,9 +1232,7 @@ impl Workspace {
         let Some(notifier) = self.notifier.clone() else {
             return;
         };
-        let active = self
-            .active_override
-            .unwrap_or_else(|| window.is_window_active());
+        let active = self.in_front(window);
         if !self.notify_policy.should_announce_end(active) {
             return;
         }

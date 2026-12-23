@@ -130,6 +130,9 @@ pub struct UiState {
     /// the window is not where the user looks (CP5.3), and a notification when a turn finishes or
     /// fails while the window is not in front (0.5.2). Settings ▸ General ▸ Notifications.
     pub notifications: bool,
+    /// The number of threads that need the user on the taskbar icon (Settings ▸ General ▸ "Show a
+    /// count on the taskbar icon", CP11.16); on by default.
+    pub taskbar_count: bool,
     /// The editor "open in editor" starts (Settings ▸ General, CP7.1).
     pub editor: crate::settings::editor::Editor,
     /// The thread details card (the box at the top right of the thread, CP8.2): `Some(false)`
@@ -308,6 +311,7 @@ impl Default for UiState {
             sidebar_list: Default::default(),
             drafts: Drafts::default(),
             notifications: true,
+            taskbar_count: true,
             editor: Default::default(),
             welcome_done: false,
             details: None,
@@ -435,6 +439,9 @@ impl UiState {
             notifications: part("notifications")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(defaults.notifications),
+            taskbar_count: part("taskbar_count")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(defaults.taskbar_count),
             editor: part("editor")
                 .and_then(|v| serde_json::from_value(v).ok())
                 .unwrap_or_default(),
@@ -611,6 +618,7 @@ mod tests {
         state.theme = Some("One Dark".into());
         state.welcome_done = true;
         state.notifications = false;
+        state.taskbar_count = false;
         state.text.code = 15;
         state.settings_section = Some("usage".into());
         state.thread_tabs = true;

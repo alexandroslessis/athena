@@ -23,7 +23,7 @@
 //! stacks).
 
 pub mod folder;
-mod fonts;
+pub(crate) mod fonts;
 pub mod kit;
 pub mod zed;
 

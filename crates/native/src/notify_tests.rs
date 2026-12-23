@@ -4,7 +4,7 @@
 //! makes none, and a click on the notice opens the thread; a turn that ends with the window behind
 //! makes one notice (none for a stopped turn, with the window in front, or switched off). The
 //! rules themselves are `notify::tests`; this is the wiring (the model's events, the hold's timer,
-//! the window).
+//! the window). At the end, the count on the taskbar icon (CP11.16) with a recording [`Taskbar`].
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -16,6 +16,7 @@ use athena_core::{CoreEvent, QuestionKind};
 
 use crate::model::{AppModel, FixtureBackend, fixture};
 use crate::notify::{Attention, HOLD, Notifier};
+use crate::taskbar::Taskbar;
 use crate::testing::{draw, headless_app, open_window};
 use crate::theme::ThemeChoice;
 use crate::ui_state::UiState;
@@ -26,6 +27,14 @@ use crate::workspace::Workspace;
 struct Recorder {
     flashes: RefCell<usize>,
     toasts: RefCell<Vec<Attention>>,
+    /// Each count the taskbar was given.
+    counts: RefCell<Vec<usize>>,
+}
+
+impl Taskbar for Recorder {
+    fn show(&self, count: usize) {
+        self.counts.borrow_mut().push(count);
+    }
 }
 
 impl Notifier for Recorder {
@@ -67,7 +76,8 @@ fn rig(notifications: bool) -> Rig {
             let mut state = UiState::default();
             state.notifications = notifications;
             let mut workspace = Workspace::with_model(state, None, m, window, cx);
-            workspace.set_notifier(r, Some(clicked), window, cx);
+            workspace.set_notifier(r.clone(), Some(clicked), window, cx);
+            workspace.set_taskbar(r, window, cx);
             workspace
         })
     });
@@ -107,7 +117,11 @@ impl Rig {
     fn active(&mut self, active: bool) {
         let ws = self.workspace.clone();
         self.cx
-            .update(|cx| ws.update(cx, |w, _| w.force_window_active(Some(active))));
+            .update_window(self.window, |_, window, cx| {
+                ws.update(cx, |w, cx| w.force_window_active(Some(active), window, cx))
+            })
+            .unwrap();
+        self.settle();
     }
 
     fn open(&mut self, id: &str) {
@@ -376,4 +390,155 @@ fn a_turn_that_ends_with_the_window_in_front_or_notices_off_shows_none() {
     off.active(false);
     off.end("t2", "complete");
     assert!(off.toasts().is_empty(), "switched off");
+}
+
+// --- the count on the taskbar icon (CP11.16) --------------------------------------------------
+
+impl Rig {
+    /// The count the taskbar shows now.
+    fn badge(&self) -> usize {
+        self.recorder.counts.borrow().last().copied().unwrap_or(0)
+    }
+
+    /// The threads whose rows are marked as needing the user, as the sidebar draws them.
+    fn marked(&mut self) -> Vec<String> {
+        use crate::sidebar::data::{RowStatus, status_of};
+        let model = self.model.clone();
+        self.cx.update(|cx| {
+            let model = model.read(cx);
+            let mut ids: Vec<String> = model
+                .snapshot()
+                .threads
+                .iter()
+                .filter(|t| status_of(t, &model.marks()).is_some_and(RowStatus::needs_you))
+                .map(|t| t.id.clone())
+                .collect();
+            ids.sort();
+            ids
+        })
+    }
+}
+
+/// A rig with `t1` open, nothing marked and the window in front (the fixture's own waiting
+/// threads are taken out, so that a test counts only its own).
+fn quiet_rig() -> Rig {
+    let mut rig = rig(true);
+    let model = rig.model.clone();
+    let marked = rig.marked();
+    rig.cx.update(|cx| {
+        model.update(cx, |m, cx| {
+            for id in marked {
+                m.apply(crate::sidebar::data::Op::Delete { id }, cx);
+            }
+        })
+    });
+    rig.open("t1");
+    rig.active(true);
+    assert!(rig.marked().is_empty());
+    assert_eq!(rig.badge(), 0);
+    rig
+}
+
+#[core::prelude::v1::test]
+fn the_taskbar_counts_threads_until_each_is_opened_or_answered() {
+    let mut rig = quiet_rig();
+    rig.active(false);
+    rig.end("t2", "complete");
+    assert_eq!(rig.badge(), 1);
+    rig.end("t3", "error");
+    rig.ask("p1", "t5");
+    assert_eq!(rig.badge(), 3);
+    assert_eq!(rig.marked(), ["t2", "t3", "t5"], "the sidebar's marks");
+    // A second reason for a thread that counts already.
+    rig.ask("p2", "t2");
+    assert_eq!(rig.badge(), 3);
+    // Coming to the front changes nothing.
+    rig.active(true);
+    assert_eq!(rig.badge(), 3);
+    // Opened, a finished or failed thread is seen, and stays seen when it is left.
+    rig.settle_ask("p2", "t2");
+    assert_eq!(rig.badge(), 3, "it still finished unseen");
+    rig.open("t2");
+    assert_eq!(rig.badge(), 2);
+    rig.open("t3");
+    assert_eq!(rig.badge(), 1);
+    rig.open("t1");
+    assert_eq!(rig.badge(), 1);
+    assert_eq!(rig.marked(), ["t5"]);
+    // The question answered.
+    rig.settle_ask("p1", "t5");
+    assert_eq!(rig.badge(), 0);
+    // Only changes were sent.
+    let counts = rig.recorder.counts.borrow().clone();
+    assert!(counts.windows(2).all(|pair| pair[0] != pair[1]), "{counts:?}");
+}
+
+/// Between two queued prompts nothing needs the user: neither the row nor the count blinks.
+#[core::prelude::v1::test]
+fn a_thread_with_prompts_queued_counts_once_all_have_run() {
+    use crate::sidebar::data::{RowStatus, status_of};
+    use crate::thread::recording::Recorded;
+    let mut rig = quiet_rig();
+    rig.backend.emit(Recorded::TurnStarted.to_core("t2"));
+    rig.settle();
+    for _ in 0..2 {
+        rig.turn_ends("t2", "complete");
+        let model = rig.model.clone();
+        let status = rig.cx.update(|cx| {
+            let model = model.read(cx);
+            status_of(model.snapshot().thread("t2").unwrap(), &model.marks())
+        });
+        assert_eq!(status, Some(RowStatus::Working));
+        rig.backend.emit(Recorded::TurnStarted.to_core("t2"));
+        rig.settle();
+    }
+    assert!(rig.recorder.counts.borrow().iter().all(|count| *count == 0));
+    rig.end("t2", "complete");
+    assert_eq!((rig.badge(), rig.marked()), (1, vec!["t2".to_string()]));
+}
+
+#[core::prelude::v1::test]
+fn the_thread_on_screen_counts_only_while_the_window_is_behind() {
+    let mut rig = quiet_rig();
+    // Looked at while it happens: no mark, no count, also after the user goes elsewhere.
+    rig.end("t1", "error");
+    rig.end("t1", "complete");
+    assert_eq!(rig.badge(), 0);
+    rig.active(false);
+    assert_eq!(rig.badge(), 0);
+    // Behind another window nobody saw it: marked and counted, until the window shows it.
+    rig.end("t1", "complete");
+    assert_eq!((rig.badge(), rig.marked()), (1, vec!["t1".to_string()]));
+    rig.active(true);
+    assert_eq!((rig.badge(), rig.marked()), (0, vec![]));
+    // A question on screen is not counted, but it is still there when the user leaves it.
+    rig.ask("p1", "t1");
+    assert_eq!((rig.badge(), rig.marked()), (0, vec!["t1".to_string()]));
+    rig.active(false);
+    assert_eq!(rig.badge(), 1);
+    rig.active(true);
+    rig.open("t2");
+    assert_eq!(rig.badge(), 1, "another thread is on screen");
+}
+
+#[core::prelude::v1::test]
+fn a_thread_that_goes_takes_its_count_with_it_and_the_setting_takes_all() {
+    let mut rig = quiet_rig();
+    rig.end("t2", "complete");
+    rig.end("t3", "complete");
+    assert_eq!(rig.badge(), 2);
+    let model = rig.model.clone();
+    let archive = crate::sidebar::data::Op::Archive { id: "t2".into() };
+    rig.cx.update(|cx| model.update(cx, |m, cx| m.apply(archive, cx)));
+    rig.settle();
+    assert_eq!(rig.badge(), 1);
+    // Off: no count, the sidebar keeps its marks. On again: it is back at once.
+    for (on, count) in [(false, 0), (true, 1)] {
+        let ws = rig.workspace.clone();
+        rig.cx
+            .update(|cx| ws.update(cx, |w, cx| w.set_taskbar_count(on, cx)));
+        rig.settle();
+        assert_eq!(rig.badge(), count);
+        assert_eq!(rig.marked(), ["t3"]);
+    }
 }

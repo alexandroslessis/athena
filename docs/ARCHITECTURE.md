@@ -156,7 +156,8 @@ core modules under `crates/core/src/`.
 5. The core's loop (`turns.rs` `TurnRun`) publishes those as `CoreEvent`s on its bus
    (`TextDelta`, `ToolStarted`, `ToolCompleted`, `Status`, `Usage`, `TurnStarted`, `TurnEnded`,
    `Subagent`, `TitleChanged`, `ApprovalRequested`, `ClarifyRequested`, `Settled`, ...). The app's
-   model forwards them to the open thread, the sidebar and the notifier. On `TurnFinished` it
+   model forwards them to the open thread, the sidebar, the notifier and the count on the taskbar
+   icon (`taskbar/`, the sidebar's marks counted). On `TurnFinished` it
    publishes `TurnEnded`, runs the next queued prompt (none after a **Stop**: the queue then waits
    for the user, `turns.rs`'s header), titles a new session (the aux "titles"
    model), and the background review may run. Just before `TurnFinished` the runtime scores the
@@ -414,7 +415,7 @@ Data folder (`%APPDATA%\athena`, or `ATHENA_HOME`):
 | `config.json` | `athena_core` `providers.rs`, `endpoints.rs`, `aux_models.rs` (providers with their context windows, default model, side-job models) |
 | `endpoint-names.json` | `athena_core` `endpoints.rs` (`EndpointNames`): each endpoint id's name and host as last saved or removed; ids stay the keys everywhere else, and a person is shown the current name; a file that does not parse is left as it is |
 | `desktop-config.json` | `athena_core` `config.rs` (the config record Settings writes, dotted keys) |
-| `native-ui.json` | `crates/native` `ui_state.rs` (window, panels, theme, text size, drafts, notifications, editor, the session tabs: `thread_tabs` and `tabs`, CP11.5) |
+| `native-ui.json` | `crates/native` `ui_state.rs` (window, panels, theme, text size, drafts, notifications, the count on the taskbar icon, editor, the session tabs: `thread_tabs` and `tabs`, CP11.5) |
 | `python-envs.json` | `athena_core` `python_env/store.rs`: the Python environment the user picked per project root and subproject (never a suggestion: only picks are written), and the ones added by path with their scope (CP11.4); a file that does not parse reads as empty |
 | `generation-stats.json` | `athena_core` `usage.rs` (tokens/s per session) |
 | `branches.json` | `athena_core` `branch.rs` (child → parent session) |

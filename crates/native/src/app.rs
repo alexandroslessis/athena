@@ -230,6 +230,17 @@ pub fn run(options: Options) {
                             w.set_notifier(notifier, Some(clicks), window, cx)
                         });
                     }
+                    // The count of the threads that need the user, on the taskbar icon (not in a
+                    // fixture, nor in the live checks, which start this window by themselves).
+                    #[cfg(windows)]
+                    if !options.fixture
+                        && !driven
+                        && let Some(taskbar) = crate::taskbar::OsTaskbar::new(window)
+                    {
+                        workspace.update(cx, |w, cx| {
+                            w.set_taskbar(std::rc::Rc::new(taskbar), window, cx)
+                        });
+                    }
                     // Follow the system's light and dark while no theme was picked.
                     let follow = workspace.clone();
                     window

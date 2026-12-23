@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.5.9
+
+- **Skills anywhere in a message.** `/` opens the menu at any word, not only at the start (further in
+  it lists skills only), and several skills can go into one message. A picked skill is a chip, in the
+  message box, the queue, drafts and the sent message; a click on it shows the skill's text in the
+  right panel. A pasted `/name` stays text.
+- **Skills are picked up at once.** A skill you or another program adds, changes or deletes counts from
+  the next message and when the `/` menu opens, without a restart. The conversation says **Skill
+  loaded: name** when a skill's text goes in, and the thread details have a **Skills** row with the
+  loaded ones and how each came in.
+- **Steer or wait, per queued message.** A queued message shows two lines (a click shows all of it)
+  and has a **Steer** switch: on, it joins the running turn at the agent's next step. **Send now** now
+  stops the turn and sends the message next. **Stop** now holds the queue: nothing queued runs until
+  you send a message or press **Send now**. **Settings ▸ General ▸ Steer queued messages by default**
+  (off).
+- **Failed requests are tried again in sight.** A rate limit, a server error or a dropped connection
+  shows a row with the error, a countdown and the attempt, with **Retry now** and **Stop**. A reply
+  that broke off goes on where it stopped, and a command that ran is not run again. **Settings ▸
+  General ▸ Retry failed requests**: 0 to 10, 4 by default (it was "Network retries" under Budget and
+  limits). With a fallback set, a failing endpoint gets one quick try more before the fallback answers.
+- **The Files tab shows any of the project's folders.** With more than one folder the tab has an arrow
+  with a list; the tree, the file finder and new files follow it, per thread. The agent's folder
+  does not change.
+- **A red count on the taskbar icon**: how many threads finished, failed or wait for you, until you
+  open or answer each. **Settings ▸ General ▸ Show a count on the taskbar icon** (on).
+- **The sidebar's marks mean "not looked at".** Opening a thread now clears **Failed** too (before, it
+  stayed until the next turn), and a turn that ends in the open thread while the window is behind
+  another one marks it, until you come back.
+
 ## 0.5.8 (2026-12-22)
 
 - **The terminal pane is gone.** The right panel has **Diff** and **Files** only, always there, so

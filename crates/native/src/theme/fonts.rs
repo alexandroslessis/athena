@@ -41,10 +41,13 @@ pub const MONO_STACK: &[&str] = &["Consolas", "Cascadia Mono", "Lucida Console"]
 /// GPUI's own platform UI font, used when no candidate is installed.
 pub const SYSTEM_UI: &str = ".SystemUIFont";
 
+/// Inter Bold: the taskbar badge draws its figures from it (`crate::taskbar::icon`).
+pub const INTER_BOLD: &[u8] = include_bytes!("../../assets/fonts/inter/Inter-Bold.ttf");
+
 /// The bundled font files (Inter, unmodified; licence in `assets/fonts/inter/OFL.txt`).
 const BUNDLED: &[&[u8]] = &[
     include_bytes!("../../assets/fonts/inter/Inter-Regular.ttf"),
-    include_bytes!("../../assets/fonts/inter/Inter-Bold.ttf"),
+    INTER_BOLD,
     include_bytes!("../../assets/fonts/inter/Inter-Italic.ttf"),
     include_bytes!("../../assets/fonts/inter/Inter-BoldItalic.ttf"),
 ];

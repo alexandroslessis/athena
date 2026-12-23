@@ -64,7 +64,8 @@ The command, the diff, the two lines and the details can be selected. Right-clic
 
 When the window is not in front, Athena flashes its taskbar button and shows a Windows
 notification while a thread waits for you, and shows one when a turn finishes or fails (switch
-them off in **Settings ▸ General ▸ Notifications**).
+them off in **Settings ▸ General ▸ Notifications**). The number on the taskbar icon counts the
+threads that need you ([Threads](projects-and-threads.md#threads)).
 
 ## Questions
 

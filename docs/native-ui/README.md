@@ -17,8 +17,8 @@ Athena), and the app shipped as **v0.5.0** on 2026-12-10, followed by **v0.5.1**
 a context window per model) and **v0.5.2** on 2026-12-11 (scrolling, the diff divider, Auto by
 default, editor detection, menus, turn notifications, the Delta theme; see
 [CHANGELOG.md](../../CHANGELOG.md)). Phase 10 (the backlog from real use) shipped as v0.5.4 and
-v0.5.5; Phase 11's first window (CP11.1 to CP11.5) shipped in v0.5.6, its second (CP11.6 to CP11.10) is
-built for v0.5.8 (2026-12-22).
+v0.5.5; Phase 11's first window (CP11.1 to CP11.5) shipped in v0.5.6, its second (CP11.6 to CP11.10)
+in v0.5.8, and its third (CP11.11 to CP11.16) is built for v0.5.9 (2026-12-23).
 
 ## The goal
 
@@ -139,6 +139,7 @@ header (`//! t3code: \`apps/web/src/components/Sidebar.tsx\` (...)`). Paths belo
 | Right-click menus, selection | `components/ui/menu.tsx` | `menu.rs`, `select.rs`, `design/menu.rs` (the shape of every menu), `design/kit_menu/` |
 | Moving things (ring, shine, dots) | `index.css`, `lib/visibleAnimation.ts` | `design/motion.rs` |
 | Composer | `components/chat/ChatComposer.tsx`, `components/chat/ComposerCommandMenu.tsx`, `components/chat/ComposerBanner.tsx`, `components/chat/ComposerAttachmentStrip.tsx`, `components/chat/ComposerPendingUserInputPanel.tsx`, `components/ContextChip.tsx` | `thread/composer/` (`view.rs`, `model.rs`, `mention.rs`, `suggest.rs`, `attach.rs`, `strip.rs`, `drop.rs`, `ask.rs`, `panel.rs`), `notify.rs` |
+| Count on the taskbar icon | none (t3code sets no badge) | `taskbar/` (`icon.rs` the picture, `os.rs` the Windows calls); what counts: `sidebar/data.rs` `need_you` |
 | Right panel, diff, files | `components/RightPanelTabs.tsx`, `rightPanelStore.ts`, `components/DiffPanel.tsx`, `components/diffs/DiffFileTree.tsx`, `components/files/FilePreviewPanel.tsx`, `components/files/ProjectFilePicker.tsx` | `panel/` (`mod.rs`, `diff.rs`, `files.rs`, `folders.rs`, `tree.rs`, `viewer.rs`, `finder.rs`, `fs.rs`) |
 | Command palette | `components/CommandPalette.tsx` | `palette.rs` |
 | Settings, usage | `components/AppRouteModal.tsx`, `routes/_chat.settings.tsx`, `components/settings/SettingsSidebarNav.tsx`, `components/settings/settingsLayout.tsx`, `components/usage/` | `settings/` (`mod.rs`, `pages.rs`, `spec.rs`, `render.rs`; `settings/usage/`; About's update row: `updates.rs`, its state in `model/update.rs`) |

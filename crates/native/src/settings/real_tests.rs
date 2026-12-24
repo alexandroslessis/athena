@@ -380,3 +380,27 @@ fn testing_an_endpoint_asks_its_models_and_says_when_it_cannot_be_reached() {
     assert!(!down.ok && down.message.starts_with("Could not reach it"), "{down:?}");
     assert!(w.api.test_endpoint("", " ", None).is_err());
 }
+
+#[test]
+fn the_subagents_model_round_trips_and_a_removed_endpoint_is_refused() {
+    let w = world();
+    assert!(
+        w.api.read().unwrap().flag("subagents.choose_models"),
+        "on by default"
+    );
+    let pick = athena_core::ModelPick {
+        provider: "mock".into(),
+        model: "m2".into(),
+        effort: Some("high".into()),
+    };
+    w.api.apply(&Op::SubagentModel(Some(pick.clone()))).unwrap();
+    assert_eq!(w.core.subagent_model(), Some(pick.clone()));
+    assert_eq!(w.api.read().unwrap().text("subagents.model"), "m2");
+    let ghost = athena_core::ModelPick {
+        provider: "ghost".into(),
+        ..pick
+    };
+    assert!(w.api.apply(&Op::SubagentModel(Some(ghost))).is_err());
+    w.api.apply(&Op::SubagentModel(None)).unwrap();
+    assert_eq!(w.core.subagent_model(), None);
+}

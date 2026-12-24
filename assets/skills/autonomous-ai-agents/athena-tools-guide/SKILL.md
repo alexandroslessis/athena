@@ -280,6 +280,8 @@ One parameter, `tasks` (array, required, at least one entry). Each entry needs `
 - `tasks` (array of object; required): The task(s), run in parallel (how many at once follows the user's budget profile: a longer list is refused, and the error states the limit). Each entry spawns one subagent with isolated context and terminal session; a single task is a one-entry array. Required.
 - `tasks[].goal` (string): What this subagent should accomplish. Be specific and self-contained — it knows nothing about your conversation history.
 - `tasks[].context` (string): Background THIS child needs: file paths, error messages, constraints. Each child sees only its own context — repeat shared background in every task that needs it.
+- `tasks[].model` (string): What the child runs on, as `provider/model`, one of the names after "Models:" in the tool's description. Left out: the user's default.
+- `tasks[].effort` (string): Its reasoning effort: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` or `ultra`. Left out: the default's, or the provider's own for a `model` you named.
 
 ### Examples
 
@@ -298,7 +300,12 @@ One parameter, `tasks` (array, required, at least one entry). Each entry needs `
 - A child's summary is a SELF-REPORT, not a verified fact: a child claiming "uploaded successfully" or "file written" may
   be wrong. For external side effects (uploads, remote writes, publishing), require a verifiable handle (URL, ID,
   absolute path) and verify it yourself before telling the user the operation succeeded.
-- Children cannot call `delegate_task` or `memory`, and inherit your model.
+- Children cannot call `delegate_task` or `memory`.
+- What a child runs on, first match: the user's pick (a panel asks before the children start, unless
+  Settings or YOLO says otherwise), the task's `model` and `effort`, "Subagent model" in Settings, your own
+  model. Name a model only when the user asked for one, or for simple work a cheap one clearly does.
+- An unknown `model` or `effort` refuses the whole call and lists what there is: correct it and call again.
+- When the user chose not to start the children, the result says so: do not call again unless they ask.
 - A child asks the user itself, with `clarify` or for a command that needs approval; the user sees which child asks and
   answers it, not you. The child waits for the answer, and this call waits for the child: settle what you can before
   you delegate.
@@ -309,7 +316,8 @@ One parameter, `tasks` (array, required, at least one entry). Each entry needs `
 
 ### Original description (as it was before it was shortened)
 
-Since then children can ask the user (`clarify`, approvals); the lines that said otherwise are left out.
+Since then children can ask the user (`clarify`, approvals) and can have a model of their own; the lines that said
+otherwise are left out.
 
 > Spawn isolated subagents for parallel or context-heavy work. Each gets its own conversation, terminal session, and toolset, and only its final summary returns to you. Pass every task in `tasks` — one entry spawns one subagent, several run in parallel (limit in the tasks description).
 >
@@ -326,4 +334,3 @@ Since then children can ask the user (`clarify`, approvals); the lines that said
 > - Child summaries are SELF-REPORTS, not verified facts: a child claiming "uploaded successfully" or "file written" may be wrong. For external side effects (uploads, remote writes, publishing), require a verifiable handle (URL, ID, absolute path) and verify it yourself before telling the user the operation succeeded.
 > - Children cannot close tracked work: a child asked to close it returns findings instead; the parent applies the transition.
 > - Children cannot call delegate_task or memory.
-> - Children inherit the parent model.

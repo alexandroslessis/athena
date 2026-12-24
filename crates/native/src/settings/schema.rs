@@ -42,6 +42,7 @@ pub fn kind_of(key: &str) -> Option<Kind> {
         "checkpoints.enabled" | "curator.auto_apply" | "sessions.auto_archive" => Kind::Bool,
         // The composer queue's Steer switch as a new queued prompt starts (`Core::enqueue`).
         "queue.steer_by_default" => Kind::Bool,
+        "subagents.choose_models" => Kind::Bool,
         "sessions.auto_archive_days" => Kind::Count(1, 3650),
         "memory.memory_enabled" | "memory.user_profile_enabled" | "memory.write_approval" => {
             Kind::Bool

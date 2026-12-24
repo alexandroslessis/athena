@@ -130,7 +130,7 @@ core modules under `crates/core/src/`.
 | Palette, keys, themes, text size | `palette.rs`, `keymap.rs`, `theme/`, `design/tokens.rs` | none | `keymap.rs`, `workspace_tests.rs` |
 | A sent message edited and sent again | `thread/model/editing.rs`, `thread/composer/editor.rs`, `composer/model/edit.rs` | `edit_prompt.rs`, `turns.rs` (the cut and its undo), `cuts.rs` (what is cut, on disk until the new prompt is stored); tools `checkpoints/edits.rs` | `thread/tests/edit.rs`, `composer/real_tests/edit.rs`, core `edit_prompt/tests.rs` |
 | `/branch`, `/btw`, `/bg`, `/undo`, `/retry` | the thread footer and composer | `branch.rs`, `sessions.rs`, runtime `side_question`, `background`, `rewind` | core and turn tests |
-| Subagents | a card each (`thread/subagent.rs`, `thread/subagent_view.rs`, `thread/model/subagents.rs`) | runtime `delegate.rs`, `subagents.rs`, `subagent_log.rs`; `athena_agent::subagent_log`; core `delegation.rs` | `turns.rs`, `thread/tests/subagents.rs`, `scripts/perf/native-subagents-check.ps1` |
+| Subagents | a card each (`thread/subagent.rs`, `thread/subagent_view.rs`, `thread/model/subagents.rs`); the panel of their models (`thread/composer/models.rs`) | runtime `delegate.rs`, `child_models.rs`, `subagents.rs`, `subagent_log.rs`; `athena_agent::subagent_log`; core `delegation.rs`, `subagent_models.rs` | `turns.rs` (with `tests/child_models/`), `subagent_models_tests.rs`, `thread/tests/subagents.rs`, `composer/tests/asking.rs`, `scripts/perf/native-subagents-check.ps1` |
 | Shell sandbox | Settings ▸ Sandbox | tools `sandbox.rs`, `sandbox_labels.rs`; `commands.rs` `/sandbox` | tools unit tests |
 
 ## A turn, end to end
@@ -166,7 +166,7 @@ core modules under `crates/core/src/`.
    flushed before `TurnFinished`), and emits `AgentEvent`s.
 5. The core's loop (`turns.rs` `TurnRun`) publishes those as `CoreEvent`s on its bus
    (`TextDelta`, `ToolStarted`, `ToolCompleted`, `Status`, `Usage`, `TurnStarted`, `TurnEnded`,
-   `Subagent`, `TitleChanged`, `ApprovalRequested`, `ClarifyRequested`, `Settled`, ...). The app's
+   `Subagent`, `TitleChanged`, `ApprovalRequested`, `ClarifyRequested`, `ModelsRequested`, `Settled`, ...). The app's
    model forwards them to the open thread, the sidebar, the notifier and the count on the taskbar
    icon (`taskbar/`, the sidebar's marks counted). On `TurnFinished` it
    publishes `TurnEnded`, runs the next queued prompt (none after a **Stop**: the queue then waits
@@ -197,6 +197,21 @@ about ten a second (`SubagentSteps`, `CoreEvent::SubagentSteps`), and into a sid
 follows a child folds the same batches into the same `SubagentLog`; a gap, or a thread opened in the
 middle, reads the whole log (`Core::subagent_log`) and goes on from its number. The parent model gets
 the summaries only.
+
+What a child runs on (CP11.23, `runtime/src/child_models.rs`): a model of a configured provider and an
+effort, decided per task in this order: the user's pick in the panel, the call's `model` and `effort`,
+the default (`subagents.*` in the settings), the thread's own. The runtime knows no provider but the
+turn's, so it asks the `ModelHost` the core sets (`core/src/subagent_models.rs`) for another one's
+address, key, context window and image input. They are read when the child is about to start, after the
+panel: a provider deleted meanwhile refuses the call, and nothing falls back to another provider's
+key (only a *default* whose provider is gone does, to the thread's own model, with a notice). One child
+that cannot run refuses the whole call before any starts. Requests are counted, and the daily limit
+checked, under the child's own provider. The panel is `UserBridge::choose_models` →
+`CoreEvent::ModelsRequested` → `Core::answer_models`, asked only when the front end says it can show it
+(`TurnOptions::asks_child_models`), the setting is on and the mode is not YOLO. The models the tool's
+description names are fixed for a thread (`subagents/<session>/models.txt`; a branch takes its thread's), so
+that the prompt cache holds. What the user picked in a panel that still waits is kept by its request in the
+app model (`Asks::keep_picks`), so another thread or request can be opened meanwhile.
 
 What a child asks (CP11.22): each child has its own `ChildBridge`, which puts its name (`Asker`) on a
 request and hands it to the parent's `UserBridge` under the parent's session id; from there it is a
@@ -445,7 +460,7 @@ Data folder (`%APPDATA%\athena`, or `ATHENA_HOME`):
 | `python-envs.json` | `athena_core` `python_env/store.rs`: the Python environment the user picked per project root and subproject (never a suggestion: only picks are written), and the ones added by path with their scope (CP11.4); a file that does not parse reads as empty |
 | `generation-stats.json` | `athena_core` `usage.rs` (tokens/s per session) |
 | `branches.json` | `athena_core` `branch.rs` (child → parent session) |
-| `subagents/<session>/<call>.<task>.json` | `athena_runtime` `subagent_log.rs`: what each `delegate_task` child did (`SubagentLog`: the newest 200 steps, 256 KB; long tool output cut), written when it starts, every 3 s and when it ends; deleted with the thread, or with the calls a retry or an edited message cuts away; a branch copies those of the calls it keeps |
+| `subagents/<session>/<call>.<task>.json` | `athena_runtime` `subagent_log.rs`: what each `delegate_task` child did (`SubagentLog`: the newest 200 steps, 256 KB; long tool output cut), written when it starts, every 3 s and when it ends; deleted with the thread, or with the calls a retry or an edited message cuts away; a branch copies those of the calls it keeps. `models.txt` beside them: the models the thread's `delegate_task` names (CP11.23), copied to every branch |
 | `imports.json` | `athena_core` `import/record.rs`: the threads imported from other apps (source, their id, the thread here, when, the folder it ran in); a file that does not parse is never overwritten and refuses an import |
 | `import-tmp/` | `athena_core` `import/`: the copy of another app's database while it is read; removed afterwards |
 | `archived-sessions.json` | `athena_core` `archive.rs` (archived sessions, last auto-archive sweep) |
@@ -673,4 +688,5 @@ chain fails, the error shown is the first provider's own, followed by `Fallback 
 fallback's window, above), the approval judge and `delegate_task` children keep their own providers: the
 governor already defers background jobs when quota is low, and a chain for them would send work the user did
 not see to another provider. ACP (`athena-acp`) runs the same runtime, so it gets the chain too (the notice
-reaches Zed as a thought line, like the compression status). Subagents of a turn run on the primary.
+reaches Zed as a thought line, like the compression status). Subagents of a turn run on the primary, or on the model
+chosen for them (CP11.23), which has no fallback.

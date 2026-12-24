@@ -262,6 +262,8 @@
         "delegation_id": "delegation",
         "depth": 1,
         "model": "mock",
+        "provider": "mock",
+        "effort": null,
         "tool_call_id": "t9",
         "status": "running",
         "tool_count": 0
@@ -279,6 +281,8 @@
         "delegation_id": "delegation",
         "depth": 1,
         "model": "mock",
+        "provider": "mock",
+        "effort": null,
         "tool_call_id": "t9",
         "tool_name": "read_file",
         "tool_preview": "notes.md",
@@ -298,6 +302,8 @@
         "delegation_id": "delegation",
         "depth": 1,
         "model": "mock",
+        "provider": "mock",
+        "effort": null,
         "tool_call_id": "t9",
         "text": "The deltas land in the streaming row's TextViewState."
       }
@@ -314,6 +320,8 @@
         "delegation_id": "delegation",
         "depth": 1,
         "model": "mock",
+        "provider": "mock",
+        "effort": null,
         "tool_call_id": "t9",
         "status": "completed",
         "summary": "The deltas land in the streaming row's TextViewState.",
@@ -332,7 +340,7 @@
       "kind": "tool_completed",
       "tool": "t9",
       "name": "delegate_task",
-      "text": "{\"results\":[{\"task_index\":0,\"status\":\"completed\",\"summary\":\"The deltas land in the streaming row's TextViewState.\",\"error\":null,\"api_calls\":2,\"duration_seconds\":1.5,\"model\":\"mock\",\"exit_reason\":\"completed\",\"truncated\":false,\"tool_trace\":[{\"tool\":\"read_file\",\"status\":\"ok\"}]}],\"total_duration_seconds\":1.5}",
+      "text": "{\"results\":[{\"task_index\":0,\"status\":\"completed\",\"summary\":\"The deltas land in the streaming row's TextViewState.\",\"error\":null,\"api_calls\":2,\"duration_seconds\":1.5,\"model\":\"mock\",\"effort\":null,\"exit_reason\":\"completed\",\"truncated\":false,\"tool_trace\":[{\"tool\":\"read_file\",\"status\":\"ok\"}]}],\"total_duration_seconds\":1.5}",
       "is_error": false
     },
     {

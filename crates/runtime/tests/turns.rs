@@ -836,6 +836,7 @@ async fn effort_is_sent_only_when_set() {
         supports_vision: false,
         aux: Default::default(),
         fallback: Default::default(),
+        asks_child_models: false,
     };
     let mut turn = h
         .runtime
@@ -1738,6 +1739,7 @@ async fn live_refine_saves_something() {
         supports_vision: false,
         aux: Default::default(),
         fallback: Default::default(),
+        asks_child_models: false,
     };
     let session = runtime
         .create_session(&provider, &model, Some(32768), work.path())
@@ -1977,6 +1979,7 @@ async fn a_request_past_the_threshold_is_compressed_before_the_next_call() {
         supports_vision: false,
         aux: Default::default(),
         fallback: Default::default(),
+        asks_child_models: false,
     };
     // `balanced` compresses at 75% of a small window (`requests` waits for 90%).
     let h = harness_profile(
@@ -2064,6 +2067,7 @@ async fn live_compress_keeps_what_matters() {
         supports_vision: false,
         aux: Default::default(),
         fallback: Default::default(),
+        asks_child_models: false,
     };
     let session = runtime
         .create_session(&provider, &model, Some(16384), work.path())
@@ -2230,6 +2234,7 @@ async fn too_much_attached_context_refuses_the_message() {
         supports_vision: false,
         aux: Default::default(),
         fallback: Default::default(),
+        asks_child_models: false,
     };
     // Each file fits on its own (under half of 2k tokens), together they don't.
     let error = h
@@ -2493,6 +2498,7 @@ fn vision(supports_vision: bool) -> TurnOptions {
         supports_vision,
         aux: Default::default(),
         fallback: Default::default(),
+        asks_child_models: false,
     }
 }
 
@@ -2618,6 +2624,7 @@ async fn live_vision_sees_attached_and_loaded_images() {
         supports_vision: true,
         aux: Default::default(),
         fallback: Default::default(),
+        asks_child_models: false,
     };
     let session = runtime
         .create_session(&provider, &model, Some(128_000), work.path())
@@ -3950,6 +3957,7 @@ async fn live_delegate_task_counts_files_in_a_subagent() {
         supports_vision: false,
         aux: Default::default(),
         fallback: Default::default(),
+        asks_child_models: false,
     };
     let session = runtime
         .create_session(&provider, &model, Some(32_768), work.path())
@@ -4116,6 +4124,7 @@ async fn live_mcp_stdio_server_is_used_by_a_real_model() {
         supports_vision: false,
         aux: Default::default(),
         fallback: Default::default(),
+        asks_child_models: false,
     };
     let session = runtime
         .create_session(&provider, &model, Some(32_768), work.path())
@@ -10342,9 +10351,13 @@ async fn the_long_tool_schemas_are_short_in_every_profile() {
         }
         let all = requests[0]["tools"].to_string().len();
         println!("{profile:?}: four schemas {four} bytes, tools block {all} bytes");
-        assert!(four <= 10_100, "{profile:?}: the four schemas are {four} bytes");
+        // CP11.23: a task's `model` and `effort` (+0.3 KB).
+        assert!(
+            four <= 10_350,
+            "{profile:?}: the four schemas are {four} bytes"
+        );
         // CP10.5: the `description` argument of terminal and run_script (+0.4 KB).
-        assert!(all <= 28_200, "{profile:?}: the tools block is {all} bytes");
+        assert!(all <= 28_450, "{profile:?}: the tools block is {all} bytes");
     }
 }
 
@@ -10444,7 +10457,7 @@ async fn other_profiles_send_every_tool_unchanged() {
     }
     assert_eq!(sizes[0], sizes[1]);
     println!("requests and balanced: tools {} bytes", sizes[0]);
-    assert!((27_300..=28_200).contains(&sizes[0]), "{}", sizes[0]);
+    assert!((27_300..=28_450).contains(&sizes[0]), "{}", sizes[0]);
 }
 
 /// `tokens`: the list is the core tools and `tool_search`; the byte saving is at least what the
@@ -13355,3 +13368,6 @@ async fn a_memory_change_is_adapted_to_the_entry_the_model_names() {
     assert!(new.diff.contains("- Uses ninja for Linux builds\n+ Uses cargo for Linux builds"), "{}", new.diff);
     assert_eq!(memory.entries(target), ["Uses ninja for Linux builds"]);
 }
+
+#[path = "child_models/mod.rs"]
+mod child_models;

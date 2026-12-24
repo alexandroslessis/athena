@@ -464,6 +464,16 @@ impl SettingsApi for FixtureSettings {
                 row.model = model.clone();
                 row.effort = effort.clone();
             }
+            Op::SubagentModel(pick) => {
+                let pick = pick.clone().unwrap_or_default();
+                for (key, value) in [
+                    ("subagents.provider", pick.provider),
+                    ("subagents.model", pick.model),
+                    ("subagents.effort", pick.effort.unwrap_or_default()),
+                ] {
+                    Self::set_dotted(&mut data.config, key, value.into());
+                }
+            }
             Op::ResetAux => {
                 for t in &mut data.aux.tasks {
                     t.provider = "auto".into();

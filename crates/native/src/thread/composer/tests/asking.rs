@@ -1223,3 +1223,312 @@ fn the_line_that_names_a_subagent_fits_a_narrow_card() {
         assert!(height < 20., "{width}: one line, {height}");
     }
 }
+
+// --- the models of subagents about to start (CP11.23) ---------------------------------------------
+
+use athena_core::{ModelPick, ModelTask};
+
+use crate::thread::composer::view::Menu;
+
+fn on(provider: &str, model: &str, effort: Option<&str>) -> ModelPick {
+    ModelPick {
+        provider: provider.into(),
+        model: model.into(),
+        effort: effort.map(str::to_string),
+    }
+}
+
+fn models_event(id: &str, picks: &[ModelPick]) -> CoreEvent {
+    CoreEvent::ModelsRequested {
+        session_id: "t1".into(),
+        prompt_id: id.into(),
+        tasks: picks
+            .iter()
+            .enumerate()
+            .map(|(at, pick)| ModelTask {
+                goal: format!("Look through part {at} of the workspace and say what is unused"),
+                pick: pick.clone(),
+            })
+            .collect(),
+    }
+}
+
+/// Three subagents: the second on the agent's own choice.
+fn three() -> Vec<ModelPick> {
+    vec![
+        on("fixture", "fixture-model", None),
+        on("local", "qwen3-coder", Some("low")),
+        on("fixture", "fixture-model", None),
+    ]
+}
+
+impl Rig {
+    fn ask_models(&mut self, id: &str, picks: &[ModelPick]) {
+        let event = models_event(id, picks);
+        self.backend.ask(event.clone());
+        self.emit(event);
+        self.wait_past_guard();
+    }
+
+    fn picks(&mut self) -> Vec<ModelPick> {
+        let view = self.view.clone();
+        self.read(|cx| view.read(cx).nav.picks.clone())
+    }
+
+    fn menu(&mut self) -> Option<Menu> {
+        let view = self.view.clone();
+        self.read(|cx| view.read(cx).open_menu())
+    }
+
+    /// A key where the keyboard is.
+    fn hit(&mut self, keys: &'static str) {
+        self.with_window(move |window, cx| window.press(keys, cx));
+    }
+
+    fn started(&self) -> Vec<Option<Vec<ModelPick>>> {
+        self.answers()
+            .into_iter()
+            .map(|(_, answer)| match answer {
+                Answer::Models(picks) => picks,
+                other => panic!("not about models: {other:?}"),
+            })
+            .collect()
+    }
+}
+
+#[core::prelude::v1::test]
+fn enter_starts_the_subagents_as_they_were_filled_in() {
+    let mut rig = running_rig(Vec::new());
+    rig.ask_models("m1", &three());
+    assert!(rig.present("models-panel") && rig.panel_focused());
+    rig.hit("enter");
+    assert_eq!(rig.started(), [Some(three())]);
+    assert!(!rig.panel_open(), "the panel closes");
+}
+
+#[core::prelude::v1::test]
+fn escape_and_the_button_start_none_of_them() {
+    let mut rig = running_rig(Vec::new());
+    rig.ask_models("m1", &three());
+    rig.hit("escape");
+    rig.ask_models("m2", &three());
+    rig.click("models-decline");
+    assert_eq!(rig.started(), [None, None]);
+}
+
+#[core::prelude::v1::test]
+fn a_key_pressed_as_the_panel_appears_starts_nothing() {
+    let mut rig = running_rig(Vec::new());
+    let event = models_event("m1", &three());
+    rig.backend.ask(event.clone());
+    rig.emit(event);
+    rig.settle();
+    rig.hit("enter");
+    assert!(rig.answers().is_empty());
+    rig.wait_past_guard();
+    rig.hit("enter");
+    assert_eq!(rig.started().len(), 1);
+}
+
+#[core::prelude::v1::test]
+fn the_model_menu_is_the_composer_s_picker_and_changes_only_its_subagent() {
+    let mut rig = running_rig(Vec::new());
+    rig.ask_models("m1", &three());
+    rig.click("models-model-2");
+    assert_eq!(rig.menu(), Some(Menu::ChildModel(2)));
+    assert!(rig.present("model-search") && !rig.present("effort-list"));
+    // The search has the keyboard: Enter takes its first match and starts nothing.
+    rig.with_window(|window, cx| window.input("llama", cx));
+    rig.hit("enter");
+    assert!(rig.answers().is_empty(), "Enter was the menu's");
+    assert_eq!(rig.menu(), None);
+    let mut want = three();
+    want[2] = on("local", "llama-3.3-70b", None);
+    assert_eq!(rig.picks(), want);
+    assert!(
+        !rig.ops()
+            .iter()
+            .any(|op| matches!(op, ComposerOp::Pick { .. })),
+        "the thread's own model stays"
+    );
+    // Another request in front of it, and back: what was picked is still there.
+    let other = models_event("m2", &three()[..1]);
+    rig.backend.ask(other.clone());
+    rig.emit(other);
+    for (id, picks) in [("m2", three()[..1].to_vec()), ("m1", want.clone())] {
+        rig.model(|m, cx| m.bring_ask(id, cx));
+        assert_eq!(rig.picks(), picks, "{id}");
+    }
+    rig.wait_past_guard();
+    // The panel has the keyboard back.
+    rig.hit("enter");
+    assert_eq!(rig.started(), [Some(want)]);
+}
+
+#[core::prelude::v1::test]
+fn the_effort_menu_sets_and_clears_an_effort() {
+    let mut rig = running_rig(Vec::new());
+    rig.ask_models("m1", &three());
+    rig.click("models-effort-0");
+    rig.click("effort-high");
+    rig.click("models-effort-1");
+    rig.click("effort-default");
+    let mut want = three();
+    want[0].effort = Some("high".into());
+    want[1].effort = None;
+    assert_eq!(rig.picks(), want);
+    rig.click("models-start");
+    assert_eq!(rig.started(), [Some(want)]);
+}
+
+#[core::prelude::v1::test]
+fn use_for_all_gives_the_others_the_row_the_user_is_at() {
+    let mut rig = running_rig(Vec::new());
+    rig.ask_models("m1", &three());
+    // The last one changed is the one the user is at.
+    rig.click("models-effort-1");
+    rig.click("effort-max");
+    rig.click("models-all");
+    assert_eq!(
+        rig.picks(),
+        vec![on("local", "qwen3-coder", Some("max")); 3]
+    );
+    // One subagent has no others.
+    rig.hit("escape");
+    rig.ask_models("m2", &three()[..1]);
+    assert!(!rig.present("models-all"));
+}
+
+#[core::prelude::v1::test]
+fn the_whole_panel_works_from_the_keyboard() {
+    let mut rig = running_rig(Vec::new());
+    rig.ask_models("m1", &three());
+    // To the second subagent's effort, and one up from Low.
+    for key in ["down", "down", "right", "space"] {
+        rig.hit(key);
+    }
+    assert_eq!(rig.menu(), Some(Menu::ChildEffort(1)));
+    rig.hit("up");
+    rig.hit("enter");
+    assert!(rig.answers().is_empty(), "Enter was the menu's");
+    assert_eq!(rig.picks()[1].effort.as_deref(), Some("minimal"));
+    // Escape closes a menu first, and the panel after.
+    rig.hit("space");
+    rig.hit("escape");
+    assert_eq!(rig.menu(), None);
+    rig.hit("left");
+    rig.hit("space");
+    assert_eq!(rig.menu(), Some(Menu::ChildModel(1)));
+    rig.hit("escape");
+    assert_eq!(rig.menu(), None);
+    assert!(rig.answers().is_empty() && rig.panel_focused());
+    rig.hit("a");
+    rig.hit("enter");
+    assert_eq!(
+        rig.started(),
+        [Some(vec![on("local", "qwen3-coder", Some("minimal")); 3])]
+    );
+}
+
+#[core::prelude::v1::test]
+fn a_click_outside_closes_the_menu_and_leaves_the_panel_the_keyboard() {
+    let mut rig = running_rig(Vec::new());
+    rig.ask_models("m1", &three());
+    rig.click("models-model-0");
+    rig.click("ask-title");
+    assert_eq!(rig.menu(), None);
+    rig.hit("enter");
+    assert_eq!(rig.started(), [Some(three())]);
+}
+
+#[core::prelude::v1::test]
+fn a_menu_goes_with_its_panel_and_the_next_one_starts_over() {
+    let mut rig = running_rig(Vec::new());
+    rig.ask_models("m1", &three());
+    rig.click("models-model-1");
+    rig.settle_ask("m1", QuestionKind::Models);
+    rig.settle();
+    assert_eq!(rig.menu(), None);
+    assert!(!rig.panel_open());
+    let other = [on("local", "qwen3-coder", None)];
+    rig.ask_models("m2", &other);
+    assert_eq!(rig.picks(), other);
+}
+
+#[core::prelude::v1::test]
+fn the_panel_of_models_fits_with_one_three_and_eight_subagents() {
+    for width in [420., 640., 1100., 1920.] {
+        for count in [1, 3, 8] {
+            let picks = vec![
+                on(
+                    "fixture",
+                    "a-model-with-a-very-long-name-that-has-no-room-at-all",
+                    Some("xhigh")
+                );
+                count
+            ];
+            let mut rig = ask_rig(width, |rig| rig.ask_models("m1", &picks));
+            let layout = rig.layout();
+            layout
+                .check()
+                .inside("models-list", "models-panel")
+                .inside("models-actions", "models-panel")
+                .inside("models-start", "models-actions")
+                .inside("models-model-0", "models-row-0")
+                .inside("models-effort-0", "models-row-0")
+                .apart("models-goal-0", "models-model-0")
+                .apart("models-model-0", "models-effort-0")
+                .apart("models-list", "models-actions")
+                .assert();
+            let (no, yes) = (
+                layout.bounds("models-decline"),
+                layout.bounds("models-start"),
+            );
+            assert!(
+                no.top() == yes.top() && no.right() < yes.left(),
+                "{width}/{count}: side by side"
+            );
+            let right = layout.bounds("models-actions").right();
+            assert!(
+                right - yes.right() < px(16.),
+                "{width}/{count}: Start ends the line"
+            );
+            let goal = layout.bounds("models-goal-0").size.width.as_f32();
+            assert!(goal > 150., "{width}/{count}: the goal can be read, {goal}");
+            // Under each other the goal and the model's name start on one line.
+            let (goal, model) = (
+                layout.bounds("models-goal-0"),
+                layout.bounds("models-model-0"),
+            );
+            if model.top() >= goal.bottom() {
+                let off = (model.left() + px(8.) - goal.left()).as_f32();
+                assert!(off.abs() < 1.5, "{width}/{count}: {off}");
+            }
+            // Both menus open whole inside the window.
+            for (button, menu) in [
+                ("models-model-0", "model-panel"),
+                ("models-effort-0", "effort-panel"),
+            ] {
+                rig.click(button);
+                let layout = rig.layout();
+                let (area, menu_at) = (layout.bounds("shell"), layout.bounds(menu));
+                assert!(
+                    menu_at.left() >= area.left()
+                        && menu_at.right() <= area.right()
+                        && menu_at.top() >= area.top()
+                        && menu_at.bottom() <= area.bottom(),
+                    "{width}/{count}: {menu} {menu_at:?} in {area:?}"
+                );
+                // The picker is as tall as the room above its row, so the row can be read.
+                let at = layout.bounds(button);
+                if menu == "model-panel" && at.top() > px(200.) {
+                    assert!(
+                        menu_at.bottom() <= at.top(),
+                        "{width}/{count}: {menu_at:?} over {at:?}"
+                    );
+                }
+                rig.hit("escape");
+            }
+        }
+    }
+}

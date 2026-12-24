@@ -1490,6 +1490,25 @@ impl SettingsView {
                 vision,
             };
             self.write(id, op, Then::Nothing, cx);
+        } else if matches!(id, "subagents.model" | "subagents.effort") {
+            let Press::Pick(value) = press else { return };
+            let Some(data) = self.data.as_ref() else { return };
+            let effort = Some(data.text("subagents.effort")).filter(|e| !e.is_empty());
+            let pick = if id == "subagents.effort" {
+                Some(athena_core::ModelPick {
+                    provider: data.text("subagents.provider"),
+                    model: data.text("subagents.model"),
+                    effort: Some(value).filter(|e| !e.is_empty()),
+                })
+            } else if value == pages::SAME_MODEL {
+                None
+            } else {
+                match pages::split_model(&value) {
+                    Some((provider, model)) => Some(athena_core::ModelPick { provider, model, effort }),
+                    None => return self.failed(id, "Choose a model.", cx),
+                }
+            };
+            self.write(id, Op::SubagentModel(pick), Then::Nothing, cx);
         } else if let Some(rest) = id.strip_prefix("aux.") {
             let (slot, effort_row) = match rest.strip_suffix(".effort") {
                 Some(slot) => (slot, true),

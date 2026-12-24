@@ -1232,7 +1232,7 @@ impl SettingsView {
         let palette = cx.design_theme().palette;
         let stacked = self.stacked();
         let pad = ((self.page_width() - PAGE_MAX) / 2.).max(PAGE_PAD);
-        if self.section == Section::Models {
+        if matches!(self.section, Section::Models | Section::General) {
             self.load_models(cx);
         }
         let section = self.section;

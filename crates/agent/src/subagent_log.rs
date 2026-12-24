@@ -174,6 +174,9 @@ pub struct SubagentLog {
     pub id: String,
     pub goal: String,
     pub model: String,
+    /// The effort it was given, by the picker's name (`high`); none: the provider's default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
     pub started_ms: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ended_ms: Option<u64>,

@@ -108,6 +108,11 @@ impl Governor {
         }
         decide(&self.ledger.usage(provider), purpose, provider)
     }
+
+    /// A failed request's text may say what `provider` allows in a day.
+    pub(crate) fn learn_limit(&self, provider: &str, error: &str) {
+        crate::curator::learn_limit(&self.ledger, provider, error);
+    }
 }
 
 #[cfg(test)]

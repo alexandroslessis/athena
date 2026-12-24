@@ -33,7 +33,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::{AppContext as _, Context, Entity, EventEmitter, ImageFormat};
-use athena_core::CoreEvent;
+use athena_core::{CoreEvent, ModelPick};
 
 use super::ask::{Answer, Asks, Request};
 use super::attach::{self, Attachment, MAX_ATTACHMENTS};
@@ -113,6 +113,8 @@ pub enum ComposerEvent {
     Edit { typed: Typed },
     /// An edit ended (sent as a replacement, or cancelled).
     EditEnded,
+    /// The user changed what the subagents of a request that still waits will run on (CP11.23).
+    ModelsPicked { prompt_id: String, picks: Vec<ModelPick> },
     /// The queued prompt being edited was sent as it was, `typed`, before the edit was: what is in
     /// the input is a message of its own now.
     EditOvertaken { typed: Typed },
@@ -562,7 +564,7 @@ impl ComposerModel {
         self.refresh(cx);
     }
 
-    fn provider_name(&self, provider: &str) -> Option<String> {
+    pub(super) fn provider_name(&self, provider: &str) -> Option<String> {
         match &self.choices {
             Choices::Ready(choices) => choices
                 .entries
@@ -593,6 +595,17 @@ impl ComposerModel {
         if self.asks.bring(prompt_id) {
             self.backend.bring_ask(prompt_id);
             cx.notify();
+        }
+    }
+
+    /// What the user picked so far for the subagents of the request `prompt_id`; the app model
+    /// keeps it too, for when the thread is opened again.
+    pub fn keep_picks(&mut self, prompt_id: &str, picks: &[ModelPick], cx: &mut Context<Self>) {
+        if self.asks.keep_picks(prompt_id, picks) {
+            cx.emit(ComposerEvent::ModelsPicked {
+                prompt_id: prompt_id.to_string(),
+                picks: picks.to_vec(),
+            });
         }
     }
 

@@ -28,6 +28,7 @@
 //! | `config.rs` | the config record (`desktop-config.json`), read over the defaults by dotted key |
 //! | `providers.rs`, `endpoints.rs` | the providers in `config.json`, their keys, custom endpoints (add, test, default, remove) |
 //! | `aux_models.rs`, `fallback.rs` | the side jobs' models (and "use a local model"), the fallback chain |
+//! | `subagent_models.rs` | what subagents run on: their settings, the configured models a task may name |
 //! | `settings.rs` | Settings put on the runtime, the model picker and switching, a model's window, a session's provider, a turn's options |
 //! | `usage.rs` | the status bar's usage, generation speed, the request ledger's numbers, activity |
 //! | `toolsets.rs`, `skills.rs` | Settings ▸ Tools and Skills |
@@ -89,6 +90,9 @@ pub mod staging;
 #[cfg(test)]
 mod staging_tests;
 pub mod stream;
+pub mod subagent_models;
+#[cfg(test)]
+mod subagent_models_tests;
 pub mod toolsets;
 pub mod transcript;
 pub mod turns;
@@ -112,6 +116,7 @@ pub use events::{CoreEvent, EventBus, Listener, QuestionKind};
 pub use lock::{AppLock, LockError};
 pub use athena_agent::retry::RetryEvent;
 pub use athena_tools::Asker;
+pub use athena_tools::model_choice::{ModelPick, ModelTask};
 pub use questions::{APPROVAL_CHOICES, Ask, OpenQuestion};
 pub use sessions::{Branch, BranchError, BranchPoint, BranchRequest, NewSession, SessionSummary};
 pub use turns::{
@@ -182,7 +187,7 @@ impl Core {
         runtime.set_project_lookup(Arc::new(move |session| {
             lookup_data.members().remove(session)
         }));
-        Ok(Arc::new(Self {
+        let core = Arc::new(Self {
             runtime,
             handle,
             branches: branch::Links::load(&data_dir),
@@ -205,7 +210,13 @@ impl Core {
             events,
             questions,
             branch_keys: Mutex::default(),
-        }))
+        });
+        // Subagents run on the configured models (CP11.23).
+        core.runtime
+            .set_model_host(Arc::new(subagent_models::SubagentModels(Arc::downgrade(
+                &core,
+            ))));
+        Ok(core)
     }
 
     /// Puts the stored Settings on the runtime, once, right after [`Core::new`]: every front end
@@ -327,6 +338,13 @@ impl Core {
         self.questions.answer(prompt_id, answer)
     }
 
+    /// The user's answer to the subagents' models: what each runs on, in order, or `None`: do not
+    /// start them. `false` when it is no longer open.
+    pub fn answer_models(&self, prompt_id: &str, picks: Option<Vec<ModelPick>>) -> bool {
+        self.questions
+            .answer(prompt_id, questions::models_text(picks.as_deref()))
+    }
+
     /// An answer as the page sends it: the text, whatever kind of question the id names (an
     /// approval's `once` / `session` / `always`, anything else denies).
     pub fn answer(&self, prompt_id: &str, answer: String) -> bool {
@@ -337,6 +355,15 @@ impl Core {
     /// clicked): its time to be answered runs now, and theirs stands ([`questions`]).
     pub fn bring_question(&self, prompt_id: &str) {
         self.questions.bring(prompt_id);
+    }
+
+    /// The runtime's way to the user over this core's questions.
+    #[cfg(test)]
+    fn bridge_for_tests(&self) -> Arc<questions::CoreBridge> {
+        Arc::new(questions::CoreBridge {
+            questions: self.questions.clone(),
+            events: self.events.clone(),
+        })
     }
 
     /// A session's open questions, for a front end that (re)opens it.

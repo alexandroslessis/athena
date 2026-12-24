@@ -806,3 +806,30 @@ fn a_thread_opened_while_a_subagent_waits_says_so() {
     assert!(there(&mut rig, "subtask-asks", 0));
     assert!(!there(&mut rig, "subtask-asks", 1));
 }
+
+/// The effort a subagent was given is on its card, live and from the kept result (CP11.23).
+#[core::prelude::v1::test]
+fn a_card_shows_its_model_and_its_effort_when_it_has_one() {
+    let mut rig = empty();
+    rig.emit(delegate(&["one", "two"]));
+    rig.emit(child(
+        "subagent.start",
+        0,
+        json!({"model": "big", "effort": "high"}),
+    ));
+    rig.emit(child(
+        "subagent.start",
+        1,
+        json!({"model": "small", "effort": null}),
+    ));
+    let effort = |rig: &mut Rig, i| card(rig, i, |t, _| (t.model.clone(), t.effort.clone()));
+    assert_eq!(effort(&mut rig, 0), ("big".into(), "high".into()));
+    assert_eq!(effort(&mut rig, 1), ("small".into(), String::new()));
+    assert!(there(&mut rig, "subtask-effort", 0) && !there(&mut rig, "subtask-effort", 1));
+    rig.emit(delegated(json!([
+        {"task_index": 0, "status": "completed", "summary": "a", "model": "big", "effort": "high"},
+        {"task_index": 1, "status": "completed", "summary": "b", "model": "small", "effort": null}
+    ])));
+    assert_eq!(effort(&mut rig, 0), ("big".into(), "high".into()));
+    assert_eq!(effort(&mut rig, 1), ("small".into(), String::new()));
+}

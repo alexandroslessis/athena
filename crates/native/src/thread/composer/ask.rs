@@ -30,7 +30,7 @@
 //! `session-logic.ts` (`PendingApproval`, `PendingUserInput`), `ChildThreadApprovals.tsx` (a child
 //! thread's approvals, above the parent's composer).
 
-use athena_core::{Asker, CoreEvent};
+use athena_core::{Asker, CoreEvent, ModelPick, ModelTask};
 
 /// One of the four answers to a flagged command.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -158,6 +158,8 @@ pub struct Question {
 pub enum Ask {
     Approval(Approval),
     Clarify(Question),
+    /// The models of the subagents about to start, one task each (CP11.23, [`super::models`]).
+    Models(Vec<ModelTask>),
 }
 
 /// One question waiting, from the core's event.
@@ -219,6 +221,16 @@ impl Request {
                 }),
                 asker: asker.clone(),
             }),
+            CoreEvent::ModelsRequested {
+                session_id,
+                prompt_id,
+                tasks,
+            } => Some(Self {
+                prompt_id: prompt_id.clone(),
+                session: session_id.clone(),
+                ask: Ask::Models(tasks.clone()),
+                asker: None,
+            }),
             _ => None,
         }
     }
@@ -237,6 +249,7 @@ impl Request {
             },
             (Ask::Clarify(_), false) => "The agent has a question for you",
             (Ask::Clarify(_), true) => "A subagent has a question for you",
+            (Ask::Models(_), _) => "Subagents wait for you to start them",
         };
         words.to_string()
     }
@@ -250,6 +263,7 @@ impl Request {
                 Subject::Edit { .. } => "wants to change this file",
             },
             Ask::Clarify(_) => "asks",
+            Ask::Models(_) => "wants to start subagents",
         }
     }
 }
@@ -318,6 +332,8 @@ pub enum Answer {
     Approval(Choice),
     /// A clarify answer: the text, or the picked choices joined with commas (empty skips).
     Text(String),
+    /// Start the subagents on these, one for each, in order; `None`: don't start them.
+    Models(Option<Vec<ModelPick>>),
 }
 
 /// The requests waiting, oldest first.
@@ -365,6 +381,19 @@ impl Asks {
         }
     }
 
+    /// What the user picked so far in the panel of the request `prompt_id`; true when that is new.
+    pub fn keep_picks(&mut self, prompt_id: &str, picks: &[ModelPick]) -> bool {
+        let mut changed = false;
+        let asked = self.list.iter_mut().find(|r| r.prompt_id == prompt_id);
+        if let Some(Ask::Models(tasks)) = asked.map(|r| &mut r.ask) {
+            for (task, pick) in tasks.iter_mut().zip(picks) {
+                changed |= task.pick != *pick;
+                task.pick.clone_from(pick);
+            }
+        }
+        changed
+    }
+
     /// Removes a request; true when it was there.
     pub fn remove(&mut self, prompt_id: &str) -> bool {
         let before = self.list.len();
@@ -401,7 +430,7 @@ impl Asks {
 
     /// Whether only questions (no approval) wait in the session.
     pub fn only_questions(&self, session: &str) -> bool {
-        self.waiting(session) && self.of(session).all(|r| matches!(r.ask, Ask::Clarify(_)))
+        self.waiting(session) && self.of(session).all(|r| !matches!(r.ask, Ask::Approval(_)))
     }
 
     /// Every request.
@@ -449,6 +478,15 @@ pub enum Reaction {
     Answer(Answer),
     /// The free-text field takes the keyboard.
     FocusField,
+    /// A subagent's model or effort menu opens.
+    Open(usize, Cell),
+}
+
+/// One of the two menus of a subagent's row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Cell {
+    Model,
+    Effort,
 }
 
 /// Where the keyboard is in the request on screen: the highlighted row and, for a multi-select,
@@ -461,6 +499,14 @@ pub struct Nav {
     pub confirm_always: bool,
     /// An approval's "Details" are open (what the reason line leaves out).
     pub details_open: bool,
+    /// What each subagent will run on, as the user left it (CP11.23).
+    pub picks: Vec<ModelPick>,
+    /// The subagent the user is at: "Use for all" gives its model and effort to the others.
+    pub row: usize,
+    /// The menu the keys are on in that row; none until one is pressed.
+    pub cell: Option<Cell>,
+    /// The highlighted row of an open effort menu (0: the model's default).
+    pub effort_at: usize,
 }
 
 impl Nav {
@@ -472,10 +518,13 @@ impl Nav {
                     .default_choice()
                     .and_then(|c| a.choices.iter().position(|x| *x == c)),
                 picked: Vec::new(),
-                confirm_always: false,
-                details_open: false,
+                ..Self::default()
             },
             Ask::Clarify(_) => Self::default(),
+            Ask::Models(tasks) => Self {
+                picks: tasks.iter().map(|task| task.pick.clone()).collect(),
+                ..Self::default()
+            },
         }
     }
 
@@ -484,7 +533,76 @@ impl Nav {
         match ask {
             Ask::Approval(a) => a.choices.len(),
             Ask::Clarify(q) => q.choices.len() + 1,
+            Ask::Models(tasks) => tasks.len(),
         }
+    }
+
+    /// Whether the subagents are not all on the same model and effort.
+    pub fn picks_differ(&self) -> bool {
+        self.picks.windows(2).any(|pair| pair[0] != pair[1])
+    }
+
+    /// "Use for all": every subagent gets the model and effort of the row the user is at.
+    pub fn use_for_all(&mut self) {
+        if let Some(pick) = self.picks.get(self.row).cloned() {
+            self.picks.fill(pick);
+        }
+    }
+
+    /// The model menu's choice for `row`; its effort stays as it was.
+    pub fn set_model(&mut self, row: usize, provider: &str, model: &str) {
+        if let Some(pick) = self.picks.get_mut(row) {
+            pick.provider = provider.to_string();
+            pick.model = model.to_string();
+        }
+    }
+
+    /// The effort menu's choice for `row` (`None`: the model's default).
+    pub fn set_effort(&mut self, row: usize, effort: Option<&str>) {
+        if let Some(pick) = self.picks.get_mut(row) {
+            pick.effort = effort.map(str::to_string);
+        }
+    }
+
+    /// A key in the panel of the subagents' models: Enter starts them, Escape does not, the
+    /// arrows and Tab go over the menus, Space opens one, A uses the row's choice for all.
+    fn models_key(&mut self, key: &str) -> Reaction {
+        let rows = self.picks.len();
+        if rows == 0 {
+            return Reaction::Ignored;
+        }
+        match key {
+            "enter" => return Reaction::Answer(Answer::Models(Some(self.picks.clone()))),
+            "escape" => return Reaction::Answer(Answer::Models(None)),
+            "space" => {
+                let cell = *self.cell.get_or_insert(Cell::Model);
+                return Reaction::Open(self.row, cell);
+            }
+            "a" => self.use_for_all(),
+            "up" | "down" => match self.cell {
+                None => self.cell = Some(Cell::Model),
+                Some(_) if key == "down" => self.row = (self.row + 1) % rows,
+                Some(_) => self.row = (self.row + rows - 1) % rows,
+            },
+            "tab" | "right" => match self.cell {
+                None => self.cell = Some(Cell::Model),
+                Some(Cell::Model) => self.cell = Some(Cell::Effort),
+                Some(Cell::Effort) => {
+                    self.cell = Some(Cell::Model);
+                    self.row = (self.row + 1) % rows;
+                }
+            },
+            "left" => match self.cell {
+                None => self.cell = Some(Cell::Model),
+                Some(Cell::Effort) => self.cell = Some(Cell::Model),
+                Some(Cell::Model) => {
+                    self.cell = Some(Cell::Effort);
+                    self.row = (self.row + rows - 1) % rows;
+                }
+            },
+            _ => return Reaction::Ignored,
+        }
+        Reaction::Moved
     }
 
     fn step(&mut self, rows: usize, delta: isize) {
@@ -547,6 +665,7 @@ impl Nav {
             };
         }
         match ask {
+            Ask::Models(_) => self.models_key(key),
             Ask::Approval(a) => match key {
                 "enter" => match self.highlight.and_then(|i| a.choices.get(i)).copied() {
                     Some(choice) => self.pick(choice),

@@ -18,6 +18,7 @@ pub mod drop;
 pub mod editor;
 pub mod mention;
 pub mod model;
+pub mod models;
 pub mod panel;
 #[cfg(test)]
 mod real_tests;

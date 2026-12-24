@@ -192,6 +192,8 @@ pub struct Subtask {
     pub id: Option<String>,
     pub goal: String,
     pub model: String,
+    /// The effort it runs at, by the picker's name; empty when none was chosen (CP11.23).
+    pub effort: String,
     pub status: Status,
     /// It was stopped, by itself or with its parent's turn (its status is `Failed` then).
     pub stopped: bool,
@@ -214,6 +216,7 @@ impl Subtask {
             id: None,
             goal: goal.to_string(),
             model: String::new(),
+            effort: String::new(),
             status: Status::Running,
             stopped: false,
             summary: String::new(),
@@ -1072,6 +1075,9 @@ impl ToolCard {
             task.end(str_of(result, "status").unwrap_or_default());
             if let Some(model) = str_of(result, "model") {
                 task.model = model.to_string();
+            }
+            if let Some(effort) = str_of(result, "effort") {
+                task.effort = effort.to_string();
             }
             task.summary = str_of(result, "summary")
                 .filter(|s| !s.is_empty())

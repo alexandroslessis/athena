@@ -16,6 +16,7 @@ mod hints;
 pub mod index;
 mod job;
 pub mod lint;
+pub mod model_choice;
 mod path_policy;
 mod paths;
 mod process;
@@ -209,6 +210,15 @@ pub trait UserBridge: Send + Sync {
         _request: approval::CommandApproval,
     ) -> approval::ApprovalChoice {
         approval::ApprovalChoice::Deny
+    }
+    /// Subagents are about to start: which model and effort does each run on? Waits for as long as
+    /// the user takes. A bridge with nowhere to ask starts them as they were filled in.
+    async fn choose_models(
+        &self,
+        _session_id: &str,
+        _request: model_choice::ModelsRequest,
+    ) -> model_choice::ModelsOutcome {
+        model_choice::ModelsOutcome::NotAsked
     }
 }
 
@@ -484,7 +494,7 @@ impl SessionTools {
         self.shell.python_error()
     }
 
-    /// The thread's Python environment as set (a subagent gets its parent's).
+    /// The thread's Python environment as set (a subagent in the thread's own folder gets it too).
     pub fn python(&self) -> Option<PythonActivation> {
         self.shell.python()
     }

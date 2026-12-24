@@ -173,6 +173,7 @@ register_stories![
     composer::COMPOSER_ASKS,
     composer::COMPOSER_REASON,
     composer::COMPOSER_SUBAGENT_ASKS,
+    composer::COMPOSER_MODELS,
     sidebar::SIDEBAR_WAITING,
     sidebar::SIDEBAR_CONTAINERS,
     sidebar::PROJECT_DIALOG,

@@ -604,6 +604,9 @@ impl AppModel {
         };
         self.composer_subscription = self.composer.as_ref().map(|composer| {
             cx.subscribe(composer, |this, _, event: &ComposerEvent, cx| {
+                if let ComposerEvent::ModelsPicked { prompt_id, picks } = event {
+                    this.asks.keep_picks(prompt_id, picks);
+                }
                 if let ComposerEvent::Created {
                     session,
                     request,
@@ -936,7 +939,9 @@ impl AppModel {
             self.mark_asking();
             let is_request = matches!(
                 event,
-                CoreEvent::ApprovalRequested { .. } | CoreEvent::ClarifyRequested { .. }
+                CoreEvent::ApprovalRequested { .. }
+                    | CoreEvent::ClarifyRequested { .. }
+                    | CoreEvent::ModelsRequested { .. }
             );
             if is_request {
                 cx.emit(ModelEvent::Waiting {

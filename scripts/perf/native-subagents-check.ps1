@@ -5,7 +5,8 @@
 # wrote on the way; each card closes with its subagent; and the reopened thread shows all three as
 # they were, from their files in the data folder. A second turn gives work to two that each have a
 # question and a flagged command for the user (CP11.22, "please delegate two askers"): all four reach
-# the composer under their subagent's name, and each is given its answer.
+# the composer under their subagent's name, and each is given its answer. Before either turn's
+# subagents start, the panel of their models is accepted as it is filled in (CP11.23).
 # Everything is ours: a synthetic data folder (target\native-subagents, seeded by the sidebar's
 # seed test), mock_llm.py on its own port (47904), our build in target\claude. The app drives the
 # turn itself (`--dev --dev-send`, crates/native/src/dev_send.rs) and prints what the cards show;
@@ -71,6 +72,10 @@ try {
   $lines | ForEach-Object { "  $_" }
   $failure = $lines | Where-Object { $_ -like 'dev-send: failed*' }
   if ($failure) { throw "$failure" }
+
+  # Before any started, their models were asked about (CP11.23): once, for the three.
+  $asked = @($lines | Where-Object { $_ -like 'dev-send: asked models*' })
+  if ($asked.Count -ne 1) { Fail "the models were asked about $($asked.Count) times" }
 
   # 4. While they ran: every card open by itself, its words and its script's lines growing, and
   # the three at the same time (a line of each before the first one's last).

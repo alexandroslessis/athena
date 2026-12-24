@@ -1,5 +1,5 @@
-//! The questions waiting for the user: a flagged command's approval and the agent's clarify
-//! questions. The runtime asks through [`CoreBridge`] (its `UserBridge`); each question goes out as
+//! The questions waiting for the user: a flagged command's approval, the agent's clarify questions,
+//! and which models a call's subagents run on (CP11.23: `ModelsRequested`, `Core::answer_models`). The runtime asks through [`CoreBridge`] (its `UserBridge`); each question goes out as
 //! a [`CoreEvent`] (`ApprovalRequested` / `ClarifyRequested`) and waits for the front end's answer
 //! (`Core::answer_approval` / `Core::answer_clarify`), then `Settled` closes its card. A question no
 //! front end shows is answered "no answer" at once: an approval is denied when
@@ -21,6 +21,7 @@ use async_trait::async_trait;
 use athena_runtime::{ClarifyOutcome, ClarifyRequest, ProcessNotice};
 use athena_tools::UserBridge;
 use athena_tools::approval::{APPROVAL_TIMEOUT, ApprovalChoice, CommandApproval};
+use athena_tools::model_choice::{ModelPick, ModelTask, ModelsOutcome, ModelsRequest};
 use athena_tools::{Asker, ClarifyAnswer, ClarifyResponse};
 use tokio::sync::{oneshot, watch};
 use tokio::time::Instant;
@@ -45,6 +46,8 @@ pub enum Ask {
         choices: Vec<String>,
         multi_select: bool,
     },
+    /// These subagents are about to start: on which models?
+    Models { tasks: Vec<ModelTask> },
 }
 
 impl Ask {
@@ -52,6 +55,7 @@ impl Ask {
         match self {
             Ask::Approval { .. } => QuestionKind::Approval,
             Ask::Clarify { .. } => QuestionKind::Clarify,
+            Ask::Models { .. } => QuestionKind::Models,
         }
     }
 
@@ -82,6 +86,11 @@ impl Ask {
                 multi_select,
                 asker,
             },
+            Ask::Models { tasks } => CoreEvent::ModelsRequested {
+                session_id,
+                prompt_id,
+                tasks,
+            },
         }
     }
 }
@@ -108,7 +117,9 @@ struct Pending {
 /// Why a question got no answer.
 #[derive(Debug, PartialEq, Eq)]
 enum Silence {
-    /// No front end shows the session, or the question was dropped.
+    /// No front end shows the session.
+    NotShown,
+    /// The question was dropped (the turn was stopped).
     Dropped,
     /// The user had it in front of them for as long as it waits.
     TimedOut,
@@ -163,7 +174,7 @@ impl Questions {
         }
         if !self.events.publish(event) {
             self.take(&prompt_id);
-            return Err(Silence::Dropped);
+            return Err(Silence::NotShown);
         }
         // The turn may stop waiting without `Core::stop` (its cancel token drops the tool call, an
         // editor closes the thread): the card closes then, instead of staying open for good.
@@ -396,8 +407,23 @@ impl UserBridge for CoreBridge {
         match asked.await {
             Ok(answer) => choice(Some(&answer)),
             // No front end to ask (or the card was dropped): deny.
-            Err(Silence::Dropped) => ApprovalChoice::Deny,
+            Err(Silence::NotShown | Silence::Dropped) => ApprovalChoice::Deny,
             Err(Silence::TimedOut) => ApprovalChoice::TimedOut,
+        }
+    }
+
+    async fn choose_models(&self, session_id: &str, request: ModelsRequest) -> ModelsOutcome {
+        let ask = Ask::Models {
+            tasks: request.tasks,
+        };
+        match self.questions.ask(session_id, ask, None, None).await {
+            Ok(answer) => match serde_json::from_str(&answer) {
+                Ok(Some(picks)) => ModelsOutcome::Start(picks),
+                // Declined, or not an answer to this question (`Core::answer` takes any text).
+                Ok(None) | Err(_) => ModelsOutcome::Declined,
+            },
+            Err(Silence::NotShown) => ModelsOutcome::NotAsked,
+            Err(Silence::Dropped | Silence::TimedOut) => ModelsOutcome::Stopped,
         }
     }
 
@@ -411,6 +437,11 @@ impl UserBridge for CoreBridge {
             requested,
         });
     }
+}
+
+/// The answer to [`Ask::Models`] as text: the picks, or `null` for "Don't start".
+pub(crate) fn models_text(picks: Option<&[ModelPick]>) -> String {
+    serde_json::to_string(&picks).unwrap_or_default()
 }
 
 /// An approval answer's text as the runtime's choice; anything else is a denial.
@@ -637,6 +668,7 @@ mod tests {
             .map(|q| match q.ask {
                 Ask::Approval { command, .. } => (command, q.prompt_id),
                 Ask::Clarify { question, .. } => (question, q.prompt_id),
+                Ask::Models { .. } => ("models".to_string(), q.prompt_id),
             })
             .collect()
     }

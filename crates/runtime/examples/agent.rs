@@ -153,6 +153,7 @@ async fn main() -> Result<()> {
             supports_vision: std::env::var("ATHENA_VISION").is_ok(),
             aux: Default::default(),
             fallback: Vec::new(),
+            asks_child_models: false,
         },
         &prompt,
     )?;

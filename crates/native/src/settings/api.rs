@@ -222,6 +222,9 @@ pub enum Op {
         effort: Option<String>,
     },
     ResetAux,
+    /// What a subagent runs on when the agent names nothing (CP11.23); `None`: the same as its
+    /// thread. The effort is `None` for the model's default.
+    SubagentModel(Option<athena_core::ModelPick>),
     /// The whole fallback chain, in order.
     Fallbacks(Vec<(String, String)>),
     /// Whether pictures go to a model: the user's word over the endpoint's; `None` takes it

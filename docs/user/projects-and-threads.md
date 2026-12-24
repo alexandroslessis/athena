@@ -222,7 +222,8 @@ double-click the title to rename it. The menu (also a right click there) has **R
     (`python`, `pip` and `VIRTUAL_ENV` are the environment's; the command's result tells the agent
     once), the commands it starts in the background, the scripts it runs with `run_script` (they
     start with the environment's `VIRTUAL_ENV` or `CONDA_PREFIX` and its folders first on the
-    `PATH`), and its subagents. The
+    `PATH`), and its subagents (one that works in another folder gets only an environment picked for
+    that folder). The
     approvals and the `low` sandbox apply as before. Finding the environments only reads files:
     nothing in them runs until you pick one. The agent's Python scripts (`run_script`) run on
     the picked environment's own interpreter, so its packages are there; with nothing picked they
@@ -267,7 +268,23 @@ down is tried only once more before the fallback answers. A subagent's wait show
 ### Subagents
 
 The agent can hand parts of a task to **subagents**, several at once. Each has a card in the
-conversation: its task, its model, and on the right how many tools it used and for how long.
+conversation: its task, its model and effort, and on the right how many tools it used and for how
+long.
+
+Before they start, a panel above the message box shows what each one will run on. It is filled in
+with what the agent chose, or your default.
+
+- Click a **model** or an **effort** to change it. **Use for all** (`A`) gives the lit row's choice
+  to the others.
+- **Start** (`Enter`) starts them. **Don't start** (`Esc`) starts none, and the agent is told so.
+- With the keyboard: the arrow keys and `Tab` go from one menu to the next, `Space` opens one.
+- You can also just say it in your message: "use the cheap model for the search".
+- You can look at another thread first: the panel waits, with what you picked so far.
+
+Each subagent's requests count under its own endpoint, with that endpoint's daily limit. To skip the
+panel, turn off **Settings ▸ General ▸ Choose models before subagents start**; in YOLO it never
+shows. The agent then picks by itself, from the models of all your endpoints, or takes the default:
+**Subagent model**, under the switch.
 
 - While it runs the card is open and shows what the subagent writes, thinks and runs, as it
   happens. The card follows the end until you scroll up in it; a click on its top line closes it.

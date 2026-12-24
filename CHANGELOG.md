@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.5.11
+
+- **Subagents live in the conversation.** Each subagent the agent starts has a card of its own: its task,
+  model, state, tools and time. While it runs the card is open and shows what it writes, thinks and
+  runs, as it happens; **Message** tells it something on the way, **Stop** ends only that one. When it
+  is done the card closes, with its answer last, and it is still there after a restart.
+- **Subagents can ask you.** A subagent's question, or a command or file change of its that needs your
+  yes, comes up above the message box under its name, one after another when several ask. Its card
+  says **Waiting for you**; a click there goes to the request. Before, a subagent could not ask, and
+  whatever needed your yes was refused. Subagents follow the thread's mode, also when you change it
+  meanwhile, and what you allow one for the session or always is allowed in the thread. In an
+  editor (`athena-acp`) they ask there.
+- **A model and effort for each subagent.** Before subagents start, a panel shows what each will run
+  on: change it, press **Use for all**, **Start** (`Enter`) or **Don't start** (`Esc`). They can run on
+  different endpoints at once, each with its own key, limits and usage count, and you can simply
+  write "use the cheap model for the search". **Settings ▸ General ▸ Choose models before subagents
+  start** (on; never in YOLO) and **Subagent model** (the same as the thread).
+- An approval's five minutes now run only while it is the one on screen, and a double click no longer
+  answers the request that comes up next.
+- A subagent that works in another folder gets only a Python environment picked for that folder.
+
 ## 0.5.10 (2026-12-23)
 
 - **Edit a message you sent.** The pencil under a message of yours, between **Retry** and **Copy**,

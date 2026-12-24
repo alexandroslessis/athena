@@ -1127,6 +1127,61 @@ mod asking {
         assert_eq!(marks_of(&mut app, "t2"), None);
     }
 
+    /// Subagents that wait for their models (CP11.23) are a question of the thread's: marked while
+    /// it is not open, and in its panel when it is.
+    #[core::prelude::v1::test]
+    fn subagents_about_to_start_mark_their_thread_and_are_asked_when_it_opens() {
+        let mut app = app();
+        let events = record(&mut app);
+        app.backend.ask(CoreEvent::ModelsRequested {
+            session_id: "t2".into(),
+            prompt_id: "m1".into(),
+            tasks: vec![athena_core::ModelTask {
+                goal: "look".into(),
+                pick: athena_core::ModelPick {
+                    provider: "fixture".into(),
+                    model: "fixture-model".into(),
+                    effort: None,
+                },
+            }],
+        });
+        app.settle();
+        assert_eq!(waiting(&mut app, "t2"), (true, true), "Input");
+        assert!(
+            events
+                .borrow()
+                .iter()
+                .any(|event| matches!(event, ModelEvent::Waiting { session } if session == "t2"))
+        );
+        open(&mut app, "t2");
+        assert_eq!(pending(&mut app), ["m1"]);
+        // What was picked so far is there again after a look at another thread.
+        let composer = app.composer();
+        let mine = [athena_core::ModelPick {
+            provider: "local".into(),
+            model: "qwen3-coder".into(),
+            effort: Some("low".into()),
+        }];
+        app.cx
+            .update(|cx| composer.update(cx, |c, cx| c.keep_picks("m1", &mine, cx)));
+        app.settle();
+        open(&mut app, "t1");
+        open(&mut app, "t2");
+        let composer = app.composer();
+        let kept = app
+            .cx
+            .update(|cx| match &composer.read(cx).current_ask().unwrap().ask {
+                crate::thread::composer::ask::Ask::Models(tasks) => tasks[0].pick.clone(),
+                other => panic!("{other:?}"),
+            });
+        assert_eq!(kept, mine[0]);
+        app.cx
+            .update(|cx| composer.update(cx, |c, cx| c.answer("m1", Answer::Models(None), cx)));
+        app.settle();
+        assert!(pending(&mut app).is_empty());
+        assert_eq!(waiting(&mut app, "t2"), (false, false));
+    }
+
     #[core::prelude::v1::test]
     fn the_model_says_when_a_thread_starts_and_stops_waiting() {
         let mut app = app();

@@ -20,18 +20,21 @@ use athena_runtime::{ProcessNotice, TurnStatus};
 use athena_agent::retry::RetryEvent;
 use athena_agent::subagent_log::SubagentSteps;
 use athena_tools::Asker;
+use athena_tools::model_choice::ModelTask;
 use serde_json::Value;
 use tokio::sync::mpsc;
 
 use crate::turns::TurnEnd;
 
-/// The two kinds of question the agent asks the user.
+/// The kinds of question the user is asked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QuestionKind {
     /// A flagged command waits for the user's approval.
     Approval,
     /// The agent's `clarify` tool asks a question.
     Clarify,
+    /// Subagents are about to start: which models do they run on?
+    Models,
 }
 
 impl QuestionKind {
@@ -40,6 +43,7 @@ impl QuestionKind {
         match self {
             QuestionKind::Approval => "approval",
             QuestionKind::Clarify => "clarify",
+            QuestionKind::Models => "models",
         }
     }
 }
@@ -185,6 +189,13 @@ pub enum CoreEvent {
         multi_select: bool,
         asker: Option<Asker>,
     },
+    /// Subagents are about to start (CP11.23): what each is to do, and what it runs on unless the
+    /// user says otherwise. Answer with `Core::answer_models`.
+    ModelsRequested {
+        session_id: String,
+        prompt_id: String,
+        tasks: Vec<ModelTask>,
+    },
     /// A question was answered or dropped (its turn was stopped): its card closes.
     Settled {
         session_id: String,
@@ -236,6 +247,7 @@ impl CoreEvent {
             | CoreEvent::TitleChanged { session_id, .. }
             | CoreEvent::ApprovalRequested { session_id, .. }
             | CoreEvent::ClarifyRequested { session_id, .. }
+            | CoreEvent::ModelsRequested { session_id, .. }
             | CoreEvent::Settled { session_id, .. }
             | CoreEvent::ProcessFinished { session_id, .. }
             | CoreEvent::ReviewFinished { session_id, .. } => session_id,

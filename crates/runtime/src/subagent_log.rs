@@ -15,6 +15,8 @@
 //!   took and gave is shortened here ([`PIECE`], [`WHOLE`]), inside the JSON the cards read, with
 //!   the cut said where it is.
 //!
+//! The thread's folder also holds the list of models its `delegate_task` names ([`MODELS`]).
+//!
 //! The files go with their thread ([`forget`]) and with the calls a cut removes ([`prune`]); a
 //! branch gets the ones of the calls it keeps ([`copy`]).
 
@@ -80,6 +82,25 @@ fn folder(data_dir: &Path, session: &str) -> PathBuf {
     data_dir.join("subagents").join(name)
 }
 
+/// The models the thread's `delegate_task` description names, as its requests carry them: written
+/// once, so the description is the same after a restart (`child_models.rs`).
+const MODELS: &str = "models.txt";
+
+/// The list kept in [`MODELS`]. Blocking.
+pub(crate) fn read_models(data_dir: &Path, session: &str) -> Option<String> {
+    std::fs::read_to_string(folder(data_dir, session).join(MODELS)).ok()
+}
+
+/// Keeps the list; one that cannot be written is made again after a restart. Blocking.
+pub(crate) fn write_models(data_dir: &Path, session: &str, names: &str) {
+    let folder = folder(data_dir, session);
+    let written =
+        std::fs::create_dir_all(&folder).and_then(|()| std::fs::write(folder.join(MODELS), names));
+    if let Err(error) = written {
+        tracing::warn!("keeping the models of {session} failed: {error}");
+    }
+}
+
 fn file(data_dir: &Path, session: &str, call: &str, index: usize) -> PathBuf {
     folder(data_dir, session).join(format!("{}.{index}.json", stem(call)))
 }
@@ -143,6 +164,9 @@ fn files(folder: &Path) -> Vec<(PathBuf, String)> {
         .flatten()
         .filter_map(|entry| {
             let name = entry.file_name().to_string_lossy().into_owned();
+            if name == MODELS {
+                return None;
+            }
             let stem = name.split('.').next()?.to_string();
             Some((entry.path(), stem))
         })
@@ -174,8 +198,12 @@ pub fn prune(data_dir: &Path, session: &str, messages: &[Message]) {
     }
 }
 
-/// Gives a branch the logs of the calls it took over (`messages`: its conversation). Blocking.
+/// Gives a branch the logs of the calls it took over (`messages`: its conversation), and the
+/// thread's list of models: its first request repeats the thread's, tools and all. Blocking.
 pub fn copy(data_dir: &Path, from: &str, to: &str, messages: &[Message]) {
+    if let Some(names) = read_models(data_dir, from) {
+        write_models(data_dir, to, &names);
+    }
     let kept = calls(messages);
     let files: Vec<_> = files(&folder(data_dir, from))
         .into_iter()
@@ -1193,10 +1221,15 @@ mod tests {
                 .map(|(call, index)| read(data, session, call, index).is_some())
         };
         assert_eq!(there("ses_2"), [true, true, false, false]);
+        // The models the thread's tool names go along, and no cut removes them.
+        write_models(data, "ses_1", "a/b");
+        copy(data, "ses_1", "ses_4", &conversation(&["z"]));
+        assert_eq!(read_models(data, "ses_4").as_deref(), Some("a/b"));
         prune(data, "ses_1", &conversation(&["b", odd]));
         assert_eq!(there("ses_1"), [false, false, true, true]);
         prune(data, "ses_1", &[]);
         assert_eq!(there("ses_1"), [false; 4]);
+        assert_eq!(read_models(data, "ses_1").as_deref(), Some("a/b"));
         prune(data, "never was", &[]);
         assert_eq!(there("ses_2"), [true, true, false, false]);
     }

@@ -101,6 +101,8 @@ pub fn question_payload(prompt_id: &str, ask: &Ask, asker: Option<&Asker>) -> Va
             "choices": choices,
             "multi_select": multi_select,
         }),
+        // Not asked in an editor (see `deliver`).
+        Ask::Models { .. } => json!({}),
     };
     payload["prompt_id"] = Value::String(prompt_id.to_string());
     payload["kind"] = Value::String(ask.kind().as_str().to_string());
@@ -263,6 +265,9 @@ impl Listener for Hub {
             // A subagent's activity: the page's live subagent rows (the runtime builds
             // the payload).
             CoreEvent::Subagent { kind, payload, .. } => self.emit(id, kind, payload.clone()),
+            // Never asked here: the gateway's turns do not say they can (`TurnOptions::
+            // asks_child_models`), so subagents start on the agent's choice or the default.
+            CoreEvent::ModelsRequested { .. } => false,
             // The gateway's own frames (`session.usage`, `message.complete`, `session.info`),
             // built from more than the event by its turn hooks (`gateway/turn.rs`).
             CoreEvent::Usage { .. }

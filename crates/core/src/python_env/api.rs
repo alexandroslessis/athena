@@ -258,6 +258,33 @@ impl Core {
         }
     }
 
+    /// The environment a subagent of `session` gets in `folder` (decided 2026-12-17): the thread's
+    /// at the thread's own place, else only one the user picked for that folder. An environment
+    /// that was merely added for the other project is not taken along. Blocking.
+    pub(crate) fn python_of_subagent(
+        &self,
+        session: &str,
+        folder: &Path,
+    ) -> Option<athena_tools::PythonActivation> {
+        let record = self.runtime.store().session(session).ok().flatten()?;
+        let thread = self.place_of(session, &record.cwd);
+        let cwd = folder.to_string_lossy().replace('\\', "/");
+        let windows = |path: &str| PathBuf::from(path.replace('/', "\\"));
+        // The place a thread of its own would have there, unless the folder is in the thread's
+        // own root and in no project deeper than it.
+        let mut folders: Vec<PathBuf> = athena_store::project_for_path(&self.projects(), &cwd)
+            .map(|p| p.folders.iter().map(|f| windows(f)).collect())
+            .unwrap_or_default();
+        folders.push(thread.root.clone());
+        let place = Place::of(&windows(&cwd), &folders);
+        let toolchain = if place == thread {
+            self.python_active(&thread)
+        } else {
+            self.python_envs.picked(&place)
+        };
+        toolchain.as_ref().and_then(super::agent_activation)
+    }
+
     /// The choice in a session's shell when it is loaded (else its next turn's start sets it:
     /// the row is read when a thread opens, which must not load the session).
     fn apply_python_to(&self, session: &str, toolchain: Option<&Toolchain>) {

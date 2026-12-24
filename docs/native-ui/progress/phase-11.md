@@ -4383,3 +4383,157 @@ tall for its window, fixed since): `athena` 1248 passed, 5 ignored (+ 1 ignored 
 `native-approval-check.ps1` ok. `athena_core`'s `usage_counts_generation_speed_and_the_quota` failed in two of three whole runs and passed in the third, in a run without
 the new timing tests, and three times alone. It is the old race noted under CP11.18 (it reads a limit right after sending it to the ledger's thread;
 `Ledger::flush_blocking` between the two would end it); not touched here. Not run: the crates that did not change, `a11y-check.ps1`, a real model, Zed.
+
+## CP11.23 — A model and effort for each subagent
+Model: Opus 5.6, effort medium (subagent)
+
+### What changed
+
+1. **What a child runs on** (`crates/runtime/src/child_models.rs`): each task gets a `ModelPick` (provider, model, effort) in the plan's order: the user's pick, the call's
+   argument, the default, the thread's. The key, address, window and image input are looked up *after* the panel, from the settings as they are then. One child that cannot run
+   refuses the whole call before any starts. Nothing falls back to another provider, but for a *default* whose provider is gone: the thread's model, with a notice.
+2. **The seam:** the runtime knows only the turn's provider, so the core gives it a `ModelHost` (`crates/core/src/subagent_models.rs`).
+3. **The tool:** `model` and `effort` per task; the description lists the configured models, fixed per thread in `subagents/<session>/models.txt`, so a restart keeps the cache. An unknown
+   model or effort is refused with the list. The size limits of two tests in `turns.rs` went up by 250 bytes for the two arguments.
+4. **The panel** (`crates/native/src/thread/composer/models.rs`; state and keys in `ask.rs`): `UserBridge::choose_models` → `CoreEvent::ModelsRequested` → `Core::answer_models`. It is one of the drawer's
+   requests, with the same key guard, queue, sidebar mark and notification. The model menu is the composer's own picker without its efforts, which have a menu of their own.
+5. **When:** `TurnOptions::asks_child_models` (only the native app sets it), the setting, and not YOLO.
+6. **Settings ▸ General:** "Choose models before subagents start" and "Subagent model", with "Subagent effort" under it once a model is picked.
+7. **The card:** the effort after the model, live, from the stored result and from the log.
+8. **Usage** counts under the child's provider, and that provider's daily limit is checked, **with no schema change** (the ledger already counts by provider, usage rows by model).
+9. **Python** in another folder (`python_of_subagent`): only an environment picked for that folder; a folder inside the thread's own root is the thread's place.
+10. Docs: FEATURES, GAPS 3.29, ARCHITECTURE, TESTING, the module table, the user guide (three pages), the two bundled skills, `scripts/perf/README.md`.
+
+### Tests
+
+- `crates/runtime/tests/child_models/` (10, in the `turns` binary): two endpoints at once, each with its own key, model, effort and count; the order; what is refused; the panel skipped by the setting, by YOLO,
+  by a front end without one and by nobody to ask; Don't start; a provider deleted while the panel waits; a default that is gone; a limit; the fixed description; Python elsewhere.
+- `crates/core/src/subagent_models_tests.rs` (5), and a unit test or more in each new module.
+- `athena`: 10 in `composer/tests/asking.rs` (Enter, Esc, both menus, Use for all, the whole panel by keyboard, the guard, 1, 3 and 8 rows at four widths with the menus inside the window), one each for the sidebar's mark,
+  the card, and the settings over the fixture and over a real core. Story `composer-models` (6 states).
+- `crates/native/fixtures/thread-session.json` (recorded core events, not an image) was rewritten: the subagent events have `provider` and `effort` now, the result `effort`; nothing else differs.
+- `native-subagents-check.ps1` asserts that the models were asked about once and accepts them.
+
+Results (`CARGO_TARGET_DIR=target/claude`, `--locked` except in `check.ps1`): `athena` 1263 passed, 5 ignored (+ 1 ignored doc test); `athena_runtime` lib 285, turns 322, 7 ignored; `athena_core` 441,
+2 ignored; `athena_tools` 500, 3 ignored; `athena_agent` 13; `athena_prompts` 37; `athena-acp` 94 and 68; `cargo build --workspace` ok; `native-subagents-check.ps1` and `native-approval-check.ps1` ok.
+`check.ps1`: build, tests, names and docs ok, red only for the images below. Not run: `athena_llm`, `athena_memory`, `athena_store` (not changed).
+
+**One failure on the way.** `children_run_at_once_on_their_own_endpoints_with_their_own_keys` failed once in a whole run, at the count `usage("mock") == 2` (it was 1), after its key, model and
+effort assertions had passed. The ledger counts on a thread of its own, and the test read the count before that thread had taken the last request in: the race noted under CP11.18 and CP11.22. The test now calls
+`Ledger::flush_blocking` first; no assertion changed. After that: 25 of 25 alone, and the whole suite.
+
+### Snapshot differences (not accepted)
+
+Four images. I looked at `composer-models` in both themes and at the General page of `settings` in dark.
+
+- `target/claude/snapshots/composer-models-t3-light.actual.png` and `target/claude/snapshots/composer-models-t3-dark.actual.png`: the new story, no baseline.
+- `target/claude/snapshots/settings-t3-light.diff.png` / `target/claude/snapshots/settings-t3-light.actual.png` and `target/claude/snapshots/settings-t3-dark.diff.png` / `target/claude/snapshots/settings-t3-dark.actual.png`: the two new rows in General.
+
+### For the reviewer
+
+- **The right provider with the right key:** `ChildModels::{of_task, resolve, resolve_all}`, `SubagentModels::find`, and `run_child` (nothing there may still read the turn's client). `/bg` stays on the thread's model.
+- **Longest provider id wins** when a name is parsed, because model ids hold slashes (`openrouter/x/y`).
+- **The default's effort:** naming the default's own model takes the default's effort, naming the thread's takes the thread's; any other named model has none unless given.
+- **`off` and `ultra`:** a child's request carries `none` and `max`. The thread's own turn in the native app sends `off` as it is (as before; the editor agent maps it). Worth a fix of its own.
+- **No time limit on the panel**, unlike approvals: nothing runs meanwhile, and Stop ends it.
+- **The Auto mode's approval judge** of a child stays the thread's.
+- **"That model's efforts":** the app has one effort list for every model, so the menu is the same for each.
+- **`models.txt`:** a thread from before gets its list at its next turn, which is one cache miss. A provider with over 20 listed models is named with its configured ones only.
+- **Python:** a subproject inside the thread's folder with nothing picked gets none; is that the decision's meaning?
+- Not tried: a real model, Zed, `a11y-check.ps1`.
+
+### Checklist for the user
+
+1. In a thread (not YOLO), ask for three subagents. A panel above the message box says "Start 3 subagents", with a task, model and effort in each row. Nothing runs yet; the sidebar marks the thread.
+2. Click the second row's model, search for one of another endpoint, press `Enter`; pick an effort beside it. The other rows stay.
+3. Click **Use for all**: all three have it. Press `Enter`: they start, and each card shows its model and effort.
+4. Ask again and press `Esc`: none starts, and the agent says so.
+5. Write "use *endpoint/model* for the search" with a real name: the panel is filled in with it.
+6. **Settings ▸ General ▸ Subagent model**: pick one and an effort; the next panel starts from them. Turn **Choose models before subagents start** off: they start without asking.
+7. **Usage**: the subagents' requests are under their own endpoint.
+
+### Visual check (Sonnet 5.6)
+
+CP11.23's differences and, as the window's last checkpoint, the approved baselines of CP11.21 and CP11.22. Snapshots read only; nothing run or accepted. t3code's
+`ComposerBanner.tsx` read for the drawer (it has no panel of this kind).
+
+- `composer-models-t3-light`: unexpected — (a) with 3 and 8 rows the lit row (row 1) cannot be seen (252 against 253 of 255; `muted` at 0.3), so which row **Use for all** copies is not shown;
+  (b) in the model-menu state the menu's bottom edge covers the top half of row 2's own model button and goal (the menu is pushed down to fit the story's window; the effort menu clears its button);
+  (c) narrow state: the menus' text starts 8 px left of the goals' text above it. Otherwise 1, 3 and 8 rows, effort menu and buttons are in place, long names end in "…".
+- `composer-models-t3-dark`: unexpected — the same three; the lit row is only just visible (19 against 17).
+- `settings-t3-light`: expected — only General changed: the two new rows between Steer and Retry, switch and menu button on the other rows' right edge; no effort row while the model is "Same as the thread".
+- `settings-t3-dark`: expected — as light.
+- `thread-subagents-t3-light`: expected — the answer row is markdown now; heads, rails, bounded areas, message field and buttons aligned.
+- `thread-subagents-t3-dark`: expected — as light.
+- `thread-subagents-waiting-t3-light`: expected — "Waiting for you ↓" in the warning colour under both heads, on the titles' edge; the bounded area cuts its top row under it.
+- `thread-subagents-waiting-t3-dark`: expected — as light.
+- `composer-subagent-asks-t3-light`: expected — four states, drawers inset on the composer, who-asks line under each title, the cut-diff note above "Flagged"; nothing clipped.
+- `composer-subagent-asks-t3-dark`: expected — as light.
+- `thread-tools-agent-t3-light`: expected — one card in place of the delegation's line, rail and answer aligned.
+- `thread-tools-agent-t3-dark`: expected — as light.
+- `thread-tools-group-t3-light`: expected — the delegation's line on the shared left edge, "1 tool · 1.5s" at the right.
+- `thread-tools-group-t3-dark`: expected — as light.
+- `thread-tools-long-t3-light`: expected — the long goal is cut before "3.5s"; the open card wraps inside its width.
+- `thread-tools-long-t3-dark`: expected — as light.
+- `thread-retry-t3-light`: expected — two running cards with Message and Stop, the retry text wraps under its head in the warning colour.
+- `thread-retry-t3-dark`: expected — as light.
+
+### Review (Opus 5.6)
+
+**The review focus: the right provider with the right key.** No way found for a key to reach another address. A child's client, address and key come from one read of
+one entry of the settings, by its id, after the panel (`SubagentModels::find`), or are the turn's own when the pick is the thread's model; nothing in `run_child` reads
+the turn's client any more. *Deleted or changed meanwhile:* refused, or used as it is now; never the default provider. *Two at once:* the runtime test holds each
+endpoint to its own key, model, effort and count. *Fallbacks:* a child has none, as before, so its work goes to no provider that was not chosen. *Retries:* the
+thread's setting, on the child's own client. *Limits and usage:* the ledger counts by the provider's id on the client, and the daily limit is checked and learned under it. *Keys:*
+the events, the card's log, `models.txt`, the description and the refusals hold ids, model names and efforts only; no new log line prints a provider.
+
+**Who decides:** the plan's order, in one place (`of_task`, then the panel). Without the panel (the setting off, YOLO, the editor agent) the agent can name any model that a configured
+endpoint lists, not only the ones in its description. That is the plan's step 2 and 4; the user guide says it now. **Prompt cache:** the description is written once per thread;
+point 2. **No schema change.**
+
+Found and fixed, each with a test unless said:
+
+1. **Stop could reach the agent as "The user chose not to start these subagents … do not start them again".** Stop drops the open question, and the dropped question was read as
+   Don't start; which of the two the turn saw first was a race. It is an outcome of its own now (`ModelsOutcome::Stopped`). A runtime test stops a turn while the panel waits.
+2. **A branch made its own list of models**, so its first request could differ from its thread's in the tools. The list is copied with the branch.
+3. **What was picked in the panel was lost** when the user looked at another thread, or another request came to the front; Enter would then have started the defaults. The request
+   keeps the picks now, in the app model's queue too.
+4. **An endpoint without a key on the user's own network** could be used but was not in the list the agent reads.
+5. **The visual check's three.** (a) The lit row has the theme's `accent`, as every other lit row. (b) Real, not the story's: with 8 rows, or in a short window, the picker was
+   pushed down over its own row. It is now as tall as the room above the row's button, down to 180 px; only in a window too short for that does it still cover it. The effort menu, which is
+   shorter, stays as it was. (c) In a narrow card the model's name starts where the goal does.
+6. `usage_counts_generation_speed_and_the_quota`: the old race is gone, the test waits for the ledger (a test change only).
+
+Also new: a runtime test of two delegations in one reply (two panels, one after the other, answered apart).
+
+**The implementer's doubts.** *A subproject with nothing picked gets no Python:* right; a thread opened there would have none either, and the decision is "only one picked for that folder".
+*No time limit on the panel:* right; nothing runs, Stop ends it, and the thread is marked. *The regenerated fixture:* read; only the `provider` and `effort` lines are new. *The raised schema limits:* 250
+bytes for two arguments, the reason is in `prompts/tools/README.md`; fine. *One effort menu for every model:* what the composer has too; left. *`off` sent as it is by the native
+app's own turns:* not made worse here (a child sends `none`), so left and written down in GAPS 3.29.
+
+**Tests after the review:** `athena` 1263 passed (5 ignored); `athena_runtime` 285 and turns 324 (7 ignored); `athena_core` 441 (2 ignored); `athena_tools` 500 (3 ignored); `athena_llm` 464 (7 ignored); `athena_memory` 102
+(1 ignored); `athena_store` 36; `athena_prompts` 37; `athena_agent` 13; `athena-acp` 94 and 68. `native-subagents-check.ps1` and `native-approval-check.ps1` ok. Baselines accepted
+after a look: `composer-models-t3` (new) and `settings-t3` (the two new rows), light and dark.
+
+## Window 5 (v0.5.11): checklist for the user
+
+Start the new build (`target/release` after the merge, or the installer once released). Use a scratch project, a thread in **Manual**, and if you can two endpoints.
+
+1. Ask: "Use three subagents at once to summarise three different folders of this project." A panel above the message box says **Start 3 subagents**, a task, model and effort in each row, the
+   first row lit. Nothing runs yet, and the sidebar marks the thread.
+2. Click the second row's model and pick one of another endpoint, then an effort beside it. Open another thread and come back: your picks are still there.
+3. Press **Use for all**: all three have them. Press `Enter`: three cards appear, open, each with its model and effort, a running time and its words and tool cards as it works.
+4. Scroll up inside a card: it stays there while the others go on; scroll to its end and it follows again. Click its top line: it closes and opens.
+5. Press **Message** on one, write "also count the files", `Enter`: your words show in its timeline. Press **Stop** on another: only that one says **Stopped**.
+6. As each ends its card closes. Open one: its answer is the last row. Restart Athena: the cards open to the same content.
+7. Ask for two subagents that each run a command (`Enter` in the panel). The drawer names the subagent and says "1 of 2"; both cards say **Waiting for you**.
+8. Click **Waiting for you** on the second card: its request comes to the front. **Allow once**: only that one goes on. **Deny** the other: it carries on without the command.
+9. Ask for a subagent that has a question for you: answer it in the drawer, and its summary uses your answer.
+10. Ask for subagents again and press `Esc` in the panel: none starts, and the agent says so. Ask once more and press the red **Stop** while the panel is open: it closes and the turn ends.
+11. Write "use *endpoint/model* for the search" with a real name: the panel is filled in with it.
+12. **Settings ▸ General ▸ Subagent model**: pick a model, then a **Subagent effort**: the next panel starts from them. Turn **Choose models before subagents start** off, or put the thread in **YOLO**: they start without
+    asking.
+13. **Usage**: the subagents' requests are counted under their own endpoint.
+14. In a small window, open a model menu in the panel: the row it belongs to stays readable.
+
+Not tried by us in this window: a real model, two real endpoints with real keys (steps 2, 3 and 13 matter most), and Zed.

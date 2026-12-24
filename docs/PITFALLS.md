@@ -1782,6 +1782,20 @@ The editor agent (`crates/acp`, `athena-acp.exe`, [docs/acp/](acp/README.md)):
   the core's (`Questions::first_for`), not the tool's, because only the core knows which one is first.
 - **The step's own numbers are not row keys**: `Change::Drop` gives a number to the next step.
 
+## What a subagent runs on (`crates/runtime/src/child_models.rs`, CP11.23)
+
+- **Never look a provider up "or the default one"** for a child (`Core::provider_for` does that for threads): the
+  key of one endpoint would go to a model asked of another. An unknown one refuses the call.
+- **Look it up after the panel.** The user may take as long as they like, and change or delete a provider
+  meanwhile; what was found before the question is only good for filling the rows in.
+- **A closed panel is not "Don't start".** Stop drops the question (`ModelsOutcome::Stopped`); told as the user's
+  refusal, it would keep the agent from delegating in the next turn too.
+- **`provider/model` splits at the longest provider id that fits**: model ids hold slashes themselves.
+- **The list of models in `delegate_task`'s description is part of the cached prompt**: written once per thread.
+  Do not refresh it when Settings change.
+- **An effort has two names**: `off` and `ultra` in the interface, `none` and `max` in a request
+  (`model_choice::wire_effort`).
+
 ## Shared messages (`Conversation(Vec<Arc<Message>>)`)
 
 - **Change a message through `Arc::make_mut`, never by assigning through the list.** `messages_mut()` gives

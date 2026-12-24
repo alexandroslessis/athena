@@ -4,6 +4,7 @@
 mod adapt;
 pub mod agent_loop;
 pub mod budget;
+pub mod child_models;
 mod commands;
 pub mod compress;
 pub mod context_pack;
@@ -139,6 +140,9 @@ pub struct TurnOptions {
     /// The providers the turn's requests move to, in order, when the main provider cannot serve
     /// one (backend v2 Phase 12, `fallback.rs`). Empty: no fallback, nothing changes.
     pub fallback: Vec<fallback::FallbackModel>,
+    /// The turn's front end can ask the user which models its subagents run on
+    /// (`UserBridge::choose_models`); it still asks only when Settings and the mode say so.
+    pub asks_child_models: bool,
 }
 
 /// A model for a side job, on its own provider.
@@ -529,6 +533,8 @@ pub struct Runtime {
     /// Which project a session was put in by choice (`projects.json`, set by the core): the
     /// prompt names that project's folders before it guesses from the session's folder.
     project_of: Mutex<Option<ProjectLookup>>,
+    /// What the app knows of the models a subagent can run on; none: the thread's only.
+    model_host: Mutex<Option<Arc<dyn child_models::ModelHost>>>,
     curator_running: AtomicBool,
     /// `curator.auto_apply`: the curator's merge and repair proposals are applied at once (through
     /// the same validated paths) instead of waiting in the staging area.
@@ -641,6 +647,7 @@ impl Runtime {
             disabled_tools: Mutex::new(Default::default()),
             budget,
             project_of: Mutex::new(None),
+            model_host: Mutex::new(None),
             curator_running: AtomicBool::new(false),
             curator_auto_apply: AtomicBool::new(false),
             curator_gate: Mutex::new(Default::default()),
@@ -651,6 +658,12 @@ impl Runtime {
     /// `projects.json`). Set once, right after [`Runtime::new`].
     pub fn set_project_lookup(&self, lookup: ProjectLookup) {
         *self.project_of.lock() = Some(lookup);
+    }
+
+    /// Lets subagents run on the configured models (the core's settings and providers). Set once,
+    /// right after the core is made.
+    pub fn set_model_host(&self, host: Arc<dyn child_models::ModelHost>) {
+        *self.model_host.lock() = Some(host);
     }
 
     /// The folders besides the session's own that `@file:` / `@folder:` references in `text` may
@@ -991,7 +1004,6 @@ impl Runtime {
     fn child_base_prompt(
         &self,
         open: &OpenSession,
-        context_length: Option<usize>,
         budget: budget::BudgetKnobs,
     ) -> delegate::BasePrompt {
         let mut budget = budget;
@@ -1008,18 +1020,15 @@ impl Runtime {
         } else {
             PromptTools::All
         };
-        let (id, provider, model, cwd) = {
+        let (id, cwd) = {
             let record = open.record.lock();
-            (
-                record.id.clone(),
-                record.provider.clone(),
-                record.model.clone(),
-                PathBuf::from(&record.cwd),
-            )
+            (record.id.clone(), PathBuf::from(&record.cwd))
         };
         // Read outside the record's lock (it reads `projects.json`).
         source.project_id = self.project_of(&id);
-        Arc::new(move || source.build(&provider, &model, context_length, &cwd, false))
+        Arc::new(move |provider, model, context_length| {
+            source.build(provider, model, context_length, &cwd, false)
+        })
     }
 
     /// How a subagent's own tools are made: the session's kinds of tools, no memory.
@@ -1272,10 +1281,20 @@ impl Runtime {
         &self,
         session_id: &str,
     ) -> (Vec<serde_json::Value>, Vec<serde_json::Value>) {
-        let (builtin, mcp) = self.tool_definitions();
+        let (mut builtin, mcp) = self.tool_definitions();
         let Ok(open) = self.open(session_id) else {
             return (builtin, mcp);
         };
+        // The models its `delegate_task` names.
+        let host = self.model_host.lock().clone();
+        let names = child_models::listed(host.as_ref(), &self.config.data_dir, &open, false);
+        for tool in builtin
+            .iter_mut()
+            .filter(|tool| tool["name"] == "delegate_task")
+        {
+            let said = tool["description"].as_str().unwrap_or_default();
+            tool["description"] = child_models::describe(said, &names).into();
+        }
         let prompt = open.record.lock().system_prompt.clone();
         if !deferred::is_deferred_session(&prompt) {
             return (builtin, mcp);
@@ -1421,6 +1440,7 @@ impl Runtime {
             supports_vision,
             aux,
             fallback,
+            asks_child_models,
         } = options;
         let effort_params = effort
             .as_deref()
@@ -1634,13 +1654,17 @@ impl Runtime {
         let rebuild_prompt = self.prompt_rebuild(&open, context_length, budget);
         let delegator = self.delegator(
             &open,
-            &provider.id,
-            llm.clone(),
-            &model,
-            context_length,
-            effort_params.clone(),
-            supports_vision,
-            summarizer.clone(),
+            child_models::TurnModel {
+                llm: llm.clone(),
+                provider: provider.clone(),
+                model: model.clone(),
+                effort: effort.clone(),
+                context_length,
+                supports_vision,
+                summarizer: summarizer.clone(),
+            },
+            aux.clone(),
+            asks_child_models,
             budget,
         );
         let self_mcp = self.mcp.clone();
@@ -2546,36 +2570,32 @@ impl Runtime {
     }
 
     /// What a session's subagents run with (`delegate_task`, `/bg`).
-    #[allow(clippy::too_many_arguments)]
     fn delegator(
         &self,
         open: &Arc<OpenSession>,
-        provider_id: &str,
-        llm: Arc<dyn Provider>,
-        model: &str,
-        context_length: Option<usize>,
-        effort_params: Option<HashMap<String, serde_json::Value>>,
-        supports_vision: bool,
-        summarizer: compress::Summarizer,
+        turn: child_models::TurnModel,
+        aux: AuxModels,
+        asks: bool,
         budget: budget::BudgetKnobs,
     ) -> Arc<delegate::Delegator> {
         Arc::new(delegate::Delegator {
             parent: open.clone(),
             store: self.store.clone(),
             data_dir: self.config.data_dir.clone(),
-            llm,
-            model: model.to_string(),
-            context_length,
-            effort_params,
-            supports_vision,
-            base_prompt: self.child_base_prompt(open, context_length, budget),
+            models: Arc::new(child_models::ChildModels {
+                turn,
+                aux,
+                budget,
+                base_prompt: self.child_base_prompt(open, budget),
+                host: self.model_host.lock().clone(),
+                asks,
+                governor: self.governor(),
+            }),
             child_tools: self.child_tools(),
             bridge: self.bridge.clone(),
-            summarizer,
             mcp: self.mcp.clone(),
             subagents: self.subagents.clone(),
             disabled: Arc::new(self.disabled_tools.lock().clone()),
-            quota: Some((self.governor(), provider_id.to_string())),
             budget,
             no_skill_manage: deferred::is_deferred_session(&open.record.lock().system_prompt),
         })
@@ -2603,19 +2623,19 @@ impl Runtime {
         let model = open.record.lock().model.clone();
         let summarizer =
             summarizer_for(&options.aux, &llm, &model, options.context_length, &budget)?;
-        let effort_params = options
-            .effort
-            .as_deref()
-            .map(|effort| effort_request_params(&provider.base_url, effort));
         let delegator = self.delegator(
             &open,
-            &provider.id,
-            llm,
-            &model,
-            options.context_length,
-            effort_params,
-            options.supports_vision,
-            summarizer,
+            child_models::TurnModel {
+                llm,
+                provider: provider.clone(),
+                model,
+                effort: options.effort,
+                context_length: options.context_length,
+                supports_vision: options.supports_vision,
+                summarizer,
+            },
+            options.aux,
+            false,
             budget,
         );
         let task_id = format!("bg_{}", &uuid::Uuid::new_v4().simple().to_string()[..6]);

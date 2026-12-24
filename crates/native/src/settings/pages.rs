@@ -313,6 +313,14 @@ fn general(ctx: &Ctx) -> Vec<GroupSpec> {
                 )
                 .note("Applies to messages queued afterwards.")
                 .keywords("queue follow up mid turn interrupt"),
+                toggle(
+                    ctx,
+                    "subagents.choose_models",
+                    "Choose models before subagents start",
+                    "A panel above the composer shows each subagent's model and effort, to change or accept, before any of them starts. Not in YOLO mode.",
+                )
+                .keywords("delegate agents parallel ask panel"),
+                subagent_model(ctx),
                 // The budget's knob (CP11.14), here because it is about every request's failure
                 // and not about spending: the profiles all have the same number.
                 RowSpec::new(cfg("budget.http_retries"), "Retry failed requests")
@@ -328,6 +336,48 @@ fn general(ctx: &Ctx) -> Vec<GroupSpec> {
         ),
     ]
 }
+
+/// The subagents' default model and, under it, its effort (CP11.23).
+fn subagent_model(ctx: &Ctx) -> RowSpec {
+    let data = ctx.data;
+    let (provider, model) = (
+        data.text("subagents.provider"),
+        data.text("subagents.model"),
+    );
+    let own = !provider.is_empty() && !model.is_empty();
+    let value = if own {
+        format!("{provider}/{model}")
+    } else {
+        SAME_MODEL.to_string()
+    };
+    let mut options = vec![Opt::new(SAME_MODEL, "Same as the thread")];
+    options.extend(model_options(
+        ctx.models,
+        own.then_some(value.as_str()),
+        |id| data.endpoint_name(id),
+    ));
+    let row = RowSpec::new("subagents.model", "Subagent model")
+        .describe("What subagents run on when neither you nor the agent picks another.")
+        .select(options, &value, "Same as the thread")
+        .keywords("delegate agents default cheap effort");
+    if !own {
+        return row;
+    }
+    row.children(vec![
+        RowSpec::new("subagents.effort", "Subagent effort").select(
+            std::iter::once(Opt::new("", "Model default"))
+                .chain(
+                    crate::thread::composer::data::EFFORTS.map(|(id, label)| Opt::new(id, label)),
+                )
+                .collect(),
+            &data.text("subagents.effort"),
+            "Model default",
+        ),
+    ])
+}
+
+/// The value of "Same as the thread" (no model's name: those hold a `/`).
+pub const SAME_MODEL: &str = "thread";
 
 /// The themes the colour mode's Light and Dark pin: the ones a light or dark system wears while
 /// no theme is picked (t3code's Default Light, and Delta since 2026-12-11).

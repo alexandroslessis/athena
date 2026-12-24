@@ -46,7 +46,12 @@ OpenAI-compatible endpoint (a local server such as Ollama, LM Studio or llama.cp
   reach you in the thread's own drawer under its name ("Subagent 2 · its task wants to run this"),
   one after another when several ask; its card says **Waiting for you** and a click there goes to its
   request. It follows the thread's mode, also when that changes meanwhile, and what you allow it for
-  the session or always is allowed in the thread (CP11.22). An approval request
+  the session or always is allowed in the thread (CP11.22). Each subagent has its own model and
+  effort (CP11.23): a panel above the composer shows them before any starts, filled in with the
+  agent's choice or the default, to change (one by one, or "Use for all"), accept (Enter) or refuse
+  (Esc). Settings ▸ General has the switch (on by default; never in YOLO or in the editor agent)
+  and the default, "Subagent model". A subagent uses the key, limits, context window and usage
+  count of its own provider, and several can run on different ones at once. An approval request
   reads as two short lines (the agent's own note on what the command does, from the new optional
   `description` argument of `terminal` and `run_script`, and "Flagged: ..." with the reason) and a
   "Details" toggle for the rest, whatever the mode (CP10.5).
@@ -98,7 +103,8 @@ OpenAI-compatible endpoint (a local server such as Ollama, LM Studio or llama.cp
   the active one before its next command and says so in that command's result; its background
   processes activate it at their start, `run_script` scripts start with its variables and `PATH`
   and Python ones run on its interpreter (with nothing picked: uv's system Python, never a `.venv`),
-  subagents inherit it.
+  subagents inherit it, and one that works in another folder gets only an environment picked for
+  that folder (CP11.23).
   **Session tabs** (CP11.5, Zed's pane tab bar; off by default, Settings ▸ General ▸ "Show threads
   as tabs", kept in `native-ui.json`): open threads as tabs above the thread, with the sidebar's
   status mark; a sidebar click opens the preview tab (italics), replaced by the next until a message

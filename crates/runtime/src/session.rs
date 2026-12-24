@@ -209,6 +209,9 @@ pub struct OpenSession {
     pub tools: Arc<SessionTools>,
     /// The last request's tokens and the conversation length then (see [`TurnSession`]).
     pub context: Mutex<Option<(usize, usize)>>,
+    /// The models `delegate_task`'s description names in this thread, once a request carried them
+    /// (`child_models::listed`).
+    pub child_models: std::sync::OnceLock<String>,
 }
 
 impl OpenSession {
@@ -219,6 +222,7 @@ impl OpenSession {
             conversation: Mutex::new(conversation),
             tools,
             context: Mutex::new(None),
+            child_models: Default::default(),
         }
     }
 

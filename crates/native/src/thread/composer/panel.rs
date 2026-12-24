@@ -24,6 +24,8 @@
 //! with, not one that took its place in the last half second (another subagent's, as one is
 //! answered or stopped; or the same one's next, asked as soon as its last was answered).
 //!
+//! **The models of subagents about to start** (CP11.23): [`super::models`].
+//!
 //! While a request waits the composer's input stays usable: a message typed and sent is queued
 //! behind the waiting turn as always (t3code turns the composer into "decline and redirect";
 //! the core has no such operation).
@@ -115,7 +117,7 @@ impl ComposerView {
                     }
                     Subject::Command(_) => None,
                 },
-                Ask::Clarify(_) => None,
+                Ask::Clarify(_) | Ask::Models(_) => None,
             };
             (
                 request.clone(),
@@ -127,8 +129,14 @@ impl ComposerView {
         let body = match &request.ask {
             Ask::Approval(a) => self.approval_body(a, &request, count, responding, edit, palette, cx),
             Ask::Clarify(q) => self.question_body(q, &request, count, responding, palette, cx),
+            Ask::Models(tasks) => self.models_body(tasks, &request, count, responding, palette, cx),
         };
         let warn = matches!(request.ask, Ask::Approval(_));
+        let id = match request.ask {
+            Ask::Approval(_) => "approval-panel",
+            Ask::Clarify(_) => "question-panel",
+            Ask::Models(_) => "models-panel",
+        };
         let view = cx.entity();
         // The card's surface, tinted for an approval (t3code: warning at 8% over it).
         let surface = palette.surface_raised.over(palette.background);
@@ -156,7 +164,7 @@ impl ComposerView {
                 .mb(px(-OVERLAP))
                 .child(
                     div()
-                        .id(if warn { "approval-panel" } else { "question-panel" })
+                        .id(id)
                         .key_context("AskPanel")
                         .track_focus(&focus)
                         .on_key_down(move |event: &KeyDownEvent, window, cx| {
@@ -169,7 +177,12 @@ impl ComposerView {
                             // A held key (auto-repeat) never answers: an Enter held on one request
                             // must not allow the next one that appears under it (Tauri's
                             // `approval-keys.ts` rule). Arrows may repeat.
-                            if event.is_held && !matches!(name.as_str(), "up" | "down" | "tab") {
+                            if event.is_held
+                                && !matches!(
+                                    name.as_str(),
+                                    "up" | "down" | "left" | "right" | "tab"
+                                )
+                            {
                                 cx.stop_propagation();
                                 return;
                             }
@@ -196,7 +209,7 @@ impl ComposerView {
         )
     }
 
-    fn header(
+    pub(super) fn header(
         &self,
         id: &'static str,
         glyph: IconName,
@@ -943,17 +956,18 @@ impl ComposerView {
     /// Whether a click (or Enter in the field) drawn for `prompt_id` is an answer to it: it is the
     /// request on screen, and did not just take another one's place under the pointer (the second
     /// click of a double click would answer another subagent's request).
-    fn takes(&self, prompt_id: &str, cx: &Context<Self>) -> bool {
+    pub(super) fn takes(&self, prompt_id: &str, cx: &Context<Self>) -> bool {
         self.ask_for.as_deref() == Some(prompt_id) && !(self.ask_replaced && self.fresh(cx))
     }
 
     /// Goes to the request `prompt_id` (its subagent's card was clicked): it is shown before the
     /// others and has the keyboard. An answer that is being given is not taken away: then the panel
-    /// only gets the keyboard.
+    /// only gets the keyboard. (Models picked for subagents are kept by their request.)
     pub(super) fn show_ask(&mut self, prompt_id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let answering = !self.answer_input.read(cx).value().trim().is_empty()
             || !self.nav.picked.is_empty()
-            || self.nav.confirm_always;
+            || self.nav.confirm_always
+            || self.menu.is_some_and(super::view::Menu::of_child);
         if !answering {
             self.model.update(cx, |m, cx| m.bring_ask(prompt_id, cx));
         }
@@ -976,6 +990,9 @@ impl ComposerView {
             // A key while the answer is on its way is the panel's too, and does nothing.
             return matches!(key, "enter" | "escape");
         }
+        if let Some(taken) = self.child_menu_key(key, window, cx) {
+            return taken;
+        }
         let typed = self.answer_input.read(cx).value().to_string();
         // A key pressed in the first moments of a request was meant for something else (the user
         // was typing when it appeared): it is the panel's, and answers nothing.
@@ -989,6 +1006,10 @@ impl ComposerView {
         match reaction {
             Reaction::Ignored => false,
             Reaction::Moved => {
+                if matches!(request.ask, Ask::Models(_)) {
+                    self.keep_picks(cx);
+                    self.models_scroll.scroll_to_item(self.nav.row);
+                }
                 cx.notify();
                 true
             }
@@ -996,6 +1017,10 @@ impl ComposerView {
                 self.answer_input
                     .update(cx, |input, cx| input.focus(window, cx));
                 cx.notify();
+                true
+            }
+            Reaction::Open(row, cell) => {
+                self.toggle_menu(super::models::menu_of(row, cell), window, cx);
                 true
             }
             Reaction::Answer(answer) => {
@@ -1106,13 +1131,17 @@ impl ComposerView {
         self.ask_shown_at = id.as_ref().map(|_| now);
         self.ask_for = id;
         self.nav = current.as_ref().map(|r| Nav::start(&r.ask)).unwrap_or_default();
+        // A menu of the panel before goes with it; its search box may have the keyboard.
+        if self.menu.is_some_and(super::view::Menu::of_child) {
+            self.close_menu(window, cx);
+        }
         self.answer_input
             .update(cx, |input, cx| input.set_value("", window, cx));
         // What the input and the field say.
         let (field, input_hint) = match current.as_ref().map(|r| &r.ask) {
             Some(Ask::Clarify(q)) if q.choices.is_empty() => (FIELD_ONLY, ASKED_HINT),
             Some(Ask::Clarify(_)) => (FIELD_HINT, ASKED_HINT),
-            Some(Ask::Approval(_)) => (FIELD_HINT, ASKED_HINT),
+            Some(Ask::Approval(_) | Ask::Models(_)) => (FIELD_HINT, ASKED_HINT),
             None => (FIELD_HINT, super::view::PLACEHOLDER),
         };
         self.answer_input

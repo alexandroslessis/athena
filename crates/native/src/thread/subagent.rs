@@ -244,6 +244,7 @@ impl ChildRun {
             id: task.id.clone().unwrap_or_default(),
             goal: task.goal.clone(),
             model: task.model.clone(),
+            effort: Some(task.effort.clone()).filter(|e| !e.is_empty()),
             started_ms: now_ms.max(0) as u64,
             ..SubagentLog::default()
         };
@@ -361,6 +362,9 @@ impl ChildRun {
         }
         if task.model.is_empty() {
             task.model.clone_from(&log.model);
+        }
+        if task.effort.is_empty() {
+            task.effort = log.effort.clone().unwrap_or_default();
         }
         task.count = task.count.max(log.tools as usize);
         if task.status == Status::Running {

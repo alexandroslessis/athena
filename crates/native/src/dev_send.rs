@@ -310,6 +310,12 @@ pub fn start(
                                     .unwrap_or_else(|| "dev answer".to_string()),
                             ),
                         ),
+                        // As they were filled in: what Enter does.
+                        Ask::Models(tasks) => {
+                            let picks: Vec<_> = tasks.iter().map(|t| t.pick.clone()).collect();
+                            let names: Vec<_> = picks.iter().map(|pick| pick.name()).collect();
+                            ("models", names.join(" "), Answer::Models(Some(picks)))
+                        }
                     };
                     let by = request.asker.as_ref().map(|asker| format!(" by {}", asker.label()));
                     eprintln!("dev-send: asked {kind}{}: {}", by.unwrap_or_default(), head(&what));

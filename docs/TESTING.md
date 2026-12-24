@@ -164,6 +164,10 @@ Read the existing tests near the area you change before writing a new one; the h
   `crates/native/src/thread/composer/tests/asking.rs` (names, a double click, an answer whose subagent was stopped, the
   right edit) and `wiring_tests.rs` (the sidebar's mark, the card to the drawer); the `composer-subagent-asks` and
   `thread-subagents-waiting` stories.
+- What a subagent runs on (CP11.23): `crates/runtime/tests/child_models/` (two endpoints at once, each with its own key; the
+  order; what is refused; each way the panel is skipped; Don't start; a provider deleted while the panel waits; limits; the
+  fixed description; Python elsewhere), `crates/core/src/subagent_models_tests.rs`; the panel in
+  `crates/native/src/thread/composer/tests/asking.rs` and the `composer-models` story.
 - The store's writer: `crates/store/src/writer/tests.rs` (order, a waiting write after queued ones,
   read-after-write from both connections and another thread, another `Store` on the file after a flush, batches, the
   256 cap, superseded upserts, failures per session and reported once, a refused id, a commit that fails, a write

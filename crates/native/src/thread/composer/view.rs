@@ -129,6 +129,10 @@ pub const LABEL_MIN: f32 = 36.;
 /// The model picker's size.
 const PICKER_WIDTH: f32 = 560.;
 const PICKER_HEIGHT: f32 = 340.;
+/// The least a subagent's picker shrinks to: the search box and four models.
+const PICKER_LEAST: f32 = 180.;
+/// A subagent's picker, which has no efforts beside the models.
+const CHILD_PICKER_WIDTH: f32 = 380.;
 /// A model's row in the picker.
 const MODEL_ROW: f32 = 32.;
 /// The rows left above the current model when the picker opens on it (CP11.9).
@@ -171,6 +175,21 @@ pub fn bind(cx: &mut App) {
 pub enum Menu {
     Model,
     Mode,
+    /// The model menu, or the effort menu, of the subagent in this row of the panel (CP11.23).
+    ChildModel(usize),
+    ChildEffort(usize),
+}
+
+impl Menu {
+    /// It belongs to the panel above the card, not to the composer.
+    pub fn of_child(self) -> bool {
+        matches!(self, Menu::ChildModel(_) | Menu::ChildEffort(_))
+    }
+
+    /// It is a list of models with a search box.
+    fn lists_models(self) -> bool {
+        matches!(self, Menu::Model | Menu::ChildModel(_))
+    }
 }
 
 /// What the composer tells the frame around it.
@@ -236,6 +255,11 @@ pub struct ComposerView {
     model_highlight: Option<(String, String)>,
     model_reveal: bool,
     model_scroll: ScrollHandle,
+    /// The scroll of the panel's list of subagents (CP11.23).
+    pub(super) models_scroll: ScrollHandle,
+    /// Where each of its rows' menu buttons starts in the window, as last drawn: how tall a menu
+    /// above it can be.
+    pub(super) models_tops: Rc<std::cell::RefCell<std::collections::HashMap<usize, Pixels>>>,
     /// A paste is on its way into the input: its references, and the skills copied as chips,
     /// become chips when its change lands (a paste that changes nothing leaves this set until the
     /// next edit, which then makes chips of the references in the text: harmless).
@@ -384,6 +408,8 @@ impl ComposerView {
             model_highlight: None,
             model_reveal: false,
             model_scroll: ScrollHandle::new(),
+            models_scroll: ScrollHandle::new(),
+            models_tops: Rc::default(),
             pasting: None,
             seen_len,
             typed_names: Vec::new(),
@@ -1005,6 +1031,8 @@ impl ComposerView {
                 // `/compact` is run by the composer's model; it never comes here.
                 None => {}
             },
+            // The app model's.
+            ComposerEvent::ModelsPicked { .. } => {}
             ComposerEvent::Created { .. } => {
                 // The text moves to the new thread's first send: this draft is done.
                 cx.emit(ComposerViewEvent::Draft {
@@ -1044,7 +1072,7 @@ impl ComposerView {
     /// closes itself when the mouse goes down outside it (on the chip too, in the capture phase,
     /// before the chip sees the press): the click of that same press, recognised by where it went
     /// down, leaves the menu closed instead of opening it again.
-    fn chip_clicked(
+    pub(super) fn chip_clicked(
         &mut self,
         menu: Menu,
         event: &ClickEvent,
@@ -1077,7 +1105,7 @@ impl ComposerView {
             self.dismissed = Some(trigger.key());
         }
         match menu {
-            Menu::Model => {
+            Menu::Model | Menu::ChildModel(_) => {
                 self.model_highlight = None;
                 self.model_reveal = true;
                 self.model.update(cx, |m, cx| m.load_choices(cx));
@@ -1087,15 +1115,25 @@ impl ComposerView {
                     .update(cx, |search, cx| search.focus(window, cx));
             }
             Menu::Mode => window.focus(&self.focus, cx),
+            // Its keys are the panel's ([`Self::ask_key`]).
+            Menu::ChildEffort(row) => {
+                self.nav.effort_at = super::models::effort_row(self.nav.picks.get(row));
+                window.focus(&self.ask_focus, cx);
+            }
         }
         cx.notify();
     }
 
-    /// Closes the open menu and puts the cursor back in the input.
+    /// Closes the open menu and puts the cursor back in the input (or the keyboard back on the
+    /// panel, for a menu of the panel's).
     pub fn close_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.menu.take().is_some() {
+        if let Some(menu) = self.menu.take() {
             self.preview = None;
-            self.focus_input(window, cx);
+            if menu.of_child() {
+                window.focus(&self.ask_focus, cx);
+            } else {
+                self.focus_input(window, cx);
+            }
             cx.notify();
         }
     }
@@ -1146,10 +1184,10 @@ impl ComposerView {
         focused.or(self.preview).unwrap_or(current)
     }
 
-    fn close_by_outside_click(
+    pub(super) fn close_by_outside_click(
         &mut self,
         down: &MouseDownEvent,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         // A press on a right-click menu of ours (the model search field's) is not "outside".
@@ -1159,8 +1197,23 @@ impl ComposerView {
         if let Some(menu) = self.menu.take() {
             self.closed_by_outside = Some((menu, down.position));
             self.preview = None;
+            // The search box that had the keyboard is gone with the menu.
+            if menu.of_child() {
+                window.focus(&self.ask_focus, cx);
+            }
             cx.notify();
         }
+    }
+
+    /// The provider and model the open picker is about: the thread's, or a subagent's.
+    fn picker_current(&self, cx: &App) -> (String, String) {
+        if let Some(Menu::ChildModel(row)) = self.menu
+            && let Some(pick) = self.nav.picks.get(row)
+        {
+            return (pick.provider.clone(), pick.model.clone());
+        }
+        let controls = self.model.read(cx).controls();
+        (controls.provider.clone(), controls.model.clone())
     }
 
     /// The models matching the search.
@@ -1169,14 +1222,14 @@ impl ComposerView {
         let Choices::Ready(choices) = model.choices() else {
             return Vec::new();
         };
-        let controls = model.controls();
+        let (provider, id) = self.picker_current(cx);
         let query = self.search.read(cx).value().to_string();
         let found = choices.filter(&query);
         // The list is cut at `MODELS_SHOWN`, but never at or before the current model: the picker
         // opens on it, with the models after it a Down away.
         let current = found
             .iter()
-            .position(|e| e.provider == controls.provider && e.model == controls.model);
+            .position(|e| e.provider == provider && e.model == id);
         found
             .into_iter()
             .take(MODELS_SHOWN.max(current.map_or(0, |at| at + 1 + MODELS_AFTER)))
@@ -1200,8 +1253,8 @@ impl ComposerView {
         if !self.search.read(cx).value().is_empty() {
             return 0;
         }
-        let controls = self.model.read(cx).controls();
-        row_of(&controls.provider, &controls.model).unwrap_or(0)
+        let (provider, model) = self.picker_current(cx);
+        row_of(&provider, &model).unwrap_or(0)
     }
 
     /// Up or Down in the model picker: the highlight moves round the list and stays in view.
@@ -1221,12 +1274,13 @@ impl ComposerView {
     /// current model, after typing to the top. The rows are one height, so the place is computed
     /// rather than read from a list that may not have been laid out yet.
     fn reveal_model(&mut self, cx: &App) {
-        if !self.model_reveal || self.menu != Some(Menu::Model) {
+        if !self.model_reveal || !self.menu.is_some_and(Menu::lists_models) {
             return;
         }
         // The list can be here before the thread's own model is: which row is the current one is
         // not known yet.
-        if self.model_highlight.is_none()
+        if self.menu == Some(Menu::Model)
+            && self.model_highlight.is_none()
             && self.search.read(cx).value().is_empty()
             && !self.model.read(cx).loaded()
         {
@@ -1252,6 +1306,13 @@ impl ComposerView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A subagent's row has its effort in a menu of its own: this one is done.
+        if let Some(Menu::ChildModel(row)) = self.menu {
+            self.nav.set_model(row, provider, model);
+            self.keep_picks(cx);
+            self.close_menu(window, cx);
+            return;
+        }
         self.model
             .update(cx, |m, cx| m.pick_model(provider, model, cx));
         self.search
@@ -2199,13 +2260,30 @@ impl ComposerView {
             .min_w(px(MODEL_FLOOR))
             .flex_shrink(64.)
             .child(chip)
-            .when(open, |d| d.child(self.model_panel(controls, palette, cx)))
+            .when(open, |d| {
+                d.child(self.model_panel(Some(controls), palette, cx))
+            })
             .into_any_element()
     }
 
-    fn model_panel(
+    /// The picker's height; a subagent's is as tall as the room above its button (its goal and its
+    /// button stay in sight), but for a window too short for a list.
+    fn picker_height(&self) -> Pixels {
+        let Some(Menu::ChildModel(row)) = self.menu else {
+            return px(PICKER_HEIGHT);
+        };
+        let top = self.models_tops.borrow().get(&row).copied();
+        top.map_or(px(PICKER_HEIGHT), |top| {
+            (top - px(super::models::MENU_GAP + super::models::MENU_MARGIN))
+                .clamp(px(PICKER_LEAST), px(PICKER_HEIGHT))
+        })
+    }
+
+    /// The picker: the models with their search box and, for the thread's own (`controls`), the
+    /// efforts beside them. Without `controls` it is a subagent's, placed by its panel.
+    pub(super) fn model_panel(
         &self,
-        controls: &super::data::Controls,
+        controls: Option<&super::data::Controls>,
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -2218,7 +2296,7 @@ impl ComposerView {
             Choices::Ready(_) if matches.is_empty() => Some("No model matches.".to_string()),
             Choices::Ready(_) => None,
         };
-        let current = (controls.provider.clone(), controls.model.clone());
+        let current = self.picker_current(cx);
         let highlight = self.highlighted_model(&matches, cx);
         let rows = matches
             .into_iter()
@@ -2285,12 +2363,11 @@ impl ComposerView {
                     })
                     .probe()
             });
-        let picked = if controls.effort.is_empty() {
-            super::data::DEFAULT_EFFORT
-        } else {
-            controls.effort.as_str()
+        let picked = match controls {
+            Some(controls) if !controls.effort.is_empty() => controls.effort.as_str(),
+            _ => super::data::DEFAULT_EFFORT,
         };
-        let efforts = EFFORTS.map(|(id, label)| {
+        let efforts = controls.map(|_| EFFORTS.map(|(id, label)| {
             let view = cx.entity();
             let selected = id == picked;
             div()
@@ -2315,7 +2392,7 @@ impl ComposerView {
                     d.child(icon(IconName::Check).with_size(KitSize::Size(px(14.))))
                 })
                 .probe()
-        });
+        }));
         let out = cx.entity();
         div()
             .id("model-panel")
@@ -2325,13 +2402,16 @@ impl ComposerView {
                 out.update(cx, |this, cx| this.close_by_outside_click(down, window, cx))
             })
             .occlude()
-            .absolute()
-            .bottom(relative(1.))
-            .right_0()
-            .mb(px(8.))
+            .when(controls.is_some(), |d| {
+                d.absolute().bottom(relative(1.)).right_0().mb(px(8.))
+            })
             .flex()
-            .w(px(PICKER_WIDTH))
-            .h(px(PICKER_HEIGHT))
+            .w(px(if controls.is_some() {
+                PICKER_WIDTH
+            } else {
+                CHILD_PICKER_WIDTH
+            }))
+            .h(self.picker_height())
             .overflow_hidden()
             .rounded(menu::LIST.radius)
             .border_1()
@@ -2392,7 +2472,7 @@ impl ComposerView {
                             .probe(),
                     ),
             )
-            .child(
+            .children(efforts.map(|efforts| {
                 div()
                     .id("effort-list")
                     .flex()
@@ -2411,8 +2491,8 @@ impl ComposerView {
                             .child(format!("Reasoning effort: {}", effort_label(picked))),
                     )
                     .children(efforts)
-                    .probe(),
-            )
+                    .probe()
+            }))
             .probe()
             .into_any_element()
     }

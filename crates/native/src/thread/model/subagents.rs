@@ -116,6 +116,7 @@ impl ThreadModel {
                 "subagent.start" => {
                     task.id = Some(text("subagent_id").to_string());
                     task.model = text("model").to_string();
+                    task.effort = text("effort").to_string();
                     task.started_ms = Some(now_ms);
                     if task.goal.is_empty() {
                         task.goal = text("goal").to_string();

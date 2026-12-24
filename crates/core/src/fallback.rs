@@ -121,7 +121,7 @@ pub fn validate(
 }
 
 /// A provider whose model list is fixed (not discovered) only serves those models.
-fn model_possible(provider: &ProviderSettings, model: &str) -> bool {
+pub(crate) fn model_possible(provider: &ProviderSettings, model: &str) -> bool {
     if provider.discover_models {
         return true;
     }

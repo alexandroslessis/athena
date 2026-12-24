@@ -3047,6 +3047,10 @@ impl ThreadModel {
                 self.wait_for(prompt_id.clone(), asker.clone());
                 cx.notify();
             }
+            CoreEvent::ModelsRequested { prompt_id, .. } => {
+                self.wait_for(prompt_id.clone(), None);
+                cx.notify();
+            }
             CoreEvent::Settled { prompt_id, .. } => {
                 self.waiting.retain(|(id, _)| id != prompt_id);
                 cx.notify();

@@ -721,7 +721,11 @@ impl athena_core::TurnHooks for NativeHooks {
     }
 
     fn options(&self, session_id: &str) -> athena_runtime::TurnOptions {
-        self.core.turn_options(session_id)
+        athena_runtime::TurnOptions {
+            // The composer's drawer shows the panel (CP11.23).
+            asks_child_models: true,
+            ..self.core.turn_options(session_id)
+        }
     }
 
     fn starting(&self, record: &athena_store::SessionRecord) {
@@ -2316,6 +2320,7 @@ impl Backend for CoreBackend {
                 },
             ),
             Answer::Text(text) => self.core.answer_clarify(prompt_id, text.clone()),
+            Answer::Models(picks) => self.core.answer_models(prompt_id, picks.clone()),
         })
     }
 
@@ -3060,18 +3065,20 @@ impl FixtureBackend {
         *self.failure.lock().unwrap_or_else(|e| e.into_inner()) = message.map(str::to_string);
     }
 
-    /// Opens a question as the core would: sends its `ApprovalRequested` / `ClarifyRequested`
-    /// event and remembers it, so [`Backend::answer`] closes it with a `Settled` and a second
+    /// Opens a question as the core would: sends its `ApprovalRequested`, `ClarifyRequested` or
+    /// `ModelsRequested` event and remembers it, so [`Backend::answer`] closes it with a `Settled` and a second
     /// answer finds it closed.
     pub fn ask(&self, event: CoreEvent) {
         let kind = match &event {
             CoreEvent::ApprovalRequested { .. } => athena_core::QuestionKind::Approval,
             CoreEvent::ClarifyRequested { .. } => athena_core::QuestionKind::Clarify,
+            CoreEvent::ModelsRequested { .. } => athena_core::QuestionKind::Models,
             _ => return,
         };
         let prompt_id = match &event {
             CoreEvent::ApprovalRequested { prompt_id, .. }
-            | CoreEvent::ClarifyRequested { prompt_id, .. } => prompt_id.clone(),
+            | CoreEvent::ClarifyRequested { prompt_id, .. }
+            | CoreEvent::ModelsRequested { prompt_id, .. } => prompt_id.clone(),
             _ => return,
         };
         self.open_asks

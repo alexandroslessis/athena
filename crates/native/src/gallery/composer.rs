@@ -675,6 +675,15 @@ const ASK_STATES: [State; 9] = [
     at_rest("hidden-chars"),
 ];
 
+const MODELS_STATES: [State; 6] = [
+    at_rest("models-one"),
+    at_rest("models-three"),
+    at_rest("models-eight"),
+    at_rest("models-menu"),
+    at_rest("models-effort"),
+    at_rest("models-narrow"),
+];
+
 /// CP11.22: a subagent's command, its question, the first of three that ask at once, and a change
 /// its log does not hold whole.
 const SUBAGENT_ASK_STATES: [State; 4] = [
@@ -731,6 +740,46 @@ fn asked_by(
         });
     }
     event
+}
+
+/// The panel of `count` subagents about to start; the second one's model is the agent's pick.
+fn models_for(count: usize) -> athena_core::CoreEvent {
+    let goals = [
+        "Find where the footer's width is decided and say which rule wins",
+        "Move the parser's tests to the new runner, one module at a time, and say which of them \
+         needed a change to pass",
+        "Review the change to the queue",
+        "Read the changelog of the new release",
+        "List the public functions nobody calls",
+        "Check the docs for paths that do not exist",
+        "Write the table of names",
+        "Try the installer's upgrade path",
+    ];
+    let pick = |model: &str, effort: Option<&str>| athena_core::ModelPick {
+        provider: "fixture".into(),
+        model: model.into(),
+        effort: effort.map(str::to_string),
+    };
+    athena_core::CoreEvent::ModelsRequested {
+        session_id: "t1".into(),
+        prompt_id: "m1".into(),
+        tasks: goals
+            .into_iter()
+            .take(count)
+            .enumerate()
+            .map(|(at, goal)| athena_core::ModelTask {
+                goal: goal.into(),
+                pick: if at == 1 {
+                    pick(
+                        "fixture-model-with-quite-a-long-name-for-a-row",
+                        Some("high"),
+                    )
+                } else {
+                    pick("fixture-model", None)
+                },
+            })
+            .collect(),
+    }
 }
 
 fn asks_for(name: &str) -> Vec<athena_core::CoreEvent> {
@@ -838,6 +887,9 @@ fn asks_for(name: &str) -> Vec<athena_core::CoreEvent> {
             "Write the table of names",
             approval("p1", &format!("write_file {EDIT_PATH}"), "file edit", vec!["once", "deny"]),
         )],
+        "models-one" => vec![models_for(1)],
+        "models-eight" => vec![models_for(8)],
+        "models-three" | "models-menu" | "models-effort" | "models-narrow" => vec![models_for(3)],
         "queued-second" => vec![
             approval("p1", "git push --force origin main", "force push", all),
             approval(
@@ -977,7 +1029,25 @@ fn cell_cp53(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
         )
         .read(cx)
         .clone();
+    if let "models-menu" | "models-effort" = name {
+        let key = gpui_kit::ElementId::Name(format!("composer53-opened-{name}").into());
+        let opened = window.use_keyed_state(key, cx, |_, _| false);
+        if !*opened.read(cx) {
+            opened.update(cx, |o, _| *o = true);
+            let menu = if name == "models-menu" {
+                Menu::ChildModel(1)
+            } else {
+                Menu::ChildEffort(1)
+            };
+            view.update(cx, |v, cx| v.open_child_menu(menu, window, cx));
+        }
+    }
     let (w, h) = match name {
+        "models-one" => (720., 300.),
+        "models-three" => (720., 350.),
+        "models-eight" => (720., 520.),
+        "models-menu" | "models-effort" => (720., 580.),
+        "models-narrow" => (352., 520.),
         "approval-command" => (720., 320.),
         "approval-edit" => (720., 440.),
         "question-choices" => (720., 430.),
@@ -1005,6 +1075,17 @@ fn cell_cp53(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
         .probe()
         .into_any_element()
 }
+
+/// The models of subagents about to start (CP11.23): one, three (one of them chosen by the agent,
+/// and the effort menu open in the second), eight (the list scrolls) and a narrow card.
+pub static COMPOSER_MODELS: Story = Story {
+    name: "composer-models",
+    title: "Composer: models before subagents start",
+    size: (760., 620.),
+    themes: Themes::T3,
+    states: &MODELS_STATES,
+    render: cell_cp53,
+};
 
 /// The approval's short template (CP10.5): a long reason as a note and a flag with the rest behind
 /// "Details", closed and open, and a plain command with the agent's note.

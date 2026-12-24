@@ -1881,3 +1881,48 @@ fn the_import_card_fits_at_three_sizes() {
         );
     }
 }
+
+#[test]
+fn general_sets_whether_models_are_asked_and_what_subagents_run_on() {
+    let mut rig = rig(MEDIUM);
+    rig.show(Section::General);
+    let ask = "cfg:subagents.choose_models";
+    assert!(
+        rig.fixture().data().flag("subagents.choose_models"),
+        "on by default"
+    );
+    rig.press(ask, Press::Toggle(false));
+    assert!(!rig.fixture().data().flag("subagents.choose_models"));
+    // The same as the thread: it has no effort of its own.
+    assert!(rig.has("row:subagents.model") && !rig.has("row:subagents.effort"));
+    let set = |provider: &str, model: &str, effort: Option<&str>| {
+        Some(Op::SubagentModel(Some(athena_core::ModelPick {
+            provider: provider.into(),
+            model: model.into(),
+            effort: effort.map(str::to_string),
+        })))
+    };
+    rig.press("subagents.model", Press::Pick("local/qwen3-coder".into()));
+    assert_eq!(
+        rig.fixture().ops().last().cloned(),
+        set("local", "qwen3-coder", None)
+    );
+    assert!(rig.has("row:subagents.effort"));
+    rig.press("subagents.effort", Press::Pick("high".into()));
+    assert_eq!(
+        rig.fixture().ops().last().cloned(),
+        set("local", "qwen3-coder", Some("high"))
+    );
+    // Another model keeps the effort, as the panel does.
+    rig.press(
+        "subagents.model",
+        Press::Pick("fixture/fixture-model".into()),
+    );
+    assert_eq!(
+        rig.fixture().ops().last().cloned(),
+        set("fixture", "fixture-model", Some("high"))
+    );
+    rig.press("subagents.model", Press::Pick(pages::SAME_MODEL.into()));
+    assert_eq!(rig.fixture().ops().last(), Some(&Op::SubagentModel(None)));
+    assert!(!rig.has("row:subagents.effort"));
+}

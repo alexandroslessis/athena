@@ -10,8 +10,12 @@
 //! the thread, its reviewer in Auto (`SessionTools::following`). The children run inside one call of
 //! the parent's; one that waits for the user holds up neither its siblings nor Stop, and a wait
 //! that is dropped (the child or the turn was stopped) takes its question back.
+//!
+//! **Each child has its own model** (CP11.23, `child_models.rs`): its provider and key, effort,
+//! window, prompt and compaction summaries. The user is asked first, unless Settings, YOLO or a
+//! front end without the panel says otherwise ([`Delegator::choose`]); what was picked is looked up
+//! after the answer, and one that cannot run stops the whole call before anything started.
 
-use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
@@ -23,20 +27,22 @@ use athena_agent::inference::InferenceRunner;
 use athena_agent::operation::Emitter;
 use athena_agent::retry::RetryEvent;
 use athena_agent::tool::{ToolOperation, ToolProvider};
-use athena_llm::base::Provider;
 use athena_llm::conversation::Conversation;
 use athena_llm::conversation::message::{Message, MessageContent};
 use athena_llm::model::ModelConfig;
 use athena_store::Store;
 use athena_tools::{
-    Asker, ClarifyOutcome, ClarifyRequest, ProcessNotice, SessionTools, UserBridge,
+    ApprovalMode, Asker, ClarifyOutcome, ClarifyRequest, ProcessNotice, PythonActivation,
+    SessionTools, UserBridge,
     approval::{ApprovalChoice, CommandApproval},
     checkpoints::edits::EditOrigin,
+    model_choice::{ModelTask, ModelsOutcome, ModelsRequest},
 };
 use rmcp::model::{CallToolRequestParams, CallToolResult, ContentBlock, ErrorData, Role, Tool};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
+use crate::child_models::{self, ChildModel, ChildModels};
 use crate::compress;
 use crate::ops;
 use crate::session::{OpenSession, TurnRuntime, TurnSession};
@@ -44,6 +50,11 @@ use crate::subagent_log::{self, Recorder, SubagentLog, SubagentState};
 
 /// `DEFAULT_MAX_SUMMARY_CHARS`.
 const MAX_SUMMARY_CHARS: usize = 24_000;
+/// What the agent reads when the user chose "Don't start".
+const DECLINED: &str = "The user chose not to start these subagents; nothing was started. Do not start them again unless the user asks. Go on without them, or ask the user how to continue.";
+/// What it reads when the turn was stopped while the panel waited, if it reads anything: Stop is
+/// not an answer about the subagents, so a later turn may start them.
+const STOPPED: &str = "The turn was stopped before any of these subagents was started.";
 /// `DELEGATE_BLOCKED_TOOLS` that exist here.
 pub const BLOCKED_TOOLS: &[&str] = &["delegate_task", "memory"];
 
@@ -69,8 +80,9 @@ pub fn child_prompt_block(context: Option<&str>, workspace: &Path) -> String {
 /// Builds a child's own tools: its session id, working folder, scratch folder and way to the user.
 pub type ChildTools =
     Arc<dyn Fn(&str, &Path, &Path, Arc<dyn UserBridge>) -> SessionTools + Send + Sync>;
-/// The parent's system prompt without memory (the base of every child's prompt).
-pub type BasePrompt = Arc<dyn Fn() -> Result<String> + Send + Sync>;
+/// The parent's system prompt without memory (the base of every child's prompt), for a provider's
+/// model and its window.
+pub type BasePrompt = Arc<dyn Fn(&str, &str, Option<usize>) -> Result<String> + Send + Sync>;
 
 /// Everything a turn needs to start subagents.
 pub struct Delegator {
@@ -78,26 +90,17 @@ pub struct Delegator {
     pub store: Arc<Store>,
     /// Where the children's logs are kept (`subagent_log.rs`).
     pub data_dir: std::path::PathBuf,
-    pub llm: Arc<dyn Provider>,
-    pub model: String,
-    pub context_length: Option<usize>,
-    pub effort_params: Option<HashMap<String, Value>>,
-    pub supports_vision: bool,
-    pub base_prompt: BasePrompt,
+    /// What the children run on, and what else they can.
+    pub models: Arc<ChildModels>,
     pub child_tools: ChildTools,
     /// The parent's way to the user; the children ask through it by name.
     pub bridge: Arc<dyn UserBridge>,
-    /// Who writes children's compaction summaries (the parent's summarizer).
-    pub summarizer: compress::Summarizer,
     /// MCP servers' tools, offered to the parent and inherited by children.
     pub mcp: Arc<crate::mcp::McpManager>,
     /// The running children, for the page to list, steer and stop (`subagents.rs`).
     pub subagents: Arc<crate::subagents::Subagents>,
     /// Tools the user switched off (Settings ▸ Tools), for children too.
     pub disabled: Arc<std::collections::HashSet<String>>,
-    /// The quota governor and the provider the children call: delegation stops when the daily
-    /// request quota is nearly gone.
-    pub quota: Option<(crate::governor::Governor, String)>,
     /// The turn's budget knobs: how many children, their iteration budget, retry caps.
     pub budget: crate::budget::BudgetKnobs,
     /// The parent is a deferred session (Phase 11): the children have no `skill_manage` either
@@ -115,6 +118,11 @@ pub struct DelegatingTools {
 impl ToolProvider<TurnSession> for DelegatingTools {
     async fn tools(&self, session: &TurnSession) -> Result<Vec<Tool>> {
         let mut tools = self.inner.tools(session).await?;
+        if let Some(delegate) = tools.iter_mut().find(|tool| tool.name == "delegate_task") {
+            let names = self.delegator.model_names().await;
+            let said = delegate.description.clone().unwrap_or_default();
+            delegate.description = Some(child_models::describe(&said, &names).into());
+        }
         tools.extend(self.delegator.mcp.tools());
         Ok(tools)
     }
@@ -260,6 +268,19 @@ impl UserBridge for ChildBridge {
         request.asker = Some(self.asker.clone());
         self.parent.approve_command(&self.session_id, request).await
     }
+
+    async fn choose_models(&self, _session_id: &str, request: ModelsRequest) -> ModelsOutcome {
+        self.parent.choose_models(&self.session_id, request).await
+    }
+}
+
+/// `work` off the async workers.
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .unwrap_or_else(|e| Err(format!("Looking up the models failed: {e}.")))
 }
 
 /// One task of a batch, as `run_child` takes it.
@@ -268,6 +289,7 @@ struct ChildTask<'a> {
     task_count: usize,
     goal: &'a str,
     context: Option<&'a str>,
+    model: ChildModel,
     delegation_id: &'a str,
     /// It has a card in the thread, which shows and keeps what it does; a `/bg` has none.
     logged: bool,
@@ -564,14 +586,6 @@ impl Delegator {
         if self.subagents.paused() {
             return json!({"success": false, "error": "Delegation is paused by the user: do the work yourself, or ask whether to resume delegation."});
         }
-        if let Some((governor, provider)) = &self.quota
-            && let crate::governor::Verdict::Deny(why) =
-                governor.check(provider, athena_llm::observer::Purpose::Delegate)
-        {
-            return json!({"success": false, "error": format!(
-                "{why} Do the work yourself instead of delegating it."
-            )});
-        }
         if tasks.len() > self.budget.delegate_max_children {
             return json!({"success": false, "error": format!(
                 "Too many tasks ({}): at most {} subagents run in parallel. Split the work into smaller batches.",
@@ -595,16 +609,15 @@ impl Delegator {
                 .map(str::to_string);
             specs.push((index, goal.to_string(), context));
         }
-        let base_prompt = match (self.base_prompt)() {
-            Ok(prompt) => prompt,
-            Err(error) => return json!({"success": false, "error": format!("{error:#}")}),
+        let models = match self.choose(&tasks, &specs, emit).await {
+            Ok(models) => models,
+            Err(refused) => return json!({"success": false, "error": refused}),
         };
         let started = Instant::now();
         // One batch: the page groups its children by this id.
         let delegation_id = format!("dg-{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
         let task_count = specs.len();
-        let runs = specs.into_iter().map(|(index, goal, context)| {
-            let base_prompt = base_prompt.clone();
+        let runs = specs.into_iter().zip(models).map(|((index, goal, context), model)| {
             let delegation_id = &delegation_id;
             let origin = origin.clone();
             async move {
@@ -613,11 +626,12 @@ impl Delegator {
                     task_count,
                     goal: &goal,
                     context: context.as_deref(),
+                    model,
                     delegation_id,
                     logged: true,
                     origin,
                 };
-                self.run_child(task, &base_prompt, request_id, emit).await
+                self.run_child(task, request_id, emit).await
             }
         });
         // The children run inside this tool call: their requests are `delegate`, not `main`.
@@ -635,26 +649,118 @@ impl Delegator {
     /// The `/bg`: one subagent on `goal`, outside any turn (`task_id` names it). Returns
     /// its result (`status`, `summary`, `error`…), as one entry of `delegate_task`'s results.
     pub async fn background(&self, goal: &str, task_id: &str, emit: &Emitter) -> Value {
-        let base_prompt = match (self.base_prompt)() {
-            Ok(prompt) => prompt,
-            Err(error) => return json!({"status": "failed", "error": format!("{error:#}")}),
+        // The user's own words, on the thread's model.
+        let models = self.models.clone();
+        let model = blocking(move || models.resolve(&models.own())).await;
+        let model = match model {
+            Ok(model) => model,
+            Err(error) => return json!({"status": "failed", "error": error}),
         };
         let task = ChildTask {
             index: 0,
             task_count: 1,
             goal,
             context: None,
+            model,
             delegation_id: task_id,
             logged: false,
             origin: None,
         };
-        self.run_child(task, &base_prompt, task_id, emit).await
+        self.run_child(task, task_id, emit).await
+    }
+
+    /// The models `delegate_task`'s description names in this thread.
+    async fn model_names(&self) -> String {
+        if let Some(known) = self.parent.child_models.get() {
+            return known.clone();
+        }
+        let host = self.models.host.clone();
+        let (data_dir, parent) = (self.data_dir.clone(), self.parent.clone());
+        blocking(move || {
+            Ok(child_models::listed(
+                host.as_ref(),
+                &data_dir,
+                &parent,
+                true,
+            ))
+        })
+        .await
+        .unwrap_or_default()
+    }
+
+    /// What each task runs on: filled in from its arguments and Settings, shown to the user when
+    /// they want to be asked, then looked up as configured at that moment. The error is for the
+    /// agent; nothing has started then.
+    async fn choose(
+        &self,
+        tasks: &[Value],
+        specs: &[(usize, String, Option<String>)],
+        emit: &Emitter,
+    ) -> Result<Vec<ChildModel>, String> {
+        let (models, tasks) = (self.models.clone(), tasks.to_vec());
+        let (mut picks, notice, ask) = blocking(move || {
+            let (default, notice) = models.default_pick();
+            let picks = tasks
+                .iter()
+                .enumerate()
+                .map(|(index, task)| models.of_task(index, task, &default))
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok((picks, notice, models.choose_first()))
+        })
+        .await?;
+        if let Some(text) = notice {
+            emit.emit(AgentEvent::Status {
+                kind: "subagents".into(),
+                text,
+            });
+        }
+        // YOLO asks nothing.
+        if ask && self.parent.tools.mode() != ApprovalMode::Yolo {
+            let session = self.parent.record.lock().id.clone();
+            let request = ModelsRequest {
+                tasks: specs
+                    .iter()
+                    .zip(&picks)
+                    .map(|((_, goal, _), pick)| ModelTask {
+                        goal: goal.clone(),
+                        pick: pick.clone(),
+                    })
+                    .collect(),
+            };
+            match self.bridge.choose_models(&session, request).await {
+                ModelsOutcome::NotAsked => {}
+                ModelsOutcome::Start(chosen) if chosen.len() == picks.len() => picks = chosen,
+                ModelsOutcome::Start(_) | ModelsOutcome::Declined => {
+                    return Err(DECLINED.to_string());
+                }
+                ModelsOutcome::Stopped => return Err(STOPPED.to_string()),
+            }
+        }
+        let models = self.models.clone();
+        blocking(move || models.resolve_all(&picks)).await
+    }
+
+    /// The Python environment of a subagent that works in `folder`: the thread's, or in another
+    /// folder only one picked for it.
+    async fn python_in(&self, folder: &Path) -> Option<PythonActivation> {
+        let (session, cwd) = {
+            let record = self.parent.record.lock();
+            (record.id.clone(), record.cwd.clone())
+        };
+        if athena_tools::display_path(folder).eq_ignore_ascii_case(cwd.trim_end_matches('/')) {
+            return self.parent.tools.python();
+        }
+        let host = self.models.host.clone()?;
+        let folder = folder.to_path_buf();
+        blocking(move || Ok(host.python(&session, &folder)))
+            .await
+            .ok()
+            .flatten()
     }
 
     async fn run_child(
         &self,
         task: ChildTask<'_>,
-        base_prompt: &str,
         request_id: &str,
         parent_emit: &Emitter,
     ) -> Value {
@@ -663,10 +769,12 @@ impl Delegator {
             task_count,
             goal,
             context,
+            model,
             delegation_id,
             logged,
             origin,
         } = task;
+        let pick = &model.pick;
         let started = Instant::now();
         let subagent_id = format!(
             "sa-{index}-{}",
@@ -706,17 +814,18 @@ impl Delegator {
         tools.set_edit_origin(origin);
         // The child sees the skills of its parent's repository, wherever its shell goes.
         tools.inherit_project(&self.parent.tools);
-        tools.set_vision(self.supports_vision);
+        tools.set_vision(model.supports_vision);
         tools.set_limits(crate::tool_limits(&self.budget));
-        // The thread's Python environment (the user's pick) holds for its subagents: they work
-        // in the parent's folder (`workspace` above).
-        tools.set_python(self.parent.tools.python());
+        tools.set_python(self.python_in(&workspace).await);
         // A child is as careful as its parent; what it reads on its own is reported back below.
         let inherited = self.parent.tools.taint();
         tools.inherit_taint(&inherited);
         let mut record = self.parent.record.lock().clone();
+        record.provider.clone_from(&pick.provider);
+        record.model.clone_from(&pick.model);
         record.system_prompt = format!(
-            "{base_prompt}\n\n{}",
+            "{}\n\n{}",
+            model.base_prompt,
             child_prompt_block(context, &workspace)
         );
         let child = Arc::new(OpenSession::new(
@@ -746,7 +855,8 @@ impl Delegator {
                 index,
                 id: subagent_id.clone(),
                 goal: goal.to_string(),
-                model: self.model.clone(),
+                model: pick.model.clone(),
+                effort: pick.effort.clone(),
                 started_ms: subagent_log::now_ms(),
                 ..SubagentLog::default()
             }))
@@ -757,7 +867,7 @@ impl Delegator {
             session_id: parent_id.clone(),
             goal: goal.to_string(),
             delegation_id: delegation_id.to_string(),
-            model: self.model.clone(),
+            model: pick.model.clone(),
             cancel: cancel.clone(),
             state: state.clone(),
             log: log.clone(),
@@ -765,7 +875,7 @@ impl Delegator {
         let base = json!({
             "goal": goal, "task_count": task_count, "task_index": index,
             "subagent_id": subagent_id, "parent_id": null, "delegation_id": delegation_id,
-            "depth": 1, "model": self.model,
+            "depth": 1, "model": pick.model, "provider": pick.provider, "effort": pick.effort,
             "tool_call_id": logged.then_some(request_id),
         });
         parent_emit.emit(AgentEvent::Subagent {
@@ -802,14 +912,14 @@ impl Delegator {
             }),
             scratch_dir: scratch.clone(),
             state: state.clone(),
-            result_limit: ops::result_size_limit(self.context_length, &self.budget),
+            result_limit: ops::result_size_limit(model.context_length, &self.budget),
             disabled: self.disabled.clone(),
             taint: Some(tools.clone()),
         });
-        let mut model_config = ModelConfig::new(&self.model)
-            .with_context_limit(self.context_length)
-            .with_vision_support(self.supports_vision);
-        if let Some(params) = self.effort_params.clone() {
+        let mut model_config = ModelConfig::new(&pick.model)
+            .with_context_limit(model.context_length)
+            .with_vision_support(model.supports_vision);
+        if let Some(params) = model.effort_params.clone() {
             model_config = model_config.with_merged_request_params(params);
         }
         let child_prompt = child.record.lock().system_prompt.clone();
@@ -836,11 +946,11 @@ impl Delegator {
             },
             compress: Some(compress::AutoCompress {
                 state: state.clone(),
-                summarizer: self.summarizer.clone(),
+                summarizer: model.summarizer.clone(),
                 rebuild_prompt: Arc::new(move || Ok(child_prompt.clone())),
                 fallback: None,
             }),
-            inference: InferenceRunner::new(self.llm.clone(), model_config)
+            inference: InferenceRunner::new(model.llm.clone(), model_config)
                 .with_empty_response_retries(self.budget.empty_response_retries)
                 .with_retries(crate::retries(&self.budget, &state)),
             cancel: cancel.clone(),
@@ -874,6 +984,9 @@ impl Delegator {
                 .filter(|m| m.error_kind().is_some())
                 .map(|m| capped(&failure(m))),
         };
+        if let Some(error) = &error {
+            self.models.learn_limit(&pick.provider, error);
+        }
         let summary = last
             .filter(|m| m.error_kind().is_none())
             .map(|_| last_reply(&messages))
@@ -953,7 +1066,8 @@ impl Delegator {
             "error": error,
             "api_calls": replies.len(),
             "duration_seconds": (started.elapsed().as_secs_f64() * 100.0).round() / 100.0,
-            "model": self.model,
+            "model": pick.model,
+            "effort": pick.effort,
             "exit_reason": exit_reason,
             "truncated": exit_reason == "max_iterations",
             "tool_trace": tool_trace,

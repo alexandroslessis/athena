@@ -221,6 +221,8 @@ async fn usage_counts_generation_speed_and_the_quota() {
     )
     .unwrap();
     f.core.apply_settings();
+    // The limit goes to the ledger's own thread.
+    f.core.runtime().ledger().flush_blocking();
     let quota = f.core.usage_snapshot(&id, None).quota.unwrap();
     assert_eq!((quota.used, quota.limit, quota.used_bp), (0, 800, 0));
     assert_eq!(f.core.requests_status("a").limit, Some(800));

@@ -488,6 +488,20 @@ impl CoreSettings {
                 .map_err(text)?;
                 Ok(Done::default())
             }
+            Op::SubagentModel(pick) => {
+                if let Some(pick) = pick
+                    && providers::Settings::load(dir)
+                        .provider(&pick.provider)
+                        .is_none()
+                {
+                    return Err(format!("There is no endpoint {}.", pick.provider));
+                }
+                if self.core.set_subagent_model(pick.as_ref()) {
+                    Ok(Done::default())
+                } else {
+                    Err("The settings could not be saved.".to_string())
+                }
+            }
             Op::Fallbacks(chain) => {
                 let value = Value::Array(
                     chain

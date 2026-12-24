@@ -19,7 +19,8 @@ default, editor detection, menus, turn notifications, the Delta theme; see
 [CHANGELOG.md](../../CHANGELOG.md)). Phase 10 (the backlog from real use) shipped as v0.5.4 and
 v0.5.5; Phase 11's first window (CP11.1 to CP11.5) shipped in v0.5.6, its second (CP11.6 to CP11.10)
 in v0.5.8, and its third (CP11.11 to CP11.16) came out as v0.5.9 (2026-12-23);
-its fourth (CP11.17 to CP11.20) came out as v0.5.10 (2026-12-23).
+its fourth (CP11.17 to CP11.20) came out as v0.5.10 (2026-12-23);
+its fifth (CP11.21 to CP11.23) is built for v0.5.11 (2026-12-24).
 
 ## The goal
 
@@ -139,7 +140,7 @@ header (`//! t3code: \`apps/web/src/components/Sidebar.tsx\` (...)`). Paths belo
 | Find in the thread (`Ctrl+F`) | none (t3code has none; the look of the file finder) | `thread/find.rs` (the search: `athena_core`'s `find.rs`) |
 | Right-click menus, selection | `components/ui/menu.tsx` | `menu.rs`, `select.rs`, `design/menu.rs` (the shape of every menu), `design/kit_menu/` |
 | Moving things (ring, shine, dots) | `index.css`, `lib/visibleAnimation.ts` | `design/motion.rs` |
-| Composer | `components/chat/ChatComposer.tsx`, `components/chat/ComposerCommandMenu.tsx`, `components/chat/ComposerBanner.tsx`, `components/chat/ComposerAttachmentStrip.tsx`, `components/chat/ComposerPendingUserInputPanel.tsx`, `components/chat/ChildThreadApprovals.tsx`, `components/ContextChip.tsx` | `thread/composer/` (`view.rs`, `model.rs`, `mention.rs`, `suggest.rs`, `attach.rs`, `strip.rs`, `drop.rs`, `ask.rs`, `panel.rs`; `editor.rs` and `model/edit.rs`: the same view and model as a sent message's editor), `notify.rs` |
+| Composer | `components/chat/ChatComposer.tsx`, `components/chat/ComposerCommandMenu.tsx`, `components/chat/ComposerBanner.tsx`, `components/chat/ComposerAttachmentStrip.tsx`, `components/chat/ComposerPendingUserInputPanel.tsx`, `components/chat/ChildThreadApprovals.tsx`, `components/ContextChip.tsx` | `thread/composer/` (`view.rs`, `model.rs`, `mention.rs`, `suggest.rs`, `attach.rs`, `strip.rs`, `drop.rs`, `ask.rs`, `panel.rs`, `models.rs` (the panel of subagents' models; no t3code source); `editor.rs` and `model/edit.rs`: the same view and model as a sent message's editor), `notify.rs` |
 | Count on the taskbar icon | none (t3code sets no badge) | `taskbar/` (`icon.rs` the picture, `os.rs` the Windows calls); what counts: `sidebar/data.rs` `need_you` |
 | Right panel, diff, files | `components/RightPanelTabs.tsx`, `rightPanelStore.ts`, `components/DiffPanel.tsx`, `components/diffs/DiffFileTree.tsx`, `components/files/FilePreviewPanel.tsx`, `components/files/ProjectFilePicker.tsx` | `panel/` (`mod.rs`, `diff.rs`, `files.rs`, `folders.rs`, `tree.rs`, `viewer.rs`, `finder.rs`, `fs.rs`) |
 | Command palette | `components/CommandPalette.tsx` | `palette.rs` |

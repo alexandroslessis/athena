@@ -50,6 +50,8 @@ struct Known {
     facts: ModelFacts,
     /// The address that said so: an edited endpoint is asked again.
     endpoint: String,
+    /// The endpoint named the model itself; `false`: it answered without it.
+    listed: bool,
 }
 
 fn cache_key(provider: &str, model: &str) -> String {
@@ -75,14 +77,30 @@ impl ModelCache {
             .map(|known| known.facts)
     }
 
-    fn insert(&self, provider: &str, model: &str, endpoint: &str, facts: ModelFacts) {
+    fn insert(&self, provider: &str, model: &str, endpoint: &str, facts: ModelFacts, listed: bool) {
         if let Ok(mut facts_by_model) = self.facts.lock() {
             let known = Known {
                 facts,
                 endpoint: endpoint.to_string(),
+                listed,
             };
             facts_by_model.insert(cache_key(provider, model), known);
         }
+    }
+
+    /// The models `endpoint` named, by name.
+    fn listed(&self, provider: &str, endpoint: &str) -> Vec<String> {
+        let prefix = format!("{provider}\n");
+        let Ok(facts) = self.facts.lock() else {
+            return Vec::new();
+        };
+        let mut models: Vec<String> = facts
+            .iter()
+            .filter(|(_, known)| known.listed && known.endpoint == endpoint)
+            .filter_map(|(key, _)| key.strip_prefix(&prefix).map(str::to_string))
+            .collect();
+        models.sort();
+        models
     }
 
     fn silent(&self, provider: &str, endpoint: &str) -> bool {
@@ -466,6 +484,8 @@ impl Core {
                 &context,
                 &|provider, model| self.sends_images(provider, model),
             ),
+            // The front end that has the panel says so (the app's turn hooks).
+            asks_child_models: false,
         }
     }
 
@@ -514,6 +534,12 @@ impl Core {
         provider.with_configured(listed.into_iter().map(|m| m.id).collect())
     }
 
+    /// The models the provider's endpoint at `endpoint` listed so far (empty: not asked yet, or it
+    /// did not answer).
+    pub(crate) fn listed_models(&self, provider: &str, endpoint: &str) -> Vec<String> {
+        self.models.listed(provider, endpoint)
+    }
+
     /// Keeps what an endpoint's listing says of its models.
     fn remember_models(&self, provider: &str, endpoint: &str, listed: &[DiscoveredModel]) {
         for model in listed {
@@ -521,7 +547,8 @@ impl Core {
                 context_length: model.context_length,
                 vision: model.supports_vision,
             };
-            self.models.insert(provider, &model.id, endpoint, facts);
+            self.models
+                .insert(provider, &model.id, endpoint, facts, true);
         }
     }
 
@@ -701,12 +728,13 @@ impl Core {
         };
         // The listing speaks of every model: keep it all, so a switch of model asks nothing.
         self.remember_models(provider, endpoint, &models);
+        let named = models.iter().any(|m| m.id == model);
         let facts = self
             .models
             .from(provider, model, endpoint)
-            .filter(|_| models.iter().any(|m| m.id == model))
+            .filter(|_| named)
             .unwrap_or_default();
-        self.models.insert(provider, model, endpoint, facts);
+        self.models.insert(provider, model, endpoint, facts, named);
         facts
     }
 
@@ -888,8 +916,8 @@ mod tests {
             context_length: Some(1_000_000),
             vision: None,
         };
-        cache.insert("a", "m", "http://a", facts);
-        cache.insert("ab", "m", "http://ab", facts);
+        cache.insert("a", "m", "http://a", facts, true);
+        cache.insert("ab", "m", "http://ab", facts, true);
         cache.fell_silent("a", "http://a");
         cache.fell_silent("ab", "http://ab");
         cache.clear_silent("a");

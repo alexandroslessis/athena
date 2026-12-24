@@ -253,6 +253,19 @@ fn card_view(card: &Card, cx: &App) -> AnyElement {
                     .probe_text(task.model.clone()),
             )
         })
+        // On its own, so that a long model's name does not cut it (CP11.23).
+        .when(!task.effort.is_empty(), |d| {
+            let effort = crate::thread::composer::data::effort_label(&task.effort);
+            d.child(
+                div()
+                    .id(card.id("subtask-effort"))
+                    .flex_shrink_0()
+                    .text_size(text::XS.size())
+                    .text_color(muted)
+                    .child(format!("\u{b7} {effort}"))
+                    .probe_text(effort),
+            )
+        })
         .child(div().flex_1())
         .child(
             div()

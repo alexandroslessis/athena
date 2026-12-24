@@ -54,6 +54,9 @@ pub struct ToolStep {
     pub call: String,
     pub name: String,
     pub args: Value,
+    /// The arguments were too long to keep: parts of them are left out (said where they were).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub cut: bool,
     /// The newest output while it runs; empty once the result is there.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub tail: String,

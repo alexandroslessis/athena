@@ -21,6 +21,34 @@ const APPROVAL_OPTIONS: [(&str, &str, &str, &str); 4] = [
     ("deny", "deny", "Deny", "reject_once"),
 ];
 
+/// The subagent a question comes from (CP11.22), as `hub.rs` names it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Asker {
+    /// "Subagent 2".
+    pub who: String,
+    /// "Subagent 2 · Find the parser".
+    pub label: String,
+}
+
+impl Asker {
+    /// The asker of an `approval.request` / `clarify.request`; none: the thread's own agent.
+    pub fn read(payload: &Value) -> Option<Self> {
+        let asker = &payload["asker"];
+        Some(Self {
+            who: asker["who"].as_str()?.to_string(),
+            label: asker["label"].as_str()?.to_string(),
+        })
+    }
+
+    /// A question of the agent's, with who asks it above it.
+    pub fn asks(asker: Option<&Self>, question: &str) -> String {
+        match asker {
+            Some(asker) => format!("{} asks:\n{question}", asker.label),
+            None => question.to_string(),
+        }
+    }
+}
+
 fn text_content(text: &str) -> Value {
     json!({"type": "content", "content": {"type": "text", "text": text}})
 }
@@ -37,6 +65,7 @@ pub fn approval_request(
     command: &str,
     description: &str,
     choices: &[String],
+    asker: Option<&Asker>,
 ) -> Value {
     // The description is the app's approval template (`athena_tools::approval_text`): the title
     // gets the short reason, the body the agent's note and the whole reason.
@@ -58,6 +87,17 @@ pub fn approval_request(
             Some(note) => format!("{note}\n{whole}\n$ {command}"),
             None => format!("{whole}\n$ {command}"),
         }
+    };
+    // A subagent's: its number in the title, its task over what it wants to run.
+    let (title, body) = match asker {
+        Some(asker) => {
+            let wants = if edit { "change a file" } else { "run this" };
+            (
+                format!("{}: {title}", asker.who),
+                format!("{} wants to {wants}:\n{body}", asker.label),
+            )
+        }
+        None => (title, body),
     };
     let mut options: Vec<Value> = APPROVAL_OPTIONS
         .iter()
@@ -231,7 +271,7 @@ mod tests {
 
     #[test]
     fn an_approval_offers_what_the_gateway_lists() {
-        let request = approval_request("s1", "p1", "rm -rf x", "recursive delete", &all_choices());
+        let request = approval_request("s1", "p1", "rm -rf x", "recursive delete", &all_choices(), None);
         let options = request["options"].as_array().unwrap();
         let ids: Vec<_> = options
             .iter()
@@ -245,9 +285,32 @@ mod tests {
             "recursive delete\n$ rm -rf x"
         );
 
-        let once_only = approval_request("s1", "p1", "x", "", &["once".into(), "deny".into()]);
+        let once_only = approval_request("s1", "p1", "x", "", &["once".into(), "deny".into()], None);
         assert_eq!(once_only["options"].as_array().unwrap().len(), 2);
         assert_eq!(once_only["toolCall"]["title"], "x");
+    }
+
+    #[test]
+    fn a_subagents_request_says_whose_it_is() {
+        let asker = Asker {
+            who: "Subagent 2".into(),
+            label: "Subagent 2 · Clean up".into(),
+        };
+        let request = approval_request(
+            "s1", "p1", "rm -rf x", "recursive delete", &all_choices(), Some(&asker),
+        );
+        assert_eq!(request["toolCall"]["title"], "Subagent 2: recursive delete: rm -rf x");
+        assert_eq!(
+            request["toolCall"]["content"][0]["content"]["text"],
+            "Subagent 2 · Clean up wants to run this:\nrecursive delete\n$ rm -rf x"
+        );
+        // What the command is stays as it was for an editor's own rules.
+        assert_eq!(request["toolCall"]["rawInput"]["command"], "rm -rf x");
+        assert_eq!(
+            Asker::asks(Some(&asker), "Which?"),
+            "Subagent 2 · Clean up asks:\nWhich?"
+        );
+        assert_eq!(Asker::asks(None, "Which?"), "Which?");
     }
 
     #[test]
@@ -257,7 +320,7 @@ mod tests {
             Some("this turn read a web page"),
             Some("Deletes the build folder"),
         );
-        let request = approval_request("s1", "p1", "rm -rf build", &description, &all_choices());
+        let request = approval_request("s1", "p1", "rm -rf build", &description, &all_choices(), None);
         assert_eq!(
             request["toolCall"]["title"],
             "recursive delete (untrusted content read): rm -rf build"
@@ -270,7 +333,7 @@ mod tests {
 
     #[test]
     fn every_allow_maps_to_its_choice_and_the_rest_deny() {
-        let request = approval_request("s1", "p1", "x", "y", &all_choices());
+        let request = approval_request("s1", "p1", "x", "y", &all_choices(), None);
         assert_eq!(approval_choice(&selected("allow_once"), &request), "once");
         assert_eq!(
             approval_choice(&selected("allow_session"), &request),
@@ -295,7 +358,7 @@ mod tests {
             "deny"
         );
         // An allow we didn't offer (a once-only card) is not honored.
-        let once_only = approval_request("s1", "p1", "x", "", &["once".into()]);
+        let once_only = approval_request("s1", "p1", "x", "", &["once".into()], None);
         assert_eq!(
             approval_choice(&selected("allow_always"), &once_only),
             "deny"

@@ -913,9 +913,9 @@ impl SessionTools {
         if self.approvals.is_none() {
             return Ok(None);
         }
-        let mode = self.mode();
         let path_flag = self.command_flag(code).await;
         let outside = self.script_outside_path(code).await;
+        let mode = self.mode();
         let persistence = path_flag.as_ref().is_some_and(|flag| flag.persistence)
             || !analysis.persistence.is_empty();
 
@@ -975,13 +975,17 @@ impl SessionTools {
             command: format!("run_script ({})\n{shown}", language.name()),
             description: description.clone(),
             once_only: true,
+            asker: None,
         };
         let guard = self.guard.lock().clone();
         // Only in Auto (a thread in Accept edits asks even when Settings' default is "auto").
         let smart = !always_ask && mode == ApprovalMode::Auto;
         if let Some(guard) = guard.filter(|_| smart) {
             match guard.assess(&request.command, &request.description).await {
-                approval::Verdict::Approve => return Ok(Some(description)),
+                approval::Verdict::Approve if self.reviewer_decides() => {
+                    return Ok(Some(description));
+                }
+                approval::Verdict::Approve => {}
                 approval::Verdict::Deny => {
                     return Err(blocked(approval::smart_denied_message(&description)));
                 }
@@ -990,21 +994,16 @@ impl SessionTools {
         }
         // The reviewer read the whole reason above; the user gets the template.
         request.description = crate::approval_text::explain(&flags, taint_reason.as_deref(), note);
-        let answer = tokio::time::timeout(
-            crate::APPROVAL_TIMEOUT,
-            self.bridge.approve_command(&self.session_id, request),
-        )
-        .await;
-        match answer {
+        match self.bridge.approve_command(&self.session_id, request).await {
             // "For this session" and "always" are not offered (`once_only`) and not honoured.
-            Ok(ApprovalChoice::Once | ApprovalChoice::Session | ApprovalChoice::Always) => {
+            ApprovalChoice::Once | ApprovalChoice::Session | ApprovalChoice::Always => {
                 if taint_reason.is_some() && mode == ApprovalMode::Yolo {
                     self.warn_tainted(&format!("run_script ({})", language.name()));
                 }
                 Ok(Some(description))
             }
-            Ok(ApprovalChoice::Deny) => Err(blocked(approval::denied_message())),
-            Err(_) => Err(blocked(approval::timeout_message())),
+            ApprovalChoice::Deny => Err(blocked(approval::denied_message())),
+            ApprovalChoice::TimedOut => Err(blocked(approval::timeout_message())),
         }
     }
 
@@ -1334,6 +1333,20 @@ mod tests {
         tools.set_mode(ApprovalMode::AcceptEdits);
         assert!(check(&tools, Language::PowerShell, DANGEROUS).await.is_err());
         assert_eq!(bridge.asked.lock().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn the_reviewers_yes_to_a_script_counts_only_in_a_mode_that_leaves_it_the_decision() {
+        use crate::tests::{AFTER_THE_REVIEWER, ApproveAfter};
+        for (mode, asks) in AFTER_THE_REVIEWER {
+            let bridge = AskBridge::new(ApprovalChoice::Deny);
+            let (_dir, tools) = guarded(bridge.clone());
+            tools.set_mode(ApprovalMode::Auto);
+            tools.set_guard(Some(ApproveAfter::new(mode, &tools)));
+            let refused = check(&tools, Language::PowerShell, DANGEROUS).await.is_err();
+            assert_eq!(refused, asks, "{mode:?}");
+            assert_eq!(bridge.asked.lock().len(), usize::from(asks), "{mode:?}");
+        }
     }
 
     #[tokio::test]

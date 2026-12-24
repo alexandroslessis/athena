@@ -6,13 +6,16 @@
 //! end until the reader wheels up inside it, and has **Message** and **Stop** under it; when the
 //! subagent ends the card closes, unless the user opened it. A subagent nothing was kept of (a
 //! thread from before the logs) shows what the call's result names: its tools and its answer.
+//! One that waits for the user says **Waiting for you** under its line, open or not, and has no
+//! ring; a click on that goes to its question in the composer's drawer (CP11.22).
 //!
 //! Nothing is read or parsed here: the rows are the card's own ([`ChildRun`]), made when it opens.
 //!
 //! t3code: `apps/web/src/components/chat/BackgroundWorkDetails.tsx` (a task of its "Background
 //! work" dialog: the title, `text-xs` state on the right, `space-y-2`, the live output in a
 //! bounded panel below; its "Open subagent" goes to a thread of its own, here the timeline opens in
-//! place). The line is `WorkLog.tsx`'s row, as in `cards.rs`.
+//! place). The line is `WorkLog.tsx`'s row, as in `cards.rs`. A child's question is answered above the
+//! composer, as in `ChildThreadApprovals.tsx`; the way there from the card is ours.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -63,6 +66,8 @@ struct Card<'a> {
     model: &'a Entity<ThreadModel>,
     row_key: u64,
     entry: u64,
+    /// The call's id, as the core names it.
+    call: &'a str,
     i: usize,
     task: &'a Subtask,
     run: &'a ChildRun,
@@ -84,6 +89,12 @@ impl Card<'_> {
 
     fn running(&self) -> bool {
         self.task.status == Status::Running
+    }
+
+    /// Whether its subagent waits for the user.
+    fn asks(&self, cx: &App) -> bool {
+        let model = self.model.read(cx);
+        model.asks_of(self.call, self.i).is_some()
     }
 
     /// The card's own selectable text (the tool cards in it have theirs).
@@ -118,6 +129,7 @@ pub(super) fn delegation(
                 model,
                 row_key,
                 entry: e.key,
+                call: &e.call_id,
                 i,
                 task,
                 run,
@@ -173,7 +185,9 @@ fn card_view(card: &Card, cx: &App) -> AnyElement {
     let first = task.goal.lines().map(str::trim).find(|l| !l.is_empty());
     let goal: SharedString = first.unwrap_or("A subagent").to_string().into();
     let word = state_word(task);
+    let asks = card.running() && card.asks(cx);
     let spoken = match (card.running(), word) {
+        (true, _) if asks => "waiting for you",
         (true, _) => "running",
         (_, Some(word)) => word,
         _ => "done",
@@ -207,9 +221,10 @@ fn card_view(card: &Card, cx: &App) -> AnyElement {
                 .justify_center()
                 .text_color(match failed {
                     true => palette.destructive.hsla(),
+                    false if asks => palette.warning_foreground.hsla(),
                     false => palette.icon_muted.hsla(),
                 })
-                .child(match card.running() {
+                .child(match card.running() && !asks {
                     true => motion::spinner(card.id("subtask-ring"), 16.).into_any_element(),
                     false => sized(IconName::Bot, 16.).into_any_element(),
                 })
@@ -222,7 +237,7 @@ fn card_view(card: &Card, cx: &App) -> AnyElement {
                 .truncate()
                 .text_color(palette.secondary_label.hsla())
                 .child(goal.clone())
-                .probe_text(goal),
+                .probe_text(goal.clone()),
         )
         .when(!task.model.is_empty(), |d| {
             d.child(
@@ -279,6 +294,7 @@ fn card_view(card: &Card, cx: &App) -> AnyElement {
         .flex()
         .flex_col()
         .child(head)
+        .when(asks, |d| d.child(waiting_line(card, &goal, &palette)))
         // Its failed request waits or is tried again (CP11.14): under its line, open or not.
         .when_some(task.retry.as_ref(), |d, retry| {
             d.child(
@@ -294,6 +310,37 @@ fn card_view(card: &Card, cx: &App) -> AnyElement {
         })
         .when(shown, |d| d.child(body(card, &palette, cx)))
         .probe()
+        .into_any_element()
+}
+
+/// "Waiting for you": the way to the subagent's question in the composer's drawer.
+fn waiting_line(card: &Card, goal: &str, palette: &Palette) -> AnyElement {
+    let show = card.act(|m, _, entry, i, cx| m.show_ask(entry, i, cx));
+    div()
+        .ml(px(NEST))
+        .flex()
+        .child(
+            div()
+                .id(card.id("subtask-asks"))
+                .control(
+                    gpui_kit::Role::Button,
+                    format!("Waiting for you: {goal}. Go to its question"),
+                    palette.ring.hsla(),
+                )
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .min_h(px(24.))
+                .rounded(radius::SM)
+                .cursor_pointer()
+                .text_size(text::XS.size())
+                .text_color(palette.warning_foreground.hsla())
+                .hover(|s| s.underline())
+                .on_click(move |_, _, cx| show(cx))
+                .child("Waiting for you")
+                .child(sized(IconName::ArrowDown, 12.))
+                .probe(),
+        )
         .into_any_element()
 }
 

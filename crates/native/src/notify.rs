@@ -286,6 +286,7 @@ mod tests {
                     command: format!("rm -rf build{n}"),
                     description: "recursive delete".into(),
                     choices: vec!["once", "deny"],
+                    asker: None,
                 })
                 .unwrap(),
             );

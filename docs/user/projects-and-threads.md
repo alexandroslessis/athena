@@ -273,6 +273,10 @@ conversation: its task, its model, and on the right how many tools it used and f
   happens. The card follows the end until you scroll up in it; a click on its top line closes it.
 - **Message** gives it a word from you. It reads the message after its next tool results.
 - **Stop** ends that subagent. The others and the agent's turn go on.
+- When it needs your approval or has a question, its card says **Waiting for you**. The request shows
+  above the message box as the agent's own do, with the subagent's number and task; click
+  **Waiting for you** to go to it. The other subagents go on meanwhile. See
+  [Modes and approvals](modes-and-approvals.md).
 - When it ends the card closes, and says **Failed** or **Stopped** if it did not finish. Click it to
   read everything again, with its answer at the end. This also works in a thread you open later.
 

@@ -1056,6 +1056,10 @@ pub fn timeout_message() -> String {
 
 // --- Approval state ---------------------------------------------------------------------------
 
+/// How long a request waits for an answer while the user has it in front of them; then it is
+/// denied. Not counted while others of its thread are before it.
+pub const APPROVAL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
+
 /// What the user chose for a flagged command.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ApprovalChoice {
@@ -1063,6 +1067,8 @@ pub enum ApprovalChoice {
     Session,
     Always,
     Deny,
+    /// Nobody answered for [`APPROVAL_TIMEOUT`]: denied, and the model is told why.
+    TimedOut,
 }
 
 /// A flagged command waiting for the user.
@@ -1074,6 +1080,8 @@ pub struct CommandApproval {
     /// Only "once" or "deny" make sense (a mode that asks every time, Manual or Plan): the card
     /// offers no "for this session" / "always".
     pub once_only: bool,
+    /// The subagent that wants to run it; none: the thread's own agent.
+    pub asker: Option<crate::Asker>,
 }
 
 /// The approval policy every session shares: Settings' `approvals.mode` (see
@@ -1239,6 +1247,7 @@ pub fn gate(
             command: command.to_string(),
             description: key.to_string(),
             once_only: false,
+            asker: None,
         }),
     }
 }

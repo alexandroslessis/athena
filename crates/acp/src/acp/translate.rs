@@ -10,6 +10,7 @@ use std::collections::HashMap;
 
 use serde_json::{Value, json};
 
+use super::permissions::Asker;
 use super::rpc::RpcError;
 use super::tools;
 
@@ -24,6 +25,8 @@ pub enum Action {
         command: String,
         description: String,
         choices: Vec<String>,
+        /// The subagent that wants to run it (none: the thread's own agent).
+        asker: Option<Asker>,
     },
     /// The agent asks the user a question.
     Clarify {
@@ -31,6 +34,7 @@ pub enum Action {
         question: String,
         choices: Vec<String>,
         multi_select: bool,
+        asker: Option<Asker>,
     },
     /// A file write is starting: read its text now (the "before" of the diff) and hand it back
     /// through [`Turn::set_before`].
@@ -220,6 +224,7 @@ impl Turn {
                     .unwrap_or_default()
                     .to_string(),
                 choices: string_list(&payload["choices"]),
+                asker: Asker::read(payload),
             }],
             "clarify.request" => vec![Action::Clarify {
                 prompt_id: payload["prompt_id"]
@@ -229,6 +234,7 @@ impl Turn {
                 question: payload["question"].as_str().unwrap_or_default().to_string(),
                 choices: string_list(&payload["choices"]),
                 multi_select: payload["multi_select"] == true,
+                asker: Asker::read(payload),
             }],
             "message.complete" => self.complete(payload),
             _ => Vec::new(),
@@ -620,11 +626,13 @@ mod tests {
                     "always".into(),
                     "deny".into()
                 ],
+                asker: None,
             }]
         );
         let question = turn.event(
             "clarify.request",
-            &json!({"prompt_id": "p2", "question": "Which?", "choices": ["a", "b"], "multi_select": true}),
+            &json!({"prompt_id": "p2", "question": "Which?", "choices": ["a", "b"], "multi_select": true,
+                    "asker": {"subagent_id": "sa-1", "who": "Subagent 2", "label": "Subagent 2 \u{b7} Look"}}),
         );
         assert_eq!(
             question,
@@ -633,6 +641,10 @@ mod tests {
                 question: "Which?".into(),
                 choices: vec!["a".into(), "b".into()],
                 multi_select: true,
+                asker: Some(Asker {
+                    who: "Subagent 2".into(),
+                    label: "Subagent 2 \u{b7} Look".into(),
+                }),
             }]
         );
     }

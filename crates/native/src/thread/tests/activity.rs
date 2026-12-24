@@ -52,6 +52,7 @@ fn ask(prompt: &str) -> CoreEvent {
         command: "rm -r build".into(),
         description: "deletes files".into(),
         choices: vec!["once", "deny"],
+        asker: None,
     }
 }
 
@@ -583,6 +584,7 @@ fn the_work_clock_stands_and_the_dots_go_while_the_agent_waits_for_the_user() {
             question: "which?".into(),
             choices: Vec::new(),
             multi_select: false,
+            asker: None,
         },
         80,
     );

@@ -1800,7 +1800,7 @@ fn subagent_call(id: &str, name: &str, args: serde_json::Value, result: Option<&
 /// A thread whose turn gave work to subagents, in the state `name`.
 fn subagents_model(name: &str, backend: Arc<FixtureBackend>, cx: &mut gpui_kit::Context<ThreadModel>) -> ThreadModel {
     let goals: &[&str] = match name {
-        "live" | "hover" => &[
+        "live" | "hover" | "waiting" => &[
             "Find where the parser reads a frame",
             "Run the parser's tests and say which of them fail, then look at what the failing ones have in common",
             "List what changed in the last release",
@@ -1856,6 +1856,28 @@ fn subagents_model(name: &str, backend: Arc<FixtureBackend>, cx: &mut gpui_kit::
         say(subagent_steps(1, 1, steps), 0);
         say(subagent_event("subagent.tool", 1, json!({"tool_name": "terminal", "tool_count": 35})), 0);
     }
+    if name == "waiting" {
+        for index in [1, 2] {
+            let asker = athena_core::Asker {
+                id: format!("sa-{index}"),
+                call: Some("d".into()),
+                index,
+                of: goals.len(),
+                goal: goals[index].into(),
+            };
+            say(
+                CoreEvent::ApprovalRequested {
+                    session_id: "rec".into(),
+                    prompt_id: format!("p{index}"),
+                    command: "cargo test -p parser".into(),
+                    description: "run a command".into(),
+                    choices: vec!["once", "deny"],
+                    asker: Some(asker),
+                },
+                0,
+            );
+        }
+    }
     if name == "ended" {
         let end = |index, status: &str, summary: &str, seconds: f64| {
             subagent_event("subagent.complete", index,
@@ -1868,6 +1890,10 @@ fn subagents_model(name: &str, backend: Arc<FixtureBackend>, cx: &mut gpui_kit::
         let (row, entry) = subagent_entry(&model);
         model.toggle_subtask(row, entry, 0, cx);
         model.toggle_subtask(row, entry, 1, cx);
+    }
+    if name == "waiting" {
+        let (row, entry) = subagent_entry(&model);
+        model.toggle_subtask(row, entry, 2, cx);
     }
     model
 }
@@ -1929,6 +1955,16 @@ pub static THREAD_SUBAGENTS: Story = Story {
             interaction: Interaction::Hover(SUBAGENT_HOVERED),
         },
     ],
+    render: subagents_cell,
+};
+
+/// CP11.22: two of three subagents wait for the user, one of them with its card closed.
+pub static THREAD_SUBAGENTS_WAITING: Story = Story {
+    name: "thread-subagents-waiting",
+    title: "Thread: subagents that ask",
+    size: (760., 800.),
+    themes: Themes::T3,
+    states: &[at_rest("waiting")],
     render: subagents_cell,
 };
 

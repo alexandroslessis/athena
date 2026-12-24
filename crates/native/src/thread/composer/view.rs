@@ -97,6 +97,7 @@ use crate::dev::ProbeExt as _;
 use crate::model::backend::AttachmentSource;
 use crate::theme::DesignTheme as _;
 use crate::thread::markdown;
+use crate::thread::model::ThreadEvent;
 use crate::thread::OpenSkillInPanel;
 use crate::thread::skill_chip::Drawn;
 use gpui_kit::component::text::{TextView, TextViewState};
@@ -256,6 +257,16 @@ pub struct ComposerView {
     /// When it appeared (the executor's clock): its keys answer nothing for
     /// [`super::panel::KEY_GUARD`].
     pub(super) ask_shown_at: Option<std::time::Instant>,
+    /// The request before it was on screen until then: a click meant for that one may still be on
+    /// its way, so clicks wait for [`super::panel::KEY_GUARD`] too.
+    pub(super) ask_replaced: bool,
+    /// When the last one closed with none after it (the executor's clock).
+    pub(super) ask_closed_at: Option<std::time::Instant>,
+    /// The request the user answered last.
+    pub(super) ask_answered: Option<String>,
+    /// The panel shows a subagent's edit without its diff: what the subagent did arrives in
+    /// batches, and the one with the edit may come after the request.
+    pub(super) awaits_diff: Cell<bool>,
     /// The panel's focus: its keys work while it has it.
     pub(super) ask_focus: FocusHandle,
     /// A question's free-text answer.
@@ -323,7 +334,7 @@ impl ComposerView {
                 .submit_on_enter(true)
                 .placeholder(super::panel::FIELD_HINT)
         });
-        let subscriptions = vec![
+        let mut subscriptions = vec![
             // A request arriving or closing moves the keyboard (the panel takes it, or gives it back).
             cx.observe_in(&model, window, |this, _, window, cx| {
                 this.sync_ask(window, cx);
@@ -338,6 +349,22 @@ impl ComposerView {
             cx.observe(&input, |this, _, cx| this.sync_trigger(cx)),
             cx.subscribe_in(&search, window, Self::on_search_event),
         ];
+        if let Some(thread) = model.read(cx).thread().cloned() {
+            subscriptions.push(cx.subscribe_in(
+                &thread,
+                window,
+                |this, _, event: &ThreadEvent, window, cx| {
+                    if let ThreadEvent::ShowAsk(prompt_id) = event {
+                        this.show_ask(prompt_id, window, cx);
+                    }
+                },
+            ));
+            subscriptions.push(cx.observe(&thread, |this, _, cx| {
+                if this.awaits_diff.get() {
+                    cx.notify();
+                }
+            }));
+        }
         let mut view = Self {
             model,
             key,
@@ -365,6 +392,10 @@ impl ComposerView {
             nav: Nav::default(),
             ask_for: None,
             ask_shown_at: None,
+            ask_replaced: false,
+            ask_closed_at: None,
+            ask_answered: None,
+            awaits_diff: Cell::new(false),
             ask_focus: cx.focus_handle(),
             answer_input,
             input_hint: hint,
@@ -869,8 +900,8 @@ impl ComposerView {
                 if composing {
                     return;
                 }
-                let current = self.model.read(cx).current_ask().map(|r| r.prompt_id.clone());
-                if let Some(id) = current {
+                // The one on screen; `send_field` takes no other.
+                if let Some(id) = self.ask_for.clone() {
                     self.send_field(&id, window, cx);
                 }
             }

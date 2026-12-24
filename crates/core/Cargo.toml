@@ -55,4 +55,5 @@ windows = { workspace = true, features = ["Win32_System_Registry"] }
 
 [dev-dependencies]
 athena_testdir.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
 wiremock = "0.6"

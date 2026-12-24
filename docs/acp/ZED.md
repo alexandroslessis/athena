@@ -105,6 +105,7 @@ relevant part of `dev: open acp logs`.
    after the app's turn ends, sending again works. (And the other way round.)
 3. Ask for something that delegates (`Use a subagent to find where X is defined`) → the delegate
    card shows lines like `▸ Subagent: …` and `· read_file …` while it works, the result at the end.
+   In Manual mode the subagent's commands ask, titled `Subagent: …`; Allow and Deny reach it.
 4. Ask for a long command (`Run ping -n 60 127.0.0.1`) and quit Zed while it runs → no leftover
    `ping.exe` or `athena-acp.exe` in Task Manager a few seconds later.
 

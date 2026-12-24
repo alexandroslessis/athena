@@ -2,6 +2,9 @@
 //! find their card by the call they name, a card opened later reads its subagent's log, and Stop
 //! and a message go to the core. What a card holds is [`ChildRun`].
 //!
+//! A card whose subagent waits for the user says so and leads to the composer's drawer, where the
+//! question is ([`ThreadEvent::ShowAsk`], CP11.22).
+//!
 //! The cost: a subagent's steps come in batches, about ten a second. A closed card adds one to its
 //! log and draws nothing; an open one brings the rows the batch names up to date and has only its
 //! own timeline row measured again. Reading a log is a background task; its answer looks for the
@@ -13,17 +16,18 @@
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use athena_core::delegation::SubagentSteps;
+use athena_core::Asker;
+use athena_core::delegation::{Step, SubagentSteps};
 use gpui_kit::{
     AppContext as _, Context, Window,
     component::input::{InputEvent, InputState},
 };
 use serde_json::Value;
 
-use super::{RowKind, ThreadModel};
+use super::{RowKind, ThreadEvent, ThreadModel};
 use crate::thread::retry::RequestRetry;
 use crate::thread::subagent::{ChildRun, MessageField, Next};
-use crate::thread::tools::{Detail, Status, SubTool, Subtask};
+use crate::thread::tools::{Detail, Status, SubTool, Subtask, ToolCard};
 use crate::thread::work::ToolEntry;
 
 /// Tells the cards of a `delegate_task` call which of its subagents have ended, and lets go of the
@@ -43,6 +47,13 @@ pub(super) fn end_runs(
             run.fit(task, key, cx);
         }
     }
+}
+
+/// The edit an approval is about.
+pub struct PendingEdit {
+    pub card: ToolCard,
+    /// The card does not hold all of the change (a subagent's log shortens what is long).
+    pub cut: bool,
 }
 
 impl ThreadModel {
@@ -194,8 +205,94 @@ impl ThreadModel {
                 cx.notify();
             }
             Some((_, Next::Read)) => self.read_run(entry, steps.index, cx),
+            // A closed card draws nothing, but the drawer may wait for the edit it asks about.
+            Some(_) if self.asks_of(&steps.call, steps.index).is_some() => cx.notify(),
             _ => {}
         }
+    }
+
+    // --- what a subagent asks the user (CP11.22) ----------------------------------------------
+
+    /// The request that subagent `task` of the call `call` waits on (its oldest).
+    pub fn asks_of(&self, call: &str, task: usize) -> Option<&str> {
+        self.waiting.iter().find_map(|(prompt, asker)| {
+            let asker = asker.as_ref()?;
+            (asker.call.as_deref() == Some(call) && asker.index == task).then_some(prompt.as_str())
+        })
+    }
+
+    /// The timeline rows with a card that waits for the user, by the card.
+    pub(super) fn asking_rows(&self) -> Vec<(u64, usize)> {
+        let mut rows = Vec::new();
+        for asker in self.waiting.iter().filter_map(|(_, asker)| asker.as_ref()) {
+            let row = asker.call.as_deref().and_then(|call| self.delegation_of(call));
+            if let Some((row, _)) = row
+                && !rows.contains(&(row, asker.index))
+            {
+                rows.push((row, asker.index));
+            }
+        }
+        rows
+    }
+
+    /// The row and the entry of the call `call`, running or not.
+    fn delegation_of(&self, call: &str) -> Option<(u64, &ToolEntry)> {
+        self.rows.iter().rev().find_map(|row| match &row.kind {
+            RowKind::Work(group) => {
+                let entry = group.entries.iter().rfind(|e| e.call_id == call)?;
+                Some((row.key, entry))
+            }
+            _ => None,
+        })
+    }
+
+    /// Measures again the rows whose cards gained or lost their "Waiting for you" line.
+    pub(super) fn asking_moved(&self, before: Vec<(u64, usize)>, cx: &mut Context<Self>) {
+        let after = self.asking_rows();
+        let changed = before
+            .iter()
+            .filter(|row| !after.contains(row))
+            .chain(after.iter().filter(|row| !before.contains(row)));
+        for (row, _) in changed {
+            if let Some(ix) = self.index_of(*row) {
+                self.remeasure(ix, cx);
+            }
+        }
+    }
+
+    /// The card's "Waiting for you" was clicked: the drawer goes to its request.
+    pub fn show_ask(&mut self, entry: u64, task: usize, cx: &mut Context<Self>) {
+        let call = self.rows.iter().rev().find_map(|row| match &row.kind {
+            RowKind::Work(group) => Some(&group.entry(entry)?.call_id),
+            _ => None,
+        });
+        let prompt = call.and_then(|call| self.asks_of(call, task));
+        if let Some(prompt) = prompt.map(str::to_string) {
+            cx.emit(ThreadEvent::ShowAsk(prompt));
+        }
+    }
+
+    /// The edit (`write_file`, `patch` of `path`) that the subagent `asker` waits to make, as its
+    /// own log has it. None when it makes two such edits at once: the request does not say which of
+    /// them it is, and the user must not be shown the other one's change.
+    pub fn pending_child_edit(&self, asker: &Asker, tool: &str, path: &str) -> Option<PendingEdit> {
+        let (_, entry) = self.delegation_of(asker.call.as_deref()?)?;
+        let run = entry.runs.get(asker.index)?;
+        let mut edits = run.log.steps.iter().filter_map(|step| match step {
+            Step::Tool(step)
+                if step.result.is_none()
+                    && step.name == tool
+                    && step.args.get("path").and_then(Value::as_str) == Some(path) =>
+            {
+                Some(step)
+            }
+            _ => None,
+        });
+        let step = edits.next()?;
+        edits.next().is_none().then(|| PendingEdit {
+            card: ToolCard::started(&step.name, &step.args),
+            cut: step.cut,
+        })
     }
 
     // --- reading a log ------------------------------------------------------------------------

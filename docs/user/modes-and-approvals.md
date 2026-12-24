@@ -52,7 +52,15 @@ tripped and every source the thread read. The note is missing when the agent lea
 
 In **Manual** and **Plan** only **Allow once** and **Deny** are offered. When several requests wait,
 the panel shows "1 of 2" and takes them in turn. You can keep typing in the message box meanwhile;
-what you send is queued behind the waiting turn.
+what you send is queued behind the waiting turn. A request you leave unanswered for five minutes is
+denied; the time of the ones behind it starts when their turn comes.
+
+A subagent's requests come here too, with a line that says whose they are: "Subagent 2 · Clean up the
+build wants to run this". Your answer goes to that subagent. Subagents follow the thread's mode, also
+when you change it while they run, and what you allow one of them for the session, or always, is
+allowed for the whole thread. Right after one request replaces another the buttons wait half a
+second, so that a double click answers only one. When a subagent's file change is too long to be
+shown, the panel says that parts of it are left out.
 
 **In YOLO** nothing is asked, but once the thread has read a web page, an MCP tool's results or a
 file outside the project, each command or write that would have asked leaves a short note in the

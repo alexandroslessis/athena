@@ -4250,3 +4250,136 @@ themes, and at `thread-tools-agent` and `thread-tools-long` in light, whose answ
 **Results** (`CARGO_TARGET_DIR=target/claude`): `check.ps1` ok (with `-Update`, after a run that reported the ten differences and nothing else): `athena` 1235 passed,
 5 ignored (+ 1 ignored doc test), names and docs ok. `--locked`: `athena_core` 431, 2 ignored; `athena_runtime` lib 281, turns 300, 7 ignored; `athena_agent` 13; `athena-acp` 92
 and 68. `native-subagents-check.ps1` ok. Not run: the other crates' tests (not changed), `a11y-check.ps1`, a real model, Zed.
+
+## CP11.22 — A subagent's questions and approvals reach the user
+Model: Opus 5.6, effort high (subagent)
+
+### What changed
+
+1. **Who asks** (`crates/tools/src/asker.rs`): `Asker` (the subagent's id, its call, its number of how many, its goal) travels with every approval and
+   question, from the tool to the interface. Null for the agent itself.
+2. **The way to the user** (`crates/runtime/src/delegate.rs`): `ChildBridge` puts its `Asker` on a request and hands it to the parent's bridge, under the
+   parent's session id. Each request keeps its own prompt id and its own waiting call. `clarify` left `BLOCKED_TOOLS`; `delegate_task` and `memory` stay.
+3. **The mode** (`SessionTools::following`): a child shares its parent's mode cell and "for this session" answers, in place of a copy made at its start. The
+   mode is looked at again after the Auto reviewer's yes: if it became Manual or Plan meanwhile, the user is asked.
+4. **The core:** `asker` on `ApprovalRequested`, `ClarifyRequested` and the open questions.
+5. **The drawer** (`thread/composer/panel.rs`): the line "Subagent 2 · *goal* wants to run this" under the title, "1 of 3" as before. An answer goes to the request
+   it was drawn for and to no other. A click within half a second after one request took another's place is ignored. A child's edit shows the diff of
+   that child's own card.
+6. **The card** (`thread/subagent_view.rs`, `thread/model/subagents.rs`): **Waiting for you**, open or closed, and a click brings its request to the front of the
+   drawer with the keyboard, unless an answer is half given there. The sidebar's mark and the taskbar count it as the thread's own request.
+7. **The editor agent** (`crates/acp`): its normal permission requests and questions, titled "Subagent 2: ...".
+8. `prompts/tools/delegate_task.json` and the bundled tools guide no longer say that children cannot ask.
+9. Docs: FEATURES, GAPS 3.29, ARCHITECTURE, PITFALLS, TESTING, the ACP protocol and Zed pages, the module table, the user guide (two pages), `scripts/perf/README.md`.
+
+### Tests
+
+- `turns.rs` (12 new): allowed once and denied; for the session and always, both counting in the thread; the thread's allowance counting for a child; a
+  question; two at once answered last first; the child stopped and the parent stopped while one waits; the mode changed meanwhile; Plan; the Auto reviewer, and
+  its yes when Auto has ended; taint. Two old assertions changed (`clarify` is offered to children now).
+- `athena_core`, `athena_tools`, `athena-acp`: one each (two subagents' answers; the names; the editor's texts).
+- `athena`: `composer/tests/asking.rs` (6), `thread/tests/subagents.rs` (2), `wiring_tests.rs` (1), `ask.rs` (1), the waiting story's layout. `two_requests_queue...`
+  now waits half a second before its second click (point 5).
+- Stories `composer-subagent-asks` (approval, question, several) and `thread-subagents-waiting`, on their own so that the older baselines stay.
+- `native-subagents-check.ps1` has a second turn: two children that each ask a question and need an approval.
+
+Results (`CARGO_TARGET_DIR=target/claude`, `--locked` except in `check.ps1`): `athena` 1246 passed, 5 ignored (+ 1 ignored doc test); `athena_runtime` lib 281, turns 312, 7 ignored;
+`athena_core` 432, 2 ignored; `athena_llm` 464 + 2 + 5, 7 ignored; `athena_memory` 102, 1 ignored; `athena_prompts` 37; `athena_store` 36; `athena_agent` 13; `athena-acp` 94 and 68;
+`cargo build --workspace` ok; `native-subagents-check.ps1` and `native-approval-check.ps1` ok. `check.ps1`: build, tests, names and docs ok, red only for the four new images below.
+
+**`athena_tools` was not green in any of its four runs**: 495 passed, 1 failed, 3 ignored each time.
+- First run (beside other test programs): `live_tests::an_unfinished_line_is_relayed_after_a_moment_and_whole_characters`, a timing test. It passed in the three later runs.
+- Three later runs: `sandbox::tests::msys_programs_do_not_start_at_low`, the one the earlier notes name as usually red here. It passed in the first run. This
+  checkpoint does not touch the sandbox or the live output; neither was run on `main` to compare.
+
+### Snapshot differences (not accepted)
+
+Four images of two new stories, no baseline; no existing story changed. I looked at all four.
+
+- `target/claude/snapshots/composer-subagent-asks-t3-light.actual.png`
+- `target/claude/snapshots/composer-subagent-asks-t3-dark.actual.png`
+- `target/claude/snapshots/thread-subagents-waiting-t3-light.actual.png`
+- `target/claude/snapshots/thread-subagents-waiting-t3-dark.actual.png`
+
+### For the reviewer
+
+- **The wrong child:** `ChildBridge` and `questions.rs` (an answer finds its call by prompt id only), then `ComposerView::{takes, sync_ask, show_ask}`: the click guard, a
+  half-written answer whose subagent was stopped, bringing a request to the front.
+- **A deadlock:** the parent waits in `delegate_task` while children wait in the parent's bridge. No lock should be held across that wait; the stop tests cover
+  the child's and the parent's Stop.
+- **A wider approval:** `SessionTools::following` and `asks_everything` in `lib.rs` and `script.rs`. "For this session" is shared both ways: what one child is allowed, its
+  siblings and the thread are too (step 3 of the plan). The reviewer itself is copied when the child starts, not shared.
+- **The five minutes** (`APPROVAL_TIMEOUT`) count from when a child asked, not from when its request came to the front. The third of three can run out unseen.
+- **`/bg`:** a background run's request would be cleared with the thread's turn and has no card (CP11.25; nothing starts one today).
+- **The clock** of the turn's work stands while any child waits, also when its siblings work.
+- **A child's diff** comes from its log, where long content is cut, so "N more lines" may say too few. It may appear a moment after the request.
+- "Bring to the front" changes the drawer's order only; the app model's queue keeps its own.
+- Not tried: a real model, Zed, `a11y-check.ps1`.
+
+### Checklist for the user
+
+1. In a thread in **Manual**, ask for two subagents that each run a command. The drawer above the message box names the subagent and says "1 of 2"; both cards say
+   **Waiting for you**, and the thread has its mark in the sidebar.
+2. Click **Waiting for you** on the second card: its request comes to the front. **Allow once**: only that subagent goes on.
+3. **Deny** the other: it carries on without the command.
+4. Ask for a subagent that has a question for you: answer it in the drawer; its summary uses your answer.
+5. Press **Stop** on a card that waits: its request goes away, the others stay.
+6. Switch the thread from YOLO to **Manual** while a subagent runs: its next command asks.
+
+### Visual check (Sonnet 5.6)
+
+Compared with `composer-asks-t3-*`, `thread-subagents-t3-*` and t3code's `ChildThreadApprovals.tsx` (read only; it stacks a card per child, ours keeps the parent's drawer).
+
+- `composer-subagent-asks-t3-light`: expected — drawers inset and joined to the composer as the parent's; who-asks line aligned under each title; long goal ends in "…" before "asks"; "1 of 3" top right; no clipping or overlap.
+- `composer-subagent-asks-t3-dark`: expected — same layout; secondary text and key hints faint but readable, as in the parent's drawer.
+- `thread-subagents-waiting-t3-light`: expected — amber robot and "Waiting for you ↓" on the open and the closed card, aligned with the title; long goal ellipsised; the capped body cuts its top row just under that line (no gap), as the older baseline does under the header.
+- `thread-subagents-waiting-t3-dark`: expected — same as light; amber clear on black.
+
+### Review (Opus 5.6)
+
+**The review focus.** *The wrong child:* no way found. Each child's bridge holds its own name and waits in its own call; the core finds the waiting call by the
+request's id alone, and the drawer answers only the request it was drawn for (`takes`). The runtime test answers two in the reverse order. *A deadlock:* none
+found by reading. The children run inside the parent's tool call, no lock is held while a request waits, and nothing bounds `delegate_task` in number or time.
+Stopping the child or the parent drops the waiting call, which closes its card (tests for both); a thread that is switched away from keeps its requests in the
+app model. *A wider approval:* one found (point 1). The rest holds: hardline commands are refused before any mode is looked at, places that run by themselves
+ask even in YOLO, a tainted child's answers are never remembered, a request no front end shows is denied, Plan refuses edits, the editor agent asks through
+the same core. `clarify` is open to children, `delegate_task` and `memory` stay blocked. A child's prompt and tools are fixed at its start, so the prompt
+cache holds; the text of `delegate_task` changes once, with the update.
+
+Found and fixed, each with a test unless said:
+
+1. **The Auto reviewer's yes ran a flagged command after the user had gone to Accept edits.** Only Manual and Plan were looked for after the reviewer, and Accept
+   edits asks about flagged commands too. The yes counts now only while the mode is Auto or YOLO (`reviewer_decides`), for commands and scripts. The mode is
+   also read after the look at the paths and not before it (no test of its own).
+2. **A request could be denied before the user had seen it.** Its five minutes counted from the asking, so the third of three could run out behind the others. The
+   core keeps the time now, and only for the first request of a thread; a question in front holds it too. When the user goes to another one through its card, or
+   opens the thread again, the core is told which one is on screen (`Core::bring_question`).
+3. **A double click could still answer an unseen request:** when one subagent asked again at once, the panel closed and opened in the same place, and the guard
+   counted only a request that took another's place directly. It counts a panel that closed within the half second too.
+4. **A child's diff that is not whole did not say so.** Its log shortens long content, so "N more lines" was too low. The log marks such a call (`ToolStep::cut`) and
+   the drawer says under the diff that more is left out than is counted.
+5. **Two writes of one child to the same file, waiting at once, both showed the newer one's diff.** The request does not name its call, so none is shown and the
+   drawer says that only the path is known.
+6. A comment in `crates/acp/src/hub.rs` had been parted from its line (no test).
+
+**The implementer's doubts.** *The five minutes:* point 2. *A child's diff:* points 4 and 5. *`/bg`:* left; nothing starts one, and it is in GAPS 3.29 for CP11.25.
+*The work clock:* left; it already stands while one of the agent's own parallel calls waits. *"For this session" shared both ways:* as the plan's step 3 says, and
+the user guide tells it. *The half second and the changed old test:* right. Without the wait the second click of a double click approves another subagent's
+command; the old test clicked twice with no time between, which is the case the guard is for.
+
+**The two `athena_tools` failures are not from this change.** The whole crate passed here with a Git Bash running (499, both tests among them); without one only
+`msys_programs_do_not_start_at_low` failed, as the earlier notes say. Neither the sandbox nor the live output is touched.
+
+Left as it is: the agent's *own* two writes to one file that wait at once still show the newer one's diff for both, as before this checkpoint (GAPS 3.29). Worth a
+fix of its own: the user can allow a change while looking at the other one.
+
+**Snapshots accepted:** the four new ones. `composer-subagent-asks` has a fourth state now (a change that is not shown whole, point 4) and is taller for it; I looked at
+it in both themes, and at `thread-subagents-waiting` in light. No existing story changed. `thread-navigator-t3-dark` was rewritten by the update without a reported
+difference and is put back.
+
+**Results** (`CARGO_TARGET_DIR=target/claude`): `check.ps1` ok (with `-Update`; the run before it reported the four new images and one failure, my new state being too
+tall for its window, fixed since): `athena` 1248 passed, 5 ignored (+ 1 ignored doc test), names and docs ok. `--locked`: `athena_tools` 499, 3 ignored; `athena_runtime` lib
+282, turns 312, 7 ignored; `athena_core` 435, 2 ignored; `athena_agent` 13; `athena_prompts` 37; `athena-acp` 94 and 68. `native-subagents-check.ps1` and
+`native-approval-check.ps1` ok. `athena_core`'s `usage_counts_generation_speed_and_the_quota` failed in two of three whole runs and passed in the third, in a run without
+the new timing tests, and three times alone. It is the old race noted under CP11.18 (it reads a limit right after sending it to the ledger's thread;
+`Ledger::flush_blocking` between the two would end it); not touched here. Not run: the crates that did not change, `a11y-check.ps1`, a real model, Zed.

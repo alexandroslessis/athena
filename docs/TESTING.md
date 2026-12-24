@@ -158,6 +158,12 @@ Read the existing tests near the area you change before writing a new one; the h
   stopped, or whose parent is), `crates/core/src/edit_prompt/tests.rs` (the files go with a cut);
   `crates/native/src/thread/tests/subagents.rs` (events to cards, a closed card draws nothing, the area, a reload, Stop and
   Message) and the `thread-subagents` story.
+- What a subagent asks (CP11.22): `turns.rs`, "what a subagent asks the user" (allowed, denied, allowed for the session and
+  always, a question, two at once answered last first, the child or the parent stopped while it waits, the mode changed
+  meanwhile, Plan, Auto's reviewer, taint); `crates/core/src/questions.rs` (whose time runs, with tokio's paused clock); `crates/acp/src/acp/permissions.rs`;
+  `crates/native/src/thread/composer/tests/asking.rs` (names, a double click, an answer whose subagent was stopped, the
+  right edit) and `wiring_tests.rs` (the sidebar's mark, the card to the drawer); the `composer-subagent-asks` and
+  `thread-subagents-waiting` stories.
 - The store's writer: `crates/store/src/writer/tests.rs` (order, a waiting write after queued ones,
   read-after-write from both connections and another thread, another `Store` on the file after a flush, batches, the
   256 cap, superseded upserts, failures per session and reported once, a refused id, a commit that fails, a write

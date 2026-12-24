@@ -297,7 +297,8 @@ mod tests {
                 &[
                     "`context`",
                     "SELF-REPORTS",
-                    "cannot call delegate_task, clarify or memory",
+                    "Children can ask the user themselves",
+                    "cannot call delegate_task or memory",
                     "the error states the limit",
                 ],
             ),

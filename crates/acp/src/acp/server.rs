@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{mpsc, oneshot};
 
+use super::permissions::Asker;
 use super::rpc::{self, Incoming, RpcError, Sender};
 use super::translate::{self, Action};
 use super::{controls, history, permissions, prompt};
@@ -1049,11 +1050,12 @@ impl AcpServer {
                 command,
                 description,
                 choices,
+                asker,
             } => {
                 let this = self.clone();
                 let (sid, pid) = (session.to_string(), prompt_id.clone());
                 let task = tokio::spawn(async move {
-                    this.ask_approval(&sid, &pid, &command, &description, &choices)
+                    this.ask_approval(&sid, &pid, &command, &description, &choices, asker.as_ref())
                         .await;
                 });
                 self.remember_asking(session, prompt_id, task);
@@ -1063,9 +1065,11 @@ impl AcpServer {
                 question,
                 choices,
                 multi_select,
+                asker,
             } => {
                 let this = self.clone();
                 let (sid, pid) = (session.to_string(), prompt_id.clone());
+                let question = Asker::asks(asker.as_ref(), &question);
                 let task = tokio::spawn(async move {
                     this.ask_clarify(&sid, &pid, &question, &choices, multi_select)
                         .await;
@@ -1113,9 +1117,11 @@ impl AcpServer {
         command: &str,
         description: &str,
         choices: &[String],
+        asker: Option<&Asker>,
     ) {
-        let mut request =
-            permissions::approval_request(session, prompt_id, command, description, choices);
+        let mut request = permissions::approval_request(
+            session, prompt_id, command, description, choices, asker,
+        );
         // A file edit names its file: an editor's policy (t3code's workspace-write rule) decides
         // by where the change lands.
         if description == "file edit" {

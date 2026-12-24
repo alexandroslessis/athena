@@ -17,6 +17,9 @@
 //! (the core adds "Other": free text is always possible) and `multi_select`; its answer is the
 //! text, or the picked choices joined with commas; an empty answer skips it.
 //!
+//! A subagent's request is its thread's own, with the [`Asker`] that names the subagent (CP11.22):
+//! it waits in the same queue, and its answer goes out under its own prompt id as any other's.
+//!
 //! The keys follow the Tauri page (`apps/desktop/src/components/assistant-ui/tool/approval.tsx`,
 //! `lib/keybinds/approval-keys.ts`: Enter allows once, Escape denies; a held key does not repeat
 //! onto the next card) and t3code's question panel (`ComposerPendingUserInputPanel.tsx`: digits
@@ -24,9 +27,10 @@
 //!
 //! t3code: `components/chat/ComposerPendingApprovalActions.tsx`,
 //! `components/chat/TimelinePendingApprovalRow.tsx`, `ComposerPendingUserInputPanel.tsx`,
-//! `session-logic.ts` (`PendingApproval`, `PendingUserInput`). 
+//! `session-logic.ts` (`PendingApproval`, `PendingUserInput`), `ChildThreadApprovals.tsx` (a child
+//! thread's approvals, above the parent's composer).
 
-use athena_core::CoreEvent;
+use athena_core::{Asker, CoreEvent};
 
 /// One of the four answers to a flagged command.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -162,6 +166,8 @@ pub struct Request {
     pub prompt_id: String,
     pub session: String,
     pub ask: Ask,
+    /// The subagent that asks; none: the thread's own agent.
+    pub asker: Option<Asker>,
 }
 
 impl Request {
@@ -174,6 +180,7 @@ impl Request {
                 command,
                 description,
                 choices,
+                asker,
             } => {
                 let mut offered: Vec<Choice> =
                     choices.iter().filter_map(|c| Choice::parse(c)).collect();
@@ -192,6 +199,7 @@ impl Request {
                         reason: description.clone(),
                         choices: offered,
                     }),
+                    asker: asker.clone(),
                 })
             }
             CoreEvent::ClarifyRequested {
@@ -200,6 +208,7 @@ impl Request {
                 question,
                 choices,
                 multi_select,
+                asker,
             } => Some(Self {
                 prompt_id: prompt_id.clone(),
                 session: session_id.clone(),
@@ -208,6 +217,7 @@ impl Request {
                     choices: choices.clone(),
                     multi_select: *multi_select,
                 }),
+                asker: asker.clone(),
             }),
             _ => None,
         }
@@ -215,14 +225,31 @@ impl Request {
 
     /// What the thread is waiting for, in a few words (the notification's body). It never holds
     /// the command, the path or the question: a toast shows on the lock screen and in the
-    /// notification centre, and a command line may carry a token (review, CP5.3).
+    /// notification centre, and a command line may carry a token (review, CP5.3). Nor a subagent's
+    /// goal.
     pub fn summary(&self) -> String {
+        let words = match (&self.ask, self.asker.is_some()) {
+            (Ask::Approval(a), child) => match (a.subject(), child) {
+                (Subject::Command(_), false) => "A command needs your approval",
+                (Subject::Command(_), true) => "A subagent's command needs your approval",
+                (Subject::Edit { .. }, false) => "A file change needs your approval",
+                (Subject::Edit { .. }, true) => "A subagent's file change needs your approval",
+            },
+            (Ask::Clarify(_), false) => "The agent has a question for you",
+            (Ask::Clarify(_), true) => "A subagent has a question for you",
+        };
+        words.to_string()
+    }
+
+    /// What a subagent does with this request, after its name: "Subagent 2 · goal *wants to run
+    /// this*".
+    pub fn wants(&self) -> &'static str {
         match &self.ask {
             Ask::Approval(a) => match a.subject() {
-                Subject::Command(_) => "A command needs your approval".to_string(),
-                Subject::Edit { .. } => "A file change needs your approval".to_string(),
+                Subject::Command(_) => "wants to run this",
+                Subject::Edit { .. } => "wants to change this file",
             },
-            Ask::Clarify(_) => "The agent has a question for you".to_string(),
+            Ask::Clarify(_) => "asks",
         }
     }
 }
@@ -325,6 +352,17 @@ impl Asks {
         }
         self.list.push(request);
         true
+    }
+
+    /// Puts a request before the others; true when that moved it.
+    pub fn bring(&mut self, prompt_id: &str) -> bool {
+        match self.list.iter().position(|r| r.prompt_id == prompt_id) {
+            None | Some(0) => false,
+            Some(at) => {
+                self.list[..=at].rotate_right(1);
+                true
+            }
+        }
     }
 
     /// Removes a request; true when it was there.
@@ -594,6 +632,7 @@ mod tests {
             command: command.into(),
             description: reason.into(),
             choices: choices.to_vec(),
+            asker: None,
         }
     }
 
@@ -604,6 +643,7 @@ mod tests {
             question: "Which one?".into(),
             choices: vec!["a".into(), "b".into()],
             multi_select: false,
+            asker: None,
         }
     }
 
@@ -613,6 +653,39 @@ mod tests {
             prompt_id: id.into(),
             kind: athena_core::QuestionKind::Approval,
         }
+    }
+
+    #[test]
+    fn a_subagents_request_is_named_in_a_notice_without_its_goal_and_can_be_brought_forward() {
+        let asker = Asker {
+            id: "sa".into(),
+            call: Some("d".into()),
+            index: 1,
+            of: 2,
+            goal: "SECRET goal".into(),
+        };
+        let of_child = |event: CoreEvent| Request {
+            asker: Some(asker.clone()),
+            ..Request::from_event(&event).unwrap()
+        };
+        let command = of_child(approval("p1", "s", "rm -r x", "recursive delete", &["once"]));
+        let edit = of_child(approval("p2", "s", "patch a.rs", "file edit", &["once"]));
+        let question = of_child(clarify("p3", "s"));
+        for (request, summary, wants) in [
+            (&command, "A subagent's command needs your approval", "wants to run this"),
+            (&edit, "A subagent's file change needs your approval", "wants to change this file"),
+            (&question, "A subagent has a question for you", "asks"),
+        ] {
+            assert_eq!((request.summary().as_str(), request.wants()), (summary, wants));
+        }
+        let mut asks = Asks::default();
+        for request in [command, edit, question] {
+            asks.push(request);
+        }
+        assert!(asks.bring("p3"));
+        assert!(!asks.bring("p3") && !asks.bring("gone"));
+        let ids: Vec<&str> = asks.all().iter().map(|r| r.prompt_id.as_str()).collect();
+        assert_eq!(ids, ["p3", "p1", "p2"], "the others keep their order");
     }
 
     #[test]

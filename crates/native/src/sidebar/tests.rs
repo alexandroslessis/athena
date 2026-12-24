@@ -779,6 +779,7 @@ fn core_events_set_the_marks_and_a_few_become_toasts() {
         command: "rm".into(),
         description: String::new(),
         choices: vec![],
+        asker: None,
     });
     rig.settle();
     let layout = rig.layout();

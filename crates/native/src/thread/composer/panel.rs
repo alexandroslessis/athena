@@ -18,6 +18,12 @@
 //! sends the text; Skip (Escape) answers nothing, which the agent is told. The core says nothing
 //! about a secret question, so no answer is masked (see the progress note).
 //!
+//! **A subagent's request** (CP11.22) is the thread's own with a line under the title that names the
+//! subagent: "Subagent 2 · its goal wants to run this". An answer is given to the request on screen
+//! and to no other: a click, a key or an Enter in the field answers only the request it was drawn
+//! with, not one that took its place in the last half second (another subagent's, as one is
+//! answered or stopped; or the same one's next, asked as soon as its last was answered).
+//!
 //! While a request waits the composer's input stays usable: a message typed and sent is queued
 //! behind the waiting turn as always (t3code turns the composer into "decline and redirect";
 //! the core has no such operation).
@@ -59,6 +65,7 @@ use crate::design::{
 };
 use crate::dev::ProbeExt as _;
 use crate::thread::cards::diff_lines_selectable;
+use crate::thread::model::PendingEdit;
 
 /// How far the drawer is inset from the card's sides (`--chat-composer-drawer-inset`).
 pub const INSET: f32 = 12.;
@@ -84,6 +91,8 @@ pub const KEY_GUARD: std::time::Duration = std::time::Duration::from_millis(500)
 /// What an edit approval says when the call's diff is not in the timeline (the thread was opened
 /// after the call started): the request carries only the path.
 pub const NO_DIFF: &str = "The diff of this change is not available here; only the path is known.";
+/// What it says under a diff that is not the whole change: the lines counted there are too few.
+pub const CUT_DIFF: &str = "Too long to show whole: more of this change is left out than is counted here.";
 
 impl ComposerView {
     /// The drawer for the request the thread waits on, if there is one.
@@ -93,12 +102,17 @@ impl ComposerView {
         dark: bool,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        self.awaits_diff.set(false);
         let (request, count, responding, edit) = {
             let model = self.model.read(cx);
             let request = model.current_ask()?.clone();
             let edit = match &request.ask {
                 Ask::Approval(a) => match a.subject() {
-                    Subject::Edit { tool, path } => model.pending_edit(&tool, &path, cx),
+                    Subject::Edit { tool, path } => {
+                        let edit = model.pending_edit(&tool, &path, request.asker.as_ref(), cx);
+                        self.awaits_diff.set(edit.is_none() && request.asker.is_some());
+                        edit
+                    }
                     Subject::Command(_) => None,
                 },
                 Ask::Clarify(_) => None,
@@ -232,6 +246,42 @@ impl ComposerView {
             .into_any_element()
     }
 
+    /// Whose request it is, when a subagent asks: "Subagent 2 · its goal wants to run this".
+    fn asker_line(&self, request: &Request, palette: &Palette) -> Option<AnyElement> {
+        let asker = request.asker.as_ref()?;
+        let (who, goal, wants) = (asker.who(), asker.short_goal(), request.wants());
+        let whole = format!("{} {wants}", asker.label());
+        Some(
+            div()
+                .id("ask-asker")
+                .named(gpui_kit::Role::Label, whole)
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .mx(px(16.))
+                .mt(px(4.))
+                .min_w_0()
+                .text_size(text::XS.size())
+                .line_height(text::XS.line_height())
+                .text_color(palette.foreground.hsla().opacity(0.8))
+                .child(
+                    div().flex_shrink_0().child(
+                        icon(IconName::Bot)
+                            .with_size(KitSize::Size(px(14.)))
+                            .text_color(palette.icon_muted.hsla()),
+                    ),
+                )
+                .child(div().flex_shrink_0().font_weight(FontWeight::MEDIUM).child(who))
+                .when(!goal.is_empty(), |row| {
+                    row.child(div().flex_shrink_0().child("\u{b7}"))
+                        .child(div().min_w_0().truncate().child(goal))
+                })
+                .child(div().flex_shrink_0().child(wants))
+                .probe()
+                .into_any_element(),
+        )
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn approval_body(
         &self,
@@ -239,7 +289,7 @@ impl ComposerView {
         request: &Request,
         count: usize,
         responding: bool,
-        edit: Option<crate::thread::tools::ToolCard>,
+        edit: Option<PendingEdit>,
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -293,7 +343,8 @@ impl ComposerView {
                 .into_any_element()
             }
             Subject::Edit { tool, path } => {
-                let diff = edit.as_ref().and_then(|card| match &card.detail {
+                let cut = edit.as_ref().is_some_and(|edit| edit.cut);
+                let diff = edit.as_ref().and_then(|edit| match &edit.card.detail {
                     crate::thread::tools::Detail::Edit { diff, from_args, .. } => {
                         Some((diff.clone(), *from_args))
                     }
@@ -372,6 +423,16 @@ impl ComposerView {
                             )
                             .probe(),
                         )
+                        .when(cut, |col| {
+                            col.child(
+                                div()
+                                    .id("approval-diff-cut")
+                                    .text_size(text::XS.size())
+                                    .text_color(palette.warning_foreground.hsla())
+                                    .child(CUT_DIFF)
+                                    .probe(),
+                            )
+                        })
                     })
                     .probe()
                     .into_any_element()
@@ -541,6 +602,7 @@ impl ComposerView {
                 count,
                 palette,
             ))
+            .children(self.asker_line(request, palette))
             .child(detail)
             .children(warning)
             .children(note)
@@ -609,12 +671,14 @@ impl ComposerView {
                             .on_click(move |_, window, cx| {
                                 let id = yes_id.clone();
                                 yes_view.update(cx, |this, cx| {
-                                    this.answer_request(
-                                        &id,
-                                        Answer::Approval(Choice::Always),
-                                        window,
-                                        cx,
-                                    )
+                                    if this.takes(&id, cx) {
+                                        this.answer_request(
+                                            &id,
+                                            Answer::Approval(Choice::Always),
+                                            window,
+                                            cx,
+                                        )
+                                    }
                                 })
                             }),
                     ),
@@ -646,6 +710,9 @@ impl ComposerView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.takes(prompt_id, cx) {
+            return;
+        }
         match self.nav.pick(choice) {
             Reaction::Answer(answer) => self.answer_request(prompt_id, answer, window, cx),
             _ => cx.notify(),
@@ -790,7 +857,9 @@ impl ComposerView {
                     .on_click(move |_, window, cx| {
                         let (view, id) = (skip_view.clone(), skip_id.clone());
                         view.update(cx, |this, cx| {
-                            this.answer_request(&id, Answer::Text(String::new()), window, cx)
+                            if this.takes(&id, cx) {
+                                this.answer_request(&id, Answer::Text(String::new()), window, cx)
+                            }
                         })
                     }),
             )
@@ -824,6 +893,7 @@ impl ComposerView {
                 count,
                 palette,
             ))
+            .children(self.asker_line(request, palette))
             .child(
                 div()
                     .id("ask-body")
@@ -863,11 +933,45 @@ impl ComposerView {
 
     // --- keys and clicks ----------------------------------------------------------------------
 
+    /// Whether the request on screen appeared less than [`KEY_GUARD`] ago.
+    fn fresh(&self, cx: &Context<Self>) -> bool {
+        self.ask_shown_at.is_some_and(|at| {
+            cx.background_executor().now().saturating_duration_since(at) < KEY_GUARD
+        })
+    }
+
+    /// Whether a click (or Enter in the field) drawn for `prompt_id` is an answer to it: it is the
+    /// request on screen, and did not just take another one's place under the pointer (the second
+    /// click of a double click would answer another subagent's request).
+    fn takes(&self, prompt_id: &str, cx: &Context<Self>) -> bool {
+        self.ask_for.as_deref() == Some(prompt_id) && !(self.ask_replaced && self.fresh(cx))
+    }
+
+    /// Goes to the request `prompt_id` (its subagent's card was clicked): it is shown before the
+    /// others and has the keyboard. An answer that is being given is not taken away: then the panel
+    /// only gets the keyboard.
+    pub(super) fn show_ask(&mut self, prompt_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let answering = !self.answer_input.read(cx).value().trim().is_empty()
+            || !self.nav.picked.is_empty()
+            || self.nav.confirm_always;
+        if !answering {
+            self.model.update(cx, |m, cx| m.bring_ask(prompt_id, cx));
+        }
+        self.sync_ask(window, cx);
+        if self.ask_for.is_some() {
+            window.focus(&self.ask_focus, cx);
+        }
+    }
+
     /// A key pressed with the panel focused. True when it was the panel's.
     pub(super) fn ask_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(request) = self.model.read(cx).current_ask().cloned() else {
             return false;
         };
+        // The highlight and the picks are of the request on screen; another is not drawn yet.
+        if self.ask_for.as_ref() != Some(&request.prompt_id) {
+            self.sync_ask(window, cx);
+        }
         if self.model.read(cx).is_responding(&request.prompt_id) {
             // A key while the answer is on its way is the panel's too, and does nothing.
             return matches!(key, "enter" | "escape");
@@ -875,10 +979,9 @@ impl ComposerView {
         let typed = self.answer_input.read(cx).value().to_string();
         // A key pressed in the first moments of a request was meant for something else (the user
         // was typing when it appeared): it is the panel's, and answers nothing.
-        let fresh = self.ask_shown_at.is_some_and(|at| {
-            cx.background_executor().now().saturating_duration_since(at) < KEY_GUARD
-        });
-        if fresh {
+        // Who goes on typing (an answer whose subagent was stopped under it) starts the wait anew.
+        if self.fresh(cx) {
+            self.ask_shown_at = Some(cx.background_executor().now());
             return matches!(key, "enter" | "escape" | "space")
                 || super::ask::digit_index(key).is_some();
         }
@@ -927,6 +1030,7 @@ impl ComposerView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.ask_answered = Some(prompt_id.to_string());
         self.model
             .update(cx, |m, cx| m.answer(prompt_id, answer, cx));
     }
@@ -940,6 +1044,9 @@ impl ComposerView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.takes(prompt_id, cx) {
+            return;
+        }
         let multi = matches!(
             self.model.read(cx).current_ask().map(|r| &r.ask),
             Some(Ask::Clarify(q)) if q.multi_select
@@ -959,6 +1066,9 @@ impl ComposerView {
 
     /// The Send button, or Enter in the answer field: the typed text, else the picked choices.
     pub(super) fn send_field(&mut self, prompt_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.takes(prompt_id, cx) {
+            return;
+        }
         let Some(Ask::Clarify(question)) = self.model.read(cx).current_ask().map(|r| r.ask.clone())
         else {
             return;
@@ -981,7 +1091,19 @@ impl ComposerView {
             return;
         }
         let had_one = self.ask_for.is_some();
-        self.ask_shown_at = id.as_ref().map(|_| cx.background_executor().now());
+        let now = cx.background_executor().now();
+        // The user was writing an answer and its request went away unanswered (its subagent was
+        // stopped): what they type next is not the next request's answer.
+        let cut_off = had_one
+            && self.ask_for != self.ask_answered
+            && !self.answer_input.read(cx).value().trim().is_empty();
+        // Also when the panel was gone for a moment between the two.
+        self.ask_replaced = had_one
+            || self
+                .ask_closed_at
+                .is_some_and(|at| now.saturating_duration_since(at) < KEY_GUARD);
+        self.ask_closed_at = (had_one && id.is_none()).then_some(now);
+        self.ask_shown_at = id.as_ref().map(|_| now);
         self.ask_for = id;
         self.nav = current.as_ref().map(|r| Nav::start(&r.ask)).unwrap_or_default();
         self.answer_input
@@ -1012,7 +1134,7 @@ impl ComposerView {
                     || window.focused(cx).is_none();
                 if !typing && ours {
                     match &request.ask {
-                        Ask::Clarify(q) if q.choices.is_empty() => self
+                        Ask::Clarify(q) if q.choices.is_empty() && !cut_off => self
                             .answer_input
                             .update(cx, |input, cx| input.focus(window, cx)),
                         _ => window.focus(&self.ask_focus, cx),

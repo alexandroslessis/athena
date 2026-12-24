@@ -46,6 +46,7 @@ use crate::model::Backend;
 use crate::model::backend::{AttachmentSource, CommandAnswer, CompletionScope};
 use crate::model::models::ModelList;
 use crate::thread::ThreadModel;
+use crate::thread::model::PendingEdit;
 
 mod edit;
 
@@ -579,7 +580,23 @@ impl ComposerModel {
         self.asks.all().iter().collect()
     }
 
-    /// The request the panel shows: the oldest.
+    /// The thread this composer is under.
+    pub fn thread(&self) -> Option<&Entity<ThreadModel>> {
+        self.thread
+            .as_ref()
+            .filter(|_| matches!(self.target, Target::Thread(_)))
+    }
+
+    /// Shows the request `prompt_id` before the others (its subagent's card was clicked). The core
+    /// is told: only the request on screen runs out of time.
+    pub fn bring_ask(&mut self, prompt_id: &str, cx: &mut Context<Self>) {
+        if self.asks.bring(prompt_id) {
+            self.backend.bring_ask(prompt_id);
+            cx.notify();
+        }
+    }
+
+    /// The request the panel shows: the oldest, unless the user went to another.
     pub fn current_ask(&self) -> Option<&Request> {
         self.asks.all().first()
     }
@@ -590,18 +607,23 @@ impl ComposerModel {
     }
 
     /// The running edit call an approval of `tool` on `path` is about: its diff, from the open
-    /// thread's timeline (the core's request carries only `write_file <path>`).
+    /// thread's timeline (the core's request carries only `write_file <path>`). A subagent's edit is
+    /// looked for in what that subagent did, and nowhere else: two may write the same file.
     pub fn pending_edit(
         &self,
         tool: &str,
         path: &str,
+        asker: Option<&athena_core::Asker>,
         cx: &gpui_kit::App,
-    ) -> Option<crate::thread::tools::ToolCard> {
-        self.thread
-            .as_ref()?
-            .read(cx)
-            .pending_edit(tool, path)
-            .cloned()
+    ) -> Option<PendingEdit> {
+        let thread = self.thread.as_ref()?.read(cx);
+        match asker {
+            None => thread.pending_edit(tool, path).cloned().map(|card| PendingEdit {
+                card,
+                cut: false,
+            }),
+            Some(asker) => thread.pending_child_edit(asker, tool, path),
+        }
     }
 
     /// Whether the answer to `prompt_id` is on its way to the core.
@@ -610,7 +632,8 @@ impl ComposerModel {
     }
 
     /// Gives the composer the requests that arrived while its thread was not open (the app model
-    /// kept them): they queue in the order they came.
+    /// kept them): they queue in the order they came. The core hears which one is on screen: the user
+    /// may have gone to another one the last time ([`Self::bring_ask`]).
     pub fn seed_asks(&mut self, requests: Vec<Request>, cx: &mut Context<Self>) {
         let mut changed = false;
         for request in requests {
@@ -619,6 +642,9 @@ impl ComposerModel {
             }
         }
         if changed {
+            if let [first, _, ..] = self.asks.all() {
+                self.backend.bring_ask(&first.prompt_id);
+            }
             cx.notify();
         }
     }

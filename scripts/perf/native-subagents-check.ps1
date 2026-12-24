@@ -3,7 +3,9 @@
 # their scripts' lines while they run, open by themselves; a message reaches the second, Stop ends
 # the third and nothing else; the parent's model is given the summaries and nothing of what they
 # wrote on the way; each card closes with its subagent; and the reopened thread shows all three as
-# they were, from their files in the data folder.
+# they were, from their files in the data folder. A second turn gives work to two that each have a
+# question and a flagged command for the user (CP11.22, "please delegate two askers"): all four reach
+# the composer under their subagent's name, and each is given its answer.
 # Everything is ours: a synthetic data folder (target\native-subagents, seeded by the sidebar's
 # seed test), mock_llm.py on its own port (47904), our build in target\claude. The app drives the
 # turn itself (`--dev --dev-send`, crates/native/src/dev_send.rs) and prints what the cards show;
@@ -109,6 +111,24 @@ try {
   # 6. The parent's model had the summaries only.
   $reply = $lines | Where-Object { $_ -like 'dev-send: reply *' } | Select-Object -First 1
   if ($reply -notmatch 'DELEGATED statuses=completed\+interrupted answers=words\+told leaked=no') { Fail "the parent was given something else: $reply" }
+
+  # 7. Two that ask (CP11.22).
+  $env:ATHENA_HOME = $home_
+  $app = Start-Process -FilePath $Exe -PassThru -RedirectStandardError $err -ArgumentList @(
+    '--dev', '--dev-provider', "http://127.0.0.1:$port/v1", '--dev-send', '"please delegate two askers"',
+    '--dev-answer', 'once', '--quit-after', '150')
+  Remove-Item Env:ATHENA_HOME
+  if (-not $app.WaitForExit(170000)) { Stop-Process -Id $app.Id -Force; throw 'the app did not quit' }
+  $lines = @((Get-Content $err) | Where-Object { $_ -like 'dev-send:*' })
+  $lines | ForEach-Object { "  $_" }
+  $failure = $lines | Where-Object { $_ -like 'dev-send: failed*' }
+  if ($failure) { throw "$failure" }
+  foreach ($who in 'Subagent 1 ', 'Subagent 2 ') {
+    if (-not ($lines | Where-Object { $_ -like "dev-send: asked question by $who*Which colour*" })) { Fail "no question by $who" }
+    if (-not ($lines | Where-Object { $_ -like "dev-send: asked approval by $who*chmod 777*" })) { Fail "no approval by $who" }
+  }
+  $reply = $lines | Where-Object { $_ -like 'dev-send: reply *' } | Select-Object -First 1
+  if ($reply -notmatch 'ASKERS answered=2') { Fail "not both were answered: $reply" }
 } catch {
   Fail $_.Exception.Message
 } finally {

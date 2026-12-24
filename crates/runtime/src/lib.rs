@@ -1022,8 +1022,7 @@ impl Runtime {
         Arc::new(move || source.build(&provider, &model, context_length, &cwd, false))
     }
 
-    /// How a subagent's own tools are made: the session's kinds of tools, no memory and no one to
-    /// ask (`ChildBridge`).
+    /// How a subagent's own tools are made: the session's kinds of tools, no memory.
     fn child_tools(&self) -> delegate::ChildTools {
         let shell = self.config.shell.clone();
         let store = self.store.clone();
@@ -1032,7 +1031,7 @@ impl Runtime {
         let checkpoints = self.checkpoints.clone();
         let data_dir = self.config.data_dir.clone();
         let web = self.web.clone();
-        Arc::new(move |session_id, cwd, scratch_dir| {
+        Arc::new(move |session_id, cwd, scratch_dir, bridge| {
             SessionTools::new(SessionToolsConfig {
                 session_id: session_id.to_string(),
                 cwd: cwd.to_path_buf(),
@@ -1040,7 +1039,7 @@ impl Runtime {
                 data_dir: data_dir.clone(),
                 scratch_dir: scratch_dir.to_path_buf(),
                 shell: shell.clone(),
-                bridge: Arc::new(delegate::ChildBridge),
+                bridge,
                 todos: Vec::new(),
                 memory: None,
                 history: Some(store.clone()),
@@ -2571,6 +2570,7 @@ impl Runtime {
             supports_vision,
             base_prompt: self.child_base_prompt(open, context_length, budget),
             child_tools: self.child_tools(),
+            bridge: self.bridge.clone(),
             summarizer,
             mcp: self.mcp.clone(),
             subagents: self.subagents.clone(),

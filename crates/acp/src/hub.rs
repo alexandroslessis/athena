@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use athena_core::{Ask, CoreEvent, Listener, OpenQuestion, RetryEvent};
+use athena_core::{Ask, Asker, CoreEvent, Listener, OpenQuestion, RetryEvent};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
@@ -81,7 +81,7 @@ impl Hub {
 
 /// A question as the page's card payload (`approval.request` / `clarify.request`, and
 /// `session.resume`'s `prompts`).
-pub fn question_payload(prompt_id: &str, ask: &Ask) -> Value {
+pub fn question_payload(prompt_id: &str, ask: &Ask, asker: Option<&Asker>) -> Value {
     let mut payload = match ask {
         Ask::Approval {
             command,
@@ -104,6 +104,14 @@ pub fn question_payload(prompt_id: &str, ask: &Ask) -> Value {
     };
     payload["prompt_id"] = Value::String(prompt_id.to_string());
     payload["kind"] = Value::String(ask.kind().as_str().to_string());
+    // A subagent's question, by name (the thread's own agent has none).
+    if let Some(asker) = asker {
+        payload["asker"] = json!({
+            "subagent_id": asker.id,
+            "who": asker.who(),
+            "label": asker.label(),
+        });
+    }
     // The page answers a card only while its generation is the session's.
     payload["execution_generation"] = json!(crate::gateway::EXECUTION_GENERATION);
     payload
@@ -112,7 +120,7 @@ pub fn question_payload(prompt_id: &str, ask: &Ask) -> Value {
 /// A session's open questions as the page's card payloads.
 pub fn open_payloads(open: &[OpenQuestion]) -> Vec<Value> {
     open.iter()
-        .map(|q| question_payload(&q.prompt_id, &q.ask))
+        .map(|q| question_payload(&q.prompt_id, &q.ask, q.asker.as_ref()))
         .collect()
 }
 
@@ -211,6 +219,7 @@ impl Listener for Hub {
                 command,
                 description,
                 choices,
+                asker,
                 ..
             } => {
                 let ask = Ask::Approval {
@@ -218,13 +227,15 @@ impl Listener for Hub {
                     description: description.clone(),
                     choices: choices.clone(),
                 };
-                self.emit(id, "approval.request", question_payload(prompt_id, &ask))
+                let payload = question_payload(prompt_id, &ask, asker.as_ref());
+                self.emit(id, "approval.request", payload)
             }
             CoreEvent::ClarifyRequested {
                 prompt_id,
                 question,
                 choices,
                 multi_select,
+                asker,
                 ..
             } => {
                 let ask = Ask::Clarify {
@@ -232,7 +243,8 @@ impl Listener for Hub {
                     choices: choices.clone(),
                     multi_select: *multi_select,
                 };
-                self.emit(id, "clarify.request", question_payload(prompt_id, &ask))
+                let payload = question_payload(prompt_id, &ask, asker.as_ref());
+                self.emit(id, "clarify.request", payload)
             }
             CoreEvent::Settled {
                 prompt_id, kind, ..
@@ -330,6 +342,7 @@ mod tests {
             command: "rm -rf build".into(),
             description: "recursive delete".into(),
             choices: APPROVAL_CHOICES.to_vec(),
+            asker: None,
         };
         assert!(hub.deliver(&request));
         let frame = &frames(&mut page)[0];
@@ -367,8 +380,36 @@ mod tests {
             question: "Which?".into(),
             choices: vec![],
             multi_select: false,
+            asker: None,
         };
         assert!(!hub.deliver(&elsewhere));
+    }
+
+    /// CP11.22: a subagent's question goes to its thread's socket and says whose it is.
+    #[test]
+    fn a_subagents_question_names_it() {
+        let hub = Hub::default();
+        let (outbox, mut page) = mpsc::unbounded_channel();
+        hub.subscribe("s1", &outbox);
+        assert!(hub.deliver(&CoreEvent::ClarifyRequested {
+            session_id: "s1".into(),
+            prompt_id: "p1".into(),
+            question: "Which?".into(),
+            choices: vec![],
+            multi_select: false,
+            asker: Some(Asker {
+                id: "sa-1".into(),
+                call: Some("d1".into()),
+                index: 1,
+                of: 3,
+                goal: "Find the parser".into(),
+            }),
+        }));
+        let payload = &frames(&mut page)[0]["params"]["payload"];
+        assert_eq!(
+            payload["asker"],
+            json!({"subagent_id": "sa-1", "who": "Subagent 2", "label": "Subagent 2 \u{b7} Find the parser"})
+        );
     }
 
     #[test]

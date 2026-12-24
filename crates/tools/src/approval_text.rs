@@ -61,7 +61,7 @@ fn invisible(c: char) -> bool {
 /// `text` as one line, no control or invisible characters, at most `max` characters; a cut ends
 /// in an ellipsis and is made at a word boundary when there is one in the last quarter. The flag
 /// says it was cut.
-fn clip(text: &str, max: usize) -> (String, bool) {
+pub(crate) fn clip(text: &str, max: usize) -> (String, bool) {
     let clean: String = text
         .chars()
         .map(|c| if c.is_control() || invisible(c) { ' ' } else { c })

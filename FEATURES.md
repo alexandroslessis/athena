@@ -42,7 +42,11 @@ OpenAI-compatible endpoint (a local server such as Ollama, LM Studio or llama.cp
   next tool results) and **Stop** (the others and the turn go on). It closes when the subagent ends,
   its answer the last row. What each did is kept in the data folder (the newest 200 steps, long tool
   output cut) and deleted with its part of the thread, so a reopened thread shows the same; the
-  agent itself is still given the answers only. An approval request
+  agent itself is still given the answers only. A subagent's flagged commands, edits and questions
+  reach you in the thread's own drawer under its name ("Subagent 2 · its task wants to run this"),
+  one after another when several ask; its card says **Waiting for you** and a click there goes to its
+  request. It follows the thread's mode, also when that changes meanwhile, and what you allow it for
+  the session or always is allowed in the thread (CP11.22). An approval request
   reads as two short lines (the agent's own note on what the command does, from the new optional
   `description` argument of `terminal` and `run_script`, and "Flagged: ..." with the reason) and a
   "Details" toggle for the rest, whatever the mode (CP10.5).

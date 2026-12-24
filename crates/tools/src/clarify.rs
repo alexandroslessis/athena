@@ -17,9 +17,11 @@ pub struct ClarifyQuestion {
     pub multi_select: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClarifyRequest {
     pub questions: Vec<ClarifyQuestion>,
+    /// The subagent that asks; none: the thread's own agent.
+    pub asker: Option<crate::Asker>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -77,6 +79,7 @@ pub async fn clarify(tools: &SessionTools, args: Value) -> ToolOutput {
             &tools.session_id,
             ClarifyRequest {
                 questions: args.questions,
+                asker: None,
             },
         )
         .await;

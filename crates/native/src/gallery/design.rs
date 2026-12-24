@@ -923,6 +923,31 @@ mod tests {
         });
     }
 
+    /// CP11.22: the cards of the two subagents that ask say so under their line, and have no ring.
+    #[core::prelude::v1::test]
+    fn the_waiting_story_marks_the_subagents_that_ask() {
+        each_state(&crate::gallery::thread::THREAD_SUBAGENTS_WAITING, |_, layout, check, _, palette| {
+            let named = |prefix: &str| -> Vec<String> {
+                let entries = layout.dump().entries.iter();
+                entries
+                    .filter_map(|e| e.path.last().filter(|n| n.starts_with(prefix)).cloned())
+                    .collect()
+            };
+            let (heads, asks) = (named("subtask-head:"), named("subtask-asks:"));
+            assert_eq!((heads.len(), asks.len()), (3, 2));
+            assert_eq!(named("subtask-area:").len(), 2, "one of the two is closed");
+            for ask in &asks {
+                let part = |name: &str| ask.replace("subtask-asks", name);
+                check
+                    .inside(ask, &part("subtask"))
+                    .apart(ask, &part("subtask-head"))
+                    .text_color(ask, color(palette.warning_foreground));
+                let (line, title) = (layout.bounds(ask), layout.bounds(&part("subtask-title")));
+                assert!((line.left() - title.left()).as_f32().abs() < 1., "{ask}: under the goal");
+            }
+        });
+    }
+
     /// CP11.14: the row of a failed request that is tried again: the error on one line however long
     /// it is, the buttons beside it, all on the row's edge.
     #[core::prelude::v1::test]

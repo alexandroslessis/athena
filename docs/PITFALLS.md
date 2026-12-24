@@ -48,9 +48,11 @@ The editor agent (`crates/acp`, `athena-acp.exe`, [docs/acp/](acp/README.md)):
 - **PowerShell tables were padded to 4096 columns** (`Out-String -Width 4096`, there so long lines
   aren't cut): each line is `TrimEnd`ed in `run_powershell`. A command that doesn't parse (`&&` in
   Windows PowerShell 5.1) prints nothing on stdout; its CLIXML stderr is turned into the result.
-- **A subagent inherits its thread's mode** (`delegate.rs` `run_child` → `set_mode`); it can't
-  ask (`ChildBridge` denies), so in Manual or Plan what would ask is refused. Without this, Plan
-  mode was escaped by delegating.
+- **A subagent has its thread's mode, not a copy of it** (`SessionTools::following`: one cell for the
+  mode, one set of "for this session" answers, the thread's reviewer). Give a child a mode of its own
+  and Plan or Manual is escaped by delegating, or by switching to it while a child runs. After the
+  reviewer's yes the mode is looked at again (`reviewer_decides`): it may have changed meanwhile, and
+  Accept edits asks about a flagged command as Manual and Plan do.
 - **Plan mode's `.athena/plans/` exception compares resolved, `..`-free paths** (`lexical`,
   `is_within` in `tools/src/lib.rs`): a substring check let `.athena/plans/../../src/x` through.
 - **Cards in Manual / Plan offer "Allow once" and "Deny" only** (`CommandApproval::once_only`,
@@ -1767,6 +1769,17 @@ The editor agent (`crates/acp`, `athena-acp.exe`, [docs/acp/](acp/README.md)):
   card takes it with the first `subagent.start` (`renamed_call`).
 - **A closed card has no rows.** Its log goes on growing without a draw; what needs rows (copying, the
   finished state) reads the log.
+- **A request may come before the step it is about** (CP11.22): steps go out in batches, a question at
+  once. The drawer looks a child's edit up in that child's log and draws again when the batch comes
+  (`awaits_diff`); it never falls back to another card with the same path.
+- **An answer belongs to the request it was drawn for** (`ComposerView::takes`). With several children
+  asking, the next request takes the answered one's place under the pointer: clicks wait
+  `KEY_GUARD` after such a change, as keys do after any. So they do when the panel closed and opened
+  again within that time (one subagent, its next command).
+- **A child's log is not the whole change** (`ToolStep::cut`): long arguments are shortened, so the count
+  of hidden lines under an approval's diff would be too small. The panel says so (`CUT_DIFF`).
+- **Do not count an approval's time from when it was asked.** Several wait behind each other; the clock is
+  the core's (`Questions::first_for`), not the tool's, because only the core knows which one is first.
 - **The step's own numbers are not row keys**: `Change::Drop` gives a number to the next step.
 
 ## Shared messages (`Conversation(Vec<Arc<Message>>)`)

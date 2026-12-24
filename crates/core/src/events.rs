@@ -19,6 +19,7 @@ use std::sync::{Arc, Mutex};
 use athena_runtime::{ProcessNotice, TurnStatus};
 use athena_agent::retry::RetryEvent;
 use athena_agent::subagent_log::SubagentSteps;
+use athena_tools::Asker;
 use serde_json::Value;
 use tokio::sync::mpsc;
 
@@ -165,13 +166,15 @@ pub enum CoreEvent {
     TitleChanged { session_id: String, title: String },
     /// A flagged command waits for the user: answer with `Core::answer_approval`. `choices` are
     /// the answers offered, in order (`once`, `session`, `always`, `deny`; Manual and Plan offer
-    /// `once` and `deny` only).
+    /// `once` and `deny` only). `asker`: the subagent that wants to run it (none: the thread's
+    /// own agent).
     ApprovalRequested {
         session_id: String,
         prompt_id: String,
         command: String,
         description: String,
         choices: Vec<&'static str>,
+        asker: Option<Asker>,
     },
     /// The agent asks a question: answer with `Core::answer_clarify`.
     ClarifyRequested {
@@ -180,6 +183,7 @@ pub enum CoreEvent {
         question: String,
         choices: Vec<String>,
         multi_select: bool,
+        asker: Option<Asker>,
     },
     /// A question was answered or dropped (its turn was stopped): its card closes.
     Settled {

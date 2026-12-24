@@ -4,16 +4,26 @@
 //! (`Core::answer_approval` / `Core::answer_clarify`), then `Settled` closes its card. A question no
 //! front end shows is answered "no answer" at once: an approval is denied when
 //! nobody answers.
+//!
+//! A subagent's questions are its thread's (CP11.22): they come with the thread's session id and an
+//! [`Asker`] that names the subagent. Several can be open at once; each has its own id and its own
+//! waiting call, so an answer goes to the one it was given for whatever the order.
+//!
+//! **An approval waits [`APPROVAL_TIMEOUT`], counted while it is the first of its thread's.** A front
+//! end shows them one after another, so a time counted from the asking would run out for a request the
+//! user has not seen. [`Questions::bring`] tells the core that the user went to another one first.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use athena_runtime::{ClarifyOutcome, ClarifyRequest, ProcessNotice};
 use athena_tools::UserBridge;
-use athena_tools::approval::{ApprovalChoice, CommandApproval};
-use athena_tools::{ClarifyAnswer, ClarifyResponse};
-use tokio::sync::oneshot;
+use athena_tools::approval::{APPROVAL_TIMEOUT, ApprovalChoice, CommandApproval};
+use athena_tools::{Asker, ClarifyAnswer, ClarifyResponse};
+use tokio::sync::{oneshot, watch};
+use tokio::time::Instant;
 
 use crate::events::{CoreEvent, EventBus, QuestionKind};
 
@@ -45,7 +55,7 @@ impl Ask {
         }
     }
 
-    fn event(&self, session_id: &str, prompt_id: &str) -> CoreEvent {
+    fn event(&self, session_id: &str, prompt_id: &str, asker: Option<Asker>) -> CoreEvent {
         let (session_id, prompt_id) = (session_id.to_string(), prompt_id.to_string());
         match self.clone() {
             Ask::Approval {
@@ -58,6 +68,7 @@ impl Ask {
                 command,
                 description,
                 choices,
+                asker,
             },
             Ask::Clarify {
                 question,
@@ -69,6 +80,7 @@ impl Ask {
                 question,
                 choices,
                 multi_select,
+                asker,
             },
         }
     }
@@ -80,18 +92,34 @@ pub struct OpenQuestion {
     pub prompt_id: String,
     pub session_id: String,
     pub ask: Ask,
+    /// The subagent that asks; none: the thread's own agent.
+    pub asker: Option<Asker>,
 }
 
 struct Pending {
     session_id: String,
     ask: Ask,
+    asker: Option<Asker>,
+    /// Its place among its session's questions: the smallest is the first.
+    place: i64,
     reply: oneshot::Sender<String>,
+}
+
+/// Why a question got no answer.
+#[derive(Debug, PartialEq, Eq)]
+enum Silence {
+    /// No front end shows the session, or the question was dropped.
+    Dropped,
+    /// The user had it in front of them for as long as it waits.
+    TimedOut,
 }
 
 /// The open questions by prompt id, and the bus they are shown on.
 pub struct Questions {
     events: Arc<EventBus>,
     pending: Mutex<HashMap<String, Pending>>,
+    /// Told whenever another question may have become a session's first.
+    moved: watch::Sender<()>,
 }
 
 impl Questions {
@@ -99,6 +127,7 @@ impl Questions {
         Self {
             events,
             pending: Mutex::default(),
+            moved: watch::Sender::default(),
         }
     }
 
@@ -106,37 +135,103 @@ impl Questions {
         self.pending.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Shows a question and waits for the answer; `None` when no front end shows the session or
-    /// the question was dropped.
-    async fn ask(&self, session_id: &str, ask: Ask) -> Option<String> {
+    /// Shows a question and waits for the answer, for `limit` once it is the session's first
+    /// (`None`: for as long as it takes).
+    async fn ask(
+        &self,
+        session_id: &str,
+        ask: Ask,
+        asker: Option<Asker>,
+        limit: Option<Duration>,
+    ) -> Result<String, Silence> {
         let prompt_id = uuid::Uuid::new_v4().to_string();
-        let event = ask.event(session_id, &prompt_id);
+        let event = ask.event(session_id, &prompt_id, asker.clone());
         let (reply, answer) = oneshot::channel();
-        self.pending().insert(
-            prompt_id.clone(),
-            Pending {
-                session_id: session_id.to_string(),
-                ask,
-                reply,
-            },
-        );
+        {
+            let mut pending = self.pending();
+            let last = places(&pending, session_id).max();
+            pending.insert(
+                prompt_id.clone(),
+                Pending {
+                    session_id: session_id.to_string(),
+                    ask,
+                    asker,
+                    place: last.map_or(0, |last| last + 1),
+                    reply,
+                },
+            );
+        }
         if !self.events.publish(event) {
-            self.pending().remove(&prompt_id);
-            return None;
+            self.take(&prompt_id);
+            return Err(Silence::Dropped);
         }
         // The turn may stop waiting without `Core::stop` (its cancel token drops the tool call, an
         // editor closes the thread): the card closes then, instead of staying open for good.
-        let _asking = Asking {
+        let asking = Asking {
             questions: self,
             prompt_id,
         };
-        answer.await.ok()
+        tokio::select! {
+            biased;
+            answer = answer => answer.map_err(|_| Silence::Dropped),
+            () = self.first_for(&asking.prompt_id, limit) => Err(Silence::TimedOut),
+        }
+    }
+
+    /// Ends when the question has been the first of its session's for `limit`, without a break.
+    async fn first_for(&self, prompt_id: &str, limit: Option<Duration>) {
+        let Some(limit) = limit else {
+            return std::future::pending().await;
+        };
+        let mut moved = self.moved.subscribe();
+        let mut since: Option<Instant> = None;
+        loop {
+            moved.borrow_and_update();
+            since = self
+                .is_first(prompt_id)
+                .then(|| since.unwrap_or_else(Instant::now));
+            let over = since.map(|since| since + limit);
+            tokio::select! {
+                () = tokio::time::sleep_until(over.unwrap_or_else(Instant::now)), if over.is_some() => return,
+                _ = moved.changed() => {}
+            }
+        }
+    }
+
+    fn is_first(&self, prompt_id: &str) -> bool {
+        let pending = self.pending();
+        pending.get(prompt_id).is_some_and(|question| {
+            places(&pending, &question.session_id).all(|place| place >= question.place)
+        })
+    }
+
+    /// The user went to this question: it is its session's first now.
+    pub fn bring(&self, prompt_id: &str) {
+        {
+            let mut pending = self.pending();
+            let Some(session) = pending.get(prompt_id).map(|p| p.session_id.clone()) else {
+                return;
+            };
+            let first = places(&pending, &session).min().unwrap_or_default();
+            if let Some(question) = pending.get_mut(prompt_id)
+                && question.place != first
+            {
+                question.place = first - 1;
+            }
+        }
+        self.moved.send_replace(());
+    }
+
+    /// Takes a question out of the open ones; the next of its session's may be the first then.
+    fn take(&self, prompt_id: &str) -> Option<Pending> {
+        let taken = self.pending().remove(prompt_id);
+        self.moved.send_replace(());
+        taken
     }
 
     /// Drops a question nobody waits for any more, if it is still open, and closes its card.
     fn abandon(&self, prompt_id: &str) {
-        let pending = self.pending().remove(prompt_id);
-        if let Some(pending) = pending {
+        if let Some(pending) = self.take(prompt_id) {
             self.events.publish(CoreEvent::Settled {
                 session_id: pending.session_id,
                 prompt_id: prompt_id.to_string(),
@@ -149,7 +244,7 @@ impl Questions {
     /// `always`, anything else denies) or a clarify answer (choices joined with commas for a
     /// multi-select; empty skips). `false` when it is no longer open.
     pub fn answer(&self, prompt_id: &str, answer: String) -> bool {
-        let Some(pending) = self.pending().remove(prompt_id) else {
+        let Some(pending) = self.take(prompt_id) else {
             return false;
         };
         self.events.publish(CoreEvent::Settled {
@@ -175,6 +270,7 @@ impl Questions {
                 .filter_map(|id| pending.remove(&id).map(|p| (id, p.ask.kind())))
                 .collect()
         };
+        self.moved.send_replace(());
         for (prompt_id, kind) in dropped {
             self.events.publish(CoreEvent::Settled {
                 session_id: session_id.to_string(),
@@ -184,15 +280,20 @@ impl Questions {
         }
     }
 
-    /// A session's open questions (in no particular order).
+    /// A session's open questions, the first one first.
     pub fn open(&self, session_id: &str) -> Vec<OpenQuestion> {
-        self.pending()
+        let pending = self.pending();
+        let mut open: Vec<_> = pending
             .iter()
             .filter(|(_, p)| p.session_id == session_id)
+            .collect();
+        open.sort_by_key(|(_, p)| p.place);
+        open.into_iter()
             .map(|(prompt_id, p)| OpenQuestion {
                 prompt_id: prompt_id.clone(),
                 session_id: p.session_id.clone(),
                 ask: p.ask.clone(),
+                asker: p.asker.clone(),
             })
             .collect()
     }
@@ -201,6 +302,17 @@ impl Questions {
     pub fn is_waiting(&self, session_id: &str) -> bool {
         self.pending().values().any(|p| p.session_id == session_id)
     }
+}
+
+/// The places of a session's open questions.
+fn places<'a>(
+    pending: &'a HashMap<String, Pending>,
+    session_id: &'a str,
+) -> impl Iterator<Item = i64> + 'a {
+    pending
+        .values()
+        .filter(move |p| p.session_id == session_id)
+        .map(|p| p.place)
 }
 
 /// A question being waited for; dropping it (answered, or the waiting future dropped) leaves no
@@ -233,7 +345,8 @@ impl UserBridge for CoreBridge {
                 choices: question.choices,
                 multi_select: question.multi_select,
             };
-            let Some(answer) = self.questions.ask(session_id, ask).await else {
+            let asker = request.asker.clone();
+            let Ok(answer) = self.questions.ask(session_id, ask, asker, None).await else {
                 return if responses.is_empty() {
                     ClarifyOutcome::Undelivered
                 } else {
@@ -277,8 +390,15 @@ impl UserBridge for CoreBridge {
             description: request.description,
             choices,
         };
-        // No front end to ask (or the card was dropped): deny.
-        choice(self.questions.ask(session_id, ask).await.as_deref())
+        let asked = self
+            .questions
+            .ask(session_id, ask, request.asker, Some(APPROVAL_TIMEOUT));
+        match asked.await {
+            Ok(answer) => choice(Some(&answer)),
+            // No front end to ask (or the card was dropped): deny.
+            Err(Silence::Dropped) => ApprovalChoice::Deny,
+            Err(Silence::TimedOut) => ApprovalChoice::TimedOut,
+        }
     }
 
     fn review_finished(&self, session_id: &str, actions: Vec<String>, requested: bool) {
@@ -309,7 +429,7 @@ pub fn choice_text(choice: ApprovalChoice) -> &'static str {
         ApprovalChoice::Once => "once",
         ApprovalChoice::Session => "session",
         ApprovalChoice::Always => "always",
-        ApprovalChoice::Deny => "deny",
+        ApprovalChoice::Deny | ApprovalChoice::TimedOut => "deny",
     }
 }
 
@@ -362,6 +482,7 @@ mod tests {
                             command: "rm -rf build".into(),
                             description: "recursive delete".into(),
                             once_only: false,
+                            asker: None,
                         },
                     )
                     .await
@@ -411,6 +532,7 @@ mod tests {
                             command: "x".into(),
                             description: "y".into(),
                             once_only: true,
+                            asker: None,
                         },
                     )
                     .await
@@ -437,6 +559,176 @@ mod tests {
         );
     }
 
+    /// CP11.22: two subagents of one thread ask at once. Each request names its own, and an answer
+    /// reaches the call it was given for, the last asked first.
+    #[tokio::test]
+    async fn two_subagents_requests_get_their_own_answers() {
+        let (bridge, page) = bridge(vec!["s1"]);
+        let ask = |index: usize| {
+            let bridge = bridge.clone();
+            tokio::spawn(async move {
+                let asker = Asker {
+                    id: format!("sa-{index}"),
+                    call: Some("d1".into()),
+                    index,
+                    of: 2,
+                    goal: "g".into(),
+                };
+                bridge
+                    .approve_command(
+                        "s1",
+                        CommandApproval {
+                            command: format!("rm -rf b{index}"),
+                            description: "recursive delete".into(),
+                            once_only: false,
+                            asker: Some(asker),
+                        },
+                    )
+                    .await
+            })
+        };
+        let (first, second) = (ask(0), ask(1));
+        while bridge.questions.open("s1").len() < 2 {
+            tokio::task::yield_now().await;
+        }
+        let mut open = bridge.questions.open("s1");
+        open.sort_by_key(|q| q.asker.as_ref().unwrap().index);
+        for (index, question) in open.iter().enumerate() {
+            let Ask::Approval { command, .. } = &question.ask else {
+                panic!("an approval")
+            };
+            assert_eq!(*command, format!("rm -rf b{index}"));
+        }
+        // What the front ends are told names them too.
+        let named = shown(&page);
+        assert!(named.iter().all(|event| matches!(
+            event,
+            CoreEvent::ApprovalRequested { command, asker: Some(asker), .. }
+                if *command == format!("rm -rf b{}", asker.index)
+        )));
+        assert!(bridge.questions.answer(&open[1].prompt_id, "deny".into()));
+        assert!(matches!(second.await.unwrap(), ApprovalChoice::Deny));
+        assert!(!first.is_finished());
+        assert!(bridge.questions.answer(&open[0].prompt_id, "once".into()));
+        assert!(matches!(first.await.unwrap(), ApprovalChoice::Once));
+        assert!(!bridge.questions.is_waiting("s1"));
+    }
+
+    /// An approval `name` of `s1`, asked on a task of its own.
+    async fn asked(bridge: &Arc<CoreBridge>, name: &str) -> tokio::task::JoinHandle<ApprovalChoice> {
+        let request = CommandApproval {
+            command: name.into(),
+            description: "y".into(),
+            once_only: false,
+            asker: None,
+        };
+        let (task, before) = (bridge.clone(), bridge.questions.open("s1").len());
+        let asking = tokio::spawn(async move { task.approve_command("s1", request).await });
+        while bridge.questions.open("s1").len() == before {
+            tokio::task::yield_now().await;
+        }
+        asking
+    }
+
+    /// The commands that wait, in order, and the first one's prompt id.
+    fn line(bridge: &CoreBridge) -> Vec<(String, String)> {
+        let open = bridge.questions.open("s1");
+        open.into_iter()
+            .map(|q| match q.ask {
+                Ask::Approval { command, .. } => (command, q.prompt_id),
+                Ask::Clarify { question, .. } => (question, q.prompt_id),
+            })
+            .collect()
+    }
+
+    fn names(bridge: &CoreBridge) -> Vec<String> {
+        line(bridge).into_iter().map(|(name, _)| name).collect()
+    }
+
+    const SECOND: Duration = Duration::from_secs(1);
+
+    /// CP11.22: several subagents ask at once and the drawer shows one after another. A request's
+    /// time runs only while it is the first, so none is refused that the user has not seen.
+    #[tokio::test(start_paused = true)]
+    async fn a_request_runs_out_of_time_only_while_it_is_the_first() {
+        let (bridge, page) = bridge(vec!["s1", "s2"]);
+        let first = asked(&bridge, "a").await;
+        let second = asked(&bridge, "b").await;
+        let third = asked(&bridge, "c").await;
+        tokio::time::sleep(APPROVAL_TIMEOUT - SECOND).await;
+        assert_eq!(names(&bridge), ["a", "b", "c"]);
+        shown(&page);
+        tokio::time::sleep(2 * SECOND).await;
+        assert_eq!(first.await.unwrap(), ApprovalChoice::TimedOut);
+        assert!(matches!(shown(&page)[..], [CoreEvent::Settled { .. }]), "its card closes");
+        // The second has all of its time from here; the user answers it at the last moment.
+        tokio::time::sleep(APPROVAL_TIMEOUT - 2 * SECOND).await;
+        assert_eq!(names(&bridge), ["b", "c"]);
+        assert!(bridge.questions.answer(&line(&bridge)[0].1, "once".into()));
+        assert_eq!(second.await.unwrap(), ApprovalChoice::Once);
+        tokio::time::sleep(APPROVAL_TIMEOUT - SECOND).await;
+        assert_eq!(names(&bridge), ["c"]);
+        tokio::time::sleep(2 * SECOND).await;
+        assert_eq!(third.await.unwrap(), ApprovalChoice::TimedOut);
+        assert!(!bridge.questions.is_waiting("s1"));
+    }
+
+    /// The user goes to another request first: that one's time runs, the others' stands.
+    #[tokio::test(start_paused = true)]
+    async fn the_request_the_user_went_to_is_the_first() {
+        let (bridge, _page) = bridge(vec!["s1"]);
+        let mut waiting = Vec::new();
+        for name in ["a", "b", "c"] {
+            waiting.push(asked(&bridge, name).await);
+        }
+        tokio::time::sleep(APPROVAL_TIMEOUT - SECOND).await;
+        bridge.questions.bring(&line(&bridge)[2].1);
+        bridge.questions.bring("gone");
+        assert_eq!(names(&bridge), ["c", "a", "b"]);
+        // What comes later is behind them all.
+        waiting.push(asked(&bridge, "d").await);
+        tokio::time::sleep(APPROVAL_TIMEOUT - SECOND).await;
+        assert_eq!(names(&bridge), ["c", "a", "b", "d"], "the time \"a\" had used is given back");
+        tokio::time::sleep(2 * SECOND).await;
+        assert_eq!(waiting.remove(2).await.unwrap(), ApprovalChoice::TimedOut);
+        assert_eq!(names(&bridge), ["a", "b", "d"]);
+        tokio::time::sleep(APPROVAL_TIMEOUT - 3 * SECOND).await;
+        assert_eq!(names(&bridge), ["a", "b", "d"]);
+    }
+
+    /// A question waits for as long as it takes, and an approval behind it with it.
+    #[tokio::test(start_paused = true)]
+    async fn an_approval_behind_a_question_keeps_its_time() {
+        let (bridge, _page) = bridge(vec!["s1"]);
+        let asking = {
+            let bridge = bridge.clone();
+            tokio::spawn(async move {
+                let question = athena_runtime::ClarifyQuestion {
+                    question: "q".into(),
+                    choices: vec![],
+                    multi_select: false,
+                };
+                let request = ClarifyRequest {
+                    questions: vec![question],
+                    asker: None,
+                };
+                bridge.clarify("s1", request).await
+            })
+        };
+        while !bridge.questions.is_waiting("s1") {
+            tokio::task::yield_now().await;
+        }
+        let behind = asked(&bridge, "a").await;
+        tokio::time::sleep(20 * APPROVAL_TIMEOUT).await;
+        assert_eq!(names(&bridge), ["q", "a"]);
+        assert!(bridge.questions.answer(&line(&bridge)[0].1, "yes".into()));
+        assert!(matches!(asking.await.unwrap(), ClarifyOutcome::Submitted(_)));
+        tokio::time::sleep(APPROVAL_TIMEOUT - SECOND).await;
+        assert_eq!(names(&bridge), ["a"]);
+        tokio::time::sleep(2 * SECOND).await;
+        assert_eq!(behind.await.unwrap(), ApprovalChoice::TimedOut);
+    }
+
     #[tokio::test]
     async fn a_question_its_turn_stopped_waiting_for_closes() {
         let (bridge, page) = bridge(vec!["s1"]);
@@ -450,6 +742,7 @@ mod tests {
                             command: "x".into(),
                             description: "y".into(),
                             once_only: false,
+                            asker: None,
                         },
                     )
                     .await
@@ -486,6 +779,7 @@ mod tests {
                                 choices: vec!["a".into(), "b".into()],
                                 multi_select: true,
                             }],
+                            asker: None,
                         },
                     )
                     .await
@@ -514,6 +808,7 @@ mod tests {
             command: "x".into(),
             description: "y".into(),
             once_only: false,
+            asker: None,
         };
         assert!(matches!(
             bridge.approve_command("none", request).await,
@@ -528,6 +823,7 @@ mod tests {
                         choices: vec![],
                         multi_select: false,
                     }],
+                    asker: None,
                 },
             )
             .await;

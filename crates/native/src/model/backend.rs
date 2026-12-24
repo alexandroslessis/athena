@@ -462,6 +462,8 @@ pub trait Backend: Send + Sync + 'static {
     fn answer(&self, _prompt_id: &str, _answer: &Answer) -> Result<bool, String> {
         Err("Answering is not available here.".to_string())
     }
+    /// The user went to this request before the others of its thread (`Core::bring_question`).
+    fn bring_ask(&self, _prompt_id: &str) {}
     /// The right panel's diff: a Git-style patch of every changed file of `request.scope` in the
     /// thread's folder (CP6.1). Runs `git`, so it blocks.
     fn diff(&self, _request: &DiffRequest) -> Result<DiffData, String> {
@@ -2316,6 +2318,10 @@ impl Backend for CoreBackend {
             Answer::Text(text) => self.core.answer_clarify(prompt_id, text.clone()),
         })
     }
+
+    fn bring_ask(&self, prompt_id: &str) {
+        self.core.bring_question(prompt_id);
+    }
 }
 
 /// Fake data in memory. Edits change the list as the core's would and are recorded; a failure can
@@ -2411,6 +2417,8 @@ pub enum ComposerOp {
     },
     Stop(String),
     RetryNow(String),
+    /// The user went to this request before the others.
+    BringAsk(String),
     /// A subagent's card: Stop, and a message.
     StopSubagent { session: String, id: String },
     MessageSubagent {
@@ -4204,6 +4212,10 @@ impl Backend for FixtureBackend {
 
     fn settings(&self) -> Option<Arc<dyn SettingsApi>> {
         Some(self.settings.clone())
+    }
+
+    fn bring_ask(&self, prompt_id: &str) {
+        self.log_composer(ComposerOp::BringAsk(prompt_id.to_string()));
     }
 
     fn answer(&self, prompt_id: &str, answer: &Answer) -> Result<bool, String> {

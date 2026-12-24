@@ -204,15 +204,23 @@ class Handler(BaseHTTPRequestHandler):
             words(f"ANSWER {child} heard={'yes' if heard else 'no'}", seconds=1.0)
             chunk({}, "stop")
             return end()
+        # "please delegate two askers" (CP11.22): the two do what "please ask" says below, so each has
+        # a question and a flagged command for the user.
         if asked and "please delegate" in asked:
+            goals = (["please ask as the first", "please ask as the second"] if "askers" in asked
+                     else [f"mock child {kind}" for kind in ("words", "told", "stopped")])
             chunk({"tool_calls": [{
                 "index": 0, "id": f"call_{REQUESTS}", "type": "function",
-                "function": {"name": "delegate_task", "arguments": json.dumps({"tasks": [
-                    {"goal": f"mock child {kind}"} for kind in ("words", "told", "stopped")]})}}]})
+                "function": {"name": "delegate_task", "arguments": json.dumps(
+                    {"tasks": [{"goal": goal} for goal in goals]})}}]})
             chunk({}, "tool_calls")
             return end()
         if last.get("role") == "tool" and "please delegate" in told:
             given = " ".join(text_of(m) for m in messages if m.get("role") == "tool")
+            if "askers" in told:
+                words(f"ASKERS answered={given.count('ANSWERS colour=blue command=ran')}")
+                chunk({}, "stop")
+                return end()
             statuses = [word for word in ("completed", "interrupted", "failed") if f'"{word}"' in given]
             answers = [kind for kind in ("words", "told") if f"ANSWER {kind}" in given]
             inner = ("The task is", "CHILD-WORKING on words", "CHILD-WORKING on told", "tick 4")

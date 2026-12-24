@@ -111,6 +111,7 @@ pub use edit_prompt::{EditEffects, Edited, SentWith, StayingFile, WhyStays};
 pub use events::{CoreEvent, EventBus, Listener, QuestionKind};
 pub use lock::{AppLock, LockError};
 pub use athena_agent::retry::RetryEvent;
+pub use athena_tools::Asker;
 pub use questions::{APPROVAL_CHOICES, Ask, OpenQuestion};
 pub use sessions::{Branch, BranchError, BranchPoint, BranchRequest, NewSession, SessionSummary};
 pub use turns::{
@@ -330,6 +331,12 @@ impl Core {
     /// approval's `once` / `session` / `always`, anything else denies).
     pub fn answer(&self, prompt_id: &str, answer: String) -> bool {
         self.questions.answer(prompt_id, answer)
+    }
+
+    /// The user went to this question before the others of its session (a subagent's card was
+    /// clicked): its time to be answered runs now, and theirs stands ([`questions`]).
+    pub fn bring_question(&self, prompt_id: &str) {
+        self.questions.bring(prompt_id);
     }
 
     /// A session's open questions, for a front end that (re)opens it.

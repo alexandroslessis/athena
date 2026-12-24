@@ -137,6 +137,7 @@ impl Rig {
             command: "rm -rf build".into(),
             description: "recursive delete".into(),
             choices: vec!["once", "deny"],
+            asker: None,
         });
         self.settle();
     }

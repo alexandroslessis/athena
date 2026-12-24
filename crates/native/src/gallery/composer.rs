@@ -675,6 +675,15 @@ const ASK_STATES: [State; 9] = [
     at_rest("hidden-chars"),
 ];
 
+/// CP11.22: a subagent's command, its question, the first of three that ask at once, and a change
+/// its log does not hold whole.
+const SUBAGENT_ASK_STATES: [State; 4] = [
+    at_rest("subagent-approval"),
+    at_rest("subagent-question"),
+    at_rest("subagents-several"),
+    at_rest("subagent-edit-cut"),
+];
+
 const EDIT_PATH: &str = "crates/native/src/thread/composer/view.rs";
 
 /// CP10.5: the approval's short template. A script stopped for several reasons on a session that
@@ -704,6 +713,26 @@ fn long_reason() -> String {
     )
 }
 
+/// The request `event` as the subagent `index` of `of` asks it.
+fn asked_by(
+    index: usize,
+    of: usize,
+    goal: &str,
+    mut event: athena_core::CoreEvent,
+) -> athena_core::CoreEvent {
+    use athena_core::CoreEvent::{ApprovalRequested, ClarifyRequested};
+    if let ApprovalRequested { asker, .. } | ClarifyRequested { asker, .. } = &mut event {
+        *asker = Some(athena_core::Asker {
+            id: format!("sa-{index}"),
+            call: Some("d".into()),
+            index,
+            of,
+            goal: goal.into(),
+        });
+    }
+    event
+}
+
 fn asks_for(name: &str) -> Vec<athena_core::CoreEvent> {
     use athena_core::CoreEvent::{ApprovalRequested, ClarifyRequested};
     let approval = |id: &str, command: &str, reason: &str, choices: Vec<&'static str>| {
@@ -713,6 +742,7 @@ fn asks_for(name: &str) -> Vec<athena_core::CoreEvent> {
             command: command.into(),
             description: reason.into(),
             choices,
+            asker: None,
         }
     };
     let all = vec!["once", "session", "always", "deny"];
@@ -762,6 +792,7 @@ fn asks_for(name: &str) -> Vec<athena_core::CoreEvent> {
                 "Whatever the other crates use".into(),
             ],
             multi_select: false,
+            asker: None,
         }],
         "question-text" => vec![ClarifyRequested {
             session_id: "t1".into(),
@@ -769,7 +800,44 @@ fn asks_for(name: &str) -> Vec<athena_core::CoreEvent> {
             question: "What should the new branch be called?".into(),
             choices: vec![],
             multi_select: false,
+            asker: None,
         }],
+        "subagent-approval" => vec![asked_by(
+            0,
+            1,
+            "Clean the build folders and build again",
+            approval("p1", "rm -rf target/debug && cargo build", "recursive delete", all),
+        )],
+        "subagent-question" => vec![asked_by(
+            1,
+            3,
+            "Move the parser's tests to the new runner, one module at a time, and say which of \
+             them needed a change to pass",
+            ClarifyRequested {
+                session_id: "t1".into(),
+                prompt_id: "q1".into(),
+                question: "Two tests read the network. Leave them out?".into(),
+                choices: vec!["Leave them out".into(), "Mark them as ignored".into()],
+                multi_select: false,
+                asker: None,
+            },
+        )],
+        "subagents-several" => vec![
+            asked_by(
+                1,
+                3,
+                "Publish the fixed branch",
+                approval("p1", "git push --force origin fix/parser", "force push", all.clone()),
+            ),
+            asked_by(0, 3, "Clean up", approval("p2", "rm -rf dist", "recursive delete", all.clone())),
+            asked_by(2, 3, "Set it up", approval("p3", "chmod 777 x.sh", "chmod 777", all)),
+        ],
+        "subagent-edit-cut" => vec![asked_by(
+            0,
+            1,
+            "Write the table of names",
+            approval("p1", &format!("write_file {EDIT_PATH}"), "file edit", vec!["once", "deny"]),
+        )],
         "queued-second" => vec![
             approval("p1", "git push --force origin main", "force push", all),
             approval(
@@ -786,6 +854,48 @@ fn asks_for(name: &str) -> Vec<athena_core::CoreEvent> {
             all,
         )],
     }
+}
+
+/// A subagent writes more than its log keeps: the approval's diff is not the whole change.
+fn subagent_writes() -> [athena_core::CoreEvent; 4] {
+    use athena_core::CoreEvent;
+    use athena_core::delegation::{Change, Step, SubagentSteps, ToolStep};
+    let names: Vec<String> = (1..40).map(|n| format!("pub const NAME_{n}: u32 = {n};")).collect();
+    let write = ToolStep {
+        call: "w".into(),
+        name: "write_file".into(),
+        args: serde_json::json!({"path": EDIT_PATH, "content": names.join("\n")}),
+        cut: true,
+        ..ToolStep::default()
+    };
+    [
+        CoreEvent::TurnStarted {
+            session_id: "t1".into(),
+            admission_id: "a".into(),
+        },
+        CoreEvent::ToolStarted {
+            session_id: "t1".into(),
+            tool_id: "d".into(),
+            name: "delegate_task".into(),
+            args: serde_json::json!({"tasks": [{"goal": "Write the table of names"}]}),
+        },
+        CoreEvent::Subagent {
+            session_id: "t1".into(),
+            kind: "subagent.start",
+            payload: serde_json::json!({"tool_call_id": "d", "task_index": 0,
+                "subagent_id": "sa-0", "goal": "", "model": "m"}),
+        },
+        CoreEvent::SubagentSteps {
+            session_id: "t1".into(),
+            steps: std::sync::Arc::new(SubagentSteps {
+                call: "d".into(),
+                index: 0,
+                id: "sa-0".into(),
+                seq: 1,
+                changes: vec![(0, Change::Open(Step::Tool(write)))],
+            }),
+        },
+    ]
 }
 
 fn cell_cp53(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -830,6 +940,13 @@ fn cell_cp53(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
                         );
                     });
                 }
+                if name == "subagent-edit-cut" {
+                    thread.update(cx, |t, cx| {
+                        for event in subagent_writes() {
+                            t.on_event(&event, cx);
+                        }
+                    });
+                }
                 let model = {
                     let b = backend.clone();
                     cx.new(|cx| {
@@ -866,6 +983,9 @@ fn cell_cp53(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
         "question-choices" => (720., 430.),
         "question-text" => (720., 330.),
         "queued-second" => (720., 320.),
+        "subagent-approval" | "subagents-several" => (720., 340.),
+        "subagent-question" => (720., 400.),
+        "subagent-edit-cut" => (720., 510.),
         "always-confirm" | "edit-no-diff" => (720., 320.),
         "hidden-chars" => (720., 360.),
         "reason-long" => (720., 380.),
@@ -894,6 +1014,16 @@ pub static COMPOSER_REASON: Story = Story {
     size: (760., 480.),
     themes: Themes::T3,
     states: &REASON_STATES,
+    render: cell_cp53,
+};
+
+/// What subagents ask, in their thread's drawer (CP11.22): each request under its subagent's name.
+pub static COMPOSER_SUBAGENT_ASKS: Story = Story {
+    name: "composer-subagent-asks",
+    title: "Composer: what subagents ask",
+    size: (760., 550.),
+    themes: Themes::T3,
+    states: &SUBAGENT_ASK_STATES,
     render: cell_cp53,
 };
 

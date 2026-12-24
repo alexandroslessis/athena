@@ -1,7 +1,7 @@
 //! CP11.21, a subagent's card: from the core's events to the card (three at once, each its own;
 //! what a closed one costs; events twice, out of turn, for no card and after the end), its bounded
 //! area that follows its end, one that fails, is stopped or whose parent is stopped, a thread read
-//! again or opened in the middle, and Stop and Message.
+//! again or opened in the middle, and Stop and Message. CP11.22: one that waits for the user.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -713,4 +713,96 @@ fn a_message_that_was_not_taken_is_back_in_the_field() {
     assert_eq!(field(&mut rig).as_deref(), Some("look in src"));
     key(&mut rig, "escape");
     assert!(!there(&mut rig, "subtask-field", 0));
+}
+
+// --- a subagent that waits for the user (CP11.22) -----------------------------------------------
+
+fn asks(index: usize, id: &str) -> CoreEvent {
+    CoreEvent::ApprovalRequested {
+        session_id: "s".into(),
+        prompt_id: id.into(),
+        command: "rm -rf build".into(),
+        description: "recursive delete".into(),
+        choices: vec!["once", "deny"],
+        asker: Some(athena_core::Asker {
+            id: format!("sa-{index}"),
+            call: Some("d".into()),
+            index,
+            of: 2,
+            goal: "g".into(),
+        }),
+    }
+}
+
+fn answered(id: &str) -> CoreEvent {
+    CoreEvent::Settled {
+        session_id: "s".into(),
+        prompt_id: id.into(),
+        kind: athena_core::QuestionKind::Approval,
+    }
+}
+
+/// The card says so under its line, open or closed, for as long as something of its own waits; a
+/// click on that asks for its own oldest request.
+#[core::prelude::v1::test]
+fn a_card_whose_subagent_asks_says_waiting_for_you_and_leads_to_its_request() {
+    let mut rig = empty();
+    rig.emit(started());
+    rig.emit(delegate(&["one", "two"]));
+    rig.emit(start(0));
+    rig.emit(start(1));
+    let shown = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let (sink, model) = (shown.clone(), rig.model.clone());
+    rig.cx.update(|cx| {
+        cx.subscribe(&model, move |_, event: &ThreadEvent, _| {
+            if let ThreadEvent::ShowAsk(id) = event {
+                sink.borrow_mut().push(id.clone());
+            }
+        })
+        .detach();
+    });
+    let waits = |rig: &mut Rig| [0, 1].map(|i| there(rig, "subtask-asks", i));
+    assert_eq!(waits(&mut rig), [false, false]);
+    // The second card is closed: its line stays under its head all the same.
+    press(&mut rig, "subtask-head", 1);
+    rig.emit(asks(1, "p1"));
+    rig.emit(asks(1, "p2"));
+    assert_eq!(waits(&mut rig), [false, true]);
+    let (line, head) = (name(&mut rig, "subtask-asks", 1), name(&mut rig, "subtask-head", 1));
+    let card = name(&mut rig, "subtask", 1);
+    let layout = rig.layout();
+    layout.check().inside(&line, &card).apart(&line, &head).assert();
+    press(&mut rig, "subtask-asks", 1);
+    assert_eq!(*shown.borrow(), ["p1"]);
+    assert!(!there(&mut rig, "subtask-area", 1), "the click opened no card");
+    rig.emit(asks(0, "p0"));
+    press(&mut rig, "subtask-asks", 0);
+    assert_eq!(*shown.borrow(), ["p1", "p0"]);
+    // One is answered, the other still waits.
+    rig.emit(answered("p1"));
+    assert_eq!(waits(&mut rig), [true, true]);
+    rig.emit(answered("p2"));
+    assert_eq!(waits(&mut rig), [true, false]);
+    // The subagent was stopped while it waited.
+    rig.emit(answered("p0"));
+    rig.emit(complete(0, "interrupted", ""));
+    assert_eq!(waits(&mut rig), [false, false]);
+}
+
+/// The thread is opened while a subagent waits: its card says so from the start.
+#[core::prelude::v1::test]
+fn a_thread_opened_while_a_subagent_waits_says_so() {
+    let mut rig = empty();
+    let CoreEvent::ApprovalRequested { asker, .. } = asks(0, "p0") else {
+        unreachable!()
+    };
+    let model = rig.model.clone();
+    rig.cx.update(|cx| {
+        model.update(cx, |m, cx| m.wait_on(vec![("p0".into(), asker)], cx));
+    });
+    rig.emit(started());
+    rig.emit(delegate(&["one", "two"]));
+    rig.emit(start(0));
+    assert!(there(&mut rig, "subtask-asks", 0));
+    assert!(!there(&mut rig, "subtask-asks", 1));
 }

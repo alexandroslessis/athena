@@ -183,7 +183,10 @@ core modules under `crates/core/src/`.
    score start the agentic review (`review.rs`) right after the turn.
 6. Approvals and clarify questions: the runtime calls its `UserBridge`
    (`athena_core::questions::CoreBridge`), which publishes them as `CoreEvent`s and waits for the
-   front end's `Core::answer`. The composer shows the panel; the sidebar marks the thread.
+   front end's `Core::answer`. The composer shows the panel; the sidebar marks the thread. A
+   session's requests stand in a line, as the panel shows them: an approval nobody answers is denied
+   after five minutes (`APPROVAL_TIMEOUT`), counted only while it is the first
+   (`Core::bring_question` puts one there).
 
 Delegation: the `delegate_task` tool goes to `Delegator` (`runtime/src/delegate.rs`), which runs
 child agents (at most the budget profile's `delegate_max_children`), registers them in `Subagents`
@@ -193,7 +196,14 @@ and runs goes another way (CP11.21): `subagent_log.rs`'s `Recorder` collects it 
 about ten a second (`SubagentSteps`, `CoreEvent::SubagentSteps`), and into a side file. Everyone who
 follows a child folds the same batches into the same `SubagentLog`; a gap, or a thread opened in the
 middle, reads the whole log (`Core::subagent_log`) and goes on from its number. The parent model gets
-the summaries only. `/bg`
+the summaries only.
+
+What a child asks (CP11.22): each child has its own `ChildBridge`, which puts its name (`Asker`) on a
+request and hands it to the parent's `UserBridge` under the parent's session id; from there it is a
+request like any other (step 6), with its own prompt id and its own waiting call. The child's tools
+share the parent's mode and "for this session" answers (`SessionTools::following`), so what asks is
+decided as for the thread itself, at the moment of the call. The answer is the user's: the parent
+model hears nothing of it. `/bg`
 (`Runtime::background`) is a detached child; `/btw` (`Runtime::side_question`) is one tool-less
 request over a snapshot.
 

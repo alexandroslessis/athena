@@ -6,6 +6,7 @@
 
 pub mod approval;
 pub mod approval_text;
+mod asker;
 mod bundles;
 pub mod checkpoints;
 mod clarify;
@@ -59,10 +60,7 @@ use rmcp::model::{
 };
 use serde_json::{Value, json};
 
-/// How long a flagged command waits for the user; then
-/// it's denied.
-const APPROVAL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
-
+pub use asker::Asker;
 pub use bundles::{Bundle, bundle_loaded, describe_bundle_invocation};
 pub use clarify::{
     ClarifyAnswer, ClarifyOutcome, ClarifyQuestion, ClarifyRequest, ClarifyResponse,
@@ -203,7 +201,8 @@ pub trait UserBridge: Send + Sync {
     /// review" summary). `requested` is true for `/refine`, which reports even when nothing changed.
     fn review_finished(&self, _session_id: &str, _actions: Vec<String>, _requested: bool) {}
     /// A command matched a dangerous pattern: ask the user. Without an answer the command
-    /// doesn't run.
+    /// doesn't run. The bridge knows what the user has in front of them, so it ends the wait
+    /// ([`approval::APPROVAL_TIMEOUT`], [`approval::ApprovalChoice::TimedOut`]).
     async fn approve_command(
         &self,
         _session_id: &str,
@@ -274,8 +273,8 @@ pub struct SessionTools {
     history: Option<Arc<athena_store::Store>>,
     skills: Option<Arc<SkillStore>>,
     approvals: Option<Arc<approval::ApprovalStore>>,
-    /// Patterns the user approved for this session.
-    pub(crate) session_approved: parking_lot::Mutex<std::collections::HashSet<String>>,
+    /// Patterns the user approved for this session; one set for a thread and its subagents.
+    pub(crate) session_approved: Arc<parking_lot::Mutex<std::collections::HashSet<String>>>,
     /// Directories whose AGENTS.md / CLAUDE.md the model has been shown.
     hints: Arc<parking_lot::Mutex<hints::HintTracker>>,
     checkpoints: Option<Arc<checkpoints::Checkpoints>>,
@@ -289,7 +288,8 @@ pub struct SessionTools {
     /// Projects already checkpointed this turn (one snapshot per project per turn).
     turn_checkpoints: Arc<parking_lot::Mutex<std::collections::HashSet<String>>>,
     /// The mode picked for this session (`/yolo`, an editor's mode menu); `None` follows Settings.
-    mode: parking_lot::Mutex<Option<ApprovalMode>>,
+    /// One cell for a thread and its subagents ([`Self::following`]).
+    mode: Arc<parking_lot::Mutex<Option<ApprovalMode>>>,
     /// The smart-approval reviewer for this turn's model.
     guard: parking_lot::Mutex<Option<Arc<dyn approval::ApprovalGuard>>>,
     /// Whether the session's model accepts images (set per turn; `vision_analyze` needs it).
@@ -439,6 +439,28 @@ impl SessionTools {
     /// Whose writes these tools make, when a call does not say (a subagent's tools).
     pub fn set_edit_origin(&self, origin: Option<checkpoints::edits::EditOrigin>) {
         *self.edit_origin.lock() = origin;
+    }
+
+    /// A subagent's tools: they decide what asks as `parent`'s do. The mode and what the user
+    /// allowed "for this session" are the parent's own from here on, so a mode picked while the
+    /// subagent runs holds from its next call, and an answer given to either counts for both; in
+    /// Auto the parent's reviewer judges the subagent's flagged commands.
+    pub fn following(mut self, parent: &SessionTools) -> Self {
+        self.mode = parent.mode.clone();
+        self.session_approved = parent.session_approved.clone();
+        self.guard = parking_lot::Mutex::new(parent.guard.lock().clone());
+        self
+    }
+
+    /// Whether the mode in force asks about every command and never remembers an answer.
+    fn asks_everything(&self) -> bool {
+        matches!(self.mode(), ApprovalMode::Manual | ApprovalMode::Plan)
+    }
+
+    /// Whether the reviewer's yes is enough in the mode in force. It takes seconds: the user may
+    /// have gone meanwhile to a mode in which they are asked themselves (all but Auto and Yolo).
+    fn reviewer_decides(&self) -> bool {
+        matches!(self.mode(), ApprovalMode::Auto | ApprovalMode::Yolo)
     }
 
     /// `/yolo` for this session (off: the session follows Settings again).
@@ -1026,8 +1048,9 @@ impl SessionTools {
         let Some(store) = &self.approvals else {
             return Ok(None);
         };
-        let mode = self.mode();
         let path_flag = self.command_flag(command).await;
+        // Read after the wait above: a mode picked meanwhile holds.
+        let mode = self.mode();
         let persistence = path_flag.as_ref().is_some_and(|flag| flag.persistence);
         // Manual and Plan ask about every command, not only the flagged ones; a command touching a
         // persistence place asks in every mode, even Yolo, and is never smart-approved.
@@ -1060,6 +1083,7 @@ impl SessionTools {
                         command: command.to_string(),
                         description: flag.description.to_string(),
                         once_only: false,
+                        asker: None,
                     })
                 }
                 _ => approval::Gate::Run { approved },
@@ -1086,6 +1110,7 @@ impl SessionTools {
                     .unwrap_or("run a command")
                     .to_string(),
                 once_only: true,
+                asker: None,
             },
             approval::Gate::Blocked(message) => return Err(blocked(message)),
             approval::Gate::Ask(request) => request,
@@ -1112,7 +1137,8 @@ impl SessionTools {
         let smart = !always_ask && mode == ApprovalMode::Auto;
         if let Some(guard) = guard.filter(|_| smart) {
             match guard.assess(&request.command, &request.description).await {
-                approval::Verdict::Approve => return Ok(Some(key)),
+                approval::Verdict::Approve if self.reviewer_decides() => return Ok(Some(key)),
+                approval::Verdict::Approve => {}
                 approval::Verdict::Deny => {
                     return Err(blocked(approval::smart_denied_message(
                         &request.description,
@@ -1122,31 +1148,26 @@ impl SessionTools {
             }
         }
         request.description = approval_text::explain(&[&flag], taint_reason.as_deref(), note);
-        let answer = tokio::time::timeout(
-            APPROVAL_TIMEOUT,
-            self.bridge.approve_command(&self.session_id, request),
-        )
-        .await;
-        match answer {
-            Ok(approval::ApprovalChoice::Once) => Ok(Some(key)),
+        let always_ask = always_ask || self.asks_everything();
+        request.once_only = always_ask;
+        match self.bridge.approve_command(&self.session_id, request).await {
+            approval::ApprovalChoice::Once => Ok(Some(key)),
             // A mode that always asks doesn't remember an answer.
-            Ok(approval::ApprovalChoice::Session | approval::ApprovalChoice::Always)
-                if always_ask =>
-            {
+            approval::ApprovalChoice::Session | approval::ApprovalChoice::Always if always_ask => {
                 Ok(Some(key))
             }
-            Ok(approval::ApprovalChoice::Session) => {
+            approval::ApprovalChoice::Session => {
                 self.session_approved.lock().insert(key.clone());
                 Ok(Some(key))
             }
-            Ok(approval::ApprovalChoice::Always) => {
+            approval::ApprovalChoice::Always => {
                 // Saves the always-allowed list to its file: off the async workers.
                 let (store, saved) = (store.clone(), key.clone());
                 let _ = tokio::task::spawn_blocking(move || store.allow_always(&saved)).await;
                 Ok(Some(key))
             }
-            Ok(approval::ApprovalChoice::Deny) => Err(blocked(approval::denied_message())),
-            Err(_) => Err(blocked(approval::timeout_message())),
+            approval::ApprovalChoice::Deny => Err(blocked(approval::denied_message())),
+            approval::ApprovalChoice::TimedOut => Err(blocked(approval::timeout_message())),
         }
     }
 
@@ -1162,7 +1183,6 @@ impl SessionTools {
     ///   Yolo lets those through.
     async fn check_edit(&self, name: &str, args: &Value) -> Result<(), ToolOutput> {
         use path_policy::PathClass;
-        let mode = self.mode();
         let path = args.get("path").and_then(Value::as_str).unwrap_or_default();
         let resolved = self.resolve(path);
         let ctx = path_policy::PolicyContext::new(
@@ -1176,6 +1196,7 @@ impl SessionTools {
         let class = tokio::task::spawn_blocking(move || path_policy::classify(&target, &ctx))
             .await
             .unwrap_or(PathClass::Persistence);
+        let mode = self.mode();
         match class {
             PathClass::AppData => {
                 return Err(ToolOutput::error(format!(
@@ -1231,18 +1252,16 @@ impl SessionTools {
             command: format!("{name} {path}"),
             description,
             once_only: true,
+            asker: None,
         };
-        match tokio::time::timeout(
-            APPROVAL_TIMEOUT,
-            self.bridge.approve_command(&self.session_id, request),
-        )
-        .await
-        {
-            Ok(approval::ApprovalChoice::Deny) => {
-                Err(ToolOutput::error(approval::denied_message()))
+        match self.bridge.approve_command(&self.session_id, request).await {
+            approval::ApprovalChoice::Once
+            | approval::ApprovalChoice::Session
+            | approval::ApprovalChoice::Always => Ok(()),
+            approval::ApprovalChoice::Deny => Err(ToolOutput::error(approval::denied_message())),
+            approval::ApprovalChoice::TimedOut => {
+                Err(ToolOutput::error(approval::timeout_message()))
             }
-            Ok(_) => Ok(()),
-            Err(_) => Err(ToolOutput::error(approval::timeout_message())),
         }
     }
 
@@ -1939,6 +1958,61 @@ pub(crate) mod tests {
         async fn assess(&self, _command: &str, _description: &str) -> approval::Verdict {
             approval::Verdict::Approve
         }
+    }
+
+    /// Says yes, and the user has gone to another mode meanwhile.
+    pub struct ApproveAfter(pub ApprovalMode, Arc<parking_lot::Mutex<Option<ApprovalMode>>>);
+
+    impl ApproveAfter {
+        pub fn new(mode: ApprovalMode, tools: &SessionTools) -> Arc<Self> {
+            Arc::new(Self(mode, tools.mode.clone()))
+        }
+    }
+
+    #[async_trait]
+    impl approval::ApprovalGuard for ApproveAfter {
+        async fn assess(&self, _command: &str, _description: &str) -> approval::Verdict {
+            *self.1.lock() = Some(self.0);
+            approval::Verdict::Approve
+        }
+    }
+
+    /// Every mode, and whether the user is asked when it was picked while the reviewer read.
+    pub const AFTER_THE_REVIEWER: [(ApprovalMode, bool); 5] = [
+        (ApprovalMode::Manual, true),
+        (ApprovalMode::Plan, true),
+        (ApprovalMode::AcceptEdits, true),
+        (ApprovalMode::Auto, false),
+        (ApprovalMode::Yolo, false),
+    ];
+
+    #[tokio::test]
+    async fn the_reviewers_yes_counts_only_in_a_mode_that_leaves_it_the_decision() {
+        for (mode, asks) in AFTER_THE_REVIEWER {
+            let bridge = AskBridge::new(approval::ApprovalChoice::Deny);
+            let (_dir, tools) = guarded(bridge.clone());
+            tools.set_mode(ApprovalMode::Auto);
+            tools.set_guard(Some(ApproveAfter::new(mode, &tools)));
+            assert_eq!(tools.check_command(FLAGGED).await.is_err(), asks, "{mode:?}");
+            assert_eq!(bridge.asked.lock().len(), usize::from(asks), "{mode:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn what_nobody_answered_is_blocked_and_says_so() {
+        let bridge = AskBridge::new(approval::ApprovalChoice::TimedOut);
+        let (_dir, tools) = guarded(bridge.clone());
+        tools.set_mode(ApprovalMode::Manual);
+        let refused = [
+            tools.check_command("echo hi").await.unwrap_err(),
+            write(&tools, "new.txt").await,
+        ];
+        for refused in refused {
+            assert!(refused.is_error);
+            let said = refused.value["error"].as_str().unwrap();
+            assert!(said.contains("timed out without user response"), "{said}");
+        }
+        assert_eq!(bridge.asked.lock().len(), 2);
     }
 
     struct DenyAll;

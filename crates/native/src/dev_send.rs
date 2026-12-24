@@ -311,7 +311,8 @@ pub fn start(
                             ),
                         ),
                     };
-                    eprintln!("dev-send: asked {kind}: {}", head(&what));
+                    let by = request.asker.as_ref().map(|asker| format!(" by {}", asker.label()));
+                    eprintln!("dev-send: asked {kind}{}: {}", by.unwrap_or_default(), head(&what));
                     #[cfg(feature = "dev")]
                     if let Some(path) = dump.clone() {
                         let path = std::path::PathBuf::from(format!("{}.{kind}", path.display()));

@@ -216,8 +216,8 @@ Ignore frames whose `method` isn't `event`. Payload shapes: `crates/acp/src/tran
 | `reasoning.delta` | `{text}` | `agent_thought_chunk` |
 | `tool.start` | `{tool_id, name, args}` | close the current `messageId` (next text is a new message); `tool_call` with `toolCallId = tool_id`, `status: "in_progress"`, title/kind/locations/rawInput from §3.1; for `write_file`/`patch` also the diff's old text (§3.2) |
 | `tool.complete` | `{tool_id, name, result, result_text}` | `tool_call_update` `status: completed` or `failed` (§3.1), `content`, `rawOutput: result`; for `todo_list` also a `plan` |
-| `approval.request` | `{prompt_id, command, description, choices, kind, execution_generation}` | `session/request_permission` (§4.1), on its own task |
-| `clarify.request` | `{prompt_id, question, choices, multi_select, …}` | `elicitation/create` or a permission card (§4.2) |
+| `approval.request` | `{prompt_id, command, description, choices, kind, execution_generation}`, and `asker: {subagent_id, who, label}` when a subagent asks | `session/request_permission` (§4.1), on its own task |
+| `clarify.request` | `{prompt_id, question, choices, multi_select, …}`, `asker` as above | `elicitation/create` or a permission card (§4.2) |
 | `approval.settled` / `clarify.settled` (if we ever emit them) | `{prompt_id}` | abort our pending card task for that prompt |
 | `status.update` | `{kind: compacting/compacted, text}` | `agent_thought_chunk` with the text (Zed has no status line) |
 | `session.info` | session info incl. title | `session_info_update` when the title changed |
@@ -307,6 +307,10 @@ Skip empty texts. A failed row must not fail the load (log and continue).
 leading `/` before a drive letter). Use the `url` crate (already in Cargo.lock): `Url::to_file_path`.
 
 ## 4. Requests we send (agent → client)
+
+A subagent's requests (`asker`) go out the same way, on the parent's session: the title starts with
+"Subagent 2: ", the text with "Subagent 2 · its task wants to run this:"; a question with "Subagent 2 ·
+its task asks:". Several may be open at once, each a request of its own.
 
 ### 4.1 Approvals → `session/request_permission`
 

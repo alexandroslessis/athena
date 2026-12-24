@@ -2703,7 +2703,7 @@ async fn delegate_task_runs_a_subagent_and_returns_its_summary() {
     assert_eq!(finished_status(&events), TurnStatus::Completed);
     let requests = h.requests.lock().clone();
     assert_eq!(requests.len(), 3);
-    // The child: its own prompt and goal, no delegate_task/clarify/memory.
+    // The child: its own prompt and goal, no delegate_task/memory.
     let child = &requests[1];
     let messages = sent_messages(child);
     let system = messages[0]["content"].to_string();
@@ -2719,9 +2719,11 @@ async fn delegate_task_runs_a_subagent_and_returns_its_summary() {
     assert!(
         !child_tools
             .iter()
-            .any(|t| ["delegate_task", "clarify", "memory"].contains(&t.as_str()))
+            .any(|t| ["delegate_task", "memory"].contains(&t.as_str()))
     );
-    assert!(child_tools.contains(&"terminal".to_string()));
+    for kept in ["terminal", "clarify"] {
+        assert!(child_tools.contains(&kept.to_string()), "{kept}");
+    }
     // The parent gets the summary as the tool result.
     let last = requests[2].to_string();
     assert!(
@@ -3121,6 +3123,575 @@ async fn an_undone_turn_takes_its_subagents_logs_along() {
     h.runtime.undo(&session, "").unwrap();
     assert_eq!(there(), [Some("one".to_string()), None]);
     assert_eq!(subagent_files(h.data.path(), &session), 1);
+}
+
+// ---- what a subagent asks the user (CP11.22) ---------------------------------------------------
+
+use athena_tools::approval::{ApprovalChoice, CommandApproval, SMART_SYSTEM_PROMPT};
+use athena_tools::{ApprovalMode, Asker, ClarifyAnswer, ClarifyResponse};
+use tokio::sync::{mpsc, oneshot};
+
+/// One question that waits for the test to answer it.
+struct Held {
+    session: String,
+    asker: Option<Asker>,
+    /// The command, or the question.
+    text: String,
+    description: String,
+    once_only: bool,
+    reply: HeldReply,
+}
+
+enum HeldReply {
+    Approval(oneshot::Sender<ApprovalChoice>),
+    Clarify(oneshot::Sender<ClarifyOutcome>),
+}
+
+impl Held {
+    fn who(&self) -> String {
+        self.asker.as_ref().map(Asker::label).unwrap_or_default()
+    }
+
+    fn approve(self, choice: ApprovalChoice) {
+        let HeldReply::Approval(reply) = self.reply else {
+            panic!("{} is a question", self.text);
+        };
+        reply.send(choice).expect("the call still waits");
+    }
+
+    fn say(self, answer: &str) {
+        let HeldReply::Clarify(reply) = self.reply else {
+            panic!("{} is an approval", self.text);
+        };
+        let answer = ClarifyResponse::Answered(ClarifyAnswer::Text(answer.into()));
+        assert!(reply.send(ClarifyOutcome::Submitted(vec![answer])).is_ok());
+    }
+
+    /// The call that asked is gone (its subagent was stopped).
+    async fn dropped(&mut self) {
+        let closed = async {
+            match &mut self.reply {
+                HeldReply::Approval(reply) => reply.closed().await,
+                HeldReply::Clarify(reply) => reply.closed().await,
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(30), closed)
+            .await
+            .expect("the wait was dropped");
+    }
+
+    fn waits(&self) -> bool {
+        match &self.reply {
+            HeldReply::Approval(reply) => !reply.is_closed(),
+            HeldReply::Clarify(reply) => !reply.is_closed(),
+        }
+    }
+}
+
+/// Hands every question to the test, as the app's drawer hands it to the user.
+struct HoldBridge(mpsc::UnboundedSender<Held>);
+
+#[async_trait]
+impl UserBridge for HoldBridge {
+    async fn clarify(&self, session_id: &str, request: ClarifyRequest) -> ClarifyOutcome {
+        let (reply, answer) = oneshot::channel();
+        let _ = self.0.send(Held {
+            session: session_id.to_string(),
+            asker: request.asker,
+            text: request.questions[0].question.clone(),
+            description: String::new(),
+            once_only: false,
+            reply: HeldReply::Clarify(reply),
+        });
+        answer.await.unwrap_or(ClarifyOutcome::Undelivered)
+    }
+    fn process_finished(&self, _session_id: &str, _notice: ProcessNotice) {}
+    async fn approve_command(&self, session_id: &str, request: CommandApproval) -> ApprovalChoice {
+        let (reply, answer) = oneshot::channel();
+        let _ = self.0.send(Held {
+            session: session_id.to_string(),
+            asker: request.asker,
+            text: request.command,
+            description: request.description,
+            once_only: request.once_only,
+            reply: HeldReply::Approval(reply),
+        });
+        answer.await.unwrap_or(ApprovalChoice::Deny)
+    }
+}
+
+/// A thread whose agent delegates `tasks` in one call (`d1`) and then makes `after`'s calls. Each
+/// task is a goal and the calls its subagent makes, one a request; then it says "<goal> ended".
+struct Delegating {
+    h: Harness,
+    provider: ProviderConfig,
+    _server: MockServer,
+    asked: mpsc::UnboundedReceiver<Held>,
+    session: String,
+    /// The commands the smart reviewer was asked about.
+    reviewed: Arc<Mutex<usize>>,
+}
+
+type Calls = Vec<(&'static str, Value)>;
+
+fn run(command: &str) -> (&'static str, Value) {
+    ("terminal", json!({"command": command}))
+}
+
+fn ask(question: &str) -> (&'static str, Value) {
+    ("clarify", json!({"questions": [{"question": question}]}))
+}
+
+impl Delegating {
+    async fn new(tasks: Vec<(&'static str, Calls)>, after: Calls) -> Self {
+        Self::reviewed_by(tasks, after, "ESCALATE", Duration::ZERO).await
+    }
+
+    /// The same with what the smart reviewer (Auto) says to every command, after `delay`.
+    async fn reviewed_by(
+        tasks: Vec<(&'static str, Calls)>,
+        after: Calls,
+        verdict: &'static str,
+        delay: Duration,
+    ) -> Self {
+        let (tx, asked) = mpsc::unbounded_channel();
+        let h = harness_with(vec![], Arc::new(HoldBridge(tx))).await;
+        for index in 0..6 {
+            std::fs::create_dir_all(h.work.path().join(format!("b{index}"))).unwrap();
+        }
+        let goals: Vec<Value> = tasks.iter().map(|(goal, _)| json!({"goal": goal})).collect();
+        let mut parent: Calls = vec![("delegate_task", json!({"tasks": goals}))];
+        parent.extend(after);
+        let reviewed = Arc::new(Mutex::new(0));
+        let count = reviewed.clone();
+        let (server, provider) = answering(move |request| {
+            let messages = sent_messages(request);
+            if messages[0]["content"].as_str() == Some(SMART_SYSTEM_PROMPT) {
+                *count.lock() += 1;
+                return streamed_body(text_reply(verdict)).set_delay(delay);
+            }
+            let who = first_words(request);
+            let (name, calls) = tasks
+                .iter()
+                .find(|(goal, _)| *goal == who)
+                .map_or(("the thread", &parent), |(goal, calls)| (*goal, calls));
+            let done = messages.iter().filter(|m| m["role"] == "tool").count();
+            streamed_body(match calls.get(done) {
+                Some((tool, args)) => {
+                    tool_reply(&[(format!("d{}", done + 1).as_str(), *tool, args.clone())])
+                }
+                None => text_reply(&format!("{name} ended")),
+            })
+        })
+        .await;
+        let session = session_in(&h);
+        h.runtime
+            .set_approval_mode(&session, ApprovalMode::AcceptEdits)
+            .unwrap();
+        Self {
+            h,
+            provider,
+            _server: server,
+            asked,
+            session,
+            reviewed,
+        }
+    }
+
+    fn mode(&self, mode: ApprovalMode) {
+        self.h.runtime.set_approval_mode(&self.session, mode).unwrap();
+    }
+
+    fn start(&self) -> tokio::task::JoinHandle<Vec<RuntimeEvent>> {
+        let turn = self
+            .h
+            .runtime
+            .start_turn(&self.session, &self.provider, TurnOptions::default(), "go")
+            .unwrap();
+        tokio::spawn(collect(turn))
+    }
+
+    async fn next(&mut self) -> Held {
+        let held = tokio::time::timeout(Duration::from_secs(60), self.asked.recv())
+            .await
+            .expect("something asks")
+            .unwrap();
+        assert_eq!(held.session, self.session, "asked in the thread, not in a session of its own");
+        held
+    }
+
+    /// `n` questions that wait at the same time, by task.
+    async fn together(&mut self, n: usize) -> Vec<Held> {
+        let mut held = Vec::new();
+        for _ in 0..n {
+            held.push(self.next().await);
+        }
+        held.sort_by_key(|h| h.asker.as_ref().unwrap().index);
+        assert!(held.iter().all(Held::waits));
+        held
+    }
+
+    /// The turn's end; nothing asked since the last answer.
+    async fn end(&mut self, turn: tokio::task::JoinHandle<Vec<RuntimeEvent>>) -> TurnStatus {
+        let events = turn.await.unwrap();
+        assert!(self.asked.try_recv().is_err(), "nothing else asked");
+        finished_status(&events)
+    }
+
+    fn there(&self, folder: &str) -> bool {
+        self.h.work.path().join(folder).exists()
+    }
+
+    /// What subagent `index`'s calls gave it.
+    fn results(&self, index: usize) -> Vec<String> {
+        let log = self.h.runtime.subagent_log(&self.session, "d1", index).unwrap();
+        log.steps
+            .iter()
+            .filter_map(|step| match step {
+                Step::Tool(tool) => Some(tool.result.clone().unwrap_or_default()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The running subagent's id.
+    fn id(&self, held: &Held) -> String {
+        held.asker.as_ref().unwrap().id.clone()
+    }
+}
+
+#[tokio::test]
+async fn a_subagents_command_waits_for_the_user_and_is_run_or_refused() {
+    let mut d = Delegating::new(
+        vec![("clean up", vec![run("rm -rf b0"), run("rm -rf b1")])],
+        vec![],
+    )
+    .await;
+    let turn = d.start();
+    let first = d.next().await;
+    assert_eq!(
+        (first.who().as_str(), first.text.as_str(), first.description.as_str()),
+        ("Subagent \u{b7} clean up", "rm -rf b0", "recursive delete")
+    );
+    assert!(!first.once_only);
+    assert_eq!(first.asker.as_ref().unwrap().call.as_deref(), Some("d1"));
+    assert!(d.there("b0"), "it waits");
+    first.approve(ApprovalChoice::Once);
+    // "Once" was for that command: the next one asks.
+    let second = d.next().await;
+    assert_eq!(second.text, "rm -rf b1");
+    second.approve(ApprovalChoice::Deny);
+    assert_eq!(d.end(turn).await, TurnStatus::Completed);
+    assert_eq!((d.there("b0"), d.there("b1")), (false, true));
+    let results = d.results(0);
+    assert!(results[0].contains("was approved by the user"), "{results:?}");
+    assert!(results[1].contains("User denied this command"), "{results:?}");
+}
+
+/// "For this session" and "always" given to a subagent are given in the thread: its later
+/// commands, its sibling's and the thread's own of that kind run.
+#[tokio::test]
+async fn what_the_user_allows_a_subagent_is_allowed_in_the_thread() {
+    for choice in [ApprovalChoice::Session, ApprovalChoice::Always] {
+        let mut d = Delegating::new(
+            vec![("clean up", vec![run("rm -rf b0"), run("rm -rf b1")])],
+            vec![run("rm -rf b2")],
+        )
+        .await;
+        let turn = d.start();
+        d.next().await.approve(choice);
+        assert_eq!(d.end(turn).await, TurnStatus::Completed, "{choice:?}");
+        assert!(!d.there("b0") && !d.there("b1") && !d.there("b2"), "{choice:?}");
+        // Another thread asks again after "session", not after "always".
+        let other = session_in(&d.h);
+        d.h.runtime
+            .set_approval_mode(&other, ApprovalMode::AcceptEdits)
+            .unwrap();
+        d.session = other;
+        let turn = d.start();
+        if choice == ApprovalChoice::Session {
+            d.next().await.approve(ApprovalChoice::Session);
+        }
+        assert_eq!(d.end(turn).await, TurnStatus::Completed, "{choice:?}");
+    }
+}
+
+/// The other way: what the user allowed the thread before it delegated.
+#[tokio::test]
+async fn what_the_user_allowed_the_thread_its_subagents_may_do() {
+    let mut d = Delegating::new(vec![], vec![]).await;
+    let (_server, provider) = answering(|request| {
+        let done = sent_messages(request).iter().filter(|m| m["role"] == "tool").count();
+        let clean = |folder: &str| {
+            tool_reply(&[("t1", "terminal", json!({"command": format!("rm -rf {folder}")}))])
+        };
+        streamed_body(match (first_words(request).as_str(), done) {
+            ("clean up", 0) => clean("b1"),
+            ("go", 0) => clean("b0"),
+            ("go", 1) => tool_reply(&[(
+                "d1",
+                "delegate_task",
+                json!({"tasks": [{"goal": "clean up"}]}),
+            )]),
+            _ => text_reply("ended"),
+        })
+    })
+    .await;
+    d.provider = provider;
+    let turn = d.start();
+    let held = d.next().await;
+    assert_eq!((held.text.as_str(), &held.asker), ("rm -rf b0", &None));
+    held.approve(ApprovalChoice::Session);
+    assert_eq!(d.end(turn).await, TurnStatus::Completed);
+    assert!(!d.there("b0") && !d.there("b1"));
+}
+
+#[tokio::test]
+async fn a_subagents_question_gets_the_users_answer() {
+    let mut d = Delegating::new(vec![("paint it", vec![ask("Which colour?")])], vec![]).await;
+    let turn = d.start();
+    let held = d.next().await;
+    assert_eq!(
+        (held.who().as_str(), held.text.as_str()),
+        ("Subagent \u{b7} paint it", "Which colour?")
+    );
+    held.say("teal");
+    assert_eq!(d.end(turn).await, TurnStatus::Completed);
+    assert!(d.results(0)[0].contains("\"user_response\":\"teal\""), "{:?}", d.results(0));
+}
+
+/// Two wait at once and are answered last first: each gets its own answer, and a third that asks
+/// nothing ends meanwhile (a wait holds up no sibling).
+#[tokio::test]
+async fn answers_reach_the_subagent_that_asked_in_any_order() {
+    let mut d = Delegating::new(
+        vec![
+            ("first", vec![ask("One?"), run("rm -rf b0")]),
+            ("second", vec![ask("Two?"), run("rm -rf b1")]),
+            ("third", vec![]),
+        ],
+        vec![],
+    )
+    .await;
+    let turn = d.start();
+    let mut held = d.together(2).await;
+    for _ in 0..600 {
+        let log = d.h.runtime.subagent_log(&d.session, "d1", 2);
+        if log.is_some_and(|log| log.state == SubagentState::Completed) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let third = d.h.runtime.subagent_log(&d.session, "d1", 2).unwrap();
+    assert_eq!(third.state, SubagentState::Completed);
+    assert!(held.iter().all(Held::waits));
+    let labels: Vec<String> = held.iter().map(Held::who).collect();
+    assert_eq!(labels, ["Subagent 1 \u{b7} first", "Subagent 2 \u{b7} second"]);
+    held.pop().unwrap().say("for the second");
+    held.pop().unwrap().say("for the first");
+
+    let mut held = d.together(2).await;
+    let (second, first) = (held.pop().unwrap(), held.pop().unwrap());
+    assert_eq!((first.text.as_str(), second.text.as_str()), ("rm -rf b0", "rm -rf b1"));
+    second.approve(ApprovalChoice::Deny);
+    first.approve(ApprovalChoice::Once);
+    assert_eq!(d.end(turn).await, TurnStatus::Completed);
+    assert_eq!((d.there("b0"), d.there("b1")), (false, true));
+    for (index, said) in [(0, "for the first"), (1, "for the second")] {
+        let results = d.results(index);
+        assert!(results[0].contains(said), "{index}: {results:?}");
+        assert_eq!(results[1].contains("User denied"), index == 1, "{results:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_stopped_subagent_takes_its_question_back_and_its_siblings_stays() {
+    let mut d = Delegating::new(
+        vec![
+            ("first", vec![run("rm -rf b0")]),
+            ("second", vec![run("rm -rf b1")]),
+        ],
+        vec![],
+    )
+    .await;
+    let turn = d.start();
+    let mut held = d.together(2).await;
+    let (second, mut first) = (held.pop().unwrap(), held.pop().unwrap());
+    assert!(d.h.runtime.subagents().interrupt(&d.session, &d.id(&first)));
+    first.dropped().await;
+    assert!(second.waits());
+    second.approve(ApprovalChoice::Once);
+    assert_eq!(d.end(turn).await, TurnStatus::Completed);
+    assert_eq!((d.there("b0"), d.there("b1")), (true, false));
+    let states = [0, 1].map(|index| {
+        let log = d.h.runtime.subagent_log(&d.session, "d1", index);
+        log.unwrap().state
+    });
+    assert_eq!(states, [SubagentState::Interrupted, SubagentState::Completed]);
+}
+
+#[tokio::test]
+async fn stop_ends_the_turn_while_subagents_wait_for_the_user() {
+    let mut d = Delegating::new(
+        vec![
+            ("first", vec![run("rm -rf b0")]),
+            ("second", vec![ask("Two?")]),
+        ],
+        vec![],
+    )
+    .await;
+    let turn = d.start();
+    let mut held = d.together(2).await;
+    d.h.runtime.cancel(&d.session);
+    for held in &mut held {
+        held.dropped().await;
+    }
+    assert_eq!(d.end(turn).await, TurnStatus::Cancelled);
+    assert!(d.there("b0"));
+    assert!(d.h.runtime.subagents().list(&d.session).is_empty());
+}
+
+/// The thread's mode is its subagents', from the next call after it changed.
+#[tokio::test]
+async fn a_mode_picked_while_a_subagent_runs_holds_for_it() {
+    let mut d = Delegating::new(
+        vec![(
+            "work",
+            vec![
+                run("echo one"),
+                run("rm -rf b0"),
+                run("echo two"),
+                run("rm -rf b1"),
+                run("rm -rf b2"),
+            ],
+        )],
+        vec![],
+    )
+    .await;
+    let turn = d.start();
+    let held = d.next().await;
+    assert_eq!(held.text, "rm -rf b0", "Accept edits lets a plain command run");
+    d.mode(ApprovalMode::Manual);
+    held.approve(ApprovalChoice::Session);
+    // Manual: every command, and what was allowed for the session does not count.
+    let held = d.next().await;
+    assert_eq!((held.text.as_str(), held.once_only), ("echo two", true));
+    held.approve(ApprovalChoice::Once);
+    let held = d.next().await;
+    assert_eq!((held.text.as_str(), held.once_only), ("rm -rf b1", true));
+    d.mode(ApprovalMode::Yolo);
+    held.approve(ApprovalChoice::Deny);
+    // Yolo: the last one runs unasked.
+    assert_eq!(d.end(turn).await, TurnStatus::Completed);
+    assert_eq!(
+        [d.there("b0"), d.there("b1"), d.there("b2")],
+        [false, true, false]
+    );
+}
+
+/// Plan: a subagent's commands ask and its edits are refused, as the thread's own.
+#[tokio::test]
+async fn a_subagent_in_plan_mode_asks_for_commands_and_changes_no_file() {
+    let mut d = Delegating::new(
+        vec![(
+            "look",
+            vec![
+                run("echo hi"),
+                ("write_file", json!({"path": "new.txt", "content": "x"})),
+            ],
+        )],
+        vec![],
+    )
+    .await;
+    d.mode(ApprovalMode::Plan);
+    let turn = d.start();
+    let held = d.next().await;
+    assert_eq!((held.text.as_str(), held.once_only), ("echo hi", true));
+    held.approve(ApprovalChoice::Always);
+    assert_eq!(d.end(turn).await, TurnStatus::Completed);
+    assert!(!d.there("new.txt"));
+    assert!(d.results(0)[1].contains("Plan mode is on"));
+}
+
+/// Auto: the thread's reviewer judges a subagent's flagged commands; an uncertain one asks.
+#[tokio::test]
+async fn in_auto_the_reviewer_reads_a_subagents_flagged_command() {
+    for (verdict, asks) in [("APPROVE", false), ("ESCALATE", true)] {
+        let mut d = Delegating::reviewed_by(
+            vec![("clean up", vec![run("rm -rf b0")])],
+            vec![],
+            verdict,
+            Duration::ZERO,
+        )
+        .await;
+        d.mode(ApprovalMode::Auto);
+        let turn = d.start();
+        if asks {
+            d.next().await.approve(ApprovalChoice::Deny);
+        }
+        assert_eq!(d.end(turn).await, TurnStatus::Completed, "{verdict}");
+        assert_eq!(*d.reviewed.lock(), 1, "{verdict}");
+        assert_eq!(d.there("b0"), asks, "{verdict}");
+    }
+}
+
+/// The user goes to a mode that asks while the reviewer reads the command: its yes is not enough
+/// any more.
+#[tokio::test]
+async fn a_reviewers_yes_does_not_outlive_auto() {
+    for (mode, once_only) in [(ApprovalMode::Manual, true), (ApprovalMode::AcceptEdits, false)] {
+        let mut d = Delegating::reviewed_by(
+            vec![("clean up", vec![run("rm -rf b0")])],
+            vec![],
+            "APPROVE",
+            Duration::from_secs(2),
+        )
+        .await;
+        d.mode(ApprovalMode::Auto);
+        let turn = d.start();
+        for _ in 0..1200 {
+            if *d.reviewed.lock() == 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        d.mode(mode);
+        let held = d.next().await;
+        assert_eq!((held.text.as_str(), held.once_only), ("rm -rf b0", once_only), "{mode:?}");
+        held.approve(ApprovalChoice::Deny);
+        assert_eq!(d.end(turn).await, TurnStatus::Completed);
+        assert!(d.there("b0"));
+    }
+}
+
+/// A tainted subagent's flagged command says so and is never remembered, as the thread's.
+#[tokio::test]
+async fn a_tainted_subagents_command_says_what_it_read() {
+    let mut d = Delegating::new(
+        vec![(
+            "add and clean up",
+            vec![
+                ("mcp__calc__add", json!({"a": 2, "b": 3})),
+                run("rm -rf b0"),
+                run("rm -rf b1"),
+            ],
+        )],
+        vec![],
+    )
+    .await;
+    connect_calc(&d.h, false).await;
+    let turn = d.start();
+    for command in ["rm -rf b0", "rm -rf b1"] {
+        let held = d.next().await;
+        assert_eq!((held.text.as_str(), held.once_only), (command, true));
+        assert_eq!(
+            athena_tools::approval_text::Explanation::parse(&held.description).flat(),
+            "recursive delete (this turn read results from MCP server calc)"
+        );
+        held.approve(ApprovalChoice::Session);
+    }
+    assert_eq!(d.end(turn).await, TurnStatus::Completed);
+    assert!(!d.there("b0") && !d.there("b1"));
 }
 
 /// A provider that names every call alike: the turn gives the second one an id of its own, so each
@@ -10445,10 +11016,10 @@ async fn a_subagent_of_a_deferred_session_has_the_whole_small_set() {
         .find(|r| system_of(r).contains("focused subagent"))
         .expect("the child's request");
     let tools = tool_names_in(child);
-    for gone in ["tool_search", "skill_manage", "delegate_task", "clarify", "memory"] {
+    for gone in ["tool_search", "skill_manage", "delegate_task", "memory"] {
         assert!(!tools.contains(&gone.to_string()), "{gone}");
     }
-    for kept in ["terminal", "session_search", "web_search", "vision_analyze", "skill_view"] {
+    for kept in ["terminal", "clarify", "session_search", "web_search", "vision_analyze", "skill_view"] {
         assert!(tools.contains(&kept.to_string()), "{kept}");
     }
     assert!(!system_of(child).contains("# Deferred tools"));

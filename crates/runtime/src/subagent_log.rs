@@ -658,10 +658,12 @@ impl Recorder {
             ),
             Err(_) => ("invalid tool call".to_string(), Value::Null),
         };
+        let kept = shorten(args.clone(), &mut { WHOLE });
         let number = self.step(Step::Tool(ToolStep {
             call: call.clone(),
             name,
-            args: shorten(args, &mut { WHOLE }),
+            cut: kept != args,
+            args: kept,
             ..ToolStep::default()
         }));
         self.unanswered.push(Unanswered {
@@ -1035,6 +1037,26 @@ mod tests {
         assert!(plain.contains("[... 12000 characters left out ...]"));
         let tail = newest(&format!("{}end", "é".repeat(20_000)));
         assert!(tail.ends_with("end") && tail.chars().count() == PIECE);
+    }
+
+    /// A call says whether its arguments are whole: the user may be asked to allow what it writes.
+    #[tokio::test]
+    async fn a_call_says_when_its_arguments_were_cut() {
+        let mut rig = rig();
+        let lines = |n: usize| "a line of text\n".repeat(n);
+        rig.calls("a", "write_file", json!({"path": "a.txt", "content": lines(20)}));
+        rig.calls("b", "write_file", json!({"path": "b.txt", "content": lines(2_000)}));
+        rig.recorder.flush();
+        let log = rig.log.lock();
+        let cuts: Vec<bool> = log
+            .steps
+            .iter()
+            .filter_map(|step| match step {
+                Step::Tool(tool) => Some(tool.cut),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(cuts, [false, true]);
     }
 
     #[tokio::test]

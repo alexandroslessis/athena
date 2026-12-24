@@ -52,7 +52,7 @@ use super::composer::mention::{Typed, clipboard_item};
 use super::scroller::TimelineScroller;
 use super::skill_chip::Drawn;
 use athena_core::loaded::{LoadedBy, LoadedSkill, ThreadSkill};
-use athena_core::{CoreEvent, Outcome, RetryEvent, RetryShown};
+use athena_core::{Asker, CoreEvent, Outcome, RetryEvent, RetryShown};
 use editing::Editing;
 use serde_json::Value;
 use tokio::sync::mpsc;
@@ -69,6 +69,8 @@ use crate::panel::data::{DiffRequest, Scope, TurnContext, merge_turn_files};
 
 pub mod editing;
 mod subagents;
+
+pub use subagents::PendingEdit;
 
 /// A row's markdown: text from history, or the `TextViewState` a turn streamed into.
 #[derive(Clone)]
@@ -435,9 +437,10 @@ pub struct ThreadModel {
     loading_older: bool,
     page_size: usize,
     live: Option<LiveTurn>,
-    /// The approvals and questions the running turn waits on (their prompt ids): meanwhile it
-    /// produces nothing, so no activity sign is shown and the work clock stands (CP8.5).
-    waiting: Vec<String>,
+    /// The approvals and questions the running turn waits on (their prompt ids, and the subagent
+    /// that asks): meanwhile it produces nothing, so no activity sign is shown and the work clock
+    /// stands (CP8.5).
+    waiting: Vec<(String, Option<Asker>)>,
     /// A turn's start or end arrived since the thread was (re)read: what the backend said before
     /// it about a running turn is old, and a turn whose start was seen is this model's own (the
     /// unfinished calls of the history are an older, stopped turn's; the review found them
@@ -603,6 +606,9 @@ pub enum ThreadEvent {
     /// Another branch was checked out from the thread details, or the files of a turn were put
     /// back: the folder's files changed (the right panel's diff and file tree read again).
     CheckoutChanged,
+    /// A subagent's card was clicked to answer its request (this prompt id): the composer's panel
+    /// goes to it.
+    ShowAsk(String),
     /// The turn of an edited message ended before its prompt was stored, and the core put the
     /// thread back: the message's editor is open again (CP11.17).
     EditGivenBack,
@@ -1787,15 +1793,19 @@ impl ThreadModel {
 
     /// The approvals and questions already open when the model was made (the thread was opened
     /// while its turn waited).
-    pub fn wait_on(&mut self, prompts: Vec<String>, cx: &mut Context<Self>) {
+    pub fn wait_on(&mut self, prompts: Vec<(String, Option<Asker>)>, cx: &mut Context<Self>) {
         let before = self.activity_row();
-        for prompt in prompts {
-            if !self.waiting.contains(&prompt) {
-                self.waiting.push(prompt);
-            }
+        for (prompt, asker) in prompts {
+            self.wait_for(prompt, asker);
         }
         self.sync_wait((self.clock)());
         self.activity_moved(before, cx);
+    }
+
+    fn wait_for(&mut self, prompt: String, asker: Option<Asker>) {
+        if !self.waiting.iter().any(|(id, _)| *id == prompt) {
+            self.waiting.push((prompt, asker));
+        }
     }
 
     /// Stops or restarts the clocks of the running turn's work groups, as it waits or not.
@@ -3023,22 +3033,22 @@ impl ThreadModel {
             return;
         }
         let before = self.activity_row();
+        let asking = self.asking_rows();
         self.apply_event(event, now_ms, cx);
         self.sync_wait(now_ms);
         self.activity_moved(before, cx);
+        self.asking_moved(asking, cx);
     }
 
     fn apply_event(&mut self, event: &CoreEvent, now_ms: i64, cx: &mut Context<Self>) {
         match event {
-            CoreEvent::ApprovalRequested { prompt_id, .. }
-            | CoreEvent::ClarifyRequested { prompt_id, .. } => {
-                if !self.waiting.contains(prompt_id) {
-                    self.waiting.push(prompt_id.clone());
-                    cx.notify();
-                }
+            CoreEvent::ApprovalRequested { prompt_id, asker, .. }
+            | CoreEvent::ClarifyRequested { prompt_id, asker, .. } => {
+                self.wait_for(prompt_id.clone(), asker.clone());
+                cx.notify();
             }
             CoreEvent::Settled { prompt_id, .. } => {
-                self.waiting.retain(|p| p != prompt_id);
+                self.waiting.retain(|(id, _)| id != prompt_id);
                 cx.notify();
             }
             // Everything is done; a turn still shown as running missed its end.

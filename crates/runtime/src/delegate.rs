@@ -2,7 +2,14 @@
 //! a subagent with its own conversation, terminal session and step budget; they run in parallel
 //! and only their final summaries return, in this tool call. Children run the same turn pipeline
 //! as the parent, with the parent's prompt (no memory) plus the subagent block, and can't
-//! delegate, ask the user or write memory. Dangerous commands are denied (nobody can approve them).
+//! delegate or write memory.
+//!
+//! **What a child asks goes to the user, in the parent's thread** (CP11.22, [`ChildBridge`]): its
+//! questions and its approvals carry its name, and the answer comes back to the call that asked.
+//! What asks is the parent's: its permission mode as it is at that moment, what the user allowed for
+//! the thread, its reviewer in Auto (`SessionTools::following`). The children run inside one call of
+//! the parent's; one that waits for the user holds up neither its siblings nor Stop, and a wait
+//! that is dropped (the child or the turn was stopped) takes its question back.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -22,7 +29,7 @@ use athena_llm::conversation::message::{Message, MessageContent};
 use athena_llm::model::ModelConfig;
 use athena_store::Store;
 use athena_tools::{
-    ClarifyOutcome, ClarifyRequest, ProcessNotice, SessionTools, UserBridge,
+    Asker, ClarifyOutcome, ClarifyRequest, ProcessNotice, SessionTools, UserBridge,
     approval::{ApprovalChoice, CommandApproval},
     checkpoints::edits::EditOrigin,
 };
@@ -38,7 +45,7 @@ use crate::subagent_log::{self, Recorder, SubagentLog, SubagentState};
 /// `DEFAULT_MAX_SUMMARY_CHARS`.
 const MAX_SUMMARY_CHARS: usize = 24_000;
 /// `DELEGATE_BLOCKED_TOOLS` that exist here.
-pub const BLOCKED_TOOLS: &[&str] = &["delegate_task", "clarify", "memory"];
+pub const BLOCKED_TOOLS: &[&str] = &["delegate_task", "memory"];
 
 /// `_COMPLETION_INSTRUCTIONS`.
 const COMPLETION_INSTRUCTIONS: &str = "\nComplete this task using the tools available to you. When finished, provide a clear, concise summary of:\n- What you did\n- What you found or accomplished\n- Any files you created or modified\n- Any issues encountered\n\nImportant workspace rule: Never assume a repository lives at /workspace/... or any other container-style path unless the task/context explicitly gives that path. If no exact local path is provided, discover it first before issuing git/workdir-specific commands.\n\nKeep your final summary tight: lead with outcomes, prefer bullet points over paragraphs, and don't replay your whole process. Your response is returned to the parent agent as a summary, and overlong summaries crowd out the parent's context window.";
@@ -59,8 +66,9 @@ pub fn child_prompt_block(context: Option<&str>, workspace: &Path) -> String {
     parts.join("\n")
 }
 
-/// Builds a child's own tools: its session id, working folder and scratch folder.
-pub type ChildTools = Arc<dyn Fn(&str, &Path, &Path) -> SessionTools + Send + Sync>;
+/// Builds a child's own tools: its session id, working folder, scratch folder and way to the user.
+pub type ChildTools =
+    Arc<dyn Fn(&str, &Path, &Path, Arc<dyn UserBridge>) -> SessionTools + Send + Sync>;
 /// The parent's system prompt without memory (the base of every child's prompt).
 pub type BasePrompt = Arc<dyn Fn() -> Result<String> + Send + Sync>;
 
@@ -77,6 +85,8 @@ pub struct Delegator {
     pub supports_vision: bool,
     pub base_prompt: BasePrompt,
     pub child_tools: ChildTools,
+    /// The parent's way to the user; the children ask through it by name.
+    pub bridge: Arc<dyn UserBridge>,
     /// Who writes children's compaction summaries (the parent's summarizer).
     pub summarizer: compress::Summarizer,
     /// MCP servers' tools, offered to the parent and inherited by children.
@@ -224,24 +234,31 @@ impl ToolProvider<TurnSession> for ChildToolProvider {
     }
 }
 
-/// What a child can ask of the user: nothing. Questions go unanswered and dangerous commands are
-/// denied.
-pub struct ChildBridge;
+/// A child's way to the user: the parent's, in the parent's session, with the child's name on what
+/// it asks. Each child has its own, and waits in its own call: an answer can reach no other child.
+pub struct ChildBridge {
+    parent: Arc<dyn UserBridge>,
+    session_id: String,
+    asker: Asker,
+}
 
 #[async_trait]
 impl UserBridge for ChildBridge {
-    async fn clarify(&self, _session_id: &str, _request: ClarifyRequest) -> ClarifyOutcome {
-        ClarifyOutcome::Undelivered
+    async fn clarify(&self, _session_id: &str, mut request: ClarifyRequest) -> ClarifyOutcome {
+        request.asker = Some(self.asker.clone());
+        self.parent.clarify(&self.session_id, request).await
     }
 
+    /// A child's background processes end with it; nobody is told.
     fn process_finished(&self, _session_id: &str, _notice: ProcessNotice) {}
 
     async fn approve_command(
         &self,
         _session_id: &str,
-        _request: CommandApproval,
+        mut request: CommandApproval,
     ) -> ApprovalChoice {
-        ApprovalChoice::Deny
+        request.asker = Some(self.asker.clone());
+        self.parent.approve_command(&self.session_id, request).await
     }
 }
 
@@ -663,20 +680,34 @@ impl Delegator {
             .scratch_dir()
             .join("subagents")
             .join(&subagent_id);
-        let tools = Arc::new((self.child_tools)(
-            &format!("{parent_id}:{subagent_id}"),
-            &workspace,
-            &scratch,
-        ));
+        let bridge = ChildBridge {
+            parent: self.bridge.clone(),
+            session_id: parent_id.clone(),
+            asker: Asker {
+                id: subagent_id.clone(),
+                call: logged.then(|| request_id.to_string()),
+                index,
+                of: task_count,
+                goal: goal.to_string(),
+            },
+        };
+        // The thread's permission mode holds for its subagents, also when it changes while they
+        // run: Plan and Manual must not be escaped by delegating.
+        let tools = Arc::new(
+            (self.child_tools)(
+                &format!("{parent_id}:{subagent_id}"),
+                &workspace,
+                &scratch,
+                Arc::new(bridge),
+            )
+            .following(&self.parent.tools),
+        );
         tools.begin_turn();
         tools.set_edit_origin(origin);
         // The child sees the skills of its parent's repository, wherever its shell goes.
         tools.inherit_project(&self.parent.tools);
         tools.set_vision(self.supports_vision);
         tools.set_limits(crate::tool_limits(&self.budget));
-        // The thread's mode holds for its subagents: Plan and Manual must not be escaped by
-        // delegating (a child can't ask, so what would ask is refused), YOLO carries over.
-        tools.set_mode(self.parent.tools.mode());
         // The thread's Python environment (the user's pick) holds for its subagents: they work
         // in the parent's folder (`workspace` above).
         tools.set_python(self.parent.tools.python());

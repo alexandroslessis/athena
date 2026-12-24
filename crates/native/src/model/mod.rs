@@ -637,8 +637,9 @@ impl AppModel {
         self.thread = match (wanted, self.backend.clone()) {
             (Some(id), Some(backend)) => {
                 let clock = self.thread_clock;
-                let waiting: Vec<String> =
-                    self.asks.of(&id).map(|r| r.prompt_id.clone()).collect();
+                let asks = self.asks.of(&id);
+                let waiting: Vec<_> =
+                    asks.map(|r| (r.prompt_id.clone(), r.asker.clone())).collect();
                 Some(cx.new(|cx| {
                     let model = ThreadModel::new(&id, backend, cx);
                     let mut model = match clock {

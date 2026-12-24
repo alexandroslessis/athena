@@ -1016,6 +1016,7 @@ fn the_approval_panels_command_can_be_selected_and_copied(cx: &mut TestAppContex
         command: "rm -r build".into(),
         description: "recursive delete".into(),
         choices: vec!["once", "deny"],
+        asker: None,
     });
     frame(&mut cx);
     frame(&mut cx);
@@ -1057,6 +1058,7 @@ fn the_approval_panels_reason_note_and_details_have_copy_and_copy_all(cx: &mut T
         command: "rm -r build".into(),
         description,
         choices: vec!["once", "deny"],
+        asker: None,
     });
     frame(&mut cx);
     frame(&mut cx);
@@ -1087,6 +1089,7 @@ fn the_approval_panels_file_path_copies_whole(cx: &mut TestAppContext) {
         command: format!("write_file {path}"),
         description: "file edit".into(),
         choices: vec!["once", "deny"],
+        asker: None,
     });
     frame(&mut cx);
     frame(&mut cx);

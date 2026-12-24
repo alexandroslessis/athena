@@ -271,8 +271,7 @@ Per action: `add` needs `content`; `patch` needs `old_text` and `content`; `remo
 - Reasoning-heavy subtasks, work that would flood your own context (reading many files, long searches), or independent
   workstreams that can run in parallel. Only each child's final summary returns to you.
 - Not for mechanical multi-step work with no reasoning (do it yourself with `terminal` or `run_script`), a single tool
-  call (call the tool), tasks that need the user (children cannot ask questions), or durable work that must survive the
-  session (`terminal` with `background` and `notify`).
+  call (call the tool), or durable work that must survive the session (`terminal` with `background` and `notify`).
 
 ### Parameters
 
@@ -299,13 +298,18 @@ One parameter, `tasks` (array, required, at least one entry). Each entry needs `
 - A child's summary is a SELF-REPORT, not a verified fact: a child claiming "uploaded successfully" or "file written" may
   be wrong. For external side effects (uploads, remote writes, publishing), require a verifiable handle (URL, ID,
   absolute path) and verify it yourself before telling the user the operation succeeded.
-- Children cannot call `delegate_task`, `clarify` or `memory`, and inherit your model.
+- Children cannot call `delegate_task` or `memory`, and inherit your model.
+- A child asks the user itself, with `clarify` or for a command that needs approval; the user sees which child asks and
+  answers it, not you. The child waits for the answer, and this call waits for the child: settle what you can before
+  you delegate.
 - Parallel children are joined: their results return in this tool call. Stop, or closing the session, halts running
   subagents; each returns an "interrupted" completion with partial output.
 - How many tasks run at once follows the user's budget profile; a longer list is refused and the error states the
   limit.
 
 ### Original description (as it was before it was shortened)
+
+Since then children can ask the user (`clarify`, approvals); the lines that said otherwise are left out.
 
 > Spawn isolated subagents for parallel or context-heavy work. Each gets its own conversation, terminal session, and toolset, and only its final summary returns to you. Pass every task in `tasks` — one entry spawns one subagent, several run in parallel (limit in the tasks description).
 >
@@ -315,12 +319,11 @@ One parameter, `tasks` (array, required, at least one entry). Each entry needs `
 > DO NOT USE FOR (use these instead):
 > - Mechanical multi-step work with no reasoning needed -> do it yourself with terminal
 > - A single tool call -> call the tool directly
-> - Tasks needing user interaction -> subagents cannot ask questions
 > - Durable work that must survive this session -> terminal(background=True, notify=True); Stop or closing the session halts running subagents; each returns an 'interrupted' completion with partial output.
 >
 > RULES:
 > - Children know nothing of this conversation: pass everything needed via 'context', including any required output language, tone, or style (e.g. "respond in Chinese").
 > - Child summaries are SELF-REPORTS, not verified facts: a child claiming "uploaded successfully" or "file written" may be wrong. For external side effects (uploads, remote writes, publishing), require a verifiable handle (URL, ID, absolute path) and verify it yourself before telling the user the operation succeeded.
 > - Children cannot close tracked work: a child asked to close it returns findings instead; the parent applies the transition.
-> - Children cannot call delegate_task, clarify, or memory.
+> - Children cannot call delegate_task or memory.
 > - Children inherit the parent model.

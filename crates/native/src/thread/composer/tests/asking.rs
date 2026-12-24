@@ -35,6 +35,7 @@ impl Rig {
             command: command.into(),
             description: reason.into(),
             choices: choices.to_vec(),
+            asker: None,
         };
         self.backend.ask(event.clone());
         self.emit(event);
@@ -69,6 +70,7 @@ impl Rig {
             question: question.into(),
             choices: choices.iter().map(|c| c.to_string()).collect(),
             multi_select: multi,
+            asker: None,
         };
         self.backend.ask(event.clone());
         self.emit(event);
@@ -391,6 +393,10 @@ fn two_requests_queue_in_order_and_the_second_shows_when_the_first_is_answered()
     assert!(!rig.present("ask-count"), "alone now");
     let second = rig.layout().bounds("approval-command");
     assert_eq!(first.size.width, second.size.width);
+    // A click right away was meant for the first one (CP11.22).
+    rig.click("approval-deny");
+    assert_eq!(rig.answers().len(), 1);
+    rig.wait_past_guard();
     rig.click("approval-deny");
     assert_eq!(
         rig.answers(),
@@ -837,4 +843,383 @@ fn a_short_question_is_a_short_panel_with_its_choices_and_field_in_order() {
         .collect();
     assert!((rights[0] - rights[1]).abs() < 0.5, "{rights:?}");
     check_panel(&mut rig, "question-panel", 1100.);
+}
+
+// --- a subagent's requests (CP11.22) ----------------------------------------------------------------
+
+/// The subagent `index` of three, of the call `d`.
+fn subagent(index: usize) -> athena_core::Asker {
+    athena_core::Asker {
+        id: format!("sa-{index}"),
+        call: Some("d".into()),
+        index,
+        of: 3,
+        goal: format!("Goal of number {}", index + 1),
+    }
+}
+
+impl Rig {
+    /// Subagent `index` asks; nobody has looked at it yet.
+    fn child_asks(&mut self, index: usize, id: &str, ask: Asked) {
+        let (session_id, prompt_id) = ("t1".to_string(), id.to_string());
+        let event = match ask {
+            Asked::Run(command) => CoreEvent::ApprovalRequested {
+                session_id,
+                prompt_id,
+                command: command.into(),
+                description: "recursive delete".into(),
+                choices: ALL.to_vec(),
+                asker: Some(subagent(index)),
+            },
+            Asked::Edit(path) => CoreEvent::ApprovalRequested {
+                session_id,
+                prompt_id,
+                command: format!("write_file {path}"),
+                description: "file edit".into(),
+                choices: vec!["once", "deny"],
+                asker: Some(subagent(index)),
+            },
+            Asked::Say(question) => CoreEvent::ClarifyRequested {
+                session_id,
+                prompt_id,
+                question: question.into(),
+                choices: vec![],
+                multi_select: false,
+                asker: Some(subagent(index)),
+            },
+        };
+        self.backend.ask(event.clone());
+        self.emit(event);
+        self.settle();
+    }
+
+    /// The thread's turn gave work to three subagents.
+    fn delegated(&mut self) {
+        self.emit(CoreEvent::TurnStarted {
+            session_id: "t1".into(),
+            admission_id: "a".into(),
+        });
+        self.emit(CoreEvent::ToolStarted {
+            session_id: "t1".into(),
+            tool_id: "d".into(),
+            name: "delegate_task".into(),
+            args: serde_json::json!({"tasks": [{"goal": "one"}, {"goal": "two"}, {"goal": "three"}]}),
+        });
+        for index in 0..3 {
+            self.emit(CoreEvent::Subagent {
+                session_id: "t1".into(),
+                kind: "subagent.start",
+                payload: serde_json::json!({"tool_call_id": "d", "task_index": index,
+                    "subagent_id": format!("sa-{index}"), "goal": "", "model": "m"}),
+            });
+        }
+        self.settle();
+    }
+
+    /// Subagent `index` starts to write `content` to `path`.
+    fn child_writes(&mut self, index: usize, path: &str, content: &str) {
+        self.child_edits(index, path, &[content], false);
+    }
+
+    /// Subagent `index` writes to `path` in several calls at once; `cut`: its log has not all of it.
+    fn child_edits(&mut self, index: usize, path: &str, contents: &[&str], cut: bool) {
+        use athena_core::delegation::{Change, Step, SubagentSteps, ToolStep};
+        let write = |(n, content): (usize, &&str)| {
+            let step = ToolStep {
+                call: format!("w{n}"),
+                name: "write_file".into(),
+                args: serde_json::json!({"path": path, "content": content}),
+                cut,
+                ..ToolStep::default()
+            };
+            (n as u64, Change::Open(Step::Tool(step)))
+        };
+        self.emit(CoreEvent::SubagentSteps {
+            session_id: "t1".into(),
+            steps: Arc::new(SubagentSteps {
+                call: "d".into(),
+                index,
+                id: format!("sa-{index}"),
+                seq: 1,
+                changes: contents.iter().enumerate().map(write).collect(),
+            }),
+        });
+        self.settle();
+    }
+
+    /// The text of the diff the panel would show for the request on screen.
+    fn shown_diff(&mut self) -> Option<String> {
+        let model = self.model.clone();
+        self.read(|cx| {
+            let model = model.read(cx);
+            let request = model.current_ask()?;
+            let super::super::ask::Ask::Approval(approval) = &request.ask else {
+                return None;
+            };
+            let super::super::ask::Subject::Edit { tool, path } = approval.subject() else {
+                return None;
+            };
+            let edit = model.pending_edit(&tool, &path, request.asker.as_ref(), cx)?;
+            match &edit.card.detail {
+                crate::thread::tools::Detail::Edit { diff, .. } => Some(diff.plain()),
+                _ => None,
+            }
+        })
+    }
+
+    /// What the panel says of who asks.
+    fn asker(&mut self) -> String {
+        let layout = self.layout();
+        layout.get("ask-asker").unwrap().label.clone().unwrap_or_default()
+    }
+
+    /// The card's "Waiting for you" of the subagent that asked `id` is clicked.
+    fn go_to(&mut self, id: &str) {
+        let (thread, id) = (self.thread.clone().expect("a thread"), id.to_string());
+        self.cx.update(|cx| {
+            thread.update(cx, |_, cx| {
+                cx.emit(crate::thread::model::ThreadEvent::ShowAsk(id));
+            })
+        });
+        self.settle();
+    }
+}
+
+enum Asked {
+    Run(&'static str),
+    Edit(&'static str),
+    Say(&'static str),
+}
+
+#[core::prelude::v1::test]
+fn several_subagents_ask_one_after_another_by_name_and_each_gets_its_own_answer() {
+    let mut rig = running_rig(Vec::new());
+    rig.child_asks(1, "p1", Asked::Run("rm -rf one"));
+    rig.child_asks(0, "p0", Asked::Run("rm -rf zero"));
+    rig.child_asks(2, "p2", Asked::Say("Which?"));
+    rig.wait_past_guard();
+    assert_eq!(rig.asker(), "Subagent 2 \u{b7} Goal of number 2 wants to run this");
+    let layout = rig.layout();
+    assert!(layout.get("ask-count").is_ok(), "1 of 3");
+    layout
+        .check()
+        .inside("ask-asker", "approval-panel")
+        .apart("ask-asker", "approval-command")
+        .assert();
+    rig.click("approval-deny");
+    rig.wait_past_guard();
+    assert_eq!(rig.asker(), "Subagent 1 \u{b7} Goal of number 1 wants to run this");
+    rig.click("approval-once");
+    rig.wait_past_guard();
+    assert_eq!(rig.asker(), "Subagent 3 \u{b7} Goal of number 3 asks");
+    rig.type_in_field("the last one");
+    rig.with_window(|window, cx| window.press("enter", cx));
+    assert_eq!(
+        rig.answers(),
+        [
+            ("p1".into(), Answer::Approval(Choice::Deny)),
+            ("p0".into(), Answer::Approval(Choice::Once)),
+            ("p2".into(), Answer::Text("the last one".into())),
+        ]
+    );
+    // The thread's own request has no such line.
+    rig.ask_approval("p3", "rm -rf build", "recursive delete", &ALL);
+    assert!(!rig.present("ask-asker"));
+}
+
+/// The second click of a double click lands on the next subagent's request: it is no answer.
+#[core::prelude::v1::test]
+fn a_double_click_answers_one_subagent_only() {
+    let mut rig = running_rig(Vec::new());
+    rig.child_asks(0, "p0", Asked::Run("rm -rf zero"));
+    rig.child_asks(1, "p1", Asked::Run("rm -rf one"));
+    rig.wait_past_guard();
+    let at = rig.layout().bounds("approval-once").center();
+    rig.click_at(at);
+    rig.click_at(at);
+    let first = [("p0".to_string(), Answer::Approval(Choice::Once))];
+    assert_eq!(rig.answers(), first);
+    assert_eq!(request_ids(&mut rig), ["p1"]);
+    rig.with_window(|window, cx| window.press("enter", cx));
+    assert_eq!(rig.answers(), first, "nor is a key");
+    rig.wait_past_guard();
+    rig.click_at(at);
+    assert_eq!(rig.answers().len(), 2);
+}
+
+/// A subagent is stopped while the user writes its answer: what they go on typing, and their
+/// Enter, are not for the next subagent.
+#[core::prelude::v1::test]
+fn an_answer_whose_subagent_was_stopped_goes_to_no_other() {
+    let mut rig = running_rig(Vec::new());
+    rig.child_asks(0, "q0", Asked::Say("Zero?"));
+    rig.child_asks(1, "q1", Asked::Say("One?"));
+    rig.wait_past_guard();
+    rig.type_in_field("for zer");
+    rig.settle_ask("q0", QuestionKind::Clarify);
+    rig.settle();
+    assert_eq!(request_ids(&mut rig), ["q1"]);
+    // Typing on, a key now and then for longer than the guard.
+    for key in ["o", "2", "enter"] {
+        rig.with_window(move |window, cx| window.press(key, cx));
+        rig.cx.advance_clock(KEY_GUARD / 2);
+        rig.settle();
+    }
+    let field = rig.field();
+    assert_eq!(rig.read(|cx| field.read(cx).value().to_string()), "");
+    assert!(rig.answers().is_empty());
+    // An answered question's next one has the field, as always.
+    rig.wait_past_guard();
+    rig.child_asks(2, "q2", Asked::Say("Two?"));
+    rig.type_in_field("one");
+    rig.with_window(|window, cx| window.press("enter", cx));
+    rig.wait_past_guard();
+    rig.with_window(|window, cx| {
+        window.input("two", cx);
+        window.press("enter", cx);
+    });
+    assert_eq!(
+        rig.answers(),
+        [
+            ("q1".into(), Answer::Text("one".into())),
+            ("q2".into(), Answer::Text("two".into())),
+        ]
+    );
+}
+
+#[core::prelude::v1::test]
+fn a_card_brings_its_request_to_the_front_unless_an_answer_is_being_written() {
+    let mut rig = running_rig(Vec::new());
+    rig.child_asks(0, "q0", Asked::Say("Zero?"));
+    rig.child_asks(1, "p1", Asked::Run("rm -rf one"));
+    rig.child_asks(2, "p2", Asked::Run("rm -rf two"));
+    rig.focus_input();
+    rig.go_to("p2");
+    assert_eq!(request_ids(&mut rig), ["p2", "q0", "p1"]);
+    assert!(rig.panel_focused());
+    // Just brought here: a click on its way is not its answer, one after a look is.
+    rig.click("approval-once");
+    assert!(rig.answers().is_empty());
+    // The core knows which one is on screen: only that one's time runs.
+    let brought = |rig: &Rig| {
+        rig.ops().into_iter().filter(|op| matches!(op, ComposerOp::BringAsk(_))).collect::<Vec<_>>()
+    };
+    assert_eq!(brought(&rig), [ComposerOp::BringAsk("p2".into())]);
+    rig.wait_past_guard();
+    rig.click("approval-once");
+    assert_eq!(rig.answers(), [("p2".into(), Answer::Approval(Choice::Once))]);
+    rig.wait_past_guard();
+    rig.type_in_field("half an ans");
+    rig.go_to("p1");
+    assert_eq!(request_ids(&mut rig), ["q0", "p1"], "the question being answered stays");
+    let field = rig.field();
+    assert_eq!(rig.read(|cx| field.read(cx).value().to_string()), "half an ans");
+    // One that is gone changes nothing.
+    rig.go_to("p2");
+    assert_eq!(request_ids(&mut rig), ["q0", "p1"]);
+    assert_eq!(brought(&rig).len(), 1);
+}
+
+/// One subagent asks again as soon as it was answered, so the panel closes and opens at the same
+/// place: the second click of a double click is no answer to what it has not shown.
+#[core::prelude::v1::test]
+fn a_double_click_does_not_answer_the_next_request_of_the_same_subagent() {
+    let mut rig = running_rig(Vec::new());
+    rig.child_asks(0, "p0", Asked::Run("rm -rf zero"));
+    rig.wait_past_guard();
+    let at = rig.layout().bounds("approval-once").center();
+    rig.click_at(at);
+    rig.settle_ask("p0", QuestionKind::Approval);
+    rig.settle();
+    assert!(!rig.panel_open());
+    rig.cx.advance_clock(KEY_GUARD / 3);
+    rig.child_asks(0, "p1", Asked::Run("rm -rf one"));
+    let first = [("p0".to_string(), Answer::Approval(Choice::Once))];
+    rig.click_at(at);
+    assert_eq!(rig.answers(), first);
+    rig.wait_past_guard();
+    rig.click_at(at);
+    assert_eq!(rig.answers().len(), 2);
+}
+
+/// The user allows no change they were not told about: a diff that is not whole says so, and of two
+/// writes to one file that wait at once none is shown as the other.
+#[core::prelude::v1::test]
+fn an_edit_that_is_not_shown_whole_says_so() {
+    let mut rig = running_rig(Vec::new());
+    rig.delegated();
+    let long = "a line\n".repeat(40);
+    rig.child_edits(0, "a.txt", &[&long], true);
+    rig.child_writes(1, "b.txt", &long);
+    rig.child_edits(2, "c.txt", &["one", "two"], false);
+    for (index, id, path, diff, cut) in [
+        (0, "p0", "a.txt", true, true),
+        (1, "p1", "b.txt", true, false),
+        (2, "p2", "c.txt", false, false),
+    ] {
+        rig.child_asks(index, id, Asked::Edit(path));
+        assert_eq!(rig.present("approval-diff"), diff, "{path}");
+        assert_eq!(rig.present("approval-no-diff"), !diff, "{path}");
+        assert_eq!(rig.present("approval-diff-cut"), cut, "{path}");
+        if cut {
+            rig.layout()
+                .check()
+                .inside("approval-diff-cut", "approval-edit")
+                .apart("approval-diff-cut", "approval-diff")
+                .assert();
+        }
+        rig.settle_ask(id, QuestionKind::Approval);
+        rig.settle();
+    }
+}
+
+/// Two subagents write the same file: each request shows its own subagent's change, also when what
+/// the subagent did arrives after the request.
+#[core::prelude::v1::test]
+fn an_edit_is_shown_as_the_subagent_that_asks_makes_it() {
+    let mut rig = running_rig(Vec::new());
+    rig.delegated();
+    rig.child_writes(0, "a.txt", "from zero");
+    rig.child_asks(1, "p1", Asked::Edit("a.txt"));
+    assert_eq!(rig.shown_diff(), None, "not the other's");
+    assert!(rig.present("approval-no-diff"));
+    rig.child_writes(1, "a.txt", "from one");
+    assert!(rig.shown_diff().unwrap().contains("from one"));
+    assert!(rig.present("approval-diff") && !rig.present("approval-no-diff"));
+    rig.child_asks(0, "p0", Asked::Edit("a.txt"));
+    rig.go_to("p0");
+    assert!(rig.shown_diff().unwrap().contains("from zero"));
+}
+
+#[core::prelude::v1::test]
+fn the_line_that_names_a_subagent_fits_a_narrow_card() {
+    for width in [640., 1100.] {
+        let mut rig = ask_rig(width, |rig| {
+            rig.child_asks(1, "p1", Asked::Run("rm -rf one"));
+            let long = athena_core::Asker {
+                goal: "Look through every crate of the workspace for places that read a frame, \
+                       and say which of them give up early"
+                    .into(),
+                ..subagent(1)
+            };
+            rig.settle_ask("p1", QuestionKind::Approval);
+            rig.emit(CoreEvent::ClarifyRequested {
+                session_id: "t1".into(),
+                prompt_id: "q".into(),
+                question: "Which?".into(),
+                choices: vec!["a".into(), "b".into()],
+                multi_select: false,
+                asker: Some(long),
+            });
+            rig.settle();
+        });
+        let layout = rig.layout();
+        layout
+            .check()
+            .inside("ask-asker", "question-panel")
+            .apart("ask-asker", "ask-question")
+            .assert();
+        let height = layout.bounds("ask-asker").size.height.as_f32();
+        assert!(height < 20., "{width}: one line, {height}");
+    }
 }

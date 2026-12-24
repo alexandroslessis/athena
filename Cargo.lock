@@ -510,7 +510,7 @@ dependencies = [
 
 [[package]]
 name = "athena"
-version = "0.5.10"
+version = "0.5.11"
 dependencies = [
  "anyhow",
  "athena_core",
@@ -547,7 +547,7 @@ dependencies = [
 
 [[package]]
 name = "athena-acp"
-version = "0.5.10"
+version = "0.5.11"
 dependencies = [
  "anyhow",
  "athena_core",

@@ -20,7 +20,7 @@ default, editor detection, menus, turn notifications, the Delta theme; see
 v0.5.5; Phase 11's first window (CP11.1 to CP11.5) shipped in v0.5.6, its second (CP11.6 to CP11.10)
 in v0.5.8, and its third (CP11.11 to CP11.16) came out as v0.5.9 (2026-12-23);
 its fourth (CP11.17 to CP11.20) came out as v0.5.10 (2026-12-23);
-its fifth (CP11.21 to CP11.23) is built for v0.5.11 (2026-12-24).
+its fifth (CP11.21 to CP11.23) came out as v0.5.11 (2026-12-24).
 
 ## The goal
 

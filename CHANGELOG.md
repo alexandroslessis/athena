@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.11
+## 0.5.11 (2026-12-24)
 
 - **Subagents live in the conversation.** Each subagent the agent starts has a card of its own: its task,
   model, state, tools and time. While it runs the card is open and shows what it writes, thinks and

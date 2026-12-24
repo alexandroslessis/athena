@@ -19,6 +19,7 @@
 //! | `branch.rs`, `archive.rs`, `workspace.rs` | the side files |
 //! | `request_retry.rs` | a failed request that waits to be tried again: its state, Retry now |
 //! | `turns.rs` | a prompt and its turn: submit, the queue, the turn's loop, titles |
+//! | `delegation.rs` | a thread's subagents: list, follow, stop, message, and the log of what each did |
 //! | `edit_prompt.rs` | a sent message sent again in other words: the files put back, what is not undone |
 //! | `cuts.rs` | what a retry or an edited message deletes, set aside on disk until the new prompt is stored |
 //! | `commands.rs` | the `/` menu: catalog, completion, running a command; what a message was |

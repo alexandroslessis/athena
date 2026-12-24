@@ -1,0 +1,518 @@
+//! The subagents of a `delegate_task` call, each a card in its thread (CP11.21): the core's events
+//! find their card by the call they name, a card opened later reads its subagent's log, and Stop
+//! and a message go to the core. What a card holds is [`ChildRun`].
+//!
+//! The cost: a subagent's steps come in batches, about ten a second. A closed card adds one to its
+//! log and draws nothing; an open one brings the rows the batch names up to date and has only its
+//! own timeline row measured again. Reading a log is a background task; its answer looks for the
+//! card by the entry's key, as the thread may have been read again meanwhile.
+//!
+//! What comes in the wrong order or after the end changes nothing: a task that is not running takes
+//! no event, a log takes a batch once and in its turn.
+
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+
+use athena_core::delegation::SubagentSteps;
+use gpui_kit::{
+    AppContext as _, Context, Window,
+    component::input::{InputEvent, InputState},
+};
+use serde_json::Value;
+
+use super::{RowKind, ThreadModel};
+use crate::thread::retry::RequestRetry;
+use crate::thread::subagent::{ChildRun, MessageField, Next};
+use crate::thread::tools::{Detail, Status, SubTool, Subtask};
+use crate::thread::work::ToolEntry;
+
+/// Tells the cards of a `delegate_task` call which of its subagents have ended, and lets go of the
+/// rows of those that close with it.
+pub(super) fn end_runs(
+    entry: &mut ToolEntry,
+    now_ms: i64,
+    key: &mut u64,
+    cx: &mut Context<ThreadModel>,
+) {
+    entry.fit_runs();
+    let Detail::Delegate(tasks) = &entry.card.detail else {
+        return;
+    };
+    for (task, run) in tasks.iter().zip(&mut entry.runs) {
+        if run.end(task, now_ms, cx) || run.shown(task) {
+            run.fit(task, key, cx);
+        }
+    }
+}
+
+impl ThreadModel {
+    /// Changes task `task` of the call `entry` and its card; the index of their row, and what `f`
+    /// says. `None` when the call is gone or is no delegation.
+    fn with_run<R>(
+        &mut self,
+        entry: u64,
+        task: usize,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(&mut Subtask, &mut ChildRun, &mut u64, &mut Context<Self>) -> R,
+    ) -> Option<(usize, R)> {
+        let mut key = self.next_key;
+        let (ix, entry) = self.rows.iter_mut().enumerate().rev().find_map(|(ix, row)| {
+            let RowKind::Work(group) = &mut row.kind else {
+                return None;
+            };
+            Some((ix, group.entry_mut(entry)?))
+        })?;
+        let Detail::Delegate(tasks) = &mut entry.card.detail else {
+            return None;
+        };
+        let out = f(tasks.get_mut(task)?, entry.runs.get_mut(task)?, &mut key, cx);
+        self.next_key = key;
+        Some((ix, out))
+    }
+
+    // --- the core's events --------------------------------------------------------------------
+
+    /// A subagent started, used a tool, waits to try a request again or ended (`subagent.*`; its
+    /// thinking and progress text are in its steps).
+    pub(super) fn subagent(
+        &mut self,
+        kind: &str,
+        payload: &Value,
+        now_ms: i64,
+        cx: &mut Context<Self>,
+    ) {
+        // A `/bg` run names no call: it has no card.
+        let Some(call) = payload.get("tool_call_id").and_then(Value::as_str) else {
+            return;
+        };
+        let entry = match self.entry_of(call) {
+            Some((_, entry)) => Some(entry),
+            None if kind == "subagent.start" => self.renamed_call(call),
+            None => None,
+        };
+        let Some(entry) = entry else {
+            return;
+        };
+        let index = payload.get("task_index").and_then(Value::as_u64);
+        let task = index.unwrap_or_default() as usize;
+        let text = |key: &str| payload.get(key).and_then(Value::as_str).unwrap_or_default();
+        let count = payload.get("tool_count").and_then(Value::as_u64);
+        let changed = self.with_run(entry, task, cx, |task, run, key, cx| {
+            if task.status != Status::Running {
+                return false;
+            }
+            match kind {
+                "subagent.start" => {
+                    task.id = Some(text("subagent_id").to_string());
+                    task.model = text("model").to_string();
+                    task.started_ms = Some(now_ms);
+                    if task.goal.is_empty() {
+                        task.goal = text("goal").to_string();
+                    }
+                    run.begin(call, index.unwrap_or_default() as usize, task, now_ms);
+                }
+                "subagent.tool" => {
+                    task.tools.push(SubTool {
+                        name: text("tool_name").to_string(),
+                        preview: text("tool_preview").to_string(),
+                        failed: false,
+                    });
+                    task.count = count.map_or(task.tools.len(), |count| count as usize);
+                }
+                "subagent.retry" => {
+                    let Some(event) = RequestRetry::event_of(payload) else {
+                        return false;
+                    };
+                    task.retry = RequestRetry::after(task.retry.take(), &event, now_ms);
+                }
+                "subagent.complete" => {
+                    task.end(text("status"));
+                    task.summary = text("summary").to_string();
+                    task.duration_s = payload.get("duration_seconds").and_then(Value::as_f64);
+                    if let Some(count) = count {
+                        task.count = count as usize;
+                    }
+                    run.end(task, now_ms, cx);
+                    run.fit(task, key, cx);
+                }
+                _ => return false,
+            }
+            true
+        });
+        if let Some((ix, true)) = changed {
+            self.remeasure(ix, cx);
+            cx.notify();
+        }
+    }
+
+    /// The card of a delegation that was shown under another id. Some providers name every call
+    /// `call_0`: the turn makes an id that was used before unique (`call_0_2`,
+    /// `ops::ValidateToolCalls`) after the call went out, and its subagents, its result and its
+    /// logs name the new one. The newest delegation under the old id that has no subagent yet
+    /// takes it.
+    fn renamed_call(&mut self, call: &str) -> Option<u64> {
+        let (old, n) = call.rsplit_once('_')?;
+        n.parse::<u32>().ok()?;
+        let row = *self.live.as_ref()?.tools.get(old)?;
+        let ix = self.index_of(row)?;
+        let RowKind::Work(group) = &mut self.rows[ix].kind else {
+            return None;
+        };
+        let entry = group.entries.iter_mut().rfind(|entry| {
+            entry.call_id == old
+                && matches!(&entry.card.detail, Detail::Delegate(tasks)
+                    if tasks.iter().all(|t| t.id.is_none() && t.status == Status::Running))
+        })?;
+        entry.call_id = call.to_string();
+        let key = entry.key;
+        self.live.as_mut()?.tools.insert(call.to_string(), row);
+        Some(key)
+    }
+
+    /// What a subagent did since the last batch.
+    pub(super) fn subagent_steps(&mut self, steps: &Arc<SubagentSteps>, cx: &mut Context<Self>) {
+        let Some((_, entry)) = self.entry_of(&steps.call) else {
+            return;
+        };
+        let next = self.with_run(entry, steps.index, cx, |task, run, key, cx| {
+            if task.status != Status::Running {
+                return Next::Nothing;
+            }
+            let next = run.take(steps);
+            if next != Next::Draw || !run.shown(task) {
+                return match next {
+                    Next::Read => Next::Read,
+                    _ => Next::Nothing,
+                };
+            }
+            run.follow(steps, key, cx);
+            Next::Draw
+        });
+        match next {
+            Some((ix, Next::Draw)) => {
+                self.remeasure(ix, cx);
+                cx.notify();
+            }
+            Some((_, Next::Read)) => self.read_run(entry, steps.index, cx),
+            _ => {}
+        }
+    }
+
+    // --- reading a log ------------------------------------------------------------------------
+
+    /// Reads the logs that the screen needs without a click: of the subagents that run (the thread
+    /// was opened meanwhile), and of a call its stopped turn left without a result.
+    pub(super) fn read_runs(&mut self, cx: &mut Context<Self>) {
+        let mut unread = Vec::new();
+        for row in &mut self.rows {
+            let RowKind::Work(group) = &mut row.kind else {
+                continue;
+            };
+            for entry in &mut group.entries {
+                if entry.card.status != Status::Running && !entry.card.without_result() {
+                    continue;
+                }
+                for (task, run) in entry.runs.iter_mut().enumerate() {
+                    if run.want() {
+                        unread.push((entry.key, task));
+                    }
+                }
+            }
+        }
+        for (entry, task) in unread {
+            self.read_run(entry, task, cx);
+        }
+    }
+
+    /// Reads the log of the call's subagent in the background (its card waits for it already).
+    pub(super) fn read_run(&mut self, entry: u64, task: usize, cx: &mut Context<Self>) {
+        let call = self.rows.iter().rev().find_map(|row| match &row.kind {
+            RowKind::Work(group) => Some(group.entry(entry)?.call_id.clone()),
+            _ => None,
+        });
+        let Some(call) = call else {
+            return;
+        };
+        let (backend, session) = (self.backend.clone(), self.session.clone());
+        cx.spawn(async move |this, cx| {
+            let log = cx
+                .background_spawn(async move { backend.subagent_log(&session, &call, task) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                let resultless = this.rows.iter().rev().find_map(|row| match &row.kind {
+                    RowKind::Work(group) => Some(group.entry(entry)?.card.without_result()),
+                    _ => None,
+                });
+                let next = this.with_run(entry, task, cx, |task, run, key, cx| {
+                    let next = run.arrived(log);
+                    if next == Next::Draw {
+                        run.tell(task, resultless == Some(true));
+                        run.fit(task, key, cx);
+                    }
+                    next
+                });
+                match next {
+                    Some((ix, Next::Draw)) => {
+                        this.remeasure(ix, cx);
+                        cx.notify();
+                    }
+                    Some((_, Next::Read)) => this.read_run(entry, task, cx),
+                    _ => {}
+                }
+            });
+        })
+        .detach();
+    }
+
+    // --- the card -----------------------------------------------------------------------------
+
+    /// Opens or closes a subagent's card. `key`: its timeline row's.
+    pub fn toggle_subtask(&mut self, key: u64, entry: u64, task: usize, cx: &mut Context<Self>) {
+        let read = self.with_run(entry, task, cx, |task, run, key, cx| {
+            if run.shown(task) {
+                run.open = false;
+                run.closed_live = true;
+            } else {
+                run.open = true;
+            }
+            run.fit(task, key, cx);
+            run.open && run.want()
+        });
+        if let Some((_, true)) = read {
+            self.read_run(entry, task, cx);
+        }
+        self.card_changed(key, cx);
+    }
+
+    /// The user changed what the row `key` shows: it stays where it is, and is measured again.
+    fn card_changed(&mut self, key: u64, cx: &mut Context<Self>) {
+        if let Some(ix) = self.index_of(key) {
+            self.toggled(ix, cx);
+            cx.notify();
+        }
+    }
+
+    /// Shows the steps before the newest ones.
+    pub fn show_earlier(&mut self, key: u64, entry: u64, task: usize, cx: &mut Context<Self>) {
+        self.with_run(entry, task, cx, |task, run, key, cx| {
+            run.all = true;
+            // The reader goes on from the top of what was shown.
+            run.away.store(true, Ordering::Relaxed);
+            run.fit(task, key, cx);
+        });
+        self.card_changed(key, cx);
+    }
+
+    /// Opens or closes the thinking row `thought` of a subagent's card.
+    pub fn toggle_thought(
+        &mut self,
+        key: u64,
+        entry: u64,
+        task: usize,
+        thought: u64,
+        cx: &mut Context<Self>,
+    ) {
+        self.with_run(entry, task, cx, |_, run, _, cx| run.toggle_thought(thought, cx));
+        self.card_changed(key, cx);
+    }
+
+    /// The card's text ("Copy all").
+    pub fn subtask_text(&self, key: u64, entry: u64, task: usize) -> Option<String> {
+        let RowKind::Work(group) = &self.rows[self.index_of(key)?].kind else {
+            return None;
+        };
+        let entry = group.entry(entry)?;
+        let Detail::Delegate(tasks) = &entry.card.detail else {
+            return None;
+        };
+        Some(entry.runs.get(task)?.plain_text(tasks.get(task)?))
+    }
+
+    /// A selection started in a subagent's card: nothing moves away under the pointer.
+    pub fn card_selected(&mut self, entry: u64, task: usize, cx: &mut Context<Self>) {
+        self.selection_started(entry, cx);
+        self.with_run(entry, task, cx, |_, run, _, _| run.away.store(true, Ordering::Relaxed));
+    }
+
+    /// A reader opened or selected something inside a subagent's card: the card's timeline stays
+    /// where they have it.
+    pub(super) fn hold_card_of(&self, nested: u64) {
+        for row in self.rows.iter().rev() {
+            let RowKind::Work(group) = &row.kind else {
+                continue;
+            };
+            for run in group.entries.iter().flat_map(|entry| &entry.runs) {
+                if run.rows.iter().any(|row| row.key == nested) {
+                    run.away.store(true, Ordering::Relaxed);
+                    return;
+                }
+            }
+        }
+    }
+
+    // --- stop and message ---------------------------------------------------------------------
+
+    /// Stops the subagent; its parent's turn goes on. Its end arrives as an event.
+    pub fn stop_subagent(&mut self, entry: u64, task: usize, cx: &mut Context<Self>) {
+        let id = self.with_run(entry, task, cx, |task, run, _, _| {
+            let id = task.id.clone().filter(|_| !run.stopping)?;
+            run.stopping = true;
+            Some(id)
+        });
+        let Some((_, Some(id))) = id else {
+            return;
+        };
+        cx.notify();
+        let (backend, session) = (self.backend.clone(), self.session.clone());
+        cx.spawn(async move |this, cx| {
+            let running = cx
+                .background_spawn(async move { backend.stop_subagent(&session, &id) })
+                .await;
+            if !running {
+                // It ended by itself first; should that end be lost, Stop can be asked for again.
+                let _ = this.update(cx, |this, cx| {
+                    this.with_run(entry, task, cx, |_, run, _, _| run.stopping = false);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// Opens the field that gives the subagent a message, with the keyboard in it.
+    pub fn open_message(
+        &mut self,
+        key: u64,
+        entry: u64,
+        task: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .context_menu(false)
+                .placeholder("It reads this after its next tool results")
+        });
+        let subscription =
+            cx.subscribe_in(&input, window, move |this, _, event: &InputEvent, window, cx| {
+                if let InputEvent::PressEnter { .. } = event {
+                    this.send_message(key, entry, task, window, cx);
+                }
+            });
+        self.with_run(entry, task, cx, |_, run, _, cx| {
+            let field = run.message.get_or_insert(MessageField {
+                input,
+                _subscription: subscription,
+            });
+            field.input.update(cx, |input, cx| input.focus(window, cx));
+        });
+        self.card_changed(key, cx);
+    }
+
+    /// Puts `text` in the field ([`crate::dev_send`]).
+    pub fn write_message(
+        &mut self,
+        entry: u64,
+        task: usize,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.with_run(entry, task, cx, |_, run, _, cx| {
+            if let Some(field) = &run.message {
+                field.input.update(cx, |input, cx| input.set_value(text, window, cx));
+            }
+        });
+    }
+
+    /// A message on its way, for the gallery.
+    pub fn show_sent(&mut self, entry: u64, task: usize, text: &str, cx: &mut Context<Self>) {
+        self.with_run(entry, task, cx, |_, run, _, _| run.sent.push(text.to_string().into()));
+    }
+
+    /// Closes the field; what was written in it goes.
+    pub fn close_message(&mut self, key: u64, entry: u64, task: usize, cx: &mut Context<Self>) {
+        self.with_run(entry, task, cx, |_, run, _, _| {
+            run.message = None;
+            run.not_taken = false;
+        });
+        self.card_changed(key, cx);
+    }
+
+    /// Sends the field's text to the subagent. Taken, it shows as waiting until the subagent reads
+    /// it; not taken, the text stays in the field.
+    pub fn send_message(
+        &mut self,
+        key: u64,
+        entry: u64,
+        task: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let message = self.with_run(entry, task, cx, |task, run, _, cx| {
+            let field = run.message.as_ref()?;
+            let text = field.input.read(cx).value().trim().to_string();
+            if text.is_empty() || task.status != Status::Running {
+                return None;
+            }
+            let id = task.id.clone()?;
+            field.input.update(cx, |input, cx| {
+                input.set_value("", window, cx);
+                // The Send button had it.
+                input.focus(window, cx);
+            });
+            run.sent.push(text.clone().into());
+            run.not_taken = false;
+            Some((id, text))
+        });
+        let Some((_, Some((id, text)))) = message else {
+            return;
+        };
+        self.card_changed(key, cx);
+        let (backend, session) = (self.backend.clone(), self.session.clone());
+        cx.spawn_in(window, async move |this, cx| {
+            let sent = text.clone();
+            let taken = cx
+                .background_spawn(async move { backend.message_subagent(&session, &id, &sent) })
+                .await;
+            if taken {
+                return;
+            }
+            let _ = this.update_in(cx, |this, window, cx| {
+                let back = this.with_run(entry, task, cx, |_, run, _, cx| {
+                    run.sent.retain(|sent| sent.as_ref() != text);
+                    let Some(field) = &run.message else {
+                        return false;
+                    };
+                    run.not_taken = true;
+                    field.input.update(cx, |input, cx| {
+                        if input.value().is_empty() {
+                            input.set_value(&text, window, cx);
+                        }
+                    });
+                    true
+                });
+                match back {
+                    Some((ix, true)) => this.remeasure(ix, cx),
+                    // Its card closed with the subagent's end.
+                    _ => {
+                        this.push(
+                            RowKind::Notice {
+                                error: true,
+                                text: format!(
+                                    "The subagent had ended and did not get your message: {text}"
+                                )
+                                .into(),
+                                compaction: false,
+                            },
+                            None,
+                            cx,
+                        );
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}

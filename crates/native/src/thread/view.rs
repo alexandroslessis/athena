@@ -967,7 +967,23 @@ fn render_row(
             duration_ms,
             open,
             live,
-        } => reasoning_row(model, row, body, held, *duration_ms, *open, *live, cx),
+        } => {
+            let (key, toggle, whole) = (row.key, model.clone(), model.clone());
+            let thought = Thought {
+                key,
+                body: Some(body),
+                held,
+                duration_ms: *duration_ms,
+                open: *open,
+                live: *live,
+            };
+            thought_view(
+                thought,
+                move |cx| toggle.update(cx, |m, cx| m.toggle_reasoning(key, cx)),
+                move |cx| whole.read(cx).copy_text(key, cx),
+                cx,
+            )
+        }
         RowKind::Work(group) => cards::work_row(model, row, group, cx),
         RowKind::Footer(footer) => cards::footer_row(model, row, footer, cx),
         RowKind::Notice {
@@ -1061,7 +1077,7 @@ fn render_row(
 
 /// The markdown of a message body: its streamed state, else its held state (a stored message,
 /// parsed once), else a stateless view of the text.
-fn body_view(
+pub(super) fn body_view(
     body: &Body,
     held: Option<&Entity<TextViewState>>,
     id: (&'static str, usize),
@@ -1494,20 +1510,34 @@ fn message_menu(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn reasoning_row(
-    model: &Entity<ThreadModel>,
-    row: &Row,
-    body: &Body,
-    held: Option<Entity<TextViewState>>,
-    duration_ms: Option<u64>,
-    open: bool,
-    live: bool,
+/// What the model thought, as a row: the thread's own, or one in a subagent's card.
+pub(super) struct Thought<'a> {
+    /// No other row's (element ids).
+    pub key: u64,
+    /// Drawn when it is open.
+    pub body: Option<&'a Body>,
+    pub held: Option<Entity<TextViewState>>,
+    pub duration_ms: Option<u64>,
+    pub open: bool,
+    pub live: bool,
+}
+
+/// `toggle` opens and closes it; `whole` is its text, for Copy all.
+pub(super) fn thought_view(
+    thought: Thought,
+    toggle: impl Fn(&mut App) + 'static,
+    whole: impl Fn(&App) -> Option<String> + 'static,
     cx: &App,
 ) -> AnyElement {
+    let Thought {
+        key,
+        body,
+        held,
+        duration_ms,
+        open,
+        live,
+    } = thought;
     let palette = cx.design_theme().palette;
-    let key = row.key;
-    let toggle = model.clone();
     let muted = palette.muted_foreground.hsla();
     // While the model thinks, the row wears the shine's base, so the brain and the chevron match
     // the label the shine sweeps (the base can be dimmer than muted text, where a theme's muted
@@ -1536,9 +1566,7 @@ fn reasoning_row(
                 .line_height(text::SM.line_height())
                 .text_color(ink)
                 .hover(|s| s.text_color(palette.foreground.hsla()))
-                .on_click(move |_, _, cx| {
-                    toggle.update(cx, |m, cx| m.toggle_reasoning(key, cx));
-                })
+                .on_click(move |_, _, cx| toggle(cx))
                 .child(
                     div()
                         .id(("reasoning-icon", key as usize))
@@ -1570,8 +1598,7 @@ fn reasoning_row(
                 )
                 .probe(),
         )
-        .when(open, |d| {
-            let whole = model.clone();
+        .when_some(body.filter(|_| open), |d, body| {
             d.child(
                 crate::menu::copyable(
                     div()
@@ -1587,7 +1614,7 @@ fn reasoning_row(
                                 )
                                 .probe(),
                         ),
-                    move |cx| whole.read(cx).copy_text(key, cx),
+                    whole,
                 )
                 .probe(),
             )

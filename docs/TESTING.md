@@ -153,6 +153,11 @@ Read the existing tests near the area you change before writing a new one; the h
   text, after text, after a whole tool call (it runs once), Stop and Retry now in the wait, usage and the ledger counted
   once per try; `crates/core/src/turns/tests.rs` (the events, `retrying`, `retry_now`); `crates/llm/tests/request_observer.rs`
   (`stream` sends once, `complete` tries again); `crates/native/src/thread/tests/retry.rs` and the `thread-retry` story (the row).
+- Subagents' cards (CP11.21): `crates/agent/src/subagent_log.rs` (batches twice, out of turn, after the end; the bounds),
+  `crates/runtime/src/subagent_log.rs` and `turns.rs` (what is recorded and kept, three at once, one that fails, is
+  stopped, or whose parent is), `crates/core/src/edit_prompt/tests.rs` (the files go with a cut);
+  `crates/native/src/thread/tests/subagents.rs` (events to cards, a closed card draws nothing, the area, a reload, Stop and
+  Message) and the `thread-subagents` story.
 - The store's writer: `crates/store/src/writer/tests.rs` (order, a waiting write after queued ones,
   read-after-write from both connections and another thread, another `Store` on the file after a flush, batches, the
   256 cap, superseded upserts, failures per session and reported once, a refused id, a commit that fails, a write
@@ -211,6 +216,9 @@ never the user's) and read it as text, not as pictures:
   streamed reply and the stored one must hold the mock's text (section 6, "The thread view").
 - `scripts/perf/native-live-output-check.ps1` (CP10.3): a counting command through `terminal` and `run_script` against the
   mock model; the card's lines must grow while the call runs, open by itself, and close at the end.
+- `scripts/perf/native-subagents-check.ps1` (CP11.21): three subagents at once against the mock model; their cards must
+  stream while they run, a message must reach one, Stop must end one only, the parent must be given the summaries
+  only, and the reopened thread must show all three as they were.
 - `scripts/perf/native-approval-check.ps1`: a question and a flagged command in a live turn,
   answered once with allow and once with deny (section 6, "Approvals and questions").
 - `scripts/native/a11y-check.ps1`: the names Windows UI Automation reads from the window.

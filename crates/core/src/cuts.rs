@@ -224,6 +224,7 @@ impl Core {
             compress::cut(&mut kept, cut.keep);
             if !same_messages(&now, &kept.to_vec()) {
                 // The new prompt is there, or the thread went on some other way.
+                self.runtime.prune_subagent_logs(id, &now);
                 return true;
             }
             if let Err(error) = store.replace_messages(id, &cut.messages) {

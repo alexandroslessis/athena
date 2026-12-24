@@ -2784,6 +2784,377 @@ async fn a_subagent_reports_its_start_tools_text_and_end() {
     assert!(h.runtime.subagents().list(&session).is_empty());
 }
 
+// ---- subagents' logs (CP11.21) -----------------------------------------------------------------
+
+use athena_runtime::subagent_log::{Applied, Step, SubagentLog, SubagentState, SubagentSteps};
+
+/// A mock provider that looks at each request (its JSON) to answer it: children run in parallel,
+/// so a list of replies would reach them in any order.
+struct Answering<F>(F);
+
+impl<F: Fn(&Value) -> ResponseTemplate + Send + Sync> Respond for Answering<F> {
+    fn respond(&self, request: &Request) -> ResponseTemplate {
+        (self.0)(&request.body_json().unwrap())
+    }
+}
+
+async fn answering(
+    answer: impl Fn(&Value) -> ResponseTemplate + Send + Sync + 'static,
+) -> (MockServer, ProviderConfig) {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(Answering(answer))
+        .mount(&server)
+        .await;
+    let provider = ProviderConfig {
+        id: "mock".into(),
+        base_url: format!("{}/v1", server.uri()),
+        api_key: Some("key".into()),
+    };
+    (server, provider)
+}
+
+fn streamed_body(body: String) -> ResponseTemplate {
+    ResponseTemplate::new(200)
+        .insert_header("content-type", "text/event-stream")
+        .set_body_string(body)
+}
+
+/// A child's first message is its goal; the parent's is the user's prompt.
+fn first_words(request: &Value) -> String {
+    sent_messages(request)[1]["content"].as_str().unwrap_or_default().to_string()
+}
+
+fn has_results(request: &Value) -> bool {
+    sent_messages(request).iter().any(|m| m["role"] == "tool")
+}
+
+/// The logs a front end that follows `events` from the start would hold, by task.
+fn followed(events: &[RuntimeEvent]) -> std::collections::BTreeMap<usize, SubagentLog> {
+    let mut logs: std::collections::BTreeMap<usize, SubagentLog> = Default::default();
+    for event in events {
+        if let RuntimeEvent::Agent(AgentEvent::SubagentSteps(batch)) = event {
+            let batch: &SubagentSteps = batch;
+            assert_eq!(batch.call, "d1");
+            assert_eq!(
+                logs.entry(batch.index).or_default().apply(batch),
+                Applied::Yes,
+                "in order, none missing"
+            );
+        }
+    }
+    logs
+}
+
+fn subagent_files(data: &Path, session: &str) -> usize {
+    std::fs::read_dir(data.join("subagents").join(session)).map_or(0, |dir| dir.count())
+}
+
+/// What a child does arrives as it happens, is kept in its file, and reaches the parent model as
+/// its summary alone.
+#[tokio::test]
+async fn a_subagents_steps_are_told_and_kept_and_the_parent_model_gets_the_summary_only() {
+    let h = harness(vec![
+        tool_reply(&[(
+            "d1",
+            "delegate_task",
+            json!({"tasks": [{"goal": "read the notes"}]}),
+        )]),
+        sse(vec![
+            delta(json!({"role": "assistant", "reasoning_content": "SECRET thought"}), None),
+            delta(json!({"content": "Looking at them."}), None),
+            delta(
+                json!({"tool_calls": [{"index": 0, "id": "r1", "type": "function", "function":
+                    {"name": "read_file", "arguments": json!({"path": "notes.md"}).to_string()}}]}),
+                Some("tool_calls"),
+            ),
+            usage(),
+        ]),
+        text_reply("The notes say hello."),
+        text_reply("Done."),
+    ])
+    .await;
+    std::fs::write(h.work.path().join("notes.md"), "hello from the notes\n").unwrap();
+    let session = session_in(&h);
+    let events = run_turn(&h, &session, "delegate reading the notes").await;
+    assert_eq!(finished_status(&events), TurnStatus::Completed);
+
+    let kept = h.runtime.subagent_log(&session, "d1", 0).unwrap();
+    assert_eq!(kept.goal, "read the notes");
+    assert_eq!(kept.model, "test-model");
+    assert_eq!(kept.state, SubagentState::Completed);
+    assert_eq!(kept.summary, "The notes say hello.");
+    assert_eq!(kept.tools, 1);
+    let steps: Vec<&Step> = kept.steps.iter().collect();
+    let [
+        Step::Thinking { text: thought, ms: Some(_) },
+        Step::Text { text: said },
+        Step::Tool(read),
+        Step::Text { text: last },
+    ] = steps[..]
+    else {
+        panic!("{steps:#?}");
+    };
+    assert_eq!((thought.as_str(), said.as_str()), ("SECRET thought", "Looking at them."));
+    assert_eq!((read.name.as_str(), read.is_error), ("read_file", false));
+    assert_eq!(read.args["path"], "notes.md");
+    assert!(read.result.as_deref().unwrap().contains("hello from the notes"), "{read:?}");
+    assert_eq!(last, "The notes say hello.");
+
+    // Who followed the events has the same steps.
+    let told = followed(&events).remove(&0).unwrap();
+    assert_eq!(told.steps, kept.steps);
+    // Every event names the parent's call, and the steps are out before the end is.
+    let mut ended = false;
+    for event in &events {
+        match event {
+            RuntimeEvent::Agent(AgentEvent::Subagent { kind, payload }) => {
+                assert_eq!(payload["tool_call_id"], "d1");
+                ended |= *kind == "subagent.complete";
+            }
+            RuntimeEvent::Agent(AgentEvent::SubagentSteps(_)) => assert!(!ended),
+            _ => {}
+        }
+    }
+    // The parent model: the summary, not the way there.
+    let request = h.requests.lock().last().unwrap().to_string();
+    assert!(request.contains("The notes say hello."));
+    for hidden in ["SECRET thought", "Looking at them.", "hello from the notes"] {
+        assert!(!request.contains(hidden), "{hidden}");
+    }
+
+    // Another app run reads the file; the thread's deletion removes it.
+    let again = runtime_in(h.data.path());
+    assert_eq!(again.subagent_log(&session, "d1", 0), Some(kept));
+    assert_eq!(again.subagent_log(&session, "d1", 1), None);
+    assert_eq!(subagent_files(h.data.path(), &session), 1);
+    drop(again);
+    h.runtime.delete_session(&session).await.unwrap();
+    assert!(!h.data.path().join("subagents").join(&session).exists());
+}
+
+/// Three at once: each has its own log. One completes, one fails, one is stopped by itself (after
+/// it was sent a message it could not read any more), and the parent's turn goes on.
+#[tokio::test]
+async fn three_subagents_at_once_keep_their_own_logs_to_their_own_ends() {
+    let h = harness(vec![]).await;
+    let tasks = json!({"tasks": [{"goal": "goal A"}, {"goal": "goal B"}, {"goal": "goal C"}]});
+    let (_server, provider) = answering(move |request| {
+        let who = first_words(request);
+        match who.as_str() {
+            "goal A" | "goal C" if !has_results(request) => streamed_body(tool_reply(&[
+                ("call_0", "write_file", json!({"path": format!("{who}.txt"), "content": who})),
+            ])),
+            "goal A" => streamed_body(text_reply("A is done.")),
+            "goal B" => ResponseTemplate::new(400)
+                .set_body_json(json!({"error": {"message": "B is not possible"}})),
+            // Answers when the test is over.
+            "goal C" => streamed_body(text_reply("never")).set_delay(Duration::from_secs(300)),
+            _ if !has_results(request) => {
+                streamed_body(tool_reply(&[("d1", "delegate_task", tasks.clone())]))
+            }
+            _ => streamed_body(text_reply("All back.")),
+        }
+    })
+    .await;
+    let session = session_in(&h);
+    let mut turn = h
+        .runtime
+        .start_turn(&session, &provider, TurnOptions::default(), "three things")
+        .unwrap();
+    let mut events = Vec::new();
+    let mut ids: HashMap<u64, String> = HashMap::new();
+    let mut ended = std::collections::HashSet::new();
+    let mut stopped = false;
+    while let Some(event) = tokio::time::timeout(Duration::from_secs(60), turn.events.recv())
+        .await
+        .unwrap()
+    {
+        if let RuntimeEvent::Agent(AgentEvent::Subagent { kind, payload }) = &event {
+            let index = payload["task_index"].as_u64().unwrap();
+            match *kind {
+                "subagent.start" => {
+                    ids.insert(index, payload["subagent_id"].as_str().unwrap().to_string());
+                }
+                "subagent.complete" => {
+                    ended.insert(index);
+                }
+                _ => {}
+            }
+        }
+        events.push(event);
+        // C holds on its second request while the others end; what it did is readable meanwhile.
+        if !stopped && ended.len() == 2 && h.work.path().join("goal C.txt").exists() {
+            let live = h.runtime.subagent_log(&session, "d1", 2).unwrap();
+            assert!(live.is_running(), "{live:?}");
+            assert_eq!(live.goal, "goal C");
+            let running = h.runtime.subagents();
+            assert!(running.steer(&session, &ids[&2], "hurry up"));
+            assert!(running.interrupt(&session, &ids[&2]));
+            stopped = true;
+        }
+        if matches!(events.last(), Some(RuntimeEvent::TurnFinished(_))) {
+            break;
+        }
+    }
+    assert!(stopped);
+    assert_eq!(finished_status(&events), TurnStatus::Completed);
+    assert_eq!(last_text(&h, &session), "All back.");
+    assert!(h.runtime.subagents().list(&session).is_empty());
+
+    let logs = [0, 1, 2].map(|index| h.runtime.subagent_log(&session, "d1", index).unwrap());
+    assert_eq!(
+        logs.each_ref().map(|log| (log.state, log.tools)),
+        [
+            (SubagentState::Completed, 1),
+            (SubagentState::Failed, 0),
+            (SubagentState::Interrupted, 1),
+        ]
+    );
+    assert_eq!(logs[0].summary, "A is done.");
+    assert!(logs[1].summary.contains("B is not possible"), "{:?}", logs[1]);
+    // Calls with one id in every child stay in their own logs.
+    for (log, who) in [(&logs[0], "goal A"), (&logs[2], "goal C")] {
+        let Some(Step::Tool(write)) = log.steps.front() else {
+            panic!("{log:?}");
+        };
+        assert_eq!(write.args["path"], format!("{who}.txt"));
+        assert!(write.result.is_some());
+    }
+    let last: Vec<&Step> = logs[2].steps.iter().rev().take(2).collect();
+    assert!(
+        matches!(last[..], [Step::Note { .. }, Step::Said { text }] if text == "hurry up"),
+        "{last:?}"
+    );
+    let told = followed(&events);
+    for (index, log) in logs.iter().enumerate() {
+        let steps = told.get(&index).map(|log| log.steps.clone()).unwrap_or_default();
+        assert_eq!(steps, log.steps, "task {index}");
+    }
+}
+
+/// Stop ends the parent's turn and drops its call: the children are written down as stopped, and
+/// none stays in the list of the running ones.
+#[tokio::test]
+async fn a_stopped_turn_stops_its_subagents_and_keeps_what_they_did() {
+    let h = harness(vec![]).await;
+    let (_server, provider) = answering(|request| match first_words(request).as_str() {
+        "goal A" if !has_results(request) => streamed_body(tool_reply(&[(
+            "w1",
+            "write_file",
+            json!({"path": "a.txt", "content": "a"}),
+        )])),
+        "goal A" => streamed_body(text_reply("never")).set_delay(Duration::from_secs(300)),
+        _ => streamed_body(tool_reply(&[(
+            "d1",
+            "delegate_task",
+            json!({"goal": "goal A"}),
+        )])),
+    })
+    .await;
+    let session = session_in(&h);
+    let mut turn = h
+        .runtime
+        .start_turn(&session, &provider, TurnOptions::default(), "go")
+        .unwrap();
+    let mut events = Vec::new();
+    let mut stopped = false;
+    while let Some(event) = tokio::time::timeout(Duration::from_secs(60), turn.events.recv())
+        .await
+        .unwrap()
+    {
+        let finished = matches!(event, RuntimeEvent::TurnFinished(_));
+        events.push(event);
+        if finished {
+            break;
+        }
+        let wrote = h
+            .runtime
+            .subagent_log(&session, "d1", 0)
+            .is_some_and(|log| matches!(log.steps.front(), Some(Step::Tool(t)) if t.result.is_some()));
+        if wrote && !stopped {
+            h.runtime.cancel(&session);
+            stopped = true;
+        }
+    }
+    assert!(stopped);
+    assert_eq!(finished_status(&events), TurnStatus::Cancelled);
+    assert!(h.runtime.subagents().list(&session).is_empty());
+    // The last write is in the background: until then the file reads as stopped too.
+    let mut log = None;
+    for _ in 0..500 {
+        log = h.runtime.subagent_log(&session, "d1", 0);
+        if log.as_ref().is_some_and(|log| !log.steps.is_empty()) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let log = log.unwrap();
+    assert_eq!((log.state, log.tools), (SubagentState::Interrupted, 1));
+}
+
+/// An undone turn's logs go with its call; the ones before it stay.
+#[tokio::test]
+async fn an_undone_turn_takes_its_subagents_logs_along() {
+    let delegate = |id: &str| tool_reply(&[(id, "delegate_task", json!({"goal": "look"}))]);
+    let h = harness(vec![
+        delegate("d1"),
+        text_reply("one"),
+        text_reply("ok"),
+        delegate("d2"),
+        text_reply("two"),
+        text_reply("ok"),
+    ])
+    .await;
+    let session = session_in(&h);
+    run_turn(&h, &session, "first").await;
+    run_turn(&h, &session, "second").await;
+    let there = || {
+        ["d1", "d2"].map(|call| {
+            h.runtime
+                .subagent_log(&session, call, 0)
+                .map(|log| log.summary)
+        })
+    };
+    assert_eq!(there(), [Some("one".to_string()), Some("two".to_string())]);
+    h.runtime.undo(&session, "").unwrap();
+    assert_eq!(there(), [Some("one".to_string()), None]);
+    assert_eq!(subagent_files(h.data.path(), &session), 1);
+}
+
+/// A provider that names every call alike: the turn gives the second one an id of its own, so each
+/// delegation keeps its log, and the events name the id the log has.
+#[tokio::test]
+async fn delegations_with_one_id_keep_their_own_logs() {
+    let delegate = || tool_reply(&[("call_0", "delegate_task", json!({"goal": "look"}))]);
+    let h = harness(vec![
+        delegate(),
+        text_reply("one"),
+        text_reply("ok"),
+        delegate(),
+        text_reply("two"),
+        text_reply("ok"),
+    ])
+    .await;
+    let session = session_in(&h);
+    run_turn(&h, &session, "first").await;
+    let events = run_turn(&h, &session, "second").await;
+    let named: std::collections::HashSet<&str> = events
+        .iter()
+        .filter_map(|event| match event {
+            RuntimeEvent::Agent(AgentEvent::SubagentSteps(batch)) => Some(batch.call.as_str()),
+            RuntimeEvent::Agent(AgentEvent::Subagent { payload, .. }) => {
+                payload["tool_call_id"].as_str()
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(named, ["call_0_2"].into());
+    let summary = |call: &str| h.runtime.subagent_log(&session, call, 0).unwrap().summary;
+    assert_eq!((summary("call_0"), summary("call_0_2")), ("one".into(), "two".into()));
+}
+
 #[tokio::test]
 async fn a_turn_can_start_with_a_tool_call_made_for_the_user() {
     // `/review`: the reviewer starts at once (no parent model call first), then the parent model
@@ -2900,8 +3271,11 @@ async fn a_background_prompt_runs_as_a_subagent_and_returns_its_answer() {
         .await
         .unwrap()
     {
+        // It has no card in the thread: nothing follows its steps, and no file is kept.
+        assert!(!matches!(event, AgentEvent::SubagentSteps(_)));
         if let AgentEvent::Subagent { kind, payload } = event {
             assert_eq!(payload["goal"], "compute the answer");
+            assert!(payload["tool_call_id"].is_null());
             kinds.push(kind);
         }
     }
@@ -2910,6 +3284,7 @@ async fn a_background_prompt_runs_as_a_subagent_and_returns_its_answer() {
         ["subagent.start", "subagent.progress", "subagent.complete"]
     );
     assert_eq!(task.done.await.unwrap(), "Background answer: 42.");
+    assert_eq!(subagent_files(h.data.path(), &session), 0);
     assert!(
         h.runtime.messages(&session).unwrap().is_empty(),
         "the session's own conversation is untouched"

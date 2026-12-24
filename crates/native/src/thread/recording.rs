@@ -6,8 +6,8 @@
 //! subagent's events, a call that fails), the final markdown reply (a code block, a table, a GitHub
 //! alert, a file link), usage, the turn's end and the session settling. Only the kinds of event the
 //! thread view takes in are kept ([`Recorded`]); titles are the sidebar's and the header's.
-//! Live command output (`ToolProgress`) is throttled by the clock, so it is not recorded: the
-//! tests make their own.
+//! Live command output (`ToolProgress`) and what a subagent does (`SubagentSteps`, CP11.21) are
+//! throttled by the clock, so they are not recorded: the tests make their own.
 //!
 //! The recording is made by `the_recorded_session_is_what_the_real_core_sends` below: a real
 //! `Core` on a `athena_testdir` folder, a `wiremock` provider streaming fixed chunks, a prompt sent
@@ -196,10 +196,16 @@ impl Recorded {
                 status: kind.clone(),
                 text: text.clone(),
             },
-            CoreEvent::Subagent { kind, payload, .. } => Recorded::Subagent {
-                phase: (*kind).to_string(),
-                payload: payload.clone(),
-            },
+            CoreEvent::Subagent { kind, payload, .. } => {
+                let mut payload = payload.clone();
+                if let Some(Value::String(call)) = payload.get_mut("tool_call_id") {
+                    *call = tool(call);
+                }
+                Recorded::Subagent {
+                    phase: (*kind).to_string(),
+                    payload,
+                }
+            }
             CoreEvent::Usage {
                 input_tokens,
                 output_tokens,

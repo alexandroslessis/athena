@@ -178,6 +178,15 @@ fn every_kind_of_row_starts_on_one_left_edge() {
             _ => Vec::new(),
         });
         for e in entries {
+            // A subagent's card starts as any call's, what it holds under its label.
+            let subtask = e << 16;
+            if layout.get(&format!("subtask-head:{subtask}")).is_ok() {
+                subtasks += 1;
+                starts_at(&layout, &format!("subtask-head:{subtask}"), key, -BLEED);
+                starts_at(&layout, &format!("subtask-icon:{subtask}"), key, 0.);
+                starts_at(&layout, &format!("subtask-area:{subtask}"), key, NEST - BLEED);
+                continue;
+            }
             // The list scrolls after six lines: the later ones may be out of it.
             if layout.get(&format!("entry-icon:{e}")).is_err() {
                 continue;
@@ -188,16 +197,10 @@ fn every_kind_of_row_starts_on_one_left_edge() {
             if layout.get(&format!("entry-body:{e}")).is_ok() {
                 starts_at(&layout, &format!("entry-body:{e}"), key, NEST);
             }
-            // A subagent's line is nested by the same step again.
-            let subtask = format!("subtask-head:{}", e << 16);
-            if layout.get(&subtask).is_ok() {
-                subtasks += 1;
-                starts_at(&layout, &subtask, key, NEST - BLEED);
-            }
         }
     }
     assert!(calls >= 6, "{calls} call lines in view");
-    assert!(subtasks > 0, "a delegated task's line");
+    assert!(subtasks > 0, "a subagent's card");
     let mut retries = 0;
     for key in of(&all, "footer") {
         if layout.get(&format!("changed-files:{key}")).is_ok() {

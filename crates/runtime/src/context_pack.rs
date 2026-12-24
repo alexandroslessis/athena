@@ -259,7 +259,7 @@ struct Cached {
 const CACHE_VERSION: u32 = 1;
 
 /// FNV-1a, 64 bits: stable across runs and Rust versions (cache file names).
-fn fnv(parts: &[&[u8]]) -> u64 {
+pub(crate) fn fnv(parts: &[&[u8]]) -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for part in parts {
         for byte in *part {

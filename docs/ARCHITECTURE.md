@@ -130,7 +130,7 @@ core modules under `crates/core/src/`.
 | Palette, keys, themes, text size | `palette.rs`, `keymap.rs`, `theme/`, `design/tokens.rs` | none | `keymap.rs`, `workspace_tests.rs` |
 | A sent message edited and sent again | `thread/model/editing.rs`, `thread/composer/editor.rs`, `composer/model/edit.rs` | `edit_prompt.rs`, `turns.rs` (the cut and its undo), `cuts.rs` (what is cut, on disk until the new prompt is stored); tools `checkpoints/edits.rs` | `thread/tests/edit.rs`, `composer/real_tests/edit.rs`, core `edit_prompt/tests.rs` |
 | `/branch`, `/btw`, `/bg`, `/undo`, `/retry` | the thread footer and composer | `branch.rs`, `sessions.rs`, runtime `side_question`, `background`, `rewind` | core and turn tests |
-| Subagents | tool cards (`thread/tools.rs`) | runtime `delegate.rs`, `subagents.rs`; core `delegation.rs` | `turns.rs` |
+| Subagents | a card each (`thread/subagent.rs`, `thread/subagent_view.rs`, `thread/model/subagents.rs`) | runtime `delegate.rs`, `subagents.rs`, `subagent_log.rs`; `athena_agent::subagent_log`; core `delegation.rs` | `turns.rs`, `thread/tests/subagents.rs`, `scripts/perf/native-subagents-check.ps1` |
 | Shell sandbox | Settings ▸ Sandbox | tools `sandbox.rs`, `sandbox_labels.rs`; `commands.rs` `/sandbox` | tools unit tests |
 
 ## A turn, end to end
@@ -188,7 +188,12 @@ core modules under `crates/core/src/`.
 Delegation: the `delegate_task` tool goes to `Delegator` (`runtime/src/delegate.rs`), which runs
 child agents (at most the budget profile's `delegate_max_children`), registers them in `Subagents`
 (`subagents.rs`) so they can be listed, followed, steered and interrupted, and relays their
-progress as `AgentEvent::Subagent{kind, payload}` → `CoreEvent::Subagent`. `/bg`
+progress as `AgentEvent::Subagent{kind, payload}` → `CoreEvent::Subagent`. What a child writes, thinks
+and runs goes another way (CP11.21): `subagent_log.rs`'s `Recorder` collects it into numbered batches,
+about ten a second (`SubagentSteps`, `CoreEvent::SubagentSteps`), and into a side file. Everyone who
+follows a child folds the same batches into the same `SubagentLog`; a gap, or a thread opened in the
+middle, reads the whole log (`Core::subagent_log`) and goes on from its number. The parent model gets
+the summaries only. `/bg`
 (`Runtime::background`) is a detached child; `/btw` (`Runtime::side_question`) is one tool-less
 request over a snapshot.
 
@@ -430,6 +435,7 @@ Data folder (`%APPDATA%\athena`, or `ATHENA_HOME`):
 | `python-envs.json` | `athena_core` `python_env/store.rs`: the Python environment the user picked per project root and subproject (never a suggestion: only picks are written), and the ones added by path with their scope (CP11.4); a file that does not parse reads as empty |
 | `generation-stats.json` | `athena_core` `usage.rs` (tokens/s per session) |
 | `branches.json` | `athena_core` `branch.rs` (child → parent session) |
+| `subagents/<session>/<call>.<task>.json` | `athena_runtime` `subagent_log.rs`: what each `delegate_task` child did (`SubagentLog`: the newest 200 steps, 256 KB; long tool output cut), written when it starts, every 3 s and when it ends; deleted with the thread, or with the calls a retry or an edited message cuts away; a branch copies those of the calls it keeps |
 | `imports.json` | `athena_core` `import/record.rs`: the threads imported from other apps (source, their id, the thread here, when, the folder it ran in); a file that does not parse is never overwritten and refuses an import |
 | `import-tmp/` | `athena_core` `import/`: the copy of another app's database while it is read; removed afterwards |
 | `archived-sessions.json` | `athena_core` `archive.rs` (archived sessions, last auto-archive sweep) |

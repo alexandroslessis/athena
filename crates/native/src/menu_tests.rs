@@ -1230,7 +1230,7 @@ fn every_body_of_the_thread_selects_and_has_copy_and_copy_all(cx: &mut TestAppCo
     let child = |phase: &str, extra: serde_json::Value| {
         let mut payload = json!({
             "goal": "Find the deltas", "task_count": 1, "task_index": 0,
-            "subagent_id": "sa-0", "delegation_id": "d", "depth": 1,
+            "subagent_id": "sa-0", "delegation_id": "d", "depth": 1, "tool_call_id": "d",
         });
         for (k, v) in extra.as_object().expect("an object") {
             payload[k] = v.clone();
@@ -1334,7 +1334,7 @@ fn every_body_of_the_thread_selects_and_has_copy_and_copy_all(cx: &mut TestAppCo
         })
     };
     let open = cards(&mut cx);
-    assert_eq!(open, 5, "four cards and the task are open");
+    assert_eq!(open, 4, "three cards and the subagent's are open");
 
     // A generic card: its arguments and its result.
     let args = "{\n  \"alpha\": \"first value\"\n}";
@@ -1358,9 +1358,22 @@ fn every_body_of_the_thread_selects_and_has_copy_and_copy_all(cx: &mut TestAppCo
     let (from, to) = across(&mut cx, "read_file  notes.md", "read_file");
     let (picked, whole) = copies(&mut cx, from, to);
     assert_eq!(picked, "read_file");
-    assert_eq!(whole, "Find the deltas\nread_file  notes.md\nThey land in the view.");
-    let (from, to) = across(&mut cx, "They land in the view.", "land");
-    assert_eq!(copies(&mut cx, from, to).0, "land");
+    assert_eq!(whole, "Find the deltas\n\nread_file  notes.md\n\nThey land in the view.");
+    // Its answer (markdown).
+    let answer = cx.update(|window, _| {
+        let layout = Layout::of(window);
+        let mut names = layout.dump().entries.iter().filter_map(|e| e.path.last());
+        names.find(|n| n.starts_with("subtask-summary:")).cloned()
+    });
+    let text = bounds(&mut cx, &answer.expect("the subagent's answer"));
+    let (left, line) = (text.left(), text.top() + px(10.));
+    let (picked, answered) = copies(
+        &mut cx,
+        point(left + px(1.), line),
+        point(left + px(90.), line),
+    );
+    assert!("They land in the view.".starts_with(&picked), "{picked:?}");
+    assert_eq!(answered, whole);
     // Thinking (markdown).
     let text = bounds(&mut cx, &format!("reasoning-content:{reasoning}"));
     let line = text.top() + px(10.);

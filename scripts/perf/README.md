@@ -12,6 +12,7 @@ own data folder; your app, its data and its settings are never touched.
 | `native-approval-check.ps1` | The native UI's question and approval panels in a live turn (Phase 5) |
 | `installer-update-check.ps1` | The installer against a running Athena, on a scratch install in `target/claude/install-test` (Phase 10, CP10.6) |
 | `native-live-output-check.ps1` | A counting command's live output in its card, through `terminal` and `run_script` (Phase 10, CP10.3) |
+| `native-subagents-check.ps1` | Three subagents at once, their cards live, a message, a stop, and the cards of the reopened thread (Phase 11, CP11.21) |
 
 `native-thread-check.ps1` is the native UI's live turn (Phase 4): our `athena --dev --dev-send` on a
 seeded synthetic folder (`target/native-live`) against `mock_llm.py` on :47901; the streamed reply and the same reply
@@ -21,6 +22,8 @@ in `target/claude`; no page, no DevTools port.
 `native-approval-check.ps1` is Phase 5's (CP10.5: the mock's flagged `chmod 777` carries a `description` argument, and the approval panel's dump must show its note and reason lines): our `athena --dev --dev-send --dev-answer` against `mock_llm.py` on :47902 ("please ask": a clarify question, then a flagged `chmod 777`), run twice (allowed, denied); both panels must show in the element dump and the reply must carry the outcome (docs/TESTING.md section 6). It builds `athena --features dev` itself.
 
 `native-live-output-check.ps1` is Phase 10's (CP10.3): our `athena --dev --dev-send` against `mock_llm.py` on :47903 ("please count terminal" and "please count script": a call that prints a line a second for six seconds, a Git Bash loop and a PowerShell `run_script`). The app prints what the running command card shows (`dev-send: live <tool> lines=<n> open=<bool>`, and `dev-send: card ...` at the end); the check asserts the lines grew through at least three values while the call ran, with the card open, and that the finished card is closed with all six lines. The terminal turn is skipped on a machine without Git Bash. It builds `athena --features dev` itself.
+
+`native-subagents-check.ps1` is Phase 11's (CP11.21): our `athena --dev --dev-send` against `mock_llm.py` on :47904 ("please delegate": three children that think, write and run a script). The app prints what the cards show (`dev-send: subagent <i> steps=<n> chars=<n> live=<n> open=<bool>`, `dev-send: subagent-card ...` at the end, `dev-send: subagent-kept ...` once the reopened thread's cards are opened), writes a message in the second card and presses Stop on the third (their goals say so). The check asserts that all three streamed at the same time in open cards, that the message was heard, that only the third was stopped, that the parent was given the summaries only, and that the reopened cards hold the same steps, from three files under `subagents/`. It builds `athena --features dev` itself.
 
 The native UI's CPU, 2026-12-02 (native CP8.5; release without LTO, the app's own process time over 15 s, % of one core;
 the running turn is `--dev-send` against `mock_llm.py --tps 0.5`): idle 0.1 to 0.4 before and 0.2 to 0.3 after;

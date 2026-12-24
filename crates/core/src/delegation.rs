@@ -1,11 +1,16 @@
 //! A session's background processes (the `process` tool's list: list, kill, stop all), its
-//! subagents (`delegate_task` children: list, tail, interrupt, steer) and the delegation switch.
+//! subagents (`delegate_task` children: list, tail, interrupt, steer, and the log of what each
+//! did, live or kept) and the delegation switch.
 //! The rows of both lists are the runtime's own (the process tool's and the
 //! `SubagentEventPayload`), passed through.
 
 use serde_json::Value;
 
 use crate::Core;
+
+pub use athena_runtime::subagent_log::{
+    Applied, Change, Step, SubagentLog, SubagentState, SubagentSteps, ToolStep,
+};
 
 /// What stopping one background process did.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,6 +81,13 @@ impl Core {
     /// A subagent's recent activity.
     pub fn subagent_tail(&self, session_id: &str, subagent_id: &str) -> Value {
         self.runtime.subagents().tail(session_id, subagent_id)
+    }
+
+    /// What the subagent of task `index` of a `delegate_task` call did, step by step: as it is now
+    /// while it runs (the events that follow are [`crate::CoreEvent::SubagentSteps`]), else as it was
+    /// kept. `None` for a call from before the logs were kept. Blocking.
+    pub fn subagent_log(&self, session_id: &str, call: &str, index: usize) -> Option<SubagentLog> {
+        self.runtime.subagent_log(session_id, call, index)
     }
 
     /// Stops a subagent; whether it was found.

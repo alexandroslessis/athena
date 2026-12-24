@@ -61,13 +61,14 @@ use super::data::{Attachment, FileChip, HistoryItem, HistoryPage, PAGE};
 use super::find::{FindState, Painted};
 use super::header_data::{Exported, GitState, HeaderInfo};
 use super::retry::RequestRetry;
-use super::tools::{ChangedFile, Detail, Status, SubTool, ToolCard, ToolKind, changed_files};
+use super::tools::{ChangedFile, Detail, Status, ToolCard, changed_files};
 use super::work::{Footer, ToolEntry, Usage, WorkGroup};
 use crate::model::Backend;
 use crate::model::backend::CompletionScope;
 use crate::panel::data::{DiffRequest, Scope, TurnContext, merge_turn_files};
 
 pub mod editing;
+mod subagents;
 
 /// A row's markdown: text from history, or the `TextViewState` a turn streamed into.
 #[derive(Clone)]
@@ -371,8 +372,6 @@ struct LiveTurn {
     work: Option<u64>,
     /// Every work group row of the turn, in order (its changed files, its running label).
     work_rows: Vec<u64>,
-    /// The `delegate_task` call whose subagents' events are arriving.
-    delegate: Option<String>,
     /// The turn's notices about untrusted content, by the sources they name: a repeat counts on
     /// the row there is.
     taint: HashMap<Vec<String>, u64>,
@@ -1043,6 +1042,13 @@ impl ThreadModel {
         if matches!(row.kind, RowKind::Reasoning { open: false, .. }) {
             return true;
         }
+        // The open cards of its subagents draw markdown too.
+        if let RowKind::Work(group) = &row.kind {
+            return group
+                .entries
+                .iter()
+                .all(|entry| entry.runs.iter().all(|run| run.parsed(cx)));
+        }
         if row.stored_text().is_none_or(|t| t.trim().is_empty()) {
             return true;
         }
@@ -1226,6 +1232,7 @@ impl ThreadModel {
                 // The store changed under the turn (a compaction renumbers rows): the index too.
                 self.read_index(cx);
                 self.read_skills(cx);
+                self.read_runs(cx);
                 self.refresh_find(cx);
                 self.continue_jump(cx);
                 cx.notify();
@@ -1237,6 +1244,7 @@ impl ThreadModel {
         if load == Load::First && !self.ended_seen && self.backend.is_running(&self.session) {
             self.resume_running(cx);
         }
+        self.read_runs(cx);
         self.continue_jump(cx);
         self.open_unsent(cx);
         cx.notify();
@@ -1452,11 +1460,13 @@ impl ThreadModel {
         self.selection_home.clone()
     }
 
-    /// A selection started in a card. While a turn runs the list stops following the newest row,
-    /// so that the text does not move away under the pointer.
-    pub fn selection_started(&mut self, cx: &mut Context<Self>) {
+    /// A selection started in the card `entry`. While a turn runs the list stops following the
+    /// newest row, so that the text does not move away under the pointer; so does the subagent's
+    /// card the entry is in.
+    pub fn selection_started(&mut self, entry: u64, cx: &mut Context<Self>) {
         if self.live.is_some() {
             self.scroller.update(cx, |list, cx| list.pause_following(cx));
+            self.hold_card_of(entry);
         }
     }
 
@@ -1517,8 +1527,7 @@ impl ThreadModel {
         let RowKind::Work(group) = &self.rows[self.index_of(key)?].kind else {
             return None;
         };
-        let entry = group.entries.iter().find(|e| e.key == entry)?;
-        Some(entry.card.plain_text())
+        Some(group.entry(entry)?.card.plain_text())
     }
 
     /// The row `key` and its index, to change.
@@ -1542,7 +1551,7 @@ impl ThreadModel {
     pub fn toggle_entry(&mut self, key: u64, entry: u64, cx: &mut Context<Self>) {
         if let Some((ix, row)) = self.row_mut(key)
             && let RowKind::Work(group) = &mut row.kind
-            && let Some(e) = group.entries.iter_mut().find(|e| e.key == entry)
+            && let Some(e) = group.entry_mut(entry)
         {
             if e.shown_open() {
                 // Closing: a running command's card, open on its live output, stays closed
@@ -1553,20 +1562,7 @@ impl ThreadModel {
                 e.open = true;
                 e.card.prepare_open();
             }
-            self.toggled(ix, cx);
-            cx.notify();
-        }
-    }
-
-    /// Opens or closes one subagent's task under a `delegate_task` card.
-    pub fn toggle_subtask(&mut self, key: u64, entry: u64, task: usize, cx: &mut Context<Self>) {
-        if let Some((ix, row)) = self.row_mut(key)
-            && let RowKind::Work(group) = &mut row.kind
-            && let Some(e) = group.entries.iter_mut().find(|e| e.key == entry)
-            && let Detail::Delegate(tasks) = &mut e.card.detail
-            && let Some(t) = tasks.get_mut(task)
-        {
-            t.open = !t.open;
+            self.hold_card_of(entry);
             self.toggled(ix, cx);
             cx.notify();
         }
@@ -1599,17 +1595,30 @@ impl ThreadModel {
     /// Opens every group, card and subagent task (stories, tests): what a person would see
     /// after clicking through.
     pub fn expand_all(&mut self, cx: &mut Context<Self>) {
+        let mut key = self.next_key;
+        let mut unread = Vec::new();
         for row in &mut self.rows {
             if let RowKind::Work(group) = &mut row.kind {
                 group.open = true;
                 for entry in &mut group.entries {
                     entry.open = true;
                     entry.card.prepare_open();
-                    if let Detail::Delegate(tasks) = &mut entry.card.detail {
-                        tasks.iter_mut().for_each(|t| t.open = true);
+                    let Detail::Delegate(tasks) = &entry.card.detail else {
+                        continue;
+                    };
+                    for (i, (task, run)) in tasks.iter().zip(&mut entry.runs).enumerate() {
+                        run.open = true;
+                        run.fit(task, &mut key, cx);
+                        if run.want() {
+                            unread.push((entry.key, i));
+                        }
                     }
                 }
             }
+        }
+        self.next_key = key;
+        for (entry, task) in unread {
+            self.read_run(entry, task, cx);
         }
         self.scroller.update(cx, |list, cx| list.remeasure(cx));
         cx.notify();
@@ -3166,23 +3175,22 @@ impl ThreadModel {
                 ..
             } => {
                 if let Some((ix, entry)) = self.entry_of(tool_id) {
+                    let mut key = self.next_key;
                     self.with_entry(ix, entry, |e| {
                         e.card.finish(text, *is_error);
                         e.ended_ms = Some(now_ms);
                         if e.open {
                             e.card.prepare_open();
                         }
+                        subagents::end_runs(e, now_ms, &mut key, cx);
                     });
-                    if let Some(live) = &mut self.live
-                        && live.delegate.as_deref() == Some(tool_id.as_str())
-                    {
-                        live.delegate = None;
-                    }
+                    self.next_key = key;
                     self.remeasure(ix, cx);
                     cx.notify();
                 }
             }
             CoreEvent::Subagent { kind, payload, .. } => self.subagent(kind, payload, now_ms, cx),
+            CoreEvent::SubagentSteps { steps, .. } => self.subagent_steps(steps, cx),
             CoreEvent::Retry { retry, .. } => self.request_retried(retry, now_ms, cx),
             CoreEvent::SkillsLoaded { skills, .. } => self.skills_loaded(skills, cx),
             CoreEvent::Usage {
@@ -3285,15 +3293,19 @@ impl ThreadModel {
                     .as_ref()
                     .map(|live| live.tools.iter().map(|(c, k)| (c.clone(), *k)).collect())
                     .unwrap_or_default();
+                let mut next = self.next_key;
                 for (call, key) in tools {
                     if let Some(ix) = self.index_of(key)
                         && let RowKind::Work(group) = &mut self.rows[ix].kind
                         && let Some(entry) = group.entries.iter_mut().rfind(|e| e.call_id == call)
                     {
                         entry.card.interrupt();
+                        // Its subagents went with it.
+                        subagents::end_runs(entry, now_ms, &mut next, cx);
                         self.remeasure(ix, cx);
                     }
                 }
+                self.next_key = next;
                 // The turn's footer (a turn read back from the store has its own; a `/compact`
                 // has nothing to report: no reply, no files).
                 if !partial && !end.compaction {
@@ -3499,9 +3511,6 @@ impl ThreadModel {
         let live = self.live.get_or_insert_with(LiveTurn::partial);
         live.text = None;
         live.tools.insert(call_id.to_string(), row_key);
-        if ToolKind::of(name) == ToolKind::Delegate {
-            live.delegate = Some(call_id.to_string());
-        }
     }
 
     /// The row index and the entry key of the live call `call_id`.
@@ -3525,74 +3534,6 @@ impl ThreadModel {
             return None;
         };
         group.entries.iter_mut().find(|e| e.key == entry).map(f)
-    }
-
-    /// A subagent's activity under the running `delegate_task` card (the `subagent.*`:
-    /// `start`, `tool`, `complete`; its thinking and progress text are not shown).
-    /// `retry` a failed request of its own that waits or is tried again.
-    fn subagent(&mut self, kind: &str, payload: &Value, now_ms: i64, cx: &mut Context<Self>) {
-        let Some(call) = self.live.as_ref().and_then(|l| l.delegate.clone()) else {
-            return;
-        };
-        let Some((ix, entry)) = self.entry_of(&call) else {
-            return;
-        };
-        let id = payload.get("subagent_id").and_then(Value::as_str);
-        let index = payload.get("task_index").and_then(Value::as_u64);
-        let text = |key: &str| payload.get(key).and_then(Value::as_str).unwrap_or_default();
-        let changed = self.with_entry(ix, entry, |e| {
-            let Detail::Delegate(tasks) = &mut e.card.detail else {
-                return false;
-            };
-            let at = tasks
-                .iter()
-                .position(|t| id.is_some() && t.id.as_deref() == id)
-                .or_else(|| index.map(|i| i as usize).filter(|i| *i < tasks.len()));
-            let Some(task) = at.and_then(|i| tasks.get_mut(i)) else {
-                return false;
-            };
-            match kind {
-                "subagent.start" => {
-                    task.id = id.map(str::to_string);
-                    task.status = Status::Running;
-                    if task.goal.is_empty() {
-                        task.goal = text("goal").to_string();
-                    }
-                }
-                "subagent.tool" => task.tools.push(SubTool {
-                    name: text("tool_name").to_string(),
-                    preview: text("tool_preview").to_string(),
-                    failed: false,
-                }),
-                "subagent.retry" => {
-                    let Some(event) = RequestRetry::event_of(payload) else {
-                        return false;
-                    };
-                    task.retry = RequestRetry::after(task.retry.take(), &event, now_ms);
-                }
-                "subagent.complete" => {
-                    task.retry = None;
-                    task.status = match text("status") {
-                        "completed" | "complete" | "ok" | "success" => Status::Done,
-                        _ => Status::Failed,
-                    };
-                    task.summary = text("summary").to_string();
-                    task.duration_s = payload.get("duration_seconds").and_then(Value::as_f64);
-                }
-                _ => return false,
-            }
-            // On the call's own line too: the tasks show only on the open card.
-            let retried = tasks.iter().any(|task| task.retry.is_some());
-            e.card.subtitle = match retried {
-                true => "Trying a request again".to_string(),
-                false => String::new(),
-            };
-            true
-        });
-        if changed == Some(true) {
-            self.remeasure(ix, cx);
-            cx.notify();
-        }
     }
 
     /// What the right panel's "this turn" needs: the commit the newest live turn started from (when

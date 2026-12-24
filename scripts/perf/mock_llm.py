@@ -163,6 +163,63 @@ class Handler(BaseHTTPRequestHandler):
             return content if isinstance(content, str) else " ".join(
                 p.get("text", "") for p in (content or []) if isinstance(p, dict))
 
+        def chunk(delta, finish=None):
+            send({"id": "mock", "object": "chat.completion.chunk", "created": created, "model": "mock",
+                  "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]})
+
+        def words(text, field="content", seconds=0.0):
+            """`text` in four-character pieces, spread over `seconds`."""
+            pieces = [text[i:i + 4] for i in range(0, len(text), 4)]
+            for piece in pieces:
+                chunk({field: piece})
+                time.sleep(seconds / len(pieces))
+
+        def script(code):
+            chunk({"tool_calls": [{
+                "index": 0, "id": f"call_{REQUESTS}", "type": "function",
+                "function": {"name": "run_script", "arguments": json.dumps(
+                    {"language": "powershell", "timeout": 120, "code": code})}}]})
+            chunk({}, "tool_calls")
+
+        def end():
+            send("[DONE]")
+            self.wfile.write(b"0\r\n\r\n")
+            self.wfile.flush()
+
+        # "please delegate": three subagents at once (the CP11.21 live check). Each thinks, writes
+        # and runs a script; "words" ends by itself, "told" says whether the user's message reached
+        # it, "stopped" would run for a minute. The parent's reply says what it was given of them:
+        # their summaries (a stopped one's last words), and nothing of what they thought, ran and
+        # wrote on the way.
+        told = " ".join(text_of(m) for m in messages if m.get("role") == "user")
+        child = next((kind for kind in ("words", "told", "stopped") if f"mock child {kind}" in told), None)
+        if child:
+            if not any(m.get("role") == "tool" for m in messages):
+                words(f"The task is {child}. ", "reasoning_content", 0.5)
+                words(f"CHILD-WORKING on {child}. " * 12, seconds=2.5)
+                script("Start-Sleep -Seconds 60" if child == "stopped"
+                       else "1..4 | ForEach-Object { \"tick $_\"; Start-Sleep -Seconds 1 }")
+                return end()
+            heard = "look in src" in " ".join(text_of(m) for m in messages)
+            words(f"ANSWER {child} heard={'yes' if heard else 'no'}", seconds=1.0)
+            chunk({}, "stop")
+            return end()
+        if asked and "please delegate" in asked:
+            chunk({"tool_calls": [{
+                "index": 0, "id": f"call_{REQUESTS}", "type": "function",
+                "function": {"name": "delegate_task", "arguments": json.dumps({"tasks": [
+                    {"goal": f"mock child {kind}"} for kind in ("words", "told", "stopped")]})}}]})
+            chunk({}, "tool_calls")
+            return end()
+        if last.get("role") == "tool" and "please delegate" in told:
+            given = " ".join(text_of(m) for m in messages if m.get("role") == "tool")
+            statuses = [word for word in ("completed", "interrupted", "failed") if f'"{word}"' in given]
+            answers = [kind for kind in ("words", "told") if f"ANSWER {kind}" in given]
+            inner = ("The task is", "CHILD-WORKING on words", "CHILD-WORKING on told", "tick 4")
+            words(f"DELEGATED statuses={'+'.join(statuses)} answers={'+'.join(answers)} "
+                  f"leaked={'yes' if any(part in given for part in inner) else 'no'}")
+            chunk({}, "stop")
+            return end()
         # The prompt may be followed by context the runtime adds as a user message.
         user_ix = max((i for i, m in enumerate(messages)
                        if m.get("role") == "user" and "please ask" in text_of(m)), default=-1)

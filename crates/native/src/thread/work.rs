@@ -26,7 +26,8 @@ use gpui_kit::{ScrollHandle, UniformListScrollHandle};
 
 use super::composer::data::format_tokens;
 use super::data::duration_label;
-use super::tools::{ChangedFile, Node, Status, ToolCard, build_tree, dir_paths};
+use super::subagent::{ChildKind, ChildRun};
+use super::tools::{ChangedFile, Detail, Node, Status, ToolCard, build_tree, dir_paths};
 
 /// A tool call in a group.
 pub struct ToolEntry {
@@ -50,6 +51,8 @@ pub struct ToolEntry {
     /// tall (each keeps the wheel while it has something to scroll, `design::scroll`).
     pub call_scroll: ScrollHandle,
     pub args_scroll: ScrollHandle,
+    /// A `delegate_task` call: the card of each of its subagents (CP11.21), as many as its tasks.
+    pub runs: Vec<ChildRun>,
 }
 
 impl ToolEntry {
@@ -60,7 +63,7 @@ impl ToolEntry {
     }
 
     pub fn new(key: u64, call_id: &str, card: ToolCard) -> Self {
-        Self {
+        let mut entry = Self {
             key,
             call_id: call_id.to_string(),
             card,
@@ -72,7 +75,28 @@ impl ToolEntry {
             scroll: UniformListScrollHandle::new(),
             call_scroll: ScrollHandle::new(),
             args_scroll: ScrollHandle::new(),
-        }
+            runs: Vec::new(),
+        };
+        entry.fit_runs();
+        entry
+    }
+
+    /// One [`ChildRun`] for each task of the card (its result can name more than its arguments).
+    pub fn fit_runs(&mut self) {
+        let tasks = match &self.card.detail {
+            Detail::Delegate(tasks) => tasks.len(),
+            _ => 0,
+        };
+        self.runs.resize_with(tasks, ChildRun::default);
+    }
+
+    /// The tool calls its subagents' open cards show.
+    fn nested(&self) -> impl Iterator<Item = &ToolEntry> {
+        let rows = self.runs.iter().flat_map(|run| &run.rows);
+        rows.filter_map(|row| match &row.kind {
+            ChildKind::Tool(entry) => Some(entry.as_ref()),
+            _ => None,
+        })
     }
 }
 
@@ -106,6 +130,29 @@ pub struct Summary {
 impl WorkGroup {
     pub fn is_single(&self) -> bool {
         self.entries.len() == 1
+    }
+
+    /// The call `key`, of the group itself or in the card of a subagent.
+    pub fn entry(&self, key: u64) -> Option<&ToolEntry> {
+        self.entries.iter().find_map(|entry| match entry.key == key {
+            true => Some(entry),
+            false => entry.nested().find(|nested| nested.key == key),
+        })
+    }
+
+    /// [`Self::entry`], to change.
+    pub fn entry_mut(&mut self, key: u64) -> Option<&mut ToolEntry> {
+        self.entries.iter_mut().find_map(|entry| {
+            if entry.key == key {
+                return Some(entry);
+            }
+            let rows = entry.runs.iter_mut().flat_map(|run| &mut run.rows);
+            rows.filter_map(|row| match &mut row.kind {
+                ChildKind::Tool(nested) => Some(nested.as_mut()),
+                _ => None,
+            })
+            .find(|nested| nested.key == key)
+        })
     }
 
     /// The calls drawn as cards: not the `skill_view`s the "Skill loaded" line stands for.

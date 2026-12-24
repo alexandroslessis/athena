@@ -538,37 +538,21 @@ fn memory_and_skill_cards_link_to_their_screens() {
 }
 
 #[core::prelude::v1::test]
-fn a_delegate_card_lists_its_tasks_and_each_opens_on_its_own() {
+fn a_delegated_task_is_a_card_that_opens_on_what_its_result_names() {
     let mut rig = calls_rig(&["t9"], false);
     let (_, entries) = group_of(&mut rig);
-    let delegate = entries[0];
-    rig.click(&format!("entry-head:{delegate}"));
+    let card = entries[0] << 16;
     let layout = rig.layout();
-    let head = layout.bounds(&format!("tasks:{delegate}"));
-    assert!(head.size.height >= px(24.));
-    let task = layout.dump().entries.iter().find(|e| {
-        e.path
-            .last()
-            .is_some_and(|n| n.starts_with("subtask-head:"))
-    });
-    let task_name = task
-        .map(|e| e.path.last().unwrap().clone())
-        .expect("the task's line");
-    assert!(
-        rig.layout().dump().entries.iter().all(|e| !e
-            .path
-            .last()
-            .is_some_and(|n| n.starts_with("subtask-body:"))),
-        "closed"
-    );
-    rig.click(&task_name);
-    assert!(
-        rig.layout().dump().entries.iter().any(|e| e
-            .path
-            .last()
-            .is_some_and(|n| n.starts_with("subtask-body:"))),
-        "opened by its click"
-    );
+    assert!(layout.bounds(&format!("tasks:{}", entries[0])).size.height >= px(24.));
+    assert!(layout.get(&format!("entry-head:{}", entries[0])).is_err(), "no line above it");
+    // It ended: closed.
+    assert!(layout.get(&format!("subtask-body:{card}")).is_err());
+    rig.click(&format!("subtask-head:{card}"));
+    let layout = rig.layout();
+    assert!(layout.get(&format!("subtask-body:{card}")).is_ok());
+    // The recording has no steps: the tool and the answer the result names.
+    assert!(layout.get(&format!("subtask-summary:{card}")).is_ok());
+    assert!(layout.get(&format!("subtask-actions:{card}")).is_err(), "nothing to stop");
 }
 
 // --- long output and streaming --------------------------------------------------------------

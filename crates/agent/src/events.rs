@@ -36,6 +36,9 @@ pub enum AgentEvent {
         kind: &'static str,
         payload: serde_json::Value,
     },
+    /// A `delegate_task` child's timeline moved on (CP11.21): a batch of changes to its log, about
+    /// ten a second while it streams (`subagent_log`).
+    SubagentSteps(std::sync::Arc<crate::subagent_log::SubagentSteps>),
     /// A line for the transcript's status row (`status.update`): `kind` is the page's own kind
     /// name, `text` what it shows. Used for "ran after reading untrusted content" (Phase 6).
     Status {

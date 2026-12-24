@@ -13,7 +13,8 @@
 //! folded and Retry on each prompt ([`view`], [`model`]). CP10.7: find in the thread ([`find`]:
 //! `Ctrl+F`, the core's search over the whole conversation, the matches highlighted). CP11.10: every
 //! row starts on one left edge ([`edge`]). CP11.14: a failed request that is tried again shows
-//! under the newest row ([`retry`]).
+//! under the newest row ([`retry`]). CP11.21: each subagent of a `delegate_task` call is a card
+//! with its own timeline ([`subagent`], [`subagent_view`]).
 
 use gpui_kit::Action;
 use serde::Deserialize;
@@ -43,6 +44,8 @@ pub mod recording;
 pub mod retry;
 pub mod scroller;
 pub mod skill_chip;
+pub mod subagent;
+pub mod subagent_view;
 #[cfg(test)]
 mod tests;
 pub mod tools;

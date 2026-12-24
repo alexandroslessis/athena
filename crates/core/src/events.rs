@@ -18,6 +18,7 @@ use std::sync::{Arc, Mutex};
 
 use athena_runtime::{ProcessNotice, TurnStatus};
 use athena_agent::retry::RetryEvent;
+use athena_agent::subagent_log::SubagentSteps;
 use serde_json::Value;
 use tokio::sync::mpsc;
 
@@ -152,6 +153,14 @@ pub enum CoreEvent {
         kind: &'static str,
         payload: Value,
     },
+    /// What a `delegate_task` child did since the last of these (CP11.21): a batch of changes to its
+    /// log, about ten a second while it streams. A front end that shows the child folds them into
+    /// a [`SubagentLog`](crate::delegation::SubagentLog); one that joins in the middle, or missed
+    /// one, starts from [`Core::subagent_log`](crate::Core::subagent_log).
+    SubagentSteps {
+        session_id: String,
+        steps: Arc<SubagentSteps>,
+    },
     /// The session has a new title.
     TitleChanged { session_id: String, title: String },
     /// A flagged command waits for the user: answer with `Core::answer_approval`. `choices` are
@@ -219,6 +228,7 @@ impl CoreEvent {
             | CoreEvent::QueuedFailed { session_id, .. }
             | CoreEvent::Idle { session_id }
             | CoreEvent::Subagent { session_id, .. }
+            | CoreEvent::SubagentSteps { session_id, .. }
             | CoreEvent::TitleChanged { session_id, .. }
             | CoreEvent::ApprovalRequested { session_id, .. }
             | CoreEvent::ClarifyRequested { session_id, .. }

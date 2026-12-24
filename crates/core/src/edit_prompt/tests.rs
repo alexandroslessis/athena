@@ -950,6 +950,108 @@ async fn a_subagents_files_go_back_and_a_command_is_asked_about() {
     assert_eq!(rig.file("a.txt").as_deref(), Some("one\n"));
 }
 
+/// The ids of the thread's `delegate_task` calls, in order.
+fn delegations(messages: &[Message]) -> Vec<String> {
+    messages
+        .iter()
+        .flat_map(|m| &m.content)
+        .filter_map(|c| c.as_tool_request())
+        .filter(|r| r.tool_call.as_ref().is_ok_and(|c| c.name == "delegate_task"))
+        .map(|r| r.id.clone())
+        .collect()
+}
+
+/// The subagents' logs (CP11.21) follow the calls they belong to: a cut that stands takes them, one
+/// that is taken back does not, a branch has those of the turns it keeps, and a thread's go with
+/// it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_threads_subagent_logs_go_where_its_calls_go() {
+    let mut rig = rig().await;
+    for (text, did) in [("first", "one"), ("second", "two"), ("third", "three")] {
+        let goal = json!({"tasks": [{"goal": text}]});
+        rig.turn(
+            text,
+            vec![
+                Reply::Calls(vec![("delegate_task", goal)]),
+                Reply::Text(did),
+                Reply::Text("it did"),
+            ],
+        )
+        .await;
+    }
+    let calls = delegations(&rig.stored());
+    assert_eq!(calls.len(), 3);
+    let kept = |core: &Core, session: &str| -> Vec<Option<String>> {
+        calls
+            .iter()
+            .map(|call| core.subagent_log(session, call, 0).map(|log| log.summary))
+            .collect()
+    };
+    let all = ["one", "two", "three"].map(|did| Some(did.to_string()));
+    assert_eq!(kept(&rig.core, &rig.session), all);
+
+    // A branch of the first two turns, deleted again: the thread's own stay.
+    let (core, parent) = (rig.core.clone(), rig.session.clone());
+    let row = rig.row("third") - 1;
+    let branch = tokio::task::spawn_blocking(move || {
+        core.branch(
+            crate::BranchRequest {
+                parent,
+                point: crate::BranchPoint::ThroughRow(row),
+                cwd: None,
+                name: None,
+                idempotency_key: None,
+            },
+            || {
+                Ok::<_, ()>(ProviderConfig {
+                    id: "mock".into(),
+                    base_url: "http://127.0.0.1:9/v1".into(),
+                    api_key: None,
+                })
+            },
+        )
+        .unwrap()
+        .child
+    })
+    .await
+    .unwrap();
+    assert_eq!(kept(&rig.core, &branch)[..2], all[..2]);
+    assert_eq!(kept(&rig.core, &branch)[2], None);
+    rig.core.delete_session(&branch).await.unwrap();
+    assert_eq!(kept(&rig.core, &branch), [None, None, None]);
+    assert_eq!(kept(&rig.core, &rig.session), all);
+
+    // A cut the app closed in is taken back, with its logs.
+    let row = rig.row("third");
+    drop(rig.edit_begun(row, 2));
+    assert_eq!(kept(&rig.next_start(), &rig.session), all);
+    assert_eq!(delegations(&rig.stored()), calls);
+    // One whose prompt was stored stands.
+    let cut = rig.edit_begun(row, 2);
+    let mut now = rig.stored();
+    now.push(Message::user().with_text("other words").with_id("new"));
+    let store = rig.core.runtime().store();
+    store.replace_messages(&rig.session, &now).unwrap();
+    drop(cut);
+    rig.next_start();
+    let without = |n: usize| -> Vec<Option<String>> {
+        let kept = all[..n].iter().cloned();
+        kept.chain(std::iter::repeat(None)).take(3).collect()
+    };
+    assert_eq!(kept(&rig.core, &rig.session), without(2));
+
+    // An edit as the user makes it, and a rewind.
+    let sent = rig.edit(rig.row("second"), prompt("in other words"), None);
+    assert!(matches!(sent.await, Ok(Edited::Sent { .. })));
+    rig.end().await;
+    assert_eq!(kept(&rig.core, &rig.session), without(1));
+    let (core, id) = (rig.core.clone(), rig.session.clone());
+    tokio::task::spawn_blocking(move || core.rewind_to_row(&id, 1).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(kept(&rig.core, &rig.session), without(0));
+}
+
 fn call(id: &str, name: &str, args: Value) -> Message {
     let mut params = CallToolRequestParams::new(name.to_string());
     params.arguments = args.as_object().cloned();

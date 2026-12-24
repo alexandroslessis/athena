@@ -4,11 +4,14 @@
 //! A child registers when it starts and leaves when it ends; its activity also goes out as
 //! `AgentEvent::Subagent` events (`subagent.start`, `.tool`, `.thinking`, `.progress`,
 //! `.complete`), which the page's live rows follow. The registry is what a reloaded page
-//! reconciles against.
+//! reconciles against. It also holds each child's log while it runs (`subagent_log`), so a thread
+//! opened in the middle of a delegation starts from what its subagents did so far.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use athena_agent::subagent_log::SubagentLog;
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
@@ -32,6 +35,10 @@ struct Live {
     state: SharedTurnState,
     tail: String,
     tail_truncated: bool,
+    /// What it did so far; none for a `/bg` (it has no card in the thread).
+    log: Option<Arc<Mutex<SubagentLog>>>,
+    /// Its last step is over: a message now would reach nobody.
+    ending: bool,
 }
 
 #[derive(Default)]
@@ -50,9 +57,33 @@ pub(crate) struct NewChild {
     pub model: String,
     pub cancel: CancellationToken,
     pub state: SharedTurnState,
+    pub log: Option<Arc<Mutex<SubagentLog>>>,
+}
+
+/// A child's place in the registry, given up when this is dropped: also when the child's run is
+/// dropped half-way, with its parent's call (the turn's Stop).
+pub(crate) struct Listed {
+    registry: Arc<Subagents>,
+    subagent_id: String,
+}
+
+impl Drop for Listed {
+    fn drop(&mut self) {
+        self.registry.finish(&self.subagent_id);
+    }
 }
 
 impl Subagents {
+    /// [`Self::register`] for as long as the guard lives.
+    pub(crate) fn list_child(self: &Arc<Self>, child: NewChild) -> Listed {
+        let subagent_id = child.subagent_id.clone();
+        self.register(child);
+        Listed {
+            registry: self.clone(),
+            subagent_id,
+        }
+    }
+
     pub(crate) fn register(&self, child: NewChild) {
         let started_at = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -71,6 +102,8 @@ impl Subagents {
                 state: child.state,
                 tail: String::new(),
                 tail_truncated: false,
+                log: child.log,
+                ending: false,
             },
         );
     }
@@ -108,6 +141,30 @@ impl Subagents {
         self.live.lock().remove(subagent_id);
     }
 
+    /// The child has nothing more to do: no message is taken for it from here on. Returns the
+    /// ones it did not read.
+    pub(crate) fn end(&self, subagent_id: &str) -> Option<String> {
+        let mut live = self.live.lock();
+        let child = live.get_mut(subagent_id)?;
+        child.ending = true;
+        child.state.lock().pending_steer.take()
+    }
+
+    /// What the running child of task `index` of the session's `call` did so far.
+    pub fn log(&self, session_id: &str, call: &str, index: usize) -> Option<SubagentLog> {
+        let logs: Vec<_> = {
+            let live = self.live.lock();
+            live.values()
+                .filter(|child| child.session_id == session_id)
+                .filter_map(|child| child.log.clone())
+                .collect()
+        };
+        logs.iter().find_map(|log| {
+            let log = log.lock();
+            (log.call == call && log.index == index).then(|| log.clone())
+        })
+    }
+
     fn snapshot(id: &str, child: &Live) -> Value {
         json!({
             "subagent_id": id,
@@ -120,7 +177,7 @@ impl Subagents {
             "status": if child.cancel.is_cancelled() { "interrupted" } else { "running" },
             "tool_count": child.tool_count,
             "last_tool": child.last_tool,
-            "accepting_steer": !child.cancel.is_cancelled(),
+            "accepting_steer": !child.ending && !child.cancel.is_cancelled(),
         })
     }
 
@@ -167,7 +224,7 @@ impl Subagents {
         let live = self.live.lock();
         let Some(child) = live
             .get(subagent_id)
-            .filter(|c| c.session_id == session_id && !c.cancel.is_cancelled())
+            .filter(|c| c.session_id == session_id && !c.ending && !c.cancel.is_cancelled())
         else {
             return false;
         };
@@ -213,6 +270,7 @@ mod tests {
             model: "m".into(),
             cancel: CancellationToken::new(),
             state: SharedTurnState::default(),
+            log: None,
         }
     }
 
@@ -248,6 +306,40 @@ mod tests {
         assert!(registry.list("s1").is_empty());
         assert!(!registry.interrupt("s1", "sa-0"));
         assert_eq!(registry.active().len(), 1);
+    }
+
+    /// A child's log is found by its call and its place in it, while it is listed; a message that
+    /// comes when it has nothing more to do is refused, and one it did not read comes back.
+    #[test]
+    fn a_listed_child_has_its_log_and_a_dropped_one_is_gone() {
+        let registry = Arc::new(Subagents::default());
+        let log = |call: &str, index| {
+            Some(Arc::new(Mutex::new(SubagentLog {
+                call: call.into(),
+                index,
+                ..SubagentLog::default()
+            })))
+        };
+        let first = registry.list_child(NewChild {
+            log: log("c1", 0),
+            ..child("sa-0", "s1")
+        });
+        let _second = registry.list_child(NewChild {
+            log: log("c1", 1),
+            ..child("sa-1", "s1")
+        });
+        assert_eq!(registry.log("s1", "c1", 1).unwrap().index, 1);
+        assert_eq!(registry.log("s1", "c2", 1), None);
+        assert_eq!(registry.log("s2", "c1", 1), None, "another session's");
+
+        assert!(registry.steer("s1", "sa-0", "look in docs"));
+        assert_eq!(registry.end("sa-0").as_deref(), Some("look in docs"));
+        assert!(!registry.steer("s1", "sa-0", "too late"));
+        assert_eq!(registry.end("sa-0"), None);
+        assert!(registry.log("s1", "c1", 0).is_some(), "until it is gone");
+        drop(first);
+        assert_eq!(registry.log("s1", "c1", 0), None);
+        assert_eq!(registry.list("s1").len(), 1);
     }
 
     #[test]

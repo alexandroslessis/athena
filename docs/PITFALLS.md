@@ -1754,6 +1754,21 @@ The editor agent (`crates/acp`, `athena-acp.exe`, [docs/acp/](acp/README.md)):
   whatever is awaited before `run_queued` in `turns.rs` holds the user's next prompt.
 - **A 408 and a 425 are server errors here**, and other 4xx are never tried again (a generic 400 was).
 
+## A subagent's steps (`crates/runtime/src/subagent_log.rs`, CP11.21)
+
+- **Nothing of a child goes out per token.** The recorder batches about ten times a second; an event sent
+  per delta would triple the parent's stream with three children and hold up its backpressure.
+- **A batch counts once and in its turn** (`SubagentLog::apply`). Do not patch a log around it: a gap is answered
+  by reading the log again, and after the end nothing is taken, whatever arrives late.
+- **A card is found by the parent's call** (`payload.tool_call_id`), never by "the running delegation": a `/bg` run
+  has none, and its events once landed on whichever delegation was running.
+- **That call may have another id than its card.** Some providers name every call `call_0`; the turn makes a repeated
+  id unique (`call_0_2`) after the call went out. Files and events have the new id, so no log replaces another; the
+  card takes it with the first `subagent.start` (`renamed_call`).
+- **A closed card has no rows.** Its log goes on growing without a draw; what needs rows (copying, the
+  finished state) reads the log.
+- **The step's own numbers are not row keys**: `Change::Drop` gives a number to the next step.
+
 ## Shared messages (`Conversation(Vec<Arc<Message>>)`)
 
 - **Change a message through `Arc::make_mut`, never by assigning through the list.** `messages_mut()` gives

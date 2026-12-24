@@ -35,7 +35,14 @@ OpenAI-compatible endpoint (a local server such as Ollama, LM Studio or llama.cp
 - **Tools:** terminal with approvals (and an optional sandbox), file read, write and patch, search, web search and
   extract, vision, checkpoints, `run_script`, and delegation. The terminal and `run_script` show their
   output while they run: the running card opens on its last twelve lines (colours kept) and follows the
-  end until you scroll up; Python children run unbuffered (Phase 10, CP10.3). An approval request
+  end until you scroll up; Python children run unbuffered (Phase 10, CP10.3). A delegation is a card
+  for each subagent, in the thread (CP11.21): goal, model, state, tools used and time; opened (by
+  itself while it runs) it shows the subagent's own timeline live, its words, thinking and tool cards
+  with their output, in one bounded area that follows its end, with **Message** (it reads it after its
+  next tool results) and **Stop** (the others and the turn go on). It closes when the subagent ends,
+  its answer the last row. What each did is kept in the data folder (the newest 200 steps, long tool
+  output cut) and deleted with its part of the thread, so a reopened thread shows the same; the
+  agent itself is still given the answers only. An approval request
   reads as two short lines (the agent's own note on what the command does, from the new optional
   `description` argument of `terminal` and `run_script`, and "Flagged: ..." with the reason) and a
   "Details" toggle for the rest, whatever the mode (CP10.5).
@@ -45,7 +52,7 @@ OpenAI-compatible endpoint (a local server such as Ollama, LM Studio or llama.cp
   tokens" line where it happened, CP10.4; `Ctrl+F` finds in the whole thread, typed messages
   and replies, with "3 of 17", a case toggle, `Enter`/`F3` and the matches highlighted in the
   text, CP10.7; every row starts on one left edge; every body (cards and their arguments, output
-  and diffs, reasoning, subagent lines, notes, errors) can be selected and has a right-click
+  and diffs, reasoning, subagents' cards, notes, errors) can be selected and has a right-click
   menu with Copy and Copy all; in YOLO the note after untrusted content is one short line with
   "Details" for every source, counted when it repeats in a turn, CP11.10),
   a composer with modes (Manual, Plan, Accept edits, Auto, YOLO; a thread starts in Auto, or in the

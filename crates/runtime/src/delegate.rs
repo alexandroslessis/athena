@@ -33,6 +33,7 @@ use tokio::sync::mpsc;
 use crate::compress;
 use crate::ops;
 use crate::session::{OpenSession, TurnRuntime, TurnSession};
+use crate::subagent_log::{self, Recorder, SubagentLog, SubagentState};
 
 /// `DEFAULT_MAX_SUMMARY_CHARS`.
 const MAX_SUMMARY_CHARS: usize = 24_000;
@@ -67,6 +68,8 @@ pub type BasePrompt = Arc<dyn Fn() -> Result<String> + Send + Sync>;
 pub struct Delegator {
     pub parent: Arc<OpenSession>,
     pub store: Arc<Store>,
+    /// Where the children's logs are kept (`subagent_log.rs`).
+    pub data_dir: std::path::PathBuf,
     pub llm: Arc<dyn Provider>,
     pub model: String,
     pub context_length: Option<usize>,
@@ -249,6 +252,8 @@ struct ChildTask<'a> {
     goal: &'a str,
     context: Option<&'a str>,
     delegation_id: &'a str,
+    /// It has a card in the thread, which shows and keeps what it does; a `/bg` has none.
+    logged: bool,
     /// The message the child works for, for the files it writes; none for a `/bg`.
     origin: Option<EditOrigin>,
 }
@@ -264,7 +269,8 @@ fn with(base: &Value, extra: Value) -> Value {
 
 /// Turns a child's events into the parent's: a progress line per tool call (the delegate_task
 /// card), and the page's `subagent.*` events. Text and reasoning stream in pieces; each stretch
-/// goes out as one `progress` / `thinking` event when the next tool call (or the end) comes.
+/// goes out as one `progress` / `thinking` event when the next tool call (or the end) comes. The
+/// thread's card follows the `recorder`'s batches instead (CP11.21).
 #[derive(Default)]
 struct Relay {
     registry: Arc<crate::subagents::Subagents>,
@@ -279,9 +285,40 @@ struct Relay {
     output_tokens: u64,
     files_read: Vec<String>,
     files_written: Vec<String>,
+    recorder: Option<Recorder>,
 }
 
 impl Relay {
+    /// Takes the child's events in until it has ended.
+    async fn run(mut self, mut events: mpsc::UnboundedReceiver<AgentEvent>) -> Self {
+        let every = |period| {
+            let mut timer = tokio::time::interval(period);
+            timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            timer
+        };
+        let (mut flush, mut save) = (every(subagent_log::FLUSH), every(subagent_log::SAVE));
+        loop {
+            tokio::select! {
+                event = events.recv() => match event {
+                    Some(event) => self.event(event),
+                    None => break,
+                },
+                _ = flush.tick(), if self.recorder.as_ref().is_some_and(Recorder::has_news) => {
+                    if let Some(recorder) = &mut self.recorder {
+                        recorder.flush();
+                    }
+                }
+                _ = save.tick(), if self.recorder.is_some() => {
+                    if let Some(recorder) = &mut self.recorder {
+                        recorder.save_if_behind();
+                    }
+                }
+            }
+        }
+        self.flush();
+        self
+    }
+
     fn send(&self, kind: &'static str, extra: Value) {
         if let Some(emit) = &self.emit {
             emit.emit(AgentEvent::Subagent {
@@ -303,6 +340,9 @@ impl Relay {
     }
 
     fn event(&mut self, event: AgentEvent) {
+        if let Some(recorder) = &mut self.recorder {
+            recorder.event(&event);
+        }
         match event {
             // A warning from the child's tools ("ran after reading untrusted content") belongs in
             // the parent's transcript.
@@ -399,6 +439,21 @@ fn last_reply(messages: &[Arc<Message>]) -> String {
         text.insert_str(0, &messages[at].as_concat_text());
     }
     text
+}
+
+/// What went wrong, from the message a failed request leaves: its own account when it has text,
+/// else the error it carries.
+fn failure(message: &Message) -> String {
+    let text = message.as_concat_text();
+    if !text.trim().is_empty() {
+        return text;
+    }
+    message
+        .content
+        .iter()
+        .find_map(|content| content.as_error())
+        .map(|error| error.message.clone())
+        .unwrap_or_default()
 }
 
 /// A child's [`RetryEvent`] for the card: `state` is `waiting`, `trying` or `over`.
@@ -542,6 +597,7 @@ impl Delegator {
                     goal: &goal,
                     context: context.as_deref(),
                     delegation_id,
+                    logged: true,
                     origin,
                 };
                 self.run_child(task, &base_prompt, request_id, emit).await
@@ -572,6 +628,7 @@ impl Delegator {
             goal,
             context: None,
             delegation_id: task_id,
+            logged: false,
             origin: None,
         };
         self.run_child(task, &base_prompt, task_id, emit).await
@@ -590,6 +647,7 @@ impl Delegator {
             goal,
             context,
             delegation_id,
+            logged,
             origin,
         } = task;
         let started = Instant::now();
@@ -649,10 +707,21 @@ impl Delegator {
             record_usage: true,
         };
         let cancel = parent_emit.cancel_token().child_token();
-        let (events_tx, mut events_rx) = mpsc::unbounded_channel();
+        let (events_tx, events_rx) = mpsc::unbounded_channel();
         let emit = Emitter::new(events_tx, cancel.clone());
+        let log = logged.then(|| {
+            Arc::new(parking_lot::Mutex::new(SubagentLog {
+                call: request_id.to_string(),
+                index,
+                id: subagent_id.clone(),
+                goal: goal.to_string(),
+                model: self.model.clone(),
+                started_ms: subagent_log::now_ms(),
+                ..SubagentLog::default()
+            }))
+        });
         // Listed while it runs: the page can follow, steer and stop it.
-        self.subagents.register(crate::subagents::NewChild {
+        let listed = self.subagents.list_child(crate::subagents::NewChild {
             subagent_id: subagent_id.clone(),
             session_id: parent_id.clone(),
             goal: goal.to_string(),
@@ -660,11 +729,13 @@ impl Delegator {
             model: self.model.clone(),
             cancel: cancel.clone(),
             state: state.clone(),
+            log: log.clone(),
         });
         let base = json!({
             "goal": goal, "task_count": task_count, "task_index": index,
             "subagent_id": subagent_id, "parent_id": null, "delegation_id": delegation_id,
             "depth": 1, "model": self.model,
+            "tool_call_id": logged.then_some(request_id),
         });
         parent_emit.emit(AgentEvent::Subagent {
             kind: "subagent.start",
@@ -672,22 +743,19 @@ impl Delegator {
         });
         // The child's activity: progress lines under the parent's delegate_task card, and the
         // page's live subagent rows.
-        let mut relay = Relay {
+        let relay = Relay {
             registry: self.subagents.clone(),
             subagent_id: subagent_id.clone(),
             base: base.clone(),
             emit: Some(parent_emit.clone()),
             tool_call_id: request_id.to_string(),
             index,
+            recorder: log.map(|log| {
+                Recorder::start(&self.data_dir, &parent_id, log, parent_emit.clone())
+            }),
             ..Relay::default()
         };
-        let relay = tokio::spawn(async move {
-            while let Some(event) = events_rx.recv().await {
-                relay.event(event);
-            }
-            relay.flush();
-            relay
-        });
+        let relay = tokio::spawn(relay.run(events_rx));
         let tool_names: Vec<String> = SessionTools::tool_names()
             .into_iter()
             .filter(|name| !BLOCKED_TOOLS.contains(name))
@@ -749,8 +817,8 @@ impl Delegator {
         let outcome = agent.run(&runtime, &emit).await;
         drop(agent);
         drop(emit);
-        let relay = relay.await.unwrap_or_default();
-        self.subagents.finish(&subagent_id);
+        let mut relay = relay.await.unwrap_or_default();
+        let unread = self.subagents.end(&subagent_id);
         tools.shutdown().await;
         // What the child read that the parent had not: the parent's own commands are now as
         // suspect as the child's (its summary carries the untrusted content upward).
@@ -770,8 +838,10 @@ impl Delegator {
             .collect();
         let last = messages.iter().rev().find(|m| m.role == Role::Assistant);
         let error = match &outcome {
-            Err(error) => Some(format!("{error:#}")),
-            Ok(_) => last.and_then(|m| m.error_kind().map(|_| m.as_concat_text())),
+            Err(error) => Some(capped(&format!("{error:#}"))),
+            Ok(_) => last
+                .filter(|m| m.error_kind().is_some())
+                .map(|m| capped(&failure(m))),
         };
         let summary = last
             .filter(|m| m.error_kind().is_none())
@@ -813,13 +883,28 @@ impl Delegator {
             })
             .collect();
         let duration = (started.elapsed().as_secs_f64() * 100.0).round() / 100.0;
+        // Its summary, or what went wrong: the card's last row.
+        let account = if summary.trim().is_empty() {
+            error.clone().unwrap_or_default()
+        } else {
+            capped(&summary)
+        };
+        if let Some(mut recorder) = relay.recorder.take() {
+            if let Some(text) = &unread {
+                recorder.unread(text);
+            }
+            recorder
+                .finish(SubagentState::from_status(status), account.clone())
+                .await;
+        }
+        drop(listed);
         parent_emit.emit(AgentEvent::Subagent {
             kind: "subagent.complete",
             payload: with(
                 &base,
                 json!({
                     "status": status,
-                    "summary": if summary.trim().is_empty() { error.clone().unwrap_or_default() } else { capped(&summary) },
+                    "summary": account,
                     "duration_seconds": duration,
                     "api_calls": replies.len(),
                     "tool_count": tool_trace.len(),

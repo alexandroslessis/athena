@@ -266,6 +266,8 @@ impl Listener for Hub {
             // The editor shows the tool call that read a skill; it has no row of its own for this.
             | CoreEvent::SteerDelivered { .. }
             | CoreEvent::SkillsLoaded { .. }
+            // The editor's card is one call: it follows the child by the `subagent.*` events above.
+            | CoreEvent::SubagentSteps { .. }
             // The editor that sent the prompt asked for the cut.
             | CoreEvent::ThreadCut { .. } => false,
         }

@@ -579,6 +579,7 @@ dependencies = [
  "athena_llm",
  "futures",
  "rmcp",
+ "serde",
  "serde_json",
  "tokio",
  "tokio-util",

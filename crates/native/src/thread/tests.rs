@@ -1322,6 +1322,7 @@ mod activity;
 mod edit;
 mod find;
 mod skills;
+mod subagents;
 mod left_edge;
 mod retry;
 mod timeline;

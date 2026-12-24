@@ -119,7 +119,7 @@ double-click the title to rename it. The menu (also a right click there) has **R
   that reply. The original stays as it was.
 - **Copy message:** the button beside a message, or right-click it.
 - **Copy anything else:** the tool cards (with their arguments, output and diffs), the reasoning,
-  the subagents' lines, notes, errors and what a `/command` answered can all be selected with the
+  the subagents' cards, notes, errors and what a `/command` answered can all be selected with the
   mouse (`Ctrl+C` copies). Right-click one for **Copy** (what you selected, else the whole block)
   and **Copy all**.
 - **The message navigator:** with two or more of your messages and room on the left of the text,
@@ -262,7 +262,22 @@ stopped, and a command that already ran is not run again. When every attempt fai
 the last error and you can **Retry** the message. A wrong key, an unknown model, a request the server
 refuses and a used-up quota are not tried again. How often: **Settings ▸ General ▸ Retry failed
 requests**. With a [fallback](providers-and-models.md#side-jobs-and-fallbacks) set, an endpoint that is
-down is tried only once more before the fallback answers. A subagent's wait shows under its task.
+down is tried only once more before the fallback answers. A subagent's wait shows on its card.
+
+### Subagents
+
+The agent can hand parts of a task to **subagents**, several at once. Each has a card in the
+conversation: its task, its model, and on the right how many tools it used and for how long.
+
+- While it runs the card is open and shows what the subagent writes, thinks and runs, as it
+  happens. The card follows the end until you scroll up in it; a click on its top line closes it.
+- **Message** gives it a word from you. It reads the message after its next tool results.
+- **Stop** ends that subagent. The others and the agent's turn go on.
+- When it ends the card closes, and says **Failed** or **Stopped** if it did not finish. Click it to
+  read everything again, with its answer at the end. This also works in a thread you open later.
+
+The agent itself is given only the answers. Of a very long run the newest 200 steps are kept, and
+long tool output is shortened.
 
 ### Edit a sent message
 

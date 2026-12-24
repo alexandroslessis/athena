@@ -56,10 +56,10 @@ use super::diff::{Diff, Kind as DiffKind, compact_count};
 use super::edge::{self, ICON_BOX, ICON_GAP, NEST};
 use super::model::{Row, ThreadModel};
 use super::tools::{
-    Detail, LIVE_LINES, Node, Output, Screen, Status, Subtask, ToolCard, ToolKind, command_text,
+    Detail, LIVE_LINES, Node, Output, Screen, Status, ToolCard, ToolKind, command_text,
 };
 use super::work::{Footer, ToolEntry, WorkGroup};
-use super::{OpenDiffTab, OpenScreen, skill_chip};
+use super::{OpenDiffTab, OpenScreen, skill_chip, subagent_view};
 use crate::design::{
     Palette,
     button::{self, Button, Variant},
@@ -116,12 +116,12 @@ fn tool_icon(kind: ToolKind) -> IconName {
     }
 }
 
-fn sized(name: IconName, size: f32) -> gpui_kit::component::Icon {
+pub(super) fn sized(name: IconName, size: f32) -> gpui_kit::component::Icon {
     icon(name).with_size(KitSize::Size(px(size)))
 }
 
 /// An id from two numbers (the dump names it `name:<a << 16 | b>`).
-fn id2(name: &'static str, a: usize, b: usize) -> ElementId {
+pub(super) fn id2(name: &'static str, a: usize, b: usize) -> ElementId {
     ElementId::NamedInteger(name.into(), ((a as u64) << 16) | b as u64)
 }
 
@@ -343,16 +343,22 @@ fn stat_aligned(
         .into_any_element()
 }
 
-/// One call as a card: its line, and its details when opened.
+/// One call as a card: its line, and its details when opened. A `delegate_task` call is a card for
+/// each of its subagents ([`subagent_view::delegation`]).
 pub fn entry_view(
     model: &Entity<ThreadModel>,
     row_key: u64,
     e: &ToolEntry,
     cx: &App,
 ) -> AnyElement {
+    let card = &e.card;
+    if let Detail::Delegate(tasks) = &card.detail
+        && !tasks.is_empty()
+    {
+        return subagent_view::delegation(model, row_key, e, tasks, cx);
+    }
     let palette = cx.design_theme().palette;
     let dark = cx.design_theme().appearance.is_dark();
-    let card = &e.card;
     let key = e.key as usize;
     let running = card.status == Status::Running;
     let failed = card.status == Status::Failed;
@@ -521,7 +527,7 @@ pub(super) fn card_block(model: &Entity<ThreadModel>, kind: &str, entry: u64, cx
     let started = model.clone();
     Block::new(format!("{kind}:{}:{entry}", read.session()))
         .home(read.selection_home())
-        .on_begin(move |_, cx| started.update(cx, |m, cx| m.selection_started(cx)))
+        .on_begin(move |_, cx| started.update(cx, |m, cx| m.selection_started(entry, cx)))
         .build(cx)
 }
 
@@ -618,7 +624,7 @@ fn body(
             let mono = cx.theme().mono_font_family.clone();
             d.child(call_box(("call", e.key as usize), &call, &block, &e.call_scroll, palette, &mono))
         })
-        .child(body_inner(model, row_key, e, &block, palette, dark, cx));
+        .child(body_inner(e, &block, palette, dark, cx));
     // Copy and Copy all of the whole card (CP11.10); the text is built on the press.
     crate::menu::copyable(body, move |cx| whole.read(cx).entry_text(row_key, entry))
         .probe()
@@ -626,8 +632,6 @@ fn body(
 }
 
 fn body_inner(
-    model: &Entity<ThreadModel>,
-    row_key: u64,
     e: &ToolEntry,
     block: &Block,
     palette: &Palette,
@@ -756,26 +760,6 @@ fn body_inner(
                     .probe(),
             )
             .into_any_element(),
-        Detail::Delegate(tasks) => wrapper
-            .child(
-                div()
-                    .id(("tasks", key))
-                    .flex()
-                    .flex_col()
-                    .children(
-                        tasks
-                            .iter()
-                            .enumerate()
-                            .map(|(i, t)| {
-                            // A single task is the whole call: its goal is not cut once the
-                            // card is open.
-                            let alone = tasks.len() == 1;
-                            subtask_view(model, row_key, e.key, i, t, alone, block, palette, cx)
-                        }),
-                    )
-                    .probe(),
-            )
-            .into_any_element(),
         Detail::Write { message, link } => {
             let (screen, target) = match link {
                 Screen::Memory(target) => (
@@ -846,160 +830,9 @@ fn body_inner(
                 )
                 .into_any_element()
         }
-        Detail::None => wrapper.into_any_element(),
+        // Its subagents have cards of their own (`subagent_view.rs`).
+        Detail::None | Detail::Delegate(_) => wrapper.into_any_element(),
     }
-}
-
-fn subtask_view(
-    model: &Entity<ThreadModel>,
-    row_key: u64,
-    entry: u64,
-    i: usize,
-    task: &Subtask,
-    alone: bool,
-    block: &Block,
-    palette: &Palette,
-    cx: &App,
-) -> AnyElement {
-    let toggle = model.clone();
-    let muted = palette.muted_foreground.hsla();
-    let mono = cx.theme().mono_font_family.clone();
-    let status_icon = match task.status {
-        Status::Running => motion::spinner(id2("subtask-ring", entry as usize, i), 14.)
-            .into_any_element(),
-        Status::Done => sized(IconName::Check, 14.).into_any_element(),
-        Status::Failed => sized(IconName::Close, 14.).into_any_element(),
-    };
-    let whole = task.open || alone;
-    let goal = if whole {
-        super::tools::capped(task.goal.trim())
-    } else {
-        task.goal.lines().next().unwrap_or_default().to_string()
-    };
-    let status_color = match task.status {
-        Status::Failed => palette.destructive.hsla(),
-        _ => palette.icon_muted.hsla(),
-    };
-    let tools = task.tools.len();
-    let sub = [
-        (tools > 0).then(|| format!("{tools} tool{}", if tools == 1 { "" } else { "s" })),
-        task.duration_s.map(|s| duration_label((s * 1000.) as u64)),
-    ]
-    .into_iter()
-    .flatten()
-    .collect::<Vec<_>>()
-    .join(" \u{b7} ");
-    div()
-        .id(id2("subtask", entry as usize, i))
-        .flex()
-        .flex_col()
-        .child(
-            div()
-                .id(id2("subtask-head", entry as usize, i))
-                .control(gpui_kit::Role::Button, format!("Delegated task {}", task.goal), palette.ring.hsla())
-                .aria_expanded(task.open)
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .min_h(px(24.))
-                .map(edge::bleed)
-                .rounded(px(6.))
-                .cursor_pointer()
-                .hover(|s| s.bg(palette.accent.hsla()))
-                .on_click(move |_, _, cx| {
-                    toggle.update(cx, |m, cx| m.toggle_subtask(row_key, entry, i, cx))
-                })
-                .child(
-                    div()
-                        .w(px(ICON_BOX))
-                        .mr(px(ICON_GAP - 6.))
-                        .flex_shrink_0()
-                        .text_color(status_color)
-                        .child(status_icon),
-                )
-                .child(
-                    div()
-                        .id(id2("subtask-goal", entry as usize, i))
-                        .min_w_0()
-                        .flex_1()
-                        .when(!whole, |d| d.truncate())
-                        .text_color(palette.secondary_label.hsla())
-                        .child(goal)
-                        .probe(),
-                )
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .text_size(text::XS.size())
-                        .text_color(muted)
-                        .child(sub),
-                )
-                .child(div().text_color(palette.icon_muted.hsla()).child(sized(
-                    if task.open {
-                        IconName::ChevronDown
-                    } else {
-                        IconName::ChevronRight
-                    },
-                    12.,
-                )))
-                .probe(),
-        )
-        // Its failed request waits or is tried again (CP11.14): under its line, open or not.
-        .when_some(task.retry.as_ref(), |d, retry| {
-            let now_ms = model.read(cx).now_ms();
-            d.child(
-                div()
-                    .id(id2("subtask-retry", entry as usize, i))
-                    .ml(px(edge::NEST))
-                    .min_w_0()
-                    .text_size(text::XS.size())
-                    .text_color(palette.warning_foreground.hsla())
-                    .child(super::retry::subtask_line(retry, now_ms))
-                    .probe(),
-            )
-        })
-        .when(task.open, |d| {
-            d.child(
-                div()
-                    .id(id2("subtask-body", entry as usize, i))
-                    .map(|d| edge::rail(d, palette.border.hsla()))
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .text_size(text::XS.size())
-                    .text_color(muted)
-                    .children(task.tools.iter().enumerate().map(|(j, t)| {
-                        // One piece of text (the tool's name coloured), so that a selection
-                        // copies the line as it reads.
-                        let line = format!("{}  {}", t.name, t.preview);
-                        let name = HighlightStyle {
-                            color: Some(if t.failed {
-                                palette.destructive.hsla()
-                            } else {
-                                palette.secondary_label.hsla()
-                            }),
-                            ..Default::default()
-                        };
-                        div().font_family(mono.clone()).min_w_0().child(
-                            block
-                                .text(format!("task:{i}:{j}"), line)
-                                .highlights(vec![(0..t.name.len(), name)]),
-                        )
-                    }))
-                    .when(!task.summary.is_empty(), |d| {
-                        d.child(
-                            div()
-                                .pt(px(4.))
-                                .text_size(text::SM.size())
-                                .text_color(palette.foreground.hsla().opacity(0.85))
-                                .child(block.text(format!("task:{i}"), task.summary.clone())),
-                        )
-                    })
-                    .probe(),
-            )
-        })
-        .probe()
-        .into_any_element()
 }
 
 // --- output -----------------------------------------------------------------------------------
@@ -1154,7 +987,7 @@ fn follow_wheel(
 
 /// Whether a list scrolled to `offset` (zero at the top, negative below) of at most `max` is at
 /// its end, or has nothing to scroll.
-fn at_bottom(offset: Pixels, max: Pixels) -> bool {
+pub(super) fn at_bottom(offset: Pixels, max: Pixels) -> bool {
     max <= px(0.) || -offset >= max - px(2.)
 }
 

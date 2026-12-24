@@ -13,6 +13,13 @@
 //! whenever a running command's output grows, and `dev-send: card <tool> <status> lines=<n>
 //! open=<bool>` for every command card when the turn has ended.
 //!
+//! The cards of a turn's subagents too (CP11.21, `scripts/perf/native-subagents-check.ps1`):
+//! `dev-send: subagent <i> steps=<n> chars=<n> live=<n> open=<bool>` whenever one shows more
+//! (`live`: the output lines of its running commands), and for each `dev-send: subagent-card ...`
+//! when the turn has ended and `dev-send: subagent-kept ...` once it was opened in the reopened
+//! thread. Meanwhile the driver writes "look in src" in the card of a subagent whose goal says
+//! "told", and presses Stop on one whose goal says "stopped", once their scripts run.
+//!
 //! `--dev-answer <choice>` (CP5.3, the approval check `scripts/perf/native-approval-check.ps1`):
 //! while the turn runs, whatever it asks is answered through the open thread's composer model
 //! (the same call the panel's buttons and keys make): an approval with `<choice>`, a question
@@ -23,10 +30,13 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::{AnyWindowHandle, App, Entity};
 
+use athena_core::delegation::Step;
+
 use crate::model::{AppModel, Phase, Selection};
 use crate::thread::composer::ask::{Answer, Ask, Choice};
 use crate::thread::ThreadModel;
 use crate::thread::model::{RowKind, ThreadPhase};
+use crate::thread::subagent::ChildKind;
 use crate::thread::tools::{Detail, Status};
 
 /// How long the whole drive may take.
@@ -69,6 +79,108 @@ fn command_cards(thread: &Entity<ThreadModel>, cx: &App) -> Vec<(String, Status,
         .collect()
 }
 
+/// What a subagent's card shows.
+#[derive(Clone, PartialEq)]
+struct SubagentCard {
+    /// The keys of its timeline row and its call, and its place among the call's.
+    at: (u64, u64, usize),
+    goal: String,
+    status: Status,
+    stopped: bool,
+    steps: usize,
+    /// The words it wrote.
+    chars: usize,
+    /// The output lines of its running commands, as the card's own tool cards have them.
+    live: usize,
+    tools: usize,
+    open: bool,
+    summary: String,
+}
+
+impl SubagentCard {
+    /// The line printed when it has ended.
+    fn end(&self) -> String {
+        format!(
+            "{} {:?} stopped={} steps={} chars={} tools={} open={} summary={}",
+            self.goal,
+            self.status,
+            self.stopped,
+            self.steps,
+            self.chars,
+            self.tools,
+            self.open,
+            head(&self.summary)
+        )
+    }
+}
+
+fn subagent_cards(thread: &Entity<ThreadModel>, cx: &App) -> Vec<SubagentCard> {
+    let mut cards = Vec::new();
+    for row in thread.read(cx).rows() {
+        let RowKind::Work(group) = &row.kind else {
+            continue;
+        };
+        for entry in &group.entries {
+            let Detail::Delegate(tasks) = &entry.card.detail else {
+                continue;
+            };
+            for (i, (task, run)) in tasks.iter().zip(&entry.runs).enumerate() {
+                let steps = run.log.steps.iter();
+                let live = run.rows.iter().filter_map(|row| match &row.kind {
+                    ChildKind::Tool(entry) if entry.card.status == Status::Running => Some(entry),
+                    _ => None,
+                });
+                cards.push(SubagentCard {
+                    at: (row.key, entry.key, i),
+                    goal: task.goal.clone(),
+                    status: task.status,
+                    stopped: task.stopped,
+                    steps: run.log.steps.len(),
+                    chars: steps
+                        .map(|step| match step {
+                            Step::Text { text } => text.len(),
+                            _ => 0,
+                        })
+                        .sum(),
+                    live: live
+                        .map(|entry| match &entry.card.detail {
+                            Detail::Command { output, .. } => output.raw.lines().count(),
+                            _ => 0,
+                        })
+                        .sum(),
+                    tools: task.count,
+                    open: run.shown(task),
+                    summary: task.summary.clone(),
+                });
+            }
+        }
+    }
+    cards
+}
+
+/// Does to a subagent's card what its goal asks for.
+fn act(
+    thread: &Entity<ThreadModel>,
+    window: AnyWindowHandle,
+    card: &SubagentCard,
+    cx: &mut App,
+) {
+    let (row, entry, i) = card.at;
+    if card.goal.contains("stopped") {
+        eprintln!("dev-send: stopping subagent {i}");
+        thread.update(cx, |t, cx| t.stop_subagent(entry, i, cx));
+    } else if card.goal.contains("told") {
+        eprintln!("dev-send: telling subagent {i}");
+        let _ = window.update(cx, |_, window, cx| {
+            thread.update(cx, |t, cx| {
+                t.open_message(row, entry, i, window, cx);
+                t.write_message(entry, i, "look in src", window, cx);
+                t.send_message(row, entry, i, window, cx);
+            })
+        });
+    }
+}
+
 fn head(text: &str) -> String {
     text.chars()
         .take(80)
@@ -85,8 +197,6 @@ pub fn start(
     answer: Option<String>,
     cx: &mut App,
 ) {
-    #[cfg(not(feature = "dev"))]
-    let _ = window;
     cx.spawn(async move |cx| {
         let started = Instant::now();
         let tick = || cx.background_executor().timer(TICK);
@@ -146,7 +256,22 @@ pub fn start(
         let mut seen_live = false;
         let mut asked = std::collections::HashSet::new();
         let mut shown_lines = 0;
+        let mut subagents: Vec<SubagentCard> = Vec::new();
+        let mut acted = std::collections::HashSet::new();
         loop {
+            let cards = cx.update(|cx| subagent_cards(&thread, cx));
+            for (i, card) in cards.iter().enumerate() {
+                if subagents.get(i) != Some(card) && card.status == Status::Running {
+                    let SubagentCard { steps, chars, live, open, .. } = card;
+                    eprintln!(
+                        "dev-send: subagent {i} steps={steps} chars={chars} live={live} open={open}"
+                    );
+                }
+                if card.status == Status::Running && card.tools > 0 && acted.insert(card.at) {
+                    cx.update(|cx| act(&thread, window, card, cx));
+                }
+            }
+            subagents = cards;
             // A running command's card: its lines as they grow.
             let running = cx.update(|cx| command_cards(&thread, cx));
             if let Some((name, _, lines, open)) =
@@ -218,6 +343,9 @@ pub fn start(
         for (name, status, lines, open) in cx.update(|cx| command_cards(&thread, cx)) {
             eprintln!("dev-send: card {name} {status:?} lines={lines} open={open}");
         }
+        for card in cx.update(|cx| subagent_cards(&thread, cx)) {
+            eprintln!("dev-send: subagent-card {}", card.end());
+        }
         let shown = cx.update(|cx| last_reply(&thread, cx));
         match &shown {
             Some(text) => eprintln!("dev-send: reply {} chars: {}", text.len(), head(text)),
@@ -254,6 +382,21 @@ pub fn start(
         match stored {
             Some(text) => eprintln!("dev-send: stored {} chars: {}", text.len(), head(&text)),
             None => fail("the reply was not read back from the store"),
+        }
+        // Its subagents' cards, opened: what was kept of them.
+        let cards = cx.update(|cx| subagent_cards(&thread, cx));
+        for SubagentCard { at: (row, entry, i), .. } in cards.clone() {
+            cx.update(|cx| thread.update(cx, |t, cx| t.toggle_subtask(row, entry, i, cx)));
+        }
+        while !cards.is_empty() && !expired() {
+            tick().await;
+            let cards = cx.update(|cx| subagent_cards(&thread, cx));
+            if cards.iter().all(|card| card.steps > 0) {
+                for card in cards {
+                    eprintln!("dev-send: subagent-kept {}", card.end());
+                }
+                break;
+            }
         }
         quit(cx)
     })

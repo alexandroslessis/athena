@@ -123,12 +123,17 @@ fn a_long_call_stays_inside_its_card_and_is_whole_when_opened() {
             rig.emit(tool("a", name, args));
             let (row, entry) = calls(&mut rig)[0];
             let lane = format!("lane:{row}");
+            // A delegated task is its subagent's card.
+            let (card, key) = match name {
+                "delegate_task" => ("subtask", entry << 16),
+                _ => ("entry", entry),
+            };
             let layout = rig.layout();
-            within_bleed(&layout, &format!("entry-head:{entry}"), &lane);
+            within_bleed(&layout, &format!("{card}-head:{key}"), &lane);
             let mut check = layout.check();
             check
-                .inside(&format!("entry-title:{entry}"), &format!("entry-head:{entry}"))
-                .width_within(&format!("entry-icon:{entry}"), 16., 16.)
+                .inside(&format!("{card}-title:{key}"), &format!("{card}-head:{key}"))
+                .width_within(&format!("{card}-icon:{key}"), 16., 16.)
                 .inside(&lane, "timeline");
             check.assert();
             rig.model(|m, cx| m.expand_all(cx));
@@ -144,8 +149,11 @@ fn a_long_call_stays_inside_its_card_and_is_whole_when_opened() {
             // Wrapped, not cut: more than one line tall.
             let tall = match name {
                 "delegate_task" => {
+                    // It scrolls with the subagent's steps, in an area as wide as the card.
                     let goal = format!("subtask-goal:{}", entry << 16);
-                    check.inside(&goal, &lane);
+                    let (goal_at, lane_at) = (layout.bounds(&goal), layout.bounds(&lane));
+                    assert!(goal_at.left() >= lane_at.left() && goal_at.right() <= lane_at.right());
+                    check.inside(&format!("subtask-body:{}", entry << 16), &lane);
                     goal
                 }
                 _ => format!("{part}:{entry}"),

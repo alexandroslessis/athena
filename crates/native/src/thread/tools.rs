@@ -16,7 +16,8 @@
 //! - `read_file`: `{content, total_lines, file_size}` or `{files: [..]}` for `paths`;
 //! - `search_files`: `{matches | groups | files | counts, total_count}`;
 //! - `web_search`: `{data: {web: [..]}}`, `web_extract`: `{results: [{url, title, content, error}]}`;
-//! - `delegate_task`: `{results: [{task_index, status, summary, tool_trace, duration_seconds}]}`;
+//! - `delegate_task`: `{results: [{task_index, status, summary, model, tool_trace,
+//!   duration_seconds}]}`, or `{success: false, error}` when it started no subagent;
 //! - `memory`, `skill_manage`: `{success, message}`.
 //! Any other tool (todo, clarify, vision, process, MCP...) gets the generic card: its name, its
 //! arguments and its result, as they are.
@@ -183,19 +184,63 @@ pub struct SubTool {
     pub failed: bool,
 }
 
-/// One task of a `delegate_task` call.
+/// One task of a `delegate_task` call: what the head of its subagent's card says (what the
+/// subagent did, step by step, is [`super::subagent::ChildRun`]).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Subtask {
     /// The subagent's id while it runs (live events name it), `None` from a result.
     pub id: Option<String>,
     pub goal: String,
+    pub model: String,
     pub status: Status,
+    /// It was stopped, by itself or with its parent's turn (its status is `Failed` then).
+    pub stopped: bool,
+    /// What it answered, or what went wrong.
     pub summary: String,
+    pub started_ms: Option<i64>,
     pub duration_s: Option<f64>,
+    /// The tools it used, as the events and the result name them: shown when what it did was not
+    /// kept.
     pub tools: Vec<SubTool>,
+    /// How many tools it used.
+    pub count: usize,
     /// Its failed request is being tried again (CP11.14); gone when it ends.
     pub retry: Option<RequestRetry>,
-    pub open: bool,
+}
+
+impl Subtask {
+    pub fn new(goal: &str) -> Self {
+        Self {
+            id: None,
+            goal: goal.to_string(),
+            model: String::new(),
+            status: Status::Running,
+            stopped: false,
+            summary: String::new(),
+            started_ms: None,
+            duration_s: None,
+            tools: Vec::new(),
+            count: 0,
+            retry: None,
+        }
+    }
+
+    /// It ended, as a result's or an event's `status` names it.
+    pub fn end(&mut self, status: &str) {
+        self.retry = None;
+        self.stopped = status == "interrupted";
+        self.status = match status {
+            "completed" | "complete" | "ok" | "success" => Status::Done,
+            _ => Status::Failed,
+        };
+    }
+
+    /// Its parent's turn ended without it.
+    pub fn stop(&mut self) {
+        if self.status == Status::Running {
+            self.end("interrupted");
+        }
+    }
 }
 
 /// What a card shows below its line when it is opened.
@@ -337,7 +382,7 @@ impl ToolCard {
         match result {
             Some(result) => card.finish(result, is_error),
             None => {
-                card.status = Status::Failed;
+                card.interrupt();
                 card.subtitle = NO_RESULT.to_string();
             }
         }
@@ -347,7 +392,7 @@ impl ToolCard {
     /// A stored call without a result whose turn turns out to be still running (the thread was
     /// opened during it): it runs, so its progress and its result land on it.
     pub fn resume(&mut self) {
-        if self.status == Status::Failed && self.subtitle == NO_RESULT {
+        if self.without_result() {
             // Running, as the arguments describe it (a read's range, a search's folder).
             *self = Self::started(&self.name, &self.args);
         }
@@ -360,11 +405,14 @@ impl ToolCard {
             self.subtitle = "Stopped before it finished".to_string();
         }
         if let Detail::Delegate(tasks) = &mut self.detail {
-            for task in tasks.iter_mut().filter(|t| t.status == Status::Running) {
-                task.status = Status::Failed;
-                task.retry = None;
-            }
+            tasks.iter_mut().for_each(Subtask::stop);
         }
+    }
+
+    /// Whether this is a stored call that has no result: its subagents' own logs say what became
+    /// of them.
+    pub fn without_result(&self) -> bool {
+        self.status == Status::Failed && self.subtitle == NO_RESULT
     }
 
     /// Whether the card has something to open.
@@ -629,23 +677,15 @@ impl ToolCard {
                 self.detail = Detail::Text(Output::default());
             }
             ToolKind::Delegate => {
-                let tasks = args
-                    .get("tasks")
-                    .and_then(Value::as_array)
-                    .cloned()
-                    .unwrap_or_default();
+                // `{goal, context}` alone is one task, as the tool takes it.
+                let tasks = match args.get("tasks").and_then(Value::as_array) {
+                    Some(tasks) => tasks.as_slice(),
+                    None if args.get("goal").is_some() => std::slice::from_ref(args),
+                    None => &[],
+                };
                 let subtasks: Vec<Subtask> = tasks
                     .iter()
-                    .map(|t| Subtask {
-                        id: None,
-                        goal: str_of(t, "goal").unwrap_or_default().to_string(),
-                        status: Status::Running,
-                        summary: String::new(),
-                        duration_s: None,
-                        tools: Vec::new(),
-                        retry: None,
-                        open: false,
-                    })
+                    .map(|t| Subtask::new(str_of(t, "goal").unwrap_or_default()))
                     .collect();
                 self.title = match subtasks.as_slice() {
                     [one] => format!("Delegated: {}", first_line(&one.goal)),
@@ -722,7 +762,7 @@ impl ToolCard {
             ToolKind::Read => self.finish_read(json.as_ref()),
             ToolKind::Search => self.finish_search(json.as_ref()),
             ToolKind::Web => self.finish_web(json.as_ref()),
-            ToolKind::Delegate => self.finish_delegate(json.as_ref()),
+            ToolKind::Delegate => self.finish_delegate(json.as_ref(), error.as_deref()),
             ToolKind::Memory | ToolKind::Skill => {
                 let message = json
                     .as_ref()
@@ -998,10 +1038,20 @@ impl ToolCard {
         self.detail = Detail::Text(Output::new(&text));
     }
 
-    fn finish_delegate(&mut self, json: Option<&Value>) {
+    fn finish_delegate(&mut self, json: Option<&Value>, error: Option<&str>) {
         let Detail::Delegate(tasks) = &mut self.detail else {
             return;
         };
+        let refused = json.is_some_and(|v| v.get("success") == Some(&Value::Bool(false)));
+        if refused && tasks.iter().all(|t| t.id.is_none()) {
+            // No subagent was started (delegation paused, too many tasks): an ordinary failed
+            // call, with what it asked for.
+            let goals: Vec<&str> = tasks.iter().map(|t| t.goal.trim()).collect();
+            let goals = goals.join("\n\n");
+            self.call = (!goals.trim().is_empty()).then(|| goals.into());
+            self.detail = Detail::None;
+            return;
+        }
         let results = json
             .and_then(|v| v.get("results"))
             .and_then(Value::as_array)
@@ -1011,26 +1061,18 @@ impl ToolCard {
             let index = result
                 .get("task_index")
                 .and_then(Value::as_u64)
-                .map_or(i, |n| n as usize);
+                .map(|n| n as usize)
+                // One that fits neither list (a damaged or imported thread) makes no cards.
+                .filter(|n| *n < tasks.len().max(results.len()))
+                .unwrap_or(i);
             if tasks.len() <= index {
-                tasks.resize_with(index + 1, || Subtask {
-                    id: None,
-                    goal: String::new(),
-                    status: Status::Running,
-                    summary: String::new(),
-                    duration_s: None,
-                    tools: Vec::new(),
-                    retry: None,
-                    open: false,
-                });
+                tasks.resize_with(index + 1, || Subtask::new(""));
             }
             let task = &mut tasks[index];
-            task.retry = None;
-            task.status = match str_of(result, "status") {
-                Some("completed") | Some("complete") | Some("ok") | Some("success") => Status::Done,
-                Some("running") => Status::Running,
-                _ => Status::Failed,
-            };
+            task.end(str_of(result, "status").unwrap_or_default());
+            if let Some(model) = str_of(result, "model") {
+                task.model = model.to_string();
+            }
             task.summary = str_of(result, "summary")
                 .filter(|s| !s.is_empty())
                 .or_else(|| str_of(result, "error"))
@@ -1047,7 +1089,13 @@ impl ToolCard {
                         failed: str_of(t, "status") == Some("error"),
                     })
                     .collect();
+                task.count = trace.len();
             }
+        }
+        // A result that does not name a task: the call's own end is the task's.
+        for task in tasks.iter_mut().filter(|t| t.status == Status::Running) {
+            task.end(if error.is_some() { "failed" } else { "completed" });
+            task.summary = error.unwrap_or_default().to_string();
         }
         let done = tasks.iter().filter(|t| t.status == Status::Done).count();
         let failed = tasks.iter().filter(|t| t.status == Status::Failed).count();
@@ -1805,11 +1853,75 @@ mod tests {
             (Status::Failed, "model gone")
         );
         assert_eq!(card.subtitle, "1 done, 1 failed");
+        assert_eq!((tasks[0].count, tasks[1].count), (2, 0));
         let one = ToolCard::started(
             "delegate_task",
             &json!({"tasks": [{"goal": "One thing\nmore"}]}),
         );
         assert_eq!(one.title, "Delegated: One thing");
+        // The tool takes one task without the list too.
+        let alone = ToolCard::started("delegate_task", &json!({"goal": "Alone", "context": "x"}));
+        assert_eq!(alone.title, "Delegated: Alone");
+        assert!(matches!(&alone.detail, Detail::Delegate(tasks) if tasks[0].goal == "Alone"));
+    }
+
+    /// A call that started no subagent is no subagent's card; one whose result is missing or
+    /// unreadable still has its cards.
+    #[test]
+    fn a_refused_delegation_is_an_ordinary_failed_call() {
+        let args = json!({"tasks": [{"goal": "one"}, {"goal": "two"}]});
+        let refused = done(
+            "delegate_task",
+            args.clone(),
+            json!({"success": false, "error": "Delegation is paused by the user"}),
+        );
+        assert_eq!(
+            (refused.status, refused.subtitle.as_str(), &refused.detail),
+            (Status::Failed, "Delegation is paused by the user", &Detail::None)
+        );
+        assert_eq!(refused.call.as_deref(), Some("one\n\ntwo"));
+        assert!(refused.expandable());
+
+        let states = |card: &ToolCard| -> Vec<(Status, bool, String)> {
+            let Detail::Delegate(tasks) = &card.detail else {
+                panic!("{:?}", card.detail)
+            };
+            tasks
+                .iter()
+                .map(|t| (t.status, t.stopped, t.summary.clone()))
+                .collect()
+        };
+        let mut stopped = ToolCard::from_stored("delegate_task", &args, None, false);
+        assert!(stopped.without_result());
+        assert_eq!(
+            states(&stopped),
+            [
+                (Status::Failed, true, String::new()),
+                (Status::Failed, true, String::new())
+            ]
+        );
+        stopped.resume();
+        assert!(states(&stopped).iter().all(|s| s.0 == Status::Running));
+        let broken = ToolCard::from_stored("delegate_task", &args, Some("The tool broke"), true);
+        assert_eq!(
+            states(&broken)[1],
+            (Status::Failed, false, "The tool broke".to_string())
+        );
+        let one_stopped = done(
+            "delegate_task",
+            args,
+            json!({"results": [
+                {"task_index": 0, "status": "interrupted", "summary": "half", "model": "m"},
+                {"task_index": 1, "status": "completed", "summary": "whole", "model": "m"}
+            ]}),
+        );
+        assert_eq!(
+            states(&one_stopped),
+            [
+                (Status::Failed, true, "half".to_string()),
+                (Status::Done, false, "whole".to_string())
+            ]
+        );
     }
 
     #[test]

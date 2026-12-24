@@ -42,6 +42,9 @@
 //! Checkouts and new branches go through `Core::switch_thread_branch` and
 //! `Core::create_thread_branch`, which refuse them while a thread runs in that folder.
 //!
+//! A subagent's card (CP11.21) reads what the subagent did ([`Backend::subagent_log`]), stops it
+//! ([`Backend::stop_subagent`]) and gives it a message ([`Backend::message_subagent`]).
+//!
 //! The composer's `/compact` ([`Backend::compact`]: `Core::compact_session`) runs the runtime's
 //! compression as a turn of its own; its status lines reach the timeline as any turn's do.
 //!
@@ -57,6 +60,7 @@ use athena_core::{
     BranchError, BranchPoint, BranchRequest, Core, CoreEvent, EditEffects, Edited, RetryShown,
     SubmitError, SubmitTurn,
     archive::Filter,
+    delegation::SubagentLog,
     projects::{self, NodeKind, ProjectEdit, ProjectRemoval, TreeRow},
     workspace::MoveError,
 };
@@ -353,6 +357,21 @@ pub trait Backend: Send + Sync + 'static {
     /// Retry now: ends the wait before the next try (CP11.14, `Core::retry_now`); nothing
     /// happens when the turn waits no more.
     fn retry_now(&self, _session: &str) {}
+    /// What the subagent of task `index` of the `delegate_task` call `call` did (CP11.21,
+    /// `Core::subagent_log`): as it is now while it runs, else as it was kept. `None` for a call
+    /// from before the logs were kept.
+    fn subagent_log(&self, _session: &str, _call: &str, _index: usize) -> Option<SubagentLog> {
+        None
+    }
+    /// Stops a running subagent, its parent's turn goes on; whether it was running.
+    fn stop_subagent(&self, _session: &str, _id: &str) -> bool {
+        false
+    }
+    /// A message for a running subagent, which reads it after its next tool results; whether it
+    /// was taken.
+    fn message_subagent(&self, _session: &str, _id: &str, _text: &str) -> bool {
+        false
+    }
     /// `/compact [focus]`: summarizes the thread's conversation now, to free up context
     /// (`Core::compact_session`). It runs as a turn of its own: its events (the `compacting` and
     /// `compacted` status lines, its end) arrive through [`Backend::events`]. Refused while a turn
@@ -1962,6 +1981,18 @@ impl Backend for CoreBackend {
         self.core.retry_now(session);
     }
 
+    fn subagent_log(&self, session: &str, call: &str, index: usize) -> Option<SubagentLog> {
+        self.core.subagent_log(session, call, index)
+    }
+
+    fn stop_subagent(&self, session: &str, id: &str) -> bool {
+        self.core.interrupt_subagent(session, id)
+    }
+
+    fn message_subagent(&self, session: &str, id: &str, text: &str) -> bool {
+        self.core.steer_subagent(session, id, text) == Some(true)
+    }
+
     fn compact(&self, session: &str, focus: &str) -> Result<(), String> {
         let core = &self.core;
         // The compaction runs on the core's runtime: this is a GPUI background thread, not one
@@ -2327,6 +2358,9 @@ pub struct FixtureBackend {
     choices_fail: Mutex<Option<String>>,
     /// What [`Backend::retrying`] answers.
     retrying: Mutex<Option<athena_core::RetryEvent>>,
+    /// What [`Backend::subagent_log`] answers, by call and task, and how often it was asked.
+    subagent_logs: Mutex<HashMap<(String, usize), SubagentLog>>,
+    subagent_reads: Mutex<usize>,
     /// What the composer asked for, in order.
     composer_log: Mutex<Vec<ComposerOp>>,
     /// The `@` menu's entries (those whose text holds the word asked for are returned).
@@ -2377,6 +2411,13 @@ pub enum ComposerOp {
     },
     Stop(String),
     RetryNow(String),
+    /// A subagent's card: Stop, and a message.
+    StopSubagent { session: String, id: String },
+    MessageSubagent {
+        session: String,
+        id: String,
+        text: String,
+    },
     /// `/compact`, with what the summary should keep.
     Compact {
         session: String,
@@ -2476,6 +2517,8 @@ impl FixtureBackend {
             choices_fail: Mutex::new(None),
             composer_log: Mutex::default(),
             retrying: Mutex::default(),
+            subagent_logs: Mutex::default(),
+            subagent_reads: Mutex::default(),
             paths: Mutex::new(Self::default_paths()),
             catalog: Mutex::new(Self::default_catalog()),
             checkouts: Mutex::new(HashMap::new()),
@@ -2932,6 +2975,19 @@ impl FixtureBackend {
     /// What a thread opened during a turn is told of its failed request (CP11.14).
     pub fn set_retrying(&self, retry: Option<athena_core::RetryEvent>) {
         *self.retrying.lock().unwrap_or_else(|e| e.into_inner()) = retry;
+    }
+
+    /// Gives a `delegate_task` call's subagent this log ([`Backend::subagent_log`]).
+    pub fn set_subagent_log(&self, log: SubagentLog) {
+        self.subagent_logs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert((log.call.clone(), log.index), log);
+    }
+
+    /// How many times a subagent's log was read.
+    pub fn subagent_reads(&self) -> usize {
+        *self.subagent_reads.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Gives a thread this history.
@@ -3712,6 +3768,32 @@ impl Backend for FixtureBackend {
 
     fn retry_now(&self, session: &str) {
         self.log_composer(ComposerOp::RetryNow(session.to_string()));
+    }
+
+    fn subagent_log(&self, _session: &str, call: &str, index: usize) -> Option<SubagentLog> {
+        *self.subagent_reads.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+        self.subagent_logs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&(call.to_string(), index))
+            .cloned()
+    }
+
+    fn stop_subagent(&self, session: &str, id: &str) -> bool {
+        self.log_composer(ComposerOp::StopSubagent {
+            session: session.to_string(),
+            id: id.to_string(),
+        });
+        self.scripted_failure().is_none()
+    }
+
+    fn message_subagent(&self, session: &str, id: &str, text: &str) -> bool {
+        self.log_composer(ComposerOp::MessageSubagent {
+            session: session.to_string(),
+            id: id.to_string(),
+            text: text.to_string(),
+        });
+        self.scripted_failure().is_none()
     }
 
     /// Records the compaction and, as the core does when it works, plays its turn: started, the

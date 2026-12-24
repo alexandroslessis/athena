@@ -54,6 +54,7 @@ when it is set. In PowerShell: `if ($env:ATHENA_HOME) { $env:ATHENA_HOME } else 
 | `themes\*.json` | The user's Zed theme files, watched while the app runs | the user |
 | `SOUL.md` | Optional: replaces the agent's default identity text for new threads | the user |
 | `scratch\<thread>\` | The working folder of a thread with no project folder | the agent |
+| `subagents\<thread>\` | What each subagent of a thread did, as its card shows it | the app |
 | `staging\` | Memory and skill writes waiting for the user's yes | the app |
 | `updates\` | A downloaded installer and its `.sha256` record (only after the user pressed Download) | Settings ▸ About ▸ Check for updates |
 | `logs\acp.log` | The editor agent's log | `athena-acp.exe` |

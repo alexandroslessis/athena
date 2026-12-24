@@ -4,7 +4,8 @@
 //! whole, cut off mid-stream, ending in an error, and a long thread scrolled up (the "Scroll
 //! to end" button). `thread-edge` (CP11.10): every kind of row on one left edge, with the notice
 //! about untrusted content closed and open. `thread-retry` (CP11.14): a failed request that is tried
-//! again. `thread-edit` (CP11.17): a sent message as its editor. t3code's two themes; the references are named in `thread/view.rs` and
+//! again. `thread-edit` (CP11.17): a sent message as its editor. `thread-subagents` (CP11.21): the
+//! cards of a delegation. t3code's two themes; the references are named in `thread/view.rs` and
 //! `thread/markdown.rs` (`app-thread-dark.png`, `app-codeblock_closeup-dark.png`).
 //!
 //! The views live in the story window's element state (`use_keyed_state`), so the history read
@@ -17,6 +18,7 @@ use gpui_kit::{
     ParentElement as _, Styled as _, Window, div, px,
 };
 
+use athena_core::delegation::{Change, Step, SubagentSteps, ToolStep};
 use athena_core::{CoreEvent, EditEffects, RetryEvent, StayingFile, WhyStays};
 use serde_json::json;
 
@@ -1659,12 +1661,14 @@ fn retry_recording(delegate: bool) -> Recording {
         {
             events.push(Recorded::Subagent {
                 phase: "subagent.start".into(),
-                payload: json!({"subagent_id": format!("s{i}"), "task_index": i, "goal": goal}),
+                payload: json!({"tool_call_id": "d1", "subagent_id": format!("s{i}"),
+                    "task_index": i, "goal": goal}),
             });
         }
         events.push(Recorded::Subagent {
             phase: "subagent.retry".into(),
-            payload: json!({"subagent_id": "s0", "task_index": 0, "state": "waiting",
+            payload: json!({"tool_call_id": "d1", "subagent_id": "s0", "task_index": 0,
+                "state": "waiting",
                 "error": RETRY_ERROR, "attempt": 1, "of": 4, "wait_ms": 5_300}),
         });
     } else {
@@ -1747,6 +1751,185 @@ pub static THREAD_RETRY: Story = Story {
         at_rest("subagent"),
     ],
     render: retry_cell,
+};
+
+/// The head of the first subagent's card in the `hover` state.
+pub const SUBAGENT_HOVERED: &str = "subtask-head:131072";
+
+fn subagent_event(phase: &'static str, index: usize, extra: serde_json::Value) -> CoreEvent {
+    let mut payload = json!({"tool_call_id": "d", "task_index": index,
+        "subagent_id": format!("sa-{index}"), "goal": "", "model": "kimi-k2.5"});
+    for (key, value) in extra.as_object().into_iter().flatten() {
+        payload[key] = value.clone();
+    }
+    CoreEvent::Subagent {
+        session_id: "rec".into(),
+        kind: phase,
+        payload,
+    }
+}
+
+fn subagent_steps(index: usize, seq: u64, steps: Vec<Step>) -> CoreEvent {
+    let changes = steps.into_iter().zip(0..).map(|(step, n)| (n, Change::Open(step))).collect();
+    CoreEvent::SubagentSteps {
+        session_id: "rec".into(),
+        steps: Arc::new(SubagentSteps {
+            call: "d".into(),
+            index,
+            id: format!("sa-{index}"),
+            seq,
+            changes,
+        }),
+    }
+}
+
+fn subagent_call(id: &str, name: &str, args: serde_json::Value, result: Option<&str>) -> Step {
+    Step::Tool(ToolStep {
+        call: id.into(),
+        name: name.into(),
+        args,
+        tail: match result {
+            None => "   Compiling parser v0.3.1\nrunning 14 tests".into(),
+            Some(_) => String::new(),
+        },
+        result: result.map(str::to_string),
+        ..ToolStep::default()
+    })
+}
+
+/// A thread whose turn gave work to subagents, in the state `name`.
+fn subagents_model(name: &str, backend: Arc<FixtureBackend>, cx: &mut gpui_kit::Context<ThreadModel>) -> ThreadModel {
+    let goals: &[&str] = match name {
+        "live" | "hover" => &[
+            "Find where the parser reads a frame",
+            "Run the parser's tests and say which of them fail, then look at what the failing ones have in common",
+            "List what changed in the last release",
+        ],
+        "ended" => &[
+            "Find where the parser reads a frame",
+            "Run the parser's tests",
+            "List what changed in the last release",
+            "Read the protocol's description",
+        ],
+        _ => &["Find where the parser reads a frame"],
+    };
+    let mut model = ThreadModel::new("rec", backend as _, cx).with_clock(|| NOW_MS);
+    let tasks: Vec<_> = goals.iter().map(|goal| json!({"goal": goal})).collect();
+    let start = Recording {
+        prompt: "Why does the parser stop early?".into(),
+        events: vec![
+            Recorded::TurnStarted,
+            Recorded::ToolStarted {
+                tool: "d".into(),
+                name: "delegate_task".into(),
+                args: json!({"tasks": tasks}),
+            },
+        ],
+    };
+    model.replay(&start, cx);
+    let thinking = |text: &str| Step::Thinking { text: text.into(), ms: Some(2_800) };
+    let words = |text: &str| Step::Text { text: text.into() };
+    let read = r#"{"content": "1|fn frame()", "total_lines": 1, "file_size": 12}"#;
+    let mut say = |event: CoreEvent, seconds_ago: i64| {
+        model.on_event_at(&event, NOW_MS - seconds_ago * 1000, cx);
+    };
+    for index in 0..goals.len() {
+        say(subagent_event("subagent.start", index, json!({})), 74 - 30 * index as i64);
+    }
+    say(
+        subagent_steps(0, 1, vec![
+            thinking("The frame is read where the buffer is filled."),
+            words("I look for the reader first, then for who calls it."),
+            subagent_call("a", "read_file", json!({"path": "src/parse.rs"}), Some(read)),
+            words("`frame()` in `src/parse.rs` reads **one** frame, and gives up when the buffer ends inside it"),
+        ]),
+        0,
+    );
+    say(subagent_event("subagent.tool", 0, json!({"tool_name": "read_file", "tool_count": 1})), 0);
+    if goals.len() > 1 {
+        let mut steps: Vec<Step> = (0..34)
+            .map(|n| subagent_call(&format!("s{n}"), "read_file",
+                json!({"path": format!("tests/case_{n:02}.rs")}), Some(read)))
+            .collect();
+        steps.push(words("Now all of them together."));
+        steps.push(subagent_call("t", "terminal", json!({"command": "cargo test -p parser"}), None));
+        say(subagent_steps(1, 1, steps), 0);
+        say(subagent_event("subagent.tool", 1, json!({"tool_name": "terminal", "tool_count": 35})), 0);
+    }
+    if name == "ended" {
+        let end = |index, status: &str, summary: &str, seconds: f64| {
+            subagent_event("subagent.complete", index,
+                json!({"status": status, "summary": summary, "duration_seconds": seconds}))
+        };
+        say(end(0, "completed", "It is `frame()` in src/parse.rs: it gives up when the buffer ends inside a frame.", 41.), 0);
+        say(end(1, "failed", "Server error (503 Service Unavailable): the model is overloaded", 12.4), 0);
+        say(end(2, "interrupted", "", 8.), 0);
+        say(end(3, "completed", "Frames may be split over several packets.", 63.), 0);
+        let (row, entry) = subagent_entry(&model);
+        model.toggle_subtask(row, entry, 0, cx);
+        model.toggle_subtask(row, entry, 1, cx);
+    }
+    model
+}
+
+/// The keys of the delegation's timeline row and of its call.
+fn subagent_entry(model: &ThreadModel) -> (u64, u64) {
+    let rows = model.rows().iter();
+    rows.filter_map(|row| match &row.kind {
+        RowKind::Work(group) => Some((row.key, group.entries[0].key)),
+        _ => None,
+    })
+    .next()
+    .expect("the delegation")
+}
+
+fn subagents_cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
+    let name = state.name;
+    let view = window.use_keyed_state(
+        gpui_kit::ElementId::Name(format!("subagents-story-{name}").into()),
+        cx,
+        |window, cx| {
+            let backend = FixtureBackend::new(fixture::snapshot());
+            backend.set_history("rec", Vec::new());
+            let model = cx.new(|cx| subagents_model(name, backend, cx));
+            if name == "message" {
+                model.update(cx, |model, cx| {
+                    let (row, entry) = subagent_entry(model);
+                    model.open_message(row, entry, 0, window, cx);
+                    model.show_sent(entry, 0, "Look in src/net too", cx);
+                });
+            }
+            ThreadView::new(model, None, window, cx)
+        },
+    );
+    div()
+        .id("thread-frame")
+        .w(px(700.))
+        .h(px(if name == "message" { 420. } else { 760. }))
+        .flex()
+        .child(view)
+        .probe()
+        .into_any_element()
+}
+
+/// CP11.21: a delegation's subagents, each a card: three at once (one with its earlier steps
+/// folded, one that has done nothing yet), ended (done and failed ones opened, one stopped, one
+/// closed), a message being written while another is on its way, and the pointer on a head.
+pub static THREAD_SUBAGENTS: Story = Story {
+    name: "thread-subagents",
+    title: "Thread: subagents",
+    size: (760., 800.),
+    themes: Themes::T3,
+    states: &[
+        at_rest("live"),
+        at_rest("ended"),
+        at_rest("message"),
+        State {
+            name: "hover",
+            interaction: Interaction::Hover(SUBAGENT_HOVERED),
+        },
+    ],
+    render: subagents_cell,
 };
 
 /// A compaction: the divider it leaves in the history, and the live status lines with the fold

@@ -255,7 +255,7 @@ fn a_thread_opened_during_the_wait_shows_the_row() {
 }
 
 #[core::prelude::v1::test]
-fn a_subagents_retry_is_a_line_under_its_task() {
+fn a_subagents_retry_is_a_line_under_its_card() {
     let mut rig = rig("s", Some(Vec::new()), PAGE);
     asked(&mut rig);
     rig.emit(CoreEvent::ToolStarted {
@@ -271,13 +271,12 @@ fn a_subagents_retry_is_a_line_under_its_task() {
     };
     rig.emit(child(
         "subagent.start",
-        json!({"subagent_id": "b", "task_index": 1, "goal": "two"}),
+        json!({"tool_call_id": "d", "subagent_id": "b", "task_index": 1, "goal": "two"}),
     ));
-    rig.model(|m, cx| m.expand_all(cx));
     rig.emit(child(
         "subagent.retry",
-        json!({"subagent_id": "b", "task_index": 1, "state": "waiting", "error": "busy",
-               "attempt": 1, "of": 4, "wait_ms": 5000}),
+        json!({"tool_call_id": "d", "subagent_id": "b", "task_index": 1, "state": "waiting",
+               "error": "busy", "attempt": 1, "of": 4, "wait_ms": 5000}),
     ));
     let line = |rig: &mut Rig| {
         rig.layout()
@@ -292,25 +291,16 @@ fn a_subagents_retry_is_a_line_under_its_task() {
             })
             .collect::<Vec<_>>()
     };
-    let subtitle = |rig: &mut Rig| {
-        rig.read(|m, _| {
-            m.rows()
-                .iter()
-                .find_map(|row| match &row.kind {
-                    RowKind::Work(group) => Some(group.entries[0].card.subtitle.clone()),
-                    _ => None,
-                })
-                .unwrap()
-        })
-    };
-    assert_eq!(line(&mut rig).len(), 1);
-    assert_eq!(subtitle(&mut rig), "Trying a request again");
+    let waits = line(&mut rig);
+    assert_eq!(waits.len(), 1);
     // No row and no buttons of its own: the turn's own request did not fail.
     assert!(rig.layout().get("request-retry").is_err());
+    // A closed card has it too.
+    rig.click(&waits[0].replace("subtask-retry", "subtask-head"));
+    assert_eq!(line(&mut rig), waits);
     rig.emit(child(
         "subagent.retry",
-        json!({"subagent_id": "b", "task_index": 1, "state": "over"}),
+        json!({"tool_call_id": "d", "subagent_id": "b", "task_index": 1, "state": "over"}),
     ));
     assert!(line(&mut rig).is_empty());
-    assert_eq!(subtitle(&mut rig), "");
 }

@@ -26,6 +26,7 @@ mod session;
 pub mod session_actor;
 pub mod signals;
 mod skill_outcomes;
+pub mod subagent_log;
 pub mod subagents;
 pub mod titles;
 mod turnlock;
@@ -2348,7 +2349,8 @@ impl Runtime {
         let Some(index) = last_turn else {
             return Ok(0);
         };
-        self.rewind_as(session_id, index, "rollback")?;
+        let kept = self.rewind_as(session_id, index, "rollback")?;
+        self.prune_subagent_logs(session_id, &kept);
         Ok(total - index)
     }
 
@@ -2455,7 +2457,8 @@ impl Runtime {
                 .count();
             (removed, typed)
         };
-        self.rewind_as(session_id, start, "undo")?;
+        let kept = self.rewind_as(session_id, start, "undo")?;
+        self.prune_subagent_logs(session_id, &kept);
         let report = format!(
             "↩️ Undid {undone} turn{} ({removed} message{}). The message is back in the box to edit and resend.",
             if undone == 1 { "" } else { "s" },
@@ -2560,6 +2563,7 @@ impl Runtime {
         Arc::new(delegate::Delegator {
             parent: open.clone(),
             store: self.store.clone(),
+            data_dir: self.config.data_dir.clone(),
             llm,
             model: model.to_string(),
             context_length,
@@ -2742,6 +2746,30 @@ impl Runtime {
         &self.subagents
     }
 
+    /// What the subagent of task `index` of the session's `delegate_task` `call` did: as it is
+    /// now while it runs, else as its file kept it (`subagent_log.rs`). Blocking.
+    pub fn subagent_log(
+        &self,
+        session_id: &str,
+        call: &str,
+        index: usize,
+    ) -> Option<subagent_log::SubagentLog> {
+        self.subagents.log(session_id, call, index).or_else(|| {
+            subagent_log::read(&self.config.data_dir, session_id, call, index)
+        })
+    }
+
+    /// Removes the subagents' logs of calls the session's `stored` conversation no longer has: a
+    /// cut took them, and it will not be undone. Blocking.
+    pub fn prune_subagent_logs(&self, session_id: &str, stored: &[Message]) {
+        subagent_log::prune(&self.config.data_dir, session_id, stored);
+    }
+
+    /// Gives a branch the subagents' logs of the calls in its conversation. Blocking.
+    pub fn copy_subagent_logs(&self, from: &str, to: &str, conversation: &[Message]) {
+        subagent_log::copy(&self.config.data_dir, from, to, conversation);
+    }
+
     /// The `/steer`: a message for the running turn, delivered to the model right after its
     /// next tool results. `false` when no turn is running (send it as a normal message instead).
     pub fn steer(&self, session_id: &str, text: &str) -> bool {
@@ -2882,6 +2910,7 @@ impl Runtime {
                 }
             }
             athena_tools::taint::forget(&data_dir, &id);
+            subagent_log::forget(&data_dir, &id);
             checkpoints.forget_writes(&id);
             Ok::<(), anyhow::Error>(())
         })

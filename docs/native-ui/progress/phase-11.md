@@ -4112,3 +4112,141 @@ Start the new build (`target/release` after the merge, or the installer once rel
 15. Import from the same file again: what came in says **Imported** and is unticked.
 16. Start a large import and press **Cancel import**: the threads that came in are whole.
 17. The other apps still open and show everything as before.
+
+## CP11.21 — Subagents live in the thread
+Model: Opus 5.6, effort xhigh (subagent)
+
+### What changed
+
+1. **The log** (`crates/agent/src/subagent_log.rs`): a subagent's timeline as steps (text, thinking, tool call, a message of the user's, a note),
+   and numbered batches of changes to it. Everyone folds the same batches (`SubagentLog::apply`): one counts once and in its turn, nothing counts
+   after the end, a gap says so. Bounded to the newest 200 steps and 256 KB.
+2. **The recorder** (`crates/runtime/src/subagent_log.rs`): makes a batch of what a child did every 100 ms, not an event per token, and keeps the log in
+   `subagents/<session>/<call>.<task>.json` (at the start, every 3 s, at the end; long tool arguments and output are cut inside their JSON). The files go
+   with the thread, a retry, an edited message, `/undo` and a rollback; a cut that is taken back keeps them; a branch gets a copy.
+3. **The core:** `CoreEvent::SubagentSteps`, `Core::subagent_log` (live, else kept). Every `subagent.*` event names its call (`tool_call_id`, null for `/bg`).
+   The parent model still gets the summaries only.
+4. **The card** (`thread/subagent.rs` what it holds, `thread/subagent_view.rs` its drawing, `thread/model/subagents.rs` events and actions): one per task, in
+   place of the delegation's line with progress lines under it. Goal, model, state, tools, timer. Open by itself while it runs, with the thread's own text, thinking and
+   tool cards in one area (240 px live, 368 px ended) that follows its end until the reader scrolls up; **Message** and **Stop** under it; the
+   answer as the last row unless it is what the subagent just wrote. It closes when done, unless the user opened it or a message is being written.
+5. **The cost:** a closed card adds a batch to its log and draws nothing. An open one appends to the parsed text of the rows the batch names. Rows
+   exist only while a card is open, the newest 30 until **Show earlier steps**.
+6. **Live check** `scripts/perf/native-subagents-check.ps1` ("please delegate" of `mock_llm.py`; `dev_send.rs` prints what the cards show, writes a
+   message in one and stops another).
+7. Docs: FEATURES, GAPS 3.29, ARCHITECTURE, TESTING, PITFALLS, the module table, the user guide (a **Subagents** section, the data folder), the `athena` skill.
+
+### Tests
+
+- `athena_agent` (5): batches build the log; twice, out of turn, after the end; the bounds; read back.
+- `athena_runtime`: the recorder and its files; `turns.rs` (4): steps told and kept and the parent given the summary only; three at once, of which one
+  completes, one fails, one is stopped; the parent stopped; an undone turn. `athena_core`: the logs follow a branch, a cut, a cut taken back, a delete.
+- `athena`: `thread/tests/subagents.rs` (12): three at once; a closed card draws nothing in 40 batches; events twice, out of turn, for no card, after the end; the
+  area; one that fails, is stopped, whose parent is stopped; a reload with and without a log, without a result, in the middle of a run; Message taken and
+  not taken. `subagent.rs` (7), `subagent_view.rs` (1), the story's layout test. Changed for the new card: the delegation tests of `tools`, `activity`,
+  `left_edge`, `retry` and the menu test. `thread-session.json` was recorded again (four `tool_call_id` lines).
+- Story `thread-subagents` (live, ended, message, hover; both themes).
+
+Results (`CARGO_TARGET_DIR=target/claude`, `--locked`): `athena` 1233 passed, 5 ignored (+ 1 ignored doc test); `athena_core` 431, 2 ignored; `athena_runtime` lib 280,
+turns 299, 7 ignored; `athena-acp` 92 and 68; `athena_agent` 13; `cargo build --workspace` ok. `native-subagents-check.ps1` ok and
+`native-live-output-check.ps1` ok (it uses the same driver). `check.ps1`, run once: build, names and docs ok, the snapshots below, and two failing tests (Copy all's blank
+lines in `menu_tests.rs`, two buttons the click-handler scan did not recognise); both are fixed and the whole `athena` suite was run again, not `check.ps1` itself.
+The other crates' tests were not run (not changed).
+
+### Snapshot differences (not accepted)
+
+Ten images of five stories, all with a delegation in them; I looked at the dark image of each and the light one of the new story.
+
+- New, no baseline: `target/claude/snapshots/thread-subagents-t3-light.actual.png`, `target/claude/snapshots/thread-subagents-t3-dark.actual.png`
+- The delegation is its subagents' cards now, in the other four (each `.diff.png` has its `.actual.png` beside it):
+  - `thread-tools-agent` (first state): `target/claude/snapshots/thread-tools-agent-t3-light.diff.png`, `target/claude/snapshots/thread-tools-agent-t3-light.actual.png`,
+    `target/claude/snapshots/thread-tools-agent-t3-dark.diff.png`, `target/claude/snapshots/thread-tools-agent-t3-dark.actual.png`
+  - `thread-tools-group` (one line of the open group): `target/claude/snapshots/thread-tools-group-t3-light.diff.png`, `target/claude/snapshots/thread-tools-group-t3-light.actual.png`,
+    `target/claude/snapshots/thread-tools-group-t3-dark.diff.png`, `target/claude/snapshots/thread-tools-group-t3-dark.actual.png`
+  - `thread-tools-long` (a line, and the third state): `target/claude/snapshots/thread-tools-long-t3-light.diff.png`, `target/claude/snapshots/thread-tools-long-t3-light.actual.png`,
+    `target/claude/snapshots/thread-tools-long-t3-dark.diff.png`, `target/claude/snapshots/thread-tools-long-t3-dark.actual.png`
+  - `thread-retry` (`subagent`: both cards are open, so the list is scrolled and the first head is cut by the story's frame):
+    `target/claude/snapshots/thread-retry-t3-light.diff.png`, `target/claude/snapshots/thread-retry-t3-light.actual.png`,
+    `target/claude/snapshots/thread-retry-t3-dark.diff.png`, `target/claude/snapshots/thread-retry-t3-dark.actual.png`
+
+### For the reviewer
+
+- **The hot path:** `Relay::run` and `Recorder` (runtime), `ThreadModel::subagent_steps` and `ChildRun::follow` (native). Each batch of an open card measures its
+  one timeline row again. No timing was taken with real children, only that a closed card draws nothing and an open one keeps its parsed rows.
+- **Order and the end:** `SubagentLog::apply`, `ChildRun::{take, arrived, end}`. The end can come while the log is still being read (`ended`).
+- **Changed beyond the card:** a child that failed now gives the parent model its error; `error` was empty when the message carried only the error
+  (`failure()` in `delegate.rs`). A child dropped with its parent's Stop now leaves the list of running ones; it stayed there. `/bg` events no longer land on
+  whichever delegation runs.
+- **A delegation has no line of its own any more.** A refused one (paused, too many tasks) is an ordinary failed call.
+- **To decide: an ended card opens at its end** (the answer), not at its start.
+- **To decide: a stopped subagent's last words are its summary** for the parent model, as before.
+- The card's answer is plain text, not markdown; it shows only when it differs from the subagent's last text.
+- **Same call id twice in a thread** (a provider that counts from `call_1` each turn): the later delegation's file replaces the earlier one's, and the older card
+  would show the later log. Which servers do that was not checked.
+- No limit on a thread's logs together, and no clean-up by age (each at most about 300 KB).
+- Another process (the editor agent) that reads the file of a child running in the app takes it for a stopped one.
+- `dev_send.rs` acts on the words "told" and "stopped" in a subagent's goal; only with `--dev`.
+- Not done, later checkpoints: questions and approvals by name (CP11.22), effort (CP11.23), `/bg` (CP11.25). Not tried: a real model, `a11y-check.ps1`, Zed.
+
+### Checklist for the user
+
+1. Ask: "Use three subagents at once to summarise three different folders of this project." Three cards appear, each open, with its task, the model
+   and a running time; their words and tool cards appear as they work.
+2. Scroll up inside one card: it stays where you are while the others go on. Scroll to its end: it follows again.
+3. Click a card's top line: it closes; click again: nothing was missed.
+4. Press **Message** on one, write "also count the files", `Enter`: "On its way" shows, then your words in its timeline.
+5. Press **Stop** on another: it says **Stopped**; the others and the turn go on.
+6. When each ends its card closes and shows the number of tools and the time. Open one: everything is there, its answer last.
+7. Open another thread and come back, then restart Athena: the cards open to the same content.
+8. Start such a turn again and press the red **Stop** in the message box: every running card says **Stopped**.
+
+### Visual check (Sonnet 5.6)
+
+- `thread-subagents-t3-light`: unexpected — minor: in "ended", the first card's last (answer) row shows literal backticks (It is `frame()` in…), while the row above renders markdown. Otherwise as described: running, failed, stopped and done heads, left edge, bounded areas (top row clipped by scroll), message input, hover.
+- `thread-subagents-t3-dark`: unexpected — the same literal backticks in the answer row of "ended"; otherwise as the light one, contrast readable (hover fill and input border faint).
+- `thread-tools-agent-t3-light`: expected — one card replaces "Delegated:" and its progress line; rule, tool name and answer aligned; other states unchanged.
+- `thread-tools-agent-t3-dark`: expected — as light.
+- `thread-tools-group-t3-light`: expected — only the delegation line changed (goal, model, "1 tool · 1.5s"), on the shared left edge.
+- `thread-tools-group-t3-dark`: expected — as light.
+- `thread-tools-long-t3-light`: expected — the long goal is elided before "3.5s"; the open card wraps inside its width, no overlap.
+- `thread-tools-long-t3-dark`: expected — as light.
+- `thread-retry-t3-light`: expected — two running cards with Message and Stop, the retry text in warning colour wraps under its head; the prompt is scrolled out of the frame.
+- `thread-retry-t3-dark`: expected — as light.
+
+t3code's `BackgroundWorkDetails.tsx`: title, small muted state at the right and output below match; its dialog and "Open subagent" are replaced in place, as the module header says.
+
+### Review (Opus 5.6)
+
+**The review focus.** *The hot path:* a child costs the parent's stream one event per 100 ms, whatever its speed, and a file of at most about 300 KB every
+3 s. In the interface a closed card only folds the batch into its log (a test counts no draw in 40 batches), an open one touches the rows the batch names
+(a test holds the other rows and their parsed text to be the same) and at most 30 rows exist while it follows. This is from the code and the tests;
+nothing was timed. *Wrong order, or after the end:* `SubagentLog::apply` decides alone (number, gap, ended), and the card asks its head first; a gap reads
+the log again, and the runtime puts a batch in its log before it sends it, so that reading always has it. The locks are taken in one order (the list of
+children, then a child's state); a log's lock is held alone, or under its own file's.
+
+Found and fixed, each with a test unless said:
+
+1. **The answer was plain text** (the visual check's backticks). It is markdown now, parsed when the card opens, like the rows above it. An error stays as
+   it came: it is not markdown.
+2. **A second delegation whose call id the provider had used before showed nothing while it ran.** The turn renames such a call (`call_0_2`) after its card
+   was made, and since this checkpoint the events are matched by id. The card takes the new id with its first subagent, so its result finds it too.
+3. **A stopped child's last write could bring back a log that a cut had just removed.** A file that was written once and is gone is not written again.
+4. **An error a failed child gives its parent had no limit**; it has the summary's (24,000 characters; no test of its own).
+5. **A task number in a stored result that fits no task** (a damaged or imported thread) would have made that many cards; it is ignored now (no test).
+
+**The implementer's doubts.** *The same call id twice:* no log replaces another, as the note above and GAPS 3.29 said: the turn makes an id unique over the
+whole thread before the call runs. A runtime test shows it, and GAPS is corrected. *No limit for a thread's logs together:* left; they are small, and go
+with the thread. *An ended card opens at its end:* right, the answer is what one opens it for. *A failed child's error reaches the parent model:* right.
+The `error` field was there and came back empty for a refused request, so the model knew only that something had failed; the steps still never reach it.
+*Another process's running child reads as stopped:* left, as the thread itself does not show as running there either.
+
+Left as it is: Find (`Ctrl+F`) does not look into the cards; the keyboard focus is nowhere after a message field closes with its card.
+
+**Snapshots accepted:** the ten above (the visual check's "expected", and `thread-subagents` in both themes after point 1; I looked at its ended state in both
+themes, and at `thread-tools-agent` and `thread-tools-long` in light, whose answers are markdown now too).
+
+`thread-navigator-t3-dark` was rewritten by the update without a reported difference and is put back.
+
+**Results** (`CARGO_TARGET_DIR=target/claude`): `check.ps1` ok (with `-Update`, after a run that reported the ten differences and nothing else): `athena` 1235 passed,
+5 ignored (+ 1 ignored doc test), names and docs ok. `--locked`: `athena_core` 431, 2 ignored; `athena_runtime` lib 281, turns 300, 7 ignored; `athena_agent` 13; `athena-acp` 92
+and 68. `native-subagents-check.ps1` ok. Not run: the other crates' tests (not changed), `a11y-check.ps1`, a real model, Zed.

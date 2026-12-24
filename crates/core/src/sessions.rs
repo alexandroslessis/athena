@@ -425,6 +425,8 @@ impl Core {
             .map_err(BranchError::Failed)?;
         // The branch carries the parent's untrusted text, so its taint too (Phase 6).
         self.runtime.copy_taint(&parent_id, &made.id);
+        self.runtime
+            .copy_subagent_logs(&parent_id, &made.id, &kept);
         let taken: Vec<String> = store
             .list_sessions(1000)
             .unwrap_or_default()
@@ -550,6 +552,7 @@ impl Core {
         // What the user typed: without the skills and memory the index attached to it.
         let typed = athena_runtime::preinject::user_text(target);
         let kept = self.runtime.rewind(id, keep).map_err(RewindError::Failed)?;
+        self.runtime.prune_subagent_logs(id, &kept);
         Ok(Some(Rewound {
             removed: before.len() - kept.len(),
             typed,

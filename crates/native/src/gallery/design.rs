@@ -884,6 +884,45 @@ mod tests {
         });
     }
 
+    /// CP11.21: every subagent's card starts on the lane's edge, its head's parts on one line inside
+    /// it; what is open says what it is for.
+    #[core::prelude::v1::test]
+    fn the_subagents_story_has_a_card_for_each_with_its_state() {
+        each_state(&crate::gallery::thread::THREAD_SUBAGENTS, |state, layout, check, _, palette| {
+            let named = |prefix: &str| -> Vec<String> {
+                let entries = layout.dump().entries.iter();
+                entries
+                    .filter_map(|e| e.path.last().filter(|n| n.starts_with(prefix)).cloned())
+                    .collect()
+            };
+            let heads = named("subtask-head:");
+            let (cards, open, fields) = match state.name {
+                "ended" => (4, 2, 0),
+                "message" => (1, 1, 1),
+                _ => (3, 3, 0),
+            };
+            assert_eq!(heads.len(), cards, "{}", state.name);
+            assert_eq!(named("subtask-area:").len(), open, "{}", state.name);
+            assert_eq!(named("subtask-field:").len(), fields, "{}", state.name);
+            assert_eq!(named("subtask-actions:").len(), if cards == 4 { 0 } else { open });
+            for head in &heads {
+                let part = |name: &str| head.replace("subtask-head", name);
+                check
+                    .inside(&part("subtask-title"), head)
+                    .inside(&part("subtask-facts"), head)
+                    .same_row(&part("subtask-title"), &part("subtask-model"))
+                    .same_row(&part("subtask-title"), &part("subtask-facts"))
+                    .width_within(&part("subtask-icon"), 16., 16.);
+                let left = layout.bounds(head).left() - layout.bounds(&heads[0]).left();
+                assert!(left.as_f32().abs() < 0.5, "{head}");
+            }
+            if state.name == "hover" {
+                let head = crate::gallery::thread::SUBAGENT_HOVERED;
+                check.background(head, color(palette.accent));
+            }
+        });
+    }
+
     /// CP11.14: the row of a failed request that is tried again: the error on one line however long
     /// it is, the buttons beside it, all on the row's edge.
     #[core::prelude::v1::test]

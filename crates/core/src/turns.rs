@@ -799,6 +799,8 @@ impl Core {
                     .as_ref()
                     .is_some_and(|kept| stored.len() != kept.len()) =>
             {
+                // What it dropped stays dropped, its subagents' logs too.
+                self.runtime.prune_subagent_logs(id, &stored);
                 cut.held.done();
                 Undone::Not
             }
@@ -1363,6 +1365,12 @@ impl TurnRun {
                         session_id: id.clone(),
                         kind,
                         payload,
+                    });
+                }
+                RuntimeEvent::Agent(AgentEvent::SubagentSteps(steps)) => {
+                    self.core.publish(CoreEvent::SubagentSteps {
+                        session_id: id.clone(),
+                        steps,
                     });
                 }
                 // The reply, reasoning, tool calls and status lines (a fallback, a taint warning,

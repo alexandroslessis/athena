@@ -136,9 +136,11 @@ pub fn page(section: Section, ctx: &Ctx) -> Vec<GroupSpec> {
         Section::Maintenance => maintenance(ctx),
         Section::Data => data(ctx),
         Section::About => about(ctx),
-        // Memory, skills, staging and review results are `athena::pages`; usage is `usage::page`.
+        // Memory, skills, agents, staging and review results are `athena::pages`; usage is
+        // `usage::page`.
         Section::Memory
         | Section::Skills
+        | Section::Agents
         | Section::Staging
         | Section::Learning
         | Section::Usage => Vec::new(),

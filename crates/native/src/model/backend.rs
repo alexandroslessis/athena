@@ -85,7 +85,7 @@ use crate::panel::{
 use crate::thread::composer::ask::{Answer, Choice};
 use crate::thread::composer::attach::{self, Prepared, Refusal};
 use crate::thread::composer::data::{
-    Controls, Mode, ModelChoices, ModelEntry, Pick, Picks, QueueOp, QueuedItem, Resent,
+    AgentChoice, Controls, Mode, ModelChoices, ModelEntry, Pick, Picks, QueueOp, QueuedItem, Resent,
     SendRequest, Sent, SentMessage,
 };
 use crate::thread::composer::mention::{CommandOrigin, CommandSpec, Suggestion};
@@ -97,7 +97,7 @@ use athena_core::python_env::api::{PythonMenu, PythonResolved, PythonRow};
 use athena_core::python_env::{Scope as PythonScope, Toolchain};
 
 use crate::thread::change_kinds::Breakdown;
-use crate::thread::header_data::{Exported, GitState, GitSummary, HeaderInfo};
+use crate::thread::header_data::{Exported, GitState, GitSummary, HeaderInfo, ThreadAgent};
 use crate::thread::recording::Recording;
 
 /// The sidebar's view of the backend. Methods block; see the module docs.
@@ -336,6 +336,19 @@ pub trait Backend: Send + Sync + 'static {
         &self,
         _project: &str,
         _model: Option<(String, String)>,
+    ) -> Result<String, String> {
+        Err("Creating a thread is not available here.".to_string())
+    }
+    /// The agents a new thread of `project` can have (CP11.26), read from their files now.
+    fn agent_choices(&self, _project: &str) -> Result<Vec<AgentChoice>, String> {
+        Ok(Vec::new())
+    }
+    /// [`Backend::create_thread`] for a thread with the agent `agent`.
+    fn create_agent_thread(
+        &self,
+        _project: &str,
+        _model: Option<(String, String)>,
+        _agent: &str,
     ) -> Result<String, String> {
         Err("Creating a thread is not available here.".to_string())
     }
@@ -1044,6 +1057,56 @@ pub struct CoreBackend {
 }
 
 impl CoreBackend {
+    /// [`Backend::create_thread`], with `agent` for a thread that has one.
+    fn new_thread(
+        &self,
+        project: &str,
+        model: Option<(String, String)>,
+        agent: Option<&str>,
+    ) -> Result<String, String> {
+        let core = &self.core;
+        let settings = athena_core::providers::Settings::load(core.data_dir());
+        let chosen = model.as_ref().and_then(|(id, _)| settings.provider(id));
+        let provider = match (&self.dev_provider, chosen.or(settings.active())) {
+            (Some(provider), _) => provider.clone(),
+            (None, Some(provider)) => provider.runtime(),
+            (None, None) => return Err("No provider is configured.".to_string()),
+        };
+        let model = model
+            .map(|(_, model)| model)
+            .or_else(|| settings.model.clone())
+            .or_else(|| {
+                settings
+                    .active()
+                    .and_then(|provider| provider.default_model.clone())
+            })
+            .filter(|m| !m.is_empty())
+            .ok_or_else(|| "No model is chosen.".to_string())?;
+        let new = |cwd: PathBuf| athena_core::NewSession {
+            provider,
+            model,
+            cwd,
+            title: None,
+            seeded: Vec::new(),
+            parent: None,
+        };
+        // A project with a folder: its primary folder. Otherwise (a project with no folder, "No
+        // project") the thread's own scratch folder: never the home folder, the app's or system32.
+        // A project of the user's records the thread as its member (CP10.2); an automatic
+        // repository group (its id is the folder) is no project and records nothing.
+        let member = core
+            .projects()
+            .iter()
+            .any(|p| p.id == project)
+            .then_some(project);
+        let (record, _) = match self.folder_of(project) {
+            Some(cwd) => core.create_session_as(new(cwd), member, agent),
+            None => core.create_scratch_session_as(new(PathBuf::new()), member, agent),
+        }
+        .map_err(|e| format!("{e:#}"))?;
+        Ok(record.id)
+    }
+
     /// The project of the user's an automatic one (its folder, `id`) has become. While it is
     /// automatic there is none: a project with that folder would hold its threads.
     fn adopted(&self, id: &str) -> Option<String> {
@@ -1629,6 +1692,14 @@ impl Backend for CoreBackend {
             .ok_or_else(|| "That thread no longer exists.".to_string())?;
         Ok(HeaderInfo {
             git: GitState::Pending,
+            agent: self
+                .core
+                .thread_agent(session)
+                .map(|(name, description, file)| ThreadAgent {
+                    name,
+                    description,
+                    file: file.display().to_string(),
+                }),
             archived: self.core.archive().is_archived(session),
             cwd: record.cwd,
             model: record.model,
@@ -1796,52 +1867,25 @@ impl Backend for CoreBackend {
         Ok(ModelChoices { entries })
     }
 
+    fn agent_choices(&self, project: &str) -> Result<Vec<AgentChoice>, String> {
+        Ok(self.core.agent_choices(self.folder_of(project).as_deref()))
+    }
+
     fn create_thread(
         &self,
         project: &str,
         model: Option<(String, String)>,
     ) -> Result<String, String> {
-        let core = &self.core;
-        let settings = athena_core::providers::Settings::load(core.data_dir());
-        let chosen = model.as_ref().and_then(|(id, _)| settings.provider(id));
-        let provider = match (&self.dev_provider, chosen.or(settings.active())) {
-            (Some(provider), _) => provider.clone(),
-            (None, Some(provider)) => provider.runtime(),
-            (None, None) => return Err("No provider is configured.".to_string()),
-        };
-        let model = model
-            .map(|(_, model)| model)
-            .or_else(|| settings.model.clone())
-            .or_else(|| {
-                settings
-                    .active()
-                    .and_then(|provider| provider.default_model.clone())
-            })
-            .filter(|m| !m.is_empty())
-            .ok_or_else(|| "No model is chosen.".to_string())?;
-        let new = |cwd: PathBuf| athena_core::NewSession {
-            provider,
-            model,
-            cwd,
-            title: None,
-            seeded: Vec::new(),
-            parent: None,
-        };
-        // A project with a folder: its primary folder. Otherwise (a project with no folder, "No
-        // project") the thread's own scratch folder: never the home folder, the app's or system32.
-        // A project of the user's records the thread as its member (CP10.2); an automatic
-        // repository group (its id is the folder) is no project and records nothing.
-        let member = core
-            .projects()
-            .iter()
-            .any(|p| p.id == project)
-            .then_some(project);
-        let (record, _) = match self.folder_of(project) {
-            Some(cwd) => core.create_session_in(new(cwd), member),
-            None => core.create_scratch_session(new(PathBuf::new()), member),
-        }
-        .map_err(|e| format!("{e:#}"))?;
-        Ok(record.id)
+        self.new_thread(project, model, None)
+    }
+
+    fn create_agent_thread(
+        &self,
+        project: &str,
+        model: Option<(String, String)>,
+        agent: &str,
+    ) -> Result<String, String> {
+        self.new_thread(project, model, Some(agent))
     }
 
     fn send(&self, session: &str, request: &SendRequest, picks: &Picks) -> Result<Sent, String> {
@@ -2419,6 +2463,8 @@ pub struct FixtureBackend {
     /// How many times the model list was read, and whether the next reads fail (CP8.10).
     choice_reads: Mutex<usize>,
     choices_fail: Mutex<Option<String>>,
+    /// What [`Backend::agent_choices`] answers, and how often it was asked.
+    agents: Mutex<(Vec<AgentChoice>, usize)>,
     /// What [`Backend::retrying`] answers.
     retrying: Mutex<Option<athena_core::RetryEvent>>,
     /// What [`Backend::subagent_log`] answers, by call and task, and how often it was asked.
@@ -2503,6 +2549,12 @@ pub enum ComposerOp {
         project: String,
         model: Option<(String, String)>,
     },
+    /// The same with an agent (CP11.26).
+    CreateAs {
+        project: String,
+        model: Option<(String, String)>,
+        agent: String,
+    },
     DefaultModel {
         provider: String,
         model: String,
@@ -2584,6 +2636,7 @@ impl FixtureBackend {
             choices: Mutex::new(Self::default_choices()),
             choice_reads: Mutex::new(0),
             choices_fail: Mutex::new(None),
+            agents: Mutex::default(),
             composer_log: Mutex::default(),
             retrying: Mutex::default(),
             subagent_logs: Mutex::default(),
@@ -2947,6 +3000,15 @@ impl FixtureBackend {
         *self.choices.lock().unwrap_or_else(|e| e.into_inner()) = choices;
     }
 
+    /// The agents the new-thread screen offers (CP11.26).
+    pub fn set_agents(&self, agents: Vec<AgentChoice>) {
+        self.agents.lock().unwrap_or_else(|e| e.into_inner()).0 = agents;
+    }
+
+    pub fn agent_reads(&self) -> usize {
+        self.agents.lock().unwrap_or_else(|e| e.into_inner()).1
+    }
+
     /// How many times the endpoints' models were read.
     pub fn choice_reads(&self) -> usize {
         *self.choice_reads.lock().unwrap_or_else(|e| e.into_inner())
@@ -3023,6 +3085,7 @@ impl FixtureBackend {
             model: "fixture-model".to_string(),
             provider: "fixture".to_string(),
             archived: false,
+            agent: None,
             git: match &thread.branch {
                 Some(branch) => GitState::Repo(GitSummary {
                     branch: Some(branch.clone()),
@@ -3175,6 +3238,34 @@ impl FixtureBackend {
     /// Changes the stored list in place.
     pub fn update(&self, f: impl FnOnce(&mut Snapshot)) {
         f(&mut self.state.lock().unwrap_or_else(|e| e.into_inner()));
+    }
+}
+
+impl FixtureBackend {
+    /// The thread a fixture's create makes.
+    fn add_thread(&self, project: &str) -> Result<String, String> {
+        if let Some(message) = self.scripted_failure() {
+            return Err(message);
+        }
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let id = format!("new-{}", state.threads.len() + 1);
+        let cwd = state
+            .project(project)
+            .and_then(|p| p.path.clone())
+            .unwrap_or_default();
+        state.threads.push(crate::sidebar::data::ThreadItem {
+            id: id.clone(),
+            title: String::new(),
+            project: project.to_string(),
+            cwd,
+            pinned: false,
+            updated_ms: crate::model::fixture::NOW_MS,
+            working: false,
+            waiting: false,
+            asking: false,
+            branch: None,
+        });
+        Ok(id)
     }
 }
 
@@ -3619,6 +3710,26 @@ impl Backend for FixtureBackend {
             .clone())
     }
 
+    fn agent_choices(&self, _project: &str) -> Result<Vec<AgentChoice>, String> {
+        let mut agents = self.agents.lock().unwrap_or_else(|e| e.into_inner());
+        agents.1 += 1;
+        Ok(agents.0.clone())
+    }
+
+    fn create_agent_thread(
+        &self,
+        project: &str,
+        model: Option<(String, String)>,
+        agent: &str,
+    ) -> Result<String, String> {
+        self.log_composer(ComposerOp::CreateAs {
+            project: project.to_string(),
+            model,
+            agent: agent.to_string(),
+        });
+        self.add_thread(project)
+    }
+
     fn create_thread(
         &self,
         project: &str,
@@ -3626,30 +3737,9 @@ impl Backend for FixtureBackend {
     ) -> Result<String, String> {
         self.log_composer(ComposerOp::Create {
             project: project.to_string(),
-            model: model,
+            model,
         });
-        if let Some(message) = self.scripted_failure() {
-            return Err(message);
-        }
-        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let id = format!("new-{}", state.threads.len() + 1);
-        let cwd = state
-            .project(project)
-            .and_then(|p| p.path.clone())
-            .unwrap_or_default();
-        state.threads.push(crate::sidebar::data::ThreadItem {
-            id: id.clone(),
-            title: String::new(),
-            project: project.to_string(),
-            cwd,
-            pinned: false,
-            updated_ms: crate::model::fixture::NOW_MS,
-            working: false,
-            waiting: false,
-            asking: false,
-            branch: None,
-        });
-        Ok(id)
+        self.add_thread(project)
     }
 
     fn send(&self, session: &str, request: &SendRequest, picks: &Picks) -> Result<Sent, String> {

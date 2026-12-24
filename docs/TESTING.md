@@ -174,6 +174,13 @@ Read the existing tests near the area you change before writing a new one; the h
   (when an idle agent is woken, and when not; a prompt, a retry and a move while a turn is starting, held there by a gate); `crates/native/src/thread/tests/subagents/in_background.rs` (cards after the
   turn, the strip, the line and its jump) and the `thread-background-told` story. A test that waits for a job's end polls
   the results' folder or the events with a time limit; none sleeps for "long enough".
+- Agents from other folders (CP11.26): `crates/tools/src/agent_files/tests.rs` (both forms, what is left out, the tool
+  rules, folders and clashes, links), `crates/core/src/agents/tests.rs` (the page, a new thread, a branch),
+  `crates/runtime/tests/agents/` (what reaches the requests of a thread and of a child, a file changed or deleted later, a
+  damaged record, the fixed list over a cut and a restart, compaction); the picker in
+  `crates/native/src/thread/composer/tests.rs` and the `athena-agents`, `composer-agents` and `thread-details-agent` stories.
+  No test may read the real agent folders: a `Core` or `Runtime` has no home folder for them until
+  `set_agents_home` or `set_agents_config` gives it a made-up one, and a window run with `ATHENA_HOME` looks in none.
 - The store's writer: `crates/store/src/writer/tests.rs` (order, a waiting write after queued ones,
   read-after-write from both connections and another thread, another `Store` on the file after a flush, batches, the
   256 cap, superseded upserts, failures per session and reported once, a refused id, a commit that fails, a write

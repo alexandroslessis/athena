@@ -44,7 +44,7 @@ use crate::{
         python_menu::PythonPicker,
         change_kinds::Breakdown,
         details_tip,
-        header_data::{ChangesRow, GitState, GitSummary, HeaderInfo},
+        header_data::{ChangesRow, GitState, GitSummary, HeaderInfo, ThreadAgent},
     },
     settings::editor::{Editor, EditorChoice},
 };
@@ -90,6 +90,7 @@ fn info(cwd: &str, git: GitState) -> HeaderInfo {
         provider: "openrouter".to_string(),
         archived: false,
         git,
+        agent: None,
     }
 }
 
@@ -120,6 +121,21 @@ fn cards(state: &str) -> Vec<Card> {
     match state {
         // CP10.8: git still being read (nothing of git yet), and the last state shown while the
         // new one is read (dimmed).
+        "agent" => ["code-reviewer", "an-agent-with-a-name-long-enough-to-be-cut-off"]
+            .into_iter()
+            .map(|name| Card {
+                info: HeaderInfo {
+                    agent: Some(ThreadAgent {
+                        name: name.into(),
+                        description: "Reviews a change for bugs and missing tests.".into(),
+                        file: format!(r"C:\Users\sample\.claude\agents\{name}.md"),
+                    }),
+                    ..info("C:\\work\\athena", repo("main", 0, 0, (0, 0), Breakdown::default()))
+                },
+                context: Some((27_000, 200_000)),
+                requests: Some(3),
+            })
+            .collect(),
         "stages" => vec![
             Card {
                 info: info("C:\\work\\just-opened", GitState::Pending),
@@ -250,6 +266,18 @@ fn loaded_skills() -> Vec<athena_core::loaded::ThreadSkill> {
     })
     .collect()
 }
+
+const AGENT_ROW_STATES: [State; 1] = [at_rest("agent")];
+
+/// The "Agent" row of the card (CP11.26), with a short name and with one that is cut.
+pub static THREAD_DETAILS_AGENT: Story = Story {
+    name: "thread-details-agent",
+    title: "Thread details: agent",
+    size: (320., 620.),
+    themes: Themes::T3,
+    states: &AGENT_ROW_STATES,
+    render: cell,
+};
 
 const SKILL_ROW_STATES: [State; 2] = [
     at_rest("skills-closed"),

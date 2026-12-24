@@ -10,7 +10,7 @@ use athena_memory::{Target, Tier, TierEntry};
 
 use super::super::api::{Done, Op};
 use super::data::{
-    Archived, CoreStore, Curation, EntryRef, HistoryRow, Item, Learned, LearnedSkill, Overview,
+    AgentFolderRow, AgentMode, AgentRow, AgentsPage, Archived, CoreStore, Curation, EntryRef, HistoryRow, Item, Learned, LearnedSkill, Overview,
     ProjectStore, Queue, SkillDetail, SkillFolder, SkillInfo, SkillRow, SkillsData, Staged,
     Waiting,
 };
@@ -34,11 +34,86 @@ fn folder(path: &str, label: &str, well_known: bool, on: bool, skills: usize) ->
     }
 }
 
-/// The fake data of the four pages.
+fn agent_folder(path: &str, label: &str, agents: usize) -> AgentFolderRow {
+    AgentFolderRow {
+        path: path.into(),
+        label: label.into(),
+        added: false,
+        project: false,
+        on: true,
+        found: true,
+        agents,
+        hidden: 0,
+        left_out: Vec::new(),
+    }
+}
+
+/// Made-up agent folders and agents (Settings ▸ Agents).
+fn sample_agents() -> AgentsPage {
+    let mut project = agent_folder(
+        r"C:\work\app\.claude\agents",
+        r"C:\work\app\.claude\agents",
+        2,
+    );
+    project.project = true;
+    project.on = false;
+    let mut team = agent_folder(r"D:\team\agents", r"D:\team\agents", 1);
+    team.added = true;
+    team.left_out = vec![("notes.md".into(), "no description".into())];
+    let claude = agent_folder(r"C:\Users\sample\.claude\agents", r"~\.claude\agents", 1);
+    let opencode = agent_folder(
+        r"C:\Users\sample\.config\opencode\agents",
+        r"~\.config\opencode\agents",
+        1,
+    );
+    let agent = |name: &str, folder: &str, description: &str| AgentRow {
+        name: name.into(),
+        description: description.into(),
+        folder: folder.into(),
+        mode: AgentMode::Both,
+        model: None,
+        tools: None,
+        unknown_tools: Vec::new(),
+        ignored: Vec::new(),
+    };
+    let mut reviewer = agent(
+        "code-reviewer",
+        r"~\.claude\agents",
+        "Reviews a change for bugs, style and missing tests. Use it after writing code.",
+    );
+    reviewer.model = Some(("sonnet".into(), false));
+    reviewer.tools = Some("Only read_file, search_files, vision_analyze".into());
+    reviewer.ignored = vec!["permissionMode".into()];
+    let mut orchestrator = agent(
+        "orchestrator",
+        r"D:\team\agents",
+        "Splits a task into parts, hands each to a subagent and checks what comes back before it answers.",
+    );
+    orchestrator.mode = AgentMode::Primary;
+    let mut writer = agent(
+        "docs-writer",
+        r"~\.config\opencode\agents",
+        "Writes and updates the documentation after a change, in the voice of the pages that are there, and never invents a feature it has not seen in the code.",
+    );
+    writer.mode = AgentMode::Subagent;
+    writer.model = Some(("fixture-model".into(), true));
+    writer.tools = Some("All but terminal, process_manage, run_script".into());
+    writer.unknown_tools = vec!["lsp_diagnostics".into()];
+    writer.ignored = vec!["temperature".into(), "permission".into()];
+    AgentsPage {
+        on: true,
+        folders: vec![project, team, claude, opencode],
+        agents: vec![reviewer, orchestrator, writer],
+    }
+}
+
+/// The fake data of the pages.
 #[derive(Clone, Debug)]
 pub struct FixtureAthena {
     pub memory: Overview,
     pub skills: SkillsData,
+    /// Settings ▸ Agents, with the switch on.
+    pub agents: AgentsPage,
     /// SKILL.md by name.
     pub contents: HashMap<String, String>,
     /// Files by `name/relative`.
@@ -288,6 +363,7 @@ impl FixtureAthena {
         )]);
         Self {
             memory,
+            agents: sample_agents(),
             skills,
             contents,
             files,
@@ -475,6 +551,30 @@ impl FixtureAthena {
                 let found = self.skills.folders.iter_mut().find(|f| f.path == *path);
                 found.ok_or("That is not one of the well-known folders.")?.on = *on;
                 return Ok(Done::say(super::backend::FOLDERS_APPLY));
+            }
+            Op::UseAgentFolders(on) => {
+                self.agents.on = *on;
+                return Ok(Done::say(super::backend::AGENTS_APPLY));
+            }
+            Op::AgentFolderAdd(path) => {
+                if self.agents.folders.iter().any(|f| f.path == *path) {
+                    return Err("That folder is already in the list.".into());
+                }
+                let at = self.agents.folders.iter().take_while(|f| f.project).count();
+                let label = path.display().to_string();
+                let mut row = agent_folder(&label, &label, 0);
+                row.added = true;
+                self.agents.folders.insert(at, row);
+                return Ok(Done::say(super::backend::AGENTS_APPLY));
+            }
+            Op::AgentFolderRemove(path) => {
+                self.agents.folders.retain(|f| f.path != *path);
+                return Ok(Done::say(super::backend::AGENTS_APPLY));
+            }
+            Op::AgentFolderEnabled { path, on, .. } => {
+                let found = self.agents.folders.iter_mut().find(|f| f.path == *path);
+                found.ok_or("That is not one of the agent folders.")?.on = *on;
+                return Ok(Done::say(super::backend::AGENTS_APPLY));
             }
             Op::SkillPinned { name, pinned } => self.row(name)?.curation.pinned = *pinned,
             Op::SkillArchive(name) => {

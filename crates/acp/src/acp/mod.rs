@@ -88,6 +88,8 @@ pub fn run() -> Result<()> {
                 // No app lock (`athena_core::lock`): this runs beside the desktop app.
                 let core =
                     athena_core::Core::new(config, handle).context("opening the data folder")?;
+                // Subagents' agents from other folders (CP11.26), as in the desktop app.
+                core.set_agents_home(athena_tools::agent_files::user_home());
                 core.runtime().warm_up();
                 let gateway = Arc::new(crate::gateway::Gateway::new_for_acp(core));
                 // A thread's background review uses its provider as a turn would (Phase 7).

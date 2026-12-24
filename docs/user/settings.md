@@ -48,7 +48,7 @@ The fonts are fixed: Inter for the interface, Consolas for code.
 | **Maintenance** | The **Skills curator** and the **Memory** switches and sizes |
 | **Data** | The **Data folder** (**Open folder**, **Copy path**) and **Export all…** |
 | **About** | Version, build, licence, **Check for updates** ([Updating](getting-started.md#updating)), **Copy the notices** |
-| **Memory**, **Skills**, **Staging**, **Review results** | [Memory](memory.md), [Skills](skills.md) |
+| **Memory**, **Skills**, **Agents**, **Staging**, **Review results** | [Memory](memory.md), [Skills](skills.md), [Agents](skills.md#agents-from-other-folders) |
 | **Usage** | Tokens, cost and requests: per day, per model, by purpose, and each provider's daily quota |
 
 The **Usage** page also opens from the chart button beside the gear, at the top right of the window. A thread's own

@@ -15,7 +15,8 @@
 //!   took and gave is shortened here ([`PIECE`], [`WHOLE`]), inside the JSON the cards read, with
 //!   the cut said where it is.
 //!
-//! The thread's folder also holds the list of models its `delegate_task` names ([`MODELS`]).
+//! The thread's folder also holds the lists of models and of agents its `delegate_task` names
+//! ([`MODELS`], [`AGENTS`]).
 //!
 //! The files go with their thread ([`forget`]) and with the calls a cut removes ([`prune`]); a
 //! branch gets the ones of the calls it keeps ([`copy`]).
@@ -101,6 +102,29 @@ pub(crate) fn write_models(data_dir: &Path, session: &str, names: &str) {
     }
 }
 
+/// The agents it names (CP11.26), written when the thread starts (`agents.rs`).
+const AGENTS: &str = "agents.txt";
+
+/// The list kept in [`AGENTS`]; `None` for a thread that started without any. Blocking.
+pub(crate) fn read_agents(data_dir: &Path, session: &str) -> Option<String> {
+    std::fs::read_to_string(folder(data_dir, session).join(AGENTS)).ok()
+}
+
+/// Drops the list. Blocking.
+pub(crate) fn forget_agents(data_dir: &Path, session: &str) {
+    let _ = std::fs::remove_file(folder(data_dir, session).join(AGENTS));
+}
+
+/// Keeps the list. Blocking.
+pub(crate) fn write_agents(data_dir: &Path, session: &str, listed: &str) {
+    let folder = folder(data_dir, session);
+    let written =
+        std::fs::create_dir_all(&folder).and_then(|()| std::fs::write(folder.join(AGENTS), listed));
+    if let Err(error) = written {
+        tracing::warn!("keeping the agents of {session} failed: {error}");
+    }
+}
+
 fn file(data_dir: &Path, session: &str, call: &str, index: usize) -> PathBuf {
     folder(data_dir, session).join(format!("{}.{index}.json", stem(call)))
 }
@@ -164,7 +188,7 @@ fn files(folder: &Path) -> Vec<(PathBuf, String)> {
         .flatten()
         .filter_map(|entry| {
             let name = entry.file_name().to_string_lossy().into_owned();
-            if name == MODELS {
+            if name == MODELS || name == AGENTS {
                 return None;
             }
             let stem = name.split('.').next()?.to_string();
@@ -1221,8 +1245,9 @@ mod tests {
                 .map(|(call, index)| read(data, session, call, index).is_some())
         };
         assert_eq!(there("ses_2"), [true, true, false, false]);
-        // The models the thread's tool names go along, and no cut removes them.
+        // The models the thread's tool names go along, and no cut removes them or its agents.
         write_models(data, "ses_1", "a/b");
+        write_agents(data, "ses_1", "a (Does a)");
         copy(data, "ses_1", "ses_4", &conversation(&["z"]));
         assert_eq!(read_models(data, "ses_4").as_deref(), Some("a/b"));
         prune(data, "ses_1", &conversation(&["b", odd]));
@@ -1230,6 +1255,7 @@ mod tests {
         prune(data, "ses_1", &[]);
         assert_eq!(there("ses_1"), [false; 4]);
         assert_eq!(read_models(data, "ses_1").as_deref(), Some("a/b"));
+        assert_eq!(read_agents(data, "ses_1").as_deref(), Some("a (Does a)"));
         prune(data, "never was", &[]);
         assert_eq!(there("ses_2"), [true, true, false, false]);
     }

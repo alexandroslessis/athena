@@ -279,6 +279,17 @@ pub struct HeaderInfo {
     /// archived from elsewhere while it is open shows it).
     pub archived: bool,
     pub git: GitState,
+    /// The agent the thread was started with (CP11.26).
+    pub agent: Option<ThreadAgent>,
+}
+
+/// A thread's agent, as the details card names it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ThreadAgent {
+    pub name: String,
+    pub description: String,
+    /// The file it was read from.
+    pub file: String,
 }
 
 impl HeaderInfo {
@@ -632,6 +643,7 @@ mod tests {
             provider: "openrouter".into(),
             archived: false,
             git: GitState::NoRepo,
+            agent: None,
         };
         assert_eq!(info.model_label(), Some("openrouter/free"));
         assert_eq!(

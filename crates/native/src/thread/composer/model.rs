@@ -38,7 +38,7 @@ use athena_core::{CoreEvent, ModelPick};
 use super::ask::{Answer, Asks, Request};
 use super::attach::{self, Attachment, MAX_ATTACHMENTS};
 use super::data::{
-    Controls, ModelChoices, Pick, Picks, QueueOp, QueuedItem, SendRequest, Sent, SentMessage,
+    AgentChoice, Controls, ModelChoices, Pick, Picks, QueueOp, QueuedItem, SendRequest, Sent, SentMessage,
     sendable,
 };
 use super::mention::{self, AppCommand, CommandOrigin, CommandSpec, Suggestion, Typed};
@@ -151,6 +151,14 @@ pub struct ComposerModel {
     picks: Picks,
     /// The model picked on the new-thread screen.
     draft_model: Option<(String, String)>,
+    /// The agents a new thread can have (CP11.26; a draft's only), the one picked, the model it
+    /// asks for, whether that is wanted (no model was picked after the agent), and the reads
+    /// asked for.
+    agents: Vec<AgentChoice>,
+    agent: Option<String>,
+    agent_model: Option<(String, String)>,
+    agent_model_wanted: bool,
+    agents_read: u64,
     choices: Choices,
     /// The app's model list this composer shows, once the picker asked for it (CP8.10).
     models: Option<(Entity<ModelList>, gpui_kit::Subscription)>,
@@ -224,6 +232,11 @@ impl ComposerModel {
             sending: false,
             picks: Picks::default(),
             draft_model: None,
+            agents: Vec::new(),
+            agent: None,
+            agent_model: None,
+            agent_model_wanted: false,
+            agents_read: 0,
             choices: Choices::Idle,
             models: None,
             counter: 0,
@@ -247,6 +260,7 @@ impl ComposerModel {
             edit: Default::default(),
         };
         model.adopt_copy(cx);
+        model.refresh_agents(cx);
         model.refresh(cx);
         model.begin_sent(cx);
         model
@@ -502,7 +516,7 @@ impl ComposerModel {
     fn take_controls(&mut self, mut controls: Controls, cx: &mut Context<Self>) {
         if matches!(self.target, Target::Draft(_)) {
             // What was picked on the new-thread screen shows over the defaults.
-            if let Some((provider, model)) = &self.draft_model {
+            if let Some((provider, model)) = self.chosen_model() {
                 controls.provider = provider.clone();
                 controls.model = model.clone();
                 controls.provider_name = self.provider_name(provider).unwrap_or_default();
@@ -881,14 +895,20 @@ impl ComposerModel {
             Target::Draft(project) => {
                 self.sending = true;
                 cx.notify();
-                let (backend, picks, model) = (
+                let (backend, picks, model, agent) = (
                     self.backend.clone(),
                     self.picks.clone(),
-                    self.draft_model.clone(),
+                    self.chosen_model().cloned(),
+                    self.agent.clone(),
                 );
                 cx.spawn(async move |this, cx| {
                     let made = cx
-                        .background_spawn(async move { backend.create_thread(&project, model) })
+                        .background_spawn(async move {
+                            match agent {
+                                Some(agent) => backend.create_agent_thread(&project, model, &agent),
+                                None => backend.create_thread(&project, model),
+                            }
+                        })
                         .await;
                     let _ = this.update(cx, |this, cx| {
                         match made {
@@ -904,6 +924,8 @@ impl ComposerModel {
                             }
                             Err(why) => {
                                 this.sending = false;
+                                // The agent's file may be what was wrong with it.
+                                this.refresh_agents(cx);
                                 cx.emit(ComposerEvent::Failed {
                                     typed: original,
                                     why,
@@ -1661,6 +1683,9 @@ impl ComposerModel {
         let (provider, model) = (provider.to_string(), model.to_string());
         if matches!(target, Target::Draft(_)) {
             self.draft_model = Some((provider.clone(), model.clone()));
+            // A pick made after the agent's model wins over it.
+            self.agent_model = None;
+            self.agent_model_wanted = false;
         }
         cx.spawn(async move |this, cx| {
             let done = cx
@@ -1693,6 +1718,90 @@ impl ComposerModel {
             });
         })
         .detach();
+    }
+
+    /// The model a new thread was given: the picked agent's, else the one picked.
+    fn chosen_model(&self) -> Option<&(String, String)> {
+        self.agent_model.as_ref().or(self.draft_model.as_ref())
+    }
+
+    /// The agents a new thread can have; empty for any other composer.
+    pub fn agents(&self) -> &[AgentChoice] {
+        &self.agents
+    }
+
+    /// The agent picked for the new thread.
+    pub fn agent(&self) -> Option<&AgentChoice> {
+        let name = self.agent.as_deref()?;
+        self.agents.iter().find(|a| a.name == name)
+    }
+
+    /// Picks the new thread's agent (`None`: no agent). Its model, when it names one that is set
+    /// up here, becomes the thread's; without one, or without an agent, the model is the one
+    /// picked before, or Settings'.
+    pub fn pick_agent(&mut self, name: Option<&str>, cx: &mut Context<Self>) {
+        let choice = name.and_then(|n| self.agents.iter().find(|a| a.name == n));
+        self.agent = choice.map(|a| a.name.clone());
+        let model = choice.and_then(|a| a.model.clone());
+        self.agent_model_wanted = choice.is_some();
+        self.use_agent_model(model, cx);
+        cx.notify();
+    }
+
+    fn use_agent_model(&mut self, model: Option<(String, String)>, cx: &mut Context<Self>) {
+        if model == self.agent_model {
+            return;
+        }
+        self.agent_model = model;
+        if let Some((provider, model)) = self.chosen_model().cloned() {
+            self.controls.provider_name = self
+                .provider_name(&provider)
+                .unwrap_or_else(|| provider.clone());
+            self.controls.provider = provider;
+            self.controls.model = model;
+        }
+        // Settings' model is read again when nothing is chosen.
+        self.invalidate(cx);
+    }
+
+    /// Reads the agents again (a new thread's composer only): at the start, when the menu opens
+    /// and when Settings closes. The list read before stays until the new one is there.
+    pub fn refresh_agents(&mut self, cx: &mut Context<Self>) {
+        let Target::Draft(project) = &self.target else {
+            return;
+        };
+        let (backend, project) = (self.backend.clone(), project.clone());
+        self.agents_read += 1;
+        let read = self.agents_read;
+        cx.spawn(async move |this, cx| {
+            let listed = cx
+                .background_spawn(async move { backend.agent_choices(&project) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.agents_read != read {
+                    return;
+                }
+                match listed {
+                    Ok(agents) => this.take_agents(agents, cx),
+                    Err(why) => tracing::warn!("reading the agents: {why}"),
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn take_agents(&mut self, agents: Vec<AgentChoice>, cx: &mut Context<Self>) {
+        if agents == self.agents {
+            return;
+        }
+        self.agents = agents;
+        // The picked one may be gone, or ask for another model now, or for one set up since.
+        match (self.agent().map(|a| a.model.clone()), self.agent.is_some()) {
+            (Some(model), _) if self.agent_model_wanted => self.use_agent_model(model, cx),
+            (None, true) => self.pick_agent(None, cx),
+            _ => {}
+        }
+        cx.notify();
     }
 
     /// Picks the reasoning effort (`None`: Settings' again).

@@ -29,6 +29,9 @@ share one) under your message for the ones attached because they fit it or named
 the agent's steps for the ones it read itself. Click a name to read the skill. The thread's details
 card lists every one ([Thread details](projects-and-threads.md)).
 
+Agents (instructions for a whole thread, from other tools' folders) are on the same page, in
+[Agents from other folders](#agents-from-other-folders).
+
 Athena comes with a set of skills (debugging, test-driven development, code review, GitHub,
 documents, research and more), and one about Athena itself, `athena`, which the agent loads when
 you ask it to configure or change Athena.
@@ -121,6 +124,65 @@ If Athena runs with another data folder (`ATHENA_HOME`), it looks in no home fol
   that repository, and are treated as the repository's files, not as your instructions. A skill of
   your own with the same name wins.
 - **Other tools' skills:** the folders under [Skill folders](#skill-folders), read where they are.
+
+## Agents from other folders
+
+An **agent** is a set of instructions for a whole thread or subagent, kept as one Markdown file, in
+the form of Claude Code or OpenCode: a short header with a `name`, a `description` and, if wanted, a
+`model` and `tools`, then the instructions. Athena brings none, and a thread has no agent unless you
+pick one.
+
+```markdown
+---
+name: code-reviewer
+description: Reviews a change for bugs and missing tests. Use it after writing code.
+tools: Read, Grep, Glob
+model: sonnet
+---
+
+You review changes. Read them, say what is wrong, change nothing.
+```
+
+**Settings ▸ Agents** has the switch **Use agents from other folders**, off by default. On, it
+lists:
+
+- **Folders in your home folder**, on by default when they exist: `~\.claude\agents`,
+  `~\.config\opencode\agents` (and `agent`) and `~\.agents\agents`.
+- **Your own folders:** **Add folder** picks one, for every thread (also when it is a project's), and
+  **Remove** takes it off the list.
+- **A project's folders**: the `agents` folder under `.claude`, `.opencode` or `.agents` (or `agent`
+  under `.opencode`) in a repository a project or thread works in. Each is **off** until you switch it
+  on: its agents come with the repository, so switch one on only if you trust it. A thread started with one, or a
+  subagent run as one, is treated as careful as after reading the repository's own skills.
+
+Below the folders, **Agents** lists what was found: what each does, where it is from, its model,
+which tools it has, tool names Athena does not know, and header lines it does not use. A file that
+cannot be read, is too long or fails the security scan is left out, and its folder's line says why.
+When two agents have one name, the project's wins, then your added folders, then the home ones.
+Athena only reads these folders.
+
+**Using one.**
+
+- **For a new thread:** the message box of a new thread has an agent button, **No agent** until you
+  pick one (hidden when there is none). Its instructions go into the thread's instructions, its
+  model becomes the thread's when it is set up in Athena (a model you pick afterwards wins), and only
+  its tools are there. It is fixed once you send the first message; the thread's details card shows
+  it. A change or removal of the file does not touch threads that have it.
+- **For a subagent:** the agent can give a task an agent ("have the code-reviewer look at this").
+  The panel before subagents start names it, with its model filled in; your pick of a model wins. A
+  thread lists only the agents that existed when it was started.
+- OpenCode's `mode` decides where one is offered: `primary` for new threads, `subagent` for
+  subagents, `all` (or nothing) for both.
+
+**An agent can only narrow.** Its `tools` take tools away, never add them, and the permission mode,
+your switched-off tools and the folder rules stay the thread's. With `tools:` and nothing after it, or
+only names Athena does not know, it has no tools at all. OpenCode's `permission` rules, a
+`temperature` and other settings are not used. So **an OpenCode agent limited by `permission` alone,
+say read-only by `edit: deny`, is not limited here**: it has every tool of the thread, and the list
+says so. Give it a `tools` line to limit it in Athena.
+
+If Athena runs with another data folder (`ATHENA_HOME`), it looks in no home folder for agents
+either.
 
 ## The curator, staging and review results
 

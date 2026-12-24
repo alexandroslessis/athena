@@ -11,6 +11,7 @@ use anyhow::{Context as _, Result};
 use athena_llm::conversation::message::Message;
 use athena_runtime::ProviderConfig;
 use athena_store::SessionRecord;
+use athena_tools::agent_files::AgentDef;
 
 use crate::events::CoreEvent;
 use crate::workspace::MoveError;
@@ -293,12 +294,25 @@ impl Core {
         new: NewSession,
         project: Option<&str>,
     ) -> Result<(SessionRecord, Vec<Message>)> {
-        let record = self.runtime.create_session_in(
+        self.create_session_as(new, project, None)
+    }
+
+    /// [`Self::create_session_in`] for a thread with the agent `agent` (CP11.26). A branch a
+    /// front end built (`new.parent`) keeps its parent's. Blocking.
+    pub fn create_session_as(
+        &self,
+        new: NewSession,
+        project: Option<&str>,
+        agent: Option<&str>,
+    ) -> Result<(SessionRecord, Vec<Message>)> {
+        let agent = self.agent_for(&new, agent, Some(&new.cwd))?;
+        let record = self.runtime.create_session_as(
             &new.provider,
             &new.model,
             None,
             &new.cwd,
             project,
+            agent.as_deref(),
         )?;
         if let Some(project) = project
             && let Err(e) = self.project_data.set_member(&record.id, Some(project))
@@ -317,15 +331,47 @@ impl Core {
         new: NewSession,
         project: Option<&str>,
     ) -> Result<(SessionRecord, Vec<Message>)> {
-        let record = self
-            .runtime
-            .create_scratch_session(&new.provider, &new.model, None)?;
+        self.create_scratch_session_as(new, project, None)
+    }
+
+    /// [`Self::create_scratch_session`] for a thread with the agent `agent`. Blocking.
+    pub fn create_scratch_session_as(
+        &self,
+        new: NewSession,
+        project: Option<&str>,
+        agent: Option<&str>,
+    ) -> Result<(SessionRecord, Vec<Message>)> {
+        let agent = self.agent_for(&new, agent, None)?;
+        let record = self.runtime.create_scratch_session_as(
+            &new.provider,
+            &new.model,
+            None,
+            agent.as_deref(),
+        )?;
         if let Some(project) = project
             && let Err(e) = self.project_data.set_member(&record.id, Some(project))
         {
             tracing::warn!("recording {}'s project: {e:#}", record.id);
         }
         self.finish_session(record, new)
+    }
+
+    /// The agent a new session gets: the one chosen, else a branch's parent's.
+    fn agent_for(
+        &self,
+        new: &NewSession,
+        chosen: Option<&str>,
+        cwd: Option<&std::path::Path>,
+    ) -> Result<Option<Arc<AgentDef>>> {
+        if let Some(name) = chosen {
+            return Ok(Some(Arc::new(self.agent_named(name, cwd)?)));
+        }
+        match new.parent.as_deref() {
+            Some(parent) if !parent.is_empty() => {
+                self.runtime.thread_agent_record(parent)
+            }
+            _ => Ok(None),
+        }
     }
 
     fn finish_session(
@@ -346,6 +392,9 @@ impl Core {
             // Seeded from the parent's rows: as careful as the parent (Phase 6).
             if !new.seeded.is_empty() {
                 self.runtime.copy_taint(parent, &record.id);
+                if let Err(e) = self.runtime.copy_agent_list(parent, &record.id) {
+                    tracing::warn!("copying {parent}'s agents: {e:#}");
+                }
             }
         }
         Ok((record, new.seeded))
@@ -410,14 +459,21 @@ impl Core {
         let parent_project = same_folder
             .then(|| self.project_data.members().get(&parent_id).cloned())
             .flatten();
+        // A branch keeps the parent's agent (CP11.26): without it the branch would have every
+        // tool.
+        let agent = self
+            .runtime
+            .thread_agent_record(&parent_id)
+            .map_err(BranchError::Failed)?;
         let made = self
             .runtime
-            .create_session_in(
+            .create_session_as(
                 &provider,
                 &parent.model,
                 None,
                 std::path::Path::new(&cwd),
                 parent_project.as_deref(),
+                agent.as_deref(),
             )
             .map_err(BranchError::Failed)?;
         store
@@ -425,6 +481,9 @@ impl Core {
             .map_err(BranchError::Failed)?;
         // The branch carries the parent's untrusted text, so its taint too (Phase 6).
         self.runtime.copy_taint(&parent_id, &made.id);
+        self.runtime
+            .copy_agent_list(&parent_id, &made.id)
+            .map_err(BranchError::Failed)?;
         self.runtime
             .copy_call_files(&parent_id, &made.id, &kept);
         let taken: Vec<String> = store

@@ -7,7 +7,9 @@ Explorer's address bar to go there, or use **Settings ▸ Data ▸ Open folder**
 folder, set the environment variable `ATHENA_HOME` to it before starting Athena. With
 `ATHENA_HOME` set, Athena does not look for other tools' skills in your home folder
 ([Skill folders](skills.md#skill-folders)); set `ATHENA_SKILLS_HOME` to the folder that holds
-`.claude`, `.agents` and `.codex` (usually `%USERPROFILE%`) to have them again.
+`.claude`, `.agents` and `.codex` (usually `%USERPROFILE%`) to have them again. The same holds for
+[agents from other folders](skills.md#agents-from-other-folders): `ATHENA_AGENTS_HOME` is the folder
+that holds `.claude`, `.config` and `.agents`.
 
 | What | Where in the data folder |
 |---|---|
@@ -23,7 +25,8 @@ folder, set the environment variable `ATHENA_HOME` to it before starting Athena.
 | Working folders of threads without a project folder | `scratch\` |
 | Copies of files from before the agent changed them, and the list of what it changed per thread | `checkpoints\` |
 | Messages taken out of a thread by **Retry** or an edited message, for the moment until the new one is stored | `cuts\` |
-| What each subagent did, per thread, and the models it could be given | `subagents\` |
+| What each subagent did, per thread, and the models and agents it could be given | `subagents\` |
+| The agent each thread was started with | `thread-agents\` |
 | The background commands of each thread: the newest output and how each ended | `processes\` |
 | What background work came to, until the agent has been told | `background\` |
 | Attached pictures and files | `images\`, `uploads\` |

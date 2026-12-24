@@ -1139,6 +1139,7 @@ mod asking {
             prompt_id: "m1".into(),
             tasks: vec![athena_core::ModelTask {
                 goal: "look".into(),
+                agent: None,
                 pick: athena_core::ModelPick {
                     provider: "fixture".into(),
                     model: "fixture-model".into(),

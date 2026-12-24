@@ -4762,3 +4762,172 @@ Found and fixed, each with a test unless said (`/code-review high` ran too; poin
 **Checks:** `cargo build --workspace --locked` ok. `athena` 1292 passed (5 ignored), `athena_core` 459 (2), `athena_runtime` 291 and turns 343 (7), `athena_tools` 527 (3), `athena_prompts` 37, `athena_agent` 13, `athena-acp` 94 and 68, `athena_llm` 464
 (7), 2 and 5, `athena_memory` 102 (1), `athena_store` 36. `check-names` and `check-docs` ok. `native-wake-check.ps1`, `native-background-check.ps1` and `native-subagents-check.ps1`: ok. Six snapshots accepted: the two of `thread-background-told`, two of
 `thread-background`, two of `settings`; every other one is unchanged. `thread-background-told-t3-dark` is one pixel off when it is rendered alone (`SNAPSHOT_ONLY`), not in the full run (PITFALLS).
+
+## CP11.26 — Agents from other folders
+
+Model: Sonnet 5.6, effort xhigh (subagent)
+
+### What changed
+
+- **What the two products document** (step 1; read 2026-12-24). Claude Code (code.claude.com/docs/en/sub-agents): `.claude/agents` in the project and in the home folder, searched with subfolders; the name is the `name` line, `name` and `description` are
+  required; `tools` (a comma list or a YAML list), `disallowedTools`, `model` (an alias, a full id or `inherit`), `permissionMode` and others. OpenCode (opencode.ai/docs/agents, and /v1/docs/agents): the folders are **`agents`, plural** (the plan
+  says `agent`; OpenCode's source globs both, so both are read); version 1 names an agent after its file, `mode` defaults to `all` (version 2: `primary`), has a `tools` map (deprecated) and `permission`; version 2 has `permissions` and `disabled`.
+- **Reading them:** `athena_tools::agent_files` (new): both forms, the home, added and project folders, limits (a file 128 KB, its text 32,000 characters, names 64, descriptions 1,000, folders three deep, 200 files), the threat scan, the tool names of
+  both mapped to ours, what is not used listed. A broken, long or suspicious file is left out and named.
+- **Settings ▸ Agents** (step 1): the switch (`agents.use_folders`, off), the folders with a switch and count each, **Add folder**, the agents with model, tools, unknown tool names and lines not used. `athena_core::agents`. Read-only.
+- **A thread's agent** (step 2): the agent button of a new thread's message box (hidden without agents); its text goes into the system prompt, its model is the thread's when set up here, its tools narrow the toolset. Kept as it was in
+  `<data>/thread-agents/<session>.json` (copied to a branch, deleted with the thread). The details card has an **Agent** row. No schema change.
+- **A subagent's agent** (step 3): a `delegate_task` task takes `agent`; the child gets its text, tools and model. The description lists them (`subagents/<session>/agents.txt`, fixed per thread). The models panel names the agent and is filled with
+  its model: the user's pick, then the call's `model`, the agent's, Settings' Subagent model, the thread's.
+- **`mode`** (step 4): `primary` is offered for new threads, `subagent` for subagents, `all` or none for both.
+- **Only narrower** (step 5): `runtime/src/agents.rs` `ToolGate` is asked by every listing and call of the thread and its children, after the user's switched-off tools; it has no way to allow. Permission mode and path rules are not touched. Project
+  folders are off one by one until switched on, and what runs from one is tainted like the repository's skills.
+- Docs: FEATURES, GAPS (3.31), ARCHITECTURE, the user guide (skills, settings, projects and threads, data), `prompts/tools/README.md`, the `athena` and `athena-tools-guide` skills.
+
+### Tests
+
+- New: `athena_tools` `agent_files/tests.rs` (10: both forms, broken front matter, huge files and odd names, the threat scan, tool rules, folders and a clash of names); `athena_core` `agents/tests.rs` (3); `athena_runtime` `agents.rs` (4) and
+  `tests/agents/` (7 turn tests: a thread with an agent, its prompt and tools in the request, the file changed and deleted afterwards; a damaged record; a child with one; the user's pick wins and the child stays within the thread's agent; an unknown
+  name; a project's agent only with the folder on, and the taint; a deferred session); native: Settings ▸ Agents (1), the picker (4), the panel's label (1), the card's row (1).
+- Stories `athena-agents`, `composer-agents`, `thread-details-agent` (light and dark); `composer-models` has an agent on one row.
+- Raised: the runtime's size limits of what is sent, 10,650 → 10,700 bytes (the four short schemas, now 10,677) and 28,900 → 29,000 (the tool list, 28,940), for the `agent` argument.
+- `cargo build --workspace --locked` ok. `athena` 1,299 passed (5 ignored); `athena_core` 462 (2 ignored); `athena_runtime` 295 and turns 350 (7 ignored); `athena_tools` 537 (3 ignored); `athena_prompts` 37;
+  `athena-acp` 94 and 68; `athena_agent` 13; `athena_llm` 464 (7 ignored), 2 and 5; `athena_memory` 102 (1 ignored); `athena_store` 36. `check-names` and `check-docs` ok.
+- No test or check reads a real agent folder: the home folder is set only by the app and the editor agent, and with `ATHENA_HOME` set it is none unless `ATHENA_AGENTS_HOME` names one (`check.ps1` sets `ATHENA_HOME=target/native-test`).
+
+### Snapshot differences (not accepted)
+
+`scripts/native/check.ps1`: build, the 1,299 tests of `athena`, `check-names` and `check-docs` ok; the snapshot step fails on 19 changed and 6 new images:
+
+- `C:\Users\alexandros\repos\athena-n11\target\claude\snapshots\athena-agents-t3-light.actual.png` (new, no baseline)
+- `C:\Users\alexandros\repos\athena-n11\target\claude\snapshots\athena-agents-t3-dark.actual.png` (new, no baseline)
+- `C:\Users\alexandros\repos\athena-n11\target\claude\snapshots\composer-agents-t3-light.actual.png` (new, no baseline)
+- `C:\Users\alexandros\repos\athena-n11\target\claude\snapshots\composer-agents-t3-dark.actual.png` (new, no baseline)
+- `C:\Users\alexandros\repos\athena-n11\target\claude\snapshots\thread-details-agent-t3-light.actual.png` (new, no baseline)
+- `C:\Users\alexandros\repos\athena-n11\target\claude\snapshots\thread-details-agent-t3-dark.actual.png` (new, no baseline)
+- `C:\Users\alexandros\repos\athena-n11\target\claude\snapshots\settings-t3-light.diff.png`, `settings-t3-light.actual.png`: the **Agents** item in the Settings list; what is under it moves down
+- `C:\Users\alexandros\repos\athena-n11\target\claude\snapshots\settings-t3-dark.diff.png`, `settings-t3-dark.actual.png`: the same
+- `C:\Users\alexandros\repos\athena-n11\target\claude\snapshots\settings-modal-t3-light.diff.png`, `settings-modal-t3-light.actual.png`: the **Agents** item in the Settings list; what is under it moves down
+- `C:\Users\alexandros\repos\athena-n11\target\claude\snapshots\settings-modal-t3-dark.diff.png`, `settings-modal-t3-dark.actual.png`: the same
+- `C:\Users\alexandros\repos\athena-n11\target\claude\snapshots\settings-import-t3-light.diff.png`, `settings-import-t3-light.actual.png`: the **Agents** item in the Settings list; what is under it moves down
+- `C:\Users\alexandros\repos\athena-n11\target\claude\snapshots\settings-import-t3-dark.diff.png`, `settings-import-t3-dark.actual.png`: the same
+- `C:\Users\alexandros\repos\athena-n11\target\claude\snapshots\athena-memory-t3-light.diff.png`, `athena-memory-t3-light.actual.png`: the **Agents** item in the Settings list; what is under it moves down
+- `C:\Users\alexandros\repos\athena-n11\target\claude\snapshots\athena-memory-t3-dark.diff.png`, `athena-memory-t3-dark.actual.png`: the same
+- `C:\Users\alexandros\repos\athena-n11\target\claude\snapshots\athena-skills-t3-light.diff.png`, `athena-skills-t3-light.actual.png`: the **Agents** item in the Settings list; what is under it moves down
+- `C:\Users\alexandros\repos\athena-n11\target\claude\snapshots\athena-skills-t3-dark.diff.png`, `athena-skills-t3-dark.actual.png`: the same
+- `C:\Users\alexandros\repos\athena-n11\target\claude\snapshots\athena-staging-t3-light.diff.png`, `athena-staging-t3-light.actual.png`: the **Agents** item in the Settings list; what is under it moves down
+- `C:\Users\alexandros\repos\athena-n11\target\claude\snapshots\athena-staging-t3-dark.diff.png`, `athena-staging-t3-dark.actual.png`: the same
+- `C:\Users\alexandros\repos\athena-n11\target\claude\snapshots\athena-learned-t3-light.diff.png`, `athena-learned-t3-light.actual.png`: the **Agents** item in the Settings list; what is under it moves down
+- `C:\Users\alexandros\repos\athena-n11\target\claude\snapshots\athena-learned-t3-dark.diff.png`, `athena-learned-t3-dark.actual.png`: the same
+- `C:\Users\alexandros\repos\athena-n11\target\claude\snapshots\usage-t3-light.diff.png`, `usage-t3-light.actual.png`: the **Agents** item in the Settings list; what is under it moves down
+- `C:\Users\alexandros\repos\athena-n11\target\claude\snapshots\usage-t3-dark.diff.png`, `usage-t3-dark.actual.png`: the same
+- `C:\Users\alexandros\repos\athena-n11\target\claude\snapshots\composer-models-t3-light.diff.png`, `composer-models-t3-light.actual.png`: a subagent's agent before its task in the panel
+- `C:\Users\alexandros\repos\athena-n11\target\claude\snapshots\composer-models-t3-dark.diff.png`, `composer-models-t3-dark.actual.png`: the same
+- `C:\Users\alexandros\repos\athena-n11\target\claude\snapshots\thread-background-told-t3-dark.diff.png`, `thread-background-told-t3-dark.actual.png`: one pixel of an icon's edge (the kind `docs/PITFALLS.md` describes); nothing in that story changed
+
+### For the reviewer
+
+- **OpenCode's `permission` rules are not used** (the plan: other front matter is ignored). An agent that is read-only there only by `permission: {edit: deny}` has all the thread's tools here; the page says "not used: permission". Mapping `deny` to
+  taking tools away would only narrow, so it would fit step 5: please decide (GAPS 3.31).
+- **`mode` left out** is read as both (version 1's default; version 2 says `primary`).
+- **Tool names:** `Bash` is `terminal`, `process_manage` and `run_script`; `Bash(git:*)` cannot be narrowed to some commands, so allowed it is *not* granted (listed as unknown) and refused it takes the whole tool.
+- **Which model a child gets:** I put the call's `model` above the agent's. The plan only says the user's pick wins; please confirm.
+- **A child's guidance text** is cut to the thread agent's tools, not the child agent's: it may mention a tool the child is refused.
+- **Not limited by a thread's agent:** the background review and the curator (their own runs).
+- **A record that cannot be read fails the turn** instead of giving the thread every tool.
+- **The list `delegate_task` names is fixed when a thread starts** (rule 6): older threads list none. The file itself is read when a subagent starts; a gone name is refused with the names there are.
+- **The editor agent** has no picker; its subagents can use agents when the switch is on.
+- **A subagent's card does not name its agent** (the panel does).
+- **The picker's panel** hangs from the footer's left edge, not from its chip: from the chip it left a narrow window.
+- **Left for the window's close:** `CHANGELOG.md` (0.5.12), the window's checklist, the plan's phase map and status lines.
+- **Not tried:** a real model, agent files written by Claude Code or OpenCode themselves, Zed, `a11y-check.ps1`.
+
+### Checklist for the user
+
+Use made-up agent files first. In a folder such as `D:\scratch\agents` put `reviewer.md` with the header `name: reviewer`, `description: Reviews a change`, `tools: Read, Grep, Glob` and a line of instructions, and `lead.md` with `name: lead`,
+`description: Plans the work`, `mode: primary`.
+
+1. **Settings ▸ Agents**: turn on **Use agents from other folders**. Your own `~\.claude\agents` and the like are listed if they exist, on by default; switch off what you don't want. **Add folder**: pick `D:\scratch\agents`. Both agents are listed,
+   `reviewer` with "Only read_file, search_files, …", `lead` marked **Threads only**.
+2. Start a new thread: the message box has **No agent**. Pick `reviewer`, ask it to change a file: it says it cannot, and runs no command.
+3. Open the thread's details: **Agent: reviewer**; hover it for the description and the file.
+4. Delete `tools:` from the file and send another message in that thread: nothing changes for it. A new thread with `reviewer` can edit (in your permission mode).
+5. In a thread without an agent ask: "Have the reviewer subagent look at this folder." The panel names the agent; **Start**.
+6. In a scratch repository add `.claude\agents\local.md`. Settings ▸ Agents lists the folder, off. A new thread there does not offer `local`; switch the folder on: it does.
+7. Turn the switch off: a new thread has no agent button.
+
+### Visual check (Sonnet 5.6)
+
+- `athena-agents-t3-{light,dark}`: expected — Agents selected in the list; cards, dividers, switches and buttons aligned in all three states; long description and "From …" lines wrap inside the card; nothing clipped beyond the scroll edge; the close button sits over scrolled content as on other pages.
+- `composer-agents-t3-{light,dark}`: expected — "No agent" chip level with "Auto"; picker opens above the footer with check, "Project" tag, amber "model not set up" line, descriptions ellipsized; third state shows "orchestrator" and its model.
+- `thread-details-agent-t3-{light,dark}`: expected — Agent row in its own section, icon and text aligned with the other rows; long name ellipsized.
+- `settings-t3-{light,dark}`, `settings-modal-t3-{light,dark}`, `settings-import-t3-{light,dark}`: expected — only the list at the left changes: **Agents** between Skills and Staging, what follows moves down (in the modal it now reaches the scroll edge sooner).
+- `athena-memory-t3-{light,dark}`, `athena-skills-t3-{light,dark}`, `athena-staging-t3-{light,dark}`, `athena-learned-t3-{light,dark}`: expected — the same new item, also as an icon in the narrow list (memory); highlights follow their rows.
+- `usage-t3-{light,dark}`: expected — the same new item; where the list is scrolled to its end, the items above move up instead.
+- `composer-models-t3-{light,dark}`: expected — only row 1: "code-reviewer" in muted text before the task, which ellipsizes sooner, also in the narrow panel.
+- `thread-background-told-t3-dark`: expected — one pixel at the running spinner's left edge (first state); the image reads as its baseline.
+- Window's last look, `thread-background-t3-{light,dark}` and `thread-background-told-t3-light` (baselines): expected — cards, states, strip and result lines aligned, commands on the words' baseline, colours by theme, nothing clipped. The strip lists inline where t3code's `BackgroundWorkDetails.tsx` opens a dialog.
+
+### Review (Opus 5.6)
+
+**The review focus (step 5): an agent file only narrows.** *Tools:* every list and every call of the thread, of its subagents and of `tool_search` passes `ToolGate`, after the user's switched-off tools; it holds refusals only, and a child must pass the thread's
+agent and its own. A scripted first step (`/review`) goes the same way. *Permission mode and paths:* nothing of a file reaches them (`permissionMode: bypassPermissions` is "not used"). *A changed or deleted file:* the thread runs on its record; a damaged record
+stops the turn. A subagent's file is read when it starts, still under the thread's gate. *Empty or unknown lists:* `tools: []`, a list of unknown names and, since point 2, `tools:` with nothing after it give no tools; one that cannot be read leaves
+the file out. *A project's folder:* off one by one, and what runs from one is tainted. *Off:* no folder is looked at (tested). *Prompt caching:* the text, the tools and the list `delegate_task` names are fixed over a model switch, compaction, a branch and a restart;
+point 1 was a hole.
+
+**The implementer's doubts.** *OpenCode's `agents` and `agent`:* both read, right (its documentation names `agents`). *`permission` not used:* as step 4 says, no mapping added; the page, its row and the guide now say what that means (point 7). *No `mode`:* both,
+as OpenCode's version 1 and Claude Code's files, which have none. *The call's `model` before the agent's:* right, it is the more particular wish, and the user's pick beats both. *The raised size limits:* right, 0.1 KB for one argument.
+
+Found and fixed, each with a test unless said (`/code-review high` ran too; 1 and 3 to 6 are also or only its findings, checked in the code):
+
+1. **A retry or an edited message deleted the thread's list of agents** (`agents.txt` was taken for the log of a cut call), so after a restart `delegate_task` listed none: the cached prompt changed, and a branch lost the list too.
+2. **`tools:` with nothing after it gave every tool.** Nothing written is no tools. Neither product documents it, so the narrow reading.
+3. **Refusals in OpenCode's map that did not hold here.** `write: false` left `patch` and the other way round, where OpenCode has one permission for every change of a file; `"bash*": false` was matched against Athena's names only and took nothing away, without a word.
+4. **A project's folder added with Add folder** was off in its own project, on in every other, and listed twice. It is one row, on, and still tainted in its project.
+5. **An agent's model was "not set up here" when its endpoint lists more than 20** (OpenRouter): the short list written for the agent was asked. The endpoint's whole list counts now, and a full `provider/model` is judged as `delegate_task`'s own.
+6. **The picker:** a model set up after the agent was picked was not taken; when the agents went away with the menu open the keyboard was left nowhere.
+7. **The page did not say plainly that a `permission`-only agent is not limited.** The text at the top does, and so does the row of each such agent.
+8. **A compaction with a damaged record** would have written a prompt without the agent's text. It keeps the prompt there is.
+9. Small, without a test: a branch built by a front end without messages keeps its parent's agent; a doc comment stood over the wrong function; GAPS 3.31 said `task` was not mapped.
+
+**Left:** GAPS 3.31. An agent picked for a new thread that is gone when the message is sent fails with its name, and the picker goes back to **No agent**: sent again, the thread has every tool. The failure says "Choose another".
+
+**Rules:** files are read off the async workers, bounded, links below a folder not followed; the thread's record is written by temp and rename; no schema change; the views go through the models and `Backend`; the editor agent's tests pass; the user guide, the
+`athena` skill, ARCHITECTURE, PITFALLS and TESTING say what is built. No test reads a real agent folder (a `Core` has none until it is given one).
+
+**Checks:** `cargo build --workspace --locked` ok. `athena` 1,300 passed (5 ignored), `athena_core` 463 (2), `athena_runtime` 295 and turns 352 (7), `athena_tools` 538 (3), `athena_prompts` 37, `athena_agent` 13, `athena-acp` 94 and 68, `athena_llm` 464 (7), 2 and 5,
+`athena_memory` 102 (1), `athena_store` 36. `native-background-check.ps1` (212 MB at most, Stop 119 ms), `native-wake-check.ps1` and `native-subagents-check.ps1`: ok. 25 snapshots accepted, all of them called expected by the visual check; `athena-agents`
+changed after it (the text of point 7) and was looked at again. The differences in the Settings pages are in the list at the left only (measured). Not tried: a real model, agent files the two products wrote themselves, `a11y-check.ps1`.
+
+## Window 6 (v0.5.12): checklist for the user
+
+Start the new build (`target/release` after the merge, or the installer once released). Use a scratch project, new threads (the tools' descriptions are fixed per thread) and made-up agent files: in `D:\scratch\agents` put
+`reviewer.md` with the header `name: reviewer`, `description: Reviews a change`, `tools: Read, Grep, Glob` and a line of instructions, and `lead.md` with `name: lead`, `description: Plans the work`, `mode: primary`.
+
+**Background commands**
+
+1. Ask: "Start a background command that prints the time every second." Its card is open and the lines grow; it says **Running in background** with a time and **Stop**. Above the message box: **1 running in background**.
+2. Click that line: the command, its time, **Stop** and an arrow. Scroll far up and click the arrow: you are at the card.
+3. Press **Stop**: the card says **Stopped**, the line above the box goes, and the command no longer runs (Task Manager).
+4. Start one that goes on, open another thread, come back: its output went on. Close Athena (no question) and start it again: the card shows its last lines and **Ended when Athena closed**.
+
+**Background subagents and the wake**
+
+5. Ask: "Start two subagents in the background, one to list the largest files here, one to summarise the README. Don't wait for them." Accept the panel. The turn ends; both cards go on, and the line says **2 running in background**.
+6. Press **Stop** on one: it says **Stopped**, and no turn starts for it. When the other ends, a turn starts by itself under **Background task finished: ...**; click that line: its card opens.
+7. Ask: "Run `sleep 20; echo done` in the background and tell me when it ends." Twenty seconds later the agent says so by itself.
+8. **Settings ▸ General**: turn off **Wake the agent when background work finishes** and repeat step 7: nothing happens until you write. Turn it on again.
+9. Start something long in the background and ask to be told of it, close Athena, start it again, write a message: the line says **Background task ended when Athena was closed**.
+10. In Manual, ask for a background subagent that runs a command which needs your yes: after the turn is over the request still shows under its name, and your answer reaches it.
+
+**Agents from other folders**
+
+11. **Settings ▸ Agents**: only a switch, off, and what an agent cannot do. A new thread's message box has no agent button. Turn on **Use agents from other folders**: your own folders are listed if they exist, on; switch off what you don't want.
+12. **Add folder**: pick `D:\scratch\agents`. Both agents are listed, `reviewer` with "Only read_file, search_files, ...", `lead` marked **Threads only**.
+13. Start a new thread: the message box has **No agent**. Pick `reviewer` and ask it to change a file: it says it cannot, and runs no command. The thread's details say **Agent: reviewer**; hover it for the description and the file.
+14. Take the `tools:` line out of the file and write in that thread again: nothing changes for it. A new thread with `reviewer` can edit, in your permission mode.
+15. In a new thread without an agent ask: "Have the reviewer subagent look at this folder." The panel names the agent before the task; **Start**.
+16. In a scratch repository that is a project here, add `.claude\agents\local.md` (a `name`, a `description`, a line of text). **Settings ▸ Agents** lists that folder as **Project**, off, and a new thread there does not offer `local`. Switch the folder on: it does.
+17. If you have OpenCode agents limited by `permission`: their row says "its permission rules do not limit it here". Add a `tools` line to one to limit it.
+18. Turn the switch off: a new thread has no agent button, and the thread of step 13 still works as `reviewer`.

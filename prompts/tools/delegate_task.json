@@ -18,6 +18,10 @@
               "type": "string",
               "description": "Background THIS child needs: file paths, error messages, constraints. Each child sees only its own context: repeat shared background in every task."
             },
+            "agent": {
+              "type": "string",
+              "description": "An agent from the Agents list."
+            },
             "model": {
               "type": "string",
               "description": "`provider/model` from the Models list. Leave out for the default, unless the user asked or a cheaper one clearly does."

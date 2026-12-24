@@ -10,7 +10,7 @@ and task by task; the names in **bold** are what the app shows.
 | [Modes and approvals](modes-and-approvals.md) | Manual, Plan, Accept edits, Auto and YOLO; answering approvals and questions; the sandbox; switching tools off |
 | [Projects and threads](projects-and-threads.md) | Projects with and without folders, the sidebar, pin, rename, archive, move, delete, retry, edit a sent message, branch, the message navigator, project instructions |
 | [Importing threads](importing-threads.md) | Copying your threads from another app |
-| [Skills](skills.md) | Using, writing and editing skills; where they live; the curator, staging and review results |
+| [Skills](skills.md) | Using, writing and editing skills; where they live; agents from other folders; the curator, staging and review results |
 | [Memory](memory.md) | What the agent remembers, and how to read, change and delete it |
 | [Diff and files](panes.md) | The right panel's tabs, your editor |
 | [Settings](settings.md) | Theme, text size and density, and a map of every settings page |

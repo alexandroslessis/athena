@@ -56,6 +56,11 @@ pub trait ModelHost: Send + Sync {
     fn names(&self) -> Vec<String>;
     /// The provider and the model a name (`provider/model`) means.
     fn parse(&self, name: &str) -> Option<(String, String)>;
+    /// The configured model an agent file's `model` means (CP11.26): a name, else a model id some
+    /// configured provider has.
+    fn named(&self, name: &str) -> Option<(String, String)> {
+        self.parse(name)
+    }
     /// The model as configured now, with its provider's key; why not, when it cannot be used.
     fn find(&self, provider: &str, model: &str) -> Result<FoundModel, String>;
     /// The Python environment a subagent of `session` gets in `folder`: the thread's where the
@@ -190,6 +195,25 @@ impl ChildModels {
             pick.effort = Some(known.to_string());
         }
         Ok(pick)
+    }
+
+    /// The model an agent's file asks for, when it is set up here and can be used.
+    pub fn named(&self, name: &str) -> Option<ModelPick> {
+        let own = self.own();
+        if name == own.name() || name == own.model {
+            return Some(own);
+        }
+        let host = self.host.as_ref()?;
+        let (provider, model) = host.named(name)?;
+        let pick = ModelPick {
+            provider,
+            model,
+            effort: None,
+        };
+        if pick.same_model(&own) {
+            return Some(own);
+        }
+        host.find(&pick.provider, &pick.model).ok().map(|_| pick)
     }
 
     /// The sentence that tells the agent what it can name.

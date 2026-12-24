@@ -3,6 +3,7 @@
 
 mod adapt;
 pub mod agent_loop;
+pub mod agents;
 pub mod background;
 pub mod budget;
 pub mod child_models;
@@ -55,6 +56,7 @@ use athena_llm::openai_compatible::OpenAiCompatibleProvider;
 use athena_memory::{MemoryConfig, MemoryStore};
 use athena_prompts::{Shell, SystemPromptInput, build_system_prompt};
 use athena_store::{NewSession, SessionRecord, Store};
+use athena_tools::agent_files::{self, AgentDef, AgentsConfig};
 use athena_tools::{
     SessionTools, SessionToolsConfig, ShellKind, SkillStore, SkillsConfig, TodoItem, UserBridge,
 };
@@ -543,6 +545,8 @@ pub struct Runtime {
     subagents: Arc<subagents::Subagents>,
     /// Tools the user switched off (Settings ▸ Tools); each turn takes them as it starts.
     disabled_tools: Mutex<std::collections::HashSet<String>>,
+    /// Where agent definitions are read from (Settings ▸ Agents, `agents.rs`).
+    agent_folders: Mutex<AgentsConfig>,
     /// The knobs now (the config's `budget`): each turn and each new session takes them as it
     /// starts.
     budget: Arc<Mutex<budget::BudgetKnobs>>,
@@ -661,6 +665,7 @@ impl Runtime {
             last_activity: Arc::new(Mutex::new(std::time::Instant::now())),
             subagents: Arc::default(),
             disabled_tools: Mutex::new(Default::default()),
+            agent_folders: Mutex::new(Default::default()),
             budget,
             project_of: Mutex::new(None),
             model_host: Mutex::new(None),
@@ -814,15 +819,77 @@ impl Runtime {
         cwd: &Path,
         project: Option<&str>,
     ) -> Result<SessionRecord> {
+        self.create_session_as(provider, model, context_length, cwd, project, None)
+    }
+
+    /// [`Self::create_session_in`] for a thread with an agent ([`Self::agent_catalog`]): its text
+    /// is in the frozen prompt and its tools are the thread's ceiling.
+    pub fn create_session_as(
+        &self,
+        provider: &ProviderConfig,
+        model: &str,
+        context_length: Option<usize>,
+        cwd: &Path,
+        project: Option<&str>,
+        agent: Option<&AgentDef>,
+    ) -> Result<SessionRecord> {
+        let id = athena_store::Store::new_session_id();
+        self.insert_new_session(&id, provider, model, context_length, cwd, project, agent)
+    }
+
+    /// Freezes the prompt and stores a new session `id`, with what an agent leaves beside it.
+    #[allow(clippy::too_many_arguments)]
+    fn insert_new_session(
+        &self,
+        id: &str,
+        provider: &ProviderConfig,
+        model: &str,
+        context_length: Option<usize>,
+        cwd: &Path,
+        project: Option<&str>,
+        agent: Option<&AgentDef>,
+    ) -> Result<SessionRecord> {
         let mut source = self.prompt_source(self.budget());
         source.project_id = project.map(str::to_string);
+        source.agent = agent.map(|agent| Arc::new(agent.clone()));
         let prompt = source.build(&provider.id, model, context_length, cwd, true)?;
-        self.store.create_session(NewSession {
-            cwd: cwd.display().to_string().replace('\\', "/"),
-            provider: provider.id.clone(),
-            model: model.to_string(),
-            system_prompt: prompt,
-        })
+        let data_dir = &self.config.data_dir;
+        // The subagents' agents this thread's `delegate_task` lists, as they are now: the tool
+        // list is part of the cached prompt, so a later change adds none to an open thread.
+        let subagents: Vec<AgentDef> = self
+            .agent_catalog(cwd)
+            .into_iter()
+            .filter(|a| a.mode.subagent())
+            .collect();
+        let listed = agents::listed_text(&subagents);
+        if !listed.is_empty() {
+            subagent_log::write_agents(data_dir, id, &listed);
+        }
+        if let Some(agent) = agent {
+            agents::save(data_dir, id, agent)?;
+            if agent.project {
+                athena_tools::taint::save(
+                    data_dir,
+                    id,
+                    &[athena_tools::taint::project_agent_source(&agent.name)],
+                );
+            }
+        }
+        let created = self.store.create_session_with_id(
+            id,
+            NewSession {
+                cwd: cwd.display().to_string().replace('\\', "/"),
+                provider: provider.id.clone(),
+                model: model.to_string(),
+                system_prompt: prompt,
+            },
+        );
+        if created.is_err() {
+            agents::forget(data_dir, id);
+            athena_tools::taint::forget(data_dir, id);
+            subagent_log::forget(data_dir, id);
+        }
+        created
     }
 
     /// Creates a session with no folder of its own (a thread of a project with no folder, or of
@@ -837,19 +904,22 @@ impl Runtime {
         model: &str,
         context_length: Option<usize>,
     ) -> Result<SessionRecord> {
+        self.create_scratch_session_as(provider, model, context_length, None)
+    }
+
+    /// [`Self::create_scratch_session`] for a thread with an agent.
+    pub fn create_scratch_session_as(
+        &self,
+        provider: &ProviderConfig,
+        model: &str,
+        context_length: Option<usize>,
+        agent: Option<&AgentDef>,
+    ) -> Result<SessionRecord> {
         let id = athena_store::Store::new_session_id();
         let cwd = self.scratch_dir(&id);
         std::fs::create_dir_all(&cwd)?;
-        let prompt = self.system_prompt(&provider.id, model, context_length, &cwd)?;
-        let created = self.store.create_session_with_id(
-            &id,
-            NewSession {
-                cwd: cwd.display().to_string().replace('\\', "/"),
-                provider: provider.id.clone(),
-                model: model.to_string(),
-                system_prompt: prompt,
-            },
-        );
+        let created =
+            self.insert_new_session(&id, provider, model, context_length, &cwd, None, agent);
         if created.is_err() {
             let _ = std::fs::remove_dir_all(&cwd);
         }
@@ -934,6 +1004,7 @@ impl Runtime {
         let mut source = self.prompt_source(self.budget());
         source.tools = mode;
         source.project_id = self.project_of(session_id);
+        source.agent = agents::load(&self.config.data_dir, session_id)?;
         let prompt = source.build(&provider, model, context_length, &cwd, true)?;
         self.store
             .set_provider_model(session_id, &provider, model, &prompt)?;
@@ -1012,6 +1083,8 @@ impl Runtime {
                 budget::ToolSchemas::All => PromptTools::All,
                 budget::ToolSchemas::Deferred => PromptTools::Deferred,
             },
+            agent: None,
+            agent_text: true,
         }
     }
 
@@ -1021,6 +1094,7 @@ impl Runtime {
         &self,
         open: &OpenSession,
         budget: budget::BudgetKnobs,
+        agent: Option<Arc<AgentDef>>,
     ) -> delegate::BasePrompt {
         let mut budget = budget;
         // Only a user message gets the relevant skills attached: a subagent's task doesn't, so
@@ -1042,6 +1116,9 @@ impl Runtime {
         };
         // Read outside the record's lock (it reads `projects.json`).
         source.project_id = self.project_of(&id);
+        // Within the thread agent's tools, without its text (a subagent has its own).
+        source.agent = agent;
+        source.agent_text = false;
         Arc::new(move |provider, model, context_length| {
             source.build(provider, model, context_length, &cwd, false)
         })
@@ -1101,7 +1178,19 @@ impl Runtime {
         };
         // Read outside the record's lock (it reads `projects.json`).
         source.project_id = self.project_of(&id);
-        Arc::new(move || source.build(&provider, &model, context_length, &cwd, true))
+        // A record that cannot be read fails the rebuild, which keeps the prompt there is: one
+        // without the agent's text would stay with the thread.
+        let unread = match agents::load(&self.config.data_dir, &id) {
+            Ok(agent) => {
+                source.agent = agent;
+                None
+            }
+            Err(error) => Some(format!("{error:#}")),
+        };
+        Arc::new(move || match &unread {
+            Some(why) => anyhow::bail!("{why}"),
+            None => source.build(&provider, &model, context_length, &cwd, true),
+        })
     }
 
     /// The session's loaded data, if it is loaded in this process (nothing is loaded or started).
@@ -1312,15 +1401,27 @@ impl Runtime {
         let Ok(open) = self.open(session_id) else {
             return (builtin, mcp);
         };
-        // The models its `delegate_task` names.
+        // The models and agents its `delegate_task` names.
         let host = self.model_host.lock().clone();
         let names = child_models::listed(host.as_ref(), &self.config.data_dir, &open, false);
+        let agent_names =
+            subagent_log::read_agents(&self.config.data_dir, session_id).unwrap_or_default();
         for tool in builtin
             .iter_mut()
             .filter(|tool| tool["name"] == "delegate_task")
         {
             let said = tool["description"].as_str().unwrap_or_default();
-            tool["description"] = child_models::describe(said, &names).into();
+            tool["description"] =
+                agents::describe(&child_models::describe(said, &names), &agent_names).into();
+        }
+        // Without what the thread's agent leaves out.
+        let mut mcp = mcp;
+        if let Ok(Some(agent)) = agents::load(&self.config.data_dir, session_id) {
+            let allowed = |tool: &serde_json::Value| {
+                agent.tools.allows(tool["name"].as_str().unwrap_or_default())
+            };
+            builtin.retain(allowed);
+            mcp.retain(allowed);
         }
         let prompt = open.record.lock().system_prompt.clone();
         if !deferred::is_deferred_session(&prompt) {
@@ -1547,6 +1648,9 @@ impl Runtime {
         run.hold(turnlock::TurnLock::acquire(&self.config.data_dir, session_id)?);
         // Another process may have added to the conversation since it was loaded.
         self.reload_if_stale(&open, session_id);
+        // The thread's agent: its tools are the ceiling of this turn and of its subagents. A
+        // record that cannot be read fails the turn here, before anything is added.
+        let agent = agents::load(&self.config.data_dir, session_id)?;
         // Asked while the session is held: no other turn can tell the agent the same.
         let woken = match start {
             Start::Wake => background::wake(&open)?,
@@ -1761,10 +1865,13 @@ impl Runtime {
             asks_child_models,
             background_subagents,
             budget,
+            agent.clone(),
         );
         let self_mcp = self.mcp.clone();
-        // The tools switched off as this turn starts (a switch applies from the next turn).
-        let disabled = Arc::new(self.disabled_tools.lock().clone());
+        // The tools switched off as this turn starts (a switch applies from the next turn), and
+        // the ones the thread's agent leaves out.
+        let disabled = agents::ToolGate::new(Arc::new(self.disabled_tools.lock().clone()))
+            .within(agent);
         *self.last_activity.lock() = std::time::Instant::now();
         let last_activity = self.last_activity.clone();
 
@@ -2684,7 +2791,8 @@ impl Runtime {
         Ok(messages)
     }
 
-    /// What a session's subagents run with (`delegate_task`, `/bg`).
+    /// What a session's subagents run with (`delegate_task`, `/bg`). `agent`: the thread's.
+    #[allow(clippy::too_many_arguments)]
     fn delegator(
         &self,
         open: &Arc<OpenSession>,
@@ -2693,6 +2801,7 @@ impl Runtime {
         asks: bool,
         detaches: bool,
         budget: budget::BudgetKnobs,
+        agent: Option<Arc<AgentDef>>,
     ) -> Arc<delegate::Delegator> {
         Arc::new(delegate::Delegator {
             parent: open.clone(),
@@ -2702,16 +2811,18 @@ impl Runtime {
                 turn,
                 aux,
                 budget,
-                base_prompt: self.child_base_prompt(open, budget),
+                base_prompt: self.child_base_prompt(open, budget, agent.clone()),
                 host: self.model_host.lock().clone(),
                 asks,
                 governor: self.governor(),
             }),
+            agent_folders: self.agents_config(),
             child_tools: self.child_tools(),
             bridge: self.bridge.clone(),
             mcp: self.mcp.clone(),
             subagents: self.subagents.clone(),
-            disabled: Arc::new(self.disabled_tools.lock().clone()),
+            disabled: agents::ToolGate::new(Arc::new(self.disabled_tools.lock().clone()))
+                .within(agent),
             budget,
             detaches,
             no_skill_manage: deferred::is_deferred_session(&open.record.lock().system_prompt),
@@ -2734,6 +2845,7 @@ impl Runtime {
             anyhow::bail!("{why}");
         }
         let open = self.open(session_id)?;
+        let agent = agents::load(&self.config.data_dir, session_id)?;
         // The budget knobs, read once for the whole task.
         let budget = self.budget();
         let llm = provider.provider_with(budget.http_retries)?;
@@ -2755,6 +2867,7 @@ impl Runtime {
             false,
             false,
             budget,
+            agent,
         );
         let task_id = format!("bg_{}", &uuid::Uuid::new_v4().simple().to_string()[..6]);
         let (events_tx, events) = mpsc::unbounded_channel();
@@ -2871,6 +2984,42 @@ impl Runtime {
             })
             .collect();
         Ok(answer.trim().to_string())
+    }
+
+    /// Where agent definitions are read from (Settings ▸ Agents): a new thread's choices and,
+    /// from the next turn, what a subagent may be.
+    pub fn set_agents_config(&self, config: AgentsConfig) {
+        *self.agent_folders.lock() = config;
+    }
+
+    pub fn agents_config(&self) -> AgentsConfig {
+        self.agent_folders.lock().clone()
+    }
+
+    /// The agents a thread in `cwd` may have, read now. Blocking.
+    pub fn agent_catalog(&self, cwd: &Path) -> Vec<AgentDef> {
+        agent_files::catalog(&self.agents_config(), Some(cwd))
+    }
+
+    /// The agent of a thread, as it was when the thread started; `None` without one. Blocking.
+    pub fn thread_agent(&self, session_id: &str) -> Option<Arc<AgentDef>> {
+        agents::load(&self.config.data_dir, session_id).ok().flatten()
+    }
+
+    /// [`Self::thread_agent`] where a record that cannot be read is an error. Blocking.
+    pub fn thread_agent_record(&self, session_id: &str) -> Result<Option<Arc<AgentDef>>> {
+        agents::load(&self.config.data_dir, session_id)
+    }
+
+    /// A branch names the subagents' agents its parent did, not the ones there are now (the tool
+    /// list is part of the cached prompt). Blocking.
+    pub fn copy_agent_list(&self, from: &str, to: &str) -> Result<()> {
+        let data_dir = &self.config.data_dir;
+        match subagent_log::read_agents(data_dir, from) {
+            Some(listed) => subagent_log::write_agents(data_dir, to, &listed),
+            None => subagent_log::forget_agents(data_dir, to),
+        }
+        Ok(())
     }
 
     /// Tools the user switched off (Settings ▸ Tools), from the next turn on: not offered to
@@ -3108,6 +3257,7 @@ impl Runtime {
             }
             athena_tools::taint::forget(&data_dir, &id);
             subagent_log::forget(&data_dir, &id);
+            agents::forget(&data_dir, &id);
             athena_tools::process_records::forget(&data_dir, &id);
             athena_tools::background_results::forget(&data_dir, &id);
             checkpoints.forget_writes(&id);
@@ -3352,6 +3502,10 @@ struct PromptSource {
     tools: PromptTools,
     /// The project the session was put in by choice, when it was.
     project_id: Option<String>,
+    /// The thread's agent (CP11.26): the prompt's tool guidance is within its tools.
+    agent: Option<Arc<AgentDef>>,
+    /// Whether its text is part of the prompt (not of a subagent's base).
+    agent_text: bool,
 }
 
 /// What the prompt says about the tool list (Phase 11, `deferred.rs`).
@@ -3395,6 +3549,11 @@ impl PromptSource {
         if self.tools != PromptTools::All {
             tool_names.retain(|name| *name != athena_prompts::deferred::REVIEW_ONLY);
         }
+        // Whatever the thread's agent leaves out: no guidance for it, and no list of skills to a
+        // thread that cannot load one.
+        if let Some(agent) = &self.agent {
+            tool_names.retain(|name| agent.tools.allows(name));
+        }
         // The skills of the repository `cwd` is in (and only that one's) join the user's own;
         // known when the prompt is made, kept by it (the prompt is frozen: a later change of the
         // session's folder doesn't rewrite it, it changes what the tools and the index see).
@@ -3415,7 +3574,12 @@ impl PromptSource {
                 Some(athena_prompts::deferred::without_skill_manage(&index))
             }
             other => other,
-        };
+        }
+        .filter(|_| {
+            self.agent
+                .as_ref()
+                .is_none_or(|agent| agent.tools.allows("skill_view"))
+        });
         // Memory as it is now; writes during the session don't change this prompt. A session in
         // a git repository also gets that repository's project memory (and no other's): the
         // same root the skills use (a linked worktree counts as its main checkout), known when
@@ -3455,7 +3619,10 @@ impl PromptSource {
         // The deferred block ends the stable tier: frozen with the prompt, built from the MCP
         // tools connected now (one that connects later is found by `tool_search`'s `query`).
         let block = (self.tools == PromptTools::Deferred).then(|| {
-            let mcp = self.mcp.tools();
+            let mut mcp = self.mcp.tools();
+            if let Some(agent) = &self.agent {
+                mcp.retain(|tool| agent.tools.allows(&tool.name));
+            }
             let keep = self.budget.deferred_mcp_keep;
             athena_prompts::deferred::block(
                 &deferred::prompt_entries(&mcp, keep),
@@ -3494,6 +3661,18 @@ impl PromptSource {
         if let Some(block) = &block {
             prompt.stable = athena_prompts::deferred::seal(&prompt.stable, block)
                 .context("the deferred block must end the stable tier")?;
+        }
+        // The agent's text ends the context tier, after the project's own files.
+        if let Some(section) = self
+            .agent
+            .as_deref()
+            .filter(|_| self.agent_text)
+            .and_then(agents::prompt_section)
+        {
+            prompt.context = match prompt.context.is_empty() {
+                true => section,
+                false => format!("{}\n\n{section}", prompt.context),
+            };
         }
         Ok(prompt.full())
     }

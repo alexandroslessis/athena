@@ -1500,6 +1500,149 @@ fn picks_on_the_new_thread_screen_wait_for_the_thread_and_the_model_becomes_the_
     )));
 }
 
+// --- a new thread's agent (CP11.26) -----------------------------------------------------------------
+
+fn agent_rig(window: (f32, f32)) -> Rig {
+    rig_with(
+        Target::Draft("prj_structure".into()),
+        window,
+        |b: &FixtureBackend| {
+            b.set_agents(fixture::agents());
+            b.set_controls(
+                "",
+                controls(|c| {
+                    c.provider = "fixture".into();
+                    c.model = "fixture-model".into();
+                }),
+            )
+        },
+    )
+}
+
+#[core::prelude::v1::test]
+fn the_agent_chip_shows_only_for_a_new_thread_with_agents() {
+    let mut none = draft_rig();
+    assert!(none.layout().get("agent-chip").is_err(), "no agents, no chip");
+    let mut thread = rig_with(Target::Thread("t1".into()), (800., 600.), |b| {
+        b.set_agents(fixture::agents())
+    });
+    assert!(thread.layout().get("agent-chip").is_err(), "fixed once started");
+    let mut draft = agent_rig((800., 600.));
+    let layout = draft.layout();
+    assert!(layout.get("agent-chip").is_ok());
+    layout.check().inside("agent-chip", "composer").assert();
+}
+
+#[core::prelude::v1::test]
+fn a_picked_agent_gives_its_model_and_makes_the_thread_with_it() {
+    let mut rig = agent_rig((800., 600.));
+    rig.click("agent-chip");
+    for row in 0..4 {
+        assert!(rig.layout().get(&format!("agent-option-{row}")).is_ok(), "{row}");
+    }
+    rig.layout().check().inside("agent-panel", "shell").assert();
+    let panel = rig.layout().bounds("agent-panel").size.width;
+    assert_eq!(f32::from(panel), 320., "as wide as a menu is, not as its chip");
+    // Its model is the thread's, and not the default for new threads.
+    rig.click("agent-option-2");
+    assert!(rig.layout().get("agent-panel").is_err(), "closed");
+    assert_eq!(rig.controls().model, "fixture-model-large");
+    assert_eq!(rig.ops(), []);
+    // One without a model, and "No agent": the model is Settings' again.
+    rig.click("agent-chip");
+    rig.click("agent-option-3");
+    assert_eq!(rig.controls().model, "fixture-model");
+    rig.click("agent-chip");
+    rig.click("agent-option-2");
+    rig.click("agent-chip");
+    rig.click("agent-option-0");
+    assert_eq!(rig.controls().model, "fixture-model");
+
+    rig.click("agent-chip");
+    rig.click("agent-option-2");
+    rig.set_text("go");
+    rig.press("enter");
+    assert_eq!(
+        rig.ops(),
+        [ComposerOp::CreateAs {
+            project: "prj_structure".into(),
+            model: Some(("fixture".into(), "fixture-model-large".into())),
+            agent: "orchestrator".into(),
+        }]
+    );
+}
+
+#[core::prelude::v1::test]
+fn a_model_picked_after_the_agent_wins_and_a_gone_agent_is_dropped() {
+    let mut rig = agent_rig((800., 600.));
+    rig.click("agent-chip");
+    rig.click("agent-option-2");
+    rig.model(|m, cx| m.pick_model("local", "llama-3.3-70b", cx));
+    // Reading the agents again (the menu opens) keeps the pick of a model.
+    rig.click("agent-chip");
+    assert_eq!(rig.controls().model, "llama-3.3-70b");
+    // Gone meanwhile: no agent, when the list is read again.
+    rig.backend.set_agents(Vec::new());
+    rig.model(|m, cx| m.refresh_agents(cx));
+    assert!(rig.layout().get("agent-chip").is_err());
+    assert!(rig.layout().get("agent-panel").is_err());
+    let model = rig.model.clone();
+    assert!(rig.read(|cx| model.read(cx).agent().is_none()));
+    // The keyboard is back in the message.
+    rig.with_window(|window, cx| {
+        for key in ["h", "i"] {
+            window.press(key, cx)
+        }
+    });
+    assert_eq!(rig.text(), "hi");
+}
+
+#[core::prelude::v1::test]
+fn an_agents_model_set_up_after_the_pick_is_used_and_a_shorter_list_keeps_the_keyboard() {
+    let mut rig = agent_rig((800., 600.));
+    rig.click("agent-chip");
+    rig.click("agent-option-1");
+    assert_eq!(rig.controls().model, "fixture-model", "sonnet is not set up");
+    let mut agents = fixture::agents();
+    agents[0].model_missing = None;
+    agents[0].model = Some(("fixture".into(), "sonnet".into()));
+    rig.backend.set_agents(agents.clone());
+    rig.model(|m, cx| m.refresh_agents(cx));
+    assert_eq!(rig.controls().model, "sonnet");
+
+    rig.click("agent-chip");
+    for key in ["down", "down"] {
+        rig.with_window(|window, cx| window.press(key, cx));
+    }
+    agents.truncate(1);
+    rig.backend.set_agents(agents);
+    rig.model(|m, cx| m.refresh_agents(cx));
+    for key in ["up", "enter"] {
+        rig.with_window(|window, cx| window.press(key, cx));
+    }
+    let model = rig.model.clone();
+    assert!(rig.read(|cx| model.read(cx).agent().is_none()), "No agent");
+}
+
+#[core::prelude::v1::test]
+fn the_agent_menu_works_by_keyboard_and_fits_a_narrow_window() {
+    let mut rig = agent_rig((420., 600.));
+    rig.click("agent-chip");
+    rig.layout().check().inside("agent-panel", "shell").assert();
+    // (`press` focuses the input first; the menu's keys are the menu's.)
+    for key in ["down", "down", "enter"] {
+        rig.with_window(|window, cx| window.press(key, cx));
+    }
+    let model = rig.model.clone();
+    assert_eq!(
+        rig.read(|cx| model.read(cx).agent().map(|a| a.name.clone())),
+        Some("orchestrator".to_string())
+    );
+    rig.click("agent-chip");
+    rig.with_window(|window, cx| window.press("escape", cx));
+    assert!(rig.layout().get("agent-panel").is_err());
+}
+
 // --- the draft ------------------------------------------------------------------------------------
 
 #[core::prelude::v1::test]

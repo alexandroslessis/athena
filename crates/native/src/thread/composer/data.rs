@@ -17,6 +17,9 @@ use serde::{Deserialize, Serialize};
 
 use super::mention::Typed;
 
+/// An agent a new thread can have (CP11.26, `athena_core::agents`).
+pub use athena_core::AgentChoice;
+
 // --- sending -------------------------------------------------------------------------------------
 
 /// What the composer sends: the text, and how to treat it when a turn is already running.

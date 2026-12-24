@@ -86,6 +86,7 @@ fn info(model: &str, git: GitState) -> HeaderInfo {
         provider: "openrouter".to_string(),
         archived: false,
         git,
+        agent: None,
     }
 }
 

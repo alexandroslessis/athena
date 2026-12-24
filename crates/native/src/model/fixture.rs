@@ -293,3 +293,24 @@ pub fn long_prompt() -> String {
         .collect::<Vec<_>>()
         .join("\n")
 }
+
+/// Made-up agents: one with a long description, one of the project whose model is not set up.
+pub fn agents() -> Vec<athena_core::AgentChoice> {
+    let agent = |name: &str, description: &str| athena_core::AgentChoice {
+        name: name.into(),
+        description: description.into(),
+        ..Default::default()
+    };
+    let mut reviewer = agent(
+        "code-reviewer",
+        "Reviews a change for bugs, style and missing tests. Use it after writing code.",
+    );
+    reviewer.project = true;
+    reviewer.model_missing = Some("sonnet".into());
+    let mut orchestrator = agent(
+        "orchestrator",
+        "Splits a task into parts, hands each to a subagent and checks what comes back before it answers.",
+    );
+    orchestrator.model = Some(("fixture".into(), "fixture-model-large".into()));
+    vec![reviewer, orchestrator, agent("plan", "Plans a change without making it.")]
+}

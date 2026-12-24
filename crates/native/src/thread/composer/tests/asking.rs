@@ -1248,6 +1248,7 @@ fn models_event(id: &str, picks: &[ModelPick]) -> CoreEvent {
             .enumerate()
             .map(|(at, pick)| ModelTask {
                 goal: format!("Look through part {at} of the workspace and say what is unused"),
+                agent: None,
                 pick: pick.clone(),
             })
             .collect(),
@@ -1315,6 +1316,35 @@ fn escape_and_the_button_start_none_of_them() {
     rig.ask_models("m2", &three());
     rig.click("models-decline");
     assert_eq!(rig.started(), [None, None]);
+}
+
+#[core::prelude::v1::test]
+fn the_panel_names_each_subagents_agent_before_its_goal() {
+    let mut rig = running_rig(Vec::new());
+    let CoreEvent::ModelsRequested {
+        session_id,
+        prompt_id,
+        mut tasks,
+    } = models_event("m1", &three())
+    else {
+        unreachable!()
+    };
+    tasks[1].agent = Some("an-agent-with-a-name-long-enough-to-be-cut-off-in-the-panel".into());
+    let event = CoreEvent::ModelsRequested {
+        session_id,
+        prompt_id,
+        tasks,
+    };
+    rig.backend.ask(event.clone());
+    rig.emit(event);
+    rig.settle();
+    assert!(rig.present("models-agent-1"));
+    assert!(!rig.present("models-agent-0"), "a plain subagent");
+    rig.layout()
+        .check()
+        .inside("models-agent-1", "models-row-1")
+        .inside("models-goal-1", "models-row-1")
+        .assert();
 }
 
 #[core::prelude::v1::test]

@@ -1,6 +1,7 @@
 //! The CP7.2 operations of [`CoreSettings`] over `athena_core`: `memory` (the user's edits and
 //! deletes), `skills` (switches, pins, the archive, create and edit through `skill_manage`'s
-//! checks), `staging` (all three queues) and `learning` (what was learned).
+//! checks), `staging` (all three queues), `learning` (what was learned) and `agents` (the agent
+//! folders, CP11.26).
 //!
 //! When each change counts is the core's, and the pages say it: a memory or skill change reaches
 //! the system prompt of threads started after it (open threads keep the snapshot they started
@@ -19,6 +20,9 @@ const HISTORY: usize = 30;
 
 /// What a change to the skill folders says.
 pub const FOLDERS_APPLY: &str = "New threads list the change.";
+
+/// What a change to the agent folders says.
+pub const AGENTS_APPLY: &str = "New threads see the change.";
 
 /// What a change to memory says.
 pub const MEMORY_APPLIES: &str = "Saved. Threads started from now on see it.";
@@ -133,6 +137,22 @@ impl CoreSettings {
                 skills::set_folder_enabled(&self.skill_store(), core.config(), path, *on)
                     .map_err(text)?;
                 Ok(Done::say(FOLDERS_APPLY))
+            }
+            Op::UseAgentFolders(on) => {
+                core.set_use_agent_folders(*on)?;
+                Ok(Done::say(AGENTS_APPLY))
+            }
+            Op::AgentFolderAdd(path) => {
+                core.add_agent_folder(path)?;
+                Ok(Done::say(AGENTS_APPLY))
+            }
+            Op::AgentFolderRemove(path) => {
+                core.remove_agent_folder(path)?;
+                Ok(Done::say(AGENTS_APPLY))
+            }
+            Op::AgentFolderEnabled { path, project, on } => {
+                core.set_agent_folder_enabled(path, *project, *on)?;
+                Ok(Done::say(AGENTS_APPLY))
             }
             Op::SkillPinned { name, pinned } => {
                 skills::set_pinned(&self.skill_store(), name, *pinned).map_err(text)?;

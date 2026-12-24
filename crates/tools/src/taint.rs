@@ -285,6 +285,12 @@ pub fn project_skill_source(name: &str) -> String {
     format!("a project skill ({name})")
 }
 
+/// The source of a thread or subagent whose agent file comes with a project: its text is the
+/// repository's author's, like a project skill's.
+pub fn project_agent_source(name: &str) -> String {
+    format!("the agent {name} from this project's files")
+}
+
 /// What a parent learns from a subagent that read untrusted content.
 pub fn child_source(source: &str) -> String {
     format!("a subagent that read {source}")

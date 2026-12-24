@@ -103,6 +103,8 @@ icon_assets!(
         Server,
         Smartphone,
         Terminal,
+        // Agents from other folders (CP11.26): the settings page, the composer's chip, the card's row.
+        Users,
         Workflow,
     ]
 );
@@ -334,6 +336,7 @@ mod tests {
             IconName::Scissors,
             IconName::TextCursor,
             IconName::FoldVertical,
+            IconName::Users,
             // From GPUI Kit's own bundle.
             IconName::Settings,
             IconName::PanelLeft,

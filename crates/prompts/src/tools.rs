@@ -210,7 +210,8 @@ mod tests {
         // CP10.5: 27.8 KB, the `description` argument of `terminal` and `run_script`, about 0.2 KB,
         // which the approval drawer's one-line note comes from; CP11.23: 28.2 KB, `model` and
         // `effort` of a `delegate_task` task. The models themselves are added per thread;
-        // CP11.25: 28.6 KB, `background` of `delegate_task` and what `notify` brings).
+        // CP11.25: 28.6 KB, `background` of `delegate_task` and what `notify` brings; CP11.26:
+        // 28.65 KB, `agent` of a task).
         let total: usize = tool_names().map(|name| serialised(name).len()).sum();
         assert!(total <= 28_700, "the tools block is {total} bytes");
     }
@@ -231,7 +232,8 @@ mod tests {
     /// Shortening only touched `description` strings: names, types, `required`, enums, defaults
     /// and the `anyOf` shapes are what they were before CP11.1 (`tests/fixtures/tool_shapes.json`
     /// is the old schemas with every description removed, and what was added on purpose since:
-    /// CP11.23's `model` and `effort` of a `delegate_task` task, CP11.25's `background`), so calls,
+    /// CP11.23's `model` and `effort` of a `delegate_task` task, CP11.25's `background`, CP11.26's
+    /// `agent` of a task), so calls,
     /// staging records, ACP and the review's contracts keep working.
     #[test]
     fn the_shortened_schemas_keep_every_name_type_required_and_enum() {
@@ -319,7 +321,7 @@ mod tests {
             ("skill_manage", 12),
             ("session_search", 11),
             ("memory", 8),
-            ("delegate_task", 6),
+            ("delegate_task", 7),
         ];
         for (name, count) in golden_old_described {
             let described = serialised(name).matches("\"description\":").count() - 1;

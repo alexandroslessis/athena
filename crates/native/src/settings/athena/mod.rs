@@ -38,10 +38,14 @@ use gpui_kit::{App, AppContext as _, Context, PathPromptOptions, Window};
 use super::api::Op;
 use super::spec::{Press, RowState};
 use super::{Confirm, Section, SettingsEvent, SettingsView, Then};
-use data::{EntryRef, Learned, Overview, Read as Seen, SkillDetail, SkillsData, Staged};
+use data::{
+    AgentsPage, EntryRef, Learned, Overview, Read as Seen, SkillDetail, SkillsData, Staged,
+};
 
 /// The row of the skill folders group that says how a change of the list went.
 const FOLDERS_ROW: &str = "skillfolders.about";
+/// The row of the agent folders group that says how a change of the list went.
+const AGENT_FOLDERS_ROW: &str = "agentfolders.about";
 
 /// What the editor starts a new skill with.
 pub const NEW_SKILL: &str = "---\nname: my-skill\ndescription: Use when ... (say when the agent should load it).\n---\n\n# My skill\n\nSteps.\n";
@@ -64,6 +68,7 @@ pub type Text = Option<Result<String, String>>;
 pub struct Athena {
     pub memory: Option<Result<Overview, String>>,
     pub skills: Option<Result<SkillsData, String>>,
+    pub agents: Option<Result<AgentsPage, String>>,
     pub staged: Option<Result<Vec<Staged>, String>>,
     pub learned: Option<Result<Learned, String>>,
     /// The skill shown instead of the list.
@@ -139,6 +144,7 @@ impl Athena {
 enum Read {
     Memory(Result<Overview, String>),
     Skills(Result<SkillsData, String>),
+    Agents(Result<AgentsPage, String>),
     Staged(Result<Vec<Staged>, String>),
     Learned(Result<Learned, String>),
 }
@@ -169,6 +175,7 @@ impl SettingsView {
                     match section {
                         Section::Memory => Read::Memory(api.memory()),
                         Section::Skills => Read::Skills(api.skills()),
+                        Section::Agents => Read::Agents(api.agents()),
                         Section::Staging => Read::Staged(api.staged()),
                         _ => Read::Learned(api.learned()),
                     }
@@ -181,6 +188,7 @@ impl SettingsView {
                 match read {
                     Read::Memory(read) => this.athena.memory = Some(read),
                     Read::Skills(read) => this.athena.skills = Some(read),
+                    Read::Agents(read) => this.athena.agents = Some(read),
                     Read::Staged(read) => this.got_staged(read),
                     Read::Learned(read) => this.athena.learned = Some(read),
                 }
@@ -403,6 +411,13 @@ impl SettingsView {
             }
             "group:skills-find" => return self.start_editing(row, Editing::NewSkill, cx),
             "group:skill-folders" => return self.pick_skill_folder(cx),
+            "agents.use" => {
+                if let Press::Toggle(on) = press {
+                    self.write(row, Op::UseAgentFolders(on), Then::Nothing, cx);
+                }
+                return;
+            }
+            "group:agent-folders" => return self.pick_agent_folder(cx),
             "edit.actions" => {
                 if button == "save" {
                     return self.save_editor(cx);
@@ -424,6 +439,8 @@ impl SettingsView {
             self.press_entry(row, &button, cx);
         } else if let Some(at) = row.strip_prefix("skill-folder:") {
             self.press_folder(row, at, press, cx);
+        } else if let Some(at) = row.strip_prefix("agent-folder:") {
+            self.press_agent_folder(row, at, press, cx);
         } else if let Some(name) = row.strip_prefix("skill:") {
             self.press_skill(row, name, press, cx);
         } else if let Some(name) = row.strip_prefix("archived:") {
@@ -533,6 +550,47 @@ impl SettingsView {
         // The row may be gone or renumbered afterwards: the group's first row says how it went.
         self.write(FOLDERS_ROW, op, Then::Nothing, cx);
         self.rows.remove(row);
+    }
+
+    /// The switch of a home or project agent folder, or "Remove" of an added one.
+    fn press_agent_folder(&mut self, row: &str, at: &str, press: Press, cx: &mut Context<Self>) {
+        let found = match &self.athena.agents {
+            Some(Ok(data)) => at.parse::<usize>().ok().and_then(|i| data.folders.get(i)),
+            _ => None,
+        };
+        let Some((path, project)) = found.map(|f| (f.path.clone(), f.project)) else {
+            return;
+        };
+        let op = match press {
+            Press::Toggle(on) => Op::AgentFolderEnabled { path, project, on },
+            Press::Button(button) if button == "remove" => Op::AgentFolderRemove(path),
+            _ => return,
+        };
+        self.write(AGENT_FOLDERS_ROW, op, Then::Nothing, cx);
+        self.rows.remove(row);
+    }
+
+    /// "Add folder" of the agents: the system's folder picker.
+    fn pick_agent_folder(&mut self, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Add agent folder".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = picked.await
+                && let Some(folder) = paths.into_iter().next()
+            {
+                let _ = this.update(cx, |this, cx| this.add_agent_folder(folder, cx));
+            }
+        })
+        .detach();
+    }
+
+    /// Adds `folder` to the agent folders.
+    pub fn add_agent_folder(&mut self, folder: std::path::PathBuf, cx: &mut Context<Self>) {
+        self.write(AGENT_FOLDERS_ROW, Op::AgentFolderAdd(folder), Then::Nothing, cx);
     }
 
     /// "Add folder": the system's folder picker.

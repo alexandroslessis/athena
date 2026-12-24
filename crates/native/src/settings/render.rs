@@ -1244,6 +1244,7 @@ impl SettingsView {
                 Section::Skills if h.open_skill.is_some() => Some(None),
                 Section::Skills => h.skills.as_ref().map(|r| r.as_ref().err().cloned()),
                 Section::Staging => h.staged.as_ref().map(|r| r.as_ref().err().cloned()),
+                Section::Agents => h.agents.as_ref().map(|r| r.as_ref().err().cloned()),
                 Section::Usage => self.usage.waiting(),
                 _ => h.learned.as_ref().map(|r| r.as_ref().err().cloned()),
             };

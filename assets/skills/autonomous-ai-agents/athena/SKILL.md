@@ -54,9 +54,10 @@ when it is set. In PowerShell: `if ($env:ATHENA_HOME) { $env:ATHENA_HOME } else 
 | `themes\*.json` | The user's Zed theme files, watched while the app runs | the user |
 | `SOUL.md` | Optional: replaces the agent's default identity text for new threads | the user |
 | `scratch\<thread>\` | The working folder of a thread with no project folder | the agent |
-| `subagents\<thread>\` | What each subagent of a thread did, as its card shows it; `models.txt`: the models the thread's `delegate_task` lists | the app |
+| `subagents\<thread>\` | What each subagent of a thread did, as its card shows it; `models.txt` and `agents.txt`: the models and the agents the thread's `delegate_task` lists | the app |
 | `background\<thread>\` | What background subagents and commands came to, until the agent has been told | the app |
 | `staging\` | Memory and skill writes waiting for the user's yes | the app |
+| `thread-agents\<thread>.json` | The agent a thread was started with, as it was then | the app |
 | `updates\` | A downloaded installer and its `.sha256` record (only after the user pressed Download) | Settings ▸ About ▸ Check for updates |
 | `logs\acp.log` | The editor agent's log | `athena-acp.exe` |
 
@@ -98,6 +99,16 @@ data folder is flagged for approval. So:
   user can switch each off or add folders (stored as `skills.folders` and `skills.folders_off`).
   Their skills are read-only; a skill of the user's own with the same name wins. A change counts
   from the next thread.
+- **Agents from other folders:** Settings ▸ **Agents** ▸ **Use agents from other folders** (off by
+  default; stored as `agents.use_folders`). On, it reads `~\.claude\agents`,
+  `~\.config\opencode\agents` (and `agent`) and `~\.agents\agents`, folders the user adds
+  (`agents.folders`, `agents.folders_off`), and a project's own: the `agents` folder under its
+  `.claude`, `.opencode` or `.agents` (or `agent` under `.opencode`), each of those off until switched
+  on (`agents.project_folders`). An agent is a Markdown file with `name`, `description`, optional
+  `model` and `tools`, then its instructions; its `tools` only take tools away (`tools:` with nothing
+  after it: none are left), and OpenCode's `permission` rules are not used. The user picks one for
+  a new thread in the message box, or a `delegate_task` task names one (`agent`). Athena never
+  writes these folders.
 - **A memory entry:** the `memory` tool. A fact for every thread goes in the notes or the user's
   profile; a fact about one repository in its project tier. It counts from the next thread.
 - **A theme:** write the Zed theme file (a family: `{"name", "author", "themes": [...]}`, each

@@ -31,7 +31,11 @@ OpenAI-compatible endpoint (a local server such as Ollama, LM Studio or llama.cp
   skill apply or go together, CP11.18), taint tracking for untrusted content. A skill another program
   adds, changes or deletes is picked up without a restart (before each turn and when the `/` menu
   opens), and the conversation says "Skill loaded: *name*" whenever a skill's text comes into it;
-  the thread details list the loaded ones and how each came in (CP11.12).
+  the thread details list the loaded ones and how each came in (CP11.12). Agents from other folders
+  (CP11.26, off by default): Markdown agent definitions of Claude Code and OpenCode from their home
+  folders, folders you add, and a project's folders (each off until switched on), listed in Settings
+  ▸ Agents. A new thread can take one (its text in the instructions, its model if set up here, only
+  its tools) and so can a `delegate_task` task; an agent only narrows what is allowed.
 - **Tools:** terminal with approvals (and an optional sandbox), file read, write and patch, search, web search and
   extract, vision, checkpoints, `run_script`, and delegation. The terminal and `run_script` show their
   output while they run: the running card opens on its last twelve lines (colours kept) and follows the
@@ -87,7 +91,7 @@ OpenAI-compatible endpoint (a local server such as Ollama, LM Studio or llama.cp
   is drawn with its own contrast so it shows in every theme), text
   sizes in pixels for the interface, the conversation and code (`Ctrl+=`, `Ctrl+-` and `Ctrl+0`
   change them all, as in Zed), and settings pages (each choice button as wide as its choice, CP11.9) for providers, models, budget, tools, sandbox,
-  keybindings, memory, skills, staging (one short line per item, the whole sources in its tooltip, CP11.1; grouped by skill, CP11.18), review results and usage (an
+  keybindings, memory, skills, agents, staging (one short line per item, the whole sources in its tooltip, CP11.1; grouped by skill, CP11.18), review results and usage (an
   endpoint is shown by its current name, a removed one by its last, two of one name by their hosts
   too, CP11.7). The mouse wheel scrolls only the
   list or page under the pointer, never what lies behind a menu or a dialog (v0.5.2). **Open in** (the

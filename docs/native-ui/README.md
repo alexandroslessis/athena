@@ -20,7 +20,8 @@ default, editor detection, menus, turn notifications, the Delta theme; see
 v0.5.5; Phase 11's first window (CP11.1 to CP11.5) shipped in v0.5.6, its second (CP11.6 to CP11.10)
 in v0.5.8, and its third (CP11.11 to CP11.16) came out as v0.5.9 (2026-12-23);
 its fourth (CP11.17 to CP11.20) came out as v0.5.10 (2026-12-23);
-its fifth (CP11.21 to CP11.23) came out as v0.5.11 (2026-12-24).
+its fifth (CP11.21 to CP11.23) came out as v0.5.11 (2026-12-24);
+its sixth and last (CP11.24 to CP11.26) is built for v0.5.12 (2026-12-24).
 
 ## The goal
 
@@ -156,8 +157,8 @@ sizes, `--radius: 0.5rem`, the zinc palette as the default light and dark theme,
 device panels, voice, share links, worktree-per-thread environments, and the user's own terminal
 (t3code's drawer and tab were built in CP6.3 and removed in CP11.6).
 
-**What it adds** (no t3code counterpart): the Memory, Skills, Staging and Review results pages
-(`settings/athena/`), budgets and the request ledger, fallbacks, auxiliary models, toolsets and
+**What it adds** (no t3code counterpart): the Memory, Skills, Agents, Staging and Review results
+pages (`settings/athena/`), a new thread's agent in the composer (CP11.26), budgets and the request ledger, fallbacks, auxiliary models, toolsets and
 the sandbox in the settings pages, and the `/` commands from `athena_core`'s catalog.
 
 ## The dev loop

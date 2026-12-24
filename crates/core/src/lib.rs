@@ -44,6 +44,7 @@
 //! are synchronous and blocking: call them from `spawn_blocking` (ground rule 5), as the gateway's
 //! `blocking` does; the `async` ones do their own.
 
+pub mod agents;
 pub mod archive;
 pub mod attachments;
 pub mod aux_models;
@@ -119,7 +120,9 @@ use tokio::sync::mpsc;
 pub use edit_prompt::{EditEffects, Edited, SentWith, StayingFile, WhyStays};
 pub use events::{CoreEvent, EventBus, Listener, QuestionKind};
 pub use lock::{AppLock, LockError};
+pub use agents::{AgentChoice, AgentFolderRow, AgentRow, AgentsPage};
 pub use athena_agent::retry::RetryEvent;
+pub use athena_tools::agent_files::Mode as AgentMode;
 pub use athena_tools::Asker;
 pub use athena_tools::model_choice::{ModelPick, ModelTask};
 pub use questions::{APPROVAL_CHOICES, Ask, OpenQuestion};
@@ -150,6 +153,8 @@ pub struct Core {
     retries: request_retry::Retries,
     /// The threads whose background work may start a turn (`wake.rs`).
     wakes: Arc<wake::Wakes>,
+    /// Where the home folder's agent folders are looked for (`agents.rs`).
+    agents_home: Mutex<Option<PathBuf>>,
     /// The threads in which a turn is being started (`starts.rs`).
     starts: Arc<starts::Starts>,
     /// Background actions followed by name: the curator's run (`maintenance.rs`).
@@ -221,6 +226,7 @@ impl Core {
             generation: usage::Generation::load(&data_dir),
             retries: Default::default(),
             wakes,
+            agents_home: Mutex::default(),
             starts: Default::default(),
             context: usage::LastContext::default(),
             data_dir,
@@ -261,6 +267,7 @@ impl Core {
             import::remove_copies(&self.data_dir);
         }
         skills::apply_config(&self.runtime.skills(), &self.config);
+        self.apply_agent_config();
     }
 
     /// The runtime underneath (sessions, turns, tools, the store).

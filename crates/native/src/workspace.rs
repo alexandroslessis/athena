@@ -917,9 +917,12 @@ impl Workspace {
             }));
         }
         // A setting may have changed what the composer shows (the default mode for new threads,
-        // the default model).
+        // the default model, the agents of a new thread).
         if let Some(composer) = self.model.read(cx).composer().cloned() {
-            composer.update(cx, |composer, cx| composer.invalidate(cx));
+            composer.update(cx, |composer, cx| {
+                composer.invalidate(cx);
+                composer.refresh_agents(cx);
+            });
         }
         self.settings_subscription = None;
         match self.settings_return.take() {

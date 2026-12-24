@@ -32,7 +32,9 @@ use athena_core::toolsets::Toolset;
 use athena_core::usage::UsageReport;
 use serde_json::Value;
 
-use super::athena::data::{EntryRef, Learned, Overview, Queue, Read, SkillDetail, SkillsData, Staged};
+use super::athena::data::{
+    AgentsPage, EntryRef, Learned, Overview, Queue, Read, SkillDetail, SkillsData, Staged,
+};
 
 pub use crate::model::update::UpdateProgress;
 pub use athena_core::update::{Check as UpdateCheck, Release as UpdateRelease};
@@ -264,6 +266,18 @@ pub enum Op {
     SkillFolderRemove(PathBuf),
     /// A well-known skill folder switched on or off.
     SkillFolderEnabled { path: PathBuf, on: bool },
+    /// "Use agents from other folders" (CP11.26, `athena_core::Core::set_use_agent_folders`).
+    UseAgentFolders(bool),
+    /// An agent folder of the user's choice joins the list.
+    AgentFolderAdd(PathBuf),
+    /// An added agent folder leaves the list; nothing on disk changes.
+    AgentFolderRemove(PathBuf),
+    /// A home or project agent folder switched on or off.
+    AgentFolderEnabled {
+        path: PathBuf,
+        project: bool,
+        on: bool,
+    },
     SkillPinned { name: String, pinned: bool },
     SkillArchive(String),
     SkillRestore(String),
@@ -323,6 +337,8 @@ pub trait SettingsApi: Send + Sync + 'static {
     fn memory_note(&self, at: &EntryRef) -> Result<String, String>;
     /// The installed and the archived skills.
     fn skills(&self) -> Result<SkillsData, String>;
+    /// The agent folders and their agents (CP11.26). Reads the files.
+    fn agents(&self) -> Result<AgentsPage, String>;
     /// One skill's text, files and curator record.
     fn skill(&self, name: &str) -> Result<SkillDetail, String>;
     /// One supporting file of a skill.

@@ -61,6 +61,8 @@ impl ModelPick {
 pub struct ModelTask {
     pub goal: String,
     pub pick: ModelPick,
+    /// The agent it runs as (CP11.26), when the call names one.
+    pub agent: Option<String>,
 }
 
 /// The subagents of one `delegate_task` call, before any of them starts.

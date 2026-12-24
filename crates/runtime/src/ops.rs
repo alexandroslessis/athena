@@ -449,8 +449,9 @@ impl ValidateToolCalls {
 /// had real calls. Without an answer the next request would be rejected for an unpaired call.
 pub struct UnhandledToolCalls {
     pub tool_names: Vec<String>,
-    /// Tools the user switched off: a call to one is told so (not that it doesn't exist).
-    pub disabled: Arc<HashSet<String>>,
+    /// Tools that may not be used (switched off, or left out by an agent): a call to one is told
+    /// so (not that it doesn't exist).
+    pub disabled: crate::agents::ToolGate,
     /// A deferred session's tool wrapper (Phase 11): a call to a deferred tool that is not loaded
     /// yet gets its schema back, and one to `skill_manage` is told the review saves skills.
     pub deferred: Option<Arc<crate::deferred::DeferredTools>>,
@@ -495,7 +496,7 @@ impl UnhandledToolCalls {
                 _ => None,
             };
             let text = if self.disabled.contains(&name) {
-                format!("{name} is turned off by the user (Settings ▸ Tools); do without it.")
+                self.disabled.refusal(&name)
             } else if let Some(reply) = deferred_reply {
                 reply
             } else {
@@ -728,8 +729,9 @@ pub struct GuardedTools {
     pub state: SharedTurnState,
     /// Characters a single result may put into the context (see [`result_size_limit`]).
     pub result_limit: usize,
-    /// Tools the user switched off (Settings ▸ Tools): not offered, and refused if called.
-    pub disabled: Arc<std::collections::HashSet<String>>,
+    /// Tools that may not be used (switched off in Settings ▸ Tools, or left out by an agent):
+    /// not offered, and refused if called.
+    pub disabled: crate::agents::ToolGate,
     /// The session's tools, whose taint a result can raise (web, outside files...) and whose
     /// Yolo warnings are shown after the call. `None` for the review and curator agents.
     pub taint: Option<Arc<athena_tools::SessionTools>>,
@@ -780,7 +782,7 @@ impl ToolProvider<TurnSession> for GuardedTools {
         if self.disabled.contains(&name) {
             let text = serde_json::json!({
                 "success": false,
-                "error": format!("{name} is turned off by the user (Settings ▸ Tools); do without it."),
+                "error": self.disabled.refusal(&name),
             });
             return Ok(CallToolResult::error(vec![
                 rmcp::model::ContentBlock::text(text.to_string()),

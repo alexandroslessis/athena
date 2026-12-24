@@ -53,6 +53,12 @@ impl ModelHost for SubagentModels {
         parse_name(&Settings::load(core.data_dir()), name)
     }
 
+    fn named(&self, name: &str) -> Option<(String, String)> {
+        let core = self.0.upgrade()?;
+        let settings = Settings::load(core.data_dir());
+        core.agent_model(&settings, name)
+    }
+
     fn find(&self, provider: &str, model: &str) -> Result<FoundModel, String> {
         let core = self.0.upgrade().ok_or("Athena is closing.")?;
         let settings = Settings::load(core.data_dir());
@@ -62,20 +68,9 @@ impl ModelHost for SubagentModels {
         if !callable(entry) {
             return Err(format!("The provider \"{provider}\" has no API key."));
         }
-        if !configured(&settings, entry)
-            .iter()
-            .any(|known| known == model)
-        {
-            // Its window and its images are wanted anyway.
-            core.ensure_model_facts(provider, model);
-            let listed = core.listed_models(provider, &entry.base_url);
-            if !crate::fallback::model_possible(entry, model)
-                || (!listed.is_empty() && !listed.iter().any(|known| known == model))
-            {
-                return Err(format!("{provider} has no model \"{model}\"."));
-            }
-        } else {
-            core.ensure_model_facts(provider, model);
+        core.ensure_model_facts(provider, model);
+        if !core.has_model(&settings, entry, model) {
+            return Err(format!("{provider} has no model \"{model}\"."));
         }
         Ok(FoundModel {
             context_length: core.known_context(provider, model),
@@ -91,13 +86,13 @@ impl ModelHost for SubagentModels {
 
 /// Whether requests can go to `provider`: it has a key, or is a server on this machine or the
 /// user's own network, which needs none.
-fn callable(provider: &ProviderSettings) -> bool {
+pub(crate) fn callable(provider: &ProviderSettings) -> bool {
     athena_llm::discovery::is_local_network(&provider.base_url) || provider.ready()
 }
 
 /// The models the user wrote down for `provider`: its default, its list, and the app's default
 /// model when it is this provider's.
-fn configured(settings: &Settings, provider: &ProviderSettings) -> Vec<String> {
+pub(crate) fn configured(settings: &Settings, provider: &ProviderSettings) -> Vec<String> {
     let active = settings
         .active()
         .filter(|active| active.id == provider.id)
@@ -115,7 +110,7 @@ fn configured(settings: &Settings, provider: &ProviderSettings) -> Vec<String> {
     models
 }
 
-fn parse_name(settings: &Settings, name: &str) -> Option<(String, String)> {
+pub(crate) fn parse_name(settings: &Settings, name: &str) -> Option<(String, String)> {
     settings
         .providers
         .iter()
@@ -152,6 +147,22 @@ impl Core {
             "model": pick.model,
             "effort": pick.effort.as_deref().unwrap_or_default(),
         }}))
+    }
+
+    /// Whether `provider` has `model`, as far as is known: written down for it, listed by its
+    /// endpoint, or not to be told because the endpoint has listed nothing yet.
+    pub(crate) fn has_model(
+        &self,
+        settings: &Settings,
+        provider: &ProviderSettings,
+        model: &str,
+    ) -> bool {
+        if configured(settings, provider).iter().any(|m| m == model) {
+            return true;
+        }
+        let listed = self.listed_models(&provider.id, &provider.base_url);
+        crate::fallback::model_possible(provider, model)
+            && (listed.is_empty() || listed.iter().any(|m| m == model))
     }
 
     /// The models a `delegate_task` call may name: of every provider that can be called the ones

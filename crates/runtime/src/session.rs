@@ -212,6 +212,8 @@ pub struct OpenSession {
     /// The models `delegate_task`'s description names in this thread, once a request carried them
     /// (`child_models::listed`).
     pub child_models: std::sync::OnceLock<String>,
+    /// The agents it names (CP11.26), as the thread started (`agents.rs`).
+    pub child_agents: std::sync::OnceLock<String>,
 }
 
 impl OpenSession {
@@ -223,6 +225,7 @@ impl OpenSession {
             tools,
             context: Mutex::new(None),
             child_models: Default::default(),
+            child_agents: Default::default(),
         }
     }
 

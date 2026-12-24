@@ -41,6 +41,8 @@
 //!   environment"; a split row that opens [`super::python_menu`]. A pick applies to the agent's
 //!   shell before its next command (also during a turn: it does not touch the files). When the agent's shell could not activate it, a warning line under
 //!   the row gives the shell's message.
+//! - **Agent** (CP11.26), when the thread has one: "Agent: name", with what it does and the file it
+//!   came from on hover. It is fixed with the first message, so nothing opens from it.
 //! - **Context**, a bar and `27k / 200k`: the last model request's prompt against the model's
 //!   window, from the composer model's controls. It moved here from the composer's footer.
 //!   (Not the turn footer's "243k sent in total": that adds every request of the turn, see
@@ -97,7 +99,7 @@ use super::branch_menu::{BranchMenu, BranchMenuEvent};
 use super::python_menu::{PythonMenuEvent, PythonPicker};
 use athena_core::python_env::api::PythonRow;
 use super::composer::data::{context_label, format_tokens};
-use super::header_data::{ChangesRow, GitState, GitSummary, HeaderInfo, PushState};
+use super::header_data::{ThreadAgent, ChangesRow, GitState, GitSummary, HeaderInfo, PushState};
 use super::OpenSkillInPanel;
 use super::model::ThreadModel;
 use super::selector::{self, SplitIds};
@@ -711,6 +713,28 @@ fn section(id: &'static str, rows: Vec<AnyElement>, palette: &Palette, first: bo
         .p(px(6.))
         .when(!first, |d| d.border_t_1().border_color(palette.border.hsla()))
         .children(rows)
+        .probe()
+        .into_any_element()
+}
+
+/// The "Agent" row (CP11.26): the agent the thread was started with; what it does and its file
+/// on hover.
+fn agent_row(agent: &ThreadAgent, palette: &Palette) -> AnyElement {
+    let label = format!("Agent: {}", agent.name);
+    let hover = format!("{}\n{}", agent.description, agent.file);
+    row_frame("details-agent-row", palette)
+        .named(gpui_kit::Role::Label, label.clone())
+        .tooltip(tip(hover))
+        .child(row_icon(IconName::Users, palette))
+        .child(
+            div()
+                .id("details-agent-name")
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .child(label.clone())
+                .probe_text(label),
+        )
         .probe()
         .into_any_element()
 }
@@ -1564,6 +1588,11 @@ impl Render for ThreadDetails {
                     rows
                 });
             }
+        }
+        if let Some(agent) = info.as_ref().and_then(|info| info.agent.clone()) {
+            let first = sections.is_empty();
+            let row = agent_row(&agent, &palette);
+            sections.push(section("details-agent", vec![row], &palette, first));
         }
         if context.is_some() || requests.is_some() {
             let first = sections.is_empty();

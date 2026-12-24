@@ -281,6 +281,7 @@ is optional.
 - `tasks` (array of object; required): The task(s), run in parallel (how many at once follows the user's budget profile: a longer list is refused, and the error states the limit). Each entry spawns one subagent with isolated context and terminal session; a single task is a one-entry array. Required.
 - `tasks[].goal` (string): What this subagent should accomplish. Be specific and self-contained — it knows nothing about your conversation history.
 - `tasks[].context` (string): Background THIS child needs: file paths, error messages, constraints. Each child sees only its own context — repeat shared background in every task that needs it.
+- `tasks[].agent` (string): An agent the user has, by one of the names after "Agents (`agent`):" in the tool's description. The child gets that agent's instructions, its model when it names one set up here, and only its tools. Left out: a plain subagent. A thread started before the agent existed does not list it.
 - `tasks[].model` (string): What the child runs on, as `provider/model`, one of the names after "Models:" in the tool's description. Left out: the user's default.
 - `tasks[].effort` (string): Its reasoning effort: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` or `ultra`. Left out: the default's, or the provider's own for a `model` you named.
 - `background` (boolean): Return at once; the subagents run on, also after your turn. Left out or `false`: the call waits for them and returns their results. See "In the background" below.
@@ -320,9 +321,11 @@ is optional.
   be wrong. For external side effects (uploads, remote writes, publishing), require a verifiable handle (URL, ID,
   absolute path) and verify it yourself before telling the user the operation succeeded.
 - Children cannot call `delegate_task` or `memory`.
+- An `agent` can only take tools away from a child, never add them. An unknown name refuses the whole call and lists
+  what there is.
 - What a child runs on, first match: the user's pick (a panel asks before the children start, unless
-  Settings or YOLO says otherwise), the task's `model` and `effort`, "Subagent model" in Settings, your own
-  model. Name a model only when the user asked for one, or for simple work a cheap one clearly does.
+  Settings or YOLO says otherwise), the task's `model` and `effort`, its `agent`'s model, "Subagent model" in
+  Settings, your own model. Name a model only when the user asked for one, or for simple work a cheap one clearly does.
 - An unknown `model` or `effort` refuses the whole call and lists what there is: correct it and call again.
 - When the user chose not to start the children, the result says so: do not call again unless they ask.
 - A child asks the user itself, with `clarify` or for a command that needs approval; the user sees which child asks and

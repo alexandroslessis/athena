@@ -18,9 +18,10 @@ use super::{Editing, pages};
 use crate::design::toast::ToastSpec;
 use crate::thread::OpenScreen;
 
-const PAGES: [Section; 4] = [
+const PAGES: [Section; 5] = [
     Section::Memory,
     Section::Skills,
+    Section::Agents,
     Section::Staging,
     Section::Learning,
 ];
@@ -122,6 +123,13 @@ fn long_scene(rig: &mut Rig) {
         h.learned.history[0].message = word.clone();
         h.learned.skills[0].name = word.clone();
         h.skills.folders[0].label = format!(r"D:\{}", "a-deeply-nested-folder\\".repeat(12));
+        h.agents.folders[0].label = h.skills.folders[0].label.clone();
+        h.agents.folders[1].left_out = vec![(word.clone(), sentence.clone()); 5];
+        h.agents.agents[0].name = "an-agent-with-a-name-far-longer-than-any-row-".repeat(2);
+        h.agents.agents[0].description = format!("{sentence} {word}");
+        h.agents.agents[0].folder = h.skills.folders[0].label.clone();
+        h.agents.agents[0].unknown_tools = vec![word.clone(); 9];
+        h.agents.agents[0].model = Some((word.clone(), false));
         h.skills.skills[3].info.folder = Some(h.skills.folders[0].label.clone());
     });
 }
@@ -411,6 +419,68 @@ fn skill_folders_are_listed_added_switched_and_removed() {
     rig.cx.run_until_parked();
     assert!(matches!(
         rig.state_of("skillfolders.about"),
+        Some(RowState::Failed(why)) if why.contains("already in the list")
+    ));
+}
+
+#[test]
+fn agent_folders_are_listed_switched_added_and_removed_and_the_switch_hides_them() {
+    let mut rig = rig(MEDIUM);
+    rig.show(Section::Agents);
+    for id in ["row:agents.use", "row:agents.limits", "row:agentfolders.about"] {
+        assert!(rig.has(id), "{id}");
+    }
+    let l = rig.layout();
+    l.check()
+        .inside("row:agent-folder:1", "card:agent-folders")
+        .inside("control:agents.use", "row:agents.use");
+    let project = rig.row_of(Section::Agents, "agent-folder:0").unwrap();
+    assert_eq!(project.control, Control::Toggle(false));
+    assert_eq!(project.description, "Off. 2 agents.");
+    let added = rig.row_of(Section::Agents, "agent-folder:1").unwrap();
+    assert!(matches!(&added.control, Control::Buttons(b) if b[0].label == "Remove"));
+    assert_eq!(added.description, "1 agent; left out: notes.md (no description).");
+    let reviewer = rig.row_of(Section::Agents, "agent:0").unwrap();
+    assert_eq!(
+        reviewer.note.as_deref(),
+        Some(
+            "From ~\\.claude\\agents · model sonnet (not set up here) · Only read_file, search_files, vision_analyze · not used: permissionMode"
+        )
+    );
+    let writer = rig.row_of(Section::Agents, "agent:2").unwrap();
+    assert!(writer.note.as_deref().unwrap().contains("tool names not known: lsp_diagnostics"));
+    assert!(format!("{writer:?}").contains("Subagents only"));
+    assert!(writer.note.as_deref().unwrap().ends_with("its permission rules do not limit it here"));
+    assert!(!reviewer.note.as_deref().unwrap().contains("do not limit it"));
+
+    let project = std::path::PathBuf::from(r"C:\work\app\.claude\agents");
+    let team = std::path::PathBuf::from(r"D:\team\agents");
+    let more = std::path::PathBuf::from(r"D:\more");
+    rig.press("agent-folder:0", Press::Toggle(true));
+    rig.with({
+        let more = more.clone();
+        move |v, _, cx| v.add_agent_folder(more, cx)
+    });
+    rig.cx.run_until_parked();
+    rig.button("agent-folder:2", "remove");
+    rig.press("agents.use", Press::Toggle(false));
+    assert_eq!(
+        rig.fixture().ops(),
+        [
+            Op::AgentFolderEnabled { path: project, project: true, on: true },
+            Op::AgentFolderAdd(more.clone()),
+            Op::AgentFolderRemove(team),
+            Op::UseAgentFolders(false),
+        ]
+    );
+    assert!(rig.row_of(Section::Agents, "agentfolders.about").is_none(), "off");
+    assert!(rig.row_of(Section::Agents, "agent:0").is_none(), "off");
+    rig.press("agents.use", Press::Toggle(true));
+    // A refusal is said in the group.
+    rig.with(move |v, _, cx| v.add_agent_folder(more, cx));
+    rig.cx.run_until_parked();
+    assert!(matches!(
+        rig.state_of("agentfolders.about"),
         Some(RowState::Failed(why)) if why.contains("already in the list")
     ));
 }

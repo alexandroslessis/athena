@@ -170,6 +170,7 @@ fn request() -> ModelsRequest {
     ModelsRequest {
         tasks: vec![ModelTask {
             goal: "look".into(),
+            agent: None,
             pick: ModelPick {
                 provider: "p".into(),
                 model: "m".into(),
@@ -276,4 +277,30 @@ async fn a_subagent_elsewhere_gets_only_the_python_picked_there() {
         None,
         "a subproject of its own, with nothing picked"
     );
+}
+
+/// CP11.26: an endpoint's long list is not named to the agent, but an agent file's model in it is
+/// set up here all the same.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agents_model_is_found_in_an_endpoints_long_list() {
+    let many: Vec<String> = (0..30).map(|n| format!("maker/m{n}")).collect();
+    let server = listing(&many.iter().map(String::as_str).collect::<Vec<_>>()).await;
+    let f = fixture(json!({"providers": [
+        {"id": "mine", "name": "Mine", "base_url": "http://127.0.0.1:9/v1",
+         "discover_models": false, "models": ["own"]},
+        {"id": "router", "name": "Router", "base_url": format!("{}/v1", server.uri())},
+        {"id": "keyless", "name": "K", "base_url": "https://api.example.com/v1",
+         "api_key_env": "ATHENA_TEST_NO_SUCH_KEY", "models": ["k"]},
+    ], "provider": "mine", "model": "own"}));
+    // The endpoint is asked for its list.
+    assert!(find(&f, "router", "maker/m7").await.is_ok());
+    assert_eq!(f.core.subagent_model_names(), ["mine/own"]);
+    let named = |name: &str| f.host().named(name);
+    let pair = |a: &str, b: &str| Some((a.to_string(), b.to_string()));
+    assert_eq!(named("router/maker/m7"), pair("router", "maker/m7"));
+    assert_eq!(named("maker/m7"), pair("router", "maker/m7"));
+    assert_eq!(named("own"), pair("mine", "own"));
+    for unknown in ["router/maker/other", "mine/other", "sonnet", "k", "keyless/k"] {
+        assert_eq!(named(unknown), None, "{unknown}");
+    }
 }

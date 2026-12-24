@@ -328,6 +328,7 @@ fn info(git: GitState) -> HeaderInfo {
         provider: "openrouter".into(),
         archived: false,
         git,
+        agent: None,
     }
 }
 
@@ -1667,6 +1668,36 @@ mod details {
             let view = panel.files().read(cx).view().read(cx);
             view.skill().map(str::to_string)
         })
+    }
+
+    /// CP11.26: the card names the thread's agent (what it does and its file on hover), cut when
+    /// long; a thread without one has no such row.
+    #[core::prelude::v1::test]
+    fn the_card_names_the_threads_agent() {
+        let mut rig = rig_card(LARGE, None);
+        assert!(rig.layout().get("details-agent-row").is_err());
+        let name = "an-agent-with-a-name-long-enough-to-be-cut-off-in-the-card";
+        let mut rig = rig_full(LARGE, true, None, |_, backend| {
+            backend.set_header(
+                "t1",
+                HeaderInfo {
+                    agent: Some(crate::thread::header_data::ThreadAgent {
+                        name: name.into(),
+                        description: "Reviews a change.".into(),
+                        file: r"C:\Users\sample\.claude\agents\x.md".into(),
+                    }),
+                    ..branch_info()
+                },
+            );
+        });
+        let layout = rig.layout();
+        let row = layout.get("details-agent-row").unwrap();
+        assert_eq!(row.label.as_deref(), Some(format!("Agent: {name}").as_str()));
+        layout
+            .check()
+            .inside("details-agent-row", "thread-details")
+            .inside("details-agent-name", "details-agent-row")
+            .assert();
     }
 
     /// CP11.12: the card says how many skills the thread's model has; opened it lists them with how

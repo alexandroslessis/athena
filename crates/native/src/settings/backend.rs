@@ -30,7 +30,9 @@ use super::api::{
     ArchivedRow, ContextRow, Data, Done, EndpointForm, FallbackRow, Folder, Op, Outcome, Progress,
     Scan, SettingsApi, SourceInfo, Tested, UpdateCheck, UpdateProgress, UpdateRelease, VisionRow,
 };
-use super::athena::data::{EntryRef, Learned, Overview, SkillDetail, SkillsData, Staged};
+use super::athena::data::{
+    AgentsPage, EntryRef, Learned, Overview, SkillDetail, SkillsData, Staged,
+};
 use super::schema;
 
 /// The settings operations over a [`Core`].
@@ -259,6 +261,10 @@ impl SettingsApi for CoreSettings {
 
     fn skills(&self) -> Result<SkillsData, String> {
         Ok(self.skills_data())
+    }
+
+    fn agents(&self) -> Result<AgentsPage, String> {
+        Ok(self.core().agents_page())
     }
 
     fn skill(&self, name: &str) -> Result<SkillDetail, String> {
@@ -593,6 +599,10 @@ impl CoreSettings {
             | Op::SkillFolderAdd(_)
             | Op::SkillFolderRemove(_)
             | Op::SkillFolderEnabled { .. }
+            | Op::UseAgentFolders(_)
+            | Op::AgentFolderAdd(_)
+            | Op::AgentFolderRemove(_)
+            | Op::AgentFolderEnabled { .. }
             | Op::SkillPinned { .. }
             | Op::SkillArchive(_)
             | Op::SkillRestore(_)

@@ -292,7 +292,8 @@ The agent can ask to be told when a command ends: see
 
 ### Subagents
 
-The agent can hand parts of a task to **subagents**, several at once. Each has a card in the
+The agent can hand parts of a task to **subagents**, several at once, also as
+[agents from other folders](skills.md#agents-from-other-folders). Each has a card in the
 conversation: its task, its model and effort, and on the right how many tools it used and for how
 long.
 

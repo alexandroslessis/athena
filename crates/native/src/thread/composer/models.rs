@@ -60,6 +60,9 @@ const NUMBER: f32 = 8.;
 const EFFORT_WIDTH: f32 = 180.;
 /// The most of a goal its row holds (the row shows one line, its tooltip the rest).
 const GOAL_CHARS: usize = 400;
+/// An agent's name in a row: its characters, and the most room it takes.
+const AGENT_CHARS: usize = 40;
+const AGENT_MAX: f32 = 120.;
 /// The effort menu's first row: no effort is sent, the provider's own default.
 pub const NO_EFFORT: &str = "Model default";
 
@@ -97,7 +100,7 @@ impl ComposerView {
         let row = match self.menu? {
             Menu::ChildModel(_) => return Some(false),
             Menu::ChildEffort(row) => row,
-            Menu::Model | Menu::Mode => return None,
+            Menu::Model | Menu::Mode | Menu::Agent => return None,
         };
         let rows = EFFORTS.len() + 1;
         match key {
@@ -168,7 +171,15 @@ impl ComposerView {
                 }
                 .clone();
                 self.child_row(
-                    row, &task.goal, &pick, several, request, responding, palette, cx,
+                    row,
+                    &task.goal,
+                    task.agent.as_deref(),
+                    &pick,
+                    several,
+                    request,
+                    responding,
+                    palette,
+                    cx,
                 )
             })
             .collect();
@@ -295,12 +306,14 @@ impl ComposerView {
             .into_any_element()
     }
 
-    /// One subagent: its number and goal, its model and its effort.
+    /// One subagent: its number, its agent's name when it has one (CP11.26) and its goal, its
+    /// model and its effort.
     #[allow(clippy::too_many_arguments)]
     fn child_row(
         &self,
         row: usize,
         goal: &str,
+        agent: Option<&str>,
         pick: &ModelPick,
         several: bool,
         request: &Request,
@@ -379,6 +392,19 @@ impl ComposerView {
                                 .min_w(px(NUMBER))
                                 .text_color(palette.muted_foreground.hsla())
                                 .child(format!("{}", row + 1)),
+                        )
+                    })
+                    .when_some(agent, |d, agent| {
+                        let agent: SharedString = visible(&one_line(agent, AGENT_CHARS)).0.into();
+                        d.child(
+                            div()
+                                .id(ElementId::Name(format!("models-agent-{row}").into()))
+                                .flex_shrink_0()
+                                .max_w(px(AGENT_MAX))
+                                .truncate()
+                                .text_color(palette.muted_foreground.hsla())
+                                .child(agent.clone())
+                                .probe_text(agent),
                         )
                     })
                     .child(

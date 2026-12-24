@@ -20,7 +20,8 @@ use super::api::{
     Outcome, Progress, Scan, SettingsApi, SourceInfo, Tested, UpdateCheck, UpdateProgress,
     UpdateRelease, VisionRow,
 };
-use super::athena::data::{EntryRef, Learned, Overview, SkillDetail, SkillsData, Staged};
+use super::athena::data::{
+    AgentsPage, EntryRef, Learned, Overview, SkillDetail, SkillsData, Staged};
 use super::athena::fixture::FixtureAthena;
 use super::schema;
 
@@ -587,6 +588,10 @@ impl SettingsApi for FixtureSettings {
             | Op::SkillFolderAdd(_)
             | Op::SkillFolderRemove(_)
             | Op::SkillFolderEnabled { .. }
+            | Op::UseAgentFolders(_)
+            | Op::AgentFolderAdd(_)
+            | Op::AgentFolderRemove(_)
+            | Op::AgentFolderEnabled { .. }
             | Op::SkillPinned { .. }
             | Op::SkillArchive(_)
             | Op::SkillRestore(_)
@@ -658,6 +663,14 @@ impl SettingsApi for FixtureSettings {
 
     fn skills(&self) -> Result<SkillsData, String> {
         Ok(self.athena().skills)
+    }
+
+    fn agents(&self) -> Result<AgentsPage, String> {
+        let agents = self.athena().agents;
+        Ok(match agents.on {
+            true => agents,
+            false => AgentsPage::default(),
+        })
     }
 
     fn skill(&self, name: &str) -> Result<SkillDetail, String> {

@@ -9,7 +9,8 @@ use super::super::spec::{
     Block, ButtonSpec, Control, FieldKind, FieldSpec, GroupSpec, Look, RowSpec, Tone,
 };
 use super::data::{
-    CoreStore, EntryRef, Item, Overview, Queue, SkillDetail, SkillFolder, SkillRow, SkillsData, Staged,
+    AgentFolderRow, AgentMode, AgentRow, AgentsPage, CoreStore, EntryRef, Item, Overview, Queue,
+    SkillDetail, SkillFolder, SkillRow, SkillsData, Staged,
 };
 use super::{Editing, Athena, NEW_SKILL, Text};
 use crate::model::ReviewNote;
@@ -49,6 +50,10 @@ pub fn page(section: Section, ctx: &Ctx) -> Vec<GroupSpec> {
         Section::Skills => match (&h.open_skill, &h.skills) {
             (Some(name), _) => skill_page(ctx, name),
             (None, Some(Ok(_))) => skills_page(ctx),
+            _ => Vec::new(),
+        },
+        Section::Agents => match &h.agents {
+            Some(Ok(data)) => agents_page(data),
             _ => Vec::new(),
         },
         Section::Staging => match &h.staged {
@@ -617,6 +622,146 @@ fn folders_group(data: &SkillsData) -> GroupSpec {
     }));
     GroupSpec::new("skill-folders", "Skill folders", rows)
         .action(button("add", "Add folder", Look::Outline))
+}
+
+/// What an agent folder's line says it holds.
+fn agent_folder_line(folder: &AgentFolderRow) -> String {
+    if !folder.found {
+        return "The folder is not there.".into();
+    }
+    let count = |n: usize| if n == 1 { "1 agent".to_string() } else { format!("{n} agents") };
+    let mut parts = vec![count(folder.agents)];
+    if folder.hidden > 0 {
+        parts.push(format!("{} hidden by an agent of the same name", folder.hidden));
+    }
+    if !folder.left_out.is_empty() {
+        // Named with why, so a file that is not read is never silently missing.
+        const NAMED: usize = 3;
+        let mut names: Vec<String> = folder
+            .left_out
+            .iter()
+            .take(NAMED)
+            .map(|(file, why)| format!("{} ({})", display_line(file), display_line(why)))
+            .collect();
+        if folder.left_out.len() > NAMED {
+            names.push(format!("{} more", folder.left_out.len() - NAMED));
+        }
+        parts.push(format!("left out: {}", names.join(", ")));
+    }
+    let line = format!("{}.", parts.join("; "));
+    if folder.on { line } else { format!("Off. {line}") }
+}
+
+/// A list of names from a file, at most a few of them.
+fn some_names(names: &[String]) -> String {
+    const NAMED: usize = 6;
+    let mut shown: Vec<String> = names
+        .iter()
+        .take(NAMED)
+        .map(|name| clip(&display_line(name), TAG_CHARS))
+        .collect();
+    if names.len() > NAMED {
+        shown.push(format!("{} more", names.len() - NAMED));
+    }
+    shown.join(", ")
+}
+
+fn agent_row(at: usize, agent: &AgentRow) -> RowSpec {
+    let description = display_line(&agent.description);
+    let shown = clip(&description, DESCRIPTION_CHARS);
+    let mut row = RowSpec::new(format!("agent:{at}"), display_line(&agent.name))
+        .describe(shown.clone());
+    if shown != description {
+        row = row.description_tip(description);
+    }
+    row = match agent.mode {
+        AgentMode::Primary => row.badge("Threads only", Tone::Neutral),
+        AgentMode::Subagent => row.badge("Subagents only", Tone::Neutral),
+        AgentMode::Both => row,
+    };
+    let mut note = vec![format!("From {}", display_line(&agent.folder))];
+    if let Some((model, here)) = &agent.model {
+        let missing = if *here { "" } else { " (not set up here)" };
+        note.push(format!("model {}{missing}", clip(&display_line(model), TITLE_CHARS)));
+    }
+    if let Some(tools) = &agent.tools {
+        note.push(tools.clone());
+    }
+    if !agent.unknown_tools.is_empty() {
+        note.push(format!("tool names not known: {}", some_names(&agent.unknown_tools)));
+    }
+    if !agent.ignored.is_empty() {
+        note.push(format!("not used: {}", some_names(&agent.ignored)));
+    }
+    // An agent that is read-only elsewhere by these alone is not here: never left to be guessed.
+    if agent
+        .ignored
+        .iter()
+        .any(|key| matches!(key.as_str(), "permission" | "permissions"))
+    {
+        note.push("its permission rules do not limit it here".into());
+    }
+    row.note = Some(note.join(" · "));
+    row
+}
+
+/// Settings ▸ Agents (CP11.26): the switch; while on, the folders and the agents of the ones that
+/// are on (rows are `agent-folder:<n>`, their place in [`AgentsPage::folders`]).
+fn agents_page(data: &AgentsPage) -> Vec<GroupSpec> {
+    let mut groups = vec![GroupSpec::new(
+        "agents",
+        "Agents from other folders",
+        vec![
+            RowSpec::new("agents.use", "Use agents from other folders")
+                .describe("Agents written for Claude Code or OpenCode: a Markdown file with a name, a description, instructions and, if it has them, a model and tools. A new thread can take one, and a subagent too.")
+                .control(Control::Toggle(data.on)),
+            RowSpec::new("agents.limits", "An agent only narrows").describe(
+                "An agent can take tools away, never add them: the permission mode and the folder rules stay the thread's. Only its tools lists limit it: OpenCode's permission rules, a temperature and other settings are not used, so an agent limited by permission rules alone has every tool of the thread.",
+            ),
+        ],
+    )];
+    if !data.on {
+        return groups;
+    }
+    let mut rows = vec![RowSpec::new("agentfolders.about", "Read-only").describe(
+        "Athena reads these folders and never writes to them. A project's folder is off until you switch it on: its agents come with the repository. A change applies to new threads; open threads keep the agent they started with.",
+    )];
+    if data.folders.is_empty() {
+        rows.push(RowSpec::new("agentfolders.none", "No folders found").describe(
+            r"Add a folder, or put agent files in .claude\agents or .config\opencode\agents in your home folder.",
+        ));
+    }
+    rows.extend(data.folders.iter().enumerate().map(|(at, folder)| {
+        let mut row = RowSpec::new(format!("agent-folder:{at}"), display_line(&folder.label))
+            .describe(agent_folder_line(folder));
+        if !folder.found {
+            row = row.badge("Not found", Tone::Warn);
+        }
+        if folder.added {
+            return row.buttons(vec![button("remove", "Remove", Look::Outline)]);
+        }
+        let kind = if folder.project { "Project" } else { "Home folder" };
+        row.badge(kind, Tone::Neutral)
+            .control(Control::Toggle(folder.on))
+    }));
+    groups.push(
+        GroupSpec::new("agent-folders", "Agent folders", rows)
+            .action(button("add", "Add folder", Look::Outline)),
+    );
+    let mut rows: Vec<RowSpec> = data
+        .agents
+        .iter()
+        .enumerate()
+        .map(|(at, agent)| agent_row(at, agent))
+        .collect();
+    if rows.is_empty() {
+        rows.push(
+            RowSpec::new("agents.none", "No agents")
+                .describe("Switch a folder on, or add one with agent files in it."),
+        );
+    }
+    groups.push(GroupSpec::new("agent-list", "Agents", rows));
+    groups
 }
 
 fn skills_page(ctx: &Ctx) -> Vec<GroupSpec> {

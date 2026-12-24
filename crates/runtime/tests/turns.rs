@@ -10357,13 +10357,14 @@ async fn the_long_tool_schemas_are_short_in_every_profile() {
         let all = requests[0]["tools"].to_string().len();
         println!("{profile:?}: four schemas {four} bytes, tools block {all} bytes");
         // CP11.23: a task's `model` and `effort` (+0.3 KB). CP11.25: `background` (+0.3 KB).
+        // CP11.26: a task's `agent` (+0.1 KB).
         assert!(
-            four <= 10_650,
+            four <= 10_700,
             "{profile:?}: the four schemas are {four} bytes"
         );
         // CP10.5: the `description` argument of terminal and run_script (+0.4 KB). CP11.25: and what
-        // `notify` brings (+0.2 KB).
-        assert!(all <= 28_900, "{profile:?}: the tools block is {all} bytes");
+        // `notify` brings (+0.2 KB). CP11.26: `agent` of a task (+0.1 KB).
+        assert!(all <= 29_000, "{profile:?}: the tools block is {all} bytes");
     }
 }
 
@@ -10463,7 +10464,7 @@ async fn other_profiles_send_every_tool_unchanged() {
     }
     assert_eq!(sizes[0], sizes[1]);
     println!("requests and balanced: tools {} bytes", sizes[0]);
-    assert!((27_300..=28_900).contains(&sizes[0]), "{}", sizes[0]);
+    assert!((27_300..=29_000).contains(&sizes[0]), "{}", sizes[0]);
 }
 
 /// `tokens`: the list is the core tools and `tool_search`; the byte saving is at least what the
@@ -13374,6 +13375,9 @@ async fn a_memory_change_is_adapted_to_the_entry_the_model_names() {
     assert!(new.diff.contains("- Uses ninja for Linux builds\n+ Uses cargo for Linux builds"), "{}", new.diff);
     assert_eq!(memory.entries(target), ["Uses ninja for Linux builds"]);
 }
+
+#[path = "agents/mod.rs"]
+mod agents;
 
 #[path = "child_models/mod.rs"]
 mod child_models;

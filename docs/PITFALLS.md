@@ -1821,6 +1821,20 @@ The editor agent (`crates/acp`, `athena-acp.exe`, [docs/acp/](acp/README.md)):
 - **A background subagent's events come with no turn running.** The interface must not take "a subagent works" for "the
   thread is live", nor end its card or drop its question with `TurnEnded` or `Idle` (`Asker::background`, `Subtask::background`).
 
+## Agents from other folders (`crates/tools/src/agent_files.rs`, `crates/runtime/src/agents.rs`, CP11.26)
+
+- **A tool list that says nothing is no tools, not all of them.** Only a `tools` field that is absent leaves the
+  thread's tools. Blank, empty or all unknown grants nothing; one that cannot be read leaves the file out.
+- **OpenCode's names are not one to one with ours.** Any of `write`, `edit`, `patch` refused refuses every change of a
+  file (it has one permission for them), and a wildcard (`bash*`) is written for its names, so it is matched against
+  those as well as Athena's.
+- **Ask the gate, not the list.** What a request offers is only what the model sees; every call passes `ToolGate`
+  again. A new way to run a tool must pass it too, and it must never get a way to allow.
+- **Do not fall back when a thread's record cannot be read.** "No agent" means every tool and a prompt without its
+  text: a turn fails, and a compaction keeps the prompt there is.
+- **`subagents/<thread>/` holds more than logs**: `models.txt` and `agents.txt` are part of the cached prompt. A cut
+  removes files by the call in their name, so a new file there must be left out in `subagent_log::files`.
+
 ## Shared messages (`Conversation(Vec<Arc<Message>>)`)
 
 - **Change a message through `Arc::make_mut`, never by assigning through the list.** `messages_mut()` gives

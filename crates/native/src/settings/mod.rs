@@ -108,6 +108,8 @@ pub enum Section {
     /// CP7.2.
     Memory,
     Skills,
+    /// CP11.26.
+    Agents,
     Staging,
     /// What the reviews learned.
     Learning,
@@ -116,7 +118,7 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [Section; 17] = [
+    pub const ALL: [Section; 18] = [
         Section::General,
         Section::Appearance,
         Section::Providers,
@@ -131,6 +133,7 @@ impl Section {
         Section::About,
         Section::Memory,
         Section::Skills,
+        Section::Agents,
         Section::Staging,
         Section::Learning,
         Section::Usage,
@@ -152,6 +155,7 @@ impl Section {
             Section::About => "About",
             Section::Memory => "Memory",
             Section::Skills => "Skills",
+            Section::Agents => "Agents",
             Section::Staging => "Staging",
             Section::Learning => "Review results",
             Section::Usage => "Usage",
@@ -179,6 +183,7 @@ impl Section {
             Section::About => "about",
             Section::Memory => "memory",
             Section::Skills => "skills",
+            Section::Agents => "agents",
             Section::Staging => "staging",
             Section::Learning => "learned",
             Section::Usage => "usage",
@@ -201,6 +206,7 @@ impl Section {
             Section::About => IconName::Info,
             Section::Memory => IconName::Brain,
             Section::Skills => IconName::Lightbulb,
+            Section::Agents => IconName::Users,
             Section::Staging => IconName::Inbox,
             Section::Learning => IconName::Sparkles,
             Section::Usage => IconName::ChartColumn,
@@ -211,7 +217,11 @@ impl Section {
     pub fn is_reference(self) -> bool {
         matches!(
             self,
-            Section::Memory | Section::Skills | Section::Staging | Section::Learning
+            Section::Memory
+                | Section::Skills
+                | Section::Agents
+                | Section::Staging
+                | Section::Learning
         )
     }
 

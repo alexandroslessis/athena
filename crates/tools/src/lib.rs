@@ -4,6 +4,7 @@
 //! persistent shell, background processes, todo list and the file-read state that guards
 //! `write_file`. Tool results are JSON text.
 
+pub mod agent_files;
 pub mod approval;
 pub mod approval_text;
 mod asker;

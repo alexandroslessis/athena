@@ -16,6 +16,9 @@
 //! front end without the panel says otherwise ([`Delegator::choose`]); what was picked is looked up
 //! after the answer, and one that cannot run stops the whole call before anything started.
 //!
+//! **A task may name an agent** (CP11.26, `agents.rs`): the child gets its text, its model unless
+//! the call or the user says another, and only those of the thread's tools its file leaves.
+//!
 //! **In the background** (CP11.25, [`Delegator::detach`]): with `background: true` the call returns
 //! at once and the children go on by themselves, also after the turn. Each has its own stop: the turn's
 //! Stop does not reach it. What they do goes to the front end through the bridge
@@ -38,6 +41,7 @@ use athena_llm::conversation::Conversation;
 use athena_llm::conversation::message::{Message, MessageContent};
 use athena_llm::model::ModelConfig;
 use athena_store::Store;
+use athena_tools::agent_files::{self, AgentDef, AgentsConfig};
 use athena_tools::{
     ApprovalMode, Asker, ClarifyOutcome, ClarifyRequest, PythonActivation, SessionTools, UserBridge,
     approval::{ApprovalChoice, CommandApproval},
@@ -49,6 +53,7 @@ use rmcp::model::{CallToolRequestParams, CallToolResult, ContentBlock, ErrorData
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
+use crate::agents::{self, ToolGate};
 use crate::child_models::{self, ChildModel, ChildModels};
 use crate::compress;
 use crate::ops;
@@ -112,8 +117,11 @@ pub struct Delegator {
     pub mcp: Arc<crate::mcp::McpManager>,
     /// The running children, for the page to list, steer and stop (`subagents.rs`).
     pub subagents: Arc<crate::subagents::Subagents>,
-    /// Tools the user switched off (Settings ▸ Tools), for children too.
-    pub disabled: Arc<std::collections::HashSet<String>>,
+    /// Tools the user switched off (Settings ▸ Tools) and the ones the thread's agent leaves
+    /// out: children too.
+    pub disabled: ToolGate,
+    /// Where a task's agent is read from.
+    pub agent_folders: AgentsConfig,
     /// The turn's budget knobs: how many children, their iteration budget, retry caps.
     pub budget: crate::budget::BudgetKnobs,
     /// The front end can show and stop subagents that run on after their turn (`background: true`).
@@ -135,8 +143,10 @@ impl ToolProvider<TurnSession> for DelegatingTools {
         let mut tools = self.inner.tools(session).await?;
         if let Some(delegate) = tools.iter_mut().find(|tool| tool.name == "delegate_task") {
             let names = self.delegator.model_names().await;
+            let agent_names = self.delegator.agent_names().await;
             let said = delegate.description.clone().unwrap_or_default();
-            delegate.description = Some(child_models::describe(&said, &names).into());
+            let said = child_models::describe(&said, &names);
+            delegate.description = Some(agents::describe(&said, &agent_names).into());
         }
         tools.extend(self.delegator.mcp.tools());
         Ok(tools)
@@ -348,6 +358,7 @@ struct ChildTask<'a> {
     goal: &'a str,
     context: Option<&'a str>,
     model: ChildModel,
+    agent: Option<Arc<AgentDef>>,
     delegation_id: &'a str,
     /// It has a card in the thread, which shows and keeps what it does; a `/bg` has none.
     logged: bool,
@@ -690,18 +701,22 @@ impl Delegator {
                 .map(str::to_string);
             specs.push((index, goal.to_string(), context));
         }
-        let models = match self.choose(&tasks, &specs, emit).await {
+        let agents = match self.agents_of(&tasks).await {
+            Ok(agents) => agents,
+            Err(refused) => return json!({"success": false, "error": refused}),
+        };
+        let models = match self.choose(&tasks, &specs, &agents, emit).await {
             Ok(models) => models,
             Err(refused) => return json!({"success": false, "error": refused}),
         };
         if background {
-            return self.detach(specs, models, places, request_id, origin);
+            return self.detach(specs, models, agents, places, request_id, origin);
         }
         let started = Instant::now();
         // One batch: the page groups its children by this id.
         let delegation_id = format!("dg-{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
         let task_count = specs.len();
-        let runs = specs.into_iter().zip(models).map(|((index, goal, context), model)| {
+        let runs = specs.into_iter().zip(models).zip(agents).map(|(((index, goal, context), model), agent)| {
             let delegation_id = &delegation_id;
             let origin = origin.clone();
             async move {
@@ -712,6 +727,7 @@ impl Delegator {
                     goal: &goal,
                     context: context.as_deref(),
                     model,
+                    agent,
                     delegation_id,
                     logged: true,
                     origin,
@@ -744,6 +760,7 @@ impl Delegator {
         self: &Arc<Self>,
         specs: Vec<(usize, String, Option<String>)>,
         models: Vec<ChildModel>,
+        agents: Vec<Option<Arc<AgentDef>>>,
         places: Vec<crate::subagents::Place>,
         request_id: &str,
         origin: Option<EditOrigin>,
@@ -751,16 +768,21 @@ impl Delegator {
         let delegation_id = format!("dg-{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
         let task_count = specs.len();
         let mut started = Vec::new();
-        for (((index, goal, context), model), place) in specs.into_iter().zip(models).zip(places) {
+        let children = specs.into_iter().zip(models).zip(agents).zip(places);
+        for ((((index, goal, context), model), agent), place) in children {
             let subagent_id = new_subagent_id(index);
-            started.push(json!({
+            let mut told = json!({
                 "task_index": index,
                 "subagent_id": subagent_id,
                 "goal": goal,
                 "model": model.pick.model,
                 "effort": model.pick.effort,
                 "status": "running",
-            }));
+            });
+            if let Some(agent) = &agent {
+                told["agent"] = json!(agent.name);
+            }
+            started.push(told);
             let child = Detached {
                 delegator: self.clone(),
                 subagent_id,
@@ -768,6 +790,7 @@ impl Delegator {
                 task_count,
                 goal,
                 context,
+                agent,
                 delegation_id: delegation_id.clone(),
                 request_id: request_id.to_string(),
                 origin: origin.clone(),
@@ -798,6 +821,7 @@ impl Delegator {
             goal,
             context: None,
             model,
+            agent: None,
             delegation_id: task_id,
             logged: false,
             origin: None,
@@ -825,6 +849,67 @@ impl Delegator {
         .unwrap_or_default()
     }
 
+    /// The agents `delegate_task`'s description names in this thread.
+    async fn agent_names(&self) -> String {
+        if let Some(known) = self.parent.child_agents.get() {
+            return known.clone();
+        }
+        let (data_dir, parent) = (self.data_dir.clone(), self.parent.clone());
+        blocking(move || {
+            let session = parent.record.lock().id.clone();
+            let listed = subagent_log::read_agents(&data_dir, &session).unwrap_or_default();
+            Ok(parent.child_agents.get_or_init(|| listed).clone())
+        })
+        .await
+        .unwrap_or_default()
+    }
+
+    /// The agent each task names, of the ones the thread may use now. The error is for the agent.
+    async fn agents_of(&self, tasks: &[Value]) -> Result<Vec<Option<Arc<AgentDef>>>, String> {
+        let names = tasks
+            .iter()
+            .enumerate()
+            .map(|(index, task)| match task.get("agent") {
+                None | Some(Value::Null) => Ok(None),
+                Some(Value::String(name)) => {
+                    Ok(Some(name.trim().to_string()).filter(|name| !name.is_empty()))
+                }
+                Some(_) => Err(format!("Task {index}: `agent` must be a string.")),
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        if names.iter().all(Option::is_none) {
+            return Ok(vec![None; names.len()]);
+        }
+        let folders = self.agent_folders.clone();
+        let cwd = self.parent.record.lock().cwd.clone();
+        blocking(move || {
+            let catalog: Vec<Arc<AgentDef>> = agent_files::catalog(&folders, Some(Path::new(&cwd)))
+                .into_iter()
+                .filter(|agent| agent.mode.subagent())
+                .map(Arc::new)
+                .collect();
+            let known: Vec<&str> = catalog.iter().map(|agent| agent.name.as_str()).collect();
+            names
+                .into_iter()
+                .enumerate()
+                .map(|(index, name)| {
+                    let Some(name) = name else { return Ok(None) };
+                    match catalog.iter().find(|agent| agent.name == name) {
+                        Some(agent) => Ok(Some(agent.clone())),
+                        None if known.is_empty() => Err(format!(
+                            "Task {index}: there are no agents here; leave `agent` out."
+                        )),
+                        None => Err(format!(
+                            "Task {index}: there is no agent \"{name}\". Use one of: {}; or leave `agent` out.",
+                            agents::names_text(&known)
+                        )),
+                    }
+                })
+                .collect()
+        })
+        .await
+    }
+
     /// What each task runs on: filled in from its arguments and Settings, shown to the user when
     /// they want to be asked, then looked up as configured at that moment. The error is for the
     /// agent; nothing has started then.
@@ -832,20 +917,50 @@ impl Delegator {
         &self,
         tasks: &[Value],
         specs: &[(usize, String, Option<String>)],
+        agents: &[Option<Arc<AgentDef>>],
         emit: &Emitter,
     ) -> Result<Vec<ChildModel>, String> {
         let (models, tasks) = (self.models.clone(), tasks.to_vec());
-        let (mut picks, notice, ask) = blocking(move || {
+        let agent_of = agents.to_vec();
+        let (mut picks, notices, ask) = blocking(move || {
             let (default, notice) = models.default_pick();
+            let mut notices: Vec<String> = notice.into_iter().collect();
             let picks = tasks
                 .iter()
                 .enumerate()
-                .map(|(index, task)| models.of_task(index, task, &default))
+                .map(|(index, task)| {
+                    // An agent's model comes before Settings' "Subagent model", after what the
+                    // call names.
+                    let named = task
+                        .get("model")
+                        .and_then(Value::as_str)
+                        .is_some_and(|m| !m.trim().is_empty());
+                    let wanted = agent_of
+                        .get(index)
+                        .and_then(Option::as_deref)
+                        .filter(|_| !named)
+                        .and_then(|agent| Some((agent, agent.model.as_deref()?)));
+                    let own = wanted.and_then(|(agent, model)| {
+                        let pick = models.named(model);
+                        if pick.is_none() {
+                            let said = format!(
+                                "The agent \"{}\" asks for the model {model}, which is not set up here; {} is used instead.",
+                                agent.name,
+                                default.name()
+                            );
+                            if !notices.contains(&said) {
+                                notices.push(said);
+                            }
+                        }
+                        pick
+                    });
+                    models.of_task(index, task, own.as_ref().unwrap_or(&default))
+                })
                 .collect::<Result<Vec<_>, _>>()?;
-            Ok((picks, notice, models.choose_first()))
+            Ok((picks, notices, models.choose_first()))
         })
         .await?;
-        if let Some(text) = notice {
+        for text in notices {
             emit.emit(AgentEvent::Status {
                 kind: "subagents".into(),
                 text,
@@ -858,9 +973,11 @@ impl Delegator {
                 tasks: specs
                     .iter()
                     .zip(&picks)
-                    .map(|((_, goal, _), pick)| ModelTask {
+                    .zip(agents)
+                    .map(|(((_, goal, _), pick), agent)| ModelTask {
                         goal: goal.clone(),
                         pick: pick.clone(),
+                        agent: agent.as_ref().map(|agent| agent.name.clone()),
                     })
                     .collect(),
             };
@@ -908,12 +1025,15 @@ impl Delegator {
             goal,
             context,
             model,
+            agent,
             delegation_id,
             logged,
             origin,
             background,
         } = task;
         let pick = &model.pick;
+        // The thread's ceiling and, under it, this child's.
+        let gate = self.disabled.clone().within(agent.clone());
         let started = Instant::now();
         let parent_id = self.parent.record.lock().id.clone();
         let workspace = self.parent.tools.cwd();
@@ -959,14 +1079,23 @@ impl Delegator {
         if background {
             tools.taints_at_once(self.parent.tools.clone());
         }
+        if let Some(agent) = agent.as_ref().filter(|agent| agent.project) {
+            tools
+                .mark_tainted(athena_tools::taint::project_agent_source(&agent.name))
+                .await;
+        }
         let mut record = self.parent.record.lock().clone();
         record.provider.clone_from(&pick.provider);
         record.model.clone_from(&pick.model);
-        record.system_prompt = format!(
-            "{}\n\n{}",
-            model.base_prompt,
-            child_prompt_block(context, &workspace)
-        );
+        record.system_prompt = [
+            Some(model.base_prompt.to_string()),
+            agent.as_deref().and_then(agents::prompt_section),
+            Some(child_prompt_block(context, &workspace)),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join("\n\n");
         let child = Arc::new(OpenSession::new(
             record,
             Conversation::new_unvalidated(vec![
@@ -1013,13 +1142,17 @@ impl Delegator {
             log: log.clone(),
             background: background && logged,
         });
-        let base = json!({
+        let mut base = json!({
             "goal": goal, "task_count": task_count, "task_index": index,
             "subagent_id": subagent_id, "parent_id": null, "delegation_id": delegation_id,
             "depth": 1, "model": pick.model, "provider": pick.provider, "effort": pick.effort,
             "tool_call_id": logged.then_some(request_id),
             "background": background,
         });
+        // Only a subagent run as an agent says so: the events of the others stay as they were.
+        if let Some(agent) = &agent {
+            base["agent"] = json!(agent.name);
+        }
         parent_emit.emit(AgentEvent::Subagent {
             kind: "subagent.start",
             payload: with(&base, json!({"status": "running", "tool_count": 0})),
@@ -1055,7 +1188,7 @@ impl Delegator {
             scratch_dir: scratch.clone(),
             state: state.clone(),
             result_limit: ops::result_size_limit(model.context_length, &self.budget),
-            disabled: self.disabled.clone(),
+            disabled: gate.clone(),
             taint: Some(tools.clone()),
         });
         let mut model_config = ModelConfig::new(&pick.model)
@@ -1074,7 +1207,7 @@ impl Delegator {
             tools: ToolOperation::new().with_provider(provider),
             unhandled: ops::UnhandledToolCalls {
                 tool_names,
-                disabled: self.disabled.clone(),
+                disabled: gate,
                 deferred: None,
             },
             // A steer from the page's subagent row, after the child's next tool results.
@@ -1226,6 +1359,7 @@ struct Detached {
     task_count: usize,
     goal: String,
     context: Option<String>,
+    agent: Option<Arc<AgentDef>>,
     delegation_id: String,
     request_id: String,
     origin: Option<EditOrigin>,
@@ -1260,6 +1394,7 @@ impl Detached {
             goal: &self.goal,
             context: self.context.as_deref(),
             model,
+            agent: self.agent.clone(),
             delegation_id: &self.delegation_id,
             logged: true,
             origin: self.origin.clone(),

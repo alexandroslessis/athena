@@ -305,6 +305,7 @@ fn start_core(
                 let mut config = athena_runtime::RuntimeConfig::for_current_user()?;
                 config.skills.home = athena_tools::skill_folders::user_home();
                 let core = athena_core::Core::new(config, handle)?;
+                core.set_agents_home(athena_tools::agent_files::user_home());
                 core.start(true);
                 Ok::<_, anyhow::Error>(core)
             })

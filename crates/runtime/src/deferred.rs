@@ -56,6 +56,7 @@ use rmcp::model::{
 };
 use serde_json::{Value, json};
 
+use crate::agents::ToolGate;
 use crate::session::TurnSession;
 
 /// The tools of one request, split. `deferred` are the ones not in the list until loaded.
@@ -143,8 +144,9 @@ pub fn is_deferred_session(system_prompt: &str) -> bool {
 /// it is transparent: the list and the calls are the inner provider's, byte for byte.
 pub struct DeferredTools {
     pub inner: Arc<dyn ToolProvider<TurnSession>>,
-    /// The tools the user switched off: `tool_search` doesn't hand out their schemas.
-    pub disabled: Arc<HashSet<String>>,
+    /// The tools that may not be used (switched off, or left out by an agent): `tool_search`
+    /// doesn't hand out their schemas.
+    pub disabled: ToolGate,
 }
 
 /// The MCP tools a new deferred session keeps in its list: the first `keep` connected now (server
@@ -173,7 +175,7 @@ pub fn prompt_entries(mcp: &[Tool], keep: usize) -> Vec<(String, String)> {
 }
 
 impl DeferredTools {
-    pub fn new(inner: Arc<dyn ToolProvider<TurnSession>>, disabled: Arc<HashSet<String>>) -> Self {
+    pub fn new(inner: Arc<dyn ToolProvider<TurnSession>>, disabled: ToolGate) -> Self {
         Self { inner, disabled }
     }
 }
@@ -323,8 +325,10 @@ impl DeferredTools {
                 .iter()
                 .find(|tool| tool.name == name.as_str())
             {
-                if self.disabled.contains(name) {
+                if self.disabled.switched_off(name) {
                     turned_off.push(name.clone());
+                } else if self.disabled.contains(name) {
+                    unavailable.push(name.clone());
                 } else if already.contains(name) {
                     already_loaded.push(name.clone());
                 } else {

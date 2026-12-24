@@ -349,6 +349,62 @@ pub static COMPOSER_NEW: Story = Story {
     render: cell,
 };
 
+// --- CP11.26: a new thread's agent ------------------------------------------------------------------
+
+const AGENT_STATES: [State; 3] = [at_rest("chip"), at_rest("menu"), at_rest("picked")];
+
+fn cell_agents(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
+    let name = state.name;
+    let palette = cx.design_theme().palette;
+    let view = window.use_keyed_state(
+        gpui_kit::ElementId::Name(format!("composer-agents-story-{name}").into()),
+        cx,
+        |window, cx| {
+            let backend = FixtureBackend::new(fixture::snapshot());
+            backend.set_agents(fixture::agents());
+            let model = cx.new(|cx| {
+                ComposerModel::new(Target::Draft("prj_structure".into()), backend, None, cx)
+            });
+            cx.new(|cx| ComposerView::new(model, "new:prj_structure".into(), None, window, cx))
+        },
+    );
+    let view = view.read(cx).clone();
+    // Once the agents are read: open the menu, or pick one.
+    let listed = !view.read(cx).model().read(cx).agents().is_empty();
+    let key = gpui_kit::ElementId::Name(format!("composer-agents-opened-{name}").into());
+    let done = window.use_keyed_state(key, cx, |_, _| false);
+    if listed && !*done.read(cx) {
+        done.update(cx, |o, _| *o = true);
+        match name {
+            "menu" => view.update(cx, |v, cx| v.toggle_menu(Menu::Agent, window, cx)),
+            "picked" => view.update(cx, |v, cx| v.pick_agent(Some("orchestrator"), window, cx)),
+            _ => {}
+        }
+    }
+    div()
+        .id("composer-frame")
+        .w(px(720.))
+        .h(px(440.))
+        .flex()
+        .flex_col()
+        .justify_end()
+        .bg(palette.background.hsla())
+        .child(view)
+        .probe()
+        .into_any_element()
+}
+
+/// The new thread's agent (CP11.26): the chip, its menu, and a picked agent whose model the
+/// thread takes.
+pub static COMPOSER_AGENTS: Story = Story {
+    name: "composer-agents",
+    title: "Composer: agents",
+    size: (760., 470.),
+    themes: Themes::T3,
+    states: &AGENT_STATES,
+    render: cell_agents,
+};
+
 // --- CP8.7: sending files, and dropping them -------------------------------------------------------
 
 const DROP_STATES: [State; 3] = [
@@ -770,6 +826,7 @@ fn models_for(count: usize) -> athena_core::CoreEvent {
             .enumerate()
             .map(|(at, goal)| athena_core::ModelTask {
                 goal: goal.into(),
+                agent: (at == 0).then(|| "code-reviewer".into()),
                 pick: if at == 1 {
                     pick(
                         "fixture-model-with-quite-a-long-name-for-a-row",

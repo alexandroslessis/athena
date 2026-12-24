@@ -1,9 +1,10 @@
-//! What the Memory, Skills, Staging and Review results pages read from the core, as plain values
+//! What the Memory, Skills, Agents, Staging and Review results pages read from the core, as plain values
 //! (the [`super::super::api::SettingsApi`] methods return them; the fixture makes them up).
 
 pub use athena_core::memory::{CoreStore, EntryRef, Overview, ProjectStore};
 pub use athena_core::skills::{Curation, SkillDetail, SkillFolder, SkillInfo};
 pub use athena_core::staging::{Item, Queue, Read, Waiting};
+pub use athena_core::{AgentFolderRow, AgentMode, AgentRow, AgentsPage};
 
 /// One installed skill and what the curator knows of it.
 #[derive(Clone, Debug, PartialEq)]

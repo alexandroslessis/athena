@@ -55,7 +55,7 @@ second program that builds its own `Runtime`.
 | `crates/runtime` | `athena_runtime` | Sessions and turns over the agent: `Runtime`. `lib.rs` (API), `session.rs`, `session_actor.rs` (each session's actor), `queued_steer.rs` (a queued prompt joining the running turn), `agent_loop.rs` and `ops.rs` (the loop and its checks), `delegate.rs` + `subagents.rs`, `compress.rs`, `review.rs` (agentic review), `signals.rs` (learning signals), `skill_outcomes.rs`, `review_once.rs` (the evidence review), `review_schedule.rs`, `background.rs` (what background work came to, told to the agent once), `curator.rs` + `curator/`, `adapt.rs` (a waiting write in conflict fitted to the current text), `mcp.rs` (an MCP client, stdio and HTTP), `commands.rs`, `guards.rs`, `ledger.rs` + `governor.rs` (request accounting), `budget.rs` (budget profiles), `preinject.rs`, `context_pack.rs`, `deferred.rs`, `fallback.rs`, `turnlock.rs` |
 | `crates/agent` | `athena_agent` | The agent's steps (adapted from Goose): stream a reply (`inference.rs`, with the fallback chain and the tries of a failed request, `retry.rs`), run tool calls (`tool.rs`); the loop that drives them is the runtime's `agent_loop.rs`. `events.rs` has `AgentEvent` |
 | `crates/llm` | `athena_llm` | Messages, the OpenAI-compatible provider, retries (adapted from Goose). `observer.rs` reports every model POST (purpose, session, provider) to the request ledger; `discovery.rs` lists an endpoint's `/models` and fills gaps from `canonical/` (a trimmed, compiled-in model catalogue: PITFALLS, "The model catalog") |
-| `crates/tools` | `athena_tools` | Every agent tool and `SessionTools` (the per-session tool set). One module per family; `paths.rs` and `path_policy.rs` (where edits and commands may go); `approval.rs` (the dangerous-command check); `script.rs` + `script_guard.rs` (`run_script`); `taint.rs` and `staging.rs` (what the session read that the user did not write, and the writes it leaves for the user; `staging/rebase.rs` plans a waiting write again on the current text, `staging/together.rs` tells whether one of several approved together is still the change that was read, `staging/adapt.rs` checks a model's version of one in conflict); `index.rs` (the local FTS5 index `index.db` over skills and memory); `sandbox.rs` + `sandbox_labels.rs` (the OS sandbox); `checkpoints.rs`; `skills.rs`, `skill_manage.rs`, `skill_folders.rs`, `project_skills.rs`, `provenance.rs`, `curator.rs` |
+| `crates/tools` | `athena_tools` | Every agent tool and `SessionTools` (the per-session tool set). One module per family; `paths.rs` and `path_policy.rs` (where edits and commands may go); `approval.rs` (the dangerous-command check); `script.rs` + `script_guard.rs` (`run_script`); `taint.rs` and `staging.rs` (what the session read that the user did not write, and the writes it leaves for the user; `staging/rebase.rs` plans a waiting write again on the current text, `staging/together.rs` tells whether one of several approved together is still the change that was read, `staging/adapt.rs` checks a model's version of one in conflict); `index.rs` (the local FTS5 index `index.db` over skills and memory); `sandbox.rs` + `sandbox_labels.rs` (the OS sandbox); `checkpoints.rs`; `skills.rs`, `skill_manage.rs`, `skill_folders.rs`, `agent_files.rs` (agents from other folders), `project_skills.rs`, `provenance.rs`, `curator.rs` |
 | `crates/memory` | `athena_memory` | The memory store and tool: `store.rs` (the API every caller uses), `db.rs` (`memory.db`), `sync.rs` (the files as an exported view), `tiers.rs`, `notes.rs`, `similar.rs`, `retrieval.rs`, `threats.rs`, `tool.rs` |
 | `crates/store` | `athena_store` | SQLite: sessions, messages, usage, projects. `writer.rs`: one writer thread owns the write connection and commits in batches; reads use their own connection (see "The store's writer") |
 | `crates/prompts` | `athena_prompts` | Builds the system prompt; tool schemas; coding-command, side-question and Adapt prompts. Text comes from `prompts/` |
@@ -491,7 +491,8 @@ Data folder (`%APPDATA%\athena`, or `ATHENA_HOME`):
 | `python-envs.json` | `athena_core` `python_env/store.rs`: the Python environment the user picked per project root and subproject (never a suggestion: only picks are written), and the ones added by path with their scope (CP11.4); a file that does not parse reads as empty |
 | `generation-stats.json` | `athena_core` `usage.rs` (tokens/s per session) |
 | `branches.json` | `athena_core` `branch.rs` (child → parent session) |
-| `subagents/<session>/<call>.<task>.json` | `athena_runtime` `subagent_log.rs`: what each `delegate_task` child did (`SubagentLog`: the newest 200 steps, 256 KB; long tool output cut), written when it starts, every 3 s and when it ends; deleted with the thread, or with the calls a retry or an edited message cuts away; a branch copies those of the calls it keeps. `models.txt` beside them: the models the thread's `delegate_task` names (CP11.23), copied to every branch |
+| `thread-agents/<session>.json` | `athena_runtime` `agents.rs`: the agent a thread was started with, as it was then; copied to a branch, deleted with the thread |
+| `subagents/<session>/<call>.<task>.json` | `athena_runtime` `subagent_log.rs`: what each `delegate_task` child did (`SubagentLog`: the newest 200 steps, 256 KB; long tool output cut), written when it starts, every 3 s and when it ends; deleted with the thread, or with the calls a retry or an edited message cuts away; a branch copies those of the calls it keeps. `models.txt` beside them: the models the thread's `delegate_task` names (CP11.23), and `agents.txt`: the agents (CP11.26); both are copied to every branch and no cut removes them |
 | `processes/<session>/<process>.json` | `athena_tools` `process_records.rs`: a background command as a window shows it (`ProcessSnapshot`: command, folder, the newest 8 KB of output with secrets masked, state), written when it starts, at most once a second while it prints and when it ends; one still `running` in a file that no live process backs reads as ended with Athena; deleted with the thread, or with the calls a retry or an edited message cuts away; a branch copies the ended ones of the calls it keeps. Written for the app only (the editor agent keeps none) |
 | `background/<session>/<job>.running`, `<job>.json` | `athena_tools` `background_results.rs`: a background job that runs (held open by its process), and what one that ended came to (`FinishedJob`), until the agent is told; removed once the turn that told it is saved (one whose end the agent read itself with `process_manage` stays, for a cut that drops that reading); deleted with the thread, or with the calls a retry or an edited message cuts away |
 | `imports.json` | `athena_core` `import/record.rs`: the threads imported from other apps (source, their id, the thread here, when, the folder it ran in); a file that does not parse is never overwritten and refuses an import |
@@ -584,6 +585,26 @@ skill or category folder of the user's own library that is a link into `~\.claud
 carry a write there, and a batch never snapshots (and so never restores, which deletes and copies
 back) a read-only skill's folder. The walk of a folder is bounded (depth, folders, entries,
 skills) because it runs on every catalog look.
+
+## Agents from other folders
+
+`tools/src/agent_files.rs` (read its module doc) reads agent definitions, Markdown with a front
+matter, in the forms of Claude Code and OpenCode: the well-known folders under the home folder, the
+user's additions and a project's own. The switch and the lists are `agents.*` in the config record;
+`athena_core::agents` turns them into `AgentsConfig` for the runtime and into the rows of
+**Settings ▸ Agents**. The home folder is set only by the app and the editor agent
+(`agent_files::user_home`), so a test's runtime reads no real folder; a run with `ATHENA_HOME` looks
+in none unless `ATHENA_AGENTS_HOME` names one. A project's folder is read for a thread only when it is
+switched on (or the user added that folder), and what runs from one is tainted like the repository's
+skills.
+
+`runtime/src/agents.rs` applies one. A thread started with an agent keeps it, as it was, in
+`thread-agents/<session>.json` (copied to a branch, deleted with the thread): its text goes into the
+system prompt and its `tools` become a `ToolGate` over the thread's tools, which every turn and child
+asks. The gate only refuses; permission mode, switched-off toolsets and path rules are untouched. A
+`delegate_task` task may name an agent (`delegate.rs`): the child gets the agent's text and model,
+and both gates, its own and the thread's. The list a thread's model sees is fixed when the thread is
+made (rule 6).
 
 ## Skill outcomes and provenance
 

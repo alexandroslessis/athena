@@ -149,7 +149,11 @@ gpui_kit::actions!(
         /// Left or Up in the permissions menu: the segment before.
         PrevMode,
         /// Right or Down in the permissions menu: the segment after.
-        NextMode
+        NextMode,
+        /// Up in the agent menu: the row before.
+        PrevAgent,
+        /// Down in the agent menu: the row after.
+        NextAgent
     ]
 );
 
@@ -157,6 +161,11 @@ gpui_kit::actions!(
 pub const MENU_CONTEXT: &str = "ComposerMenu";
 /// The added key context of the permissions menu: the arrows go along its segments.
 const MODES_CONTEXT: &str = "ComposerModes";
+/// The added key context of the agent menu: the arrows go along its rows.
+const AGENTS_CONTEXT: &str = "ComposerAgents";
+/// The agent menu's width, and the most its list takes before it scrolls.
+const AGENT_WIDTH: f32 = 320.;
+const AGENT_HEIGHT: f32 = 280.;
 
 /// Registers the composer's key bindings.
 pub fn bind(cx: &mut App) {
@@ -167,6 +176,8 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("up", PrevMode, Some(MODES_CONTEXT)),
         KeyBinding::new("right", NextMode, Some(MODES_CONTEXT)),
         KeyBinding::new("down", NextMode, Some(MODES_CONTEXT)),
+        KeyBinding::new("up", PrevAgent, Some(AGENTS_CONTEXT)),
+        KeyBinding::new("down", NextAgent, Some(AGENTS_CONTEXT)),
         KeyBinding::new("escape", editor::CancelEdit, Some(editor::CONTEXT)),
     ]);
 }
@@ -176,6 +187,8 @@ pub fn bind(cx: &mut App) {
 pub enum Menu {
     Model,
     Mode,
+    /// The new thread's agent (CP11.26).
+    Agent,
     /// The model menu, or the effort menu, of the subagent in this row of the panel (CP11.23).
     ChildModel(usize),
     ChildEffort(usize),
@@ -240,6 +253,9 @@ pub struct ComposerView {
     /// One focus handle per segment of the permissions menu (in [`Mode::ALL`]'s order): used
     /// with the keyboard, the description follows the focused one.
     mode_focus: [FocusHandle; Mode::ALL.len()],
+    /// One focus handle per row of the agent menu ("No agent" first), and its scroll.
+    agent_focus: Vec<FocusHandle>,
+    agent_scroll: ScrollHandle,
     /// The text the input held before a queued prompt was loaded into it to be edited.
     stash: Option<Typed>,
     /// What the caret asks a menu for now (`@` entries, the commands, the skills).
@@ -365,6 +381,7 @@ impl ComposerView {
             // A request arriving or closing moves the keyboard (the panel takes it, or gives it back).
             cx.observe_in(&model, window, |this, _, window, cx| {
                 this.sync_ask(window, cx);
+                this.sync_agent_menu(window, cx);
                 this.settle_typed_names(cx);
                 cx.notify();
             }),
@@ -410,6 +427,8 @@ impl ComposerView {
             closed_by_outside: None,
             preview: None,
             mode_focus: std::array::from_fn(|_| cx.focus_handle().tab_index(0).tab_stop(true)),
+            agent_focus: Vec::new(),
+            agent_scroll: ScrollHandle::new(),
             stash: None,
             trigger: None,
             dismissed: None,
@@ -1126,6 +1145,14 @@ impl ComposerView {
                     .update(cx, |search, cx| search.focus(window, cx));
             }
             Menu::Mode => window.focus(&self.focus, cx),
+            Menu::Agent => {
+                // Another program may have written or removed an agent since.
+                self.model.update(cx, |m, cx| m.refresh_agents(cx));
+                let at = self.picked_agent_row(cx);
+                self.agent_rows(self.model.read(cx).agents().len() + 1, cx);
+                window.focus(&self.agent_focus[at], cx);
+                self.agent_scroll.scroll_to_item(at);
+            }
             // Its keys are the panel's ([`Self::ask_key`]).
             Menu::ChildEffort(row) => {
                 self.nav.effort_at = super::models::effort_row(self.nav.picks.get(row));
@@ -1147,6 +1174,69 @@ impl ComposerView {
             }
             cx.notify();
         }
+    }
+
+    /// The picked agent's row in the agent menu (0: "No agent").
+    fn picked_agent_row(&self, cx: &App) -> usize {
+        let model = self.model.read(cx);
+        model
+            .agent()
+            .and_then(|picked| model.agents().iter().position(|a| a.name == picked.name))
+            .map_or(0, |at| at + 1)
+    }
+
+    /// Focus handles for `rows` rows of the agent menu.
+    fn agent_rows(&mut self, rows: usize, cx: &mut Context<Self>) {
+        while self.agent_focus.len() < rows {
+            self.agent_focus
+                .push(cx.focus_handle().tab_index(0).tab_stop(true));
+        }
+        self.agent_focus.truncate(rows);
+    }
+
+    /// The agents were read again with the menu open: without any left it closes, and the
+    /// keyboard is never left on a row that is gone.
+    fn sync_agent_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.menu != Some(Menu::Agent) {
+            return;
+        }
+        let agents = self.model.read(cx).agents().len();
+        if agents == 0 {
+            return self.close_menu(window, cx);
+        }
+        let on_gone_row = self
+            .agent_focus
+            .iter()
+            .skip(agents + 1)
+            .any(|handle| handle.is_focused(window));
+        self.agent_rows(agents + 1, cx);
+        if on_gone_row {
+            window.focus(&self.agent_focus[agents], cx);
+        }
+    }
+
+    /// An arrow in the agent menu: the focus moves `by` rows from the focused one (from the
+    /// picked agent's when none is), round the ends.
+    fn step_agent(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let rows = self.agent_focus.len() as isize;
+        if rows == 0 {
+            return;
+        }
+        let from = self
+            .agent_focus
+            .iter()
+            .position(|handle| handle.is_focused(window))
+            .unwrap_or_else(|| self.picked_agent_row(cx));
+        let to = (from as isize + by).rem_euclid(rows) as usize;
+        window.focus(&self.agent_focus[to], cx);
+        self.agent_scroll.scroll_to_item(to);
+        cx.notify();
+    }
+
+    /// Picks the new thread's agent (`None`: no agent) and closes the menu.
+    pub fn pick_agent(&mut self, name: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
+        self.model.update(cx, |m, cx| m.pick_agent(name, cx));
+        self.close_menu(window, cx);
     }
 
     /// The pointer came onto (`true`) or left a segment of the permissions menu. A fast pointer
@@ -1420,8 +1510,14 @@ impl Render for ComposerView {
         let primary =
             self.primary_button(running, has_text, sending, editing.is_some(), &palette, cx);
 
+        let agent_chip = self.agent_menu(&palette, cx);
+        // The menu hangs from the footer, not from its chip (from there it would leave a narrow
+        // window).
+        let agent_panel =
+            (self.menu == Some(Menu::Agent)).then(|| self.agent_panel(&palette, cx));
         let footer = div()
             .id("composer-footer")
+            .relative()
             .flex()
             .items_center()
             .gap(px(4.))
@@ -1430,6 +1526,8 @@ impl Render for ComposerView {
             .min_w_0()
             .child(self.attach_button(&palette, cx))
             .child(self.mode_menu(&controls, &palette, window, cx))
+            .children(agent_chip)
+            .children(agent_panel)
             .child(div().flex_1().min_w(px(4.)))
             .child(self.model_menu(&controls, &palette, window, cx))
             .child(div().ml(px(4.)).flex_shrink_0().child(primary))
@@ -2225,6 +2323,194 @@ impl ComposerView {
                             .child(shown.description())
                             .probe(),
                     ),
+            )
+            .probe()
+            .into_any_element()
+    }
+
+    // --- the agent menu -----------------------------------------------------------------------
+
+    /// The new thread's agent chip (CP11.26): hidden in any other composer, and while there is
+    /// no agent to pick.
+    fn agent_menu(&mut self, palette: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let model = self.model.read(cx);
+        if model.agents().is_empty() {
+            return None;
+        }
+        let (label, tip) = match model.agent() {
+            Some(agent) => (
+                agent.name.clone(),
+                format!("Agent: {}. {}", agent.name, agent.description),
+            ),
+            None => (
+                "No agent".to_string(),
+                "Agent: none. The thread gets every tool that is switched on.".to_string(),
+            ),
+        };
+        let open = self.menu == Some(Menu::Agent);
+        let view = cx.entity();
+        let chip = chip(
+            "agent-chip",
+            IconName::Users,
+            label.into(),
+            open,
+            tip,
+            palette,
+            move |event, window, cx| {
+                view.update(cx, |this, cx| {
+                    this.chip_clicked(Menu::Agent, event, window, cx)
+                })
+            },
+        );
+        Some(
+            div()
+                .id("agent-menu")
+                .flex()
+                // Gives way before the model chip does, down to its icon.
+                .min_w(px(MODE_FLOOR))
+                .flex_shrink(0.5)
+                .child(chip)
+                .into_any_element(),
+        )
+    }
+
+    fn agent_panel(&mut self, palette: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let model = self.model.read(cx);
+        let agents = model.agents().to_vec();
+        let picked = self.picked_agent_row(cx);
+        self.agent_rows(agents.len() + 1, cx);
+        let rows = std::iter::once(None)
+            .chain(agents.iter().map(Some))
+            .enumerate()
+            .map(|(at, agent)| {
+                let view = cx.entity();
+                let name = agent.map(|a| a.name.clone());
+                let title = name.clone().unwrap_or_else(|| "No agent".into());
+                let missing = agent.and_then(|a| a.model_missing.as_ref()).map(|model| {
+                    format!("Its model {model} is not set up here.")
+                });
+                let selected = at == picked;
+                div()
+                    .id(ElementId::Name(format!("agent-option-{at}").into()))
+                    .control(
+                        gpui_kit::Role::MenuItem,
+                        format!("Agent: {title}"),
+                        palette.ring.hsla(),
+                    )
+                    .track_focus(&self.agent_focus[at])
+                    .aria_selected(selected)
+                    .flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .gap(px(8.))
+                    .px(px(8.))
+                    .py(px(4.))
+                    .rounded(menu::LIST.row_radius())
+                    .cursor_pointer()
+                    .hover(|s| s.bg(palette.accent.hsla()))
+                    .on_click(move |_, window, cx| {
+                        view.update(cx, |this, cx| this.pick_agent(name.as_deref(), window, cx))
+                    })
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_size(text::SM.size())
+                                            .when(selected, |d| d.font_weight(FontWeight::SEMIBOLD))
+                                            .child(SharedString::from(title)),
+                                    )
+                                    .when(agent.is_some_and(|a| a.project), |d| {
+                                        d.child(
+                                            div()
+                                                .flex_shrink_0()
+                                                .text_size(text::XXS2.size())
+                                                .text_color(palette.muted_foreground.hsla())
+                                                .child("Project"),
+                                        )
+                                    }),
+                            )
+                            .when_some(agent, |d, agent| {
+                                d.child(
+                                    div()
+                                        .truncate()
+                                        .text_size(text::XS.size())
+                                        .text_color(palette.muted_foreground.hsla())
+                                        .child(SharedString::from(agent.description.clone())),
+                                )
+                            })
+                            .when_some(missing, |d, missing| {
+                                d.child(
+                                    div()
+                                        .truncate()
+                                        .text_size(text::XS.size())
+                                        .text_color(palette.warning.hsla())
+                                        .child(SharedString::from(missing)),
+                                )
+                            }),
+                    )
+                    .when(selected, |d| {
+                        d.child(icon(IconName::Check).with_size(KitSize::Size(px(14.))))
+                    })
+                    .probe()
+            })
+            .collect::<Vec<_>>();
+        let out = cx.entity();
+        div()
+            .id("agent-panel")
+            .key_context(format!("{MENU_CONTEXT} {AGENTS_CONTEXT}").as_str())
+            .on_action(cx.listener(|this, _: &CloseMenu, window, cx| this.close_menu(window, cx)))
+            .on_action(cx.listener(|this, _: &PrevAgent, window, cx| this.step_agent(-1, window, cx)))
+            .on_action(cx.listener(|this, _: &NextAgent, window, cx| this.step_agent(1, window, cx)))
+            .on_mouse_down_out(move |down: &MouseDownEvent, window, cx| {
+                out.update(cx, |this, cx| this.close_by_outside_click(down, window, cx))
+            })
+            .occlude()
+            .absolute()
+            .bottom(relative(1.))
+            .left(px(12.))
+            .right(px(12.))
+            .max_w(px(AGENT_WIDTH))
+            .mb(px(8.))
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .p(px(4.))
+            .rounded(menu::LIST.radius)
+            .border_1()
+            // t3code's popovers are `dropdown-glass` (the panel tokens), not `--border`.
+            .border_color(palette.panel_edge.hsla())
+            .bg(palette.panel_surface.over(palette.background).hsla())
+            .text_color(palette.popover_foreground.hsla())
+            .child(
+                div()
+                    .px(px(8.))
+                    .pt(px(4.))
+                    .text_size(text::XS.size())
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(palette.muted_foreground.hsla())
+                    .child("Agent"),
+            )
+            .child(
+                div()
+                    .id("agent-options")
+                    .flex()
+                    .flex_col()
+                    .max_h(px(AGENT_HEIGHT))
+                    .overflow_y_scroll()
+                    .track_scroll(&self.agent_scroll)
+                    .children(rows)
+                    .probe(),
             )
             .probe()
             .into_any_element()

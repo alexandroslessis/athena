@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.5.12
+
+- **Background commands stay in sight.** The card of a command the agent starts in the background goes on
+  after the call: the output as it comes, the time, **Stop**, and how it ended. A line above the message
+  box says how many run; open it for the list, each with **Stop** and an arrow to its card. After a
+  restart a card shows the last output and **Ended when Athena closed**.
+- **Subagents in the background.** The agent can start subagents and go on, or end its turn, while they
+  work. Their cards, questions and **Stop** stay as they are, and they are in the same list. Closing the
+  thread or Athena ends them.
+- **The agent hears of what ended.** The result of a background subagent, or of a command it asked to be
+  told about, reaches the agent at its next step or with your next message, and the conversation says
+  **Background task finished**; a click goes to the card. When the agent is idle it starts a turn by
+  itself, at most five in a row without a message from you, and never for something you stopped.
+  **Settings ▸ General ▸ Wake the agent when background work finishes** (on).
+- **Agents from other folders.** **Settings ▸ Agents ▸ Use agents from other folders** (off) reads agent
+  files written for Claude Code or OpenCode, from your home folder, folders you add, and a project's
+  own, each of a project's off until you switch it on. Pick one for a new thread in the message box, or
+  ask for a subagent that works as one. It brings its instructions, its model when that is set up here,
+  and its tools: an agent can take tools away, never add any, and your mode and folder rules stay. An
+  OpenCode agent limited only by its `permission` rules is not limited here; the page says so.
+
 ## 0.5.11 (2026-12-24)
 
 - **Subagents live in the conversation.** Each subagent the agent starts has a card of its own: its task,

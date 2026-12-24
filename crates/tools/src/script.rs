@@ -1140,7 +1140,6 @@ mod tests {
         ) -> crate::ClarifyOutcome {
             crate::ClarifyOutcome::Undelivered
         }
-        fn process_finished(&self, _session_id: &str, _notice: crate::ProcessNotice) {}
         async fn approve_command(
             &self,
             _session_id: &str,

@@ -855,6 +855,7 @@ fn subagent(index: usize) -> athena_core::Asker {
         index,
         of: 3,
         goal: format!("Goal of number {}", index + 1),
+        background: false,
     }
 }
 

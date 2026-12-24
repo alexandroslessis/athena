@@ -487,6 +487,11 @@ impl Core {
         folder: PathBuf,
         project: Option<&str>,
     ) -> std::result::Result<(String, Option<String>, Option<String>), MoveError> {
+        // Until its live state is dropped below: a turn that background work started meanwhile
+        // would keep the thread working in the old folder.
+        let Some(_starting) = self.starts.try_begin(id) else {
+            return Err(MoveError::Busy);
+        };
         if self.runtime.is_running(id) {
             return Err(MoveError::Busy);
         }
@@ -541,6 +546,10 @@ impl Core {
         id: &str,
         row: usize,
     ) -> std::result::Result<Option<Rewound>, RewindError> {
+        // A turn that is being started counts on the conversation as it is.
+        let Some(_starting) = self.starts.try_begin(id) else {
+            return Err(RewindError::Busy);
+        };
         if self.runtime.is_running(id) {
             return Err(RewindError::Busy);
         }

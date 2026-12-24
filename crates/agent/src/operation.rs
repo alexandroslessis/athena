@@ -32,12 +32,22 @@ pub struct SlashCommand<'a> {
     pub params_str: &'a str,
 }
 
+/// The operation note ([`athena_llm::conversation::message::MessageMetadata::operation_note`]) of a
+/// message that starts a turn though the user does not see it as one of theirs: what background
+/// work came to, for an agent that was idle (athena: CP11.25). Operation and key.
+pub const STARTS_TURN: (&str, &str) = ("background_results", "starts_turn");
+
+pub fn starts_turn(message: &Message) -> bool {
+    let (operation, key) = STARTS_TURN;
+    message.metadata.operation_note(operation, key).is_some()
+}
+
 pub fn messages_since_kickoff(conversation: &Conversation) -> Result<&[Arc<Message>]> {
     let messages = conversation.messages();
     let is_kickoff = |msg: &Message| msg.role == rmcp::model::Role::User && !msg.is_tool_response();
     let start = messages
         .iter()
-        .rposition(|msg| is_kickoff(msg) && msg.is_user_visible())
+        .rposition(|msg| is_kickoff(msg) && (msg.is_user_visible() || starts_turn(msg)))
         .or_else(|| {
             messages
                 .iter()

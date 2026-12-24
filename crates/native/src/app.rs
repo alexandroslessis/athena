@@ -310,12 +310,11 @@ fn start_core(
             })
             .await;
         let _ = model.update(cx, |model, cx| match built {
-            Ok(core) => model.connect(
-                Arc::new(
-                    CoreBackend::new(core).with_dev_provider(dev_provider),
-                ),
-                cx,
-            ),
+            Ok(core) => {
+                let backend = CoreBackend::new(core).with_dev_provider(dev_provider);
+                backend.wake_idle();
+                model.connect(Arc::new(backend), cx)
+            }
             Err(error) => model.fail(format!("{error:#}"), cx),
         });
     })

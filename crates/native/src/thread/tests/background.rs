@@ -529,12 +529,12 @@ fn a_stop_that_did_not_end_it_can_be_pressed_again() {
 // --- the strip --------------------------------------------------------------------------------
 
 /// The strip over the rig's thread, in a window of its own.
-struct Strip {
+pub(super) struct Strip {
     window: AnyWindowHandle,
 }
 
 impl Strip {
-    fn over(rig: &mut Rig) -> Self {
+    pub(super) fn over(rig: &mut Rig) -> Self {
         let model = rig.model.clone();
         let window = open_window(&mut rig.cx, size(px(600.), px(400.)), move |_, cx| {
             cx.new(|cx| BackgroundStrip::new(model, cx))
@@ -553,12 +553,12 @@ impl Strip {
         }
     }
 
-    fn layout(&self, rig: &mut Rig) -> Layout {
+    pub(super) fn layout(&self, rig: &mut Rig) -> Layout {
         self.settle(rig);
         layout(&mut rig.cx, self.window)
     }
 
-    fn click(&self, rig: &mut Rig, name: &str) {
+    pub(super) fn click(&self, rig: &mut Rig, name: &str) {
         let at = self.layout(rig).bounds(name).center();
         rig.cx
             .update_window(self.window, |_, window, cx| {
@@ -571,7 +571,7 @@ impl Strip {
         rig.settle();
     }
 
-    fn label(&self, rig: &mut Rig, name: &str) -> Option<String> {
+    pub(super) fn label(&self, rig: &mut Rig, name: &str) -> Option<String> {
         self.layout(rig)
             .get(name)
             .ok()

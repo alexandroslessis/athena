@@ -1,6 +1,6 @@
 {
   "name": "process_manage",
-  "description": "Poll, wait on, send input to, or kill terminal(background=true) processes started in this session. list: all processes with status. poll: status + new output since the last poll. log: full output, paged (rolling buffer of recent output). wait: block until exit or timeout (partial output on timeout). write vs submit: submit appends Enter — use it to answer prompts; write sends raw text, no newline. close: EOF stdin. kill: terminate the process and its children.",
+  "description": "Poll, wait on, send input to, or kill terminal(background=true) processes started in this session. One started with notify=true reports its end by itself: don't poll or wait for it. list: all processes with status. poll: status + new output since the last poll. log: full output, paged (rolling buffer of recent output). wait: block until exit or timeout (partial output on timeout). write vs submit: submit appends Enter — use it to answer prompts; write sends raw text, no newline. close: EOF stdin. kill: terminate the process and its children.",
   "parameters": {
     "type": "object",
     "properties": {

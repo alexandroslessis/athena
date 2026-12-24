@@ -45,7 +45,7 @@ when it is set. In PowerShell: `if ($env:ATHENA_HOME) { $env:ATHENA_HOME } else 
 | `sessions.db` | Threads and messages (SQLite) | the app |
 | `config.json` | Endpoints (`providers`, each with its `context_length` and per-model `model_settings`, e.g. `{"qwen3:32b": {"context_length": 40960}}`), the default endpoint and model, the side-job models | Settings ▸ Providers / Models |
 | `endpoint-names.json` | The name each endpoint id was last saved or removed under (a removed one still has a name on the Usage page) | the app |
-| `desktop-config.json` | Every other setting, as dotted keys (`budget.profile`, `memory.write_approval`, `approvals.mode`: `manual`, `accept_edits`, `plan`, `auto` or `yolo`, `subagents.choose_models`, ...) | Settings |
+| `desktop-config.json` | Every other setting, as dotted keys (`budget.profile`, `memory.write_approval`, `approvals.mode`: `manual`, `accept_edits`, `plan`, `auto` or `yolo`, `subagents.choose_models`, `background.wake_agent`, ...) | Settings |
 | `native-ui.json` | Window, panels, theme, text size, density, editor, drafts, session tabs | the window |
 | `python-envs.json` | The Python environment the user picked per project folder (and subproject), and environments added by path (a found one is only suggested, never written or activated) | the thread details card's Python row |
 | `model-overrides.json` | Which models take images (Settings ▸ Models ▸ Image input) | Settings |
@@ -55,6 +55,7 @@ when it is set. In PowerShell: `if ($env:ATHENA_HOME) { $env:ATHENA_HOME } else 
 | `SOUL.md` | Optional: replaces the agent's default identity text for new threads | the user |
 | `scratch\<thread>\` | The working folder of a thread with no project folder | the agent |
 | `subagents\<thread>\` | What each subagent of a thread did, as its card shows it; `models.txt`: the models the thread's `delegate_task` lists | the app |
+| `background\<thread>\` | What background subagents and commands came to, until the agent has been told | the app |
 | `staging\` | Memory and skill writes waiting for the user's yes | the app |
 | `updates\` | A downloaded installer and its `.sha256` record (only after the user pressed Download) | Settings ▸ About ▸ Check for updates |
 | `logs\acp.log` | The editor agent's log | `athena-acp.exe` |

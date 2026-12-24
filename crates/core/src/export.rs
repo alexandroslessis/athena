@@ -4,7 +4,7 @@
 use athena_store::SessionRecord;
 use athena_tools::redact::{Source, redact};
 
-use crate::transcript::{Entry, Speaker};
+use crate::transcript::{Entry, Speaker, background_line};
 
 /// The kinds of file a conversation saves as.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,6 +98,11 @@ fn markdown(
                     fence("", &result)
                 ));
             }
+            Entry::Background(told) => {
+                for job in &told.jobs {
+                    out.push_str(&format!("\n_{}_\n", clean(&background_line(job))));
+                }
+            }
         }
     }
     out
@@ -128,6 +133,12 @@ fn html(
                 escape(&clean(&serde_json::to_string_pretty(&tool.args).unwrap_or_default())),
                 escape(&clean(tool.result.as_deref().unwrap_or_default()))
             )),
+            Entry::Background(told) => {
+                for job in &told.jobs {
+                    let line = escape(&clean(&background_line(job)));
+                    body.push_str(&format!("<p><em>{line}</em></p>\n"));
+                }
+            }
         }
     }
     format!(

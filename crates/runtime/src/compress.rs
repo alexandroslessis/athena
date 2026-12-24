@@ -224,11 +224,13 @@ fn is_tool_results(message: &Message) -> bool {
     message.role == Role::User && message.is_tool_response()
 }
 
-/// A message the user typed (not tool results, a runtime nudge or a handoff).
+/// A message the user typed (not tool results, a runtime nudge or a handoff), or what background
+/// work came to when that is what the turn works on.
 fn is_real_user_turn(message: &Message) -> bool {
     message.role == Role::User
         && !message.is_tool_response()
         && !is_handoff(message)
+        && (!crate::background::is_note(message) || athena_agent::operation::starts_turn(message))
         && message
             .content
             .iter()
@@ -1129,7 +1131,10 @@ impl AutoCompress {
         let kickoff = conversation
             .messages()
             .iter()
-            .rposition(|message| is_real_user_turn(message) && message.is_user_visible());
+            .rposition(|message| {
+                is_real_user_turn(message)
+                    && (message.is_user_visible() || athena_agent::operation::starts_turn(message))
+            });
         let result = compact(conversation, fixed, summarizer, None, kickoff).await;
         let compacted = match result {
             Ok(Some(compacted)) => compacted,

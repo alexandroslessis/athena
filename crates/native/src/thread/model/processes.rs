@@ -1,6 +1,7 @@
 //! The thread's background commands (CP11.24): what the core says of each, told to the card of the
 //! `terminal(background=true)` call that started it and listed in the strip above the composer
-//! (`composer/background.rs`).
+//! (`composer/background.rs`). The strip's jump to a card, and that of the row that says the agent
+//! was told of a job's end (CP11.25), are here too, for the thread's background subagents as well.
 //!
 //! They are read in the background when the thread's rows are (`Backend::background_processes`:
 //! the running ones, the ended ones and what is kept of earlier runs), and each
@@ -16,15 +17,39 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use athena_core::delegation::{ProcessSnapshot, ProcessState};
+use athena_tools::background_results::{FinishedJob, JobKind};
 use gpui_kit::{AppContext as _, Context};
 
 use super::{JUMP_PAGES_MAX, Load, RowKind, ThreadModel};
 use crate::thread::cards;
 use crate::thread::work::ToolEntry;
 
-/// The card a jump waits for: the process's id, and how many older pages it read.
+/// The background job a jump goes to the card of.
+#[derive(Clone, Debug, PartialEq)]
+pub enum JobCard {
+    /// A process, by its id.
+    Process(String),
+    /// A subagent: its call, and its place there.
+    Subagent { call: String, index: usize },
+}
+
+impl JobCard {
+    /// The card of a job the agent was told of; none stands for a command a script started.
+    pub fn of(job: &FinishedJob) -> Option<Self> {
+        let call = job.call_id.clone()?;
+        Some(match job.kind {
+            JobKind::Process => JobCard::Process(job.id.clone()),
+            JobKind::Subagent => JobCard::Subagent {
+                call,
+                index: job.index,
+            },
+        })
+    }
+}
+
+/// The card a jump waits for, and how many older pages it read.
 pub(super) struct Seek {
-    pub id: String,
+    pub card: JobCard,
     pub pages: u32,
 }
 
@@ -209,44 +234,62 @@ impl ThreadModel {
     /// The row's index and the entry key of the loaded card of `process`: the one whose result
     /// named it, else the newest that waits for one of its call and command.
     fn card_of_process(&self, process: &ProcessSnapshot) -> Option<(usize, u64)> {
-        let find = |is: &dyn Fn(&ToolEntry) -> bool| {
-            self.rows.iter().enumerate().rev().find_map(|(ix, row)| {
-                let RowKind::Work(group) = &row.kind else {
-                    return None;
-                };
-                let entry = group.entries.iter().rfind(|entry| is(entry))?;
-                Some((ix, entry.key))
-            })
-        };
-        find(&|entry| entry.card.process_id.as_deref() == Some(process.id.as_str()))
-            .or_else(|| find(&|entry| awaits(entry, process)))
+        self.find_entry(|entry| entry.card.process_id.as_deref() == Some(process.id.as_str()))
+            .or_else(|| self.find_entry(|entry| awaits(entry, process)))
     }
 
-    /// The strip's jump: opens the process's card and brings it into view, loading older pages
-    /// until it is in. Nothing happens for a command no card stands for (a script started it).
-    pub fn show_process(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.seek = Some(Seek {
-            id: id.to_string(),
-            pages: 0,
-        });
+    /// The newest loaded call that `is` holds for: its row's index and its key.
+    pub(super) fn find_entry(&self, is: impl Fn(&ToolEntry) -> bool) -> Option<(usize, u64)> {
+        self.rows.iter().enumerate().rev().find_map(|(ix, row)| {
+            let RowKind::Work(group) = &row.kind else {
+                return None;
+            };
+            let entry = group.entries.iter().rfind(|entry| is(entry))?;
+            Some((ix, entry.key))
+        })
+    }
+
+    /// The loaded card of a background job: its row's index, its entry's key and, for a subagent,
+    /// its place among the call's.
+    fn card_of_job(&self, card: &JobCard) -> Option<(usize, u64, Option<usize>)> {
+        match card {
+            JobCard::Process(id) => {
+                let known = self.processes.iter().find(|p| p.id == *id);
+                let (ix, entry) = known.and_then(|p| self.card_of_process(p)).or_else(|| {
+                    // Nothing is kept of it any more: its call's result still names it.
+                    self.find_entry(|entry| entry.card.process_id.as_deref() == Some(id.as_str()))
+                })?;
+                Some((ix, entry, None))
+            }
+            JobCard::Subagent { call, index } => {
+                let (ix, entry) =
+                    self.find_entry(|entry| entry.call_id == *call && entry.runs.len() > *index)?;
+                Some((ix, entry, Some(*index)))
+            }
+        }
+    }
+
+    /// Opens the card of a background job and brings it into view, loading older pages until it is
+    /// in. Nothing happens for a job that has none.
+    pub fn show_job(&mut self, card: JobCard, cx: &mut Context<Self>) {
+        self.seek = Some(Seek { card, pages: 0 });
         // It replaces a jump to a message.
         self.jump = None;
         self.find.pending = false;
-        self.seek_process(cx);
+        self.seek_job(cx);
     }
 
-    /// One step of [`Self::show_process`].
-    pub(super) fn seek_process(&mut self, cx: &mut Context<Self>) {
+    /// One step of [`Self::show_job`].
+    pub(super) fn seek_job(&mut self, cx: &mut Context<Self>) {
         let Some(seek) = &self.seek else {
             return;
         };
         let pages = seek.pages;
-        let Some(process) = self.processes.iter().find(|p| p.id == seek.id).cloned() else {
+        if let Some((ix, entry, task)) = self.card_of_job(&seek.card) {
             self.seek = None;
-            return;
-        };
-        if let Some((ix, entry)) = self.card_of_process(&process) {
-            self.seek = None;
+            if let Some(task) = task {
+                self.open_run(entry, task, cx);
+            }
             self.open_card(ix, entry, cx);
             return;
         }
@@ -254,7 +297,14 @@ impl ThreadModel {
             // The page being read continues the search when it lands.
             return;
         }
-        if process.call_id.is_none() || !self.has_older() {
+        let of_script = match &seek.card {
+            JobCard::Process(id) => {
+                let known = self.processes.iter().find(|p| p.id == *id);
+                known.is_some_and(|process| process.call_id.is_none())
+            }
+            JobCard::Subagent { .. } => false,
+        };
+        if of_script || !self.has_older() {
             self.seek = None;
             return;
         }

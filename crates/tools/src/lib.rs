@@ -7,6 +7,7 @@
 pub mod approval;
 pub mod approval_text;
 mod asker;
+pub mod background_results;
 mod bundles;
 pub mod checkpoints;
 mod clarify;
@@ -55,6 +56,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use athena_agent::events::AgentEvent;
 use athena_agent::operation::Emitter;
 use athena_agent::tool::ToolProvider;
 use rmcp::model::{
@@ -67,7 +69,7 @@ pub use bundles::{Bundle, bundle_loaded, describe_bundle_invocation};
 pub use clarify::{
     ClarifyAnswer, ClarifyOutcome, ClarifyQuestion, ClarifyRequest, ClarifyResponse,
 };
-pub use process::{ProcessNotice, ProcessSnapshot, ProcessState};
+pub use process::{ProcessSnapshot, ProcessState};
 pub use review::ReviewTools;
 pub use sandbox::{Sandbox, sandbox as sandbox_level, set_sandbox};
 pub use sandbox_labels::set_sandbox_grants;
@@ -193,12 +195,16 @@ impl Default for ToolLimits {
     }
 }
 
-/// What the tools need from the app: answers to `clarify`, and somewhere to deliver
-/// background-process completion notices.
+/// What the tools need from the app: answers to `clarify`, and to be told of background work.
 #[async_trait]
 pub trait UserBridge: Send + Sync {
     async fn clarify(&self, session_id: &str, request: ClarifyRequest) -> ClarifyOutcome;
-    fn process_finished(&self, session_id: &str, notice: ProcessNotice);
+    /// A background job of the thread has ended and its result waits for the agent
+    /// ([`background_results`]): a front end that wakes an idle agent may do so now.
+    fn background_finished(&self, _session_id: &str, _job: &background_results::FinishedJob) {}
+    /// What a background subagent of the thread does: the events the turn that started it would
+    /// carry, were it to wait for it.
+    fn background_event(&self, _session_id: &str, _event: AgentEvent) {}
     /// Whether the session's background processes are watched (CP11.24): the app shows their
     /// output as it comes and keeps a record of each in the data folder. A subagent's processes
     /// end with it, and an editor has nowhere to show them: no.
@@ -298,6 +304,8 @@ pub struct SessionTools {
     hints: Arc<parking_lot::Mutex<hints::HintTracker>>,
     checkpoints: Option<Arc<checkpoints::Checkpoints>>,
     web: Option<Arc<web::Web>>,
+    /// Where the results of its background jobs wait for the agent ([`Self::with_results`]).
+    results: Option<Arc<background_results::BackgroundResults>>,
     /// The message this session's writes are logged under when the call itself does not say
     /// (a subagent's: the thread's message that started it, [`checkpoints::edits`]).
     edit_origin: parking_lot::Mutex<Option<checkpoints::edits::EditOrigin>>,
@@ -317,6 +325,8 @@ pub struct SessionTools {
     limits: parking_lot::Mutex<ToolLimits>,
     /// What the session has read that isn't the user's (see [`taint`]).
     taint: parking_lot::Mutex<TaintCell>,
+    /// Whom what is read here taints as well, at once ([`Self::taints_at_once`]).
+    also_taints: std::sync::OnceLock<Arc<SessionTools>>,
     /// The repository the session works in (its root): whose project skills it sees. Fixed when
     /// the tools are made, from the folder the session was started in ([`project_skills`]); a
     /// later `cd` in the shell doesn't change it.
@@ -373,6 +383,7 @@ impl SessionTools {
             approvals: config.approvals,
             checkpoints: config.checkpoints,
             web: config.web,
+            results: None,
             turn_checkpoints: Default::default(),
             edit_origin: Default::default(),
             writing: Default::default(),
@@ -382,7 +393,20 @@ impl SessionTools {
             guard: Default::default(),
             session_approved: Default::default(),
             taint: parking_lot::Mutex::new(taint),
+            also_taints: std::sync::OnceLock::new(),
         }
+    }
+
+    /// A thread's tools: what its background processes come to is given back to the agent
+    /// (`notify`). A subagent's end with it, and so have none.
+    pub fn with_results(mut self, results: Arc<background_results::BackgroundResults>) -> Self {
+        self.results = Some(results);
+        self
+    }
+
+    /// Where the results of the thread's background jobs wait; none for a subagent.
+    pub fn background_results(&self) -> Option<&Arc<background_results::BackgroundResults>> {
+        self.results.as_ref()
     }
 
     /// The checkpoint trigger: the project a `write_file` / `patch` touches, or the folder a
@@ -654,6 +678,9 @@ impl SessionTools {
 
     /// Kills the shell and every background process. Called when the session is closed.
     pub async fn shutdown(&self) {
+        if let Some(results) = &self.results {
+            results.close();
+        }
         self.shell.shutdown().await;
         self.processes.kill_all().await;
     }
@@ -789,6 +816,16 @@ impl SessionTools {
     /// Records a source read this turn. The session level is saved to `taint.json` before this
     /// returns, so a session reopened (or a crash) later is still careful.
     pub async fn mark_tainted(&self, source: String) {
+        // First, so that nobody can act on what is read here before its reader is known.
+        if let Some(parent) = self.also_taints.get()
+            && !parent.taint().sources.contains(&source)
+        {
+            parent.record_taint(taint::child_source(&source)).await;
+        }
+        self.record_taint(source).await;
+    }
+
+    async fn record_taint(&self, source: String) {
         let (sources, persist) = {
             let mut cell = self.taint.lock();
             cell.taint.mark(&source);
@@ -810,6 +847,13 @@ impl SessionTools {
         cell.persist = false;
         cell.taint.session |= parent.is_tainted();
         cell.taint.sources = parent.sources.clone();
+    }
+
+    /// For a subagent in the background: its parent goes on beside it, in the same files, and may
+    /// be closed before it ends, so what the subagent reads taints the parent (and is saved) at
+    /// once. Of one that is waited for the parent hears at its end, before its own next step.
+    pub fn taints_at_once(&self, parent: Arc<SessionTools>) {
+        let _ = self.also_taints.set(parent);
     }
 
     /// Notices for the transcript ([`taint::Taint::notice`]) that Yolo left behind since the last
@@ -1524,7 +1568,7 @@ pub(crate) mod tests {
 
     #[derive(Default)]
     pub struct TestBridge {
-        pub notices: parking_lot::Mutex<Vec<ProcessNotice>>,
+        pub finished: parking_lot::Mutex<Vec<background_results::FinishedJob>>,
     }
 
     #[async_trait]
@@ -1533,8 +1577,8 @@ pub(crate) mod tests {
             ClarifyOutcome::Undelivered
         }
 
-        fn process_finished(&self, _session_id: &str, notice: ProcessNotice) {
-            self.notices.lock().push(notice);
+        fn background_finished(&self, _session_id: &str, job: &background_results::FinishedJob) {
+            self.finished.lock().push(job.clone());
         }
     }
 
@@ -1583,7 +1627,6 @@ pub(crate) mod tests {
         async fn clarify(&self, _session_id: &str, _request: ClarifyRequest) -> ClarifyOutcome {
             ClarifyOutcome::Undelivered
         }
-        fn process_finished(&self, _session_id: &str, _notice: ProcessNotice) {}
         async fn approve_command(
             &self,
             _session_id: &str,
@@ -2537,6 +2580,42 @@ pub(crate) mod tests {
         child.mark_tainted("web search results".into()).await;
         assert!(taint::load(&dir.path().join(".data"), "ses_test:sa-0").is_none());
         assert!(taint::load(&dir.path().join(".data"), "ses_test").is_some());
+    }
+
+    /// CP11.25: the parent of a subagent in the background does not wait for its end.
+    #[tokio::test]
+    async fn what_a_background_child_reads_taints_its_parent_at_once() {
+        let (dir, parent) = tools_in();
+        let parent = Arc::new(parent);
+        parent.mark_tainted("a web page".into()).await;
+        parent.begin_turn();
+        let child = SessionTools::new(SessionToolsConfig {
+            session_id: "ses_test:sa-0".into(),
+            cwd: dir.path().to_path_buf(),
+            home: dir.path().join("home"),
+            data_dir: dir.path().join(".data"),
+            scratch_dir: dir.path().join(".data").join("scratch"),
+            shell: detect_shell(),
+            bridge: Arc::new(TestBridge::default()),
+            todos: Vec::new(),
+            memory: None,
+            history: None,
+            skills: None,
+            approvals: None,
+            checkpoints: None,
+            web: None,
+        });
+        child.inherit_taint(&parent.taint());
+        child.taints_at_once(parent.clone());
+        // What the parent read itself is no news.
+        child.mark_tainted("a web page".into()).await;
+        assert_eq!(parent.taint().sources, ["a web page"]);
+        child.mark_tainted("web search results".into()).await;
+        let heard = taint::child_source("web search results");
+        assert!(parent.taint().turn && parent.taint().sources.contains(&heard));
+        // Saved, should the app be closed before the child ends.
+        let saved = taint::load(&dir.path().join(".data"), "ses_test").unwrap();
+        assert!(saved.contains(&heard), "{saved:?}");
     }
 
     #[tokio::test]

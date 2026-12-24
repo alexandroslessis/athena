@@ -277,7 +277,8 @@ impl Listener for Hub {
             | CoreEvent::QueuedFailed { .. }
             | CoreEvent::Idle { .. }
             | CoreEvent::ProcessChanged { .. }
-            | CoreEvent::ProcessFinished { .. }
+            // What the agent was told of its background processes; its reply says what matters.
+            | CoreEvent::BackgroundDelivered { .. }
             | CoreEvent::ReviewFinished { .. }
             | CoreEvent::CuratorStarted
             | CoreEvent::CuratorFinished { .. }
@@ -409,6 +410,7 @@ mod tests {
                 index: 1,
                 of: 3,
                 goal: "Find the parser".into(),
+                background: false,
             }),
         }));
         let payload = &frames(&mut page)[0]["params"]["payload"];

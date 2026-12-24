@@ -7,7 +7,8 @@
 //!
 //! A subagent's questions are its thread's (CP11.22): they come with the thread's session id and an
 //! [`Asker`] that names the subagent. Several can be open at once; each has its own id and its own
-//! waiting call, so an answer goes to the one it was given for whatever the order.
+//! waiting call, so an answer goes to the one it was given for whatever the order. Those of a
+//! background subagent (`Asker::background`, CP11.25) stay open when the turn is stopped or ends.
 //!
 //! **An approval waits [`APPROVAL_TIMEOUT`], counted while it is the first of its thread's.** A front
 //! end shows them one after another, so a time counted from the asking would run out for a request the
@@ -19,9 +20,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use athena_runtime::{ClarifyOutcome, ClarifyRequest, ProcessNotice, ProcessSnapshot};
+use athena_agent::events::AgentEvent;
+use athena_runtime::{ClarifyOutcome, ClarifyRequest, ProcessSnapshot};
 use athena_tools::UserBridge;
 use athena_tools::approval::{APPROVAL_TIMEOUT, ApprovalChoice, CommandApproval};
+use athena_tools::background_results::FinishedJob;
 use athena_tools::model_choice::{ModelPick, ModelTask, ModelsOutcome, ModelsRequest};
 use athena_tools::{Asker, ClarifyAnswer, ClarifyResponse};
 use tokio::sync::{oneshot, watch};
@@ -269,13 +272,15 @@ impl Questions {
     }
 
     /// Drops a session's open questions (its turn was stopped): their cards close and the
-    /// runtime hears "no answer" (an approval is denied).
+    /// runtime hears "no answer" (an approval is denied). Not those of a subagent that runs in the
+    /// background: it goes on, and its own stop drops them.
     pub fn cancel_session(&self, session_id: &str) {
         let dropped: Vec<(String, QuestionKind)> = {
             let mut pending = self.pending();
             let ids: Vec<String> = pending
                 .iter()
                 .filter(|(_, p)| p.session_id == session_id)
+                .filter(|(_, p)| !p.asker.as_ref().is_some_and(|asker| asker.background))
                 .map(|(id, _)| id.clone())
                 .collect();
             ids.into_iter()
@@ -348,6 +353,8 @@ pub struct CoreBridge {
     /// app, not for the editor agent, which shows none and whose records the app would take for
     /// processes of its own that ended.
     pub(crate) watching: Arc<AtomicBool>,
+    /// Told of work that ended by itself (`wake.rs`).
+    pub(crate) wakes: Arc<crate::wake::Wakes>,
 }
 
 #[async_trait]
@@ -398,11 +405,30 @@ impl UserBridge for CoreBridge {
         });
     }
 
-    fn process_finished(&self, session_id: &str, notice: ProcessNotice) {
-        tracing::info!("background process finished in {session_id}: {notice:?}");
-        self.events.publish(CoreEvent::ProcessFinished {
-            session_id: session_id.to_string(),
-            notice,
+    fn background_finished(&self, session_id: &str, job: &FinishedJob) {
+        tracing::info!("{session_id}: background job {} ended: {:?}", job.id, job.end);
+        // The result is saved: a turn that runs meets it at its next step, else this does.
+        if job.wakes() {
+            self.wakes.soon(session_id);
+        }
+    }
+
+    fn background_event(&self, session_id: &str, event: AgentEvent) {
+        let session_id = session_id.to_string();
+        // What a turn's loop makes of the same (`turns.rs`).
+        self.events.publish(match event {
+            AgentEvent::Subagent { kind, payload } => CoreEvent::Subagent {
+                session_id,
+                kind,
+                payload,
+            },
+            AgentEvent::SubagentSteps(steps) => CoreEvent::SubagentSteps { session_id, steps },
+            AgentEvent::Status { kind, text } => CoreEvent::Status {
+                session_id,
+                kind: kind.to_string(),
+                text,
+            },
+            _ => return,
         });
     }
 
@@ -515,6 +541,7 @@ mod tests {
                 questions,
                 events,
                 watching,
+                wakes: Default::default(),
             }),
             page,
         )
@@ -614,6 +641,42 @@ mod tests {
         );
     }
 
+    /// CP11.25: a Stop ends the turn's questions, not those of a subagent that goes on.
+    #[tokio::test]
+    async fn a_stop_leaves_a_background_subagents_request_open() {
+        let (bridge, _page) = bridge(vec!["s1"]);
+        let ask = |background: bool| {
+            let bridge = bridge.clone();
+            tokio::spawn(async move {
+                let asker = Asker {
+                    id: "sa".into(),
+                    call: Some("d1".into()),
+                    index: 0,
+                    of: 1,
+                    goal: "g".into(),
+                    background,
+                };
+                let request = CommandApproval {
+                    command: "x".into(),
+                    description: "y".into(),
+                    once_only: false,
+                    asker: Some(asker),
+                };
+                bridge.approve_command("s1", request).await
+            })
+        };
+        let (of_turn, behind) = (ask(false), ask(true));
+        while bridge.questions.open("s1").len() < 2 {
+            tokio::task::yield_now().await;
+        }
+        bridge.questions.cancel_session("s1");
+        assert_eq!(of_turn.await.unwrap(), ApprovalChoice::Deny);
+        let left = bridge.questions.open("s1");
+        assert_eq!(left.len(), 1);
+        assert!(bridge.questions.answer(&left[0].prompt_id, "once".into()));
+        assert_eq!(behind.await.unwrap(), ApprovalChoice::Once);
+    }
+
     /// CP11.22: two subagents of one thread ask at once. Each request names its own, and an answer
     /// reaches the call it was given for, the last asked first.
     #[tokio::test]
@@ -628,6 +691,7 @@ mod tests {
                     index,
                     of: 2,
                     goal: "g".into(),
+                    background: false,
                 };
                 bridge
                     .approve_command(

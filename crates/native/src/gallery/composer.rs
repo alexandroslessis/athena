@@ -737,6 +737,7 @@ fn asked_by(
             index,
             of,
             goal: goal.into(),
+            background: false,
         });
     }
     event

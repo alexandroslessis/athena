@@ -25,6 +25,10 @@ pub const SESSION_SEARCH_GUIDANCE: &str = "When the user references something fr
 pub const STEER_CHANNEL_NOTE: &str = athena!("STEER_CHANNEL_NOTE");
 pub const STEER_MARKER_OPEN: &str = athena!("STEER_MARKER_OPEN");
 pub const STEER_MARKER_CLOSE: &str = "[/OUT-OF-BAND USER MESSAGE]";
+/// Around what background work came to (CP11.25): the schemas of `delegate_task` and `terminal` say
+/// that it comes.
+pub const BACKGROUND_MARKER_OPEN: &str = athena!("BACKGROUND_MARKER_OPEN");
+pub const BACKGROUND_MARKER_CLOSE: &str = "[/BACKGROUND WORK ENDED]";
 pub const TOOL_USE_ENFORCEMENT_GUIDANCE: &str =
     athena!("TOOL_USE_ENFORCEMENT_GUIDANCE");
 pub const GOOGLE_MODEL_OPERATIONAL_GUIDANCE: &str =

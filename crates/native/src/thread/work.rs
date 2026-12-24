@@ -333,6 +333,8 @@ pub struct Footer {
     pub last_row: Option<usize>,
     /// The typed prompt's own id: what Retry checks `user_row` against (`athena_core::RetryShown`).
     pub user_message_id: Option<String>,
+    /// Background work started the turn (CP11.25): there is no prompt to retry.
+    pub woken: bool,
     /// A Retry or Branch is being done: the buttons wait.
     pub busy: bool,
 }
@@ -355,6 +357,7 @@ impl Footer {
             user_row,
             last_row,
             user_message_id: None,
+            woken: false,
             busy: false,
         }
     }

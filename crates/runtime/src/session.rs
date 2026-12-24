@@ -436,7 +436,7 @@ pub(crate) mod testing {
     use async_trait::async_trait;
     use athena_store::NewSession;
     use athena_tools::{
-        ClarifyOutcome, ClarifyRequest, ProcessNotice, SessionToolsConfig, UserBridge,
+        ClarifyOutcome, ClarifyRequest, SessionToolsConfig, UserBridge,
     };
 
     struct NoBridge;
@@ -446,7 +446,6 @@ pub(crate) mod testing {
         async fn clarify(&self, _session_id: &str, _request: ClarifyRequest) -> ClarifyOutcome {
             ClarifyOutcome::Undelivered
         }
-        fn process_finished(&self, _session_id: &str, _notice: ProcessNotice) {}
     }
 
     /// An open session over an in-memory store, with a user message and a short reply stored.

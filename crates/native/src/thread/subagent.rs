@@ -245,6 +245,7 @@ impl ChildRun {
             goal: task.goal.clone(),
             model: task.model.clone(),
             effort: Some(task.effort.clone()).filter(|e| !e.is_empty()),
+            background: task.background,
             started_ms: now_ms.max(0) as u64,
             ..SubagentLog::default()
         };
@@ -350,8 +351,15 @@ impl ChildRun {
         true
     }
 
+    /// Whether the core's news of the subagent still changes its card: it runs, or is one of the
+    /// background whose log, which says whether it does, is not read yet.
+    pub fn listens(&self, task: &Subtask) -> bool {
+        task.status == Status::Running || (task.background && self.known != Known::Whole)
+    }
+
     /// Gives the head what only the log knows: a thread opened in the middle of the subagent's
-    /// run, or whose turn was stopped before the call had a result (`resultless`).
+    /// run, or whose turn was stopped before the call had a result (`resultless`), and whether a
+    /// background one still runs.
     pub fn tell(&self, task: &mut Subtask, resultless: bool) {
         if self.known != Known::Whole {
             return;
@@ -367,11 +375,17 @@ impl ChildRun {
             task.effort = log.effort.clone().unwrap_or_default();
         }
         task.count = task.count.max(log.tools as usize);
+        task.background |= log.background;
+        if task.background && log.is_running() {
+            task.status = Status::Running;
+            task.stopped = false;
+        }
         if task.status == Status::Running {
             task.id = Some(log.id.clone());
             task.started_ms = Some(log.started_ms as i64);
         }
-        if (task.status == Status::Running || resultless) && !log.is_running() {
+        let open = task.status == Status::Running || task.background || resultless;
+        if open && !log.is_running() {
             task.end(status_word(log.state));
             task.summary.clone_from(&log.summary);
             task.duration_s = log

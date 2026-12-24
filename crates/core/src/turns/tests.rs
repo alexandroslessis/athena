@@ -945,7 +945,7 @@ async fn compact_summarizes_the_conversation_as_a_turn_of_its_own() {
         .iter()
         .filter_map(|e| match e {
             transcript::Entry::Message(m) => m.compaction,
-            transcript::Entry::Tool(_) => None,
+            transcript::Entry::Tool(_) | transcript::Entry::Background(_) => None,
         })
         .collect();
     assert_eq!(markers.len(), 1, "{entries:?}");

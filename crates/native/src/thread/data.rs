@@ -18,6 +18,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use athena_core::transcript::{Entry, Speaker};
+use athena_tools::background_results::FinishedJob;
 use serde_json::Value;
 
 use super::tools::{ChangedFile, ToolCard, ToolKind, changed_files};
@@ -79,8 +80,10 @@ pub enum HistoryItem {
         is_error: bool,
         at_ms: i64,
     },
+    /// The agent was told here that a background job ended (CP11.25).
+    Background { job: Arc<FinishedJob> },
     /// The end of a turn: the files it changed and the stored rows its Retry and Branch actions
-    /// name (the turn's typed prompt and its last reply).
+    /// name (the turn's typed prompt, `None` when background work started it, and its last reply).
     TurnFooter {
         files: Vec<ChangedFile>,
         user_row: Option<usize>,
@@ -140,6 +143,8 @@ pub fn items_from_entries(
     #[derive(Default)]
     struct Turn {
         user_row: Option<usize>,
+        /// Background work started it, not a prompt.
+        woken: bool,
         last_row: Option<usize>,
         edits: Vec<ToolCard>,
     }
@@ -147,7 +152,8 @@ pub fn items_from_entries(
         let files = changed_files(&turn.edits);
         // A turn that answered or changed files has a footer, as every live turn does (its
         // Branch; Retry is the newest turn's only, `ThreadModel::retry`).
-        if turn.user_row.is_some() && (!files.is_empty() || turn.last_row.is_some()) {
+        let started = turn.user_row.is_some() || turn.woken;
+        if started && (!files.is_empty() || turn.last_row.is_some()) {
             items.push(HistoryItem::TurnFooter {
                 files,
                 user_row: turn.user_row,
@@ -176,6 +182,14 @@ pub fn items_from_entries(
                     is_error: tool.is_error,
                     at_ms: (tool.timestamp * 1000.) as i64,
                 });
+            }
+            Entry::Background(told) => {
+                if told.starts_turn {
+                    close(std::mem::take(&mut turn), &mut items);
+                    turn.woken = true;
+                }
+                let jobs = told.jobs.iter().cloned().map(Arc::new);
+                items.extend(jobs.map(|job| HistoryItem::Background { job }));
             }
             Entry::Message(message) => {
                 let at_ms = (message.timestamp * 1000.) as i64;

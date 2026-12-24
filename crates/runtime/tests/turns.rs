@@ -9,7 +9,7 @@ use async_trait::async_trait;
 use athena_agent::events::AgentEvent;
 use athena_runtime::budget::{BudgetKnobs, BudgetProfile, for_profile};
 use athena_runtime::{
-    ClarifyOutcome, ClarifyRequest, ProcessNotice, ProviderConfig, Runtime, RuntimeConfig,
+    ClarifyOutcome, ClarifyRequest, ProviderConfig, Runtime, RuntimeConfig,
     RuntimeEvent, TurnOptions, TurnStatus,
 };
 use athena_tools::{UserBridge, detect_shell};
@@ -25,7 +25,6 @@ impl UserBridge for Bridge {
     async fn clarify(&self, _session_id: &str, _request: ClarifyRequest) -> ClarifyOutcome {
         ClarifyOutcome::Undelivered
     }
-    fn process_finished(&self, _session_id: &str, _notice: ProcessNotice) {}
 }
 
 /// Answers each chat-completions request with the next scripted SSE body, and records requests.
@@ -837,6 +836,7 @@ async fn effort_is_sent_only_when_set() {
         aux: Default::default(),
         fallback: Default::default(),
         asks_child_models: false,
+        background_subagents: false,
     };
     let mut turn = h
         .runtime
@@ -1552,7 +1552,6 @@ impl UserBridge for ReviewBridge {
     async fn clarify(&self, _session_id: &str, _request: ClarifyRequest) -> ClarifyOutcome {
         ClarifyOutcome::Undelivered
     }
-    fn process_finished(&self, _session_id: &str, _notice: ProcessNotice) {}
     fn review_finished(&self, _session_id: &str, actions: Vec<String>, requested: bool) {
         let _ = self.0.send((actions, requested));
     }
@@ -1740,6 +1739,7 @@ async fn live_refine_saves_something() {
         aux: Default::default(),
         fallback: Default::default(),
         asks_child_models: false,
+        background_subagents: false,
     };
     let session = runtime
         .create_session(&provider, &model, Some(32768), work.path())
@@ -1794,7 +1794,6 @@ impl UserBridge for ApproveBridge {
     async fn clarify(&self, _session_id: &str, _request: ClarifyRequest) -> ClarifyOutcome {
         ClarifyOutcome::Undelivered
     }
-    fn process_finished(&self, _session_id: &str, _notice: ProcessNotice) {}
     async fn approve_command(
         &self,
         _session_id: &str,
@@ -1980,6 +1979,7 @@ async fn a_request_past_the_threshold_is_compressed_before_the_next_call() {
         aux: Default::default(),
         fallback: Default::default(),
         asks_child_models: false,
+        background_subagents: false,
     };
     // `balanced` compresses at 75% of a small window (`requests` waits for 90%).
     let h = harness_profile(
@@ -2068,6 +2068,7 @@ async fn live_compress_keeps_what_matters() {
         aux: Default::default(),
         fallback: Default::default(),
         asks_child_models: false,
+        background_subagents: false,
     };
     let session = runtime
         .create_session(&provider, &model, Some(16384), work.path())
@@ -2235,6 +2236,7 @@ async fn too_much_attached_context_refuses_the_message() {
         aux: Default::default(),
         fallback: Default::default(),
         asks_child_models: false,
+        background_subagents: false,
     };
     // Each file fits on its own (under half of 2k tokens), together they don't.
     let error = h
@@ -2499,6 +2501,7 @@ fn vision(supports_vision: bool) -> TurnOptions {
         aux: Default::default(),
         fallback: Default::default(),
         asks_child_models: false,
+        background_subagents: false,
     }
 }
 
@@ -2625,6 +2628,7 @@ async fn live_vision_sees_attached_and_loaded_images() {
         aux: Default::default(),
         fallback: Default::default(),
         asks_child_models: false,
+        background_subagents: false,
     };
     let session = runtime
         .create_session(&provider, &model, Some(128_000), work.path())
@@ -3212,7 +3216,6 @@ impl UserBridge for HoldBridge {
         });
         answer.await.unwrap_or(ClarifyOutcome::Undelivered)
     }
-    fn process_finished(&self, _session_id: &str, _notice: ProcessNotice) {}
     async fn approve_command(&self, session_id: &str, request: CommandApproval) -> ApprovalChoice {
         let (reply, answer) = oneshot::channel();
         let _ = self.0.send(Held {
@@ -3958,6 +3961,7 @@ async fn live_delegate_task_counts_files_in_a_subagent() {
         aux: Default::default(),
         fallback: Default::default(),
         asks_child_models: false,
+        background_subagents: false,
     };
     let session = runtime
         .create_session(&provider, &model, Some(32_768), work.path())
@@ -4125,6 +4129,7 @@ async fn live_mcp_stdio_server_is_used_by_a_real_model() {
         aux: Default::default(),
         fallback: Default::default(),
         asks_child_models: false,
+        background_subagents: false,
     };
     let session = runtime
         .create_session(&provider, &model, Some(32_768), work.path())
@@ -10351,13 +10356,14 @@ async fn the_long_tool_schemas_are_short_in_every_profile() {
         }
         let all = requests[0]["tools"].to_string().len();
         println!("{profile:?}: four schemas {four} bytes, tools block {all} bytes");
-        // CP11.23: a task's `model` and `effort` (+0.3 KB).
+        // CP11.23: a task's `model` and `effort` (+0.3 KB). CP11.25: `background` (+0.3 KB).
         assert!(
-            four <= 10_350,
+            four <= 10_650,
             "{profile:?}: the four schemas are {four} bytes"
         );
-        // CP10.5: the `description` argument of terminal and run_script (+0.4 KB).
-        assert!(all <= 28_450, "{profile:?}: the tools block is {all} bytes");
+        // CP10.5: the `description` argument of terminal and run_script (+0.4 KB). CP11.25: and what
+        // `notify` brings (+0.2 KB).
+        assert!(all <= 28_900, "{profile:?}: the tools block is {all} bytes");
     }
 }
 
@@ -10457,7 +10463,7 @@ async fn other_profiles_send_every_tool_unchanged() {
     }
     assert_eq!(sizes[0], sizes[1]);
     println!("requests and balanced: tools {} bytes", sizes[0]);
-    assert!((27_300..=28_450).contains(&sizes[0]), "{}", sizes[0]);
+    assert!((27_300..=28_900).contains(&sizes[0]), "{}", sizes[0]);
 }
 
 /// `tokens`: the list is the core tools and `tool_search`; the byte saving is at least what the
@@ -13371,3 +13377,6 @@ async fn a_memory_change_is_adapted_to_the_entry_the_model_names() {
 
 #[path = "child_models/mod.rs"]
 mod child_models;
+
+#[path = "background/mod.rs"]
+mod background;

@@ -25,6 +25,7 @@ folder, set the environment variable `ATHENA_HOME` to it before starting Athena.
 | Messages taken out of a thread by **Retry** or an edited message, for the moment until the new one is stored | `cuts\` |
 | What each subagent did, per thread, and the models it could be given | `subagents\` |
 | The background commands of each thread: the newest output and how each ended | `processes\` |
+| What background work came to, until the agent has been told | `background\` |
 | Attached pictures and files | `images\`, `uploads\` |
 | Writes waiting for your yes | `staging\` |
 | The editor agent's log | `logs\acp.log` |

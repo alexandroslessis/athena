@@ -60,7 +60,7 @@ use athena_core::{
     BranchError, BranchPoint, BranchRequest, Core, CoreEvent, EditEffects, Edited, RetryShown,
     SubmitError, SubmitTurn,
     archive::Filter,
-    delegation::{KillOutcome, ProcessSnapshot, SubagentLog},
+    delegation::{BackgroundChild, KillOutcome, ProcessSnapshot, SubagentLog},
     projects::{self, NodeKind, ProjectEdit, ProjectRemoval, TreeRow},
     workspace::MoveError,
 };
@@ -366,6 +366,11 @@ pub trait Backend: Send + Sync + 'static {
     /// The thread's background commands, oldest first (CP11.24, `Core::background_processes`):
     /// the running ones, the ones that ended, and what is kept of those of earlier runs.
     fn background_processes(&self, _session: &str) -> Vec<ProcessSnapshot> {
+        Vec::new()
+    }
+    /// The thread's subagents that run in the background now, oldest first (CP11.25,
+    /// `Core::background_subagents`).
+    fn background_subagents(&self, _session: &str) -> Vec<BackgroundChild> {
         Vec::new()
     }
     /// Stops a background command of the thread (`Core::kill_process`); whether it has ended
@@ -734,6 +739,7 @@ impl athena_core::TurnHooks for NativeHooks {
         athena_runtime::TurnOptions {
             // The composer's drawer shows the panel (CP11.23).
             asks_child_models: true,
+            background_subagents: true,
             ..self.core.turn_options(session_id)
         }
     }
@@ -1078,6 +1084,21 @@ impl CoreBackend {
                 )
                 .map_err(|e| e.to_string()),
         }
+    }
+
+    /// Lets background work that ends start a turn in an idle thread (`athena_core::wake`,
+    /// CP11.25), with the hooks of a prompt sent here. Once this is set up: the hooks are as of now.
+    pub fn wake_idle(&self) {
+        let dev_provider = self.dev_provider.clone();
+        let (picked, bases) = (self.picked.clone(), self.bases.clone());
+        self.core.wake_with(Arc::new(move |core| {
+            Arc::new(NativeHooks {
+                core,
+                dev_provider: dev_provider.clone(),
+                picked: picked.clone(),
+                bases: bases.clone(),
+            })
+        }));
     }
 
     fn hooks(&self) -> Arc<NativeHooks> {
@@ -2005,6 +2026,10 @@ impl Backend for CoreBackend {
         self.core.background_processes(session)
     }
 
+    fn background_subagents(&self, session: &str) -> Vec<BackgroundChild> {
+        self.core.background_subagents(session)
+    }
+
     fn kill_process(&self, session: &str, id: &str) -> bool {
         // This is a GPUI background thread, not one of the core's.
         let stopping = self.core.kill_process(session, id);
@@ -2366,6 +2391,8 @@ pub struct FixtureBackend {
     histories: Mutex<HashMap<String, Arc<Vec<HistoryItem>>>>,
     /// What [`Backend::background_processes`] answers, by thread.
     processes: Mutex<HashMap<String, Vec<ProcessSnapshot>>>,
+    /// What [`Backend::background_subagents`] answers, by thread.
+    children: Mutex<HashMap<String, Vec<BackgroundChild>>>,
     /// What [`Backend::loaded_skills`] answers, by thread.
     loaded: Mutex<HashMap<String, Vec<athena_core::loaded::ThreadSkill>>>,
     /// Pages asked for, as `(session, before)`.
@@ -2540,6 +2567,7 @@ impl FixtureBackend {
             sender: Mutex::default(),
             histories: Mutex::default(),
             processes: Mutex::default(),
+            children: Mutex::default(),
             loaded: Mutex::default(),
             pages: Mutex::default(),
             sent: Mutex::default(),
@@ -3032,6 +3060,14 @@ impl FixtureBackend {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert(session.to_string(), processes);
+    }
+
+    /// Gives a thread these background subagents.
+    pub fn set_background_subagents(&self, session: &str, children: Vec<BackgroundChild>) {
+        self.children
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(session.to_string(), children);
     }
 
     /// How many times a subagent's log was read.
@@ -3837,6 +3873,11 @@ impl Backend for FixtureBackend {
             .get(session)
             .cloned()
             .unwrap_or_default()
+    }
+
+    fn background_subagents(&self, session: &str) -> Vec<BackgroundChild> {
+        let children = self.children.lock().unwrap_or_else(|e| e.into_inner());
+        children.get(session).cloned().unwrap_or_default()
     }
 
     fn kill_process(&self, session: &str, id: &str) -> bool {

@@ -57,7 +57,16 @@ OpenAI-compatible endpoint (a local server such as Ollama, LM Studio or llama.cp
   agent's choice or the default, to change (one by one, or "Use for all"), accept (Enter) or refuse
   (Esc). Settings ▸ General has the switch (on by default; never in YOLO or in the editor agent)
   and the default, "Subagent model". A subagent uses the key, limits, context window and usage
-  count of its own provider, and several can run on different ones at once. An approval request
+  count of its own provider, and several can run on different ones at once. With `background: true`
+  (CP11.25) the call returns at once and its subagents run on after the turn, with the same cards,
+  questions and approvals, listed with the running commands above the composer; the turn's Stop does
+  not end them. What a background subagent, or a command started with `notify`, came to is given
+  back to the agent by itself and once: at its next step while it works, else with your next
+  message, and an idle agent is woken for it (Settings ▸ General ▸ "Wake the agent when background work
+  finishes", on; several that end together make one turn; never for what you stopped, after a Stop,
+  or more than five times in a row without a message from you). It waits in a side file, so closing
+  the thread or Athena loses none. The thread shows a line for each ("Background task finished:
+  *name*") that leads to its card. An approval request
   reads as two short lines (the agent's own note on what the command does, from the new optional
   `description` argument of `terminal` and `run_script`, and "Flagged: ..." with the reason) and a
   "Details" toggle for the rest, whatever the mode (CP10.5).

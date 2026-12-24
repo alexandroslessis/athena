@@ -28,7 +28,7 @@
       },
       "notify": {
         "type": "boolean",
-        "description": "With background=true: send one notification when the process exits. Use it for anything that ends (builds, tests, deploys); omit for servers/daemons."
+        "description": "With background=true: you are told when the process ends, with its last output, in a [BACKGROUND WORK ENDED] message: at your next step, or as a new turn once yours is over. Use it for anything that ends (builds, tests, deploys) and don't poll; omit for servers/daemons."
       }
     },
     "required": ["command"]

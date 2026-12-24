@@ -12,12 +12,18 @@
 //!
 //! What comes in the wrong order or after the end changes nothing: a task that is not running takes
 //! no event, a log takes a batch once and in its turn.
+//!
+//! **In the background** (`background: true`, CP11.25) subagents run on after their call and their
+//! turn, so their events find a card with no turn running, also one read back from the store
+//! ([`ThreadModel::card_of`]), whose log says whether they still run. The strip above the composer
+//! lists them ([`ThreadModel::background_children`]) whether or not their cards are loaded: from
+//! the core when the thread opens, then by their events.
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use athena_core::Asker;
-use athena_core::delegation::{Step, SubagentSteps};
+use athena_core::delegation::{BackgroundChild, Step, SubagentSteps};
 use gpui_kit::{
     AppContext as _, Context, Window,
     component::input::{InputEvent, InputState},
@@ -47,6 +53,12 @@ pub(super) fn end_runs(
             run.fit(task, key, cx);
         }
     }
+}
+
+/// Whether `entry` is a delegation none of whose subagents is known yet.
+pub(super) fn has_none_yet(entry: &ToolEntry) -> bool {
+    matches!(&entry.card.detail, Detail::Delegate(tasks)
+        if tasks.iter().all(|t| t.id.is_none() && t.status == Status::Running))
 }
 
 /// The edit an approval is about.
@@ -96,27 +108,31 @@ impl ThreadModel {
         let Some(call) = payload.get("tool_call_id").and_then(Value::as_str) else {
             return;
         };
-        let entry = match self.entry_of(call) {
-            Some((_, entry)) => Some(entry),
-            None if kind == "subagent.start" => self.renamed_call(call, |entry| {
-                matches!(&entry.card.detail, Detail::Delegate(tasks)
-                    if tasks.iter().all(|t| t.id.is_none() && t.status == Status::Running))
-            }),
-            None => None,
-        };
-        let Some(entry) = entry else {
-            return;
-        };
         let index = payload.get("task_index").and_then(Value::as_u64);
         let task = index.unwrap_or_default() as usize;
         let text = |key: &str| payload.get(key).and_then(Value::as_str).unwrap_or_default();
         let count = payload.get("tool_count").and_then(Value::as_u64);
+        let background = payload.get("background") == Some(&Value::Bool(true));
+        if background {
+            self.child_moved(kind, call, task, text("subagent_id"), text("goal"), now_ms, cx);
+        }
+        let mut entry = self.card_of(call, task, text("subagent_id"));
+        if entry.is_none() && kind == "subagent.start" {
+            entry = self.renamed_call(call, has_none_yet);
+        }
+        let Some(entry) = entry else {
+            return;
+        };
         let changed = self.with_run(entry, task, cx, |task, run, key, cx| {
-            if task.status != Status::Running {
+            // One of a call whose turn was stopped before the call had its result: here it runs.
+            let starts = kind == "subagent.start" && background && task.id.is_none();
+            if !run.listens(task) && !starts {
                 return false;
             }
             match kind {
                 "subagent.start" => {
+                    task.background = background;
+                    (task.status, task.stopped) = (Status::Running, false);
                     task.id = Some(text("subagent_id").to_string());
                     task.model = text("model").to_string();
                     task.effort = text("effort").to_string();
@@ -160,6 +176,21 @@ impl ThreadModel {
         }
     }
 
+    /// The entry of the call whose task `index` is the subagent `id`: that subagent's own card,
+    /// else the running turn's call of that id, else a stored one (a background subagent of an
+    /// earlier turn, whose card may not know it yet).
+    fn card_of(&self, call: &str, index: usize, id: &str) -> Option<u64> {
+        let its_own = |entry: &ToolEntry| {
+            entry.call_id == call
+                && matches!(&entry.card.detail, Detail::Delegate(tasks)
+                    if tasks.get(index).is_some_and(|task| task.id.as_deref() == Some(id)))
+        };
+        self.find_entry(its_own)
+            .or_else(|| self.entry_of(call))
+            .or_else(|| self.find_entry(|entry| entry.call_id == call && !entry.runs.is_empty()))
+            .map(|(_, entry)| entry)
+    }
+
     /// The card of a call that was shown under another id. Some providers name every call
     /// `call_0`: the turn makes an id that was used before unique (`call_0_2`,
     /// `ops::ValidateToolCalls`) after the call went out, and its subagents or its background
@@ -190,11 +221,11 @@ impl ThreadModel {
 
     /// What a subagent did since the last batch.
     pub(super) fn subagent_steps(&mut self, steps: &Arc<SubagentSteps>, cx: &mut Context<Self>) {
-        let Some((_, entry)) = self.entry_of(&steps.call) else {
+        let Some(entry) = self.card_of(&steps.call, steps.index, &steps.id) else {
             return;
         };
         let next = self.with_run(entry, steps.index, cx, |task, run, key, cx| {
-            if task.status != Status::Running {
+            if !run.listens(task) {
                 return Next::Nothing;
             }
             let next = run.take(steps);
@@ -216,6 +247,97 @@ impl ThreadModel {
             // A closed card draws nothing, but the drawer may wait for the edit it asks about.
             Some(_) if self.asks_of(&steps.call, steps.index).is_some() => cx.notify(),
             _ => {}
+        }
+    }
+
+    // --- in the background (CP11.25) ----------------------------------------------------------
+
+    /// The thread's subagents that run in the background, oldest first.
+    pub fn background_children(&self) -> &[BackgroundChild] {
+        &self.children
+    }
+
+    /// Reads which of the thread's subagents run in the background.
+    pub(super) fn read_children(&mut self, cx: &mut Context<Self>) {
+        if self.replaying {
+            return;
+        }
+        let (backend, session) = (self.backend.clone(), self.session.clone());
+        cx.spawn(async move |this, cx| {
+            let found = cx
+                .background_spawn(async move { backend.background_subagents(&session) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                for child in found {
+                    this.keep_child(child);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn keep_child(&mut self, child: BackgroundChild) {
+        let had = |c: &BackgroundChild| c.subagent_id == child.subagent_id;
+        if self.children_ended.contains(&child.subagent_id) || self.children.iter().any(had) {
+            return;
+        }
+        let place = |c: &BackgroundChild| (c.started_ms, c.index);
+        let at = self.children.partition_point(|c| place(c) <= place(&child));
+        self.children.insert(at, child);
+    }
+
+    /// A background subagent started or ended.
+    #[allow(clippy::too_many_arguments)]
+    fn child_moved(
+        &mut self,
+        kind: &str,
+        call: &str,
+        index: usize,
+        id: &str,
+        goal: &str,
+        now_ms: i64,
+        cx: &mut Context<Self>,
+    ) {
+        match kind {
+            "subagent.start" => self.keep_child(BackgroundChild {
+                subagent_id: id.to_string(),
+                call: call.to_string(),
+                index,
+                goal: goal.to_string(),
+                started_ms: now_ms,
+            }),
+            "subagent.complete" => {
+                self.children_ended.insert(id.to_string());
+                self.children.retain(|child| child.subagent_id != id);
+                self.stopping.remove(id);
+            }
+            _ => return,
+        }
+        cx.notify();
+    }
+
+    /// The strip's Stop: its card's, when that is loaded.
+    pub fn stop_child(&mut self, id: &str, cx: &mut Context<Self>) {
+        let child = self.children.iter().find(|child| child.subagent_id == id);
+        let Some((call, index)) = child.map(|child| (child.call.clone(), child.index)) else {
+            return;
+        };
+        match self.card_of(&call, index, id) {
+            Some(entry) => self.stop_subagent(entry, index, cx),
+            None => self.send_stop(id.to_string(), None, cx),
+        }
+    }
+
+    /// Opens the card of a call's subagent, as a click on its line does.
+    pub(super) fn open_run(&mut self, entry: u64, task: usize, cx: &mut Context<Self>) {
+        let read = self.with_run(entry, task, cx, |task, run, key, cx| {
+            run.open = true;
+            run.fit(task, key, cx);
+            run.want()
+        });
+        if let Some((_, true)) = read {
+            self.read_run(entry, task, cx);
         }
     }
 
@@ -306,7 +428,8 @@ impl ThreadModel {
     // --- reading a log ------------------------------------------------------------------------
 
     /// Reads the logs that the screen needs without a click: of the subagents that run (the thread
-    /// was opened meanwhile), and of a call its stopped turn left without a result.
+    /// was opened meanwhile), of a call its stopped turn left without a result, and of those sent
+    /// to the background, whose call's result does not say what became of them.
     pub(super) fn read_runs(&mut self, cx: &mut Context<Self>) {
         let mut unread = Vec::new();
         for row in &mut self.rows {
@@ -314,11 +437,12 @@ impl ThreadModel {
                 continue;
             };
             for entry in &mut group.entries {
-                if entry.card.status != Status::Running && !entry.card.without_result() {
+                let open = entry.card.status == Status::Running || entry.card.without_result();
+                let Detail::Delegate(tasks) = &entry.card.detail else {
                     continue;
-                }
+                };
                 for (task, run) in entry.runs.iter_mut().enumerate() {
-                    if run.want() {
+                    if (open || tasks[task].background) && run.want() {
                         unread.push((entry.key, task));
                     }
                 }
@@ -464,19 +588,31 @@ impl ThreadModel {
             run.stopping = true;
             Some(id)
         });
-        let Some((_, Some(id))) = id else {
+        if let Some((_, Some(id))) = id {
+            self.send_stop(id, Some((entry, task)), cx);
+        }
+    }
+
+    /// Asks the core to stop the subagent `id`, whose loaded card is `card`.
+    fn send_stop(&mut self, id: String, card: Option<(u64, usize)>, cx: &mut Context<Self>) {
+        if !self.stopping.insert(id.clone()) {
             return;
-        };
+        }
         cx.notify();
         let (backend, session) = (self.backend.clone(), self.session.clone());
         cx.spawn(async move |this, cx| {
-            let running = cx
-                .background_spawn(async move { backend.stop_subagent(&session, &id) })
-                .await;
+            let running = {
+                let id = id.clone();
+                cx.background_spawn(async move { backend.stop_subagent(&session, &id) })
+                    .await
+            };
             if !running {
                 // It ended by itself first; should that end be lost, Stop can be asked for again.
                 let _ = this.update(cx, |this, cx| {
-                    this.with_run(entry, task, cx, |_, run, _, _| run.stopping = false);
+                    this.stopping.remove(&id);
+                    if let Some((entry, task)) = card {
+                        this.with_run(entry, task, cx, |_, run, _, _| run.stopping = false);
+                    }
                     cx.notify();
                 });
             }

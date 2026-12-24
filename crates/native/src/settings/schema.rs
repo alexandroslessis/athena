@@ -43,6 +43,7 @@ pub fn kind_of(key: &str) -> Option<Kind> {
         // The composer queue's Steer switch as a new queued prompt starts (`Core::enqueue`).
         "queue.steer_by_default" => Kind::Bool,
         "subagents.choose_models" => Kind::Bool,
+        athena_core::wake::SETTING => Kind::Bool,
         "sessions.auto_archive_days" => Kind::Count(1, 3650),
         "memory.memory_enabled" | "memory.user_profile_enabled" | "memory.write_approval" => {
             Kind::Bool

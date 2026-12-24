@@ -10,6 +10,9 @@
 //! and of a line without an end only its start ([`MAX_LINE_BYTES`]) is kept. Of the ones that
 //! ended, the newest [`ENDED_WHOLE`] keep all of that, older ones only their end.
 //!
+//! **Notify** (CP11.25): what a process started with `notify` came to waits for the agent
+//! ([`crate::background_results`]); the bridge is told ([`crate::UserBridge::background_finished`]).
+//!
 //! **Stop** ends everything the process started: each one is put in a job object before it runs
 //! ([`sandbox::spawn_contained`]), so terminating it kills them all, however they were started.
 
@@ -26,6 +29,7 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{oneshot, watch};
 
+use crate::background_results::{BackgroundResults, FinishedJob, JobEnd, JobKind, job_name};
 use crate::process_records::RecordFile;
 use crate::sandbox::{self, Sandbox, Spawned, Spec, Writer};
 use crate::shell::{
@@ -44,7 +48,11 @@ const MAX_WAIT_SECS: u64 = 600;
 const MAX_LINE_CHARS: usize = 4000;
 /// The bytes of one line that are held while it is read ([`MAX_LINE_CHARS`] of any characters).
 const MAX_LINE_BYTES: usize = 4 * MAX_LINE_CHARS;
-const TAIL_LINES_IN_NOTICE: usize = 20;
+/// What the agent is given of a process's output when it is told that it ended.
+const TAIL_LINES_IN_RESULT: usize = 20;
+const TAIL_CHARS_IN_RESULT: usize = 4000;
+/// What the agent is told of a process with `notify` that ran when Athena, or its thread, closed.
+const CLOSED: &str = "Athena was closed while it ran, which ended it; how far it came is not known.";
 /// This many ended processes of a session keep their whole output; an older one keeps its last
 /// [`STATUS_TAIL_LINES`] lines, at most [`ENDED_TAIL_BYTES`] of them.
 const ENDED_WHOLE: usize = 8;
@@ -53,15 +61,6 @@ const ENDED_TAIL_BYTES: usize = 32 * 1024;
 const SNAPSHOT_TAIL_CHARS: usize = 8 * 1024;
 /// How often a watched process's record is written while it prints.
 const SAVE_INTERVAL: Duration = Duration::from_secs(1);
-
-/// Sent through `UserBridge::process_finished` for processes started with `notify=true`.
-#[derive(Debug, Clone)]
-pub struct ProcessNotice {
-    pub process_id: String,
-    pub command: String,
-    pub exit_code: Option<i32>,
-    pub tail: String,
-}
 
 /// Where a background process is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -332,6 +331,42 @@ impl BackgroundProcess {
         value
     }
 
+    /// The process as the agent is told of its end.
+    fn job(&self, end: JobEnd, text: String) -> FinishedJob {
+        FinishedJob {
+            id: self.id.clone(),
+            kind: JobKind::Process,
+            name: job_name(&self.command),
+            call_id: self.call_id.clone(),
+            index: 0,
+            ended_ms: self.ended_ms.lock().unwrap_or(self.started_ms),
+            end,
+            text,
+        }
+    }
+
+    /// [`Self::job`] once it has ended with `code`.
+    fn ended_job(&self, code: Option<i32>) -> FinishedJob {
+        let stopped = self.stopped.load(Ordering::Relaxed);
+        let (end, how) = match code {
+            _ if stopped => (JobEnd::Stopped, "It was stopped.".to_string()),
+            Some(0) => (JobEnd::Completed, "Exit code: 0".to_string()),
+            Some(code) => (JobEnd::Failed, format!("Exit code: {code}")),
+            None => (JobEnd::Failed, "It ended without an exit code.".to_string()),
+        };
+        let tail = self
+            .output
+            .lock()
+            .tail(2 * TAIL_LINES_IN_RESULT, 2 * TAIL_CHARS_IN_RESULT);
+        let masked = crate::redact::redact_terminal_output(&tail, &self.command);
+        let last = newest(&masked, TAIL_LINES_IN_RESULT, TAIL_CHARS_IN_RESULT);
+        let output = match last.trim().is_empty() {
+            true => "It printed nothing.".to_string(),
+            false => format!("Last output:\n{last}"),
+        };
+        self.job(end, format!("{how}\n{output}"))
+    }
+
     fn snapshot(&self) -> ProcessSnapshot {
         // Held while it is made, so that a later number never carries an older state.
         let mut seq = self.seq.lock();
@@ -564,6 +599,16 @@ async fn watch_process(
     }
 }
 
+/// Notes that a background job runs, off the async workers.
+async fn begin_job(
+    results: Arc<BackgroundResults>,
+    closed: FinishedJob,
+) -> Option<crate::background_results::RunningJob> {
+    tokio::task::spawn_blocking(move || results.begin(&closed))
+        .await
+        .ok()
+}
+
 pub async fn spawn(
     tools: &SessionTools,
     command_line: &str,
@@ -676,34 +721,26 @@ pub async fn spawn(
     let bridge = tools.bridge.clone();
     let session_id = tools.session_id.clone();
     let waited = process.clone();
+    let results = tools.results.clone().filter(|_| notify);
+    let told = results.is_some();
     tokio::spawn(async move {
+        let running = match results {
+            Some(results) => begin_job(results, waited.job(JobEnd::Closed, CLOSED.into())).await,
+            None => None,
+        };
         let code = child.wait().await.ok().and_then(|status| status.code());
         let _ = stdout.await;
         let _ = stderr.await;
         *waited.ended_ms.lock() = Some(now_ms());
         let _ = exit_tx.send(Some(code));
-        if notify {
-            let tail = {
-                let output = waited.output.lock();
-                let skip = output.lines.len().saturating_sub(TAIL_LINES_IN_NOTICE);
-                output
-                    .lines
-                    .iter()
-                    .skip(skip)
-                    .cloned()
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            };
-            let tail = crate::redact::redact_terminal_output(&tail, &waited.command);
-            bridge.process_finished(
-                &session_id,
-                ProcessNotice {
-                    process_id: waited.id.clone(),
-                    command: waited.command.clone(),
-                    exit_code: code,
-                    tail,
-                },
-            );
+        if let Some(running) = running {
+            let job = waited.ended_job(code);
+            let ended = job.clone();
+            // Waits for the agent before anyone hears of it.
+            let waits = tokio::task::spawn_blocking(move || running.finish(&ended)).await;
+            if waits.unwrap_or(false) {
+                bridge.background_finished(&session_id, &job);
+            }
         }
     });
 
@@ -727,12 +764,21 @@ pub async fn spawn(
         let _ = written.await;
     }
 
+    let hint = match (notify, told) {
+        (true, true) => {
+            "You are told when it ends, with its last output: at your next step while you work, else in a message of its own. Don't poll or wait for it; process_manage (poll, log, wait, kill) is there if you need it sooner."
+        }
+        (true, false) => {
+            "notify has no effect in a subagent, whose processes end with it: use process_manage (wait, poll, log, kill)."
+        }
+        (false, _) => "Check on it with process_manage (poll, log, wait, kill).",
+    };
     let mut value = json!({
         "session_id": id,
         "status": "running",
         "cwd": display_path(&cwd),
-        "notify": notify,
-        "hint": "Check on it with process_manage (poll, log, wait, kill).",
+        "notify": told,
+        "hint": hint,
     });
     if !notes.is_empty() {
         value["sandbox"] = json!(notes.join("\n"));

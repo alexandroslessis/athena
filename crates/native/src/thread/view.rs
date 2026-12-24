@@ -1008,6 +1008,9 @@ fn render_row(
             compaction_row(row, *tokens_before, *tokens_after, now_ms, cx)
         }
         RowKind::Command { command, text } => command_row(model, row, command, text, cx),
+        RowKind::Background(job) => {
+            super::background_line::background_line(model, row.key, job, cx)
+        }
         RowKind::Skills { names } => {
             let line = skill_chip::loaded_line(row.key, names, cx);
             let (whole, row_key) = (model.clone(), row.key);

@@ -14,12 +14,14 @@
 //! `Ctrl+F`, the core's search over the whole conversation, the matches highlighted). CP11.10: every
 //! row starts on one left edge ([`edge`]). CP11.14: a failed request that is tried again shows
 //! under the newest row ([`retry`]). CP11.21: each subagent of a `delegate_task` call is a card
-//! with its own timeline ([`subagent`], [`subagent_view`]).
+//! with its own timeline ([`subagent`], [`subagent_view`]). CP11.25: where the agent is told that
+//! background work ended there is a line ([`background_line`]).
 
 use gpui_kit::Action;
 use serde::Deserialize;
 
 pub mod ansi;
+pub mod background_line;
 pub mod branch_menu;
 pub mod python_menu;
 pub mod cards;

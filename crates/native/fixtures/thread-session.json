@@ -265,6 +265,7 @@
         "provider": "mock",
         "effort": null,
         "tool_call_id": "t9",
+        "background": false,
         "status": "running",
         "tool_count": 0
       }
@@ -284,6 +285,7 @@
         "provider": "mock",
         "effort": null,
         "tool_call_id": "t9",
+        "background": false,
         "tool_name": "read_file",
         "tool_preview": "notes.md",
         "tool_count": 1,
@@ -305,6 +307,7 @@
         "provider": "mock",
         "effort": null,
         "tool_call_id": "t9",
+        "background": false,
         "text": "The deltas land in the streaming row's TextViewState."
       }
     },
@@ -323,6 +326,7 @@
         "provider": "mock",
         "effort": null,
         "tool_call_id": "t9",
+        "background": false,
         "status": "completed",
         "summary": "The deltas land in the streaming row's TextViewState.",
         "duration_seconds": 1.5,

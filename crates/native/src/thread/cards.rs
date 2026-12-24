@@ -131,13 +131,14 @@ pub(super) fn id2(name: &'static str, a: usize, b: usize) -> ElementId {
 }
 
 /// The calls an opened group draws: the last [`MAX_ENTRIES`], and before them the ones whose
-/// background command still runs (the strip leads to them, CP11.24).
+/// background command still runs or that sent subagents to the background (the strip leads to
+/// them, CP11.24).
 fn drawn_calls<'a>(calls: &[&'a ToolEntry]) -> Vec<&'a ToolEntry> {
     let from = calls.len().saturating_sub(MAX_ENTRIES);
     calls
         .iter()
         .enumerate()
-        .filter(|(ix, e)| *ix >= from || e.card.process_running())
+        .filter(|(ix, e)| *ix >= from || e.card.process_running() || e.card.sent_to_background())
         .map(|(_, e)| *e)
         .collect()
 }
@@ -1341,24 +1342,35 @@ pub fn footer_row(model: &Entity<ThreadModel>, row: &Row, footer: &Footer, cx: &
                 .gap(px(4.))
                 .text_size(text::XS.size())
                 .text_color(muted)
+                // The first button's glyph on the edge, its fill outside it (CP11.10).
+                // Background work started the turn: no prompt to send again.
+                .when(!footer.woken, |d| {
+                    d.child(
+                        div().ml(px(-button::Size::Xs.inset(false))).child(
+                            Button::new(("retry", key as usize), "Retry")
+                                .icon(IconName::RotateCcw)
+                                .variant(Variant::GhostMuted)
+                                .size(button::Size::Xs)
+                                .disabled(busy || footer.user_row.is_none() || !can_retry)
+                                .on_click(move |_, _, cx| {
+                                    retry.update(cx, |m, cx| m.retry(key, cx))
+                                }),
+                        ),
+                    )
+                })
                 .child(
-                    // The button's glyph on the edge, its fill outside it (CP11.10).
-                    div().ml(px(-button::Size::Xs.inset(false))).child(
-                        Button::new(("retry", key as usize), "Retry")
-                            .icon(IconName::RotateCcw)
-                            .variant(Variant::GhostMuted)
-                            .size(button::Size::Xs)
-                            .disabled(busy || footer.user_row.is_none() || !can_retry)
-                            .on_click(move |_, _, cx| retry.update(cx, |m, cx| m.retry(key, cx))),
-                    ),
-                )
-                .child(
-                    Button::new(("branch", key as usize), "Branch from here")
-                        .icon(IconName::GitBranch)
-                        .variant(Variant::GhostMuted)
-                        .size(button::Size::Xs)
-                        .disabled(busy || footer.last_row.is_none())
-                        .on_click(move |_, _, cx| branch.update(cx, |m, cx| m.branch(key, cx))),
+                    div()
+                        .when(footer.woken, |d| d.ml(px(-button::Size::Xs.inset(false))))
+                        .child(
+                            Button::new(("branch", key as usize), "Branch from here")
+                                .icon(IconName::GitBranch)
+                                .variant(Variant::GhostMuted)
+                                .size(button::Size::Xs)
+                                .disabled(busy || footer.last_row.is_none())
+                                .on_click(move |_, _, cx| {
+                                    branch.update(cx, |m, cx| m.branch(key, cx))
+                                }),
+                        ),
                 )
                 .when(!usage.is_empty(), |d| {
                     d.child(

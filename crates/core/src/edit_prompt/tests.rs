@@ -1169,7 +1169,8 @@ fn what_is_not_undone_is_read_from_the_calls() {
     // Stopped while it ran.
     messages.push(call("last", "terminal", json!({"command": "cargo build"})));
     let only_read = HashSet::from(["mcp__github__read__all".to_string()]);
-    let effects = read_effects(&messages, &[], Path::new("C:/work"), &only_read);
+    let none = |_: &str, _: usize| Value::Null;
+    let effects = read_effects(&messages, &[], Path::new("C:/work"), &only_read, &none);
     assert_eq!(
         effects,
         EditEffects {
@@ -1206,8 +1207,27 @@ fn what_is_not_undone_is_read_from_the_calls() {
             json!({"results": [{"tool_trace": [{"tool": "write_file", "status": "ok"}]}]}),
         ),
     ];
-    let effects = read_effects(&messages, &[], Path::new("C:/work"), &HashSet::new());
-    assert!(effects.unknown_files);
+    let read = |messages: &[Message], traces: &dyn Fn(&str, usize) -> Value| {
+        read_effects(messages, &[], Path::new("C:/work"), &HashSet::new(), traces)
+    };
+    assert!(read(&messages, &none).unknown_files);
+    // Background subagents: what their logs say, and one without a log counts as having acted.
+    let messages = [
+        call("d", "delegate_task", json!({"background": true})),
+        answer(
+            "d",
+            json!({"background": true, "subagents": [{"task_index": 0}, {"task_index": 1}]}),
+        ),
+    ];
+    let effects = read(&messages, &|call, count| {
+        assert_eq!((call, count), ("d", 2));
+        json!({"results": [
+            {"tool_trace": [{"tool": "terminal", "status": "ok"}]},
+            {"tool_trace": [{"tool": "write_file", "status": "ok"}]},
+        ]})
+    });
+    assert!(effects.unknown_files && effects.subagents == 1);
+    assert_eq!(read(&messages, &none).subagents, 1);
 }
 
 #[test]

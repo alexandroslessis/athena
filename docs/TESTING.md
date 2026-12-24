@@ -168,6 +168,12 @@ Read the existing tests near the area you change before writing a new one; the h
   order; what is refused; each way the panel is skipped; Don't start; a provider deleted while the panel waits; limits; the
   fixed description; Python elsewhere), `crates/core/src/subagent_models_tests.rs`; the panel in
   `crates/native/src/thread/composer/tests/asking.rs` and the `composer-models` story.
+- Background work told to the agent (CP11.25): `crates/runtime/tests/background/` (a job that ends during a step, between
+  steps, as the turn ends, while idle, with the app closed; two together; Stop; the limit; a crash between the note and the
+  file's end; cuts and branches), `crates/tools/src/background_results.rs` (the files), `crates/core/src/wake/tests.rs`
+  (when an idle agent is woken, and when not; a prompt, a retry and a move while a turn is starting, held there by a gate); `crates/native/src/thread/tests/subagents/in_background.rs` (cards after the
+  turn, the strip, the line and its jump) and the `thread-background-told` story. A test that waits for a job's end polls
+  the results' folder or the events with a time limit; none sleeps for "long enough".
 - The store's writer: `crates/store/src/writer/tests.rs` (order, a waiting write after queued ones,
   read-after-write from both connections and another thread, another `Store` on the file after a flush, batches, the
   256 cap, superseded upserts, failures per session and reported once, a refused id, a commit that fails, a write
@@ -232,6 +238,9 @@ never the user's) and read it as text, not as pictures:
 - `scripts/perf/native-background-check.ps1` (CP11.24): four background commands from one turn; their cards must go on
   live, Stop must leave nothing writing, the one left running must end with the app, and a second start must show it
   as ended with Athena.
+- `scripts/perf/native-wake-check.ps1` (CP11.25): two background subagents and two commands; the idle agent must be woken
+  twice (the two subagents that end together make one turn), the rows must be the same live and from the store, and after a restart the
+  next message must bring the end of what Athena closed. The mock counts each job it is told of: every one once.
 - `scripts/perf/native-approval-check.ps1`: a question and a flagged command in a live turn,
   answered once with allow and once with deny (section 6, "Approvals and questions").
 - `scripts/native/a11y-check.ps1`: the names Windows UI Automation reads from the window.

@@ -16,10 +16,11 @@
 
 use std::sync::{Arc, Mutex};
 
-use athena_runtime::{ProcessNotice, ProcessSnapshot, TurnStatus};
+use athena_runtime::{ProcessSnapshot, TurnStatus};
 use athena_agent::retry::RetryEvent;
 use athena_agent::subagent_log::SubagentSteps;
 use athena_tools::Asker;
+use athena_tools::background_results::FinishedJob;
 use athena_tools::model_choice::ModelTask;
 use serde_json::Value;
 use tokio::sync::mpsc;
@@ -149,10 +150,12 @@ pub enum CoreEvent {
         admission_id: String,
         error: String,
     },
-    /// The session's turn and every prompt queued behind it are done (or wait after a Stop).
+    /// The session's turn and every prompt queued behind it are done (or wait after a Stop). Its
+    /// background subagents may run on, and ask.
     Idle { session_id: String },
     /// A `delegate_task` child's activity: `kind` is `start`, `tool`, `thinking`, `progress` or
-    /// `complete`; `payload` is the `SubagentEventPayload` (the runtime builds it).
+    /// `complete`; `payload` is the `SubagentEventPayload` (the runtime builds it). One that runs
+    /// in the background (`payload.background`) goes on after the turn's end.
     Subagent {
         session_id: String,
         kind: &'static str,
@@ -208,10 +211,13 @@ pub enum CoreEvent {
         session_id: String,
         process: Arc<ProcessSnapshot>,
     },
-    /// A background process the agent started has exited.
-    ProcessFinished {
+    /// The agent was told what background work came to (CP11.25): after the running turn's last tool
+    /// results, with the user's message that started the turn, or as the start of a turn of its
+    /// own, which nobody typed (`starts_turn`).
+    BackgroundDelivered {
         session_id: String,
-        notice: ProcessNotice,
+        jobs: Arc<Vec<FinishedJob>>,
+        starts_turn: bool,
     },
     /// The background review of a session finished: what it changed. `requested` is true for
     /// `/refine`, which reports even when nothing changed.
@@ -256,7 +262,7 @@ impl CoreEvent {
             | CoreEvent::ModelsRequested { session_id, .. }
             | CoreEvent::Settled { session_id, .. }
             | CoreEvent::ProcessChanged { session_id, .. }
-            | CoreEvent::ProcessFinished { session_id, .. }
+            | CoreEvent::BackgroundDelivered { session_id, .. }
             | CoreEvent::ReviewFinished { session_id, .. } => session_id,
             CoreEvent::CuratorStarted | CoreEvent::CuratorFinished { .. } => "",
         }

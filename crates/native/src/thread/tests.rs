@@ -692,6 +692,7 @@ fn a_recorded_turn_replays_into_its_rows() {
                 RowKind::Compaction { .. } => "compaction".to_string(),
                 RowKind::Taint { .. } => "taint".to_string(),
                 RowKind::Skills { .. } => "skills".to_string(),
+                RowKind::Background(_) => "background".to_string(),
             })
             .collect()
     });

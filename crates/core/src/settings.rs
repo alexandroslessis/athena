@@ -486,6 +486,7 @@ impl Core {
             ),
             // The front end that has the panel says so (the app's turn hooks).
             asks_child_models: false,
+            background_subagents: false,
         }
     }
 

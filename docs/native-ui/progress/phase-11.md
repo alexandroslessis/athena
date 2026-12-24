@@ -4644,3 +4644,121 @@ and only new results differ, so the prompt cache is not touched. *A cut call's c
 **Tests after the review:** `athena` 1278 passed (5 ignored); `athena_tools` 519 (3 ignored; the known `msys_programs_do_not_start_at_low` passed here); `athena_core` 445 (2 ignored); `athena_runtime` 285 and turns 324 (7 ignored);
 `athena_llm` 464 (7 ignored); `athena_memory` 102 (1 ignored); `athena_store` 36; `athena_prompts` 37; `athena_agent` 13; `athena-acp` 94 and 68. `native-background-check.ps1` ok. Snapshots: every story
 matched but the two new ones, `thread-background-t3` light and dark, accepted after a look.
+
+## CP11.25 — Background subagents, and results back to the agent
+
+Model: Opus 5.6, effort xhigh (subagent)
+
+### What changed
+
+- **Background subagents** (step 1). `delegate_task` takes `background: true`: it answers at once with the subagents' ids, and they run on, also after the turn. Their cards are CP11.21's and stay live without a turn;
+  their questions and approvals (`Asker::background`) stay when the turn ends; the model panel comes before they start, as before. The strip above the composer lists them beside the commands, with Stop and the
+  jump. The turn's Stop does not reach them; closing, moving or deleting the thread does. At most `delegate_max_children` of a thread at once.
+- **The result returns to the agent** (step 2). `athena_tools` `background_results.rs` keeps what a job (such a subagent, or a process started with `notify`) came to; `athena_runtime` `background.rs` makes a *note* of
+  it, a new message for the model: after a batch of tool results (`ops::DeliverSteer`, where Steer goes in), in front of the user's next message, or as the start of a turn. No past message changes (a test
+  compares every request with the one before).
+- **An idle agent is woken** (step 3; Q5): `athena_core` `wake.rs`, `Runtime::wake`, Settings ▸ General ▸ "Wake the agent when background work finishes" (`background.wake_agent`, on). What ends within half a second makes one
+  turn. At most five in a row without a message from the user; then the thread says that a result waits.
+- **The queue is a side file** (step 4): `<data>/background/<thread>/<job>.running` while a job runs, held open by its process, `<job>.json` once it ended. A `.running` nobody holds reads as "ended when Athena was closed". No schema change.
+- **The row** (step 5): "Background task finished: *name*" (failed, stopped, ended when Athena was closed), `thread/background_line.rs` (t3code: `components/chat/WorkLog.tsx`); a click opens the job's card, loading older parts of the
+  thread when needed. The three schemas say how it works (new threads only).
+- `CoreEvent::ProcessFinished`, which nothing read, is gone; `CoreEvent::BackgroundDelivered` is new.
+- Docs: FEATURES, GAPS (3.29), the user guide (projects and threads, settings, data), ARCHITECTURE, TESTING, PITFALLS, native-ui README, acp PROTOCOL, perf README, the `athena` and `athena-tools-guide` skills.
+
+### Tests
+
+- New: `crates/runtime/tests/background/` (17 turn tests: a job that ends during a step, between steps, as the turn ends, while idle, with the app closed; two together; not woken; the limit; Stop; an end the agent read itself; a crash
+  between the note and the file's removal; a cut, a branch, a deleted thread; the limit of subagents; a front end without them), `background_results.rs`, `crates/core/src/wake/tests.rs` (9 over a real `Core`), `questions.rs`
+  and `edit_prompt/tests.rs` (added to), `crates/native/src/thread/tests/subagents/in_background.rs` (11), `composer/ask.rs` (1), the left-edge test and the story's layout test.
+- Story `thread-background-told` (a subagent that runs on with the strip open; the lines, both kinds of turn; both themes).
+- `scripts/perf/native-wake-check.ps1` (new; our instance, `ATHENA_HOME` under `target/`): ok. Two subagents and a build ended with nobody typing: two turns, the two subagents in one, the same rows live and from the store; after a restart the
+  next message brought the end of the command that closed with the app. The mock counted four jobs, each told once, and `background/` was empty.
+- `native-background-check.ps1` and `native-subagents-check.ps1` (they share the mock and the driver, both changed): ok.
+- `cargo build --workspace --locked` ok. `athena` 1291 passed (5 ignored); `athena_core` 455 (2 ignored); `athena_runtime` 291 and turns 341 (7 ignored); `athena_tools` 526 (3 ignored; the known
+  `msys_programs_do_not_start_at_low` failed in one run and passed in the last); `athena_prompts` 37; `athena_agent` 13; `athena-acp` 94 and 68; `athena_llm`, `athena_memory`, `athena_store` (not changed) pass.
+
+### Snapshot differences (not accepted)
+
+`scripts/native/check.ps1`: build, tests, `check-names` and `check-docs` ok; the snapshot step fails on these six:
+
+- `C:\Users\alexandros\repos\athena-n11\target\claude\snapshots\thread-background-told-t3-light.actual.png` (new, no baseline)
+- `C:\Users\alexandros\repos\athena-n11\target\claude\snapshots\thread-background-told-t3-dark.actual.png` (new, no baseline)
+- `C:\Users\alexandros\repos\athena-n11\target\claude\snapshots\thread-background-t3-light.diff.png`, `thread-background-t3-light.actual.png`: the open strip has an icon before each command (4,126 pixels)
+- `C:\Users\alexandros\repos\athena-n11\target\claude\snapshots\thread-background-t3-dark.diff.png`, `thread-background-t3-dark.actual.png`: the same
+- `C:\Users\alexandros\repos\athena-n11\target\claude\snapshots\settings-t3-light.diff.png`, `settings-t3-light.actual.png`: the new row in General, what is under it moves down
+- `C:\Users\alexandros\repos\athena-n11\target\claude\snapshots\settings-t3-dark.diff.png`, `settings-t3-dark.actual.png`: the same
+
+### For the reviewer
+
+- **Exactly once.** Only a turn that holds the run slot and the turn lock writes a note; it leaves out jobs that a note in the conversation names; the file goes after the turn's flush (`background::clear`). A crash before the flush tells it again
+  in a conversation that never had it; one after it finds the note. A process whose end the agent read with `process_manage` (poll, log, wait, kill) is not told again.
+- **The turn's end.** A job that ends after the last step looked is seen by the look after `TurnEnded` (`Wakes::soon` in `turns.rs`). A prompt and a wake at the same moment: one gets the session, the other finds nothing or queues.
+- **Wakes.** A wake needs a job that ended by itself; the count is read from the conversation, so a restart does not reset it. My reading of the plan, please confirm: (a) after **Stop** nothing wakes the thread until the user writes; (b) a turn that
+  *failed* is not followed by a wake (its Retry stays in front), a job that ends later is; (c) nothing is woken at the start of the app: results of an earlier run go with the next message; (d) an archived thread sleeps.
+- **A woken turn has no Retry** (it has no message of the user's); the last typed message's Retry drops the turns after it too. A cut that drops a note lets its jobs wait again.
+- **Retry and edit are refused** while a background subagent started after that message runs ("Stop it first, or wait for it"). The alternative, ending it silently, loses work.
+- **Changed files.** What a background subagent edits after its turn is not in that turn's footer (GAPS 3.29); the edit question ("what stays as it is") does read it from the subagent's log.
+- **`/bg`** keeps its form (no card, the thread's model). Its questions now outlive the turn, as those of any background subagent.
+- **The editor agent** takes results in at a step or with the next prompt and never wakes; a `background` delegation waits there as an ordinary one. Its translation ignores the new event.
+- **Budgets raised:** `delegate_task` 1,600 to 1,750 bytes (reason in `prompts/tools/README.md`), the whole tool list 28,300 to 28,700, and to 28,900 in the runtime's test of what is sent.
+- **`fixtures/thread-session.json` recorded again:** the only difference is `"background": false` in the four subagent events.
+- **A message being written in a background subagent's card** is lost when the thread is read again (GAPS 3.29).
+- **Seen, not changed:** the live view does not match an ordinary tool's result when a provider reuses a call id and the turn renames it (`call_0_2`); delegations and background commands take the new id.
+- **Not tried:** a real model (whether it polls all the same), `a11y-check.ps1`, two windows on one data folder by hand (the lock is tested).
+
+### Checklist for the user
+
+Use a new thread (the tools' descriptions are fixed per thread).
+
+1. Ask: "Start two subagents in the background, one to list the largest files here, one to summarise the README. Don't wait for them." Accept the panel. The agent's turn ends; both cards stay open and go on; above the message box:
+   **2 running in background**.
+2. Click that line: both are listed with their task and time. The arrow goes to a card, **Stop** ends one: its card says **Stopped**.
+3. Type nothing. When the other ends, a turn starts by itself, under a line **Background task finished: ...**. Click the line: the card opens. That turn has no **Retry**.
+4. Ask: "Run `sleep 20; echo done` in the background and tell me when it ends." Twenty seconds later the agent says so by itself.
+5. The same, but press **Stop** on its card: no turn starts. Write anything: the line **Background task stopped: ...** is under your message.
+6. Settings ▸ General: turn off **Wake the agent when background work finishes**, and repeat step 4: nothing happens until you write.
+7. Start something long in the background, close Athena, start it again, write a message: the line says **Background task ended when Athena was closed**.
+8. In Manual mode, ask for a background subagent that runs a command which needs your yes: after the agent's turn is over the request still shows under the subagent's name, and your answer reaches it.
+
+### Visual check (Sonnet 5.6)
+
+- `thread-background-told-t3-light`: unexpected — minor: in "told", the monospace command names on the three terminal lines (right column, "cargo build", "npm run dev", "tail -f") sit about 1–2 px above the baseline of "Background task …:". Otherwise as described: cards, open strip with icons, finished/failed lines (red icon), ellipsis on the long command, no clipping or overlap.
+- `thread-background-told-t3-dark`: unexpected — the same baseline offset; otherwise as light, readable.
+- `thread-background-t3-light`: expected — only the open strip (third state) changes: a terminal icon before each command, names shifted right, aligned with times, Stop and arrows.
+- `thread-background-t3-dark`: expected — as light.
+- `settings-t3-light`: expected — only General scrolled to the end (second state) changes: the "Wake the agent when background work finishes" row, switch on, between "Subagent model" and "Retry failed requests"; rows above move up; spacing and dividers match.
+- `settings-t3-dark`: expected — as light.
+
+### Review (Opus 5.6)
+
+**The review focus.** *The turn's end:* a result's file is written before the news of it; a look during a live turn does nothing and the turn's end looks again, so there is no gap. *Exactly once:* a note is
+written only by a turn that holds the run slot and the turn lock, after the conversation was read again; the file goes after the flush. Traced for a crash on either side of the flush, a restart, Retry, an edited message (also a refused
+one), a branch, a deleted thread and compaction (the compacted messages stay in the store, so what was told and the count of wakes survive); points 4 to 6 were holes. *Endless wakes:* each needs a job that ended by itself, and the count of
+five is read from the conversation; an agent that starts a new job on each wake stops there (tested). *Beside the turn:* a child follows the thread's mode and its "for this session" live, has its own stop, is counted as the thread's usage, and
+keeps its questions; a closed thread or app ends it and the agent is told. Point 3 was the one way in which it widened what the agent may do.
+
+**The implementer's readings** all hold: (a), (c) and (d) follow from steps 2 to 4 of the plan, (b) from Retry staying in front (point 2 makes it true for a job that ended just before the failure). Retry and edit refused, the
+turn's Stop leaving background subagents, and the editor agent never waking: right.
+
+Found and fixed, each with a test unless said (`/code-review high` ran too; points 3 to 8 are its findings, checked in the code):
+
+1. **A wake could take the thread from the user.** Between "no turn runs" and the turn, a start asks the provider about its model (up to 8 s). A job that ended then started its own turn: the prompt was refused, not queued, and a Retry that
+   had cut the conversation could not put it back. One start at a time in a thread now (`athena_core` `starts.rs`): a prompt waits for the wake's turn and queues behind it; a wake looks again later. `/undo` and the move to another folder
+   respect it too: a turn that started during a move would have gone on in the old folder.
+2. **A job that ended within half a second before a turn failed woke the agent all the same.** The test of this reading was a race too (it failed once here); it waits for the right moments now.
+3. **What a background subagent read from outside tainted the thread only when it ended**, while the agent worked on beside it in the same files, and never if Athena was closed first. It does at once, and is saved.
+4. **A result left by another process** (the editor agent, in a thread open in the app) was not looked for again until a restart. A turn's start looks.
+5. **An end the agent had read itself was told again when that output was long** (more than a result may hold: only its start is stored).
+6. **A Retry that cut away such a reading lost the result.** Its file stays now; `untold` leaves it out while the reading is there.
+7. **A branch could be switched under a background subagent** that writes in the folder, from its own thread or from another one. Refused, with the reason.
+8. **Retry on a message dropped the turns background work had started after it without asking.** It counts them as later turns.
+9. **"The agent gets this result with your next one" came again with every further job.** Once, until such a turn may start again.
+10. **The visual check's two:** real. A command in the smaller code font was centred by its own height; it stands on the words' baseline now (`onto_baseline`). Looked at in both themes, and the story's layout test holds it there.
+
+**Rules:** files are read and written off the async workers; no schema change; nothing past is rewritten (a test compares the requests); the views go through the models and `Backend`; the user guide says what points 2 and 7 change.
+
+**Left:** `/compact` sent in the moment a wake starts is refused as busy (nothing is lost). A branch's row in the details card can still be opened while a background subagent works; the refusal shows under it.
+
+**Checks:** `cargo build --workspace --locked` ok. `athena` 1292 passed (5 ignored), `athena_core` 459 (2), `athena_runtime` 291 and turns 343 (7), `athena_tools` 527 (3), `athena_prompts` 37, `athena_agent` 13, `athena-acp` 94 and 68, `athena_llm` 464
+(7), 2 and 5, `athena_memory` 102 (1), `athena_store` 36. `check-names` and `check-docs` ok. `native-wake-check.ps1`, `native-background-check.ps1` and `native-subagents-check.ps1`: ok. Six snapshots accepted: the two of `thread-background-told`, two of
+`thread-background`, two of `settings`; every other one is unchanged. `thread-background-told-t3-dark` is one pixel off when it is rendered alone (`SNAPSHOT_ONLY`), not in the full run (PITFALLS).

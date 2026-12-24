@@ -177,6 +177,9 @@ pub struct SubagentLog {
     /// The effort it was given, by the picker's name (`high`); none: the provider's default.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
+    /// It goes on after the call and the turn that started it (CP11.25).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub background: bool,
     pub started_ms: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ended_ms: Option<u64>,

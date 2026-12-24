@@ -36,9 +36,11 @@ pub fn error_surface(kind: MessageErrorKind, text: &str, provider: &str, model: 
 pub fn messages(messages: &[Message], provider: &str, model: &str) -> Vec<Value> {
     athena_core::transcript::entries(messages)
         .into_iter()
-        .map(|entry| match entry {
-            Entry::Tool(tool) => tool_row(tool),
-            Entry::Message(message) => message_row(message, provider, model),
+        .filter_map(|entry| match entry {
+            Entry::Tool(tool) => Some(tool_row(tool)),
+            Entry::Message(message) => Some(message_row(message, provider, model)),
+            // For the model, and shown by the app alone.
+            Entry::Background(_) => None,
         })
         .collect()
 }

@@ -9,7 +9,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use athena_agent::subagent_log::SubagentLog;
 use parking_lot::Mutex;
@@ -39,11 +39,54 @@ struct Live {
     log: Option<Arc<Mutex<SubagentLog>>>,
     /// Its last step is over: a message now would reach nobody.
     ending: bool,
+    /// It outlives the turn that started it (CP11.25), and has a card in the thread.
+    background: bool,
+}
+
+/// A running background child, as the line above the composer lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackgroundChild {
+    pub subagent_id: String,
+    /// The `delegate_task` call whose card it is on, and its place there.
+    pub call: String,
+    pub index: usize,
+    pub goal: String,
+    /// Unix milliseconds.
+    pub started_ms: i64,
+}
+
+/// One of the background children a thread may have at once, given back when dropped. It is taken
+/// before the child is listed, and kept until its result is stored.
+pub(crate) struct Place {
+    registry: Arc<Subagents>,
+    number: u64,
+    /// Stops the child, also one that is not listed yet.
+    pub cancel: CancellationToken,
+}
+
+/// A [`Place`] as the registry has it.
+struct Taken {
+    number: u64,
+    session_id: String,
+    /// The `delegate_task` call.
+    call: String,
+    cancel: CancellationToken,
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        let mut places = self.registry.places.lock();
+        places.retain(|taken| taken.number != self.number);
+    }
 }
 
 #[derive(Default)]
 pub struct Subagents {
     live: Mutex<HashMap<String, Live>>,
+    /// The background children of every session, those about to start included.
+    places: Mutex<Vec<Taken>>,
+    /// The places taken so far.
+    taken: AtomicU64,
     /// `delegation.pause`: new delegations are refused while set.
     paused: AtomicBool,
 }
@@ -58,6 +101,7 @@ pub(crate) struct NewChild {
     pub cancel: CancellationToken,
     pub state: SharedTurnState,
     pub log: Option<Arc<Mutex<SubagentLog>>>,
+    pub background: bool,
 }
 
 /// A child's place in the registry, given up when this is dropped: also when the child's run is
@@ -104,8 +148,83 @@ impl Subagents {
                 tail_truncated: false,
                 log: child.log,
                 ending: false,
+                background: child.background,
             },
         );
+    }
+
+    /// `count` places for `call`'s children among the at most `max` background children of a
+    /// session, or how many it has when they do not fit.
+    pub(crate) fn take_places(
+        self: &Arc<Self>,
+        session_id: &str,
+        call: &str,
+        count: usize,
+        max: usize,
+    ) -> Result<Vec<Place>, usize> {
+        let mut places = self.places.lock();
+        let running = places.iter().filter(|t| t.session_id == session_id).count();
+        if running + count > max {
+            return Err(running);
+        }
+        let new = (0..count).map(|_| {
+            let place = Place {
+                registry: self.clone(),
+                number: self.taken.fetch_add(1, Ordering::Relaxed),
+                cancel: CancellationToken::new(),
+            };
+            places.push(Taken {
+                number: place.number,
+                session_id: session_id.to_string(),
+                call: call.to_string(),
+                cancel: place.cancel.clone(),
+            });
+            place
+        });
+        Ok(new.collect())
+    }
+
+    /// The calls whose background children still run, or have not left their results yet.
+    pub fn background_calls(&self, session_id: &str) -> Vec<String> {
+        let places = self.places.lock();
+        let of_session = places.iter().filter(|t| t.session_id == session_id);
+        of_session.map(|taken| taken.call.clone()).collect()
+    }
+
+    /// The session's running background children, oldest first.
+    pub fn background(&self, session_id: &str) -> Vec<BackgroundChild> {
+        let logs: Vec<_> = {
+            let live = self.live.lock();
+            live.iter()
+                .filter(|(_, child)| child.background && child.session_id == session_id)
+                .filter_map(|(id, child)| Some((id.clone(), child.log.clone()?)))
+                .collect()
+        };
+        let mut children: Vec<_> = logs
+            .into_iter()
+            .map(|(subagent_id, log)| {
+                let log = log.lock();
+                BackgroundChild {
+                    subagent_id,
+                    call: log.call.clone(),
+                    index: log.index,
+                    goal: log.goal.clone(),
+                    started_ms: log.started_ms as i64,
+                }
+            })
+            .collect();
+        children.sort_by(|a, b| (a.started_ms, a.index).cmp(&(b.started_ms, b.index)));
+        children
+    }
+
+    /// Stops the session's background children whose call `which` names.
+    pub(crate) fn stop_background(&self, session_id: &str, which: impl Fn(&str) -> bool) {
+        let places = self.places.lock();
+        for taken in places.iter().filter(|t| t.session_id == session_id) {
+            if which(&taken.call) {
+                taken.cancel.cancel();
+            }
+        }
     }
 
     /// A tool call the child started.
@@ -271,7 +390,52 @@ mod tests {
             cancel: CancellationToken::new(),
             state: SharedTurnState::default(),
             log: None,
+            background: false,
         }
+    }
+
+    #[test]
+    fn a_session_has_so_many_background_children_and_no_more() {
+        let registry = Arc::new(Subagents::default());
+        let first = registry.take_places("s1", "c1", 2, 3).unwrap();
+        assert_eq!(registry.take_places("s1", "c2", 2, 3).err(), Some(2));
+        let one = registry.take_places("s1", "c2", 1, 3).unwrap();
+        assert_eq!(registry.take_places("s2", "c1", 3, 3).unwrap().len(), 3);
+        assert_eq!(registry.background_calls("s1"), ["c1", "c1", "c2"]);
+        registry.stop_background("s1", |call| call == "c1");
+        assert!(first.iter().all(|place| place.cancel.is_cancelled()));
+        assert!(!one[0].cancel.is_cancelled());
+        drop(first);
+        assert_eq!(registry.take_places("s1", "c3", 3, 3).err(), Some(1));
+        drop(one);
+        assert!(registry.take_places("s1", "c3", 3, 3).is_ok());
+        assert!(registry.places.lock().is_empty());
+    }
+
+    #[test]
+    fn background_children_are_listed_without_the_joined_ones() {
+        let registry = Subagents::default();
+        let log = |call: &str, started_ms| {
+            Some(Arc::new(Mutex::new(SubagentLog {
+                call: call.into(),
+                goal: format!("for {call}"),
+                started_ms,
+                ..SubagentLog::default()
+            })))
+        };
+        for (id, call, background) in [("sa-0", "c2", true), ("sa-1", "c1", true), ("sa-2", "c1", false)] {
+            registry.register(NewChild {
+                log: log(call, if call == "c1" { 1 } else { 2 }),
+                background,
+                ..child(id, "s1")
+            });
+        }
+        let ids = |registry: &Subagents| -> Vec<String> {
+            let children = registry.background("s1");
+            children.into_iter().map(|c| c.subagent_id).collect()
+        };
+        assert_eq!(ids(&registry), ["sa-1", "sa-0"], "oldest first, joined ones not");
+        assert!(registry.background("s2").is_empty());
     }
 
     #[test]

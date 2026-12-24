@@ -1009,6 +1009,7 @@ mod asking {
                     index,
                     of: 2,
                     goal: "g".into(),
+                    background: false,
                 });
             }
             ws.backend.ask(event);

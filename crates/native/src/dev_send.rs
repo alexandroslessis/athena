@@ -26,6 +26,12 @@
 //! thread. Meanwhile the driver writes "look in src" in the card of a subagent whose goal says
 //! "told", and presses Stop on one whose goal says "stopped", once their scripts run.
 //!
+//! Background subagents (CP11.25, `scripts/perf/native-wake-check.ps1`): when the turn left some
+//! running, the driver waits until they and the background commands (but one named `left`) have
+//! ended and the agent, woken for them, is at rest again. The thread's rows from the prompt on are
+//! printed (`dev-send: rows ...`; `footer(woken)` ends a turn that started by itself), and those
+//! read back from the store the same way (`dev-send: stored-rows ...`).
+//!
 //! `--dev-answer <choice>` (CP5.3, the approval check `scripts/perf/native-approval-check.ps1`):
 //! while the turn runs, whatever it asks is answered through the open thread's composer model
 //! (the same call the panel's buttons and keys make): an approval with `<choice>`, a question
@@ -133,6 +139,38 @@ fn background(thread: &Entity<ThreadModel>, cx: &App) -> Vec<(String, String, St
             (process.id.clone(), name, line)
         })
         .collect()
+}
+
+/// The thread's rows from the last message that reads `prompt` on, a word for each: what a job the
+/// agent was told of is, how it ended and its name; a footer says whether it offers Retry.
+fn rows_since(thread: &Entity<ThreadModel>, prompt: &str, cx: &App) -> String {
+    let rows = thread.read(cx).rows();
+    let start = rows
+        .iter()
+        .rposition(|r| matches!(&r.kind, RowKind::User { text, .. } if text.as_ref() == prompt));
+    let words = rows[start.unwrap_or(0)..].iter().filter_map(|row| {
+        Some(match &row.kind {
+            RowKind::User { .. } => "user".to_string(),
+            RowKind::Assistant { .. } => "reply".to_string(),
+            RowKind::Work(group) => format!("work({})", group.entries.len()),
+            RowKind::Background(job) => {
+                format!("told({:?} {:?} {})", job.kind, job.end, tag(&job.name))
+            }
+            RowKind::Footer(footer) if footer.woken => "footer(woken)".to_string(),
+            RowKind::Footer(_) => "footer".to_string(),
+            RowKind::Notice { text, .. } => format!("notice({})", head(text)),
+            _ => return None,
+        })
+    });
+    words.collect::<Vec<_>>().join(" ")
+}
+
+/// Whether the agent works, or something in the background is still to end by itself.
+fn busy(thread: &Entity<ThreadModel>, cx: &App) -> bool {
+    let thread = thread.read(cx);
+    thread.is_live()
+        || !thread.background_children().is_empty()
+        || thread.running_processes().any(|p| tag(&p.command) != "left")
 }
 
 /// What a subagent's card shows.
@@ -422,7 +460,17 @@ pub fn start(
             all.retain(|(id, ..)| !earlier.contains(id));
             all
         };
-        if !cx.update(|cx| started_now(cx)).is_empty() {
+        let behind = !cx.update(|cx| thread.read(cx).background_children().is_empty());
+        if behind {
+            // At rest: nothing for longer than a wake takes to come.
+            let mut quiet = Instant::now();
+            while quiet.elapsed() < Duration::from_secs(4) && !expired() {
+                if cx.update(|cx| busy(&thread, cx)) {
+                    quiet = Instant::now();
+                }
+                tick().await;
+            }
+        } else if !cx.update(|cx| started_now(cx)).is_empty() {
             while cx.update(|cx| thread.read(cx).processes().iter().any(|p| p.lines == 0))
                 && !expired()
             {
@@ -473,6 +521,7 @@ pub fn start(
         for card in cx.update(|cx| subagent_cards(&thread, cx)) {
             eprintln!("dev-send: subagent-card {}", card.end());
         }
+        eprintln!("dev-send: rows {}", cx.update(|cx| rows_since(&thread, &prompt, cx)));
         let shown = cx.update(|cx| last_reply(&thread, cx));
         match &shown {
             Some(text) => eprintln!("dev-send: reply {} chars: {}", text.len(), head(text)),
@@ -510,6 +559,7 @@ pub fn start(
             Some(text) => eprintln!("dev-send: stored {} chars: {}", text.len(), head(&text)),
             None => fail("the reply was not read back from the store"),
         }
+        eprintln!("dev-send: stored-rows {}", cx.update(|cx| rows_since(&thread, &prompt, cx)));
         // Its subagents' cards, opened: what was kept of them.
         let cards = cx.update(|cx| subagent_cards(&thread, cx));
         for SubagentCard { at: (row, entry, i), .. } in cards.clone() {

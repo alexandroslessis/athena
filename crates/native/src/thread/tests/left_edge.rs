@@ -75,6 +75,7 @@ fn kind(kind: &RowKind) -> &'static str {
         RowKind::Command { .. } => "command",
         RowKind::Compaction { .. } => "compaction",
         RowKind::Skills { .. } => "skills",
+        RowKind::Background(_) => "background",
     }
 }
 
@@ -122,6 +123,18 @@ fn every_kind_of_row_starts_on_one_left_edge() {
         HistoryItem::Skills {
             names: vec!["release-notes".into()],
         },
+        HistoryItem::Background {
+            job: Arc::new(athena_tools::background_results::FinishedJob {
+                id: "proc_1".into(),
+                kind: athena_tools::background_results::JobKind::Process,
+                name: "make".into(),
+                call_id: Some("c1".into()),
+                index: 0,
+                ended_ms: NOW_MS,
+                end: athena_tools::background_results::JobEnd::Completed,
+                text: String::new(),
+            }),
+        },
     ];
     let mut rig = rig_sized("s", Some(items), PAGE, (800., 8000.), false);
     // Thinking, replies, calls of every kind, the footer with its changed files.
@@ -162,6 +175,11 @@ fn every_kind_of_row_starts_on_one_left_edge() {
         // The button's glyph, not its box.
         let copy = format!("copy-message:{key}");
         starts_at(&layout, &copy, key, -ButtonSize::Xs.inset(true));
+    }
+    for key in of(&all, "background") {
+        starts_at(&layout, &format!("job-line:{key}"), key, -BLEED);
+        starts_at(&layout, &format!("job-icon:{key}"), key, 0.);
+        starts_at(&layout, &format!("job-words:{key}"), key, NEST);
     }
     for key in of(&all, "reasoning") {
         starts_at(&layout, &format!("reasoning-icon:{key}"), key, 0.);

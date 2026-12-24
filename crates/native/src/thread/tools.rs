@@ -224,6 +224,8 @@ pub struct Subtask {
     pub count: usize,
     /// Its failed request is being tried again (CP11.14); gone when it ends.
     pub retry: Option<RequestRetry>,
+    /// It runs on after its call and its turn have ended (CP11.25): neither ends it here.
+    pub background: bool,
 }
 
 impl Subtask {
@@ -241,6 +243,7 @@ impl Subtask {
             tools: Vec::new(),
             count: 0,
             retry: None,
+            background: false,
         }
     }
 
@@ -256,7 +259,7 @@ impl Subtask {
 
     /// Its parent's turn ended without it.
     pub fn stop(&mut self) {
-        if self.status == Status::Running {
+        if self.status == Status::Running && !self.background {
             self.end("interrupted");
         }
     }
@@ -416,7 +419,16 @@ impl ToolCard {
     pub fn from_stored(name: &str, args: &Value, result: Option<&str>, is_error: bool) -> Self {
         let mut card = Self::started(name, args);
         match result {
-            Some(result) => card.finish(result, is_error),
+            Some(result) => {
+                card.finish(result, is_error);
+                // Whether they still run is not in the call's result: the log of each says it
+                // (`ChildRun::tell`). Until it is read the card is closed, as most have ended.
+                if let Detail::Delegate(tasks) = &mut card.detail {
+                    for task in tasks.iter_mut().filter(|task| task.background) {
+                        task.status = Status::Done;
+                    }
+                }
+            }
             None => {
                 card.interrupt();
                 card.subtitle = NO_RESULT.to_string();
@@ -443,6 +455,11 @@ impl ToolCard {
         if let Detail::Delegate(tasks) = &mut self.detail {
             tasks.iter_mut().for_each(Subtask::stop);
         }
+    }
+
+    /// Whether subagents of this call run on after it (CP11.25), or did.
+    pub fn sent_to_background(&self) -> bool {
+        matches!(&self.detail, Detail::Delegate(tasks) if tasks.iter().any(|t| t.background))
     }
 
     /// Whether this is a stored call that has no result: its subagents' own logs say what became
@@ -1250,6 +1267,20 @@ impl ToolCard {
             let goals = goals.join("\n\n");
             self.call = (!goals.trim().is_empty()).then(|| goals.into());
             self.detail = Detail::None;
+            return;
+        }
+        // `background: true`: they have only just started.
+        if let Some(sent) = json.and_then(|v| v.get("subagents")).and_then(Value::as_array) {
+            for (i, sent) in sent.iter().enumerate() {
+                if tasks.len() <= i {
+                    tasks.push(Subtask::new(str_of(sent, "goal").unwrap_or_default()));
+                }
+                let task = &mut tasks[i];
+                task.background = true;
+                task.id = str_of(sent, "subagent_id").map(str::to_string);
+                task.model = str_of(sent, "model").unwrap_or_default().to_string();
+                task.effort = str_of(sent, "effort").unwrap_or_default().to_string();
+            }
             return;
         }
         let results = json

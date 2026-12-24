@@ -517,11 +517,13 @@ impl UnhandledToolCalls {
 /// right after the latest tool results, wrapped in the out-of-band marker the system prompt
 /// explains. The chat shows the user's own words; the model reads the marked form. So is the
 /// queued prompt at the front of the session's queue when its Steer switch is on
-/// (`queued_steer`).
+/// (`queued_steer`), and what background work came to (`background.rs`).
 pub struct DeliverSteer {
     pub state: SharedTurnState,
     /// The session's queue; none for a subagent.
     pub(crate) queued: Option<crate::queued_steer::QueuedSteers>,
+    /// The thread whose background work may have ended (`background.rs`); none for a subagent.
+    pub(crate) background: Option<Arc<crate::session::OpenSession>>,
 }
 
 /// `text` between the markers that say the user wrote it mid-turn.
@@ -538,13 +540,23 @@ impl DeliverSteer {
         if !conversation.last().is_some_and(Message::is_tool_response) {
             return Ok(None);
         }
-        // The queued prompt's message is built first: this is the only await, so a Stop that
-        // drops the check here has taken nothing.
+        // What the awaits below bring stays where it waits until the message is made of it, so a
+        // Stop that drops the check here has taken nothing.
+        let ended = match &self.background {
+            Some(open) => crate::background::untold_now(open).await,
+            None => Vec::new(),
+        };
         let queued = match &self.queued {
             Some(queued) => queued.prepare().await.map(|prepared| (queued, prepared)),
             None => None,
         };
         let mut effects: Vec<AthenaEffect> = Vec::new();
+        // Before what the user says, which has the last word.
+        if !ended.is_empty() {
+            tracing::info!("{} background jobs ended: told after the tool batch", ended.len());
+            let note = crate::background::note(&ended, crate::background::How::Step);
+            effects.push(emit.message(note).into());
+        }
         let pending = self.state.lock().pending_steer.take();
         if let Some(text) = pending {
             tracing::info!(
@@ -626,7 +638,7 @@ async fn spill_oversized_off_worker(
 
 /// `maybe_persist_tool_result`: an oversized result goes to a file in the session's scratch
 /// directory; the model gets a preview and the path to page through it with `read_file`.
-fn spill_oversized(
+pub(crate) fn spill_oversized(
     text: &str,
     tool: &str,
     call_id: &str,
@@ -693,6 +705,17 @@ fn spill_oversized(
         path.display().to_string().replace('\\', "/"),
         preview.chars().count(),
     ))
+}
+
+/// What a result says, without what [`spill_oversized`] put in front of it: its start, when it was
+/// spilled.
+pub(crate) fn unspilled(result: &str) -> &str {
+    match result.strip_prefix("<persisted-output>") {
+        Some(spilled) => spilled
+            .split_once(" chars):\n")
+            .map_or("", |(_, preview)| preview),
+        None => result,
+    }
 }
 
 /// The session's tools behind the loop guardrails: every result is observed, repeated
@@ -1142,7 +1165,6 @@ mod tests {
             athena_tools::ClarifyOutcome::Undelivered
         }
 
-        fn process_finished(&self, _session_id: &str, _notice: athena_tools::ProcessNotice) {}
     }
 
     /// Calls `name` through `GuardedTools` over a canned provider; returns the session's tools.

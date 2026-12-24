@@ -274,8 +274,9 @@ The agent can start a command that goes on after its step: a server, a watcher, 
   long it has run, and **Stop** under it. A click on the card's top line closes it, and opens it
   again. When the command ends, the card says its exit code (when it failed) and how long it ran,
   or **Stopped**.
-- **The line above the message box** counts the ones still running ("2 running in background").
-  Click it for each one's command and time, **Stop**, and an arrow that takes you to its card.
+- **The line above the message box** counts the ones still running ("2 running in background"),
+  background subagents too. Click it for each one's command or task and its time, **Stop**, and an
+  arrow that takes you to its card.
 - **Stop** ends the command and everything it started. So does deleting the thread or moving it to
   another folder.
 - **Closing Athena** ends them all, without asking. When you open the thread again, the card shows
@@ -285,6 +286,9 @@ A check of such a command by the agent (waiting for it, reading its output) show
 card too. Athena keeps the newest lines of the output (about 8 KB on the card), so a very chatty
 command does not fill the memory. A command a subagent starts ends when the subagent does, and is
 not listed.
+
+The agent can ask to be told when a command ends: see
+[When background work ends](#when-background-work-ends).
 
 ### Subagents
 
@@ -320,6 +324,30 @@ shows. The agent then picks by itself, from the models of all your endpoints, or
 
 The agent itself is given only the answers. Of a very long run the newest 200 steps are kept, and
 long tool output is shortened.
+
+**In the background.** For long work the agent can start subagents and go on without waiting for
+them ("look into this in the background"). They have the same cards, questions and approvals, and
+run on when the agent's turn is over. The line above the message box lists them next to the
+commands. **Stop** in the message box ends the agent's turn, not them: use **Stop** on their card or
+in that line. While one runs, a message from before it started cannot be retried or edited, and the
+branch of its folder cannot be switched. Deleting
+the thread, moving it to another folder or closing Athena ends them.
+
+### When background work ends
+
+The agent is told what a background subagent answered, and how a command ended that it asked to hear
+of, with its last output. The conversation shows a line for each, such as **Background task
+finished: Find where the parser reads a frame**; click it to go to the card.
+
+- **While the agent works** it is told at its next step.
+- **When it is not working** it is woken: a turn starts by itself, one for all that ended together.
+  Such a turn has no **Retry**, as it has no message of yours. To have the agent told with your next
+  message instead, turn off **Settings ▸ General ▸ Wake the agent when background work finishes**.
+- It is not woken for work you stopped, nor after you pressed **Stop** in the message box, until you
+  write again. After a turn that failed, only work that ends later wakes it. And it is woken at most five times in a row without a message from you; the thread
+  then says that a result waits.
+- **Nothing is lost** when you close the thread or Athena. What ended goes with your next message,
+  also what was still running and ended with Athena.
 
 ### Edit a sent message
 

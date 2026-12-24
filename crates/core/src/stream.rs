@@ -1,9 +1,11 @@
 //! A running turn's progress as [`CoreEvent`]s: the reply and reasoning as they stream, each tool
 //! call's start, progress and result, the skills whose text came into the conversation (with the
-//! user's message or a `skill_view`, [`crate::loaded`]), and the status lines (compression, the
-//! quota notice, the runtime's own notices such as a fallback or a taint warning).
+//! user's message or a `skill_view`, [`crate::loaded`]), what background work came to, and the
+//! status lines (compression, the quota notice, the runtime's own notices such as a fallback or a
+//! taint warning).
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use athena_agent::events::AgentEvent;
 use athena_llm::conversation::message::MessageContent;
@@ -128,6 +130,14 @@ impl TurnStream {
 
     fn message(&mut self, message: &athena_llm::conversation::message::Message) -> Vec<CoreEvent> {
         let id = self.session_id.clone();
+        // Not the user's words, and not theirs to see as a message.
+        if let Some(jobs) = athena_runtime::background::jobs(message) {
+            return vec![CoreEvent::BackgroundDelivered {
+                session_id: id,
+                jobs: Arc::new(jobs),
+                starts_turn: athena_agent::operation::starts_turn(message),
+            }];
+        }
         let session_id = || id.clone();
         let mut events = Vec::new();
         // The user's message as it joins the conversation: what it attaches and names.

@@ -15,6 +15,13 @@
 //! window, prompt and compaction summaries. The user is asked first, unless Settings, YOLO or a
 //! front end without the panel says otherwise ([`Delegator::choose`]); what was picked is looked up
 //! after the answer, and one that cannot run stops the whole call before anything started.
+//!
+//! **In the background** (CP11.25, [`Delegator::detach`]): with `background: true` the call returns
+//! at once and the children go on by themselves, also after the turn. Each has its own stop: the turn's
+//! Stop does not reach it. What they do goes to the front end through the bridge
+//! (`UserBridge::background_event`), what they came to waits for the agent (`background.rs`). Only
+//! for a front end that can show and stop them ([`Delegator::detaches`]); else the call waits as
+//! without it, and says so.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -32,9 +39,9 @@ use athena_llm::conversation::message::{Message, MessageContent};
 use athena_llm::model::ModelConfig;
 use athena_store::Store;
 use athena_tools::{
-    ApprovalMode, Asker, ClarifyOutcome, ClarifyRequest, ProcessNotice, PythonActivation,
-    SessionTools, UserBridge,
+    ApprovalMode, Asker, ClarifyOutcome, ClarifyRequest, PythonActivation, SessionTools, UserBridge,
     approval::{ApprovalChoice, CommandApproval},
+    background_results::{BackgroundResults, FinishedJob, JobEnd, JobKind, job_name},
     checkpoints::edits::EditOrigin,
     model_choice::{ModelTask, ModelsOutcome, ModelsRequest},
 };
@@ -55,6 +62,12 @@ const DECLINED: &str = "The user chose not to start these subagents; nothing was
 /// What it reads when the turn was stopped while the panel waited, if it reads anything: Stop is
 /// not an answer about the subagents, so a later turn may start them.
 const STOPPED: &str = "The turn was stopped before any of these subagents was started.";
+/// What the agent reads of a background subagent that ran when Athena, or its thread, was closed.
+const CLOSED: &str = "Athena was closed while it ran, which ended it. What it did until then is not told here: check that before you start it again.";
+/// What the call that started background subagents answers beside their ids.
+const DETACHED: &str = "They run in the background. You are told when each ends, with its summary: at your next step while you work, else in a message of its own. Don't wait or poll for them, and don't do their work yourself: go on with something else, or end your turn.";
+/// What `background: true` answers where nothing can run on after the call.
+const JOINED: &str = "Background subagents are not available here, so this call waited for them: these are their results.";
 /// `DELEGATE_BLOCKED_TOOLS` that exist here.
 pub const BLOCKED_TOOLS: &[&str] = &["delegate_task", "memory"];
 
@@ -103,6 +116,8 @@ pub struct Delegator {
     pub disabled: Arc<std::collections::HashSet<String>>,
     /// The turn's budget knobs: how many children, their iteration budget, retry caps.
     pub budget: crate::budget::BudgetKnobs,
+    /// The front end can show and stop subagents that run on after their turn (`background: true`).
+    pub detaches: bool,
     /// The parent is a deferred session (Phase 11): the children have no `skill_manage` either
     /// (the background review saves skills), and otherwise the whole small set, no `tool_search`.
     pub no_skill_manage: bool,
@@ -257,9 +272,6 @@ impl UserBridge for ChildBridge {
         self.parent.clarify(&self.session_id, request).await
     }
 
-    /// A child's background processes end with it; nobody is told.
-    fn process_finished(&self, _session_id: &str, _notice: ProcessNotice) {}
-
     async fn approve_command(
         &self,
         _session_id: &str,
@@ -283,8 +295,54 @@ async fn blocking<T: Send + 'static>(
         .unwrap_or_else(|e| Err(format!("Looking up the models failed: {e}.")))
 }
 
+fn new_subagent_id(index: usize) -> String {
+    let unique = uuid::Uuid::new_v4().simple().to_string();
+    format!("sa-{index}-{}", &unique[..8])
+}
+
+/// A background child as the agent is told of its end; `result` is `run_child`'s.
+fn finished_job(
+    subagent_id: &str,
+    index: usize,
+    goal: &str,
+    request_id: &str,
+    result: &Value,
+) -> FinishedJob {
+    let said = |key: &str| {
+        let text = result[key].as_str().unwrap_or_default().trim();
+        (!text.is_empty()).then(|| text.to_string())
+    };
+    let (end, text) = match result["status"].as_str() {
+        Some("completed") => (JobEnd::Completed, said("summary").unwrap_or_default()),
+        Some("interrupted") => {
+            let so_far = said("summary").map(|text| format!("\nIts last words:\n{text}"));
+            let text = format!("The user stopped it.{}", so_far.unwrap_or_default());
+            (JobEnd::Stopped, text)
+        }
+        _ => {
+            let error = said("error").unwrap_or_else(|| "It ended without an answer.".into());
+            (JobEnd::Failed, error)
+        }
+    };
+    let cut = match result["truncated"] == true {
+        true => "\n(It was at its limit of steps; the work may not be complete.)",
+        false => "",
+    };
+    FinishedJob {
+        id: subagent_id.to_string(),
+        kind: JobKind::Subagent,
+        name: job_name(goal),
+        call_id: Some(request_id.to_string()),
+        index,
+        ended_ms: subagent_log::now_ms() as i64,
+        end,
+        text: format!("{text}{cut}"),
+    }
+}
+
 /// One task of a batch, as `run_child` takes it.
 struct ChildTask<'a> {
+    subagent_id: String,
     index: usize,
     task_count: usize,
     goal: &'a str,
@@ -295,6 +353,8 @@ struct ChildTask<'a> {
     logged: bool,
     /// The message the child works for, for the files it writes; none for a `/bg`.
     origin: Option<EditOrigin>,
+    /// It outlives the turn that started it.
+    background: bool,
 }
 
 /// `base` with `extra`'s fields over it (a subagent event's payload).
@@ -563,10 +623,11 @@ fn capped(summary: &str) -> String {
 
 impl Delegator {
     /// `delegate_task`: validates the tasks, runs one child per task in parallel, and returns
-    /// `{"results": [...], "total_duration_seconds"}`.
+    /// `{"results": [...], "total_duration_seconds"}`; with `background: true`, what
+    /// [`Self::detach`] says.
     /// `origin`: the call, for the log of the files the children write.
     pub async fn delegate(
-        &self,
+        self: &Arc<Self>,
         args: &Value,
         request_id: &str,
         origin: Option<EditOrigin>,
@@ -593,6 +654,26 @@ impl Delegator {
                 self.budget.delegate_max_children
             )});
         }
+        let wanted = args.get("background").and_then(Value::as_bool) == Some(true);
+        let background = wanted && self.detaches;
+        // Taken before the user is asked, and given back should they decline.
+        let places = match background {
+            false => Vec::new(),
+            true => {
+                let (session, max) = (
+                    self.parent.record.lock().id.clone(),
+                    self.budget.delegate_max_children,
+                );
+                match self.subagents.take_places(&session, request_id, tasks.len(), max) {
+                    Ok(places) => places,
+                    Err(running) => {
+                        return json!({"success": false, "error": format!(
+                            "{running} subagents still run in the background: at most {max} may at once. Wait for their results (you are told when each ends), or start fewer."
+                        )});
+                    }
+                }
+            }
+        };
         let mut specs = Vec::new();
         for (index, task) in tasks.iter().enumerate() {
             let goal = task
@@ -613,6 +694,9 @@ impl Delegator {
             Ok(models) => models,
             Err(refused) => return json!({"success": false, "error": refused}),
         };
+        if background {
+            return self.detach(specs, models, places, request_id, origin);
+        }
         let started = Instant::now();
         // One batch: the page groups its children by this id.
         let delegation_id = format!("dg-{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
@@ -622,6 +706,7 @@ impl Delegator {
             let origin = origin.clone();
             async move {
                 let task = ChildTask {
+                    subagent_id: new_subagent_id(index),
                     index,
                     task_count,
                     goal: &goal,
@@ -630,6 +715,7 @@ impl Delegator {
                     delegation_id,
                     logged: true,
                     origin,
+                    background: false,
                 };
                 self.run_child(task, request_id, emit).await
             }
@@ -640,10 +726,59 @@ impl Delegator {
             futures::future::join_all(runs),
         )
         .await;
-        json!({
+        let mut value = json!({
             "results": results,
             "total_duration_seconds": (started.elapsed().as_secs_f64() * 100.0).round() / 100.0,
-        })
+        });
+        if wanted {
+            value["note"] = json!(JOINED);
+        }
+        value
+    }
+
+    /// Starts one child per task on its own and returns at once:
+    /// `{"background": true, "subagents": [{"task_index", "subagent_id", "goal", ...}], "note"}`.
+    /// Nothing awaits in here: a Stop that drops the call has started either none of them or all,
+    /// and those it started are listed with a Stop of their own.
+    fn detach(
+        self: &Arc<Self>,
+        specs: Vec<(usize, String, Option<String>)>,
+        models: Vec<ChildModel>,
+        places: Vec<crate::subagents::Place>,
+        request_id: &str,
+        origin: Option<EditOrigin>,
+    ) -> Value {
+        let delegation_id = format!("dg-{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
+        let task_count = specs.len();
+        let mut started = Vec::new();
+        for (((index, goal, context), model), place) in specs.into_iter().zip(models).zip(places) {
+            let subagent_id = new_subagent_id(index);
+            started.push(json!({
+                "task_index": index,
+                "subagent_id": subagent_id,
+                "goal": goal,
+                "model": model.pick.model,
+                "effort": model.pick.effort,
+                "status": "running",
+            }));
+            let child = Detached {
+                delegator: self.clone(),
+                subagent_id,
+                index,
+                task_count,
+                goal,
+                context,
+                delegation_id: delegation_id.clone(),
+                request_id: request_id.to_string(),
+                origin: origin.clone(),
+            };
+            // Counted for the thread, as the children of a joined call are.
+            athena_llm::observer::spawn_with_purpose(
+                athena_llm::observer::Purpose::Delegate,
+                child.run(model, place),
+            );
+        }
+        json!({"background": true, "subagents": started, "note": DETACHED})
     }
 
     /// The `/bg`: one subagent on `goal`, outside any turn (`task_id` names it). Returns
@@ -657,6 +792,7 @@ impl Delegator {
             Err(error) => return json!({"status": "failed", "error": error}),
         };
         let task = ChildTask {
+            subagent_id: new_subagent_id(0),
             index: 0,
             task_count: 1,
             goal,
@@ -665,6 +801,7 @@ impl Delegator {
             delegation_id: task_id,
             logged: false,
             origin: None,
+            background: true,
         };
         self.run_child(task, task_id, emit).await
     }
@@ -765,6 +902,7 @@ impl Delegator {
         parent_emit: &Emitter,
     ) -> Value {
         let ChildTask {
+            subagent_id,
             index,
             task_count,
             goal,
@@ -773,13 +911,10 @@ impl Delegator {
             delegation_id,
             logged,
             origin,
+            background,
         } = task;
         let pick = &model.pick;
         let started = Instant::now();
-        let subagent_id = format!(
-            "sa-{index}-{}",
-            &uuid::Uuid::new_v4().simple().to_string()[..8]
-        );
         let parent_id = self.parent.record.lock().id.clone();
         let workspace = self.parent.tools.cwd();
         let scratch = self
@@ -797,6 +932,7 @@ impl Delegator {
                 index,
                 of: task_count,
                 goal: goal.to_string(),
+                background,
             },
         };
         // The thread's permission mode holds for its subagents, also when it changes while they
@@ -820,6 +956,9 @@ impl Delegator {
         // A child is as careful as its parent; what it reads on its own is reported back below.
         let inherited = self.parent.tools.taint();
         tools.inherit_taint(&inherited);
+        if background {
+            tools.taints_at_once(self.parent.tools.clone());
+        }
         let mut record = self.parent.record.lock().clone();
         record.provider.clone_from(&pick.provider);
         record.model.clone_from(&pick.model);
@@ -857,6 +996,7 @@ impl Delegator {
                 goal: goal.to_string(),
                 model: pick.model.clone(),
                 effort: pick.effort.clone(),
+                background,
                 started_ms: subagent_log::now_ms(),
                 ..SubagentLog::default()
             }))
@@ -871,12 +1011,14 @@ impl Delegator {
             cancel: cancel.clone(),
             state: state.clone(),
             log: log.clone(),
+            background: background && logged,
         });
         let base = json!({
             "goal": goal, "task_count": task_count, "task_index": index,
             "subagent_id": subagent_id, "parent_id": null, "delegation_id": delegation_id,
             "depth": 1, "model": pick.model, "provider": pick.provider, "effort": pick.effort,
             "tool_call_id": logged.then_some(request_id),
+            "background": background,
         });
         parent_emit.emit(AgentEvent::Subagent {
             kind: "subagent.start",
@@ -939,6 +1081,7 @@ impl Delegator {
             steer: Some(ops::DeliverSteer {
                 state: state.clone(),
                 queued: None,
+                background: None,
             }),
             length: ops::LengthContinuation::new(state.clone(), &self.budget),
             empty: ops::EmptyResponseRecovery {
@@ -1072,6 +1215,113 @@ impl Delegator {
             "truncated": exit_reason == "max_iterations",
             "tool_trace": tool_trace,
         })
+    }
+}
+
+/// A child that runs on after the call that started it, on a task of its own.
+struct Detached {
+    delegator: Arc<Delegator>,
+    subagent_id: String,
+    index: usize,
+    task_count: usize,
+    goal: String,
+    context: Option<String>,
+    delegation_id: String,
+    request_id: String,
+    origin: Option<EditOrigin>,
+}
+
+impl Detached {
+    /// Runs the child to its end, tells the front end what it does, and leaves what it came to for
+    /// the agent. `place`: its place among the thread's background children, with its stop.
+    async fn run(self, model: ChildModel, place: crate::subagents::Place) {
+        let session = self.delegator.parent.record.lock().id.clone();
+        let bridge = self.delegator.bridge.clone();
+        let results = self.delegator.parent.tools.background_results().cloned();
+        // Noted before its first request: from here on a closed app is told to the agent.
+        let running = match results {
+            Some(results) => self.begin(results).await,
+            None => None,
+        };
+        let (events_tx, mut events_rx) = mpsc::unbounded_channel();
+        let emit = Emitter::new(events_tx, place.cancel.clone());
+        let forward = tokio::spawn({
+            let (bridge, session) = (bridge.clone(), session.clone());
+            async move {
+                while let Some(event) = events_rx.recv().await {
+                    bridge.background_event(&session, event);
+                }
+            }
+        });
+        let task = ChildTask {
+            subagent_id: self.subagent_id.clone(),
+            index: self.index,
+            task_count: self.task_count,
+            goal: &self.goal,
+            context: self.context.as_deref(),
+            model,
+            delegation_id: &self.delegation_id,
+            logged: true,
+            origin: self.origin.clone(),
+            background: true,
+        };
+        let run = self.delegator.run_child(task, &self.request_id, &emit);
+        let ran = futures::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(run)).await;
+        let result = ran.unwrap_or_else(|_| {
+            // Nothing else reports the end of a child that crashed: its card would run for good.
+            let error = "The subagent stopped on an internal error (details in the log).";
+            tracing::error!("subagent {} of {session} crashed", self.subagent_id);
+            emit.emit(AgentEvent::Subagent {
+                kind: "subagent.complete",
+                payload: json!({
+                    "goal": self.goal, "task_count": self.task_count, "task_index": self.index,
+                    "subagent_id": self.subagent_id, "delegation_id": self.delegation_id,
+                    "tool_call_id": self.request_id, "background": true,
+                    "status": "failed", "summary": error,
+                }),
+            });
+            json!({"status": "failed", "error": error})
+        });
+        // Its card has ended before anyone hears of the result.
+        drop(emit);
+        let _ = forward.await;
+        let Some(running) = running else {
+            return;
+        };
+        let job = finished_job(
+            &self.subagent_id,
+            self.index,
+            &self.goal,
+            &self.request_id,
+            &result,
+        );
+        let ended = job.clone();
+        let waits = tokio::task::spawn_blocking(move || running.finish(&ended)).await;
+        // Free again before the agent may start the next one.
+        drop(place);
+        if waits.unwrap_or(false) {
+            bridge.background_finished(&session, &job);
+        }
+    }
+
+    async fn begin(
+        &self,
+        results: Arc<BackgroundResults>,
+    ) -> Option<athena_tools::background_results::RunningJob> {
+        let closed = FinishedJob {
+            end: JobEnd::Closed,
+            text: CLOSED.to_string(),
+            ..finished_job(
+                &self.subagent_id,
+                self.index,
+                &self.goal,
+                &self.request_id,
+                &Value::Null,
+            )
+        };
+        tokio::task::spawn_blocking(move || results.begin(&closed))
+            .await
+            .ok()
     }
 }
 

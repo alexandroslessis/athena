@@ -3,6 +3,7 @@
 
 mod adapt;
 pub mod agent_loop;
+pub mod background;
 pub mod budget;
 pub mod child_models;
 mod commands;
@@ -64,7 +65,7 @@ use tokio_util::sync::CancellationToken;
 pub use adapt::AdaptOutcome;
 pub use curator::{CuratorModel, CuratorOutcome};
 pub use athena_tools::{
-    ClarifyAnswer, ClarifyOutcome, ClarifyQuestion, ClarifyRequest, ClarifyResponse, ProcessNotice,
+    ClarifyAnswer, ClarifyOutcome, ClarifyQuestion, ClarifyRequest, ClarifyResponse,
     ProcessSnapshot, ProcessState,
 };
 /// The operation note on a command report (`/rollback`, `/diff`) in the chat.
@@ -144,6 +145,20 @@ pub struct TurnOptions {
     /// The turn's front end can ask the user which models its subagents run on
     /// (`UserBridge::choose_models`); it still asks only when Settings and the mode say so.
     pub asks_child_models: bool,
+    /// The turn's front end shows and stops subagents that run on after the turn: `delegate_task`
+    /// takes `background: true`. Without it such a call waits for them, as any other.
+    pub background_subagents: bool,
+}
+
+/// What a turn starts with.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Start<'a> {
+    /// The user's message.
+    Prompt(&'a str),
+    /// Nothing new: the failed turn goes on.
+    Again,
+    /// What background work came to.
+    Wake,
 }
 
 /// A model for a side job, on its own provider.
@@ -1150,6 +1165,10 @@ impl Runtime {
                     .any(|c| matches!(c, MessageContent::Text(_)))
             })
             .count();
+        let tools = tools.with_results(athena_tools::background_results::BackgroundResults::new(
+            &self.config.data_dir,
+            session_id,
+        ));
         let open = OpenSession::new(record, conversation, Arc::new(tools));
         // The actor starts only for a session the store has (an unknown id asked for its
         // messages must not leave a thread behind).
@@ -1222,14 +1241,21 @@ impl Runtime {
         // them while it appends would leave a mix of both.
         let _lock = turnlock::TurnLock::acquire(&self.config.data_dir, session_id)?;
         self.reload_if_stale(&open, session_id);
-        let (conversation, signal) = {
+        let (conversation, signal, untold) = {
             let mut conversation = open.conversation.lock();
             let signal = signals::rewind_signal(conversation.messages(), keep, via, |m| {
                 m.metadata.operation_note(COMMAND_NOTE, "command").is_some()
             });
+            let before = conversation.to_vec();
             compress::cut(&mut conversation, keep);
-            (conversation.clone(), signal)
+            let untold = background::dropped(&before, &conversation.to_vec());
+            (conversation.clone(), signal, untold)
         };
+        // What the dropped messages told of background work that stays is told again (should the
+        // cut be undone, the conversation says that it was told).
+        if let Some(results) = open.tools.background_results() {
+            results.put_back(&untold);
+        }
         *open.context.lock() = None;
         self.store
             .replace_messages(session_id, conversation.messages())?;
@@ -1390,7 +1416,29 @@ impl Runtime {
         options: TurnOptions,
         text: &str,
     ) -> Result<Turn> {
-        self.begin_turn(session_id, provider, options, Some(text), Vec::new(), None)
+        self.begin_turn(session_id, provider, options, Start::Prompt(text), Vec::new(), None)
+    }
+
+    /// Starts a turn with what background work came to, for an agent that is idle (`background.rs`).
+    /// [`background::NotWoken`] (`downcast_ref`) when there is no reason to, seen while the session
+    /// is held: a turn that ran meanwhile may have told the agent.
+    pub fn wake(
+        &self,
+        session_id: &str,
+        provider: &ProviderConfig,
+        options: TurnOptions,
+    ) -> Result<Turn> {
+        self.begin_turn(session_id, provider, options, Start::Wake, Vec::new(), None)
+    }
+
+    /// Whether [`Self::wake`] would start a turn now: the results it would tell of. Blocking.
+    pub fn would_wake(
+        &self,
+        session_id: &str,
+    ) -> Result<Result<Vec<athena_tools::background_results::FinishedJob>, background::NotWoken>>
+    {
+        let open = self.open_fresh(session_id)?;
+        Ok(background::wake(&open))
     }
 
     /// [`Self::start_turn`] whose first step is a tool call made for the user (the scripted
@@ -1411,7 +1459,7 @@ impl Runtime {
             session_id,
             provider,
             options,
-            Some(text),
+            Start::Prompt(text),
             Vec::new(),
             Some(call),
         )
@@ -1426,7 +1474,7 @@ impl Runtime {
         text: &str,
         images: Vec<Vec<u8>>,
     ) -> Result<Turn> {
-        self.begin_turn(session_id, provider, options, Some(text), images, None)
+        self.begin_turn(session_id, provider, options, Start::Prompt(text), images, None)
     }
 
     /// The `/retry`: drops the provider error that ended the last turn and runs the agent
@@ -1437,7 +1485,7 @@ impl Runtime {
         provider: &ProviderConfig,
         options: TurnOptions,
     ) -> Result<Turn> {
-        self.begin_turn(session_id, provider, options, None, Vec::new(), None)
+        self.begin_turn(session_id, provider, options, Start::Again, Vec::new(), None)
     }
 
     fn begin_turn(
@@ -1445,10 +1493,14 @@ impl Runtime {
         session_id: &str,
         provider: &ProviderConfig,
         options: TurnOptions,
-        text: Option<&str>,
+        start: Start<'_>,
         images: Vec<Vec<u8>>,
         prelude: Option<rmcp::model::CallToolRequestParams>,
     ) -> Result<Turn> {
+        let text = match start {
+            Start::Prompt(text) => Some(text),
+            Start::Again | Start::Wake => None,
+        };
         // The session's review route, should its review run once it goes quiet.
         let review_route = options.clone();
         let TurnOptions {
@@ -1458,6 +1510,7 @@ impl Runtime {
             aux,
             fallback,
             asks_child_models,
+            background_subagents,
         } = options;
         let effort_params = effort
             .as_deref()
@@ -1492,11 +1545,16 @@ impl Runtime {
                 anyhow::anyhow!("a turn is already running in this session")
             })?;
         run.hold(turnlock::TurnLock::acquire(&self.config.data_dir, session_id)?);
+        // Another process may have added to the conversation since it was loaded.
+        self.reload_if_stale(&open, session_id);
+        // Asked while the session is held: no other turn can tell the agent the same.
+        let woken = match start {
+            Start::Wake => background::wake(&open)?,
+            _ => Vec::new(),
+        };
         // Activity: no review timer while the turn runs (its end arms one again).
         self.scheduler
             .turn_started(session_id, provider, &review_route);
-        // Another process may have added to the conversation since it was loaded.
-        self.reload_if_stale(&open, session_id);
         let model = open.record.lock().model.clone();
         // The budget knobs, read once: everything this turn builds takes them from this copy.
         let budget = self.budget();
@@ -1617,6 +1675,10 @@ impl Runtime {
             && (retrieve || pack_target.is_some());
         let index_for_turn = self.index.clone().filter(|_| inject && retrieve);
         let pack_cache = self.config.data_dir.join("cache").join("context-pack");
+        // Another process may have left results since this one last looked (`background.rs`).
+        if let Some(results) = open.tools.background_results() {
+            results.look_again();
+        }
         // A message with `@url:` references or images is added once its pages are fetched and
         // its images prepared, in the turn's task (that can take seconds).
         let deferred = text
@@ -1644,9 +1706,18 @@ impl Runtime {
             }
             Some(text) => user_message(&open, &roots, text, context_length, &Default::default(), &[])
                 .and_then(|user| {
+                    // What background work came to since the last turn, right before the message.
+                    let ended = background::untold_in(&open);
+                    let note = (!ended.is_empty())
+                        .then(|| background::note(&ended, background::How::Start));
+                    let mut events = Vec::new();
+                    if let Some(note) = note {
+                        runtime.append(note.clone())?;
+                        events.push(AgentEvent::Message(note));
+                    }
                     runtime.append(user.clone())?;
                     signal_message_id = user.id.clone();
-                    let mut events = vec![AgentEvent::Message(user)];
+                    events.push(AgentEvent::Message(user));
                     // A scripted first step: the assistant's tool call, which the turn's tool
                     // step runs before any model call.
                     if let Some(call) = prelude {
@@ -1660,6 +1731,12 @@ impl Runtime {
                     }
                     Ok(events)
                 }),
+            None if start == Start::Wake => {
+                let note = background::note(&woken, background::How::Wake);
+                runtime
+                    .append(note.clone())
+                    .map(|()| vec![AgentEvent::Message(note)])
+            }
             None => runtime
                 .drop_trailing_errors()
                 .and_then(|conversation| conversation.context("there is no failed turn to retry"))
@@ -1682,6 +1759,7 @@ impl Runtime {
             },
             aux.clone(),
             asks_child_models,
+            background_subagents,
             budget,
         );
         let self_mcp = self.mcp.clone();
@@ -1825,12 +1903,27 @@ impl Runtime {
                     }
                     _ => block,
                 };
+                // As on the synchronous path: what background work came to, right before the
+                // message. Looked up last, so that what ended while it was prepared is told too.
+                let ended = match &built {
+                    Ok(_) => background::untold_now(&runtime.session).await,
+                    Err(_) => Vec::new(),
+                };
+                let note = (!ended.is_empty())
+                    .then(|| background::note(&ended, background::How::Start));
                 let added = built
                     .map(|user| match &block {
                         Some(block) => block.attach(user),
                         None => user,
                     })
-                    .and_then(|user| runtime.append(user.clone()).map(|()| user));
+                    .and_then(|user| {
+                        if let Some(note) = note {
+                            runtime.append(note.clone())?;
+                            let _ = events_tx.send(RuntimeEvent::Agent(AgentEvent::Message(note)));
+                        }
+                        runtime.append(user.clone())?;
+                        Ok(user)
+                    });
                 match added {
                     Ok(user) if !turn_cancel.is_cancelled() => {
                         signal_message_id = user.id.clone();
@@ -1918,6 +2011,7 @@ impl Runtime {
                 steer: Some(ops::DeliverSteer {
                     state: state.clone(),
                     queued: Some(queued),
+                    background: Some(runtime.session.clone()),
                 }),
                 length: ops::LengthContinuation::new(state.clone(), &budget),
                 empty: ops::EmptyResponseRecovery {
@@ -1947,6 +2041,10 @@ impl Runtime {
             // The turn boundary: everything it queued is committed while it still holds the
             // session, before anything else sees that it ended.
             let saved = flush_turn(&runtime.store, &session_id).await;
+            if saved.is_ok() {
+                // What background work came to is in the conversation for good.
+                background::clear(&runtime.session).await;
+            }
             // Read while the turn still holds the session, so the next one can't add to it yet.
             let signal_answer =
                 signals::final_answer(runtime.session.conversation.lock().messages());
@@ -2593,6 +2691,7 @@ impl Runtime {
         turn: child_models::TurnModel,
         aux: AuxModels,
         asks: bool,
+        detaches: bool,
         budget: budget::BudgetKnobs,
     ) -> Arc<delegate::Delegator> {
         Arc::new(delegate::Delegator {
@@ -2614,6 +2713,7 @@ impl Runtime {
             subagents: self.subagents.clone(),
             disabled: Arc::new(self.disabled_tools.lock().clone()),
             budget,
+            detaches,
             no_skill_manage: deferred::is_deferred_session(&open.record.lock().system_prompt),
         })
     }
@@ -2652,6 +2752,7 @@ impl Runtime {
                 summarizer,
             },
             options.aux,
+            false,
             false,
             budget,
         );
@@ -2799,13 +2900,20 @@ impl Runtime {
     /// Removes the subagents' logs and the background processes' records of calls the session's
     /// `stored` conversation no longer has: a cut took them, and it will not be undone. Blocking.
     pub fn prune_call_files(&self, session_id: &str, stored: &[Message]) {
+        let calls = call_ids(stored);
+        // A background subagent of such a call has nobody to work for any more.
+        self.subagents
+            .stop_background(session_id, |call| !calls.contains(call));
         subagent_log::prune(&self.config.data_dir, session_id, stored);
-        athena_tools::process_records::prune(&self.config.data_dir, session_id, &call_ids(stored));
+        athena_tools::process_records::prune(&self.config.data_dir, session_id, &calls);
+        athena_tools::background_results::prune(&self.config.data_dir, session_id, &calls);
     }
 
     /// Gives a branch the subagents' logs and the processes' records of the calls in its
-    /// conversation (a process still running stays with its thread). Blocking.
+    /// conversation, and the results of their background work that it does not tell (what still
+    /// runs stays with its thread). Blocking.
     pub fn copy_call_files(&self, from: &str, to: &str, conversation: &[Message]) {
+        self.copy_results(from, to, conversation);
         subagent_log::copy(&self.config.data_dir, from, to, conversation);
         let running = self
             .loaded(from)
@@ -2822,6 +2930,22 @@ impl Runtime {
             &call_ids(conversation),
             &running,
         );
+    }
+
+    /// Lets what the background work of `conversation`'s calls came to wait in the branch `to` too:
+    /// what waits in `from`, and what `from` was told after the branch's last message.
+    fn copy_results(&self, from: &str, to: &str, conversation: &[Message]) {
+        let Ok(parent) = self.open(from) else {
+            return;
+        };
+        let mut jobs = background::dropped(&parent.conversation.lock().to_vec(), conversation);
+        let branch: Vec<Arc<Message>> = conversation.iter().cloned().map(Arc::new).collect();
+        if let Some(results) = parent.tools.background_results() {
+            let waiting = background::untold(results, &branch);
+            jobs.extend(waiting.into_iter().filter(|job| job.call_id.is_some()));
+        }
+        athena_tools::background_results::BackgroundResults::new(&self.config.data_dir, to)
+            .put_back(&jobs);
     }
 
     /// The `/steer`: a message for the running turn, delivered to the model right after its
@@ -2889,8 +3013,26 @@ impl Runtime {
             Ok(None) => return Ok(()),
             Err(session_actor::Busy) => anyhow::bail!("a turn is running in this session"),
         };
+        self.end_background(session_id, &open).await;
         open.tools.shutdown().await;
         Ok(())
+    }
+
+    /// Ends the background subagents of a session that is closed, and waits a moment for them. Their
+    /// results say that they were cut off (`BackgroundResults::close`, before they are stopped).
+    async fn end_background(&self, session_id: &str, open: &OpenSession) {
+        if let Some(results) = open.tools.background_results() {
+            results.close();
+        }
+        self.subagents.stop_background(session_id, |_| true);
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !self.subagents.background_calls(session_id).is_empty() {
+            if std::time::Instant::now() > until {
+                tracing::warn!("{session_id}: a background subagent is still ending");
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
     }
 
     /// Stops the session's shell and background processes and forgets its in-memory state. A
@@ -2908,6 +3050,7 @@ impl Runtime {
         handle.cancel();
         let open = handle.detach(false).ok().and_then(Result::ok).flatten();
         if let Some(open) = open {
+            self.end_background(session_id, &open).await;
             open.tools.shutdown().await;
         }
     }
@@ -2966,6 +3109,7 @@ impl Runtime {
             athena_tools::taint::forget(&data_dir, &id);
             subagent_log::forget(&data_dir, &id);
             athena_tools::process_records::forget(&data_dir, &id);
+            athena_tools::background_results::forget(&data_dir, &id);
             checkpoints.forget_writes(&id);
             Ok::<(), anyhow::Error>(())
         })
@@ -3058,12 +3202,7 @@ struct Attachment {
 
 /// The ids of the tool calls in a conversation.
 fn call_ids(messages: &[Message]) -> std::collections::HashSet<String> {
-    messages
-        .iter()
-        .flat_map(|m| &m.content)
-        .filter_map(MessageContent::as_tool_request)
-        .map(|request| request.id.clone())
-        .collect()
+    background::call_ids(messages)
 }
 
 /// Whether `text` names a file or folder with an `@` reference.

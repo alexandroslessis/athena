@@ -347,7 +347,7 @@ impl Asks {
     ///
     /// A request opens; `Settled` closes it (answered here or elsewhere, the turn was stopped, the
     /// runtime's time ran out); a turn that ended or went idle leaves no question open (the
-    /// runtime cannot be waiting for one).
+    /// runtime cannot be waiting for one) but those of its background subagents, which run on.
     pub fn on_event(&mut self, event: &CoreEvent) -> bool {
         if let Some(request) = Request::from_event(event) {
             return self.push(request);
@@ -355,7 +355,11 @@ impl Asks {
         match event {
             CoreEvent::Settled { prompt_id, .. } => self.remove(prompt_id),
             CoreEvent::TurnEnded { session_id, .. } | CoreEvent::Idle { session_id } => {
-                self.clear_session(session_id)
+                let before = self.list.len();
+                self.list.retain(|r| {
+                    r.session != *session_id || r.asker.as_ref().is_some_and(|a| a.background)
+                });
+                self.list.len() != before
             }
             _ => false,
         }
@@ -782,6 +786,7 @@ mod tests {
             index: 1,
             of: 2,
             goal: "SECRET goal".into(),
+            background: false,
         };
         let of_child = |event: CoreEvent| Request {
             asker: Some(asker.clone()),
@@ -833,6 +838,31 @@ mod tests {
         asks.on_event(&clarify("p2", "s2"));
         assert!(asks.on_event(&CoreEvent::Idle { session_id: "s1".into() }));
         assert!(!asks.waiting("s1") && asks.waiting("s2"));
+    }
+
+    /// CP11.25: a background subagent asks on after the turn, also one that was stopped.
+    #[test]
+    fn a_background_subagents_request_outlives_the_turn() {
+        let mut asks = Asks::default();
+        for (id, background) in [("p1", false), ("p2", true)] {
+            let mut event = clarify(id, "s1");
+            if let CoreEvent::ClarifyRequested { asker, .. } = &mut event {
+                *asker = Some(Asker {
+                    id: "sa-0".into(),
+                    call: Some("d".into()),
+                    index: 0,
+                    of: 1,
+                    goal: "g".into(),
+                    background,
+                });
+            }
+            asks.on_event(&event);
+        }
+        assert!(asks.on_event(&CoreEvent::Idle { session_id: "s1".into() }));
+        let left: Vec<&str> = asks.of("s1").map(|r| r.prompt_id.as_str()).collect();
+        assert_eq!(left, ["p2"]);
+        assert!(!asks.on_event(&CoreEvent::Idle { session_id: "s1".into() }));
+        assert!(asks.on_event(&settled("p2", "s1")));
     }
 
     #[test]

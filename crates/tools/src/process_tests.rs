@@ -26,8 +26,6 @@ impl UserBridge for Watcher {
         ClarifyOutcome::Undelivered
     }
 
-    fn process_finished(&self, _session_id: &str, _notice: ProcessNotice) {}
-
     fn watches_processes(&self) -> bool {
         true
     }
@@ -172,29 +170,102 @@ async fn stdin_submit_and_kill() {
     assert_eq!(killed["status"], "exited");
 }
 
-#[tokio::test]
-async fn notify_reports_completion_through_the_bridge() {
+/// A thread's tools (their results wait for the agent) and who is told; `None` without Git Bash.
+fn with_results() -> Option<(athena_testdir::TestDir, SessionTools, Arc<TestBridge>)> {
     let bridge = Arc::new(TestBridge::default());
-    let (_dir, tools) = tools_with_bridge(bridge.clone());
-    if !matches!(tools.shell.kind(), ShellKind::GitBash(_)) {
-        return;
-    }
+    let (dir, tools) = tools_with_bridge(bridge.clone());
+    let results = BackgroundResults::new(&tools.data_dir, "ses_test");
+    let bash = matches!(tools.shell.kind(), ShellKind::GitBash(_));
+    bash.then(|| (dir, tools.with_results(results), bridge))
+}
+
+async fn start_with(tools: &SessionTools, command: &str, notify: bool) -> Value {
     crate::shell::terminal(
-        &tools,
-        json!({"command": "echo done; exit 4", "background": true, "notify": true}),
+        tools,
+        json!({"command": command, "background": true, "notify": notify}),
         None,
     )
-    .await;
-    for _ in 0..100 {
-        if !bridge.notices.lock().is_empty() {
+    .await
+    .value
+}
+
+/// The jobs the bridge was told of, once there are `count`.
+async fn finished(bridge: &TestBridge, count: usize) -> Vec<FinishedJob> {
+    for _ in 0..300 {
+        if bridge.finished.lock().len() >= count {
             break;
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    let notices = bridge.notices.lock();
-    assert_eq!(notices.len(), 1);
-    assert_eq!(notices[0].exit_code, Some(4));
-    assert_eq!(said(&notices[0].tail), "done");
+    let jobs = bridge.finished.lock().clone();
+    assert_eq!(jobs.len(), count, "{jobs:?}");
+    jobs
+}
+
+#[tokio::test]
+async fn a_process_with_notify_leaves_its_result_for_the_agent() {
+    let Some((_dir, tools, bridge)) = with_results() else {
+        return;
+    };
+    let started = start_with(&tools, "echo done; exit 4", true).await;
+    assert_eq!(started["notify"], true);
+    let jobs = finished(&bridge, 1).await;
+    let job = &jobs[0];
+    assert_eq!(job.id, started["session_id"].as_str().unwrap());
+    assert_eq!((job.end, job.name.as_str()), (JobEnd::Failed, "echo done; exit 4"));
+    assert_eq!(said(&job.text), "Exit code: 4\nLast output:\ndone");
+    // It waited before the bridge heard of it, and does until the agent has it.
+    assert_eq!(tools.background_results().unwrap().waiting(), jobs);
+
+    // One without `notify` is the agent's to ask for.
+    let quiet = start_with(&tools, "echo quiet", false).await;
+    assert_eq!(quiet["notify"], false);
+    let stopped = start_with(&tools, "sleep 60", true).await;
+    let id = stopped["session_id"].as_str().unwrap();
+    tools.kill_process(id).await;
+    let jobs = finished(&bridge, 2).await;
+    assert_eq!((jobs[1].id.as_str(), jobs[1].end), (id, JobEnd::Stopped));
+    assert!(!jobs[1].wakes());
+}
+
+/// A closed thread's processes are ended with it, which is not their result: the agent is told
+/// that they were cut off.
+#[tokio::test]
+async fn a_process_of_a_closed_thread_is_told_as_cut_off() {
+    let Some((_dir, tools, bridge)) = with_results() else {
+        return;
+    };
+    let started = start_with(&tools, "sleep 60", true).await;
+    let results = tools.background_results().unwrap().clone();
+    let began = Instant::now();
+    let running = |results: &BackgroundResults| {
+        // The marker is there and held open: the job runs.
+        results.waiting().is_empty() && tools.processes.running() == 1
+    };
+    assert!(running(&results));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    tools.shutdown().await;
+    let left = loop {
+        if let Some(job) = results.waiting().pop() {
+            break job;
+        }
+        assert!(began.elapsed() < Duration::from_secs(60), "never told");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    assert_eq!(left.id, started["session_id"].as_str().unwrap());
+    assert_eq!(left.end, JobEnd::Closed);
+    assert!(bridge.finished.lock().is_empty(), "nobody is to be woken");
+}
+
+#[tokio::test]
+async fn notify_in_a_subagent_says_that_it_has_no_effect() {
+    let (_dir, tools) = tools_in();
+    if !matches!(tools.shell.kind(), ShellKind::GitBash(_)) {
+        return;
+    }
+    let started = start_with(&tools, "echo done", true).await;
+    assert_eq!(started["notify"], false);
+    assert!(started["hint"].as_str().unwrap().contains("no effect in a subagent"));
 }
 
 #[tokio::test]

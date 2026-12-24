@@ -3,6 +3,9 @@
   "name": "delegate_task",
   "parameters": {
    "properties": {
+    "background": {
+     "type": "boolean"
+    },
     "tasks": {
      "items": {
       "properties": {

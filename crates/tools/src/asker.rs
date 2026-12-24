@@ -20,6 +20,9 @@ pub struct Asker {
     pub of: usize,
     /// What it was asked to do: the model's words.
     pub goal: String,
+    /// It runs in the background (CP11.25): its question outlives the turn that started it, and
+    /// that turn does not wait for the answer.
+    pub background: bool,
 }
 
 impl Asker {
@@ -57,6 +60,7 @@ mod tests {
             index,
             of,
             goal: goal.into(),
+            background: false,
         }
     }
 

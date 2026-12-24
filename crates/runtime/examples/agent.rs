@@ -18,8 +18,8 @@ use async_trait::async_trait;
 use athena_agent::events::AgentEvent;
 use athena_llm::conversation::message::MessageContent;
 use athena_runtime::{
-    ClarifyAnswer, ClarifyOutcome, ClarifyRequest, ClarifyResponse, ProcessNotice, ProviderConfig,
-    Runtime, RuntimeConfig, RuntimeEvent,
+    ClarifyAnswer, ClarifyOutcome, ClarifyRequest, ClarifyResponse, ProviderConfig, Runtime,
+    RuntimeConfig, RuntimeEvent,
 };
 use athena_tools::UserBridge;
 
@@ -60,11 +60,12 @@ impl UserBridge for ConsoleBridge {
         ClarifyOutcome::Submitted(responses)
     }
 
-    fn process_finished(&self, _session_id: &str, notice: ProcessNotice) {
-        println!(
-            "\n[background {} exited with {:?}]",
-            notice.process_id, notice.exit_code
-        );
+    fn background_finished(
+        &self,
+        _session_id: &str,
+        job: &athena_tools::background_results::FinishedJob,
+    ) {
+        println!("\n[background {} ended: {:?}]", job.id, job.end);
     }
 }
 
@@ -154,6 +155,7 @@ async fn main() -> Result<()> {
             aux: Default::default(),
             fallback: Vec::new(),
             asks_child_models: false,
+            background_subagents: false,
         },
         &prompt,
     )?;

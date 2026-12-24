@@ -166,6 +166,8 @@ The editor agent (`crates/acp`, `athena-acp.exe`, [docs/acp/](acp/README.md)):
   in Phase 11 `thread-t3-dark` and `thread-navigator-t3-dark` changed on every update with nothing
   different. After an update, `git status crates/native/snapshots` and restore
   (`git checkout -- <file>`) every baseline that the run did not report as different.
+  With `SNAPSHOT_ONLY` an icon's edge may come out a pixel different from the full run
+  (`thread-background-told-t3-dark`: one pixel of the ring): accept the full run's `.actual.png`.
 - **Usage has two sources that do not add up.** The `usage` table (tokens, cost) holds only the calls stored with a
   thread (turns, delegated agents, reviews; deleted with the thread); the request ledger counts every request, by
   provider day, without prices. `input_tokens` includes the cached ones. A call's day is bucketed at the machine's
@@ -1795,6 +1797,29 @@ The editor agent (`crates/acp`, `athena-acp.exe`, [docs/acp/](acp/README.md)):
   Do not refresh it when Settings change.
 - **An effort has two names**: `off` and `ultra` in the interface, `none` and `max` in a request
   (`model_choice::wire_effort`).
+
+## Background work told to the agent (`crates/runtime/src/background.rs`, `crates/core/src/wake.rs`, CP11.25)
+
+- **Never add a note outside a turn.** The run slot and the turn lock are what make "told once" true: two windows
+  or a wake and a prompt at the same moment would each find the same file and tell it. A wake that loses the race finds
+  nothing when it holds the session, and starts no turn.
+- **Remove a result's file after the flush, not after the push.** A crash in between must find the note in the
+  store (then the file is left out) or the file (then it is told). The order the other way round loses it.
+- **A result the agent read itself is not told again** (`untold`): `process_manage` poll, log, wait and kill count,
+  `list` does not. That result may be stored cut (`ops::spill_oversized`), so it is read as far as it goes. No note holds such an
+  end, so its file stays: a retry may cut the reading away.
+- **"No turn runs" is not "none is starting".** A start asks the provider about its model first, which can take
+  seconds. A wake in that time would have the user's prompt refused, and a retry's cut not undone. Whatever checks that a
+  thread is idle and then changes it holds `Core::starts` meanwhile (a prompt, a wake, `/undo`, the move to another folder).
+- **"No turn runs" is not "nobody writes in the folder" either**: a background subagent may (`git.rs`, `has_background_subagents`).
+- **`may_wait` knows only this process.** The editor agent may have left a result: a turn's start looks again.
+- **A job can end at the turn's very end**, after its last step has looked. Nothing in the turn sees it; the look
+  after `TurnEnded` does (`Wakes::soon`). Do not take one of the two looks away as a duplicate.
+- **A wake is not a prompt.** It has no user message, so its turn has no `user_row`, no Retry and no title, and
+  `/undo` and Retry go to the last message the user typed, over the turns started after it.
+- **Count wakes from the conversation, not in memory** (`WAKES_IN_A_ROW`): a counter would start at 0 with every restart.
+- **A background subagent's events come with no turn running.** The interface must not take "a subagent works" for "the
+  thread is live", nor end its card or drop its question with `TurnEnded` or `Idle` (`Asker::background`, `Subtask::background`).
 
 ## Shared messages (`Conversation(Vec<Arc<Message>>)`)
 

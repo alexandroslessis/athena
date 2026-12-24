@@ -948,6 +948,47 @@ mod tests {
         });
     }
 
+    /// CP11.25: the lines that say the agent was told start on the lane's edge, whole on one line; a
+    /// background subagent's card goes on with the turn over, and the strip lists it.
+    #[core::prelude::v1::test]
+    fn the_told_story_has_a_line_for_each_job_and_a_card_that_runs_on() {
+        each_state(&crate::gallery::thread::THREAD_TOLD, |state, layout, check, _, _| {
+            let named = |prefix: &str| -> Vec<String> {
+                let entries = layout.dump().entries.iter();
+                entries
+                    .filter_map(|e| e.path.last().filter(|n| n.starts_with(prefix)).cloned())
+                    .collect()
+            };
+            let (lines, retries) = (named("job-line:"), named("retry:"));
+            if state.name == "running" {
+                assert_eq!((lines.len(), named("subtask-area:").len()), (0, 1));
+                assert_eq!(named("background-row:").len(), 2);
+                check
+                    .inside("background-row:0", "background-list")
+                    .inside("background-row:1", "background-list")
+                    .apart("background-command:1", "background-stop:1");
+                return;
+            }
+            assert_eq!((lines.len(), named("branch:").len(), retries.len()), (5, 3, 2));
+            for (i, line) in lines.iter().enumerate() {
+                let part = |name: &str| line.replace("job-line", name);
+                // A command (the last three) is in the smaller code font: moved down onto the
+                // baseline of the words (by 2 px with the real fonts, 0.5 with the tests' stand-in).
+                let centre = |name| layout.bounds(&part(name)).center().y.as_f32();
+                let down = centre("job-name") - centre("job-words");
+                let wanted = if i < 2 { -0.1..0.1 } else { 0.3..3.0 };
+                assert!(wanted.contains(&down), "{line}: {down}");
+                check
+                    .inside(&part("job-name"), line)
+                    .same_row(&part("job-icon"), &part("job-words"))
+                    .apart(&part("job-words"), &part("job-name"))
+                    .width_within(&part("job-icon"), 16., 16.);
+                let left = layout.bounds(line).left() - layout.bounds(&lines[0]).left();
+                assert!(left.as_f32().abs() < 0.5, "{line}");
+            }
+        });
+    }
+
     /// CP11.14: the row of a failed request that is tried again: the error on one line however long
     /// it is, the buttons beside it, all on the row's edge.
     #[core::prelude::v1::test]

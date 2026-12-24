@@ -3,7 +3,8 @@
 //! and the next queued prompt. The queue panel's operations (list, remove, the Steer switch,
 //! send now, replace, redirect) are here too, and `/compact` ([`Core::compact_session`]): the
 //! runtime's compression run through the same loop, so a front end shows it as a turn without
-//! knowing anything new.
+//! knowing anything new. So is the turn that background work starts in an idle thread
+//! ([`Core::start_woken`], `wake.rs`).
 //!
 //! How a front end takes part: the events (the reply, tool calls, `TurnStarted`, `TurnEnded`,
 //! `QueueChanged`, `Idle`) reach every listener. What a front end needs beyond an event (the
@@ -358,7 +359,18 @@ impl Core {
         self.reopened(&id);
         let mut cut = cut;
         let until = Instant::now() + CUT_WAIT;
-        while self.runtime.is_running(&id) || (cut.is_none() && self.cuts.is_held(&id)) {
+        // From the look that finds the thread free until the turn runs (or is refused, and its cut
+        // undone), no turn is started by background work.
+        let _starting = loop {
+            let busy =
+                || self.runtime.is_running(&id) || (cut.is_none() && self.cuts.is_held(&id));
+            if !busy() {
+                let starting = self.starts.begin(&id);
+                // The start that was waited for may have made it busy.
+                if !busy() {
+                    break starting;
+                }
+            }
             // A cut can't wait behind the turn: the front end stops it and sends again.
             if turn.truncate.is_some() {
                 return Err(self.refused(&id, cut, 0, SubmitError::Busy));
@@ -377,7 +389,7 @@ impl Core {
                 }
                 std::thread::sleep(Duration::from_millis(10));
             }
-        }
+        };
         // A cut drops rows from the store before the turn can start; should the start then be
         // refused (the provider's daily quota, another window's turn, a provider that cannot be
         // built), the conversation is put back as it was, so a refusal changes nothing (CP8.4).
@@ -508,10 +520,64 @@ impl Core {
             last_before,
             titling,
             compaction: false,
+            woken: false,
             cut: cut.take(),
         };
         self.handle.spawn(run.run(running, gate));
         Ok(Submitted::Started { admission_id })
+    }
+
+    /// Starts the turn that tells an idle agent what its background work came to
+    /// (`Runtime::wake`, `wake.rs`): a turn as any other, without a prompt. The user did not send
+    /// it, so a queue that waits after a Stop goes on waiting. Refused with nothing changed while
+    /// another turn holds the thread, and when there is nothing (more) to tell. The caller holds the
+    /// thread's start (`starts.rs`). Blocking.
+    pub(crate) fn start_woken(
+        self: &Arc<Self>,
+        session_id: &str,
+        hooks: Arc<dyn TurnHooks>,
+    ) -> Result<(), SubmitError> {
+        let failed = |e: anyhow::Error| SubmitError::Failed(format!("{e:#}"));
+        let id = session_id.to_string();
+        let record = self
+            .runtime
+            .store()
+            .session(&id)
+            .map_err(failed)?
+            .ok_or_else(|| SubmitError::Invalid(format!("Unknown session {id}")))?;
+        let provider = hooks
+            .settings(&record)
+            .provider
+            .ok_or_else(|| SubmitError::Failed("No provider is configured".into()))?;
+        let before = self.runtime.messages(&id).map_err(failed)?;
+        let (first_row, last_before) = (before.len(), before.last().and_then(|m| m.id.clone()));
+        drop(before);
+        self.ensure_model_facts(&record.provider, &record.model);
+        let options = hooks.options(&id);
+        self.apply_python(&record);
+        hooks.starting(&record);
+        let running = self
+            .runtime
+            .wake(&id, &provider, options)
+            .map_err(failed)?;
+        hooks.follow(&id);
+        self.set_live(&id, true);
+        let run = TurnRun {
+            core: self.clone(),
+            hooks,
+            session_id: id,
+            admission_id: uuid::Uuid::new_v4().to_string(),
+            provider: record.provider,
+            model: record.model,
+            first_row,
+            last_before,
+            titling: None,
+            compaction: false,
+            woken: true,
+            cut: None,
+        };
+        self.handle.spawn(run.run(running, None));
+        Ok(())
     }
 
     /// `/compact [focus]`: summarizes the session's conversation now, between turns, to free up
@@ -579,6 +645,7 @@ impl Core {
             last_before: None,
             titling: None,
             compaction: true,
+            woken: false,
             cut: None,
         };
         self.handle.spawn(run.run(running, None));
@@ -641,6 +708,17 @@ impl Core {
         hooks: &dyn TurnHooks,
     ) -> Result<(Vec<Message>, usize), SubmitError> {
         let found = self.prompt_at(session_id, user_row, shown)?;
+        // They go on working in the files, and would report to a call that is gone.
+        let (messages, at) = &found;
+        let running = self.runtime.subagents().background_calls(session_id);
+        let gone = athena_runtime::background::call_ids(&messages[*at..]);
+        if running.iter().any(|call| gone.contains(call)) {
+            return Err(SubmitError::Invalid(
+                "Nothing was changed: a subagent that was started after this message still works \
+                 in the background. Stop it first, or wait for it."
+                    .to_string(),
+            ));
+        }
         // The provider before the cut: `submit` resolves it only after cutting.
         let record = self
             .runtime
@@ -1226,6 +1304,9 @@ struct TurnRun {
     /// A `/compact` ([`Core::compact_session`]), not a prompt: its status lines say so, and it
     /// names no rows (the conversation it rewrote holds no prompt or reply of its own).
     compaction: bool,
+    /// Started by background work ([`Core::start_woken`]): its rows start with that, not at a
+    /// typed message.
+    woken: bool,
     /// The cut made for this turn's prompt, until the prompt is stored.
     cut: Option<Cut>,
 }
@@ -1305,6 +1386,7 @@ impl TurnRun {
         // Whether this turn's end leaves a queued prompt to start: decided once, here. After an
         // `Idle` the queue is no longer this turn's to run (a "Send now" may be starting one).
         let mut titling = None;
+        let mut failed = false;
         let more = loop {
             let event = tokio::select! {
                 event = turn.events.recv() => event,
@@ -1429,6 +1511,8 @@ impl TurnRun {
                         end: Box::new(end.clone()),
                     });
                     let complete = end.outcome == Outcome::Complete;
+                    failed = end.outcome == Outcome::Error;
+                    self.core.wakes.turn_ended(&id, failed);
                     self.blocking(move |_, hooks| hooks.ended(&end, last_input))
                         .await;
                     // With a prompt queued, the session stays live into its turn: an idle in
@@ -1448,6 +1532,10 @@ impl TurnRun {
             }
         })
         .await;
+        // A job that ended with this turn found no step to be told at (`wake.rs`).
+        if !more && !failed {
+            self.core.wakes.soon(&id);
+        }
         // Last: a title whose provider is busy is tried again for minutes, and the queue and the
         // model picked meanwhile do not wait for it.
         if let Some(Titling {
@@ -1523,7 +1611,10 @@ impl TurnRun {
                 transcript::persisted_turn(&stored, stored.len())
             } else {
                 let last_before = self.last_before.as_deref();
-                let start = transcript::turn_start(&stored, last_before, self.first_row);
+                let start = match self.woken {
+                    true => transcript::rows_after(&stored, last_before, self.first_row),
+                    false => transcript::turn_start(&stored, last_before, self.first_row),
+                };
                 transcript::persisted_turn(&stored, start)
             },
         }

@@ -224,7 +224,7 @@ Ignore frames whose `method` isn't `event`. Payload shapes: `crates/acp/src/tran
 | `message.complete` | `{text, status, error, usage, persisted_turn}` | close open tool calls (`failed`), `usage_update`, then answer the prompt (§2) |
 | `subagent.start` / `subagent.tool` / `subagent.complete` | — | lines on the card of the open `delegate_task` call (`▸ Subagent: goal`, `· tool preview`) |
 | `tool.progress` | — | live output lines on the call's card |
-| `background.complete`, `btw.complete`, others | — | ignored |
+| `background.complete`, `btw.complete`, others | — | ignored. What background work came to (CP11.25) is told to the agent at its next step or with the next prompt; ACP has no turn the client did not ask for, so nothing wakes it |
 
 ### 3.1 Tool calls (tools.rs)
 

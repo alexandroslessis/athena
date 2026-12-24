@@ -5,7 +5,8 @@
 //! to end" button). `thread-edge` (CP11.10): every kind of row on one left edge, with the notice
 //! about untrusted content closed and open. `thread-retry` (CP11.14): a failed request that is tried
 //! again. `thread-edit` (CP11.17): a sent message as its editor. `thread-subagents` (CP11.21): the
-//! cards of a delegation. t3code's two themes; the references are named in `thread/view.rs` and
+//! cards of a delegation. `thread-background-told` (CP11.25): background subagents, and the agent told
+//! of their end. t3code's two themes; the references are named in `thread/view.rs` and
 //! `thread/markdown.rs` (`app-thread-dark.png`, `app-codeblock_closeup-dark.png`).
 //!
 //! The views live in the story window's element state (`use_keyed_state`), so the history read
@@ -19,9 +20,11 @@ use gpui_kit::{
 };
 
 use athena_core::delegation::{
-    Change, ProcessSnapshot, ProcessState, Step, SubagentSteps, ToolStep,
+    BackgroundChild, Change, ProcessSnapshot, ProcessState, Step, SubagentLog, SubagentState,
+    SubagentSteps, ToolStep,
 };
 use athena_core::{CoreEvent, EditEffects, RetryEvent, StayingFile, WhyStays};
+use athena_tools::background_results::{FinishedJob, JobEnd, JobKind};
 use serde_json::json;
 
 use super::{Interaction, State, Story, Themes};
@@ -1868,6 +1871,7 @@ fn subagents_model(name: &str, backend: Arc<FixtureBackend>, cx: &mut gpui_kit::
                 index,
                 of: goals.len(),
                 goal: goals[index].into(),
+                background: false,
             };
             say(
                 CoreEvent::ApprovalRequested {
@@ -2090,6 +2094,174 @@ fn background_cell(state: &State, window: &mut Window, cx: &mut App) -> AnyEleme
         .probe()
         .into_any_element()
 }
+
+/// Two subagents in the background with the turn over (one still runs, beside a command), or what
+/// the agent is told when such work ends: with a message of the user's, and by a turn of its own.
+fn told_history(name: &str) -> (Vec<HistoryItem>, Vec<SubagentLog>) {
+    let goals = [
+        "Find where the parser reads a frame",
+        "List what changed in the last release",
+    ];
+    let user = |text: &str, row| HistoryItem::User {
+        text: text.into(),
+        images: Vec::new(),
+        files: Vec::new(),
+        at_ms: NOW_MS - 300_000,
+        row: Some(row),
+        skills: Vec::new(),
+    };
+    let reply = |text: &str| HistoryItem::Assistant {
+        text: text.into(),
+        at_ms: NOW_MS - 200_000,
+    };
+    let footer = |user_row, last_row| HistoryItem::TurnFooter {
+        files: Vec::new(),
+        user_row,
+        last_row: Some(last_row),
+    };
+    let job = |kind, name: &str, end| HistoryItem::Background {
+        job: Arc::new(FinishedJob {
+            id: format!("{kind:?}-{end:?}"),
+            kind,
+            name: name.into(),
+            call_id: Some("d".into()),
+            index: 0,
+            ended_ms: NOW_MS - 100_000,
+            end,
+            text: String::new(),
+        }),
+    };
+    let sent: Vec<_> = goals
+        .iter()
+        .enumerate()
+        .map(|(i, goal)| {
+            json!({"task_index": i, "subagent_id": format!("sa-{i}"), "goal": goal,
+                "model": "qwen3-coder", "status": "running"})
+        })
+        .collect();
+    let mut items = vec![
+        user("Why does the parser stop early? Look at both sides.", 0),
+        HistoryItem::Tool {
+            id: "d".into(),
+            name: "delegate_task".into(),
+            args: json!({"tasks": goals.map(|goal| json!({"goal": goal})), "background": true}),
+            result: Some(json!({"background": true, "subagents": sent}).to_string()),
+            is_error: false,
+            at_ms: NOW_MS - 290_000,
+        },
+        reply("Two subagents look into it. I tell you when they are done."),
+        footer(Some(0), 3),
+    ];
+    if name == "told" {
+        items.extend([
+            job(JobKind::Subagent, goals[0], JobEnd::Completed),
+            job(JobKind::Subagent, goals[1], JobEnd::Failed),
+            reply("`frame()` gives up when the buffer ends inside a frame."),
+            footer(None, 6),
+            user("And the build?", 7),
+            job(
+                JobKind::Process,
+                "cargo build --workspace --release --all-features --target x86_64-pc-windows-msvc",
+                JobEnd::Completed,
+            ),
+            job(JobKind::Process, "npm run dev", JobEnd::Stopped),
+            job(JobKind::Process, "tail -f build.log", JobEnd::Closed),
+            reply("It is built."),
+            footer(Some(7), 10),
+        ]);
+    }
+    let log = |index: usize, state: SubagentState, summary: &str| {
+        let mut log = SubagentLog {
+            call: "d".into(),
+            index,
+            id: format!("sa-{index}"),
+            goal: goals[index].into(),
+            model: "qwen3-coder".into(),
+            background: true,
+            started_ms: (NOW_MS - 64_000) as u64,
+            tools: 3,
+            steps: [Step::Text {
+                text: "I look for the reader first, then for who calls it.".into(),
+            }]
+            .into(),
+            ..SubagentLog::default()
+        };
+        log.finish(state, summary.into(), (NOW_MS - 20_000) as u64);
+        log
+    };
+    let first = match name {
+        "told" => log(0, SubagentState::Completed, "It is `frame()` in src/parse.rs."),
+        _ => SubagentLog {
+            state: SubagentState::Running,
+            ended_ms: None,
+            ..log(0, SubagentState::Completed, "")
+        },
+    };
+    (items, vec![first, log(1, SubagentState::Failed, "The model is overloaded")])
+}
+
+fn told_cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
+    let name = state.name;
+    let story = window.use_keyed_state(
+        gpui_kit::ElementId::Name(format!("told-story-{name}").into()),
+        cx,
+        |window, cx| {
+            let (items, logs) = told_history(name);
+            let backend = FixtureBackend::new(fixture::snapshot());
+            backend.set_history("rec", items);
+            for log in logs {
+                backend.set_subagent_log(log);
+            }
+            if name == "running" {
+                let (_, processes) = background_history();
+                backend.set_background_processes("rec", processes[..1].to_vec());
+                let child = BackgroundChild {
+                    subagent_id: "sa-0".into(),
+                    call: "d".into(),
+                    index: 0,
+                    goal: "Find where the parser reads a frame".into(),
+                    started_ms: NOW_MS - 64_000,
+                };
+                backend.set_background_subagents("rec", vec![child]);
+            }
+            let model =
+                cx.new(|cx| ThreadModel::new("rec", backend as _, cx).with_clock(|| NOW_MS));
+            let strip = (name == "running").then(|| {
+                let strip = cx.new(|cx| BackgroundStrip::new(model.clone(), cx));
+                strip.update(cx, |strip, cx| strip.toggle(cx));
+                strip
+            });
+            let view = cx.new(|cx| ThreadView::new(model, None, window, cx));
+            Background { view, strip }
+        },
+    );
+    let (view, strip) = {
+        let story = story.read(cx);
+        (story.view.clone(), story.strip.clone())
+    };
+    let height = if strip.is_some() { 420. } else { 560. };
+    div()
+        .id("thread-frame")
+        .w(px(700.))
+        .flex()
+        .flex_col()
+        .child(div().h(px(height)).flex().child(view))
+        .children(strip.map(|strip| div().px(px(16.)).pb(px(16.)).child(strip)))
+        .probe()
+        .into_any_element()
+}
+
+/// CP11.25: background subagents: one goes on after its turn, with the strip that lists it beside a
+/// command; and the lines where the agent is told what such work came to, the first of them the
+/// start of a turn nobody typed (its footer has no Retry).
+pub static THREAD_TOLD: Story = Story {
+    name: "thread-background-told",
+    title: "Thread: background work that ended",
+    size: (760., 620.),
+    themes: Themes::T3,
+    states: &[at_rest("running"), at_rest("told")],
+    render: told_cell,
+};
 
 fn open_ended_cards(model: &mut ThreadModel, cx: &mut gpui_kit::Context<ThreadModel>) {
     let closed: Vec<(u64, u64)> = model

@@ -7,6 +7,7 @@ rate, so measurements don't depend on a real model or the GPU.
 import argparse
 import json
 import os
+import re
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -212,6 +213,44 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(b"0\r\n\r\n")
             self.wfile.flush()
 
+        # The agent is told that background work ended (the CP11.25 live check): what came since its
+        # last words, and how many jobs the whole conversation tells of, each counted every time.
+        def is_told(m):
+            return m.get("role") == "user" and "[BACKGROUND WORK ENDED" in text_of(m)
+
+        def jobs_of(told_in):
+            return re.findall(r"^## (?:Subagent|Process) (\S+): (.+)$",
+                              "\n".join(text_of(m) for m in told_in), re.M)
+
+        spoke = max((i for i, m in enumerate(messages) if m.get("role") == "assistant"), default=-1)
+        fresh = [m for m in messages[spoke + 1:] if is_told(m)]
+        if fresh:
+            ends = [end for _, end in jobs_of(fresh)]
+            said = " ".join(text_of(m) for m in fresh)
+            every = [name for name, _ in jobs_of(m for m in messages if is_told(m))]
+            words(f"TOLD completed={ends.count('completed')} failed={ends.count('failed')} "
+                  f"closed={ends.count('ended when Athena was closed')} "
+                  f"answers={said.count('ANSWER words')} built={'yes' if 'built it' in said else 'no'} "
+                  f"all={len(every)} once={'yes' if len(set(every)) == len(every) else 'no'}")
+            chunk({}, "stop")
+            return end()
+        # "please work behind" (CP11.25): two subagents and two commands in the background, all but
+        # the last of which end by themselves.
+        if asked and "please work behind" in asked:
+            calls = [
+                ("delegate_task", {"background": True, "tasks": [
+                    {"goal": "mock child words one"}, {"goal": "mock child words two"}]}),
+                ("terminal", {"command": "sleep 25; echo built it; exit 3 # build",
+                              "background": True, "notify": True}),
+                ("terminal", {"command": "while true; do echo still; sleep 1; done # left",
+                              "background": True, "notify": True}),
+            ]
+            chunk({"tool_calls": [{
+                "index": i, "id": f"call_{REQUESTS}_{i}", "type": "function",
+                "function": {"name": name, "arguments": json.dumps(arguments)}}
+                for i, (name, arguments) in enumerate(calls)]})
+            chunk({}, "tool_calls")
+            return end()
         # "please delegate": three subagents at once (the CP11.21 live check). Each thinks, writes
         # and runs a script; "words" ends by itself, "told" says whether the user's message reached
         # it, "stopped" would run for a minute. The parent's reply says what it was given of them:
@@ -240,6 +279,10 @@ class Handler(BaseHTTPRequestHandler):
                 "function": {"name": "delegate_task", "arguments": json.dumps(
                     {"tasks": [{"goal": goal} for goal in goals]})}}]})
             chunk({}, "tool_calls")
+            return end()
+        if last.get("role") == "tool" and "please work behind" in told:
+            words("STARTED")
+            chunk({}, "stop")
             return end()
         if last.get("role") == "tool" and "please delegate" in told:
             given = " ".join(text_of(m) for m in messages if m.get("role") == "tool")

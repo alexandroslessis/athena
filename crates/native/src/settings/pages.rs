@@ -321,6 +321,14 @@ fn general(ctx: &Ctx) -> Vec<GroupSpec> {
                 )
                 .keywords("delegate agents parallel ask panel"),
                 subagent_model(ctx),
+                toggle(
+                    ctx,
+                    athena_core::wake::SETTING,
+                    "Wake the agent when background work finishes",
+                    "When a background subagent or command ends and the agent is not working, a turn starts by itself to tell it. Off: it is told with your next message.",
+                )
+                .note("At most five times in a row without a message from you.")
+                .keywords("background subagent process notify idle automatic turn result"),
                 // The budget's knob (CP11.14), here because it is about every request's failure
                 // and not about spending: the profiles all have the same number.
                 RowSpec::new(cfg("budget.http_retries"), "Retry failed requests")

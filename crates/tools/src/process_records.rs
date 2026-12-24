@@ -15,7 +15,8 @@ use std::time::Duration;
 
 use crate::process::{ProcessSnapshot, ProcessState};
 
-fn folder_name(session: &str) -> String {
+/// The name of a thread's folder of side files.
+pub(crate) fn folder_name(session: &str) -> String {
     let plain = !session.is_empty()
         && session.len() <= 80
         && session

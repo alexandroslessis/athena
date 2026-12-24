@@ -43,6 +43,8 @@ pub fn defaults() -> Value {
         // Settings ▸ General ▸ Steer queued messages by default: a prompt queued behind a
         // running turn goes in at the agent's next step instead of after the turn (CP11.13).
         "queue": {"steer_by_default": false},
+        // Settings ▸ General ▸ Wake the agent when background work finishes (`wake.rs`, CP11.25).
+        "background": {"wake_agent": true},
         // Settings ▸ General (`subagent_models.rs`): the panel that asks which model and effort
         // each subagent runs on, and what they run on when nobody says ("": as the thread).
         "subagents": {"choose_models": true, "provider": "", "model": "", "effort": ""},

@@ -1,6 +1,7 @@
-//! The strip above the composer of the thread's running background commands (CP11.24): one line,
-//! "2 running in background", and opened, a row for each with its command, its time, Stop and a
-//! jump to its card. Nothing while none runs. A command that ended is on its card, not here.
+//! The strip above the composer of the thread's running background work (CP11.24): one line, "2
+//! running in background", and opened, a row for each command and each background subagent
+//! (CP11.25) with its command or goal, its time, Stop and a jump to its card. Nothing while none
+//! runs. What ended is on its card, not here.
 //!
 //! It is its own view: it is drawn again when the list changes, not on every word of a streamed
 //! reply, and counts its seconds only while it is open.
@@ -9,10 +10,8 @@
 //! that counts the background work) and `BackgroundWorkDetails.tsx` (the list it opens: each
 //! item's name, elapsed time and Stop).
 
-use std::sync::Arc;
 use std::time::Duration;
 
-use athena_core::delegation::ProcessSnapshot;
 use gpui_kit::{
     AnyElement, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render,
     ScrollHandle, StatefulInteractiveElement as _, Styled as _, Task, Window,
@@ -34,6 +33,7 @@ use crate::dev::ProbeExt as _;
 use crate::theme::DesignTheme as _;
 use crate::thread::ThreadModel;
 use crate::thread::data::duration_label;
+use crate::thread::model::JobCard;
 
 /// The opened list is at most this tall, then it scrolls.
 const LIST_H: f32 = 160.;
@@ -41,11 +41,50 @@ const LIST_H: f32 = 160.;
 pub struct BackgroundStrip {
     thread: Entity<ThreadModel>,
     open: bool,
-    /// What the strip was last drawn for: each running command and whether it is being stopped.
+    /// What the strip was last drawn for: each running job and whether it is being stopped.
     shown: Vec<(String, bool)>,
     /// Draws the times again each second, while the list is open.
     ticker: Option<Task<()>>,
     scroll: ScrollHandle,
+}
+
+/// A running background job, as its row shows it.
+struct Job {
+    id: String,
+    /// The first line of the command or the goal.
+    name: String,
+    started_ms: i64,
+    subagent: bool,
+    /// None for a command a script started: it has no card to go to.
+    card: Option<JobCard>,
+}
+
+/// The thread's running background jobs, oldest first.
+fn jobs(thread: &ThreadModel) -> Vec<Job> {
+    // The first line stands for a command or a goal of several.
+    let commands = thread.running_processes().map(|process| Job {
+        id: process.id.clone(),
+        name: process.command.lines().next().unwrap_or_default().to_string(),
+        started_ms: process.started_ms,
+        subagent: false,
+        card: process
+            .call_id
+            .as_ref()
+            .map(|_| JobCard::Process(process.id.clone())),
+    });
+    let subagents = thread.background_children().iter().map(|child| Job {
+        id: child.subagent_id.clone(),
+        name: athena_tools::background_results::job_name(&child.goal),
+        started_ms: child.started_ms,
+        subagent: true,
+        card: Some(JobCard::Subagent {
+            call: child.call.clone(),
+            index: child.index,
+        }),
+    });
+    let mut jobs: Vec<Job> = commands.chain(subagents).collect();
+    jobs.sort_by_key(|job| job.started_ms);
+    jobs
 }
 
 impl BackgroundStrip {
@@ -65,14 +104,16 @@ impl BackgroundStrip {
     /// Draws again only when what the strip shows changed.
     fn follow(&mut self, cx: &mut Context<Self>) {
         let thread = self.thread.read(cx);
-        let now: Vec<(String, bool)> = thread
-            .running_processes()
-            .map(|p| (p.id.clone(), thread.is_stopping(&p.id)))
+        let commands = thread.running_processes().map(|p| &p.id);
+        let subagents = thread.background_children().iter().map(|c| &c.subagent_id);
+        let now: Vec<(String, bool)> = commands
+            .chain(subagents)
+            .map(|id| (id.clone(), thread.is_stopping(id)))
             .collect();
         if now == self.shown {
             return;
         }
-        // The next command to run starts with the strip closed.
+        // The next job to run starts with the strip closed.
         if now.is_empty() {
             self.open = false;
             self.ticker = None;
@@ -100,25 +141,16 @@ impl BackgroundStrip {
     fn row(
         &self,
         ix: usize,
-        process: &Arc<ProcessSnapshot>,
+        job: &Job,
         now_ms: i64,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let palette = cx.design_theme().palette;
         let mono = cx.theme().mono_font_family.clone();
-        let stopping = self.thread.read(cx).is_stopping(&process.id);
-        let elapsed = duration_label(now_ms.saturating_sub(process.started_ms).max(0) as u64);
-        // The first line stands for a command of several.
-        let command = process
-            .command
-            .lines()
-            .next()
-            .unwrap_or_default()
-            .to_string();
+        let stopping = self.thread.read(cx).is_stopping(&job.id);
+        let elapsed = duration_label(now_ms.saturating_sub(job.started_ms).max(0) as u64);
         let (jump, stop) = (self.thread.clone(), self.thread.clone());
-        let (jump_id, stop_id) = (process.id.clone(), process.id.clone());
-        // A command a script started has no card to go to.
-        let has_card = process.call_id.is_some();
+        let (stop_id, subagent) = (job.id.clone(), job.subagent);
         div()
             .id(("background-row", ix))
             .flex()
@@ -126,14 +158,23 @@ impl BackgroundStrip {
             .gap(px(8.))
             .min_h(px(28.))
             .child(
+                icon(match subagent {
+                    true => IconName::Bot,
+                    false => IconName::SquareTerminal,
+                })
+                .with_size(KitSize::Size(px(14.)))
+                .flex_shrink_0()
+                .text_color(palette.icon_muted.hsla()),
+            )
+            .child(
                 div()
                     .id(("background-command", ix))
                     .min_w_0()
                     .flex_1()
                     .truncate()
-                    .font_family(mono)
+                    .when(!subagent, |d| d.font_family(mono))
                     .text_color(palette.foreground.hsla())
-                    .child(command)
+                    .child(job.name.clone())
                     .probe(),
             )
             .child(
@@ -150,9 +191,14 @@ impl BackgroundStrip {
                 .variant(Variant::Outline)
                 .size(button::Size::Xs)
                 .disabled(stopping)
-                .on_click(move |_, _, cx| stop.update(cx, |m, cx| m.stop_process(&stop_id, cx))),
+                .on_click(move |_, _, cx| {
+                    stop.update(cx, |m, cx| match subagent {
+                        true => m.stop_child(&stop_id, cx),
+                        false => m.stop_process(&stop_id, cx),
+                    })
+                }),
             )
-            .when(has_card, |d| {
+            .when_some(job.card.clone(), |d, card| {
                 d.child(
                     button::icon_button(
                         ("background-show", ix),
@@ -162,7 +208,7 @@ impl BackgroundStrip {
                     .variant(Variant::GhostMuted)
                     .size(button::Size::Micro)
                     .on_click(move |_, _, cx| {
-                        jump.update(cx, |m, cx| m.show_process(&jump_id, cx))
+                        jump.update(cx, |m, cx| m.show_job(card.clone(), cx))
                     }),
                 )
             })
@@ -175,8 +221,7 @@ impl Render for BackgroundStrip {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (running, now_ms) = {
             let thread = self.thread.read(cx);
-            let running: Vec<Arc<ProcessSnapshot>> = thread.running_processes().cloned().collect();
-            (running, thread.now_ms())
+            (jobs(thread), thread.now_ms())
         };
         if running.is_empty() {
             return div().into_any_element();
@@ -211,7 +256,7 @@ impl Render for BackgroundStrip {
             running
                 .iter()
                 .enumerate()
-                .map(|(ix, process)| self.row(ix, process, now_ms, cx))
+                .map(|(ix, job)| self.row(ix, job, now_ms, cx))
                 .collect()
         } else {
             Vec::new()

@@ -32,6 +32,10 @@
 //! the history was read) is read back from the store when it ends: its streamed rows began in the
 //! middle, or the history may hold part of it. A turn seen whole stays as it streamed.
 //!
+//! Background work goes on after its turn (CP11.25): its cards take the core's news with no turn
+//! running, its questions stay when a turn ends, and where the agent is told what it came to there
+//! is a row ([`RowKind::Background`]), at times as the start of a turn nobody typed.
+//!
 //! A sent message is edited in place ([`editing`], CP11.17): the rows from it on go when the turn
 //! that replaces it starts.
 //!
@@ -51,9 +55,10 @@ use gpui_kit::{
 use super::composer::mention::{Typed, clipboard_item};
 use super::scroller::TimelineScroller;
 use super::skill_chip::Drawn;
-use athena_core::delegation::ProcessSnapshot;
+use athena_core::delegation::{BackgroundChild, ProcessSnapshot};
 use athena_core::loaded::{LoadedBy, LoadedSkill, ThreadSkill};
 use athena_core::{Asker, CoreEvent, Outcome, RetryEvent, RetryShown};
+use athena_tools::background_results::FinishedJob;
 use editing::Editing;
 use serde_json::Value;
 use tokio::sync::mpsc;
@@ -72,6 +77,7 @@ pub mod editing;
 mod processes;
 mod subagents;
 
+pub use processes::JobCard;
 pub use subagents::PendingEdit;
 
 /// A row's markdown: text from history, or the `TextViewState` a turn streamed into.
@@ -252,6 +258,9 @@ pub enum RowKind {
     Skills {
         names: Vec<SharedString>,
     },
+    /// The agent was told that this background job ended (CP11.25): "Background task finished:
+    /// name", which leads to the job's card.
+    Background(Arc<FinishedJob>),
 }
 
 /// One row of the timeline. `key` is stable for the row's life (element ids, toggles).
@@ -379,6 +388,8 @@ struct LiveTurn {
     /// The turn's notices about untrusted content, by the sources they name: a repeat counts on
     /// the row there is.
     taint: HashMap<Vec<String>, u64>,
+    /// Background work started it, not a prompt (`athena_core::wake`).
+    woken: bool,
     started_ms: i64,
     usage: Option<Usage>,
 }
@@ -441,7 +452,8 @@ pub struct ThreadModel {
     live: Option<LiveTurn>,
     /// The approvals and questions the running turn waits on (their prompt ids, and the subagent
     /// that asks): meanwhile it produces nothing, so no activity sign is shown and the work clock
-    /// stands (CP8.5).
+    /// stands (CP8.5). A background subagent's hold up no turn and stay when one ends
+    /// ([`asks_alone`]).
     waiting: Vec<(String, Option<Asker>)>,
     /// A turn's start or end arrived since the thread was (re)read: what the backend said before
     /// it about a running turn is old, and a turn whose start was seen is this model's own (the
@@ -483,7 +495,11 @@ pub struct ThreadModel {
     processes: Vec<Arc<ProcessSnapshot>>,
     /// Those told to stop that have not ended yet.
     stopping: HashSet<String>,
-    /// The strip's jump to a process's card not loaded yet.
+    /// The thread's subagents that run in the background, oldest first (CP11.25), and the ids of
+    /// those that ended meanwhile: a list read before that does not bring them back.
+    children: Vec<BackgroundChild>,
+    children_ended: HashSet<String>,
+    /// The jump to a background job's card not loaded yet.
     seek: Option<processes::Seek>,
     placing: Option<processes::Placing>,
     /// Find in the thread (CP10.7, `find.rs`): the query, the core's matches, the one shown.
@@ -495,6 +511,11 @@ pub struct ThreadModel {
     /// The footer of a turn that ended before its base commit was read (a short turn, a slow
     /// git): refined when the base arrives.
     refine_waiting: Option<u64>,
+}
+
+/// Whether a request is a background subagent's: no turn waits for its answer.
+fn asks_alone(asker: &Option<Asker>) -> bool {
+    asker.as_ref().is_some_and(|asker| asker.background)
 }
 
 /// A prompt the composer sent: what its row shows once its turn starts.
@@ -688,6 +709,8 @@ impl ThreadModel {
             find: FindState::default(),
             processes: Vec::new(),
             stopping: Default::default(),
+            children: Vec::new(),
+            children_ended: Default::default(),
             seek: None,
             placing: None,
         };
@@ -1271,6 +1294,7 @@ impl ThreadModel {
         self.bind_processes(cx);
         if load == Load::First {
             self.read_processes(cx);
+            self.read_children(cx);
         }
         self.continue_jump(cx);
         self.open_unsent(cx);
@@ -1399,10 +1423,12 @@ impl ThreadModel {
                 files,
                 user_row,
                 last_row,
-            } => (
-                RowKind::Footer(Footer::new(files.clone(), None, None, *user_row, *last_row)),
-                None,
-            ),
+            } => {
+                let mut footer = Footer::new(files.clone(), None, None, *user_row, *last_row);
+                footer.woken = user_row.is_none();
+                (RowKind::Footer(footer), None)
+            }
+            HistoryItem::Background { job } => (RowKind::Background(job.clone()), None),
             HistoryItem::Skills { names } => (
                 RowKind::Skills {
                     names: names.iter().map(|name| name.clone().into()).collect(),
@@ -1697,10 +1723,11 @@ impl ThreadModel {
 
     /// Whether a clock on screen counts: a work group of the running turn runs a call (its header
     /// counts seconds), a failed request waits for its next try (the seconds left), or a
-    /// background command runs (its time, CP11.24).
+    /// background command or subagent runs (its time, CP11.24).
     pub fn counting(&self) -> bool {
         if self.retry.as_ref().is_some_and(|retry| retry.until_ms.is_some())
             || self.running_processes().next().is_some()
+            || !self.children.is_empty()
         {
             return true;
         }
@@ -1714,7 +1741,7 @@ impl ThreadModel {
     /// The row the "still producing" dots sit under: the newest one, while a turn runs and does
     /// not wait for the user. A reasoning row being streamed into says so itself (its shine).
     pub fn activity_row(&self) -> Option<u64> {
-        if self.live.is_none() || !self.waiting.is_empty() || self.retry.is_some() {
+        if self.live.is_none() || self.turn_waits() || self.retry.is_some() {
             return None;
         }
         let row = self.rows.last()?;
@@ -1826,6 +1853,16 @@ impl ThreadModel {
         self.activity_moved(before, cx);
     }
 
+    /// Whether the running turn waits for the user.
+    fn turn_waits(&self) -> bool {
+        self.waiting.iter().any(|(_, asker)| !asks_alone(asker))
+    }
+
+    /// A turn that is over waits for nobody; its background subagents may.
+    fn turn_waited(&mut self) {
+        self.waiting.retain(|(_, asker)| asks_alone(asker));
+    }
+
     fn wait_for(&mut self, prompt: String, asker: Option<Asker>) {
         if !self.waiting.iter().any(|(id, _)| *id == prompt) {
             self.waiting.push((prompt, asker));
@@ -1834,7 +1871,7 @@ impl ThreadModel {
 
     /// Stops or restarts the clocks of the running turn's work groups, as it waits or not.
     fn sync_wait(&mut self, now_ms: i64) {
-        let waiting = !self.waiting.is_empty();
+        let waiting = self.turn_waits();
         let keys = self
             .live
             .as_ref()
@@ -1944,12 +1981,17 @@ impl ThreadModel {
                 .is_some_and(|ix| matches!(self.rows[ix].kind, RowKind::User { row: Some(_), .. }))
     }
 
-    /// The prompts after the user message `key`: the turns a retry of it drops besides its own.
+    /// The turns a retry of the user message `key` drops besides its own: the prompts after it, and
+    /// the turns background work started (their footers; they have no prompt).
     pub fn later_prompts(&self, key: u64) -> usize {
         self.index_of(key).map_or(0, |ix| {
             self.rows[ix + 1..]
                 .iter()
-                .filter(|r| matches!(r.kind, RowKind::User { .. }))
+                .filter(|r| match &r.kind {
+                    RowKind::User { .. } => true,
+                    RowKind::Footer(footer) => footer.woken,
+                    _ => false,
+                })
                 .count()
         })
     }
@@ -2217,8 +2259,8 @@ impl ThreadModel {
     /// `start` back, so a jump ends.
     fn continue_jump(&mut self, cx: &mut Context<Self>) {
         let Some(jump) = self.jump else {
-            // The strip's jump to a process's card loads pages the same way.
-            self.seek_process(cx);
+            // The jump to a background job's card loads pages the same way.
+            self.seek_job(cx);
             return;
         };
         if let Some(key) = self.user_key(jump.row) {
@@ -2853,7 +2895,7 @@ impl ThreadModel {
         self.generation += 1;
         self.rows.clear();
         self.live = None;
-        self.waiting.clear();
+        self.turn_waited();
         self.ended_seen = false;
         self.retry_ask = None;
         self.retried = None;
@@ -2887,6 +2929,7 @@ impl ThreadModel {
             }
             RowKind::Notice { text, .. } | RowKind::Command { text, .. } => Some(text.to_string()),
             RowKind::Skills { names } => Some(super::skill_chip::loaded_text(names)),
+            RowKind::Background(job) => Some(athena_core::transcript::background_line(job)),
             RowKind::Taint { short, full, .. } => Some(match full {
                 Some(full) => format!("{short}\n{full}"),
                 None => short.to_string(),
@@ -3087,7 +3130,7 @@ impl ThreadModel {
             }
             // Everything is done; a turn still shown as running missed its end.
             CoreEvent::Idle { .. } => {
-                self.waiting.clear();
+                self.turn_waited();
                 self.edit_done();
                 if self.retry.is_some() {
                     self.request_retried(&RetryEvent::Over, now_ms, cx);
@@ -3130,6 +3173,9 @@ impl ThreadModel {
                     self.show_user_with(typed, images, files, now_ms, cx);
                 }
             }
+            CoreEvent::BackgroundDelivered {
+                jobs, starts_turn, ..
+            } => self.background_told(jobs, *starts_turn, now_ms, cx),
             CoreEvent::ThreadCut { .. } => self.thread_cut(cx),
             CoreEvent::TurnStarted { admission_id, .. } => {
                 self.ended_seen = true;
@@ -3214,10 +3260,16 @@ impl ThreadModel {
             }
             CoreEvent::ToolCompleted {
                 tool_id,
+                name,
                 text,
                 is_error,
                 ..
             } => {
+                // A call that sent its subagents to the background ends before they start, and may
+                // have been given another id.
+                if name == "delegate_task" && self.entry_of(tool_id).is_none() {
+                    self.renamed_call(tool_id, subagents::has_none_yet);
+                }
                 if let Some((ix, entry)) = self.entry_of(tool_id) {
                     let mut key = self.next_key;
                     let mut unbound = false;
@@ -3292,7 +3344,7 @@ impl ThreadModel {
             CoreEvent::TurnEnded { end, .. } => {
                 self.ended_seen = true;
                 self.edit_done();
-                self.waiting.clear();
+                self.turn_waited();
                 if self.retry.is_some() {
                     self.request_retried(&RetryEvent::Over, now_ms, cx);
                 }
@@ -3402,6 +3454,39 @@ impl ThreadModel {
                 cx.notify();
             }
             _ => {}
+        }
+    }
+
+    /// The agent was told what background work came to: a row for each job.
+    fn background_told(
+        &mut self,
+        jobs: &[FinishedJob],
+        starts_turn: bool,
+        now_ms: i64,
+        cx: &mut Context<Self>,
+    ) {
+        self.end_reasoning(now_ms, cx);
+        let read = self.phase == ThreadPhase::Ready || self.replaying;
+        let live = self.live.get_or_insert_with(LiveTurn::partial);
+        live.text = None;
+        if starts_turn {
+            live.woken = true;
+            // It has no prompt: what the user steers into it are its first rows of theirs.
+            live.prompt_shown = live.users.is_empty();
+        }
+        if !read {
+            // The read on its way may hold it or not: the end reconciles.
+            live.missed_steer = true;
+            return;
+        }
+        for job in jobs {
+            let shown = self
+                .rows
+                .iter()
+                .any(|row| matches!(&row.kind, RowKind::Background(had) if had.id == job.id));
+            if !shown {
+                self.push(RowKind::Background(Arc::new(job.clone())), None, cx);
+            }
         }
     }
 
@@ -3699,6 +3784,7 @@ impl ThreadModel {
             end.persisted.final_assistant_row_id,
         );
         footer.user_message_id = end.persisted.user_message_ids.first().cloned().flatten();
+        footer.woken = live.is_some_and(|live| live.woken);
         footer
     }
 

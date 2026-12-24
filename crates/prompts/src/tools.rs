@@ -183,7 +183,7 @@ mod tests {
         ("skill_manage", 1_500),
         ("session_search", 1_750),
         ("memory", 1_850),
-        ("delegate_task", 1_600),
+        ("delegate_task", 1_750),
     ];
 
     /// The pointer every shortened schema ends with: a few words of frozen prompt text.
@@ -209,9 +209,10 @@ mod tests {
         // Bytes as serialised into a request, all 18 tools (CP11.1: 27.4 KB, down from 30.5 KB;
         // CP10.5: 27.8 KB, the `description` argument of `terminal` and `run_script`, about 0.2 KB,
         // which the approval drawer's one-line note comes from; CP11.23: 28.2 KB, `model` and
-        // `effort` of a `delegate_task` task. The models themselves are added per thread).
+        // `effort` of a `delegate_task` task. The models themselves are added per thread;
+        // CP11.25: 28.6 KB, `background` of `delegate_task` and what `notify` brings).
         let total: usize = tool_names().map(|name| serialised(name).len()).sum();
-        assert!(total <= 28_300, "the tools block is {total} bytes");
+        assert!(total <= 28_700, "the tools block is {total} bytes");
     }
 
     #[test]
@@ -230,8 +231,8 @@ mod tests {
     /// Shortening only touched `description` strings: names, types, `required`, enums, defaults
     /// and the `anyOf` shapes are what they were before CP11.1 (`tests/fixtures/tool_shapes.json`
     /// is the old schemas with every description removed, and what was added on purpose since:
-    /// CP11.23's `model` and `effort` of a `delegate_task` task), so calls, staging records, ACP and the
-    /// review's contracts keep working.
+    /// CP11.23's `model` and `effort` of a `delegate_task` task, CP11.25's `background`), so calls,
+    /// staging records, ACP and the review's contracts keep working.
     #[test]
     fn the_shortened_schemas_keep_every_name_type_required_and_enum() {
         let golden: Value =
@@ -303,6 +304,7 @@ mod tests {
                     "cannot call delegate_task or memory",
                     "the error states the limit",
                     "`provider/model`",
+                    "[BACKGROUND WORK ENDED]",
                 ],
             ),
         ];
@@ -317,7 +319,7 @@ mod tests {
             ("skill_manage", 12),
             ("session_search", 11),
             ("memory", 8),
-            ("delegate_task", 5),
+            ("delegate_task", 6),
         ];
         for (name, count) in golden_old_described {
             let described = serialised(name).matches("\"description\":").count() - 1;

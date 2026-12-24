@@ -66,7 +66,6 @@ impl UserBridge for Chooser {
     async fn clarify(&self, _session_id: &str, _request: ClarifyRequest) -> ClarifyOutcome {
         ClarifyOutcome::Undelivered
     }
-    fn process_finished(&self, _session_id: &str, _notice: ProcessNotice) {}
     async fn choose_models(&self, _session_id: &str, request: ModelsRequest) -> ModelsOutcome {
         self.asked.lock().push(request.clone());
         (self.answer)(&request)
@@ -658,7 +657,6 @@ impl UserBridge for Leaves {
     async fn clarify(&self, _session_id: &str, _request: ClarifyRequest) -> ClarifyOutcome {
         ClarifyOutcome::Undelivered
     }
-    fn process_finished(&self, _session_id: &str, _notice: ProcessNotice) {}
     async fn choose_models(&self, _session_id: &str, _request: ModelsRequest) -> ModelsOutcome {
         self.0.notify_one();
         std::future::pending().await

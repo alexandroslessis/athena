@@ -11,6 +11,7 @@ use crate::Core;
 pub use athena_runtime::subagent_log::{
     Applied, Change, Step, SubagentLog, SubagentState, SubagentSteps, ToolStep,
 };
+pub use athena_runtime::subagents::BackgroundChild;
 pub use athena_runtime::{ProcessSnapshot, ProcessState};
 
 /// What stopping one background process did.
@@ -101,6 +102,12 @@ impl Core {
     /// kept. `None` for a call from before the logs were kept. Blocking.
     pub fn subagent_log(&self, session_id: &str, call: &str, index: usize) -> Option<SubagentLog> {
         self.runtime.subagent_log(session_id, call, index)
+    }
+
+    /// The session's subagents that run in the background now, oldest first (CP11.25): with or
+    /// without a turn, until they end or are stopped.
+    pub fn background_subagents(&self, session_id: &str) -> Vec<BackgroundChild> {
+        self.runtime.subagents().background(session_id)
     }
 
     /// Stops a subagent; whether it was found.

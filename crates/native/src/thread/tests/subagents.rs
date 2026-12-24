@@ -3,6 +3,8 @@
 //! area that follows its end, one that fails, is stopped or whose parent is stopped, a thread read
 //! again or opened in the middle, and Stop and Message. CP11.22: one that waits for the user.
 
+mod in_background;
+
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::atomic::Ordering;
@@ -730,6 +732,7 @@ fn asks(index: usize, id: &str) -> CoreEvent {
             index,
             of: 2,
             goal: "g".into(),
+            background: false,
         }),
     }
 }

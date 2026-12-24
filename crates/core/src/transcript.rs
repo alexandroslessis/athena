@@ -9,14 +9,18 @@
 //! sizes ([`MessageEntry::compaction`]) so the app draws it as a divider that lasts (CP10.4); it
 //! is derived from what compression already stores, no table of its own.
 //!
+//! What background work came to (CP11.25) is a message for the model alone; here it is an entry of its
+//! own ([`BackgroundEntry`]).
+//!
 //! [`user_messages`] is the light index of what the user typed (stored row, first words, time):
 //! the app's message navigator draws every mark from it, loaded or not (CP10.4).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use athena_agent::retry::CONTINUE_NUDGE;
 use athena_llm::conversation::message::{Message, MessageContent, MessageErrorKind};
+use athena_tools::background_results::{FinishedJob, JobEnd};
 use rmcp::model::Role;
 use serde_json::{Value, json};
 
@@ -198,19 +202,44 @@ pub struct UserMessage {
 /// How many characters of a message [`user_messages`] keeps: more than a navigator card shows.
 pub const FIRST_WORDS: usize = 200;
 
+/// The background work the agent was told of at this point (`athena_runtime::background`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct BackgroundEntry {
+    /// In the order the jobs ended.
+    pub jobs: Vec<FinishedJob>,
+    /// It started a turn that nobody typed a message for.
+    pub starts_turn: bool,
+}
+
+/// How a background job ended, as a thread says it.
+pub fn background_words(end: JobEnd) -> &'static str {
+    match end {
+        JobEnd::Completed => "Background task finished",
+        JobEnd::Failed => "Background task failed",
+        JobEnd::Stopped => "Background task stopped",
+        JobEnd::Closed => "Background task ended when Athena was closed",
+    }
+}
+
+/// What a thread says of a background job the agent was told of.
+pub fn background_line(job: &FinishedJob) -> String {
+    format!("{}: {}", background_words(job.end), job.name)
+}
+
 /// One entry of the conversation as the user sees it.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Entry {
     Tool(ToolEntry),
     Message(MessageEntry),
+    Background(BackgroundEntry),
 }
 
 impl Entry {
-    /// The stored row of a message entry (a tool call has none of its own).
+    /// The stored row of a message entry (a tool call and background work have none of their own).
     pub fn row_id(&self) -> Option<usize> {
         match self {
             Entry::Message(message) => Some(message.row_id),
-            Entry::Tool(_) => None,
+            Entry::Tool(_) | Entry::Background(_) => None,
         }
     }
 }
@@ -220,19 +249,41 @@ const NOT_COMPLETED: &str = "This turn did not complete. Some actions may have a
 const NOT_PROCESSED: &str =
     "Your request was not processed. Send it again if you still want me to carry it out.";
 
-/// The stored messages as the user sees them: user and assistant text, and each tool call with
-/// its result filled in from the later message that carries it.
+/// The stored messages as the user sees them: user and assistant text, each tool call with
+/// its result filled in from the later message that carries it, and the background work the agent
+/// was told of. What went in with a typed message is stored before it and listed after it, as part of the
+/// turn that message started (which is also where a live turn shows it).
 pub fn entries(messages: &[Message]) -> Vec<Entry> {
     let mut out = Vec::new();
     // Tool results arrive in a later message; they're filled into their call's entry.
     let mut calls: HashMap<String, usize> = HashMap::new();
     // The last reply with text: its entry and its stored message.
     let mut reply: Option<(usize, usize)> = None;
-    for (index, message) in messages
-        .iter()
-        .enumerate()
-        .filter(|(_, m)| m.is_user_visible())
-    {
+    // A compaction leaves the messages it takes from the model in place, and may put copies of some
+    // further on: a job is listed once, where it was told.
+    let mut told: HashSet<String> = HashSet::new();
+    let mut before_prompt: Option<Entry> = None;
+    for (index, message) in messages.iter().enumerate() {
+        if let Some(mut jobs) = athena_runtime::background::jobs(message) {
+            jobs.retain(|job| told.insert(job.id.clone()));
+            if jobs.is_empty() {
+                continue;
+            }
+            let entry = Entry::Background(BackgroundEntry {
+                jobs,
+                starts_turn: athena_agent::operation::starts_turn(message),
+            });
+            let prompt = messages.get(index + 1).is_some_and(is_typed);
+            if prompt && athena_runtime::background::is_with_prompt(message) {
+                before_prompt = Some(entry);
+            } else {
+                out.push(entry);
+            }
+            continue;
+        }
+        if !message.is_user_visible() {
+            continue;
+        }
         let timestamp = message.created as f64;
         let mut text = String::new();
         let mut reasoning = String::new();
@@ -334,6 +385,7 @@ pub fn entries(messages: &[Message]) -> Vec<Entry> {
             compaction,
             skills,
         }));
+        out.extend(before_prompt.take());
     }
     out
 }
@@ -530,15 +582,21 @@ pub struct PersistedTurn {
 /// earlier prompt, and a retry of this turn would name that one. `first` is where the search
 /// starts when the message is gone or there was none.
 pub fn turn_start(messages: &[Message], last_before: Option<&str>, first: usize) -> usize {
-    let from = last_before
-        .and_then(|id| messages.iter().position(|m| m.id.as_deref() == Some(id)))
-        .map_or(first, |at| at + 1);
+    let from = rows_after(messages, last_before, first);
     messages
         .iter()
         .enumerate()
         .skip(from)
         .find(|(_, m)| is_typed(m))
         .map_or(from, |(at, _)| at)
+}
+
+/// Where the messages after `last_before` start (else at `first`): the rows of a turn that no typed
+/// message starts.
+pub fn rows_after(messages: &[Message], last_before: Option<&str>, first: usize) -> usize {
+    last_before
+        .and_then(|id| messages.iter().position(|m| m.id.as_deref() == Some(id)))
+        .map_or(first, |at| at + 1)
 }
 
 /// The [`PersistedTurn`] of the turn whose rows start at `start`.
@@ -596,7 +654,7 @@ mod tests {
             .iter()
             .filter_map(|e| match e {
                 Entry::Message(m) => Some((m.speaker, m.text.clone())),
-                Entry::Tool(_) => None,
+                Entry::Tool(_) | Entry::Background(_) => None,
             })
             .collect()
     }

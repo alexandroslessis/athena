@@ -664,6 +664,7 @@ mod whole_loop {
                     deferred: self.deferred.clone(),
                 },
                 steer: Some(DeliverSteer {
+                    background: None,
                     state: state.clone(),
                     queued: None,
                 }),

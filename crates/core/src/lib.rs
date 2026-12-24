@@ -22,6 +22,7 @@
 //! | `delegation.rs` | a thread's subagents: list, follow, stop, message, and the log of what each did |
 //! | `edit_prompt.rs` | a sent message sent again in other words: the files put back, what is not undone |
 //! | `cuts.rs` | what a retry or an edited message deletes, set aside on disk until the new prompt is stored |
+//! | `wake.rs` | a turn for an idle agent whose background work ended |
 //! | `commands.rs` | the `/` menu: catalog, completion, running a command; what a message was |
 //! | `attachments.rs` | images and files attached in the composer |
 //! | `lock.rs` | "Athena is already open": one app per data folder |
@@ -91,6 +92,7 @@ pub mod skills;
 pub mod staging;
 #[cfg(test)]
 mod staging_tests;
+mod starts;
 pub mod stream;
 pub mod subagent_models;
 #[cfg(test)]
@@ -102,6 +104,7 @@ pub mod update;
 pub mod usage;
 #[cfg(test)]
 mod vision_tests;
+pub mod wake;
 pub mod workspace;
 
 use std::collections::HashMap;
@@ -145,6 +148,10 @@ pub struct Core {
     context: usage::LastContext,
     /// Failed requests that are being tried again (`request_retry.rs`).
     retries: request_retry::Retries,
+    /// The threads whose background work may start a turn (`wake.rs`).
+    wakes: Arc<wake::Wakes>,
+    /// The threads in which a turn is being started (`starts.rs`).
+    starts: Arc<starts::Starts>,
     /// Background actions followed by name: the curator's run (`maintenance.rs`).
     actions: Arc<maintenance::Actions>,
     /// Branch → the session it was branched from (`branch.rs`).
@@ -180,10 +187,12 @@ impl Core {
         let events = Arc::new(EventBus::default());
         let questions = Arc::new(questions::Questions::new(events.clone()));
         let watching: Arc<std::sync::atomic::AtomicBool> = Arc::default();
+        let wakes: Arc<wake::Wakes> = Arc::default();
         let bridge = Arc::new(questions::CoreBridge {
             questions: questions.clone(),
             events: events.clone(),
             watching: watching.clone(),
+            wakes: wakes.clone(),
         });
         let data_dir = config.data_dir.clone();
         let runtime = Arc::new(Runtime::new(config, bridge)?);
@@ -211,6 +220,8 @@ impl Core {
             models: Default::default(),
             generation: usage::Generation::load(&data_dir),
             retries: Default::default(),
+            wakes,
+            starts: Default::default(),
             context: usage::LastContext::default(),
             data_dir,
             events,
@@ -375,6 +386,7 @@ impl Core {
             questions: self.questions.clone(),
             events: self.events.clone(),
             watching: self.watching.clone(),
+            wakes: self.wakes.clone(),
         })
     }
 

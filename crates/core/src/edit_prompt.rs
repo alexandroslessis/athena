@@ -33,7 +33,7 @@ use std::sync::Arc;
 use athena_llm::conversation::message::{Message, MessageContent};
 use athena_runtime::compress;
 use athena_tools::checkpoints::edits::{FilePlan, LoggedWrite, NotKept, NotPutBack, Stays, Step};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::Core;
 use crate::attachments::split_attachment_refs;
@@ -285,7 +285,8 @@ impl Core {
             .filter(|tool| tool.annotations.as_ref().and_then(|a| a.read_only_hint) == Some(true))
             .map(|tool| tool.name.into_owned())
             .collect();
-        let mut effects = read_effects(dropped, &writes, &cwd, &only_read);
+        let traces = |call: &str, count: usize| self.background_traces(session_id, call, count);
+        let mut effects = read_effects(dropped, &writes, &cwd, &only_read, &traces);
         name_files(&mut effects, &plan, &cwd);
         Ok(PlannedEdit {
             effects,
@@ -293,6 +294,29 @@ impl Core {
             messages,
             at,
         })
+    }
+}
+
+impl Core {
+    /// The `results` a call would have had whose `count` subagents ran in the background, as far as
+    /// [`EditEffects::subagents_did`] reads them, from their logs. Null when one is not known whole.
+    /// Blocking.
+    fn background_traces(&self, session_id: &str, call: &str, count: usize) -> Value {
+        let trace = |index: usize| {
+            let log = self.subagent_log(session_id, call, index)?;
+            let steps = log.steps.iter().filter_map(|step| match step {
+                crate::delegation::Step::Tool(step) => {
+                    let ok = step.result.is_some() && !step.is_error;
+                    let status = if ok { "ok" } else { "error" };
+                    Some(json!({"tool": step.name, "status": status}))
+                }
+                _ => None,
+            });
+            let steps: Vec<Value> = steps.collect();
+            (log.first == 0).then(|| json!({"tool_trace": steps}))
+        };
+        let traces: Option<Vec<Value>> = (0..count).map(trace).collect();
+        traces.map_or(Value::Null, |traces| json!({"results": traces}))
     }
 }
 
@@ -344,12 +368,14 @@ fn caller(write: &LoggedWrite) -> (&str, &str) {
 }
 
 /// What the messages say was done, besides the files of the log: a file the agent wrote that the
-/// log does not know goes into `staying`. `only_read`: the MCP tools that change nothing.
+/// log does not know goes into `staying`. `only_read`: the MCP tools that change nothing. `traces`:
+/// what became of a call's background subagents ([`Core::background_traces`]).
 fn read_effects(
     dropped: &[Message],
     writes: &[&LoggedWrite],
     cwd: &Path,
     only_read: &HashSet<String>,
+    traces: &dyn Fn(&str, usize) -> Value,
 ) -> EditEffects {
     let mut effects = EditEffects::default();
     let logged: HashSet<(&str, &str)> = writes
@@ -398,7 +424,12 @@ fn read_effects(
                         }
                         "delegate_task" => {
                             let written = logged_within.get(&key).copied().unwrap_or(0);
-                            effects.subagents_did(&result.json, written, only_read);
+                            // Sent to the background, the call's result says only that.
+                            let did = match result.json["subagents"].as_array() {
+                                Some(sent) => traces(&response.id, sent.len()),
+                                None => result.json,
+                            };
+                            effects.subagents_did(&did, written, only_read);
                         }
                         _ => effects.tool_did(name, &args, Some(&result)),
                     }

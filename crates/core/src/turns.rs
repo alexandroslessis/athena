@@ -800,7 +800,7 @@ impl Core {
                     .is_some_and(|kept| stored.len() != kept.len()) =>
             {
                 // What it dropped stays dropped, its subagents' logs too.
-                self.runtime.prune_subagent_logs(id, &stored);
+                self.runtime.prune_call_files(id, &stored);
                 cut.held.done();
                 Undone::Not
             }

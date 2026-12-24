@@ -14,11 +14,12 @@
 //! user has not seen. [`Questions::bring`] tells the core that the user went to another one first.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use athena_runtime::{ClarifyOutcome, ClarifyRequest, ProcessNotice};
+use athena_runtime::{ClarifyOutcome, ClarifyRequest, ProcessNotice, ProcessSnapshot};
 use athena_tools::UserBridge;
 use athena_tools::approval::{APPROVAL_TIMEOUT, ApprovalChoice, CommandApproval};
 use athena_tools::model_choice::{ModelPick, ModelTask, ModelsOutcome, ModelsRequest};
@@ -343,6 +344,10 @@ impl Drop for Asking<'_> {
 pub struct CoreBridge {
     pub(crate) questions: Arc<Questions>,
     pub(crate) events: Arc<EventBus>,
+    /// Background processes are watched and recorded (CP11.24): set by `Core::start` for the
+    /// app, not for the editor agent, which shows none and whose records the app would take for
+    /// processes of its own that ended.
+    pub(crate) watching: Arc<AtomicBool>,
 }
 
 #[async_trait]
@@ -380,6 +385,17 @@ impl UserBridge for CoreBridge {
             });
         }
         ClarifyOutcome::Submitted(responses)
+    }
+
+    fn watches_processes(&self) -> bool {
+        self.watching.load(Ordering::Relaxed)
+    }
+
+    fn process_changed(&self, session_id: &str, process: ProcessSnapshot) {
+        self.events.publish(CoreEvent::ProcessChanged {
+            session_id: session_id.to_string(),
+            process: Arc::new(process),
+        });
     }
 
     fn process_finished(&self, session_id: &str, notice: ProcessNotice) {
@@ -493,7 +509,15 @@ mod tests {
         });
         events.listen(page.clone());
         let questions = Arc::new(Questions::new(events.clone()));
-        (Arc::new(CoreBridge { questions, events }), page)
+        let watching = Default::default();
+        (
+            Arc::new(CoreBridge {
+                questions,
+                events,
+                watching,
+            }),
+            page,
+        )
     }
 
     fn shown(page: &Page) -> Vec<CoreEvent> {

@@ -4537,3 +4537,110 @@ Start the new build (`target/release` after the merge, or the installer once rel
 14. In a small window, open a model menu in the panel: the row it belongs to stays readable.
 
 Not tried by us in this window: a real model, two real endpoints with real keys (steps 2, 3 and 13 matter most), and Zed.
+
+## CP11.24 — Background processes, live
+
+Model: Sonnet 5.6, effort xhigh (subagent)
+
+### What changed
+
+- **The card stays live** (step 1; GAPS 3.14 closed). A command started with `terminal(background=true)` in the app reports a `ProcessSnapshot` (state, the newest 8 KB of output with secrets
+  masked, lines, start and end) when it starts, at most twice a second while it prints, and when it ends (`athena_tools` `process.rs`, `UserBridge::process_changed`,
+  `CoreEvent::ProcessChanged`). Its card shows "Running in background", the time, **Stop**, the output following its end, then the exit code, **Stopped** or **Ended when Athena closed**.
+  `process_manage` `wait`, `poll` and `log` read as command cards, and a `wait` relays the new lines while it waits. A `\r` in output now starts the line again, as a terminal shows a progress
+  bar (the model reads that too).
+- **The strip** (step 2): `thread/composer/background.rs`, above the composer's card: "N running in background"; open, each with its command, time, **Stop** and **Show in thread** (loads
+  older parts of the thread until the card is there). t3code: `components/chat/ThreadActivityBanners.tsx`, `BackgroundWorkDetails.tsx`.
+- **Records** (step 3): `<data>/processes/<thread>/<process>.json` (`process_records.rs`), written by the app only, at the start, at most once a second, and at the end; no schema change. Pruned,
+  copied to a branch (ended ones) and deleted with the thread. A record that says running with no live process reads as ended with Athena.
+- **What closing the app does today** (step 3): it asks nothing. `app.rs` `on_window_should_close` saves the window state and closes; each process is in a job object with kill-on-close, so all of
+  them end with the app. Nothing was added. After a restart the card shows the last saved output and "Ended when Athena closed".
+- **Bounds** (the flood): per process 5,000 lines and 2 MiB; of a line without an end 16,000 bytes; a snapshot 8 KiB (masked over 16 KiB, then cut, so a key cut by the tail is still seen whole);
+  a `wait`'s relay copies the newest 16 KiB, not the whole flood.
+- Docs: FEATURES, GAPS (3.14 out, 3.19 shortened, 3.30 new), the user guide, ARCHITECTURE, TESTING, native-ui README, perf README.
+
+### Tests
+
+- New: `process_tests.rs` (tools: a process that prints, one that floods, one that exits at once, one that is stopped with everything it started, two threads, a wait's relay, the splitter and
+  the tail), `process_records.rs` (4), `background_tests.rs` (core, over a real `Core` and wiremock: two threads, a restart, a branch and a delete, the editor agent keeps none),
+  `thread/tests/background.rs` (10: the card's states, the strip, Stop, Show, another thread's news).
+- Story `thread-background` (cards, strip, strip open; both themes).
+- `scripts/perf/native-background-check.ps1` (new; our instance, `ATHENA_HOME` under `target/`): ok. Four commands from one step: the flood printed 2.9 million lines with the app's
+  working set at 216 MB at most; Stop of two took 118 ms and their files stopped changing while the app ran; the one left running ended with the app and read "Ended when Athena closed" on the next start.
+- `cargo build --workspace --locked` ok. `athena` 1273 passed (5 ignored); `athena_runtime` 285 and turns 324 (7 ignored); `athena_core` 445 (2 ignored); `athena_tools` 515 passed, 1 failed, 3 ignored; `athena_llm` 464
+  (7 ignored); `athena_memory` 102 (1 ignored); `athena_store` 36; `athena_prompts` 37; `athena_agent` 13; `athena-acp` 94 and 68.
+- The one failure is `sandbox::tests::msys_programs_do_not_start_at_low`, the known one without a running Git Bash: it passes when cargo is started from Git Bash. Git Bash's own `/tmp` warning, printed
+  by tests that run side by side, is filtered in the new tests.
+
+### Snapshot differences (not accepted)
+
+`scripts/native/check.ps1`: build, tests, `check-names` and `check-docs` ok; the snapshot step fails on the two new stories only, so there is no `.diff.png`:
+
+- `C:\Users\alexandros\repos\athena-n11\target\claude\snapshots\thread-background-t3-light.actual.png` (new, no baseline)
+- `C:\Users\alexandros\repos\athena-n11\target\claude\snapshots\thread-background-t3-dark.actual.png` (new, no baseline)
+
+### For the reviewer
+
+- **Stop.** Each process is in a job object; Stop terminates the job. `stop_ends_everything_the_process_started` checks the process ids of a tree, and the live check that stopped commands stop
+  writing their files. One window stays, unchanged (closed in the review, point 1): without the sandbox the job is assigned right after the spawn, not to a suspended process, so what a shell started in its first instant
+  would be outside it (the `low` sandbox assigns while suspended).
+- **A shell that ends and leaves a child** whose output is sent elsewhere reads as "exited": it has no Stop on the card or the strip, and `Core::kill_process` answers already ended. The child
+  is still in the job and goes with the thread (delete, move) or the app. As before; in GAPS 3.30.
+- **Memory** (ended processes: bounded in the review, point 2). The bounds are above. Ended processes stay in the session's registry until the thread is closed (as before), each at most 2 MiB; a thread that runs hundreds of flooding commands
+  holds that much each. The window keeps one 8 KiB tail per process.
+- **A retry or an edited message** does not stop a command the cut call started (as before): the strip still lists it while it runs, and Show in thread finds no card (it reads the thread back to
+  its start looking).
+- **Not covered:** a subagent's background commands are not listed or kept (they end with the subagent); the editor agent keeps no records; a command a script starts is in the strip, without a
+  card.
+- **Behaviour the model sees:** `\r` overwrites the line; the kept output of a process is now also bounded by size.
+- **A running command's card opens by itself** (as a running command does) and can be closed; the group's "Working for" does not count background time.
+- Not tried: a real model, PowerShell as the background shell (the new process tests and the live check need Git Bash, and skip without it), `a11y-check.ps1`, and a look at the t3code files
+  (cited by name).
+
+### Checklist for the user
+
+1. Ask: "Start a background command that prints the time every second." Its card is open and the lines grow; it says **Running in background** with a time and **Stop**. Above the message box:
+   **1 running in background**.
+2. Click that line: the command, its time, **Stop** and an arrow. Scroll far up and click the arrow: you are at the card.
+3. Press **Stop**: the card says **Stopped**, the line above the box goes away, and the command no longer runs (Task Manager).
+4. Ask for one that ends with an error in the background (`exit 3` after a second): the card ends with the exit code.
+5. Start one that goes on, open another thread, come back: its output went on.
+6. With one running, close Athena (no question) and start it again: the card shows its last lines and **Ended when Athena closed**; the process is gone.
+
+### Visual check (Sonnet 5.6)
+
+- `thread-background-t3-light`: expected — card states (running, exit 101, Stopped, Ended when Athena closed) readable and aligned; Stop under each running card (left); strip collapsed (middle) and open (right) with times, Stop and arrows in columns; nothing clipped or overlapping.
+- `thread-background-t3-dark`: expected — same layout; card, Stop and strip borders as faint as the dark command-card baseline, text and red exit code readable.
+
+### Review (Opus 5.6)
+
+**The review focus.** *Stop leaves nothing running:* each process is in a job object without breakaway, now before it runs its first instruction (point 1); Stop, the agent's kill, a closed, moved or
+deleted thread and the end of the app all end the job. The live check saw both stopped commands silent after 111 ms. *Memory:* bounded for each process as the note says; the ended ones are bounded too now (point 2). The
+flood of 3 million lines: 210 MB at most. *Records:* written by temp and rename; one that says running with no process behind it reads as ended with Athena, never as running. They hold no process id, and nothing is ever ended from a
+record. A Stop on a live entry goes to its job; the `taskkill` way is only for a process without a job, whose handle is held while it counts as running, so its id cannot be another's.
+
+Found and fixed, each with a test unless said:
+
+1. **What a shell started in its first instant could be outside the job** (the implementer's first doubt). A background process now starts suspended, is put in its job, then runs
+   (`sandbox::spawn_contained`, `job::resume`), as the `low` sandbox did. Other commands start as before. If it cannot be resumed it is ended and the call says so.
+2. **Every ended process kept up to 2 MiB until its thread was closed** (the third doubt). The newest 8 of a thread keep all of it, older ones their last 200 lines (32 KB); `log` and `poll` say what is gone, as for any
+   rolled output.
+3. **A turn stopped while a background command was starting left it running unseen:** no news, no line above the box, no Stop. The call waited for the first record before the watcher began. The watcher writes it now and does not
+   depend on the call.
+4. **A card could show another command's process, and its Stop end that one**, with a provider that names every call `call_0`: a card without its result yet was found by the call id alone. It needs the same command too, a process
+   that another card names is not taken, and the result has the last word.
+5. **With such a provider the second background command had no live card:** the turn renames the call (`call_0_2`) after it went out. The card takes the new id, as a delegation's does (`renamed_call`, now for both).
+6. **"Show in thread" opened a long run of calls at its top**, with the card below the list's edge, or not drawn at all when more than 150 calls followed. The list scrolls to the card, and running commands are always drawn.
+7. **A Stop that did not work stayed on "Stopping...".** `KillOutcome::StillRunning` says so, and Stop can be pressed again (the button is tested, the outcome itself is not).
+8. **A command that ended while a Retry was being refused** kept "Running in background" on its card: the rows that come back are told again.
+9. Small, without a test: a cut no longer deletes a record it could not read at that moment; a snapshot that says running has no end time; a doc comment in `runtime/src/lib.rs` was over the wrong function.
+
+**The other doubts.** *A shell that ends and leaves a child with its output elsewhere:* left, in GAPS 3.30. Waiting for the whole job would make `wait` never end for a build that leaves a daemon behind (MSBuild, Gradle). The agent's kill of
+such an ended process does end what it left. *Subagents' processes not listed:* left (GAPS 3.30); they end with the subagent. *`\r` starts the line again, for the model too:* right; it is what a terminal shows, a progress bar no longer fills the output,
+and only new results differ, so the prompt cache is not touched. *A cut call's command goes on:* left, as before; its line above the box has Stop. Added to GAPS 3.30.
+
+**Rules:** the views go through the models and `Backend`; record files are read and written off the async workers; no schema change; tool schemas unchanged; the editor agent keeps no records.
+
+**Tests after the review:** `athena` 1278 passed (5 ignored); `athena_tools` 519 (3 ignored; the known `msys_programs_do_not_start_at_low` passed here); `athena_core` 445 (2 ignored); `athena_runtime` 285 and turns 324 (7 ignored);
+`athena_llm` 464 (7 ignored); `athena_memory` 102 (1 ignored); `athena_store` 36; `athena_prompts` 37; `athena_agent` 13; `athena-acp` 94 and 68. `native-background-check.ps1` ok. Snapshots: every story
+matched but the two new ones, `thread-background-t3` light and dark, accepted after a look.

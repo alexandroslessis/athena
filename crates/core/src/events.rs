@@ -16,7 +16,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use athena_runtime::{ProcessNotice, TurnStatus};
+use athena_runtime::{ProcessNotice, ProcessSnapshot, TurnStatus};
 use athena_agent::retry::RetryEvent;
 use athena_agent::subagent_log::SubagentSteps;
 use athena_tools::Asker;
@@ -202,6 +202,12 @@ pub enum CoreEvent {
         prompt_id: String,
         kind: QuestionKind,
     },
+    /// A background process started, printed something (at most twice a second) or ended
+    /// (CP11.24).
+    ProcessChanged {
+        session_id: String,
+        process: Arc<ProcessSnapshot>,
+    },
     /// A background process the agent started has exited.
     ProcessFinished {
         session_id: String,
@@ -249,6 +255,7 @@ impl CoreEvent {
             | CoreEvent::ClarifyRequested { session_id, .. }
             | CoreEvent::ModelsRequested { session_id, .. }
             | CoreEvent::Settled { session_id, .. }
+            | CoreEvent::ProcessChanged { session_id, .. }
             | CoreEvent::ProcessFinished { session_id, .. }
             | CoreEvent::ReviewFinished { session_id, .. } => session_id,
             CoreEvent::CuratorStarted | CoreEvent::CuratorFinished { .. } => "",

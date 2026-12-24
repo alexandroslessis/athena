@@ -98,7 +98,10 @@ impl ThreadModel {
         };
         let entry = match self.entry_of(call) {
             Some((_, entry)) => Some(entry),
-            None if kind == "subagent.start" => self.renamed_call(call),
+            None if kind == "subagent.start" => self.renamed_call(call, |entry| {
+                matches!(&entry.card.detail, Detail::Delegate(tasks)
+                    if tasks.iter().all(|t| t.id.is_none() && t.status == Status::Running))
+            }),
             None => None,
         };
         let Some(entry) = entry else {
@@ -157,12 +160,17 @@ impl ThreadModel {
         }
     }
 
-    /// The card of a delegation that was shown under another id. Some providers name every call
+    /// The card of a call that was shown under another id. Some providers name every call
     /// `call_0`: the turn makes an id that was used before unique (`call_0_2`,
-    /// `ops::ValidateToolCalls`) after the call went out, and its subagents, its result and its
-    /// logs name the new one. The newest delegation under the old id that has no subagent yet
+    /// `ops::ValidateToolCalls`) after the call went out, and its subagents or its background
+    /// process (`processes.rs`), its result and its logs name the new one. The newest call under
+    /// the old id that `fits` (a delegation without a subagent yet, a command without its process)
     /// takes it.
-    fn renamed_call(&mut self, call: &str) -> Option<u64> {
+    pub(super) fn renamed_call(
+        &mut self,
+        call: &str,
+        fits: impl Fn(&ToolEntry) -> bool,
+    ) -> Option<u64> {
         let (old, n) = call.rsplit_once('_')?;
         n.parse::<u32>().ok()?;
         let row = *self.live.as_ref()?.tools.get(old)?;
@@ -170,11 +178,10 @@ impl ThreadModel {
         let RowKind::Work(group) = &mut self.rows[ix].kind else {
             return None;
         };
-        let entry = group.entries.iter_mut().rfind(|entry| {
-            entry.call_id == old
-                && matches!(&entry.card.detail, Detail::Delegate(tasks)
-                    if tasks.iter().all(|t| t.id.is_none() && t.status == Status::Running))
-        })?;
+        let entry = group
+            .entries
+            .iter_mut()
+            .rfind(|entry| entry.call_id == old && fits(entry))?;
         entry.call_id = call.to_string();
         let key = entry.key;
         self.live.as_mut()?.tools.insert(call.to_string(), row);

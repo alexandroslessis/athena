@@ -15,6 +15,11 @@
 //! the call ends unless the user opened it (`ToolEntry::shown_open`). The user can close it while
 //! it runs.
 //!
+//! **Background commands** (CP11.24): the card of a command started in the background goes on
+//! after its call, the same way, with a spinner, "Running in background", its time and Stop, and
+//! ends on its exit code, "Stopped" or "Ended when Athena closed". A folded group keeps it on
+//! screen as it does a running call.
+//!
 //! **Selecting** (CP8.6): what an opened card shows can be selected and copied (`crate::select`:
 //! one block per card body; the heads are the open/close buttons and are not selectable). While a
 //! selection is in a running output the lines it was made in are held, and the card says so. A
@@ -125,6 +130,27 @@ pub(super) fn id2(name: &'static str, a: usize, b: usize) -> ElementId {
     ElementId::NamedInteger(name.into(), ((a as u64) << 16) | b as u64)
 }
 
+/// The calls an opened group draws: the last [`MAX_ENTRIES`], and before them the ones whose
+/// background command still runs (the strip leads to them, CP11.24).
+fn drawn_calls<'a>(calls: &[&'a ToolEntry]) -> Vec<&'a ToolEntry> {
+    let from = calls.len().saturating_sub(MAX_ENTRIES);
+    calls
+        .iter()
+        .enumerate()
+        .filter(|(ix, e)| *ix >= from || e.card.process_running())
+        .map(|(_, e)| *e)
+        .collect()
+}
+
+/// Which child of the opened group's list the call `entry` is (a line about the calls that are
+/// not drawn comes first when there are any).
+pub(super) fn list_child(group: &WorkGroup, entry: u64) -> Option<usize> {
+    let calls: Vec<&ToolEntry> = group.calls().collect();
+    let drawn = drawn_calls(&calls);
+    let at = drawn.iter().position(|e| e.key == entry)?;
+    Some(at + usize::from(drawn.len() < calls.len()))
+}
+
 // --- a run of calls ---------------------------------------------------------------------------
 
 /// A group row: the "Skill loaded" line of the skills its `skill_view`s read (CP11.12), then its
@@ -173,7 +199,8 @@ fn calls_view(
     let now = model.read(cx).now_ms();
     let summary = group.summary(now);
     let toggle = model.clone();
-    let skipped = calls.len().saturating_sub(MAX_ENTRIES);
+    let drawn = if group.open { drawn_calls(calls) } else { Vec::new() };
+    let skipped = calls.len() - drawn.len();
     // t3code's turn fold (`MessagesTimeline.tsx`, `TurnFoldTimelineRow`; `WorkingTimelineRow`
     // while it runs): no icon, the label in muted text that turns foreground on hover, a 14 px
     // chevron right after it, `px-1` (here the label is on the edge and the hover fill reaches out,
@@ -242,12 +269,12 @@ fn calls_view(
         .child(header)
         // t3code keeps the running call on screen under a folded run: its line (with the ring)
         // and the end of its output.
-        .when(!group.open && summary.running, |d| {
+        .when(!group.open, |d| {
             let running: Vec<&ToolEntry> = calls
                 .iter()
                 .copied()
                 .rev()
-                .filter(|e| e.card.status == Status::Running)
+                .filter(|e| e.card.status == Status::Running || e.card.process_running())
                 .take(PREVIEW_CALLS)
                 .collect();
             d.children(
@@ -277,12 +304,7 @@ fn calls_view(
                                 .child(format!("{skipped} earlier steps not shown")),
                         )
                     })
-                    .children(
-                        calls
-                            .iter()
-                            .skip(skipped)
-                            .map(|e| entry_view(model, key, e, cx)),
-                    )
+                    .children(drawn.into_iter().map(|e| entry_view(model, key, e, cx)))
                     .probe(),
             )
         })
@@ -360,8 +382,9 @@ pub fn entry_view(
     let palette = cx.design_theme().palette;
     let dark = cx.design_theme().appearance.is_dark();
     let key = e.key as usize;
-    let running = card.status == Status::Running;
+    let running = card.status == Status::Running || card.process_running();
     let failed = card.status == Status::Failed;
+    let now = model.read(cx).now_ms();
     let expandable = card.expandable();
     // Open by the user, or a running command on its live output.
     let open = e.shown_open() && expandable;
@@ -376,7 +399,8 @@ pub fn entry_view(
     } else {
         palette.icon_muted.hsla()
     };
-    let title: AnyElement = if card.kind == ToolKind::Command {
+    // "Wait for proc_…" is no command line.
+    let title: AnyElement = if card.kind == ToolKind::Command && card.name != "process_manage" {
         div()
             .flex()
             .min_w_0()
@@ -459,7 +483,18 @@ pub fn entry_view(
             )
         })
         .child(div().flex_1())
-        .when_some(card.exit_code.filter(|c| *c != 0), |d, code| {
+        .when_some(card.process_label(), |d, label| {
+            d.child(
+                div()
+                    .id(("process-state", key))
+                    .flex_shrink_0()
+                    .text_size(text::XS.size())
+                    .text_color(muted)
+                    .child(label)
+                    .probe(),
+            )
+        })
+        .when_some(card.shown_exit().filter(|c| *c != 0), |d, code| {
             d.child(
                 div()
                     .id(("exit-code", key))
@@ -471,7 +506,7 @@ pub fn entry_view(
                     .probe(),
             )
         })
-        .when_some(card.duration_ms.filter(|_| !running), |d, ms| {
+        .when_some(card.shown_duration(now), |d, ms| {
             d.child(
                 div()
                     .flex_shrink_0()
@@ -624,9 +659,33 @@ fn body(
             let mono = cx.theme().mono_font_family.clone();
             d.child(call_box(("call", e.key as usize), &call, &block, &e.call_scroll, palette, &mono))
         })
-        .child(body_inner(e, &block, palette, dark, cx));
+        .child(body_inner(e, &block, palette, dark, cx))
+        .when(e.card.process_running(), |d| d.child(process_actions(model, e, cx)));
     // Copy and Copy all of the whole card (CP11.10); the text is built on the press.
     crate::menu::copyable(body, move |cx| whole.read(cx).entry_text(row_key, entry))
+        .probe()
+        .into_any_element()
+}
+
+/// Stop, under a background command that runs.
+fn process_actions(model: &Entity<ThreadModel>, e: &ToolEntry, cx: &App) -> AnyElement {
+    let Some(id) = e.card.process.as_ref().map(|p| p.id.clone()) else {
+        return div().into_any_element();
+    };
+    let key = e.key as usize;
+    let stopping = model.read(cx).is_stopping(&id);
+    let model = model.clone();
+    let label = if stopping { "Stopping..." } else { "Stop" };
+    div()
+        .id(("process-actions", key))
+        .flex()
+        .child(
+            Button::new(("process-stop", key), label)
+                .variant(Variant::Outline)
+                .size(button::Size::Xs)
+                .disabled(stopping)
+                .on_click(move |_, _, cx| model.update(cx, |m, cx| m.stop_process(&id, cx))),
+        )
         .probe()
         .into_any_element()
 }
@@ -642,34 +701,37 @@ fn body_inner(
     let key = e.key as usize;
     let muted = palette.muted_foreground.hsla();
     let mono = cx.theme().mono_font_family.clone();
-    let running = card.status == Status::Running;
+    let running = card.status == Status::Running || card.process_running();
     let wrapper = div().min_w_0();
     match &card.detail {
         Detail::Command {
             command,
             cwd,
-            note,
             output,
+            ..
         } => wrapper
             .child(
                 surface(("command", key), palette)
                     .font_family(mono.clone())
-                    .child(
-                        div()
-                            .flex()
-                            .items_start()
-                            .gap(px(6.))
-                            .child(div().text_color(muted).child("$"))
-                            .child(
-                                div()
-                                    .id(("command-text", key))
-                                    .min_w_0()
-                                    .flex_1()
-                                    .child(block.text("command", command.clone()))
-                                    .probe(),
-                            )
-                            .child(copy_button(("copy-output", key), command, output)),
-                    )
+                    // A `process_manage` call whose command is not known yet has none.
+                    .when(!command.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .flex()
+                                .items_start()
+                                .gap(px(6.))
+                                .child(div().text_color(muted).child("$"))
+                                .child(
+                                    div()
+                                        .id(("command-text", key))
+                                        .min_w_0()
+                                        .flex_1()
+                                        .child(block.text("command", command.clone()))
+                                        .probe(),
+                                )
+                                .child(copy_button(("copy-output", key), command, output)),
+                        )
+                    })
                     .when_some(cwd.clone(), |d, cwd| {
                         d.child(div().text_color(muted).child(block.text("cwd", cwd)))
                     })
@@ -683,7 +745,7 @@ fn body_inner(
                         dark,
                         &mono,
                     ))
-                    .when_some(note.clone(), |d, note| {
+                    .when_some(card.shown_note(), |d, note| {
                         d.child(
                             div()
                                 .font_family(cx.theme().font_family.clone())

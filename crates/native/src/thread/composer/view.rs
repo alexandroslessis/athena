@@ -80,6 +80,7 @@ use gpui_kit::{
 };
 
 use super::ask::Nav;
+use super::background::BackgroundStrip;
 use super::data::{EFFORTS, MODELS_SHOWN, Mode, ModelEntry, effort_label, sendable, visible_queue};
 use super::editor;
 use super::mention::{self, AppCommand, Chip, Trigger, Typed};
@@ -223,6 +224,8 @@ struct Pasting {
 /// The composer of one thread (or of the new-thread screen).
 pub struct ComposerView {
     pub(super) model: Entity<ComposerModel>,
+    /// The thread's running background commands, above the card (CP11.24).
+    background: Option<Entity<BackgroundStrip>>,
     /// The draft's key (the thread's id, or `new:<project>`).
     key: String,
     pub(super) input: Entity<TextareaState>,
@@ -373,6 +376,13 @@ impl ComposerView {
             cx.observe(&input, |this, _, cx| this.sync_trigger(cx)),
             cx.subscribe_in(&search, window, Self::on_search_event),
         ];
+        // The running background commands, above the card (not in a sent message's editor).
+        let background = model
+            .read(cx)
+            .thread()
+            .filter(|_| !edits)
+            .cloned()
+            .map(|thread| cx.new(|cx| BackgroundStrip::new(thread, cx)));
         if let Some(thread) = model.read(cx).thread().cloned() {
             subscriptions.push(cx.subscribe_in(
                 &thread,
@@ -391,6 +401,7 @@ impl ComposerView {
         }
         let mut view = Self {
             model,
+            background,
             key,
             input,
             search,
@@ -1480,6 +1491,7 @@ impl Render for ComposerView {
                     .flex_col()
                     .w_full()
                     .max_w(px(LANE))
+                    .children(self.background.clone())
                     .when(!queue.is_empty(), |d| {
                         d.child(self.queue_strip(
                             &queue,

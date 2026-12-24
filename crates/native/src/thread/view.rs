@@ -126,6 +126,9 @@ impl TimelinePane {
 
 impl Render for TimelinePane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.model.update(cx, |model, _| model.place_card()) {
+            cx.on_next_frame(window, |_, _, cx| cx.notify());
+        }
         // The rows record where their rings and dots go as they are laid out.
         motion::layer(window, cx);
         let model = self.model.read(cx);

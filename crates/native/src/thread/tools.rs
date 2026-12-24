@@ -25,12 +25,18 @@
 //! Output is kept raw until the card is opened ([`Output::ensure`]): a thread with hundreds of
 //! stored commands does not parse them all when it opens.
 //!
+//! **Background processes** (CP11.24): the card of a `terminal(background=true)` call is told of
+//! its process ([`ToolCard::set_process`]) and goes on after the call: its newest output, its
+//! state, and at the end its exit code. A `process_manage` call that brings output back (`wait`,
+//! `poll`, `log`) is a command's card too.
+//!
 //! t3code: `apps/web/src/components/chat/TimelineWorkEntryRow.tsx` (what a row says),
 //! `packages/client-runtime/src/work-log/presentation.ts` (`toolGroupAction`, the labels:
 //! `Read 3 files`, `Ran 2 commands`), `CommandBlock.tsx` (`$ command`).
 
 use std::sync::Arc;
 
+use athena_core::delegation::{ProcessSnapshot, ProcessState};
 use serde_json::Value;
 
 use super::retry::RequestRetry;
@@ -54,6 +60,15 @@ pub enum ToolKind {
 }
 
 impl ToolKind {
+    /// The family of a call: a `process_manage` that brings output back reads as a command's.
+    pub fn of_call(name: &str, args: &Value) -> Self {
+        if name == "process_manage" && process_verb(args).is_some() {
+            ToolKind::Command
+        } else {
+            Self::of(name)
+        }
+    }
+
     /// The family of tool `name`.
     pub fn of(name: &str) -> Self {
         match name {
@@ -152,6 +167,7 @@ impl Output {
 
 /// The subtitle of a stored call that has no result.
 const NO_RESULT: &str = "No result was stored (the turn was stopped)";
+const INTERRUPTED: &str = "Stopped before it finished";
 
 /// The screen a memory or skill write links to (the settings screen's Memory, Skills and
 /// Staging pages).
@@ -298,6 +314,11 @@ pub struct ToolCard {
     /// A `skill_view` that read a whole skill: its name. The work log shows it as the
     /// "Skill loaded" line, not as a card (CP11.12).
     pub loaded_skill: Option<String>,
+    /// The background command a `terminal(background=true)` call started, by its id, once the
+    /// result named it (CP11.24).
+    pub process_id: Option<String>,
+    /// Where that command is, as the thread last heard; `None` when nothing is known of it.
+    pub process: Option<Arc<ProcessSnapshot>>,
 }
 
 /// A call text longer than this (in characters) may be cut by the head's one line in a narrow
@@ -333,6 +354,16 @@ fn str_of<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
     value.get(key).and_then(Value::as_str)
 }
 
+/// How a `process_manage` call that brings output back reads ("Wait for `npm run dev`").
+fn process_verb(args: &Value) -> Option<&'static str> {
+    match str_of(args, "action")? {
+        "wait" => Some("Wait for"),
+        "poll" => Some("Check"),
+        "log" => Some("Output of"),
+        _ => None,
+    }
+}
+
 fn first_line(text: &str) -> String {
     let line = text
         .lines()
@@ -359,7 +390,7 @@ pub fn host_of(url: &str) -> String {
 impl ToolCard {
     /// A call that has just started: what the arguments already say.
     pub fn started(name: &str, args: &Value) -> Self {
-        let kind = ToolKind::of(name);
+        let kind = ToolKind::of_call(name, args);
         let mut card = Self {
             kind,
             name: name.to_string(),
@@ -372,6 +403,8 @@ impl ToolCard {
             detail: Detail::None,
             call: None,
             loaded_skill: None,
+            process_id: None,
+            process: None,
         };
         card.describe_call();
         card.describe_whole_call();
@@ -405,7 +438,7 @@ impl ToolCard {
     pub fn interrupt(&mut self) {
         if self.status == Status::Running {
             self.status = Status::Failed;
-            self.subtitle = "Stopped before it finished".to_string();
+            self.subtitle = INTERRUPTED.to_string();
         }
         if let Detail::Delegate(tasks) = &mut self.detail {
             tasks.iter_mut().for_each(Subtask::stop);
@@ -504,9 +537,129 @@ impl ToolCard {
         self.live_rows() != before
     }
 
-    /// Whether this is a running command: its card opens on the live output.
+    /// Whether this is a running command, or a background command that still runs: its card
+    /// opens on the live output.
     pub fn is_live(&self) -> bool {
-        self.status == Status::Running && matches!(self.detail, Detail::Command { .. })
+        self.process_running()
+            || (self.status == Status::Running && matches!(self.detail, Detail::Command { .. }))
+    }
+
+    /// Whether this is the `terminal` call of a background command.
+    pub fn is_background(&self) -> bool {
+        self.name == "terminal"
+            && self.args.get("background").and_then(Value::as_bool) == Some(true)
+    }
+
+    /// Whether this is the call of a background command, `command`, whose result has not said
+    /// which process it started: it runs, or its turn was stopped meanwhile.
+    pub fn awaits_process(&self, command: &str) -> bool {
+        self.is_background()
+            && self.process_id.is_none()
+            && (self.status == Status::Running
+                || self.without_result()
+                || (self.status == Status::Failed && self.subtitle == INTERRUPTED))
+            && str_of(&self.args, "command") == Some(command)
+    }
+
+    /// Whether its background command still runs.
+    pub fn process_running(&self) -> bool {
+        self.process
+            .as_ref()
+            .is_some_and(|p| p.state == ProcessState::Running)
+    }
+
+    /// Takes in where its background command is (CP11.24); older news than it has is ignored.
+    /// Returns whether the card's drawn height may have changed.
+    pub fn set_process(&mut self, process: Arc<ProcessSnapshot>) -> bool {
+        // A record read as closed with the app can be passed by the same process, still running.
+        let newer = self.process.as_ref().is_none_or(|had| {
+            process.id != had.id
+                || process.seq > had.seq
+                || (had.state == ProcessState::Closed && process.state == ProcessState::Running)
+        });
+        if !newer {
+            return false;
+        }
+        let before = (self.live_rows(), self.process_running(), self.shown_note());
+        self.process_id = Some(process.id.clone());
+        self.process = Some(process);
+        self.show_process_output();
+        before != (self.live_rows(), self.process_running(), self.shown_note())
+    }
+
+    /// The background command's newest output in the card's place for output.
+    fn show_process_output(&mut self) {
+        let Some(process) = &self.process else {
+            return;
+        };
+        if let Detail::Command { output, .. } = &mut self.detail
+            && (*output.raw != *process.tail || output.lines().is_none())
+        {
+            *output = Output::new(&process.tail);
+            output.ensure();
+        }
+    }
+
+    /// The exit code the card's head shows: the call's own, or its background command's.
+    pub fn shown_exit(&self) -> Option<i64> {
+        match self.process.as_deref().map(|p| p.state) {
+            Some(ProcessState::Exited { code }) => code.map(i64::from),
+            Some(_) => None,
+            None => self.exit_code,
+        }
+    }
+
+    /// How long it ran, for the head: a background command's time so far or in all (none for one
+    /// that ran when Athena closed: when it ended is not known).
+    pub fn shown_duration(&self, now_ms: i64) -> Option<u64> {
+        let Some(process) = &self.process else {
+            return self.duration_ms.filter(|_| self.status != Status::Running);
+        };
+        let until = match process.state {
+            ProcessState::Running => now_ms,
+            _ => process.ended_ms?,
+        };
+        Some(until.saturating_sub(process.started_ms).max(0) as u64)
+    }
+
+    /// What the head says of a background command that runs or was cut short.
+    pub fn process_label(&self) -> Option<&'static str> {
+        match self.process.as_deref()?.state {
+            ProcessState::Running => Some("Running in background"),
+            ProcessState::Stopped => Some("Stopped"),
+            ProcessState::Closed => Some("Ended when Athena closed"),
+            ProcessState::Exited { .. } => None,
+        }
+    }
+
+    /// The note under a command's output, with what became of its background command.
+    pub fn shown_note(&self) -> Option<String> {
+        let Detail::Command { note, .. } = &self.detail else {
+            return None;
+        };
+        let Some(process) = self.process.as_deref() else {
+            return note.clone();
+        };
+        let mut lines: Vec<String> = note
+            .iter()
+            .flat_map(|note| note.lines())
+            // The state says it now.
+            .filter(|line| !line.starts_with("Running in the background"))
+            .map(str::to_string)
+            .collect();
+        lines.push(match process.state {
+            ProcessState::Running => "Running in the background.".to_string(),
+            ProcessState::Exited {
+                code: Some(0) | None,
+            } => "Ended.".to_string(),
+            ProcessState::Exited { code: Some(code) } => format!("Ended with exit code {code}."),
+            ProcessState::Stopped => "Stopped.".to_string(),
+            ProcessState::Closed => "Ended when Athena closed.".to_string(),
+        });
+        if process.lines > process.tail.lines().count() as u64 {
+            lines.push(format!("The newest of {} lines are shown.", process.lines));
+        }
+        Some(lines.join("\n"))
     }
 
     /// The rows the live output shows: its lines, up to [`LIVE_LINES`] (then it scrolls).
@@ -570,6 +723,16 @@ impl ToolCard {
     fn describe_call(&mut self) {
         let args = &self.args;
         match self.kind {
+            ToolKind::Command if self.name == "process_manage" => {
+                let id = str_of(args, "session_id").unwrap_or("a process");
+                self.title = format!("{} {id}", process_verb(args).unwrap_or("Check"));
+                self.detail = Detail::Command {
+                    command: String::new(),
+                    cwd: None,
+                    note: None,
+                    output: Output::default(),
+                };
+            }
             ToolKind::Command => {
                 // A script's text is its command (`run_script`: `code`); its language is the
                 // subtitle.
@@ -788,6 +951,36 @@ impl ToolCard {
         if let Some(error) = error {
             self.subtitle = error;
         }
+        if self.is_background() {
+            self.process_id = json
+                .as_ref()
+                .and_then(|v| str_of(v, "session_id"))
+                .map(str::to_string);
+            // The result knows best which process is the card's.
+            self.process = self
+                .process
+                .take()
+                .filter(|p| self.process_id.as_deref() == Some(p.id.as_str()));
+        }
+        if self.name == "process_manage" {
+            self.name_the_process(json.as_ref());
+        }
+        // The process was heard of before the call's result came: its output stays.
+        self.show_process_output();
+    }
+
+    /// A finished `process_manage` card says which command it looked at.
+    fn name_the_process(&mut self, json: Option<&Value>) {
+        let Some(command) = json.and_then(|v| str_of(v, "command")) else {
+            return;
+        };
+        let Some(verb) = process_verb(&self.args) else {
+            return;
+        };
+        self.title = format!("{verb} {}", first_line(command));
+        if let Detail::Command { command: shown, .. } = &mut self.detail {
+            *shown = command.to_string();
+        }
     }
 
     fn finish_command(&mut self, json: Option<&Value>, raw: &str, trailing: &str) {
@@ -799,7 +992,10 @@ impl ToolCard {
         };
         match json {
             Some(v) => {
-                let text = str_of(v, "output").unwrap_or_default();
+                // `process_manage`: a `log` has `output`, a `wait` and a `poll` what is new.
+                let text = str_of(v, "output")
+                    .or_else(|| str_of(v, "new_output"))
+                    .unwrap_or_default();
                 // A script's stderr comes apart from its output: shown after it.
                 let text = match str_of(v, "stderr").filter(|e| !e.is_empty()) {
                     Some(stderr) if text.is_empty() => stderr.to_string(),
@@ -827,7 +1023,8 @@ impl ToolCard {
                     notes.push(format!("The full output is saved in {file}."));
                 }
                 // A background start: no output, a session to manage.
-                if output.is_empty()
+                if self.name == "terminal"
+                    && output.is_empty()
                     && let Some(id) = str_of(v, "session_id")
                 {
                     notes.push(format!("Running in the background (session {id})."));

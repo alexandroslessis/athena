@@ -13,6 +13,7 @@
 
 pub mod ask;
 pub mod attach;
+pub mod background;
 pub mod data;
 pub mod drop;
 pub mod editor;

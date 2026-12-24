@@ -1,28 +1,58 @@
 //! Background processes: `terminal(background=true)` and the `process_manage` tool.
+//!
+//! **What a window sees** (CP11.24): when the session's bridge watches processes
+//! ([`crate::UserBridge::watches_processes`], the app's), each one reports a [`ProcessSnapshot`]
+//! when it starts, at most once per [`RELAY_INTERVAL`] while it prints, and once when it ends,
+//! and keeps a record of it in the data folder ([`crate::process_records`]), so its card still
+//! shows after the app is restarted.
+//!
+//! **Bounded**: a process that prints without end holds [`MAX_BUFFERED_BYTES`] of output at most,
+//! and of a line without an end only its start ([`MAX_LINE_BYTES`]) is kept. Of the ones that
+//! ended, the newest [`ENDED_WHOLE`] keep all of that, older ones only their end.
+//!
+//! **Stop** ends everything the process started: each one is put in a job object before it runs
+//! ([`sandbox::spawn_contained`]), so terminating it kills them all, however they were started.
 
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use athena_agent::operation::Emitter;
 use parking_lot::Mutex;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader};
-use tokio::sync::watch;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
+use tokio::sync::{oneshot, watch};
 
+use crate::process_records::RecordFile;
 use crate::sandbox::{self, Sandbox, Spawned, Spec, Writer};
-use crate::shell::{ProcessTree, ShellKind, command, command_for_powershell, encode_powershell};
-use crate::{SessionTools, ToolOutput, display_path, parse_args};
+use crate::shell::{
+    LiveRelay, ProcessTree, RELAY_INTERVAL, ShellKind, command, command_for_powershell,
+    encode_powershell,
+};
+use crate::{SessionTools, ToolOutput, UserBridge, display_path, parse_args};
 
 const MAX_BUFFERED_LINES: usize = 5000;
+const MAX_BUFFERED_BYTES: usize = 2 * 1024 * 1024;
 /// Lines of output a process status list carries (its viewer's tail).
 const STATUS_TAIL_LINES: usize = 200;
 const DEFAULT_LOG_LINES: usize = 200;
 const DEFAULT_WAIT_SECS: u64 = 180;
 const MAX_WAIT_SECS: u64 = 600;
 const MAX_LINE_CHARS: usize = 4000;
+/// The bytes of one line that are held while it is read ([`MAX_LINE_CHARS`] of any characters).
+const MAX_LINE_BYTES: usize = 4 * MAX_LINE_CHARS;
 const TAIL_LINES_IN_NOTICE: usize = 20;
+/// This many ended processes of a session keep their whole output; an older one keeps its last
+/// [`STATUS_TAIL_LINES`] lines, at most [`ENDED_TAIL_BYTES`] of them.
+const ENDED_WHOLE: usize = 8;
+const ENDED_TAIL_BYTES: usize = 32 * 1024;
+/// What a window is sent of a process's output: its newest lines, up to this many characters.
+const SNAPSHOT_TAIL_CHARS: usize = 8 * 1024;
+/// How often a watched process's record is written while it prints.
+const SAVE_INTERVAL: Duration = Duration::from_secs(1);
 
 /// Sent through `UserBridge::process_finished` for processes started with `notify=true`.
 #[derive(Debug, Clone)]
@@ -33,19 +63,73 @@ pub struct ProcessNotice {
     pub tail: String,
 }
 
-/// The last `MAX_BUFFERED_LINES` lines, numbered from the start of the process.
+/// Where a background process is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum ProcessState {
+    Running,
+    /// It ended by itself.
+    Exited {
+        code: Option<i32>,
+    },
+    /// The user or the agent stopped it (Stop, `process_manage` kill), or its thread was closed.
+    Stopped,
+    /// It ran when Athena closed: only a record read back says this.
+    Closed,
+}
+
+/// A background process as a window shows it (CP11.24).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProcessSnapshot {
+    /// `proc_…`, as `process_manage` names it.
+    pub id: String,
+    /// The tool call that started it, whose card it is (`None`: a script started it).
+    pub call_id: Option<String>,
+    pub command: String,
+    pub cwd: String,
+    /// Unix milliseconds.
+    pub started_ms: i64,
+    pub ended_ms: Option<i64>,
+    #[serde(flatten)]
+    pub state: ProcessState,
+    /// The newest lines it printed, secrets masked.
+    pub tail: String,
+    /// Lines printed since it started.
+    pub lines: u64,
+    /// Counts up with every snapshot of the process: a window keeps the newest.
+    pub seq: u64,
+}
+
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
+}
+
+/// The last `MAX_BUFFERED_LINES` lines (and at most `MAX_BUFFERED_BYTES` of them), numbered from
+/// the start of the process.
 #[derive(Default)]
 struct OutputBuffer {
     lines: VecDeque<String>,
     total: usize,
+    bytes: usize,
+    /// The line each stream (stdout, stderr) has begun and not ended.
+    partial: [String; 2],
 }
 
 impl OutputBuffer {
     fn push(&mut self, line: String) {
+        self.bytes += line.len();
         self.lines.push_back(line);
         self.total += 1;
-        if self.lines.len() > MAX_BUFFERED_LINES {
-            self.lines.pop_front();
+        self.keep(MAX_BUFFERED_LINES, MAX_BUFFERED_BYTES);
+    }
+
+    /// Drops the oldest lines past `lines` of them and `bytes` (the newest always stays).
+    fn keep(&mut self, lines: usize, bytes: usize) {
+        while self.lines.len() > lines || (self.bytes > bytes && self.lines.len() > 1) {
+            let gone = self.lines.pop_front().unwrap_or_default();
+            self.bytes -= gone.len();
         }
     }
 
@@ -65,28 +149,169 @@ impl OutputBuffer {
         )
     }
 
+    /// What came since line `from`, for a relay that shows only its end: the newest of those
+    /// lines (`chars` bytes of them or a line more), the bytes of them all, and the index after
+    /// the last one. A flood since `from` is then not copied and masked whole each time.
+    fn newest_since(&self, from: usize, chars: usize) -> (String, usize, usize) {
+        let new = self.total - from.clamp(self.first_kept(), self.total);
+        let (mut bytes, mut kept, mut left) = (0, Vec::new(), chars);
+        for line in self.lines.iter().rev().take(new) {
+            bytes += line.len() + 1;
+            if left > 0 {
+                kept.push(line.as_str());
+                left = left.saturating_sub(line.len() + 1);
+            }
+        }
+        kept.reverse();
+        let mut text = kept.join("\n");
+        if new > 0 {
+            text.push('\n');
+        }
+        (text, bytes, self.total)
+    }
+
     fn range(&self, offset: usize, limit: usize) -> Vec<String> {
         let first = self.first_kept();
         let start = offset.max(first) - first;
         self.lines.iter().skip(start).take(limit).cloned().collect()
     }
+
+    /// The newest lines, the unfinished ones last: at most `lines` of them and `chars` characters
+    /// (the newest is kept, cut at its front, when it alone is longer).
+    fn tail(&self, lines: usize, chars: usize) -> String {
+        let newest = self
+            .partial
+            .iter()
+            .rev()
+            .filter(|partial| !partial.is_empty())
+            .chain(self.lines.iter().rev());
+        let mut kept: Vec<&str> = Vec::new();
+        let mut left = chars;
+        for line in newest.take(lines) {
+            let count = line.chars().count();
+            if count > left {
+                if kept.is_empty() {
+                    let at = line.char_indices().nth(count - left).map_or(0, |(i, _)| i);
+                    kept.push(&line[at..]);
+                }
+                break;
+            }
+            left = left.saturating_sub(count + 1);
+            kept.push(line);
+        }
+        kept.reverse();
+        kept.join("\n")
+    }
+}
+
+/// The end of `text`: at most `lines` of its lines and `chars` characters, from the start of a
+/// line when one starts in them.
+fn newest(text: &str, lines: usize, chars: usize) -> &str {
+    let mut from = match text.char_indices().rev().nth(chars.saturating_sub(1)) {
+        Some((at, _)) if at > 0 && text.as_bytes()[at - 1] != b'\n' => {
+            text[at..].find('\n').map_or(at, |end| at + end + 1)
+        }
+        Some((at, _)) => at,
+        None => 0,
+    };
+    if let Some((at, _)) = text.rmatch_indices('\n').nth(lines.saturating_sub(1)) {
+        from = from.max(at + 1);
+    }
+    &text[from..]
+}
+
+/// One stream of output split into lines as it arrives, holding no more than one line's start
+/// ([`MAX_LINE_BYTES`]) however long a line is. A carriage return that does not end a line starts
+/// it again, as a terminal shows a progress bar.
+#[derive(Default)]
+struct LineSplitter {
+    line: Vec<u8>,
+    /// The line is longer than what is held: the rest of it is dropped.
+    cut: bool,
+    /// A `\r` whose next byte has not come yet.
+    returned: bool,
+}
+
+impl LineSplitter {
+    /// Takes in `chunk`, adding the lines it ends to `done`.
+    fn push(&mut self, chunk: &[u8], done: &mut Vec<String>) {
+        for &byte in chunk {
+            match byte {
+                b'\n' => done.push(self.take()),
+                b'\r' => self.returned = true,
+                _ => {
+                    if self.returned {
+                        self.clear();
+                    }
+                    if self.line.len() < MAX_LINE_BYTES {
+                        self.line.push(byte);
+                    } else {
+                        self.cut = true;
+                    }
+                }
+            }
+        }
+    }
+
+    fn clear(&mut self) {
+        self.line.clear();
+        self.cut = false;
+        self.returned = false;
+    }
+
+    /// The line so far.
+    fn unfinished(&self) -> String {
+        let text = String::from_utf8_lossy(&self.line);
+        match text.char_indices().nth(MAX_LINE_CHARS) {
+            Some((at, _)) => format!("{}…", &text[..at]),
+            None if self.cut => format!("{text}…"),
+            None => text.into_owned(),
+        }
+    }
+
+    /// Ends the line.
+    fn take(&mut self) -> String {
+        let line = self.unfinished();
+        self.clear();
+        line
+    }
 }
 
 struct BackgroundProcess {
     id: String,
+    call_id: Option<String>,
     command: String,
     cwd: PathBuf,
     tree: ProcessTree,
     started: Instant,
+    started_ms: i64,
+    ended_ms: Mutex<Option<i64>>,
     output: Mutex<OutputBuffer>,
     poll_cursor: Mutex<usize>,
     stdin: tokio::sync::Mutex<Option<Writer>>,
     exit: watch::Receiver<Option<Option<i32>>>,
+    /// Stop was asked for, so its end is not its own.
+    stopped: AtomicBool,
+    /// Bumped with every chunk of output.
+    changes: watch::Sender<u64>,
+    /// The number of the last snapshot taken.
+    seq: Mutex<u64>,
 }
 
 impl BackgroundProcess {
     fn exit_status(&self) -> Option<Option<i32>> {
         *self.exit.borrow()
+    }
+
+    /// Ends the process and everything it started. One that ended may have left a program running
+    /// (its output redirected away), which is still in its job.
+    fn stop(&self) {
+        if self.exit_status().is_none() {
+            self.stopped.store(true, Ordering::Relaxed);
+            self.tree.kill();
+        } else if self.tree.has_job() {
+            self.tree.kill();
+        }
     }
 
     fn status_json(&self) -> Value {
@@ -105,6 +330,44 @@ impl BackgroundProcess {
             }
         }
         value
+    }
+
+    fn snapshot(&self) -> ProcessSnapshot {
+        // Held while it is made, so that a later number never carries an older state.
+        let mut seq = self.seq.lock();
+        *seq += 1;
+        let state = match self.exit_status() {
+            None => ProcessState::Running,
+            Some(_) if self.stopped.load(Ordering::Relaxed) => ProcessState::Stopped,
+            Some(code) => ProcessState::Exited { code },
+        };
+        // Set a moment before the state is.
+        let ended_ms = self
+            .ended_ms
+            .lock()
+            .filter(|_| state != ProcessState::Running);
+        // Masked over twice what is sent, then cut: a secret of several lines (a private key) is
+        // still seen whole when the cut falls inside it.
+        let (tail, lines) = {
+            let output = self.output.lock();
+            (
+                output.tail(2 * STATUS_TAIL_LINES, 2 * SNAPSHOT_TAIL_CHARS),
+                output.total as u64,
+            )
+        };
+        let masked = crate::redact::redact_terminal_output(&tail, &self.command);
+        ProcessSnapshot {
+            id: self.id.clone(),
+            call_id: self.call_id.clone(),
+            command: self.command.clone(),
+            cwd: display_path(&self.cwd),
+            started_ms: self.started_ms,
+            ended_ms,
+            state,
+            tail: newest(&masked, STATUS_TAIL_LINES, SNAPSHOT_TAIL_CHARS).to_string(),
+            lines,
+            seq: *seq,
+        }
     }
 }
 
@@ -135,11 +398,17 @@ impl ProcessRegistry {
         }
     }
 
-    /// Every process's status (the `process` tool's `list`), oldest first.
-    pub(crate) fn status_list(&self) -> Vec<Value> {
+    /// Every process, oldest first.
+    fn all(&self) -> Vec<Arc<BackgroundProcess>> {
         let mut list: Vec<_> = self.processes.lock().values().cloned().collect();
         list.sort_by_key(|process| process.started);
-        list.iter()
+        list
+    }
+
+    /// Every process's status (the `process` tool's `list`), oldest first.
+    pub(crate) fn status_list(&self) -> Vec<Value> {
+        self.all()
+            .iter()
             .map(|process| {
                 let mut status = process.status_json();
                 // The last lines it printed, for a viewer of the process.
@@ -159,6 +428,29 @@ impl ProcessRegistry {
             .collect()
     }
 
+    /// Every process as a window shows it, oldest first.
+    pub(crate) fn snapshots(&self) -> Vec<ProcessSnapshot> {
+        self.all()
+            .iter()
+            .map(|process| process.snapshot())
+            .collect()
+    }
+
+    /// Cuts the output of the ended processes but the newest [`ENDED_WHOLE`] to its end, so that
+    /// a session that runs many does not hold it all.
+    fn trim_ended(&self) {
+        let ended = self
+            .all()
+            .into_iter()
+            .rev()
+            .filter(|process| process.exit_status().is_some());
+        for process in ended.skip(ENDED_WHOLE) {
+            let mut output = process.output.lock();
+            output.keep(STATUS_TAIL_LINES, ENDED_TAIL_BYTES);
+            output.lines.shrink_to_fit();
+        }
+    }
+
     /// How many of the processes are still running.
     pub(crate) fn running(&self) -> usize {
         self.processes
@@ -171,36 +463,105 @@ impl ProcessRegistry {
     pub async fn kill_all(&self) {
         let processes: Vec<_> = self.processes.lock().values().cloned().collect();
         for process in processes {
-            if process.exit_status().is_none() {
-                process.tree.kill();
-            }
+            process.stop();
         }
     }
 }
 
-fn read_lines<R: AsyncRead + Unpin + Send + 'static>(
-    reader: R,
+/// Reads one of a process's streams (`stream`: 0 stdout, 1 stderr) into its buffer.
+fn read_output<R: AsyncRead + Unpin + Send + 'static>(
+    mut reader: R,
+    stream: usize,
     process: Arc<BackgroundProcess>,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
-        let mut reader = BufReader::new(reader);
-        let mut line = Vec::new();
+        let mut chunk = vec![0u8; 8 * 1024];
+        let mut lines = LineSplitter::default();
+        let mut done = Vec::new();
         loop {
-            line.clear();
-            match reader.read_until(b'\n', &mut line).await {
+            let read = match reader.read(&mut chunk).await {
                 Ok(0) | Err(_) => break,
-                Ok(_) => {
-                    let text = String::from_utf8_lossy(&line);
-                    let mut text = text.trim_end_matches(['\n', '\r']).to_string();
-                    if text.chars().count() > MAX_LINE_CHARS {
-                        text =
-                            format!("{}…", text.chars().take(MAX_LINE_CHARS).collect::<String>());
-                    }
-                    process.output.lock().push(text);
-                }
+                Ok(read) => read,
+            };
+            lines.push(&chunk[..read], &mut done);
+            let unfinished = lines.unfinished();
+            {
+                let mut output = process.output.lock();
+                done.drain(..).for_each(|line| output.push(line));
+                output.partial[stream] = unfinished;
+            }
+            process.changes.send_modify(|n| *n += 1);
+        }
+        if !lines.line.is_empty() {
+            let last = lines.take();
+            let mut output = process.output.lock();
+            output.push(last);
+            output.partial[stream].clear();
+        }
+        process.changes.send_modify(|n| *n += 1);
+    })
+}
+
+/// Resolves once the process has ended and its output has been read to the end.
+async fn ended(exit: &mut watch::Receiver<Option<Option<i32>>>) {
+    // The sender goes only with the app's shutdown: an end too.
+    let _ = exit.wait_for(Option::is_some).await;
+}
+
+/// Tells the bridge and the record what becomes of a watched process: at most once per
+/// [`RELAY_INTERVAL`] while it prints (the record once a second), and once when it ends.
+///
+/// The first record is written here and not by the call that started the process: a turn stopped
+/// at that moment drops the call, and the process would go on unseen. `kept` says it is written.
+async fn watch_process(
+    process: Arc<BackgroundProcess>,
+    bridge: Arc<dyn UserBridge>,
+    session: String,
+    mut record: Option<RecordFile>,
+    mut changes: watch::Receiver<u64>,
+    first: ProcessSnapshot,
+    kept: oneshot::Sender<()>,
+) {
+    if let Some(record) = &mut record {
+        record.write(first).await;
+    }
+    let _ = kept.send(());
+    let mut exit = process.exit.clone();
+    let mut saved = tokio::time::Instant::now();
+    // The newest snapshot that is not in the record yet.
+    let mut unsaved: Option<ProcessSnapshot> = None;
+    loop {
+        let news = tokio::select! {
+            biased;
+            () = ended(&mut exit) => break,
+            Ok(()) = changes.changed() => true,
+            () = tokio::time::sleep_until(saved + SAVE_INTERVAL), if unsaved.is_some() => false,
+        };
+        if news {
+            let snapshot = process.snapshot();
+            bridge.process_changed(&session, snapshot.clone());
+            unsaved = Some(snapshot);
+        }
+        if saved.elapsed() >= SAVE_INTERVAL
+            && let Some(snapshot) = unsaved.take()
+        {
+            if let Some(record) = &mut record {
+                record.write(snapshot).await;
+            }
+            saved = tokio::time::Instant::now();
+        }
+        if news {
+            tokio::select! {
+                () = tokio::time::sleep(RELAY_INTERVAL) => {}
+                () = ended(&mut exit) => {}
             }
         }
-    })
+    }
+    let last = process.snapshot();
+    bridge.process_changed(&session, last.clone());
+    if let Some(record) = &mut record {
+        record.write(last).await;
+    }
 }
 
 pub async fn spawn(
@@ -208,6 +569,7 @@ pub async fn spawn(
     command_line: &str,
     workdir: Option<PathBuf>,
     notify: bool,
+    call_id: Option<&str>,
 ) -> ToolOutput {
     let cwd = workdir.unwrap_or_else(|| tools.cwd());
     let scratch = tools.scratch_dir.clone();
@@ -242,7 +604,9 @@ pub async fn spawn(
     let mut builder = match kind {
         ShellKind::GitBash(bash) => {
             let mut builder = command(bash, &cwd, &scratch);
-            builder.args(["--noprofile", "--norc", "-c"]).arg(prefixed(false));
+            builder
+                .args(["--noprofile", "--norc", "-c"])
+                .arg(prefixed(false));
             builder
         }
         ShellKind::PowerShell => {
@@ -274,7 +638,7 @@ pub async fn spawn(
         stdout,
         stderr,
         tree,
-    } = match sandbox::spawn(&mut builder, spec, level) {
+    } = match sandbox::spawn_contained(&mut builder, spec, level) {
         Ok(spawned) => spawned,
         Err(error) => return ToolOutput::error(format!("Could not start the process: {error}")),
     };
@@ -283,33 +647,44 @@ pub async fn spawn(
     let (exit_tx, exit_rx) = watch::channel(None);
     let process = Arc::new(BackgroundProcess {
         id: id.clone(),
+        call_id: call_id.map(str::to_string),
         command: command_line.to_string(),
         cwd: cwd.clone(),
         tree,
         started: Instant::now(),
+        started_ms: now_ms(),
+        ended_ms: Mutex::new(None),
         output: Mutex::new(OutputBuffer::default()),
         poll_cursor: Mutex::new(0),
         stdin: tokio::sync::Mutex::new(stdin),
         exit: exit_rx,
+        stopped: AtomicBool::new(false),
+        changes: watch::Sender::new(0),
+        seq: Mutex::new(0),
     });
-    let stdout = read_lines(stdout, process.clone());
-    let stderr = read_lines(stderr, process.clone());
+    // Before the readers start, so the watcher misses none of what they read.
+    let changes = process.changes.subscribe();
+    let stdout = read_output(stdout, 0, process.clone());
+    let stderr = read_output(stderr, 1, process.clone());
     tools
         .processes
         .processes
         .lock()
         .insert(id.clone(), process.clone());
+    tools.processes.trim_ended();
 
     let bridge = tools.bridge.clone();
     let session_id = tools.session_id.clone();
+    let waited = process.clone();
     tokio::spawn(async move {
         let code = child.wait().await.ok().and_then(|status| status.code());
         let _ = stdout.await;
         let _ = stderr.await;
+        *waited.ended_ms.lock() = Some(now_ms());
         let _ = exit_tx.send(Some(code));
         if notify {
             let tail = {
-                let output = process.output.lock();
+                let output = waited.output.lock();
                 let skip = output.lines.len().saturating_sub(TAIL_LINES_IN_NOTICE);
                 output
                     .lines
@@ -319,18 +694,38 @@ pub async fn spawn(
                     .collect::<Vec<_>>()
                     .join("\n")
             };
-            let tail = crate::redact::redact_terminal_output(&tail, &process.command);
+            let tail = crate::redact::redact_terminal_output(&tail, &waited.command);
             bridge.process_finished(
                 &session_id,
                 ProcessNotice {
-                    process_id: process.id.clone(),
-                    command: process.command.clone(),
+                    process_id: waited.id.clone(),
+                    command: waited.command.clone(),
                     exit_code: code,
                     tail,
                 },
             );
         }
     });
+
+    if tools.bridge.watches_processes() {
+        // Only a call has a card that reads the record back.
+        let record = call_id.map(|_| RecordFile::new(&tools.data_dir, &tools.session_id, &id));
+        let first = process.snapshot();
+        tools
+            .bridge
+            .process_changed(&tools.session_id, first.clone());
+        let (kept, written) = oneshot::channel();
+        tokio::spawn(watch_process(
+            process,
+            tools.bridge.clone(),
+            tools.session_id.clone(),
+            record,
+            changes,
+            first,
+            kept,
+        ));
+        let _ = written.await;
+    }
 
     let mut value = json!({
         "session_id": id,
@@ -376,14 +771,19 @@ struct ProcessArgs {
     limit: Option<usize>,
 }
 
-pub async fn process_manage(tools: &SessionTools, args: Value) -> ToolOutput {
+/// `live`: the call's id and the turn's events, so that a `wait` shows what the process prints
+/// meanwhile (CP11.24).
+pub async fn process_manage(
+    tools: &SessionTools,
+    args: Value,
+    live: Option<(&str, &Emitter)>,
+) -> ToolOutput {
     let args: ProcessArgs = match parse_args("process_manage", args) {
         Ok(args) => args,
         Err(error) => return error,
     };
     if args.action == "list" {
-        let mut list: Vec<_> = tools.processes.processes.lock().values().cloned().collect();
-        list.sort_by_key(|process| process.started);
+        let list = tools.processes.all();
         return ToolOutput::ok(
             json!({"processes": list.iter().map(|p| p.status_json()).collect::<Vec<_>>()}),
         );
@@ -432,10 +832,31 @@ pub async fn process_manage(tools: &SessionTools, args: Value) -> ToolOutput {
                     .unwrap_or(DEFAULT_WAIT_SECS)
                     .clamp(1, MAX_WAIT_SECS),
             );
+            let relay = live.map(|(call, emit)| LiveRelay::new(call, "process_manage", emit));
+            let deadline = Instant::now() + timeout;
             let mut exit = process.exit.clone();
-            let finished = tokio::time::timeout(timeout, exit.wait_for(Option::is_some))
-                .await
-                .is_ok();
+            let mut shown = *process.poll_cursor.lock();
+            let finished = loop {
+                let step = deadline
+                    .saturating_duration_since(Instant::now())
+                    .min(RELAY_INTERVAL);
+                let finished = tokio::time::timeout(step, ended(&mut exit)).await.is_ok();
+                if let Some(relay) = &relay {
+                    let (text, bytes, next) = process
+                        .output
+                        .lock()
+                        .newest_since(shown, 2 * SNAPSHOT_TAIL_CHARS);
+                    shown = next;
+                    if !text.is_empty() {
+                        let masked = crate::redact::redact_terminal_output(&text, &process.command);
+                        relay.push(&masked, bytes);
+                    }
+                    relay.flush();
+                }
+                if finished || Instant::now() >= deadline {
+                    break finished;
+                }
+            };
             let mut value = process.status_json();
             let (lines, next, _) = process.output.lock().since(*process.poll_cursor.lock());
             *process.poll_cursor.lock() = next;
@@ -446,12 +867,11 @@ pub async fn process_manage(tools: &SessionTools, args: Value) -> ToolOutput {
             ToolOutput::ok(value)
         }
         "kill" => {
-            if process.exit_status().is_none() {
-                process.tree.kill();
+            let running = process.exit_status().is_none();
+            process.stop();
+            if running {
                 let mut exit = process.exit.clone();
-                let _ =
-                    tokio::time::timeout(Duration::from_secs(5), exit.wait_for(Option::is_some))
-                        .await;
+                let _ = tokio::time::timeout(Duration::from_secs(5), ended(&mut exit)).await;
             }
             ToolOutput::ok(process.status_json())
         }
@@ -483,96 +903,5 @@ pub async fn process_manage(tools: &SessionTools, args: Value) -> ToolOutput {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::tests::{TestBridge, tools_in, tools_with_bridge};
-
-    #[tokio::test]
-    async fn background_process_lifecycle() {
-        let (_dir, tools) = tools_in();
-        if !matches!(tools.shell.kind(), ShellKind::GitBash(_)) {
-            return;
-        }
-        let started = crate::shell::terminal(
-            &tools,
-            json!({"command": "echo one; sleep 1; echo two", "background": true}),
-            None,
-        )
-        .await;
-        let id = started.value["session_id"].as_str().unwrap().to_string();
-
-        let waited = process_manage(
-            &tools,
-            json!({"action": "wait", "session_id": &id[5..9], "timeout": 20}),
-        )
-        .await;
-        assert_eq!(waited.value["status"], "exited", "{:?}", waited.value);
-        assert_eq!(waited.value["exit_code"], 0);
-        assert_eq!(waited.value["new_output"], "one\ntwo");
-
-        let log = process_manage(&tools, json!({"action": "log", "session_id": id})).await;
-        assert_eq!(log.value["output"], "one\ntwo");
-    }
-
-    #[tokio::test]
-    async fn stdin_submit_and_kill() {
-        let (_dir, tools) = tools_in();
-        if !matches!(tools.shell.kind(), ShellKind::GitBash(_)) {
-            return;
-        }
-        let started = crate::shell::terminal(
-            &tools,
-            json!({"command": "read line; echo got:$line; sleep 60", "background": true}),
-            None,
-        )
-        .await;
-        let id = started.value["session_id"].as_str().unwrap().to_string();
-        process_manage(
-            &tools,
-            json!({"action": "submit", "session_id": id, "data": "hi"}),
-        )
-        .await;
-        tokio::time::sleep(Duration::from_millis(1500)).await;
-        let polled = process_manage(&tools, json!({"action": "poll", "session_id": id})).await;
-        assert_eq!(polled.value["new_output"], "got:hi");
-        let killed = process_manage(&tools, json!({"action": "kill", "session_id": id})).await;
-        assert_eq!(killed.value["status"], "exited");
-    }
-
-    #[tokio::test]
-    async fn notify_reports_completion_through_the_bridge() {
-        let bridge = Arc::new(TestBridge::default());
-        let (_dir, tools) = tools_with_bridge(bridge.clone());
-        if !matches!(tools.shell.kind(), ShellKind::GitBash(_)) {
-            return;
-        }
-        crate::shell::terminal(
-            &tools,
-            json!({"command": "echo done; exit 4", "background": true, "notify": true}),
-            None,
-        )
-        .await;
-        for _ in 0..100 {
-            if !bridge.notices.lock().is_empty() {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-        let notices = bridge.notices.lock();
-        assert_eq!(notices.len(), 1);
-        assert_eq!(notices[0].exit_code, Some(4));
-        assert_eq!(notices[0].tail, "done");
-    }
-
-    #[test]
-    fn rolling_buffer_drops_the_oldest_lines() {
-        let mut buffer = OutputBuffer::default();
-        for n in 0..MAX_BUFFERED_LINES + 10 {
-            buffer.push(n.to_string());
-        }
-        let (lines, next, skipped) = buffer.since(0);
-        assert!(skipped);
-        assert_eq!(lines.first().unwrap(), "10");
-        assert_eq!(next, MAX_BUFFERED_LINES + 10);
-    }
-}
+#[path = "process_tests.rs"]
+mod tests;

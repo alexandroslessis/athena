@@ -39,7 +39,7 @@
 //! `chat/MessagesTimeline.tsx` and `MessagesTimeline.logic.ts` (rows from items and the live
 //! turn, the reasoning row, the older-history loading).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -51,6 +51,7 @@ use gpui_kit::{
 use super::composer::mention::{Typed, clipboard_item};
 use super::scroller::TimelineScroller;
 use super::skill_chip::Drawn;
+use athena_core::delegation::ProcessSnapshot;
 use athena_core::loaded::{LoadedBy, LoadedSkill, ThreadSkill};
 use athena_core::{Asker, CoreEvent, Outcome, RetryEvent, RetryShown};
 use editing::Editing;
@@ -68,6 +69,7 @@ use crate::model::backend::CompletionScope;
 use crate::panel::data::{DiffRequest, Scope, TurnContext, merge_turn_files};
 
 pub mod editing;
+mod processes;
 mod subagents;
 
 pub use subagents::PendingEdit;
@@ -477,6 +479,13 @@ pub struct ThreadModel {
     skills_generation: u64,
     /// A jump to a message not loaded yet: older pages are read until it is.
     jump: Option<Jump>,
+    /// The thread's background commands, oldest first (CP11.24, `model/processes.rs`).
+    processes: Vec<Arc<ProcessSnapshot>>,
+    /// Those told to stop that have not ended yet.
+    stopping: HashSet<String>,
+    /// The strip's jump to a process's card not loaded yet.
+    seek: Option<processes::Seek>,
+    placing: Option<processes::Placing>,
     /// Find in the thread (CP10.7, `find.rs`): the query, the core's matches, the one shown.
     find: FindState,
     /// The commit `HEAD` was at when the newest live turn started (what its diff is taken
@@ -677,6 +686,10 @@ impl ThreadModel {
             skills_generation: 0,
             jump: None,
             find: FindState::default(),
+            processes: Vec::new(),
+            stopping: Default::default(),
+            seek: None,
+            placing: None,
         };
         model.load_page(None, Load::First, cx);
         model.read_index(cx);
@@ -1153,6 +1166,7 @@ impl ThreadModel {
                         this.loading_older = false;
                         // A jump that cannot read its page stops there.
                         this.jump = None;
+                        this.seek = None;
                         this.find.pending = false;
                         if load == Load::First {
                             this.phase = ThreadPhase::Failed(why);
@@ -1239,6 +1253,8 @@ impl ThreadModel {
                 self.read_index(cx);
                 self.read_skills(cx);
                 self.read_runs(cx);
+                self.bind_processes(cx);
+                self.read_processes(cx);
                 self.refresh_find(cx);
                 self.continue_jump(cx);
                 cx.notify();
@@ -1251,6 +1267,11 @@ impl ThreadModel {
             self.resume_running(cx);
         }
         self.read_runs(cx);
+        // After `resume_running`, which builds its cards again.
+        self.bind_processes(cx);
+        if load == Load::First {
+            self.read_processes(cx);
+        }
         self.continue_jump(cx);
         self.open_unsent(cx);
         cx.notify();
@@ -1675,9 +1696,12 @@ impl ThreadModel {
     }
 
     /// Whether a clock on screen counts: a work group of the running turn runs a call (its header
-    /// counts seconds), or a failed request waits for its next try (the seconds left).
+    /// counts seconds), a failed request waits for its next try (the seconds left), or a
+    /// background command runs (its time, CP11.24).
     pub fn counting(&self) -> bool {
-        if self.retry.as_ref().is_some_and(|retry| retry.until_ms.is_some()) {
+        if self.retry.as_ref().is_some_and(|retry| retry.until_ms.is_some())
+            || self.running_processes().next().is_some()
+        {
             return true;
         }
         let Some(key) = self.live.as_ref().and_then(|l| l.work_rows.last().copied()) else {
@@ -2034,6 +2058,8 @@ impl ThreadModel {
                         this.rows.splice(ix + 1..ix + 1, removed);
                         this.scroller
                             .update(cx, |list, cx| list.splice(ix + 1..ix + 1, count, cx));
+                        // What became of their background commands meanwhile.
+                        this.bind_processes(cx);
                     }
                     this.push(
                         RowKind::Notice {
@@ -2152,6 +2178,7 @@ impl ThreadModel {
         match mark {
             Mark::Loaded { key, .. } => {
                 self.jump = None;
+                self.seek = None;
                 self.scroll_to_row(*key, cx);
             }
             Mark::Unloaded { row } => self.jump_to_message(*row, cx),
@@ -2163,6 +2190,7 @@ impl ThreadModel {
     /// such message.
     pub fn jump_to_message(&mut self, row: usize, cx: &mut Context<Self>) {
         self.jump = Some(Jump { row, pages: 0 });
+        self.seek = None;
         if self.loading_older {
             // The page being read continues the jump when it lands.
             return;
@@ -2189,6 +2217,8 @@ impl ThreadModel {
     /// `start` back, so a jump ends.
     fn continue_jump(&mut self, cx: &mut Context<Self>) {
         let Some(jump) = self.jump else {
+            // The strip's jump to a process's card loads pages the same way.
+            self.seek_process(cx);
             return;
         };
         if let Some(key) = self.user_key(jump.row) {
@@ -3190,8 +3220,10 @@ impl ThreadModel {
             } => {
                 if let Some((ix, entry)) = self.entry_of(tool_id) {
                     let mut key = self.next_key;
+                    let mut unbound = false;
                     self.with_entry(ix, entry, |e| {
                         e.card.finish(text, *is_error);
+                        unbound = e.card.is_background() && e.card.process.is_none();
                         e.ended_ms = Some(now_ms);
                         if e.open {
                             e.card.prepare_open();
@@ -3199,10 +3231,15 @@ impl ThreadModel {
                         subagents::end_runs(e, now_ms, &mut key, cx);
                     });
                     self.next_key = key;
+                    // News of its process that came before the call did.
+                    if unbound {
+                        self.bind_processes(cx);
+                    }
                     self.remeasure(ix, cx);
                     cx.notify();
                 }
             }
+            CoreEvent::ProcessChanged { process, .. } => self.process_changed(process, cx),
             CoreEvent::Subagent { kind, payload, .. } => self.subagent(kind, payload, now_ms, cx),
             CoreEvent::SubagentSteps { steps, .. } => self.subagent_steps(steps, cx),
             CoreEvent::Retry { retry, .. } => self.request_retried(retry, now_ms, cx),

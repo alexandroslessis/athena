@@ -65,6 +65,7 @@ pub use adapt::AdaptOutcome;
 pub use curator::{CuratorModel, CuratorOutcome};
 pub use athena_tools::{
     ClarifyAnswer, ClarifyOutcome, ClarifyQuestion, ClarifyRequest, ClarifyResponse, ProcessNotice,
+    ProcessSnapshot, ProcessState,
 };
 /// The operation note on a command report (`/rollback`, `/diff`) in the chat.
 pub const COMMAND_NOTE: &str = "command";
@@ -1339,6 +1340,22 @@ impl Runtime {
             .unwrap_or_default()
     }
 
+    /// The session's background processes as a window shows them (CP11.24), oldest first: the
+    /// running ones and the ones that ended in this run as they are now, and what is kept of
+    /// those of earlier runs. Blocking.
+    pub fn background_processes(&self, session_id: &str) -> Vec<ProcessSnapshot> {
+        // The records first: a process that starts in between is then in the live list.
+        let mut all = athena_tools::process_records::read(&self.config.data_dir, session_id);
+        let live = self
+            .loaded(session_id)
+            .map(|open| open.tools.process_snapshots())
+            .unwrap_or_default();
+        all.retain(|kept| live.iter().all(|now| now.id != kept.id));
+        all.extend(live);
+        all.sort_by(|a, b| (a.started_ms, &a.id).cmp(&(b.started_ms, &b.id)));
+        all
+    }
+
     /// Kills one of the session's background processes: its final status (`None` when the
     /// session isn't open here).
     pub async fn kill_process(
@@ -2373,7 +2390,7 @@ impl Runtime {
             return Ok(0);
         };
         let kept = self.rewind_as(session_id, index, "rollback")?;
-        self.prune_subagent_logs(session_id, &kept);
+        self.prune_call_files(session_id, &kept);
         Ok(total - index)
     }
 
@@ -2481,7 +2498,7 @@ impl Runtime {
             (removed, typed)
         };
         let kept = self.rewind_as(session_id, start, "undo")?;
-        self.prune_subagent_logs(session_id, &kept);
+        self.prune_call_files(session_id, &kept);
         let report = format!(
             "↩️ Undid {undone} turn{} ({removed} message{}). The message is back in the box to edit and resend.",
             if undone == 1 { "" } else { "s" },
@@ -2779,15 +2796,32 @@ impl Runtime {
         })
     }
 
-    /// Removes the subagents' logs of calls the session's `stored` conversation no longer has: a
-    /// cut took them, and it will not be undone. Blocking.
-    pub fn prune_subagent_logs(&self, session_id: &str, stored: &[Message]) {
+    /// Removes the subagents' logs and the background processes' records of calls the session's
+    /// `stored` conversation no longer has: a cut took them, and it will not be undone. Blocking.
+    pub fn prune_call_files(&self, session_id: &str, stored: &[Message]) {
         subagent_log::prune(&self.config.data_dir, session_id, stored);
+        athena_tools::process_records::prune(&self.config.data_dir, session_id, &call_ids(stored));
     }
 
-    /// Gives a branch the subagents' logs of the calls in its conversation. Blocking.
-    pub fn copy_subagent_logs(&self, from: &str, to: &str, conversation: &[Message]) {
+    /// Gives a branch the subagents' logs and the processes' records of the calls in its
+    /// conversation (a process still running stays with its thread). Blocking.
+    pub fn copy_call_files(&self, from: &str, to: &str, conversation: &[Message]) {
         subagent_log::copy(&self.config.data_dir, from, to, conversation);
+        let running = self
+            .loaded(from)
+            .map(|open| open.tools.process_snapshots())
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|process| process.state == ProcessState::Running)
+            .map(|process| process.id)
+            .collect();
+        athena_tools::process_records::copy(
+            &self.config.data_dir,
+            from,
+            to,
+            &call_ids(conversation),
+            &running,
+        );
     }
 
     /// The `/steer`: a message for the running turn, delivered to the model right after its
@@ -2931,6 +2965,7 @@ impl Runtime {
             }
             athena_tools::taint::forget(&data_dir, &id);
             subagent_log::forget(&data_dir, &id);
+            athena_tools::process_records::forget(&data_dir, &id);
             checkpoints.forget_writes(&id);
             Ok::<(), anyhow::Error>(())
         })
@@ -3019,6 +3054,16 @@ impl Runtime {
 struct Attachment {
     image: athena_tools::vision::PreparedImage,
     path: PathBuf,
+}
+
+/// The ids of the tool calls in a conversation.
+fn call_ids(messages: &[Message]) -> std::collections::HashSet<String> {
+    messages
+        .iter()
+        .flat_map(|m| &m.content)
+        .filter_map(MessageContent::as_tool_request)
+        .map(|request| request.id.clone())
+        .collect()
 }
 
 /// Whether `text` names a file or folder with an `@` reference.

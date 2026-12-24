@@ -13,6 +13,12 @@
 //! whenever a running command's output grows, and `dev-send: card <tool> <status> lines=<n>
 //! open=<bool>` for every command card when the turn has ended.
 //!
+//! Background commands (CP11.24, `scripts/perf/native-background-check.ps1`): those the thread
+//! already has when it opens are printed (`dev-send: earlier <name> state=... card=...`); those
+//! the turn started, once each has printed (`dev-send: background ...`). `dev` and `flood` are
+//! then stopped as Stop on their cards would (`dev-send: stopped ...`, then `stop-done`), the
+//! rest are left as they are.
+//!
 //! The cards of a turn's subagents too (CP11.21, `scripts/perf/native-subagents-check.ps1`):
 //! `dev-send: subagent <i> steps=<n> chars=<n> live=<n> open=<bool>` whenever one shows more
 //! (`live`: the output lines of its running commands), and for each `dev-send: subagent-card ...`
@@ -30,7 +36,7 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::{AnyWindowHandle, App, Entity};
 
-use athena_core::delegation::Step;
+use athena_core::delegation::{ProcessState, Step};
 
 use crate::model::{AppModel, Phase, Selection};
 use crate::thread::composer::ask::{Answer, Ask, Choice};
@@ -75,6 +81,56 @@ fn command_cards(thread: &Entity<ThreadModel>, cx: &App) -> Vec<(String, Status,
                 entry.shown_open(),
             )),
             _ => None,
+        })
+        .collect()
+}
+
+/// A background command's name: the word after the last `#` of its command line, else the line.
+fn tag(command: &str) -> &str {
+    command.rsplit('#').next().unwrap_or(command).trim()
+}
+
+/// Each background command of the thread: its id, its name and a line about it and its card.
+fn background(thread: &Entity<ThreadModel>, cx: &App) -> Vec<(String, String, String)> {
+    let thread = thread.read(cx);
+    let entries = thread
+        .rows()
+        .iter()
+        .filter_map(|row| match &row.kind {
+            RowKind::Work(group) => Some(group.entries.iter()),
+            _ => None,
+        })
+        .flatten()
+        .collect::<Vec<_>>();
+    thread
+        .processes()
+        .iter()
+        .map(|process| {
+            let card = entries
+                .iter()
+                .find(|e| e.card.process.as_ref().is_some_and(|p| p.id == process.id));
+            let state = match process.state {
+                ProcessState::Running => "running".to_string(),
+                ProcessState::Exited { code } => format!("exited({})", code.unwrap_or(-1)),
+                ProcessState::Stopped => "stopped".to_string(),
+                ProcessState::Closed => "closed".to_string(),
+            };
+            let card = match card {
+                Some(e) => format!(
+                    "label={:?} live={} open={}",
+                    e.card.process_label().unwrap_or(""),
+                    e.card.is_live(),
+                    e.shown_open()
+                ),
+                None => "label=none".to_string(),
+            };
+            let name = tag(&process.command).to_string();
+            let line = format!(
+                "{name} state={state} lines={} {card} last={}",
+                process.lines,
+                head(process.tail.lines().last().unwrap_or_default()),
+            );
+            (process.id.clone(), name, line)
         })
         .collect()
 }
@@ -246,6 +302,19 @@ pub fn start(
                 None => tick().await,
             }
         };
+        // What the thread kept of background commands of an earlier run (they are read just
+        // after the history).
+        tick().await;
+        cx.background_executor().timer(Duration::from_secs(1)).await;
+        for (_, _, line) in cx.update(|cx| background(&thread, cx)) {
+            eprintln!("dev-send: earlier {line}");
+        }
+        let earlier: std::collections::HashSet<String> = cx.update(|cx| {
+            background(&thread, cx)
+                .into_iter()
+                .map(|(id, ..)| id)
+                .collect()
+        });
         // The prompt is printed whole, so a check sees it arrived in one piece (a shell that split
         // it at its spaces once sent only the first word).
         eprintln!("dev-send: sending to {session}: {prompt:?}");
@@ -346,6 +415,57 @@ pub fn start(
                 return quit(cx);
             }
             tick().await;
+        }
+        // The turn's background commands: once each has printed, stop the two that are to be.
+        let started_now = |cx: &App| {
+            let mut all = background(&thread, cx);
+            all.retain(|(id, ..)| !earlier.contains(id));
+            all
+        };
+        if !cx.update(|cx| started_now(cx)).is_empty() {
+            while cx.update(|cx| thread.read(cx).processes().iter().any(|p| p.lines == 0))
+                && !expired()
+            {
+                tick().await;
+            }
+            // Long enough for the flood to have flooded and the build to have ended.
+            cx.background_executor().timer(Duration::from_secs(4)).await;
+            for (_, _, line) in cx.update(|cx| started_now(cx)) {
+                eprintln!("dev-send: background {line}");
+            }
+            let to_stop: Vec<String> = cx
+                .update(|cx| started_now(cx))
+                .into_iter()
+                .filter(|(_, name, _)| name == "dev" || name == "flood")
+                .map(|(id, ..)| id)
+                .collect();
+            for id in &to_stop {
+                cx.update(|cx| thread.update(cx, |t, cx| t.stop_process(id, cx)));
+            }
+            let pressed = Instant::now();
+            while cx.update(|cx| {
+                thread
+                    .read(cx)
+                    .running_processes()
+                    .any(|p| to_stop.contains(&p.id))
+            }) && !expired()
+            {
+                tick().await;
+            }
+            for (id, _, line) in cx.update(|cx| started_now(cx)) {
+                if to_stop.contains(&id) {
+                    eprintln!("dev-send: stopped {line}");
+                }
+            }
+            eprintln!(
+                "dev-send: stop-done after {}ms",
+                pressed.elapsed().as_millis()
+            );
+            // The check looks at the `.alive` files while the app still runs.
+            cx.background_executor().timer(Duration::from_secs(5)).await;
+            for (_, _, line) in cx.update(|cx| started_now(cx)) {
+                eprintln!("dev-send: at-quit {line}");
+            }
         }
         for (name, status, lines, open) in cx.update(|cx| command_cards(&thread, cx)) {
             eprintln!("dev-send: card {name} {status:?} lines={lines} open={open}");

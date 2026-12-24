@@ -46,6 +46,8 @@
 pub mod archive;
 pub mod attachments;
 pub mod aux_models;
+#[cfg(test)]
+mod background_tests;
 pub mod branch;
 pub mod commands;
 pub mod config;
@@ -131,6 +133,8 @@ pub struct Core {
     data_dir: PathBuf,
     events: Arc<EventBus>,
     questions: Arc<questions::Questions>,
+    /// Background processes are watched and recorded, for the app (`questions::CoreBridge`).
+    watching: Arc<std::sync::atomic::AtomicBool>,
     /// The config record, as Settings writes it (`config.rs`).
     config: Arc<config::ConfigRecord>,
     /// What the providers said about their models (windows, vision), asked once (`settings.rs`).
@@ -175,9 +179,11 @@ impl Core {
     pub fn new(config: RuntimeConfig, handle: tokio::runtime::Handle) -> Result<Arc<Self>> {
         let events = Arc::new(EventBus::default());
         let questions = Arc::new(questions::Questions::new(events.clone()));
+        let watching: Arc<std::sync::atomic::AtomicBool> = Arc::default();
         let bridge = Arc::new(questions::CoreBridge {
             questions: questions.clone(),
             events: events.clone(),
+            watching: watching.clone(),
         });
         let data_dir = config.data_dir.clone();
         let runtime = Arc::new(Runtime::new(config, bridge)?);
@@ -209,6 +215,7 @@ impl Core {
             data_dir,
             events,
             questions,
+            watching,
             branch_keys: Mutex::default(),
         });
         // Subagents run on the configured models (CP11.23).
@@ -226,9 +233,13 @@ impl Core {
     /// (`finish_cuts`), the auto-archive sweep when it is on, the scheduled curator
     /// when `background` (the desktop app and the native UI; not the ACP agent, which may run
     /// beside the desktop app on the same folder), and the skills switched off in Settings ▸
-    /// Skills. It also deletes 0.5.5's editor-icon cache when it is still there
+    /// Skills. With `background` it also watches the threads' background processes (CP11.24:
+    /// their output as it comes, and a record of each). It also deletes 0.5.5's editor-icon cache when it is still there
     /// (`editors::remove_icon_cache`; nothing when it is gone). Blocking (files and the store): call it off the async workers.
     pub fn start(&self, background: bool) {
+        // Before any turn can start a process.
+        self.watching
+            .store(background, std::sync::atomic::Ordering::Relaxed);
         self.apply_settings();
         self.finish_cuts();
         self.sweep_archive();
@@ -363,6 +374,7 @@ impl Core {
         Arc::new(questions::CoreBridge {
             questions: self.questions.clone(),
             events: self.events.clone(),
+            watching: self.watching.clone(),
         })
     }
 

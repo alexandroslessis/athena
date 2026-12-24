@@ -191,6 +191,7 @@ register_stories![
     thread::THREAD_RETRY,
     thread::THREAD_SUBAGENTS,
     thread::THREAD_SUBAGENTS_WAITING,
+    thread::THREAD_BACKGROUND,
     thread::THREAD_FIND,
     thread::TOOLS_COMMAND,
     thread::TOOLS_EDIT,

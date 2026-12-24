@@ -8,7 +8,13 @@ use windows::Win32::System::JobObjects::{
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
     SetInformationJobObject, TerminateJobObject,
 };
-use windows::Win32::System::Threading::{OpenProcess, PROCESS_SET_QUOTA, PROCESS_TERMINATE};
+use windows::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
+};
+use windows::Win32::System::Threading::{
+    OpenProcess, OpenThread, PROCESS_SET_QUOTA, PROCESS_TERMINATE, ResumeThread,
+    THREAD_SUSPEND_RESUME,
+};
 
 pub struct Job(HANDLE);
 
@@ -54,6 +60,59 @@ impl Job {
         unsafe {
             let _ = TerminateJobObject(self.0, 1);
         }
+    }
+
+    /// The processes alive in the job (tests).
+    #[cfg(test)]
+    pub fn active(&self) -> u32 {
+        use windows::Win32::System::JobObjects::{
+            JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JobObjectBasicAccountingInformation,
+            QueryInformationJobObject,
+        };
+        let mut info = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
+        // SAFETY: the handle is ours until `Drop`, and `info` is the size said.
+        unsafe {
+            QueryInformationJobObject(
+                Some(self.0),
+                JobObjectBasicAccountingInformation,
+                &mut info as *mut _ as *mut _,
+                std::mem::size_of::<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>() as u32,
+                None,
+            )
+            .expect("query the job");
+        }
+        info.ActiveProcesses
+    }
+}
+
+/// Lets a process that was started suspended run. `std` closes the handle of the first thread it
+/// is given, so the thread is found by its process again.
+pub fn resume(pid: u32) -> std::io::Result<()> {
+    let mut resumed = false;
+    // SAFETY: the snapshot and each thread's handle are open until they are closed here, once;
+    // `entry` says its own size, as the calls want it.
+    unsafe {
+        let threads = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0)?;
+        let mut entry = THREADENTRY32 {
+            dwSize: std::mem::size_of::<THREADENTRY32>() as u32,
+            ..Default::default()
+        };
+        let mut more = Thread32First(threads, &mut entry);
+        while more.is_ok() {
+            if entry.th32OwnerProcessID == pid
+                && let Ok(thread) = OpenThread(THREAD_SUSPEND_RESUME, false, entry.th32ThreadID)
+            {
+                resumed |= ResumeThread(thread) != u32::MAX;
+                let _ = CloseHandle(thread);
+            }
+            more = Thread32Next(threads, &mut entry);
+        }
+        let _ = CloseHandle(threads);
+    }
+    if resumed {
+        Ok(())
+    } else {
+        Err(std::io::Error::other("its first thread was not found"))
     }
 }
 

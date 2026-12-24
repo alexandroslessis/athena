@@ -35,7 +35,13 @@ OpenAI-compatible endpoint (a local server such as Ollama, LM Studio or llama.cp
 - **Tools:** terminal with approvals (and an optional sandbox), file read, write and patch, search, web search and
   extract, vision, checkpoints, `run_script`, and delegation. The terminal and `run_script` show their
   output while they run: the running card opens on its last twelve lines (colours kept) and follows the
-  end until you scroll up; Python children run unbuffered (Phase 10, CP10.3). A delegation is a card
+  end until you scroll up; Python children run unbuffered (Phase 10, CP10.3). A command started in the
+  background keeps its card live after the call (CP11.24): the newest output, "Running in background",
+  its time and **Stop** (which ends everything it started), then its exit code or "Stopped"; a line
+  above the composer counts the running ones and opens on each with Stop and a jump to its card;
+  after Athena closes (without asking, as before) the card shows the last output and "Ended when
+  Athena closed" (the newest 8 KB kept, `processes\` in the data folder); a `process_manage` wait or
+  check reads as a command's card and relays what comes meanwhile. A delegation is a card
   for each subagent, in the thread (CP11.21): goal, model, state, tools used and time; opened (by
   itself while it runs) it shows the subagent's own timeline live, its words, thinking and tool cards
   with their output, in one bounded area that follows its end, with **Message** (it reads it after its

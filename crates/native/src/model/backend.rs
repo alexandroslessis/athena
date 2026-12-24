@@ -60,7 +60,7 @@ use athena_core::{
     BranchError, BranchPoint, BranchRequest, Core, CoreEvent, EditEffects, Edited, RetryShown,
     SubmitError, SubmitTurn,
     archive::Filter,
-    delegation::SubagentLog,
+    delegation::{KillOutcome, ProcessSnapshot, SubagentLog},
     projects::{self, NodeKind, ProjectEdit, ProjectRemoval, TreeRow},
     workspace::MoveError,
 };
@@ -362,6 +362,16 @@ pub trait Backend: Send + Sync + 'static {
     /// from before the logs were kept.
     fn subagent_log(&self, _session: &str, _call: &str, _index: usize) -> Option<SubagentLog> {
         None
+    }
+    /// The thread's background commands, oldest first (CP11.24, `Core::background_processes`):
+    /// the running ones, the ones that ended, and what is kept of those of earlier runs.
+    fn background_processes(&self, _session: &str) -> Vec<ProcessSnapshot> {
+        Vec::new()
+    }
+    /// Stops a background command of the thread (`Core::kill_process`); whether it has ended
+    /// (`false` also when the thread does not have it).
+    fn kill_process(&self, _session: &str, _id: &str) -> bool {
+        false
     }
     /// Stops a running subagent, its parent's turn goes on; whether it was running.
     fn stop_subagent(&self, _session: &str, _id: &str) -> bool {
@@ -1991,6 +2001,19 @@ impl Backend for CoreBackend {
         self.core.subagent_log(session, call, index)
     }
 
+    fn background_processes(&self, session: &str) -> Vec<ProcessSnapshot> {
+        self.core.background_processes(session)
+    }
+
+    fn kill_process(&self, session: &str, id: &str) -> bool {
+        // This is a GPUI background thread, not one of the core's.
+        let stopping = self.core.kill_process(session, id);
+        !matches!(
+            self.core.handle().block_on(stopping),
+            KillOutcome::NotFound | KillOutcome::StillRunning
+        )
+    }
+
     fn stop_subagent(&self, session: &str, id: &str) -> bool {
         self.core.interrupt_subagent(session, id)
     }
@@ -2341,6 +2364,8 @@ pub struct FixtureBackend {
     removal_blocked: Mutex<Option<String>>,
     sender: Mutex<Option<mpsc::UnboundedSender<CoreEvent>>>,
     histories: Mutex<HashMap<String, Arc<Vec<HistoryItem>>>>,
+    /// What [`Backend::background_processes`] answers, by thread.
+    processes: Mutex<HashMap<String, Vec<ProcessSnapshot>>>,
     /// What [`Backend::loaded_skills`] answers, by thread.
     loaded: Mutex<HashMap<String, Vec<athena_core::loaded::ThreadSkill>>>,
     /// Pages asked for, as `(session, before)`.
@@ -2424,6 +2449,8 @@ pub enum ComposerOp {
     RetryNow(String),
     /// The user went to this request before the others.
     BringAsk(String),
+    /// A background command's Stop.
+    KillProcess { session: String, id: String },
     /// A subagent's card: Stop, and a message.
     StopSubagent { session: String, id: String },
     MessageSubagent {
@@ -2512,6 +2539,7 @@ impl FixtureBackend {
             removal_blocked: Mutex::default(),
             sender: Mutex::default(),
             histories: Mutex::default(),
+            processes: Mutex::default(),
             loaded: Mutex::default(),
             pages: Mutex::default(),
             sent: Mutex::default(),
@@ -2996,6 +3024,14 @@ impl FixtureBackend {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert((log.call.clone(), log.index), log);
+    }
+
+    /// Gives a thread these background commands.
+    pub fn set_background_processes(&self, session: &str, processes: Vec<ProcessSnapshot>) {
+        self.processes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(session.to_string(), processes);
     }
 
     /// How many times a subagent's log was read.
@@ -3792,6 +3828,23 @@ impl Backend for FixtureBackend {
             .unwrap_or_else(|e| e.into_inner())
             .get(&(call.to_string(), index))
             .cloned()
+    }
+
+    fn background_processes(&self, session: &str) -> Vec<ProcessSnapshot> {
+        self.processes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(session)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    fn kill_process(&self, session: &str, id: &str) -> bool {
+        self.log_composer(ComposerOp::KillProcess {
+            session: session.to_string(),
+            id: id.to_string(),
+        });
+        self.scripted_failure().is_none()
     }
 
     fn stop_subagent(&self, session: &str, id: &str) -> bool {

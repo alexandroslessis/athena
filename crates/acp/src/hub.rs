@@ -276,6 +276,7 @@ impl Listener for Hub {
             | CoreEvent::QueueChanged { .. }
             | CoreEvent::QueuedFailed { .. }
             | CoreEvent::Idle { .. }
+            | CoreEvent::ProcessChanged { .. }
             | CoreEvent::ProcessFinished { .. }
             | CoreEvent::ReviewFinished { .. }
             | CoreEvent::CuratorStarted

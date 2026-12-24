@@ -31,7 +31,7 @@ use crate::shell_python::{self, PythonActivation};
 use crate::sandbox::{self, Child, Reader, Sandbox, Spawned, Spec, Writer};
 use crate::{SessionTools, ToolOutput, display_path, parse_args};
 
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// The line a `terminal` result (and a background process) gets when the configured Git Bash
 /// was replaced by PowerShell under `terminal.sandbox = "low"`: Git Bash's MSYS runtime can't
 /// start at low integrity while an unsandboxed MSYS program runs (PITFALLS, "The shell
@@ -319,6 +319,18 @@ impl ProcessTree {
             pid: Some(pid),
             job: job.map(Arc::new),
         }
+    }
+
+    /// Whether the processes it starts are held in a job object: [`Self::kill`] then ends them
+    /// all, however long ago the first one ended.
+    pub(crate) fn has_job(&self) -> bool {
+        self.job.is_some()
+    }
+
+    /// The processes alive in the job (tests).
+    #[cfg(test)]
+    pub(crate) fn active(&self) -> u32 {
+        self.job.as_ref().map_or(0, |job| job.active())
     }
 
     pub(crate) fn kill(&self) {
@@ -1250,7 +1262,9 @@ pub async fn terminal(
         format!("Command required approval ({description}) and was approved by the user.")
     });
     if args.background {
-        let mut started = crate::process::spawn(tools, &args.command, workdir, args.notify).await;
+        let call = live.map(|(call, _)| call);
+        let mut started =
+            crate::process::spawn(tools, &args.command, workdir, args.notify, call).await;
         if let Some(note) = approval_note {
             started.value["approval"] = json!(note);
         }

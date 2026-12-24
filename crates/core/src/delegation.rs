@@ -11,6 +11,7 @@ use crate::Core;
 pub use athena_runtime::subagent_log::{
     Applied, Change, Step, SubagentLog, SubagentState, SubagentSteps, ToolStep,
 };
+pub use athena_runtime::{ProcessSnapshot, ProcessState};
 
 /// What stopping one background process did.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,6 +25,9 @@ pub enum KillOutcome {
         command: Option<String>,
         exit_code: Option<i64>,
     },
+    /// It was told to end and still runs after a few seconds (its job object could not be made,
+    /// and something it started was missed).
+    StillRunning,
 }
 
 /// The delegation switch and what runs under it.
@@ -40,6 +44,12 @@ impl Core {
     /// The session's background processes (the `process` tool's rows).
     pub fn processes(&self, session_id: &str) -> Vec<Value> {
         self.runtime.processes(session_id)
+    }
+
+    /// The session's background processes as a window shows them (CP11.24): the running ones,
+    /// the ones that ended, and what is kept of those of earlier runs. Blocking.
+    pub fn background_processes(&self, session_id: &str) -> Vec<ProcessSnapshot> {
+        self.runtime.background_processes(session_id)
     }
 
     /// Stops one background process of the session.
@@ -62,6 +72,9 @@ impl Core {
             .kill_process(session_id, process_id)
             .await
             .unwrap_or_default();
+        if after["status"] == "running" {
+            return KillOutcome::StillRunning;
+        }
         KillOutcome::Killed {
             command: before["command"].as_str().map(str::to_string),
             exit_code: after["exit_code"].as_i64(),

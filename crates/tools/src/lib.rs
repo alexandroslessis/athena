@@ -20,6 +20,7 @@ pub mod model_choice;
 mod path_policy;
 mod paths;
 mod process;
+pub mod process_records;
 pub mod project_skills;
 pub mod provenance;
 mod recall;
@@ -66,7 +67,7 @@ pub use bundles::{Bundle, bundle_loaded, describe_bundle_invocation};
 pub use clarify::{
     ClarifyAnswer, ClarifyOutcome, ClarifyQuestion, ClarifyRequest, ClarifyResponse,
 };
-pub use process::ProcessNotice;
+pub use process::{ProcessNotice, ProcessSnapshot, ProcessState};
 pub use review::ReviewTools;
 pub use sandbox::{Sandbox, sandbox as sandbox_level, set_sandbox};
 pub use sandbox_labels::set_sandbox_grants;
@@ -198,6 +199,14 @@ impl Default for ToolLimits {
 pub trait UserBridge: Send + Sync {
     async fn clarify(&self, session_id: &str, request: ClarifyRequest) -> ClarifyOutcome;
     fn process_finished(&self, session_id: &str, notice: ProcessNotice);
+    /// Whether the session's background processes are watched (CP11.24): the app shows their
+    /// output as it comes and keeps a record of each in the data folder. A subagent's processes
+    /// end with it, and an editor has nowhere to show them: no.
+    fn watches_processes(&self) -> bool {
+        false
+    }
+    /// A watched process started, printed something (at most twice a second) or ended.
+    fn process_changed(&self, _session_id: &str, _process: ProcessSnapshot) {}
     /// A background review of the session finished: what it changed (the "Self-improvement
     /// review" summary). `requested` is true for `/refine`, which reports even when nothing changed.
     fn review_finished(&self, _session_id: &str, _actions: Vec<String>, _requested: bool) {}
@@ -731,6 +740,7 @@ impl SessionTools {
             }
             "process_manage" => {
                 redact_field(&mut output.value, "output", redact::Source::Output);
+                redact_field(&mut output.value, "new_output", redact::Source::Output);
             }
             _ => {}
         }
@@ -750,7 +760,7 @@ impl SessionTools {
             "search_files" => search::search_files(self, args).await,
             "terminal" => shell::terminal(self, args, live).await,
             "run_script" => script::run_script(self, args, live).await,
-            "process_manage" => process::process_manage(self, args).await,
+            "process_manage" => process::process_manage(self, args, live).await,
             "todo_list" => todo::todo_list(self, args),
             // A tainted session's memory and skill writes wait for the user (`staging.rs`), and so
             // do all of them while `write_approval` is on (one list for the user: Phase 6, CP6.3).
@@ -906,11 +916,17 @@ impl SessionTools {
         self.processes.status_list()
     }
 
+    /// The session's background processes as a window shows them, oldest first (CP11.24).
+    pub fn process_snapshots(&self) -> Vec<ProcessSnapshot> {
+        self.processes.snapshots()
+    }
+
     /// Kills one background process (the `process` tool's `kill`): its final status.
     pub async fn kill_process(&self, process_id: &str) -> Value {
         process::process_manage(
             self,
             serde_json::json!({"action": "kill", "session_id": process_id}),
+            None,
         )
         .await
         .value

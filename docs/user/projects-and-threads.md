@@ -26,8 +26,9 @@ you have added the folder as a project again (**Move to project** puts it into o
 started in the project's folder makes a group for that folder again.
 
 - While one of the project's threads is running, or has a subagent or a background process still
-  running, the box names it instead and offers **OK** only: stop it (or ask that thread to stop its
-  process), then remove the project.
+  running, the box names it instead and offers **OK** only: stop it (a process has **Stop** on
+  its card and in the line above the message box, see
+  [Commands in the background](#commands-in-the-background)), then remove the project.
 - If a thread cannot be archived, the message says which one, and the project and its threads stay as
   they were.
 
@@ -264,6 +265,26 @@ the last error and you can **Retry** the message. A wrong key, an unknown model,
 refuses and a used-up quota are not tried again. How often: **Settings ▸ General ▸ Retry failed
 requests**. With a [fallback](providers-and-models.md#side-jobs-and-fallbacks) set, an endpoint that is
 down is tried only once more before the fallback answers. A subagent's wait shows on its card.
+
+### Commands in the background
+
+The agent can start a command that goes on after its step: a server, a watcher, a long build.
+
+- **Its card stays live.** It shows the newest output as it comes, **Running in background**, how
+  long it has run, and **Stop** under it. A click on the card's top line closes it, and opens it
+  again. When the command ends, the card says its exit code (when it failed) and how long it ran,
+  or **Stopped**.
+- **The line above the message box** counts the ones still running ("2 running in background").
+  Click it for each one's command and time, **Stop**, and an arrow that takes you to its card.
+- **Stop** ends the command and everything it started. So does deleting the thread or moving it to
+  another folder.
+- **Closing Athena** ends them all, without asking. When you open the thread again, the card shows
+  the last output and **Ended when Athena closed**.
+
+A check of such a command by the agent (waiting for it, reading its output) shows as a command's
+card too. Athena keeps the newest lines of the output (about 8 KB on the card), so a very chatty
+command does not fill the memory. A command a subagent starts ends when the subagent does, and is
+not listed.
 
 ### Subagents
 

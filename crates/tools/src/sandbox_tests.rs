@@ -39,6 +39,33 @@ fn powershell_shell(dir: &Path, level: Sandbox) -> ShellSession {
     shell
 }
 
+/// CP11.24: a background process is in its job before it runs an instruction, so what it starts
+/// at once is in it too.
+#[tokio::test]
+async fn a_background_process_is_in_its_job_before_it_runs() {
+    use tokio::io::AsyncReadExt as _;
+    let dir = athena_testdir::tempdir().unwrap();
+    let cmd = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32\\cmd.exe");
+    let mut builder = crate::shell::command(&cmd, dir.path(), dir.path());
+    builder.args(["/c", "echo hi"]);
+    let spec = Spec {
+        stdin_piped: false,
+        kill_on_drop: true,
+    };
+    let mut spawned = spawn_suspended(&mut builder, spec).unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(spawned.child.try_wait().unwrap().is_none(), "it waits");
+    assert_eq!(spawned.tree.active(), 1);
+    let Child::Os(child) = &spawned.child else {
+        panic!("not sandboxed");
+    };
+    crate::job::resume(child.id().unwrap()).unwrap();
+    let mut said = String::new();
+    spawned.stdout.read_to_string(&mut said).await.unwrap();
+    assert_eq!(said.trim(), "hi");
+    assert!(spawned.child.wait().await.unwrap().success());
+}
+
 async fn run(shell: &ShellSession, command: &str) -> crate::shell::RunResult {
     shell
         .run(command, None, Duration::from_secs(60), None, &|_| {})
@@ -655,6 +682,7 @@ async fn background_processes_and_scripts_run_sandboxed_too() {
     let waited = crate::process::process_manage(
         tools,
         json!({"action": "wait", "session_id": id, "timeout": 60}),
+        None,
     )
     .await;
     assert_eq!(waited.value["exit_code"], 0, "{:?}", waited.value);
@@ -709,6 +737,7 @@ async fn a_low_git_bash_session_starts_background_processes_in_powershell() {
     let waited = crate::process::process_manage(
         &session.tools,
         json!({"action": "wait", "session_id": id, "timeout": 60}),
+        None,
     )
     .await;
     let output = waited.value["new_output"].as_str().unwrap_or_default();

@@ -18,7 +18,9 @@ use gpui_kit::{
     ParentElement as _, Styled as _, Window, div, px,
 };
 
-use athena_core::delegation::{Change, Step, SubagentSteps, ToolStep};
+use athena_core::delegation::{
+    Change, ProcessSnapshot, ProcessState, Step, SubagentSteps, ToolStep,
+};
 use athena_core::{CoreEvent, EditEffects, RetryEvent, StayingFile, WhyStays};
 use serde_json::json;
 
@@ -31,6 +33,8 @@ use crate::{
     },
     thread::{
         ThreadModel, ThreadView,
+        composer::background::BackgroundStrip,
+        data::HistoryItem,
         model::RowKind,
         recording::{Recorded, Recording},
     },
@@ -1966,6 +1970,155 @@ pub static THREAD_SUBAGENTS_WAITING: Story = Story {
     themes: Themes::T3,
     states: &[at_rest("waiting")],
     render: subagents_cell,
+};
+
+/// A thread with background commands in every state: one runs, one ended with an error, one was
+/// stopped, one ended when Athena closed (and a second one runs, for the strip's two).
+fn background_history() -> (Vec<HistoryItem>, Vec<ProcessSnapshot>) {
+    let commands = [
+        (
+            "npm run dev",
+            ProcessState::Running,
+            "> vite\n\n  VITE v7.0.2  ready in 412 ms\n\n  Local:   http://localhost:5173/",
+        ),
+        (
+            "cargo test -p parser",
+            ProcessState::Exited { code: Some(101) },
+            "running 3 tests\ntest frame::short ... FAILED\ntest result: FAILED. 2 passed; 1 failed",
+        ),
+        (
+            "python -m http.server 8000",
+            ProcessState::Stopped,
+            "Serving HTTP on :: port 8000 ...",
+        ),
+        (
+            "tail -f build.log",
+            ProcessState::Closed,
+            "compiling parser v0.4.1",
+        ),
+        (
+            "cargo watch -x check",
+            ProcessState::Running,
+            "[Running 'cargo check']",
+        ),
+    ];
+    let mut items = Vec::new();
+    let mut processes = Vec::new();
+    for (i, (command, state, tail)) in commands.into_iter().enumerate() {
+        let (call, id) = (format!("b{i}"), format!("proc_{i}"));
+        items.push(HistoryItem::Assistant {
+            text: format!("I start `{command}` and leave it running."),
+            at_ms: NOW_MS - 600_000,
+        });
+        let result = json!({"session_id": id, "status": "running", "cwd": "C:/dev/parser"});
+        items.push(HistoryItem::Tool {
+            id: call.clone(),
+            name: "terminal".into(),
+            args: json!({"command": command, "background": true}),
+            result: Some(result.to_string()),
+            is_error: false,
+            at_ms: NOW_MS - 600_000,
+        });
+        let started_ms = NOW_MS - 200_000 + 40_000 * i as i64;
+        processes.push(ProcessSnapshot {
+            id,
+            call_id: Some(call),
+            command: command.into(),
+            cwd: "C:/dev/parser".into(),
+            started_ms,
+            ended_ms: matches!(state, ProcessState::Exited { .. } | ProcessState::Stopped)
+                .then_some(started_ms + 8_000),
+            state,
+            tail: tail.into(),
+            lines: tail.lines().count() as u64,
+            seq: 1,
+        });
+    }
+    (items, processes)
+}
+
+/// The thread of `background_cell`, and the strip under it.
+struct Background {
+    view: gpui_kit::Entity<ThreadView>,
+    strip: Option<gpui_kit::Entity<BackgroundStrip>>,
+}
+
+fn background_cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
+    let name = state.name;
+    let story = window.use_keyed_state(
+        gpui_kit::ElementId::Name(format!("background-story-{name}").into()),
+        cx,
+        |window, cx| {
+            let (items, processes) = background_history();
+            let backend = FixtureBackend::new(fixture::snapshot());
+            backend.set_history("rec", items);
+            backend.set_background_processes("rec", processes);
+            let model =
+                cx.new(|cx| ThreadModel::new("rec", backend as _, cx).with_clock(|| NOW_MS));
+            let strip = (name != "cards").then(|| {
+                let strip = cx.new(|cx| BackgroundStrip::new(model.clone(), cx));
+                if name == "strip-open" {
+                    strip.update(cx, |strip, cx| strip.toggle(cx));
+                }
+                strip
+            });
+            if name == "cards" {
+                // The stopped and the closed one, opened on their last output.
+                cx.observe(&model, |_, model, cx| {
+                    model.update(cx, open_ended_cards);
+                })
+                .detach();
+            }
+            let view = cx.new(|cx| ThreadView::new(model, None, window, cx));
+            Background { view, strip }
+        },
+    );
+    let (view, strip) = {
+        let story = story.read(cx);
+        (story.view.clone(), story.strip.clone())
+    };
+    // Tall enough for every card of the history, opened or not.
+    let height = if strip.is_some() { 320. } else { 1240. };
+    div()
+        .id("thread-frame")
+        .w(px(700.))
+        .flex()
+        .flex_col()
+        .child(div().h(px(height)).flex().child(view))
+        // The composer's lane, where the strip sits.
+        .children(strip.map(|strip| div().px(px(16.)).pb(px(16.)).child(strip)))
+        .probe()
+        .into_any_element()
+}
+
+fn open_ended_cards(model: &mut ThreadModel, cx: &mut gpui_kit::Context<ThreadModel>) {
+    let closed: Vec<(u64, u64)> = model
+        .rows()
+        .iter()
+        .filter_map(|row| match &row.kind {
+            RowKind::Work(group) => {
+                let entry = group.entries.first()?;
+                let state = entry.card.process.as_ref()?.state;
+                let wanted = matches!(state, ProcessState::Stopped | ProcessState::Closed);
+                (wanted && !entry.open).then_some((row.key, entry.key))
+            }
+            _ => None,
+        })
+        .collect();
+    for (row, entry) in closed {
+        model.toggle_entry(row, entry, cx);
+    }
+}
+
+/// CP11.24: the cards of background commands (running, ended, stopped, ended with Athena), and
+/// the strip over the composer, closed and open.
+pub static THREAD_BACKGROUND: Story = Story {
+    name: "thread-background",
+    title: "Thread: background commands",
+    size: (760., 1280.),
+    themes: Themes::T3,
+    states: &[at_rest("cards"), at_rest("strip"), at_rest("strip-open")],
+    render: background_cell,
 };
 
 /// A compaction: the divider it leaves in the history, and the live status lines with the fold

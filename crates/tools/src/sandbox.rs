@@ -3,7 +3,9 @@
 //! `run_script`) starts with a **low-integrity** copy of the app's token. Windows' "no write up"
 //! rule then keeps it from writing anything labelled Medium: nearly the whole user profile,
 //! `Program Files`, other repositories. Reads are not restricted. With `off` (the default) the
-//! command starts exactly as before: the same `tokio::process::Command::spawn`.
+//! command starts exactly as before: the same `tokio::process::Command::spawn`. A background
+//! process ([`spawn_contained`]) is started suspended with `off` too, so that Stop ends all it
+//! starts (CP11.24).
 //!
 //! How `low` starts a process: the app's token is duplicated, its integrity level set to Low
 //! (`SetTokenInformation(TokenIntegrityLevel)`, SID `S-1-16-4096`), and the program is started
@@ -145,6 +147,40 @@ pub(crate) fn spawn(command: &mut Command, spec: Spec, level: Sandbox) -> io::Re
             spawn_os(command, spec)
         }
     }
+}
+
+/// [`spawn`], with the process in its job object before it runs at `off` too (`low` always does
+/// it so): nothing it starts, however early, is outside the job.
+pub(crate) fn spawn_contained(
+    command: &mut Command,
+    spec: Spec,
+    level: Sandbox,
+) -> io::Result<Spawned> {
+    if level == Sandbox::Low {
+        return spawn(command, spec, level);
+    }
+    let mut spawned = spawn_suspended(command, spec)?;
+    let resumed = match &spawned.child {
+        Child::Os(child) => child.id().map_or(Ok(()), crate::job::resume),
+        #[cfg(windows)]
+        Child::Low(_) => Ok(()),
+    };
+    if let Err(error) = resumed {
+        // It has not run an instruction: nothing is lost with it.
+        spawned.tree.kill();
+        if let Child::Os(child) = &mut spawned.child {
+            let _ = child.start_kill();
+        }
+        return Err(error);
+    }
+    Ok(spawned)
+}
+
+/// A process in its job object that has not run yet (`job::resume` lets it).
+fn spawn_suspended(command: &mut Command, spec: Spec) -> io::Result<Spawned> {
+    const CREATE_SUSPENDED: u32 = 0x0000_0004;
+    command.creation_flags(crate::shell::CREATE_NO_WINDOW | CREATE_SUSPENDED);
+    spawn_os(command, spec)
 }
 
 fn spawn_os(command: &mut Command, spec: Spec) -> io::Result<Spawned> {

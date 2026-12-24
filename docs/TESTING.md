@@ -219,7 +219,7 @@ Read the existing tests near the area you change before writing a new one; the h
 
 ## 3. Live checks against your own instance
 
-Three scripts start a window of our own build (`target/claude`, data in a folder under `target/`,
+These scripts start a window of our own build (`target/claude`, data in a folder under `target/`,
 never the user's) and read it as text, not as pictures:
 
 - `scripts/perf/native-thread-check.ps1`: a live turn against `scripts/perf/mock_llm.py`: the
@@ -229,6 +229,9 @@ never the user's) and read it as text, not as pictures:
 - `scripts/perf/native-subagents-check.ps1` (CP11.21): three subagents at once against the mock model; their cards must
   stream while they run, a message must reach one, Stop must end one only, the parent must be given the summaries
   only, and the reopened thread must show all three as they were.
+- `scripts/perf/native-background-check.ps1` (CP11.24): four background commands from one turn; their cards must go on
+  live, Stop must leave nothing writing, the one left running must end with the app, and a second start must show it
+  as ended with Athena.
 - `scripts/perf/native-approval-check.ps1`: a question and a flagged command in a live turn,
   answered once with allow and once with deny (section 6, "Approvals and questions").
 - `scripts/native/a11y-check.ps1`: the names Windows UI Automation reads from the window.

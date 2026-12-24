@@ -154,6 +154,32 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(b"0\r\n\r\n")
             self.wfile.flush()
             return
+        # "please start background": four commands started in the background at once (the CP11.24
+        # live check): a server that prints until stopped, a build that ends with 3, one that
+        # floods, one that is left running. Each writes a `.alive` file in its folder while it
+        # lives; the word after `#` names it.
+        if asked and "please start background" in asked:
+            commands = [
+                'i=0; while true; do i=$((i+1)); echo "dev line $i"; date +%s%N > dev.alive; '
+                'sleep 0.3; done # dev',
+                'for i in 1 2 3; do echo "build step $i"; sleep 1; done; exit 3 # build',
+                'while true; do yes "a very chatty process line, again and again" | head -n 200000; '
+                'date +%s%N > flood.alive; done # flood',
+                'while true; do echo "still watching"; date +%s%N > watch.alive; sleep 0.3; '
+                'done # watch',
+            ]
+            send({"id": "mock", "object": "chat.completion.chunk", "created": created, "model": "mock",
+                  "choices": [{"index": 0, "finish_reason": None, "delta": {"tool_calls": [{
+                      "index": i, "id": f"call_{REQUESTS}_{i}", "type": "function",
+                      "function": {"name": "terminal", "arguments": json.dumps(
+                          {"command": command, "background": True})}}
+                      for i, command in enumerate(commands)]}}]})
+            send({"id": "mock", "object": "chat.completion.chunk", "created": created, "model": "mock",
+                  "choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]})
+            send("[DONE]")
+            self.wfile.write(b"0\r\n\r\n")
+            self.wfile.flush()
+            return
         # "please ask": a turn that stops for the user twice (the CP5.3 live check): a clarify
         # question with two choices, then a terminal call that is flagged for approval (`chmod 777`
         # is on the dangerous list; on Windows the shell says it does not know it, so allowing it

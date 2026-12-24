@@ -175,6 +175,7 @@ async fn a_background_process_runs_in_the_environment() {
     let waited = crate::process::process_manage(
         &tools,
         serde_json::json!({"action": "wait", "session_id": id, "timeout": 60}),
+        None,
     )
     .await;
     let output = waited.value["new_output"].as_str().unwrap_or_default().to_string();
@@ -210,6 +211,7 @@ async fn a_background_process_tells_when_the_picked_interpreter_is_gone() {
     let _ = crate::process::process_manage(
         &tools,
         serde_json::json!({"action": "wait", "session_id": id, "timeout": 60}),
+        None,
     )
     .await;
 }

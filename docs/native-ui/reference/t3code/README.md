@@ -74,3 +74,30 @@ JPEG crops (the screen is about 3440 px wide; these are at the capture's scale: 
 | `details-branch-hover.png` | t3code: the branch row (master) hovered: same shape, chevron part lighter |
 | `details-open_chevron-hover.png` | t3code: "Open in Zed" (Zed icon) split button with its chevron hovered, tooltip "Choose editor" |
 | `details-open_menu.png` | t3code: the editor menu: Zed (Zed icon, Ctrl+O), File Explorer (yellow folder icon) |
+
+## Added 2026-12-24 (planner of Phase 12, with computer control of the user's t3code, prompts sent)
+
+Subagents and background work, taken at the user's request with OpenCode and a free model in "No
+project". Crops of a screen capture at about 0.61 of the real size (100 px here are 163 CSS px), so
+sizes come from t3code's source and not from these; the panes and close-ups are at 1.14 to 1.3 times
+that capture. Left behind in t3code: the threads "Parallel subagent test" and "Subagent delegation test".
+
+| File | Shows |
+|---|---|
+| `subagents-thread-running.png` | Two subagents running: a line each, "Waiting on 2 subagents" with Details and Stop at the end of the conversation, "Lineage · 2 running" in the details card |
+| `subagents-thread-done-expanded.png` | The same turn when done, "Worked for 11s" opened: the ended lines with ticks, "Finished" lines where the agent was told |
+| `subagents-thread-pane-composer.png` | A subagent t3code started, open in the right panel, with the full composer and red Stop; Details open in the conversation |
+| `subagents-panel-list.png` | The Subagents tab: one running, one done, the counts at the bottom |
+| `subagents-pane-running-readonly.png`, `subagents-pane-done-readonly.png` | A subagent of OpenCode's own, running (its task unfolded) and done: the read-only bar at the bottom |
+| `subagents-pane-continued.png` | A subagent steered by the user, ended, then continued by the main agent |
+| `subagents-approval-both.png` | Two subagents that need approval: on their lines, above the main composer, and in the pane ("Send a message to decline and redirect the agent") |
+| `background-line-details.png` | Details open: a subagent's row and a command with its live output |
+
+The same evening, for the polish checkpoints (CP12.7 to CP12.10):
+
+| File | What it shows |
+|---|---|
+| `palette-actions.png` | The command palette: an icon for each action, keys on the right, the line of keys at the bottom |
+| `composer-model-picker-favourites.png` | The model picker: star, provider column, readable names, reasoning beside them |
+| `composer-slash-commands.png` | `/`: commands only, one line each (skills are under `$`) |
+| `new-thread-composer-row.png` | A new thread: folder, branch and access under the message box |

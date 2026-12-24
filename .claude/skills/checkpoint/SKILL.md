@@ -46,7 +46,7 @@ the native plan's values.
 
 ## Models
 
-When the user names models or efforts ("with Sonnet", "review with Opus on xhigh"), follow them.
+When the user names models or efforts ("with Sonnet", "review with Opus on medium"), follow them.
 Otherwise:
 
 - **Native:** the phase's checkpoint table gives the model and the effort for Implement and for
@@ -55,7 +55,8 @@ Otherwise:
   checkpoint of a release window or a phase.
 
 Pass both on **every** Agent call: `model` is `"sonnet"` or `"opus"` (the 5.6 models), `effort` is
-`"low"`, `"medium"`, `"high"` or `"xhigh"`, **never `"max"`**. This skill is the explicit instruction to
+`"low"`, `"medium"`, `"high"` or `"xhigh"`; **never `"max"` on any model, and never `"xhigh"` on Opus**
+(user, 2026-12-24; a plan row that says otherwise is run on `"high"`). This skill is the explicit instruction to
 set `effort` that the Agent tool asks for. The commit trailer names the reviewer's model:
 `Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>` (or `Claude Sonnet 5.6`).
 

@@ -22,6 +22,7 @@ Checkpoint by checkpoint history is in the git log (`native p<N> cp<x>: ...`), a
 | 9 | Athena: rename, one app, docs, user guide, installer | done 2026-12-10 (CP9.1 to CP9.5 built and reviewed; released as v0.5.0) |
 | 10 | The backlog from real use (after v0.5.3) | done 2026-12-16 (CP10.1 to CP10.12 built and reviewed; CP10.1 to CP10.7 released as v0.5.4, CP10.8 to CP10.12 as v0.5.5) |
 | 11 | The second backlog (after v0.5.5) | done 2026-12-24 (CP11.1 to CP11.26 built and reviewed; v0.5.12 released 2026-12-24): window 1 done 2026-12-16 (CP11.1 to CP11.5, released as v0.5.6 on 2026-12-17); window 2 done 2026-12-22 (CP11.6 to CP11.10, released as v0.5.8 on 2026-12-22); window 3 done 2026-12-23 (CP11.11 to CP11.16, released as v0.5.9 on 2026-12-23); window 4 done 2026-12-23 (CP11.17 to CP11.20, released as v0.5.10 on 2026-12-23); window 5 done 2026-12-24 (CP11.21 to CP11.23, released as v0.5.11 on 2026-12-24); window 6 done 2026-12-24 (CP11.24 to CP11.26, released as v0.5.12 on 2026-12-24); replanned 2026-12-22 with the user's new list; every question decided |
+| 12 | Subagents in the right panel, and a polished interface (after v0.5.12) | planned 2026-12-24, not started; five release windows, v0.5.13 to v0.5.17 |
 
 The finished app ships as **v0.5**.
 
@@ -34,7 +35,8 @@ as `native p<N> cp<x>: ...`; the next checkpoint starts after that commit. The `
 runs this.
 
 - **Models and effort:** the 5.6 models (Opus 5.6, Sonnet 5.6), and an effort level for each subagent:
-  `low`, `medium`, `high` or `xhigh`, **never `max`**. The phase's checkpoint table gives both for the
+  `low`, `medium`, `high` or `xhigh`; **never `max` on any model, and never `xhigh` on an Opus model**
+  (user, 2026-12-24; the finished phases' tables show the older rule). The phase's checkpoint table gives both for the
   implementer and the reviewer; the orchestrator passes them as the Agent tool's `model` and `effort`,
   and the commit trailer and the note's headings name the model that did the work. As a rule: a Sonnet
   orchestrator; Sonnet implementers where the plan settles the design; Opus for the turn path,
@@ -1479,6 +1481,497 @@ section, and the `athena` skill names the folders. **Review focus:** step 5.
 ### Open questions for Phase 11 (for the user)
 
 None: all answered (decisions above).
+
+---
+
+## Phase 12: Subagents in the right panel, and a polished interface (after v0.5.12)
+
+**Planned 2026-12-24, not started.** The user wants t3code's interface for
+subagents and background work: a subagent opens in the right panel, not in the conversation, and has a
+simple composer there. Studied in t3code's source at `10f00c468` and in the user's running t3code
+(screenshots: `subagents-*.png` and `background-line-details.png` in
+[reference/t3code](reference/t3code/README.md)). No schema change (rule 4).
+
+The subagents are the start of a wider polish (user, 2026-12-24: "I want Athena's UI to be flawless"):
+CP12.6 to CP12.14, from going through both apps state by state the same day, then through every state of
+this repository's own build with fake data (the gallery's stories, and the app with `--fixture`). That
+second look added flaws 24 to 68 and the improvements that go beyond t3code (CP12.12, CP12.13). **The
+diff page is left out for now** (user).
+
+### What t3code does
+
+| Where | What | Source (`apps/web/src/`) |
+|---|---|---|
+| Conversation | One line per subagent: icon, title, the start of its result, time, ring or tick. A click opens it in the panel | `components/chat/V2LifecycleRow.tsx` |
+| Panel, list | Icon with a state dot, title, model, preview, state and time; Stop on hover; "1 working · 1 done · 2 subagents" at the bottom | `components/chat/ThreadSubagentsPanel.tsx` |
+| Panel, one subagent | Header (back, title, "Running · 24s", red Stop), its task folded in a bubble, then the thread's own timeline | `components/chat/SideThreadPane.tsx` |
+| Its bottom | The full composer for subagents t3code started; a read-only bar for a provider's own (OpenCode's) | `ProviderSubagentBar.tsx`, `packages/client-runtime/src/sideThread.ts` |
+| End of the conversation | "Waiting on 1 subagent and 1 command · Details · Stop"; Details lists them, a command with its live output | `ThreadActivityBanners.tsx`, `BackgroundWorkDetails.tsx` |
+| Approvals | Above the main composer and in the subagent's pane; "Needs approval" on its row | `ChildThreadApprovals.tsx` |
+
+A message to a running subagent steers it; one to a subagent that has ended starts it again with its
+history, and the main agent is told what came of it.
+
+### Where Athena is
+
+Most of the engine exists: the live log and its file (CP11.21), Stop and steer, approvals under the
+child's name (CP11.22), background children and results given back once (CP11.25), live command output
+(CP11.24). What is missing:
+
+- The timeline is drawn inside the conversation (`thread/subagent_view.rs`), its state held by the
+  tool call's row.
+- The panel has two fixed tabs (`panel/mod.rs`, `Tab::ALL`).
+- **A child's conversation is dropped when it ends** (`delegate.rs`, `run_child`: `persist: false`).
+  The kept log is shortened, so it can be shown but not continued from.
+- A message that arrives after a child's last step is not read (`Subagents::end` hands it back).
+- **Results are told once per subagent id** (`runtime/src/background.rs`, `untold`): a second result
+  of the same subagent would be dropped silently.
+- **An ended log takes no more steps** (`SubagentLog::apply` answers `Old`).
+- A subagent has a goal and no short title.
+- `delegate_task` waits for its subagents unless it is given `background: true`, so the turn, and the
+  main composer, are taken until the last one ends.
+
+### Checkpoints
+
+| CP | Window | What | Size | Implement (effort) | Review (effort) |
+|---|---|---|---|---|---|
+| 12.1 | 1 | The Subagents tab: list and detail; one line in the conversation; titles | L | Opus 5.6 (high) | Opus 5.6 (high) |
+| 12.2 | 1 | The pane's composer; approvals in both places | M | Opus 5.6 (high) | Opus 5.6 (high) |
+| 12.3 | 2 | A subagent that has ended continues | L | Opus 5.6 (high) | Opus 5.6 (high) |
+| 12.4 | 2 | The background line at the end of the conversation; details card, sidebar | M | Sonnet 5.6 (high) | Opus 5.6 (high) |
+| 12.5 | 2 | Subagents run in the background by default | M | Opus 5.6 (high) | Opus 5.6 (high) |
+| 12.6 | 1 | The flaws found | L | Opus 5.6 (high) | Opus 5.6 (high) |
+| 12.7 | 3 | Sidebar, title bar, text weights; the contrast check | M | Opus 5.6 (high) | Opus 5.6 (high) |
+| 12.8 | 3 | The conversation and the thread details card | L | Opus 5.6 (high) | Opus 5.6 (high) |
+| 12.9 | 3 | The message box: model picker, `/` and `@` menus | L | Opus 5.6 (high) | Opus 5.6 (high) |
+| 12.10 | 4 | The new-thread screen, the palette, menus | M | Opus 5.6 (high) | Opus 5.6 (high) |
+| 12.11 | 4 | Settings, Usage, Files, dialogs and wording | L | Opus 5.6 (high) | Opus 5.6 (high) |
+| 12.12 | 5 | Beyond t3code: the agent's work, easier to read and use | L | Opus 5.6 (high) | Opus 5.6 (high) |
+| 12.13 | 5 | Beyond t3code: find your way, undo a slip | L | Opus 5.6 (high) | Opus 5.6 (high) |
+| 12.14 | 5 | Every screen in every state | L | Opus 5.6 (high) | Opus 5.6 (high) |
+
+Window 1 is v0.5.13, window 2 v0.5.14, window 3 v0.5.15, window 4 v0.5.16, window 5 v0.5.17. In number order, but for
+12.6, which needs none of the others: it is built first and ships with window 1. 12.2 and 12.3 build on 12.1's pane;
+12.5 comes after 12.4, whose line is what shows that work goes on once the turn is over.
+
+### CP12.1: The Subagents tab (L)
+
+1. **State leaves the row.** What a subagent's card holds (`ChildRun`) moves to a model of the thread,
+   keyed by call and task, so the pane and the row read the same one. Only the open subagent has rows
+   parsed; the others cost their log.
+2. **The tab.** `Tab::Subagents`, third in the strip, shown in a thread that has had a subagent, with
+   a dot while one runs or waits. It opens on the **list**, newest first; a click shows the **detail**
+   in its place, the back arrow returns. The thread remembers which it showed.
+3. **The detail:** t3code's header; the task (goal and context) folded in a bubble; then today's
+   timeline (`subagent_view.rs`, `rows`) at the panel's full height, following its end until the
+   reader scrolls up.
+4. **The conversation** keeps one line per subagent: icon, title, "Waiting for you" or the start of
+   the answer, tools and time, ring, tick, "Failed" or "Stopped". A click opens the pane. The card's
+   opened body, its Message and its Stop go; until 12.2 the pane has them. The strip above the
+   composer and the "Background task finished" line lead to the pane too.
+5. **A title:** `delegate_task` takes an optional `title` (three to five words), used on the row, the
+   list, the models panel and in approvals. New threads only (rule 6); without one, the goal's first
+   line.
+6. The command palette gets "Show subagents". The panel never opens by itself.
+
+Tests: list and detail for each state, both themes, at the panel's narrowest; three streaming at once
+with one open; a thread switch and a reload; a thread from before the logs. **Review focus:** the hot
+path, and that nothing the card showed is lost.
+
+### CP12.2: The composer in the pane, and approvals in both places (M)
+
+1. **The composer:** a growing text field, Send, and a red Stop while it runs and the field is empty.
+   `Enter` sends, `Shift+Enter` breaks the line. The subagent's model and effort are shown, not
+   changed. No attachments, `/`, `@` or mode. A draft is kept per subagent.
+2. **While it runs** a message goes in at its next step, as now, and shows as "Steer".
+3. **No message is lost at the end:** one that comes during the last step makes the child go on with
+   it, where today it is noted as unread. A child the call waits for goes on inside the call.
+4. **Approvals and questions** show in the pane too: the same request drawn twice, under one prompt
+   id, so an answer in either place clears both. The five-minute limit is counted as now.
+5. While a request waits, a message in the pane declines it and tells the subagent what to do instead;
+   the field says so ("Send a message to decline and redirect").
+6. Until 12.3, a subagent that has ended shows a read-only bar: model, effort, "Completed in 27s".
+
+Tests: runtime turn tests for a message during the last step, joined and in the background; an answer
+in each place; two answers at the same moment; keys and focus between the two composers. **Review
+focus:** an answer never reaches the wrong child; step 3's race.
+
+**Then release v0.5.13.**
+
+### CP12.3: A subagent that has ended continues (L)
+
+1. **Kept:** beside its log, a child's conversation goes to a side file, whole: messages, system
+   prompt as sent, provider, model, effort, agent, folder and taint. Written after each step. It lives
+   as the log does: deleted with the thread, cut with its call, copied to a branch.
+2. **Continue:** one core call takes a message for a subagent named by call and task, and answers
+   *steered*, *started* or *refused* with the reason. Started: the child is rebuilt from the file, the
+   message added, and it runs as a background child (its places, its Stop, `Asker::background`), with
+   the thread's mode as it is now and a new step budget. The old prompt and messages are sent
+   unchanged, so the provider's cache still holds.
+3. **The log goes on:** a new change opens it again and counts the run, so the timeline continues under
+   the message, and the row shows the state of the newest run.
+4. **The main agent is told** through the existing results path. Each run is a job of its own (the
+   subagent's id and the run's number), so the second result is told and none twice. The note says the
+   user wrote to the subagent, with that message. Waking follows the existing setting and limits; a
+   run you stopped wakes nobody.
+5. **Refused, with the reason in the pane:** its provider is gone; no free place among the background
+   children; its folder is gone; it ended before this version (nothing was kept).
+
+Tests: turn tests for continue after completed, failed, stopped and a restart; twice in a row; while
+the main agent works and while it is idle; both told exactly once, in order; a cut, a branch and a
+delete meanwhile; a crash between steps; two windows' processes on one data folder; a live check with
+the mock model. **Review focus:** exactly-once with several runs; one run at a time per subagent; the
+request goes to the right provider with the right key; taint is never lost on the way back.
+
+### CP12.4: The background line, the details card, the sidebar (M)
+
+1. **The line** replaces the strip above the composer: after the last message, plain, scrolling with
+   the conversation: "Waiting on 1 subagent and 1 command" and their names; "Running" instead of
+   "Waiting on" while the agent works. **Details** opens the list in place: a subagent's row opens its
+   pane, a command shows its live output (`ProcessSnapshot::tail`), each with its own Stop. The
+   line's **Stop** ends all it lists, and not the agent's turn.
+2. A request that waits gets its own line above it: "2 subagents need approval", which leads to it.
+3. **The thread details card** lists the subagents with their state and time, a click opens the pane.
+   **The sidebar's row** shows how many run.
+4. Commands keep their card in the conversation and do not go to the panel.
+
+Tests: the line's words for each mix; Details with one and with eight; the end of the thread stays
+pinned while the line grows; the sidebar's count.
+
+### CP12.5: Subagents run in the background by default (M) — window 2's last
+
+1. **The default:** `delegate_task` returns at once unless it is given `background: false`, for a
+   result the agent's very next step needs. The agent says what it started and ends its turn, or goes
+   on with something else; the main composer is free. The editor agent still waits for them, as it
+   cannot show them.
+2. **The words and the behaviour change together.** The description (`prompts/tools/delegate_task.json`)
+   says the new default. The implementer first finds out whether a thread from before the update still
+   sends the old description; if so, a call without `background` still waits there (rule 6).
+3. **Who relied on waiting:** the `athena-tools-guide` skill, and the bundled skills that delegate
+   (`requesting-code-review`, `simplify-code`, `spike`, `systematic-debugging`,
+   `test-driven-development`): each is read, and says `background: false` where its next step uses the
+   result.
+4. **One wake for a call:** an idle agent is woken when the last subagent of a call has ended, with all
+   its results, not once for each. While it works it is told of each at its next step, as now. The
+   limit of five wakes in a row stays. With waking switched off, the results wait for your next
+   message, and the background line says so.
+5. **The thread is not finished yet:** when the turn ends with subagents still running, its sidebar
+   row says "Waiting", and the "turn finished" notification comes after the turn that reports the
+   results. Without such a turn (waking is off, the limit is reached, you stopped them) it comes when
+   the last subagent ends.
+6. **Stop** in the main composer ends the agent's turn, not the subagents; the background line's Stop
+   ends them. Retry, edit and branch switching stay blocked while they run, and the refusal names them.
+
+Tests: turn tests for the default, for `background: false` and for a thread from before; three
+subagents that end apart make one wake, also when one fails or is stopped; a message from the user
+between two ends; waking off; the limit; Athena closed while they run; the notification comes once; a
+live check with the mock model. For the phase: the visual check of every changed screen against the
+reference images, both themes; the user guide's "Subagents" and "When background work ends";
+`GAPS.md` 3.29 and 3.30; the `athena` skill; the user checklist. **Review focus:** exactly-once when a
+call's results are held back for the others; no result waits for a subagent that never ends.
+
+**Then release v0.5.14.**
+
+### What the comparison found
+
+Seen in Athena 0.5.12 (the user's app and theme, "Default Dark") beside t3code, in the snapshots, or in
+the code. "Fixed in" names the checkpoint. Flaws 24 to 68 are from this repository's build with fake data
+at `50081d9`: "Story" is a snapshot story, "Mock app" the running app with `--fixture`. Not looked at: the
+diff page, 100% and 150% display scale, text sizes other than the stories'.
+
+| # | Flaw | Where seen | Fixed in |
+|---|---|---|---|
+| 1 | The header and the details card say +1,038 for a folder whose diff panel says +2.9k: `repo_status` runs `git status` without `--untracked-files=all`, so files in new folders are not counted (`crates/core/src/git.rs`) | App, code | 12.6 |
+| 2 | The palette's rows are 20 px high, not the 32 px they ask for: they may shrink in the list (`palette.rs`, no `flex_shrink_0`) | App, code | 12.6 |
+| 3 | The palette's list does not follow the arrow keys: nothing scrolls to the selected row | Code | 12.6 |
+| 4 | A tooltip stays over the menu its own button opened (model picker, permissions, sidebar filter), and over Settings | App | 12.6 |
+| 5 | Threads started from t3code are titled `<t3_code_instructions>`: the title is the first line of the prompt, which that editor wraps (`provisional_title`, `crates/core/src/turns.rs`) | App, code | 12.6 |
+| 6 | A failed subagent does not say why: opened, it shows its task only | App (a thread from the editor agent) | 12.6 |
+| 7 | A real click on Maximize did nothing, twice; a double click on the title bar worked. Not explained: it may come from the simulated mouse, so it is checked by hand first | App | 12.6 |
+| 8 | In the renamed title's field the text sits lower than the text beside it | Snapshot `thread-header` | 12.6 |
+| 9 | A thread opened for the first time shows an empty page for a moment | App | 12.8 |
+| 10 | "No project" has a speech bubble in the sidebar and an "NP" monogram in the header | App | 12.7 |
+| 11 | The model is named in the title bar and in the message box | App | 12.7 |
+| 12 | "Details: no room" at a window 1282 px wide | App | 12.8 |
+| 13 | "Suggested: Python...cture; uv)": the cut takes the part that matters | App | 12.8 |
+| 14 | "Skills loaded" has the brightest colour of the page | App | 12.8 |
+| 15 | `-0` is red in the header and grey in the details card | App, snapshots | 12.7 |
+| 16 | `/` lists 48 skills and the commands by name together, each skill with "[what to do with it]" | App | 12.9 |
+| 17 | `@` shows the same command sign for file, folder, address and log, and terse notes ("git log") | App | 12.9 |
+| 18 | The model picker shows raw names and repeats the provider on each row | App | 12.9 |
+| 19 | The message box's text starts 7 px right of the paperclip under it; in t3code they line up | App | 12.9 |
+| 20 | The hint is cut without an ellipsis in a narrow window ("type a message to queu") | Snapshot `composer-asks` | 12.9 |
+| 21 | Every palette action has the same sign, a Mac's command key; the first entry of the palette is "Open command palette" | App | 12.10 |
+| 22 | Menu icons almost touch their words; t3code leaves a clear gap | App, snapshot `thread-details` | 12.10 |
+| 23 | On the welcome screen the "New endpoint" note touches the line under it | Snapshot `welcome` | 12.11 |
+| 24 | A switch that is off can hardly be seen: its track has a contrast of about 1.07:1 with the card in both themes (measured; 3:1 is the usual least for a control) | Story `settings`, `athena-skills`, `athena-agents` | 12.6 |
+| 25 | Settings ▸ Sandbox shows neither Off nor Low as chosen until one is picked: `defaults()` in `crates/core/src/config.rs` has no `terminal.sandbox`, though it acts as off | Mock app, code | 12.6 |
+| 26 | In the file finder the highlight is as wide as the file's name, not the row (`panel/finder.rs`) | Story `file-finder` | 12.6 |
+| 27 | A black strip stands behind the scrollbar of a long message in the message box, dark theme only | Story `composer` | 12.6 |
+| 28 | A code block's language touches the left edge of its label in some blocks; in others it has its 8 px | Story `thread-navigator` | 12.6 |
+| 29 | The palette finds any text that holds the letters in order: "tog" finds "Quick question about regex" (`palette.rs`, `fuzzy`, no lowest score) | Story, code | 12.6 |
+| 30 | "A commands run in the sandbox may write here" | Mock app, code | 12.6 |
+| 31 | The find bar covers the first message | Story `thread-find` | 12.6 |
+| 32 | Light theme: the selected row is fainter than a row under the pointer. Dark: the hover of an icon button hardly shows | Story `list-row`, `sidebar`, `settings` | 12.7 |
+| 33 | The chosen part of a two or three way choice is faint | Story `settings` | 12.7 |
+| 34 | A tab cut at the edge has no ellipsis | Story `tab-bar` | 12.7 |
+| 35 | "No project" without threads does not say "No threads yet", as other groups do | Story `sidebar` | 12.7 |
+| 36 | Project signs are the first and the last letter (AA athena, EE engine), hard to recognise; a new project without a name shows "PT" | Mock app, story `project-dialog` | 12.7 |
+| 37 | Paths and commands break after a slash or colon: "/ tmp", "C: \Users" | Story `thread-skills`, `welcome` | 12.8 |
+| 38 | When a sent message is edited its text jumps and the bubble gets wider; cancel and send are tiny signs without words | Story | 12.8 |
+| 39 | A read file shows `1\|# Notes`: the raw separator, not a column of line numbers | Story `thread-tools-lookup` | 12.8 |
+| 40 | Fetched pages end in empty lines | Story `thread-tools-lookup` | 12.8 |
+| 41 | A command is shown twice, in its row and in its card; its folder stands between command and output without a label; Python has the shell's `$` | Story `thread-tools-command`, `thread-live-output` | 12.8 |
+| 42 | The agent's to-do list is shown as raw JSON | Story `thread-tools-agent` | 12.12 |
+| 43 | "Compacting context" stays beside "compaction complete" when it is over | Story `thread-activity` | 12.8 |
+| 44 | The reason in a retry notice is cut ("the model is overloa") | Story | 12.8 |
+| 45 | The details card shows git's and PowerShell's error text as it came | Story `branch-selector`, `python-selector` | 12.8 |
+| 46 | A cut in the middle leaves a gap after the ellipsis | Story `thread-details` | 12.8 |
+| 47 | Attachments, text and paperclip start on three different lines | Story `composer` | 12.9 |
+| 48 | Approval of a long change: "31 more lines" and "more of this change is left out than is counted here" contradict each other; "Agent says" shows raw backticks | Story `composer-asks` | 12.9 |
+| 49 | The buttons of queued messages stand at a different place on every row | Story `composer` | 12.9 |
+| 50 | The permission menu shows five signs, and names only the chosen one | Story | 12.9 |
+| 51 | In a narrow window the model's name loses its useful end ("openrouter/ai..."); the picker is mostly empty with few models | Story | 12.9 |
+| 52 | Searching the palette for "dark" finds nothing, though "Cycle theme" is there: actions have no other words to be found by | Mock app | 12.10 |
+| 53 | In Settings the section headings stand 4 px right of the page title and the cards; text in fields starts 21 px in, in the project dialog 11 px | Story `settings` | 12.11 |
+| 54 | The page title scrolls away and the close button then lies over the content | Story `settings` | 12.11 |
+| 55 | Red filled buttons on every row (Memory, Archived threads, Staging), and a red "Archive" for a skill, which can be undone; Providers has a quiet "Remove" | Story | 12.11 |
+| 56 | Settings ▸ Tools names each tool twice: "web_search, web_extract (web_search, web_extract)"; the note for all toolsets stands in the first one's row | Mock app, code | 12.11 |
+| 57 | Staging: a 70 px hole above "What applying does"; names from inside ("skill: patch", "add, remove memory", `/dev/null`) | Story `athena-staging` | 12.11 |
+| 58 | Explanations look like settings that have lost their control ("When changes count", "What applying does") | Story | 12.11 |
+| 59 | A memory of several lines says its first line twice; "Blocked: content matches threat pattern(s): prompt_injection." does not say what to do | Story `athena-memory` | 12.11 |
+| 60 | Usage: six numbers in four columns leave a hole; an error has no "Try again"; a share of 1% has the same bar as one of 5% | Story `usage` | 12.11 |
+| 61 | Settings' list has 12 entries under one another without groups; in a low window the last ones are hidden and nothing says so | Mock app, story | 12.11 |
+| 62 | On the Skills page the folders come before the skills | Story `athena-skills` | 12.11 |
+| 63 | "Make default" stands greyed on the endpoint that is the default | Story `settings` | 12.11 |
+| 64 | Confirm dialogs differ in title size, wording, quotes, button side and colour | Stories | 12.11 |
+| 65 | "Give the project a name." appears at the bottom, and the field is not marked | Story `project-dialog` | 12.11 |
+| 66 | A file of 12 lines shows a line 13; "224 bytes - 12 lines" where the rest of the app uses "·"; a skill's header is shown as code | Story, code | 12.11 |
+| 67 | "also deletes the 1 later turn", "Applied 1 operation(s).", "18 message(s)"; "Colour" in Settings, "Color" in the project menu | Stories, code | 12.11 |
+| 68 | At text size 20 a button's text almost touches its edge; the welcome screen's bottom row is not in line with the page in a narrow window | Story | 12.11 |
+
+### CP12.6: The flaws found (L), ships with window 1
+
+Flaws 1 to 8 and 24 to 31, each with a test that fails before the fix.
+
+- **1:** one count for the header, the card and the panel, so they cannot disagree. A file too large to
+  read is not counted, and the card's tooltip says so. The cost of listing every new file is measured on
+  a folder with thousands of them.
+- **2 and 3:** the layout test asserts the row's height with more rows than fit, and the selected row
+  in view after 30 presses of the down key. Every other list that scrolls is checked for both.
+- **4:** opening a menu, a popover or a modal hides the tooltip and keeps it away until the pointer
+  leaves the button: in `design/tooltip.rs`, not at each button.
+- **5:** a wrapper block at the start of a prompt is skipped for the title and for the title model.
+  Threads that already have such a title show their first real line instead; nothing is stored anew.
+- **6:** the row and the pane say the reason. The implementer first finds where it is lost.
+- **7:** first tried by hand. If it works there, the finding is struck.
+- **24:** the track gets a token of its own with 3:1 against every surface it stands on, in each theme
+  Athena ships. An imported theme that is too faint gets a border.
+- **25:** a default of "off" in `defaults()`. Every other choice in Settings is checked for the same: none
+  may show nothing.
+- **26:** the row fills the list; the click area with it.
+- **28:** first find why only some blocks lose the padding. The empty strip above the code goes too if it
+  is the same cause.
+- **29:** a word matches at the start of a word, or as letters close together; scattered letters no longer
+  count. The file finder keeps its own rule.
+- **31:** the conversation moves down by the bar's height.
+
+**Review focus:** the count in an odd repository (no commit, a subfolder, ignored files); 5 never cuts
+a user's own words.
+
+### CP12.7: Sidebar, title bar, text weights, the contrast check (M)
+
+1. **The sidebar keeps its project groups**, one line per thread. Polished: icons, times and status on one
+   right edge in each state (hover, selected, working, failed, waiting, pinned); the gap between
+   groups; long titles; an empty project.
+2. **"No project"** has one sign everywhere.
+3. **The title bar** loses the model's name. Project, title, branch with its changes, Settings and Usage
+   stay where they are. `-0` is grey everywhere.
+4. **Weights:** medium for thread titles, buttons, chips, menu rows and row labels; answers and
+   messages stay normal. As tokens in `design/tokens.rs`, so alike things cannot differ again.
+5. **States:** hover, selected and chosen are three steps that grow in strength, the same in both themes
+   (flaws 32, 33). Flaws 34 to 36 with them.
+6. **A contrast check** that runs with the tests: every text colour against each surface it is used on
+   (4.5:1), every control and state (3:1), in each theme Athena ships. What fails and stays is on a list
+   with its reason. It keeps flaws like 24 from coming back.
+
+### CP12.8: The conversation and the thread details card (L) — window 3
+
+1. **Under an answer:** icons for copy, retry, branch and the time, on hover and on keyboard focus, with
+   the token line in the time's tooltip. They keep their place, so nothing moves. A failed or stopped
+   turn keeps a visible Retry.
+2. **The details card opens at any width:** beside the text where it fits, as now; else its button opens
+   it over the conversation until a click elsewhere or `Esc`. "No room" goes.
+3. **Its rows:** the Python row says name and version first and keeps the rest for the tooltip.
+4. **Opening a thread:** the old one stays until the new one can be drawn, so there is no empty page. If
+   that takes longer than 150 ms, the page changes and says it is loading.
+5. **Quiet lines:** "Skills loaded" in the muted colour, lit on hover; one gap between a tool row and the
+   text around it.
+6. **Tool cards** (flaws 37, 39 to 41): a command once, in the row while closed and in the card while open;
+   its folder labelled, and only when it is not the thread's; line numbers in a gutter; no empty lines at
+   the end; no break inside a path or a command where it fits on the next line.
+7. **Editing a message** keeps its place, width and text position; "Cancel" and "Send" are words (38).
+8. **Notices** (43 to 46): the gap after an ellipsis goes; one compaction line that changes when it is done; a reason is never cut, it
+   wraps; an error in the details card says in a sentence what to do, with git's own text under "Details".
+
+### CP12.9: The message box (L)
+
+1. **Model picker:** Favourites (a star on each row) and Recent on top, then the others under their
+   provider's name. The endpoint's readable name where it gives one, with the raw name in the tooltip
+   and found by the search. Favourites and recents live in `native-ui.json`. The effort column stays.
+   The same list is used for subagents and in Settings.
+2. **`/`:** Commands first, then Skills, with headings; skills used recently first. The hint about what to
+   write shows only after a skill is picked. A search still covers both, best match first.
+3. **`@`:** an icon and a plain note for each kind ("A file", "The last commits").
+4. **Edges:** attachments, text, hint and paperclip start on one line (flaws 19, 47); a hint that does not
+   fit ends in an ellipsis. Queued messages have their buttons in one column (49).
+5. **Permissions:** each mode with its name and one line on what it asks (50).
+6. **A narrow window** cuts the provider's part of a model's name, not the end (51).
+7. **Approval of a long change** (48): one line, "Showing 40 of 71 lines", or "Showing the first 40 lines"
+   when the rest is not known, and "Open whole change" where Athena has it.
+
+**Then release v0.5.15.**
+
+### CP12.10: The new-thread screen, the palette, menus (M) — window 4
+
+1. **New thread:** a row under the message box with the folder and the branch. The folder opens the
+   project list, the branch the branch list. The mode stays in the message box. The details card opens
+   from its button.
+2. **The palette:** an icon of its own for each action; "New thread in ..." first, no entry for the
+   palette itself; recent threads before anything is typed; a line of keys at the bottom. Actions are also
+   found by other words: "dark", "light" and "theme" find Cycle theme (flaw 52).
+3. **Menus:** one gap between icon and word, one row height, one place for the shortcut
+   (`design/menu.rs`).
+
+### CP12.11: Settings, Usage, Files, dialogs and wording (L)
+
+Flaws 23 and 53 to 68.
+
+1. **Settings' frame:** title and close button stay in place while the page scrolls; title, headings and
+   cards on one left edge; one inset for text in every field. The list in groups (App, Models, Agent,
+   Data), with a fade where more lies below.
+2. **Rows:** an explanation is a line of text under its heading, not a row. Tools named once, in words, with
+   the tool names in the tooltip. Skills before their folders. No greyed "Make default" on the default.
+3. **Destructive actions:** quiet on a row, red only in the dialog that asks. What can be undone is never red.
+4. **One confirm dialog** (`design/`), used everywhere: title as a question, what is lost, Cancel and the
+   verb at the right. An error stands under its field, and the field is marked.
+5. **Staging and Memory** in the user's words: "Change to the skill release-checklist", "Two changes to
+   memory"; diffs without git's header lines. A blocked memory says why and what to change.
+6. **Usage:** the six numbers in a grid without a hole at each width; "Try again" on an error; bars true
+   to their share.
+7. **Files:** no line number past the last line; a skill's header as a small table; "·" as everywhere.
+8. **Wording:** one helper for plurals, "Colour" everywhere, straight quotes. A test finds "(s)" in the
+   interface's text. Messages the model reads are not changed (rule 6).
+
+**Then release v0.5.16.**
+
+### CP12.12: Beyond t3code: the agent's work, easier to read and use (L) — window 5
+
+Proposals of the planner, open to the user. "t3code" says what it has of each.
+
+1. **The to-do list as a checklist** (flaw 42): the tool's card shows the steps with their state, and the
+   latest list stands in the details card with "3 of 7". Then further than t3code, which has the second
+   part: while a turn runs, the step at work is named in the "Working for" line.
+2. **Addresses in a command's output** can be clicked, and a background command that prints a local address
+   gets "Open" in the background line. t3code lists found servers in a panel; Athena needs only the
+   address in the output. Only `http` and `https`, opened in the browser on a click, never by itself.
+3. **Long blocks:** code and output over about 20 lines are folded with "Show all 214 lines"; a switch for
+   line wrap beside Copy, remembered.
+4. **Errors in plain words** in the conversation: what happened, what Athena did (retried, moved to the
+   fallback), what the user can do, as a button where there is one ("Open Providers", "Retry"). The raw
+   text under "Details", with Copy.
+
+**Review focus:** a page or a tool cannot make a dangerous link; a folded block is found by Find in thread.
+
+### CP12.13: Beyond t3code: find your way, undo a slip (L)
+
+Proposals too.
+
+1. **The next thread that needs you:** a key and a palette action go to the next thread that waits for an
+   answer, then to failed, then to finished ones. The sidebar's top shows their number, and a click does
+   the same. t3code has keys for threads 1 to 9 only.
+2. **The palette searches what was said:** thread text under a heading "In threads", with the line found; a
+   pick opens the thread at that place. The store's search index exists (`crates/store/src/search.rs`):
+   a new `athena_core` call, no schema change. It runs off the interface's thread, after a short pause in
+   typing.
+3. **The context meter by the message box:** a small ring from 70% on, its numbers in the tooltip, and
+   "Compact now" on a click.
+4. **Undo instead of a question** for what can be brought back: archiving a thread or a skill, removing a
+   project from the list, discarding a queued message. A toast says what happened, with "Undo" for 8
+   seconds. What cannot be brought back still asks first.
+5. **Usage by day as a chart:** the last 30 days as bars, days without calls in their place, cost and tokens
+   to choose from; the table stays under it.
+6. **File tree:** new and changed files are marked as in the diff (colour and letter), folders with a dot.
+7. **The start page** lists the five last threads and "New thread", not only "Pick a thread to continue".
+
+**Review focus:** Undo after a restart, after a second action, and when the thread began to run.
+
+### CP12.14: Every screen in every state (L) — window 5's last
+
+The last look, once the rest is in. A list of every screen and its states (empty, loading, full, too long,
+failed, waiting, disabled, hover, focus, selected) in both themes, at three window widths and at text
+sizes 12, 14 and 18. The gallery gets a story for each state that has none. A fresh reviewer looks at each
+image beside t3code's and writes down every flaw in alignment, spacing, colour, wording and cut text.
+Each is fixed, or listed in `GAPS.md` with the reason. Settings, Usage, the Files tab, the welcome screen
+and toasts are in it; the diff page is not.
+
+Two helps are built first:
+
+- **An alignment check** over the element dump: in each story, left edges, row heights and gaps that differ
+  by 1 to 4 px from their neighbours' are listed. It would have found flaws 19, 47 and 53.
+- **A replay that is true to a turn:** with `--fixture --dev` a sent message is not shown and there is no
+  Stop button while the turn plays (the fake backend says nothing runs). Not a flaw of the app, but such
+  a run cannot be judged by eye.
+
+Rendered at 100% and 150% display scale too, which the look of 2026-12-24 left out.
+
+Done when a second fresh reviewer finds nothing new. The user guide and its shortcuts page, the
+`athena` skill and the user checklist follow the changed screens in the checkpoint that changes them.
+
+**Then release v0.5.17.**
+
+### Decisions for Phase 12 (user, 2026-12-24)
+
+- Never `xhigh` effort on an Opus model, never `max` on any model.
+- One Subagents tab, the list then the detail, and not t3code's tab for each subagent.
+- A message to a subagent that has ended continues it, also after a restart.
+- The main agent is told the new result, and may be woken for it by the existing setting.
+- The panel does not open by itself.
+- The composer is text only.
+- The background line moves to the end of the conversation, as in t3code.
+- A command's output is read under Details, not in the panel.
+- Approvals and questions can be answered in both places.
+- Subagents run in the background by default, and the main agent's turn ends meanwhile, as in t3code
+  (CP12.5).
+- A wider polish follows the subagents (CP12.6 to CP12.14); the diff page is left out for now.
+- The plan takes in what a look at every state with fake data finds, and improvements beyond t3code. Which
+  of those in CP12.12 and CP12.13 are wanted is still the user's to say.
+- The sidebar keeps its project groups, not t3code's list by time.
+- Under an answer: icons on hover. A failed turn keeps its Retry.
+- The details card opens over the conversation where it does not fit beside it.
+- The model picker gets favourites, recents and readable names, not t3code's provider column.
+- The model's name leaves the title bar; Settings and Usage stay at the top right.
+- Medium weight for titles and controls, normal for messages and answers.
+- `/` lists commands first, then skills; no `$` for skills.
+- The new-thread screen gets a row with folder and branch.
+
+### Planner's choices, open to the user's change
+
+- Left out of t3code's design: "Open in main view", the hover cards, stopping everything on Stop.
+- The panel of models before subagents start (CP11.23) stays, above the main composer.
+- The agent can still ask to wait (`background: false`), as with `mode: "wait"` in t3code.
+- One wake for all subagents of a call (CP12.5, step 4). t3code wakes its agent at the end of each
+  (`OrchestratorMcpService.ts`, `completionWake`), which can give a turn that only says the others
+  still run.
+- A message in the pane while a request waits declines it (CP12.2, step 5), as t3code does.
+- What a continued subagent changes in files is undone with its original call.
+- A continued subagent's conversation is kept as long as its thread, with no limit by age.
+- The flaws (CP12.6) ship with window 1, before the rest of the polish.
+- The token line under an answer moves into a tooltip (CP12.8, step 1).
+- Project signs become the first two letters, or the first of two words (AT athena, SR scratch-repo), not
+  t3code's first and last (CP12.7). The names of the signs' tests change with it.
+- The first improvements to drop, if window 5 is too much: the start page, the file tree's marks, the
+  usage chart.
 
 ---
 

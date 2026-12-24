@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.12
+## 0.5.12 (2026-12-24)
 
 - **Background commands stay in sight.** The card of a command the agent starts in the background goes on
   after the call: the output as it comes, the time, **Stop**, and how it ended. A line above the message

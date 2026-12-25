@@ -40,6 +40,7 @@ use std::sync::Arc;
 
 use gpui_kit::{AppContext as _, Context, Entity, EventEmitter, Subscription, Task};
 use athena_core::CoreEvent;
+use athena_core::wake::Rest;
 use athena_runtime::TurnStatus;
 
 use crate::design::toast::{Kind, ToastSpec};
@@ -96,7 +97,9 @@ pub enum ModelEvent {
     Resumed { session: String },
     /// A thread's work ended, done or (`failed`: any of its turns failed) not: sent once the
     /// thread goes idle, so prompts queued behind a turn give one notice, not one each; a last
-    /// turn the user stopped says nothing. The frame decides whether to show a notification
+    /// turn the user stopped says nothing. One whose subagents run on is not finished (CP12.5): it
+    /// is sent after the turn that reports their results, or, where none does, when the last of
+    /// them has ended. The frame decides whether to show a notification
     /// (`crate::notify`).
     TurnFinished { session: String, failed: bool },
     /// The editors found on this machine changed (an open Settings screen lists them again).
@@ -167,6 +170,11 @@ pub struct AppModel {
     /// Each thread's subagents that run, open or not (the sidebar's count, CP12.4): by their id,
     /// which run it is and whether it goes on in the background.
     running: HashMap<String, HashMap<String, (u64, bool)>>,
+    /// How each idle thread's background work stands, as the core said it last (CP12.5).
+    rests: HashMap<String, Rest>,
+    /// The idle threads that are not finished, because their subagents run on ([`Rest::goes_on`]),
+    /// and whether the user was told of their end already (a failure is told at once).
+    unsettled: HashMap<String, bool>,
     /// The approvals and questions of every thread, open or not (CP5.3): what the sidebar marks
     /// and what a thread shows when it is opened.
     asks: Asks,
@@ -251,6 +259,8 @@ impl AppModel {
             working: HashSet::new(),
             waiting: HashSet::new(),
             running: HashMap::new(),
+            rests: HashMap::new(),
+            unsettled: HashMap::new(),
             asks: Asks::default(),
             phase: Phase::Starting,
             clock: system_now_ms,
@@ -801,6 +811,46 @@ impl AppModel {
         }
     }
 
+    /// The thread's turn is over and it is not finished yet.
+    fn goes_on(&self, session: &str) -> bool {
+        self.rests.get(session).is_some_and(|rest| rest.goes_on())
+    }
+
+    /// `rest` is how the thread's background work stands from now on; nothing of it while a turn
+    /// runs.
+    fn set_rest(&mut self, session: &str, rest: Rest) {
+        match rest == Rest::default() {
+            true => self.rests.remove(session),
+            false => self.rests.insert(session.to_string(), rest),
+        };
+        if let Some(thread) = self.snapshot.threads.iter_mut().find(|t| t.id == session) {
+            thread.awaits = rest.goes_on();
+        }
+    }
+
+    /// The thread's background work moved. When the last of it has ended and no turn follows, this
+    /// is the end of the thread's work.
+    fn rested(&mut self, session: String, rest: Rest, cx: &mut Context<Self>) {
+        self.set_rest(&session, rest);
+        cx.notify();
+        // Said before the turn's `Idle`, which goes by it.
+        if self.working.contains(&session) {
+            return;
+        }
+        if rest.goes_on() {
+            // Also without a turn: the user made a subagent go on.
+            self.unsettled.entry(session).or_insert(false);
+        } else if self.unsettled.remove(&session) == Some(false)
+            // One that was archived or deleted meanwhile says nothing.
+            && self.snapshot.thread(&session).is_some()
+        {
+            if self.on_screen() != Some(session.as_str()) {
+                self.unread.insert(session.clone());
+            }
+            cx.emit(ModelEvent::TurnFinished { session, failed: false });
+        }
+    }
+
     fn install(&mut self, snapshot: Snapshot, cx: &mut Context<Self>) {
         self.loaded = true;
         if self.phase != Phase::Ready {
@@ -840,6 +890,7 @@ impl AppModel {
             thread.waiting |= self.waiting.contains(&thread.id);
             thread.asking = self.asks.only_questions(&thread.id);
             thread.subagents = self.running.get(&thread.id).map_or(thread.subagents, HashMap::len);
+            thread.awaits |= self.goes_on(&thread.id);
         }
         if snapshot != self.snapshot {
             self.snapshot = snapshot;
@@ -1014,6 +1065,9 @@ impl AppModel {
         match event {
             CoreEvent::TurnStarted { session_id, .. } => {
                 self.failed.remove(&session_id);
+                // This turn's end is the one to tell of now.
+                self.unsettled.remove(&session_id);
+                self.set_rest(&session_id, Rest::default());
                 self.set_flags(&session_id, Some(true), None);
                 self.refresh(cx);
                 cx.notify();
@@ -1061,16 +1115,22 @@ impl AppModel {
                 cx.notify();
             }
             CoreEvent::Idle { session_id } => {
-                if let Some(failed) = self.ended.remove(&session_id) {
+                let ended = self.ended.remove(&session_id);
+                let goes_on = self.goes_on(&session_id);
+                if let Some(failed) = ended.filter(|failed| *failed || !goes_on) {
                     cx.emit(ModelEvent::TurnFinished {
                         session: session_id.clone(),
                         failed,
                     });
                 }
+                if goes_on {
+                    self.unsettled.insert(session_id.clone(), ended == Some(true));
+                }
                 self.set_flags(&session_id, Some(false), None);
                 self.refresh(cx);
                 cx.notify();
             }
+            CoreEvent::BackgroundRest { session_id, rest } => self.rested(session_id, rest, cx),
             CoreEvent::TitleChanged { session_id, title } => {
                 if let Some(thread) = self
                     .snapshot

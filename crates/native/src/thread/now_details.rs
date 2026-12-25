@@ -41,6 +41,14 @@ const FADE_H: f32 = 24.;
 /// Where the branch to a row ends: a little before the row's words.
 const BRANCH_W: f32 = 12.;
 
+/// From a command's Stop to the list's right edge: the card's margin, border and padding. A
+/// subagent's row ends there too, so the times and the Stops of all stand under each other.
+const END_INSET: f32 = 2. + 1. + CARD_PAD;
+/// A command card's padding at the left and right.
+const CARD_PAD: f32 = 12.;
+/// Between a time and its Stop.
+const STOP_GAP: f32 = 10.;
+
 /// Whether a list scrolled to `offset` (zero at the top, negative below) of at most `max` goes on
 /// above and below what it shows.
 fn beyond(offset: Pixels, max: Pixels) -> (bool, bool) {
@@ -252,12 +260,13 @@ impl ThreadNow {
             .group(group)
             .flex()
             .items_center()
-            .gap(px(10.))
+            .gap(px(STOP_GAP))
             .min_w_0()
             .min_h(px(line_h() + 6.))
             // The fill reaches left of the words only: the list clips at its right edge.
             .ml(px(-BLEED))
-            .px(px(BLEED))
+            .pl(px(BLEED))
+            .pr(px(END_INSET))
             .rounded(radius::MD)
             .hover(|s| s.bg(palette.accent.hsla()))
             .child(opens)
@@ -272,7 +281,7 @@ impl ThreadNow {
             .into_any_element()
     }
 
-    /// A command after a `$` with its time, Stop and the way to its card, over its live output.
+    /// A command after a `$` with the way to its card, its time and Stop, over its live output.
     fn command_block(&self, ix: usize, command: &Command, cx: &mut Context<Self>) -> AnyElement {
         let palette = cx.design_theme().palette;
         let dark = cx.design_theme().appearance.is_dark();
@@ -293,7 +302,7 @@ impl ThreadNow {
             .items_start()
             .gap(px(8.))
             .min_w_0()
-            .px(px(12.))
+            .px(px(CARD_PAD))
             .py(px(6.))
             // GPUI's overflow mask is square: the fill is round itself, inside the card's border.
             .rounded_t(radius::LG - px(1.))
@@ -319,21 +328,7 @@ impl ThreadNow {
                     // The dev probe shows one line.
                     .probe_text(command.name.clone()),
             )
-            .child(
-                div()
-                    .id(("now-command-time", ix))
-                    .flex_shrink_0()
-                    .text_color(muted)
-                    .child(elapsed.clone())
-                    .probe_text(elapsed),
-            )
-            .child(link(
-                ("now-command-stop", ix),
-                if stopping { "Stopping..." } else { "Stop" },
-                !stopping,
-                cx,
-                move |_, _, cx| stop.0.update(cx, |m, cx| m.stop_process(&stop.1, cx)),
-            ))
+            // Before the time: a command without a card has its time and Stop at the same place.
             .when_some(command.card.clone(), |d, card| {
                 d.child(
                     // As tall as a line of text, not to make the head taller.
@@ -349,6 +344,27 @@ impl ThreadNow {
                     ),
                 )
             })
+            .child(
+                div()
+                    .flex()
+                    .flex_shrink_0()
+                    .gap(px(STOP_GAP))
+                    .child(
+                        div()
+                            .id(("now-command-time", ix))
+                            .flex_shrink_0()
+                            .text_color(muted)
+                            .child(elapsed.clone())
+                            .probe_text(elapsed),
+                    )
+                    .child(link(
+                        ("now-command-stop", ix),
+                        if stopping { "Stopping..." } else { "Stop" },
+                        !stopping,
+                        cx,
+                        move |_, _, cx| stop.0.update(cx, |m, cx| m.stop_process(&stop.1, cx)),
+                    )),
+            )
             .probe();
         let output = tail.map(|tail| {
             let started = self.thread.clone();
@@ -360,7 +376,7 @@ impl ThreadNow {
             div()
                 .id(("now-output", ix))
                 .min_w_0()
-                .px(px(12.))
+                .px(px(CARD_PAD))
                 .py(px(6.))
                 .border_t_1()
                 .border_color(palette.border.hsla())

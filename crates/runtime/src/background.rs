@@ -20,6 +20,14 @@
 //! them whole. An end the agent read itself is held by no note, so its file stays, for a cut that
 //! drops that reading.
 //!
+//! **One wake for a call** (CP12.5). An idle agent is woken when the last subagent of a
+//! `delegate_task` call has ended, with what all of them came to. Until then the results of the
+//! others wait ([`Waiting::is_held`]), but only as a *reason* to wake: a turn that starts for
+//! something else, a running turn's next step and the user's message take them along at once. What
+//! holds them is a subagent's place in the registry, which it gives up however it ends, crashed or
+//! stopped too, once its result is stored. One that had ended and that the user wrote to (CP12.3)
+//! holds nothing: they may go on with it for as long as they like.
+//!
 //! **No endless wakes.** A wake needs a job that ended by itself ([`FinishedJob::wakes`]), each job is
 //! told once, and at most [`WAKES_IN_A_ROW`] turns start this way without a message from the user.
 
@@ -34,6 +42,7 @@ use rmcp::model::Role;
 use serde_json::Value;
 
 use crate::session::OpenSession;
+use crate::subagents::Subagents;
 
 /// How many turns in a row background work may start without a message from the user. A limit for an
 /// agent that starts the next job in each of them: five are enough for a build, its tests and
@@ -333,16 +342,57 @@ fn wakes_in_a_row(messages: &[Arc<Message>]) -> usize {
         .count()
 }
 
-/// What a wake would tell the agent now, or why there is none. Blocking.
-pub(crate) fn wake(open: &OpenSession) -> Result<Vec<FinishedJob>, NotWoken> {
-    let waiting = untold_in(open);
-    if !waiting.iter().any(FinishedJob::wakes) {
-        return Err(NotWoken::Nothing);
+/// What waits for the agent.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Waiting {
+    /// In the order the jobs ended.
+    pub jobs: Vec<FinishedJob>,
+    /// The `delegate_task` calls that still have a subagent running.
+    unfinished: HashSet<String>,
+    /// Background work started [`WAKES_IN_A_ROW`] turns since the user's last message.
+    pub too_often: bool,
+}
+
+impl Waiting {
+    /// Whether the job waits for the other subagents of its call.
+    pub fn is_held(&self, job: &FinishedJob) -> bool {
+        let call = job.call_id.as_ref();
+        job.kind == JobKind::Subagent && call.is_some_and(|call| self.unfinished.contains(call))
     }
-    if wakes_in_a_row(open.conversation.lock().messages()) >= WAKES_IN_A_ROW {
-        return Err(NotWoken::TooOften);
+
+    /// The jobs an idle agent is woken for now, or why it is not.
+    pub fn reasons(&self) -> Result<Vec<FinishedJob>, NotWoken> {
+        let ready = self.jobs.iter().filter(|job| !self.is_held(job));
+        let ready: Vec<FinishedJob> = ready.cloned().collect();
+        if !ready.iter().any(FinishedJob::wakes) {
+            return Err(NotWoken::Nothing);
+        }
+        match self.too_often {
+            true => Err(NotWoken::TooOften),
+            false => Ok(ready),
+        }
     }
-    Ok(waiting)
+}
+
+/// What waits in an open session. Blocking.
+pub(crate) fn waiting(open: &OpenSession, subagents: &Subagents) -> Waiting {
+    // First: one that ends after this look is not among the jobs, and it holds the others until the
+    // look its own end brings. The other way round, they would make a wake each.
+    let unfinished = subagents.unfinished_calls(&open.record.lock().id);
+    let jobs = untold_in(open);
+    let too_often = wakes_in_a_row(open.conversation.lock().messages()) >= WAKES_IN_A_ROW;
+    Waiting {
+        jobs,
+        unfinished,
+        too_often,
+    }
+}
+
+/// What a wake tells the agent now, or why there is none. Blocking.
+pub(crate) fn wake(open: &OpenSession, subagents: &Subagents) -> Result<Vec<FinishedJob>, NotWoken> {
+    let waiting = waiting(open, subagents);
+    waiting.reasons()?;
+    Ok(waiting.jobs)
 }
 
 /// The ids of the tool calls in a conversation.

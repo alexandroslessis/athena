@@ -1,9 +1,9 @@
 # Phase 11 CP11.25 live check of the native UI (docs/native-ui/PHASES.md): background subagents,
 # and what background work comes to given back to the agent. The mock model starts two subagents
-# (`delegate_task` with `background`) and two commands (`terminal` with `background` and `notify`,
-# Git Bash) and ends its turn: the subagents end together, a build ends later with exit code 3, one
-# command is left running. The agent must be woken twice with nobody typing, once for the two
-# subagents and once for the build; the thread shows a line for each job and no Retry under those
+# (`delegate_task`, whose default the background is since CP12.5) and two commands (`terminal` with `background` and `notify`,
+# Git Bash) and ends its turn: the subagents end seconds apart, a build ends later with exit code 3,
+# one command is left running. The agent must be woken twice with nobody typing, once for the two
+# subagents (one wake for a call) and once for the build; the thread shows a line for each job and no Retry under those
 # turns, the same read back from the store. The app then quits, which ends the last command; after
 # the next start its end goes with the next message, and no job was told twice.
 # Everything is ours: a synthetic data folder (target\native-wake, seeded by the sidebar's seed

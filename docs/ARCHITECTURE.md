@@ -132,7 +132,7 @@ core modules under `crates/core/src/`.
 | `/branch`, `/btw`, `/bg`, `/undo`, `/retry` | the thread footer and composer | `branch.rs`, `sessions.rs`, runtime `side_question`, `background`, `rewind` | core and turn tests |
 | Subagents | the thread's own state (`thread/delegations.rs`, `thread/subagent.rs`, fed by `thread/model/subagents.rs`), drawn as a line each (`thread/subagent_row.rs`) and in the right panel (`panel/subagents.rs`, `thread/subagent_view.rs`, its composer `thread/composer/child.rs`); the panel of their models (`thread/composer/models.rs`) | runtime `delegate.rs`, `child_models.rs`, `subagents.rs`, `subagent_log.rs`, `kept_child.rs`, `again.rs`; `athena_agent::subagent_log`; core `delegation.rs`, `subagent_models.rs` | `turns.rs` (with `tests/child_models/`), `subagent_models_tests.rs`, `thread/tests/subagents.rs`, `composer/tests/asking.rs`, `scripts/perf/native-subagents-check.ps1`, `scripts/perf/native-again-check.ps1` |
 | Background commands | the card of a `terminal(background=true)` call, live after it (`thread/model/processes.rs`, `thread/tools.rs`, `cards.rs`); the line under the last message (`thread/now.rs`, `thread/now_details.rs`) | tools `process.rs` (bounded output, the `ProcessSnapshot` sent at most twice a second, Stop by job object), `process_records.rs`; `CoreEvent::ProcessChanged`; core `delegation.rs` | `process_tests.rs`, `background_tests.rs` (core), `thread/tests/background.rs`, `scripts/perf/native-background-check.ps1` |
-| Background work told to the agent | the line for each job (`thread/background_line.rs`), which leads to its card, or to the right panel for a subagent (`thread/model/processes.rs`); background subagents in the line under the conversation | tools `background_results.rs` (the results that wait); runtime `background.rs` (the note, once), `delegate.rs` (children that outlive the turn), `Runtime::wake`; core `wake.rs` (when an idle agent is woken); `CoreEvent::BackgroundDelivered` | runtime `tests/background/`, core `wake/tests.rs`, `thread/tests/subagents/in_background.rs`, `scripts/perf/native-wake-check.ps1` |
+| Background work told to the agent | the line for each job (`thread/background_line.rs`), which leads to its card, or to the right panel for a subagent (`thread/model/processes.rs`); background subagents in the line under the conversation | tools `background_results.rs` (the results that wait); runtime `background.rs` (the note, once), `delegate.rs` (children that outlive the turn), `Runtime::wake`; core `wake.rs` (when an idle agent is woken, and how the thread stands meanwhile); `CoreEvent::BackgroundDelivered`, `CoreEvent::BackgroundRest` | runtime `tests/background/`, core `wake/tests.rs`, `thread/tests/subagents/in_background.rs`, `scripts/perf/native-wake-check.ps1` |
 | Shell sandbox | Settings ▸ Sandbox | tools `sandbox.rs`, `sandbox_labels.rs`; `commands.rs` `/sandbox` | tools unit tests |
 
 ## A turn, end to end
@@ -252,10 +252,13 @@ model hears nothing of it. `/bg`
 (`Runtime::background`) is a detached child; `/btw` (`Runtime::side_question`) is one tool-less
 request over a snapshot.
 
-In the background (CP11.25): with `background: true` the call answers with the children's ids and they
+In the background (CP11.25; the default since CP12.5, `background: false` waits): the call answers with the children's ids and they
 run on as tasks of their own, off the turn's cancel token, at most `delegate_max_children` of a thread
 at once. Their own Stop, and closing, moving or deleting the thread, end them. Their requests carry
-`Asker::background`, so the end of the turn leaves them standing. The result of such a child, and of a
+`Asker::background`, so the end of the turn leaves them standing. The default is a thread's own, as its tool's
+description is part of the cached prompt: `subagents/<session>/background.txt` marks the threads started with it, a
+branch takes its thread's, and one without it is sent the old words and waits
+(`delegate::background_as_before`). `/review`'s call says `false`. The result of such a child, and of a
 process started with `notify`, takes one way back:
 
 1. **It waits on disk** (`background/<thread>/`, `athena_tools::background_results`): a file while the
@@ -266,6 +269,9 @@ process started with `notify`, takes one way back:
    (`begin_turn`), or as the start of a turn of its own (`Runtime::wake`). Only a turn, which holds the
    session's run slot and its cross-process lock, writes one; it leaves out what the conversation tells already
    and removes the files once the note is saved. So a result is told once, whatever ends when.
+   For an idle agent the results of one call are one reason to wake: while a child of the call still runs, those that
+   ended are *held* (`background::Waiting::is_held`). Held is not hidden: a step, a prompt and a wake for another
+   reason take every result there is. A run the user started (CP12.3) holds nothing.
 3. **An idle agent is woken** by the core (`wake.rs`), half a second after a job ended and after a turn
    that ended with nothing queued, if the setting is on and the last turn was not stopped (after one
    that failed: only for a job that ended later). A start takes a while, so a prompt and a wake each
@@ -273,11 +279,16 @@ process started with `notify`, takes one way back:
    for the wake's turn and queues behind it, a wake looks again later. The
    runtime has the last word: a job must have ended by itself, and no more than `WAKES_IN_A_ROW` (5)
    turns may start this way without a message from the user.
+4. **The thread says how it stands** (CP12.5): `CoreEvent::BackgroundRest`, just before `Idle` and when it changes
+   until the next turn, with `Rest`: children run, a turn is due, how many results wait for the user's message. While
+   `Rest::goes_on` the thread is not finished; it ends with a turn or with a `Rest` that goes on no more, whatever
+   became of the children. From it the app has the sidebar's "Waiting", the notification that comes once
+   (`AppModel::rested`), and the line of what waits (`thread/now.rs`).
 
 The note is the model's only (`agent_visible`); it carries its jobs in its metadata, from which the
 transcript makes `Entry::Background`, and a cut that drops a note puts them back to wait. The editor
-agent takes results in at a step or with the next prompt, never wakes, and refuses `background`
-children (`TurnOptions::background_subagents`), as it has no way to show them. What a background child
+agent takes results in at a step or with the next prompt, never wakes, waits for its children by default and refuses `background`
+ones (`TurnOptions::background_subagents`), as it has no way to show them. What a background child
 reads from outside taints its parent at once (`SessionTools::taints_at_once`): the parent works on
 beside it, in the same files.
 
@@ -520,7 +531,7 @@ Data folder (`%APPDATA%\athena`, or `ATHENA_HOME`):
 | `generation-stats.json` | `athena_core` `usage.rs` (tokens/s per session) |
 | `branches.json` | `athena_core` `branch.rs` (child → parent session) |
 | `thread-agents/<session>.json` | `athena_runtime` `agents.rs`: the agent a thread was started with, as it was then; copied to a branch, deleted with the thread |
-| `subagents/<session>/<call>.<task>.json` | `athena_runtime` `subagent_log.rs`: what each `delegate_task` child did (`SubagentLog`: the newest 200 steps, 256 KB; long tool output cut), written when it starts, every 3 s and when it ends; deleted with the thread, or with the calls a retry or an edited message cuts away; a branch copies those of the calls it keeps. `<call>.<task>.chat.json` (CP12.3, `kept_child.rs`): its conversation, whole, to go on with, held by the process that runs it; `<call>.<task>.again.json`: that it went on after its end; both live as the log does. `models.txt` beside them: the models the thread's `delegate_task` names (CP11.23), `agents.txt`: the agents (CP11.26), and `titles.txt`: that its `delegate_task` takes titles (CP12.1); they are copied to every branch and no cut removes them |
+| `subagents/<session>/<call>.<task>.json` | `athena_runtime` `subagent_log.rs`: what each `delegate_task` child did (`SubagentLog`: the newest 200 steps, 256 KB; long tool output cut), written when it starts, every 3 s and when it ends; deleted with the thread, or with the calls a retry or an edited message cuts away; a branch copies those of the calls it keeps. `<call>.<task>.chat.json` (CP12.3, `kept_child.rs`): its conversation, whole, to go on with, held by the process that runs it; `<call>.<task>.again.json`: that it went on after its end; both live as the log does. `models.txt` beside them: the models the thread's `delegate_task` names (CP11.23), `agents.txt`: the agents (CP11.26), `titles.txt`: that its `delegate_task` takes titles (CP12.1), and `background.txt`: that its subagents run in the background by default (CP12.5); they are copied to every branch and no cut removes them |
 | `processes/<session>/<process>.json` | `athena_tools` `process_records.rs`: a background command as a window shows it (`ProcessSnapshot`: command, folder, the newest 8 KB of output with secrets masked, state), written when it starts, at most once a second while it prints and when it ends; one still `running` in a file that no live process backs reads as ended with Athena; deleted with the thread, or with the calls a retry or an edited message cuts away; a branch copies the ended ones of the calls it keeps. Written for the app only (the editor agent keeps none) |
 | `background/<session>/<job>.running`, `<job>.json` | `athena_tools` `background_results.rs`: a background job that runs (held open by its process), and what one that ended came to (`FinishedJob`), until the agent is told; removed once the turn that told it is saved (one whose end the agent read itself with `process_manage` stays, for a cut that drops that reading); deleted with the thread, or with the calls a retry or an edited message cuts away |
 | `imports.json` | `athena_core` `import/record.rs`: the threads imported from other apps (source, their id, the thread here, when, the folder it ran in); a file that does not parse is never overwritten and refuses an import |

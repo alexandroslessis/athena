@@ -128,10 +128,10 @@ terminal("cd spikes/001-websocket-streaming && python main.py")
 delegate_task(tasks=[
     {"goal": "Build 002a-pdf-parse-pdfjs: ...", "toolsets": ["terminal", "file", "web"]},
     {"goal": "Build 002b-pdf-parse-camelot: ...", "toolsets": ["terminal", "file", "web"]},
-])
+], background=False)
 ```
 
-Each subagent returns its own verdict; you write the head-to-head.
+Each subagent returns its own verdict; you write the head-to-head. That is your next step, so the call waits for both (`background: false`). For spikes that take long, leave it out: say what runs and end your turn, and both verdicts come to you together.
 
 ### 5. Verdict
 

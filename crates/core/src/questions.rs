@@ -443,6 +443,11 @@ impl UserBridge for CoreBridge {
         }
     }
 
+    /// Also after one that was stopped: the results of the others of its call waited for it.
+    fn background_left(&self, session_id: &str) {
+        self.wakes.soon(session_id);
+    }
+
     fn background_event(&self, session_id: &str, event: AgentEvent) {
         let session_id = session_id.to_string();
         // What a turn's loop makes of the same (`turns.rs`).

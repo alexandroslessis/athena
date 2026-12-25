@@ -182,6 +182,12 @@ fn files(folder: &Path, extension: &str) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Whether the thread's folder has the file of a job. Blocking.
+pub fn any(data_dir: &Path, session: &str) -> bool {
+    let folder = folder(data_dir, session);
+    [ENDED, RUNNING].iter().any(|kind| !files(&folder, kind).is_empty())
+}
+
 fn remove(path: &Path) {
     if let Err(error) = std::fs::remove_file(path)
         && error.kind() != std::io::ErrorKind::NotFound

@@ -1,7 +1,8 @@
 //! Icons: Lucide, as t3code uses it. GPUI Kit's default bundle (`Assets`) holds 101 of them (the
 //! caption buttons, panels, chevrons, search, settings…); the few more t3code's chrome and rows
 //! use are compiled in here on top of it ([`AppAssets`], what every window and test registers as
-//! its asset source). Adding an icon is a name in the list below.
+//! its asset source). Adding an icon is a name in the list below: one that is in neither draws
+//! nothing, so a test looks for every name the app's source has.
 //!
 //! t3code: `apps/web/src/components/Icons.tsx` and the `lucide-react` imports of the sidebar,
 //! the header and the buttons.
@@ -34,6 +35,9 @@ icon_assets!(
         CircleDashed,
         CircleDot,
         CircleDotDashed,
+        // A subagent that was stopped, and one that failed (CP12.1).
+        CircleStop,
+        X,
         ClipboardList,
         Clock,
         Command,
@@ -55,6 +59,8 @@ icon_assets!(
         ListTree,
         ListPlus,
         Lock,
+        // The line of the subagents that have a question (CP12.4).
+        MessageCircle,
         MessageCircleQuestionMark,
         MessageSquare,
         MessageSquareWarning,
@@ -313,6 +319,52 @@ pub fn icon(name: IconName) -> Icon {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every `IconName::...` in `text`, a comment's too.
+    fn icon_names(text: &str) -> impl Iterator<Item = &str> {
+        text.split("IconName::").skip(1).filter_map(|rest| {
+            let end = rest.find(|c: char| !c.is_ascii_alphanumeric()).unwrap_or(rest.len());
+            // An icon and not `IconName::ALL` or `IconName::path`.
+            let name = &rest[..end];
+            let icon = name.starts_with(|c: char| c.is_ascii_uppercase()) && name != "ALL";
+            icon.then_some(name)
+        })
+    }
+
+    /// An icon that is not bundled draws a blank and says so only in the log ("Failed" and
+    /// "Stopped" had none in v0.5.13): each one the source names has to be in the app's assets.
+    #[test]
+    fn every_icon_the_app_names_is_bundled() {
+        let known: std::collections::HashMap<String, IconName> =
+            IconName::ALL.iter().map(|icon| (format!("{icon:?}"), *icon)).collect();
+        let mut folders = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
+        let (mut seen, mut blank) = (std::collections::HashSet::new(), Vec::new());
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    folders.push(path);
+                    continue;
+                }
+                if path.extension().is_none_or(|e| e != "rs") {
+                    continue;
+                }
+                let text = std::fs::read_to_string(&path).unwrap();
+                for name in icon_names(&text) {
+                    let bundled = known
+                        .get(name)
+                        .is_some_and(|icon| AppAssets.load(&icon.path()).is_ok_and(|i| i.is_some()));
+                    if seen.insert(name.to_string()) && !bundled {
+                        blank.push(format!("{name} ({})", path.display()));
+                    }
+                }
+            }
+        }
+        assert!(blank.is_empty(), "not in `ExtraIcons`, so drawn as nothing: {blank:#?}");
+        assert!(seen.len() > 100, "the source was not read: {}", seen.len());
+        let two = "IconName::X, IconName::ALL, IconName::Undo2.path()";
+        assert_eq!(icon_names(two).collect::<Vec<_>>(), ["X", "Undo2"]);
+    }
 
     #[test]
     fn every_extra_icon_loads_and_the_defaults_still_do() {

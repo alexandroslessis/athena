@@ -85,8 +85,8 @@ the threads you open stay as tabs in a bar above the conversation, as Zed keeps 
   next thread you click takes its place. Send a message in it, or double-click the tab or the
   thread in the sidebar, and it stays as a tab of its own. While tabs are on, a double click in the
   sidebar keeps the tab instead of renaming the thread: rename with `F2` or the menu.
-- Each tab shows the thread's title and the same mark as the sidebar (working, waiting for you,
-  failed, done). Click a tab to show its thread; its **×** (on the tab you are on, or the one you
+- Each tab shows the thread's title and the same mark as the sidebar (working, waiting for you
+  or for its subagents, failed, done). Click a tab to show its thread; its **×** (on the tab you are on, or the one you
   point at) or a middle click closes it. Closing a tab does nothing to the thread: it stays in the
   sidebar. Closing the tab you are on shows the one you were on before it; so does archiving or
   deleting its thread, which takes its tab away.
@@ -283,8 +283,8 @@ The agent can start a command that goes on after its step: a server, a watcher, 
 - **A line under the last message** says what you are waiting on ("Waiting on 1 subagent and 1
   command"; "Running" while the agent works) and names them, background subagents too. It scrolls
   with the conversation. **Details** opens the list in place: a subagent's row opens it in the right
-  panel, a command shows the end of its output, each has its own **Stop**, and the arrow button
-  beside a command takes you to its card. The line's **Stop** ends everything it lists, not the
+  panel, a command shows the end of its output, each has its time and its own **Stop**, and the
+  arrow button beside a command takes you to its card. The line's **Stop** ends everything it lists, not the
   agent's turn.
 - **A request that waits** (a subagent needs approval or has a question) gets a
   line of its own above that one, such as "2 subagents need approval"; **Open approval** (or **Open
@@ -305,7 +305,8 @@ The agent can ask to be told when a command ends: see
 ### Subagents
 
 The agent can hand parts of a task to **subagents**, several at once, also as
-[agents from other folders](skills.md#agents-from-other-folders). Each has a line in the
+[agents from other folders](skills.md#agents-from-other-folders). They work in the background: the
+agent says what it started and ends its turn, and you can go on writing to it meanwhile. Each has a line in the
 conversation: what it is called, the start of its answer when it has one, and on the right how many
 tools it used and for how long. Click it to open the subagent in the right panel.
 
@@ -353,13 +354,18 @@ first. Click one to see what it does; the arrow at the top goes back to the list
 The agent itself is given only the answers. Of a very long run the newest 200 steps are kept, and
 long tool output is shortened.
 
-**In the background.** For long work the agent can start subagents and go on without waiting for
-them ("look into this in the background"). They have the same lines, questions and approvals, and
-run on when the agent's turn is over. The line under the conversation lists them next to the
-commands. **Stop** in the message box ends the agent's turn, not them: use **Stop** in the
-right panel or in that line. While one runs, a message from before it started cannot be retried or edited, and the
-branch of its folder cannot be switched. Deleting
-the thread, moving it to another folder or closing Athena ends them.
+**In the background.** Subagents run on when the agent's turn is over. The line under the
+conversation lists them next to the commands, and the thread's row in the sidebar says **Waiting** until
+the agent has reported what they found. The notification that the turn finished comes then, too.
+
+- **Stop** in the message box ends the agent's turn, not them: use **Stop** in the right panel or in
+  that line.
+- While one runs, a message from before it started cannot be retried or edited, and the branch of its
+  folder cannot be switched. Athena says which subagent it is: stop it, or wait for it.
+- Deleting the thread, moving it to another folder or closing Athena ends them.
+- When the agent's next step needs the answer, it waits for them inside its turn instead. You can ask
+  for that: "wait for the subagents before you go on". In a thread started before version 0.5.14 the
+  agent always waits, unless you ask for the background.
 
 ### When background work ends
 
@@ -369,9 +375,11 @@ finished: Find where the parser reads a frame**; click it to go to the command's
 right panel.
 
 - **While the agent works** it is told at its next step.
-- **When it is not working** it is woken: a turn starts by itself, one for all that ended together.
-  Such a turn has no **Retry**, as it has no message of yours. To have the agent told with your next
-  message instead, turn off **Settings ▸ General ▸ Wake the agent when background work finishes**.
+- **When it is not working** it is woken: a turn starts by itself. Subagents that were started
+  together wake it once, when the last of them has ended; write to it earlier and it is told of those
+  that have. Such a turn has no **Retry**, as it has no message of yours. To have the agent told with your next
+  message instead, turn off **Settings ▸ General ▸ Wake the agent when background work finishes**. The
+  line under the conversation then says how many **results wait for your next message**.
 - It is not woken for work you stopped, nor after you pressed **Stop** in the message box, until you
   write again. After a turn that failed, only work that ends later wakes it. And it is woken at most five times in a row without a message from you; the thread
   then says that a result waits.

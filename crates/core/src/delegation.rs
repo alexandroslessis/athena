@@ -114,6 +114,26 @@ impl Core {
         self.runtime.subagents().background(session_id)
     }
 
+    /// The subagents of the thread's calls that `which` names that work in the background, to say
+    /// so to the user; `None` when none does.
+    pub(crate) fn running_subagents(
+        &self,
+        session_id: &str,
+        which: impl Fn(&str) -> bool,
+    ) -> Option<RunningSubagents> {
+        let subagents = self.runtime.subagents();
+        let calls = subagents.background_calls(session_id);
+        let count = calls.iter().filter(|call| which(call)).count();
+        if count == 0 {
+            return None;
+        }
+        // One that is just starting or ending is counted and not listed.
+        let names = subagents.background(session_id);
+        let names = names.iter().filter(|child| which(&child.call));
+        let names: Vec<String> = names.map(|child| short_name(&child.title)).collect();
+        Some(RunningSubagents::new(&names, count))
+    }
+
     /// Stops a subagent; whether it was found.
     pub fn interrupt_subagent(&self, session_id: &str, subagent_id: &str) -> bool {
         self.runtime.subagents().interrupt(session_id, subagent_id)
@@ -206,6 +226,7 @@ impl Core {
         if let Messaged::Steered(id) = &messaged {
             self.questions.decline(session_id, id, prompt_ids);
         }
+        self.say_rest_between_turns(session_id);
         messaged
     }
 
@@ -231,9 +252,82 @@ impl Core {
     }
 }
 
+/// Subagents that run, in the words of a refusal.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct RunningSubagents {
+    /// "the subagent “Parser tests”", "the subagents “A”, “B” and 2 more".
+    pub names: String,
+    pub one: bool,
+}
+
+/// How many are named.
+const NAMED: usize = 3;
+
+/// The words of a name that fit in a sentence.
+fn short_name(title: &str) -> String {
+    let name = athena_tools::background_results::job_name(title);
+    match name.char_indices().nth(48) {
+        Some((at, _)) => format!("{}…", name[..at].trim_end()),
+        None => name,
+    }
+}
+
+impl RunningSubagents {
+    /// `count` of them, of which `names` are known.
+    fn new(names: &[String], count: usize) -> Self {
+        let count = count.max(names.len());
+        if names.is_empty() {
+            let names = match count {
+                1 => "a subagent".to_string(),
+                n => format!("{n} subagents"),
+            };
+            return Self { names, one: count == 1 };
+        }
+        // "and 1 more" is as long as the name.
+        let shown = if count == NAMED + 1 { count } else { NAMED };
+        let mut said: Vec<String> =
+            names.iter().take(shown).map(|name| format!("“{name}”")).collect();
+        if count > said.len() {
+            said.push(format!("{} more", count - said.len()));
+        }
+        let last = said.pop().unwrap_or_default();
+        let list = match said.is_empty() {
+            true => last,
+            false => format!("{} and {last}", said.join(", ")),
+        };
+        let what = if count == 1 { "subagent" } else { "subagents" };
+        Self { names: format!("the {what} {list}"), one: count == 1 }
+    }
+
+    /// [`Self::names`] as a sentence begins.
+    pub fn at_the_start(&self) -> String {
+        let mut rest = self.names.chars();
+        let first = rest.next().map(|c| c.to_ascii_uppercase());
+        first.into_iter().chain(rest).collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refusal_names_the_subagents_that_run() {
+        let said = |names: &[&str], count| {
+            let names: Vec<String> = names.iter().map(|name| name.to_string()).collect();
+            let running = RunningSubagents::new(&names, count);
+            assert_eq!(running.one, count == 1);
+            running.at_the_start()
+        };
+        assert_eq!(said(&["A"], 1), "The subagent “A”");
+        assert_eq!(said(&["A", "B"], 2), "The subagents “A” and “B”");
+        assert_eq!(said(&["A", "B", "C", "D"], 4), "The subagents “A”, “B”, “C” and “D”");
+        assert_eq!(said(&["A", "B", "C", "D", "E"], 5), "The subagents “A”, “B”, “C” and 2 more");
+        assert_eq!(said(&["A"], 2), "The subagents “A” and 1 more");
+        assert_eq!(said(&[], 1), "A subagent");
+        assert_eq!(said(&[], 3), "3 subagents");
+        assert_eq!(short_name(&"word ".repeat(20)).chars().count(), 49);
+    }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn an_unknown_process_or_subagent_is_not_found() {

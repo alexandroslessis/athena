@@ -35,6 +35,9 @@ async fn a_message_to_an_ended_subagent_starts_it_and_its_result_wakes_the_agent
     assert!(f.core.subagents_gone_on(&f.session).is_empty());
     assert_eq!(f.message("d1", "which blue?").await, Messaged::Started);
     let events = f.answered("It is dark blue.").await;
+    // The thread goes on from the message on, with no turn before.
+    let turn = events.iter().position(|e| matches!(e, CoreEvent::TurnStarted { .. })).unwrap();
+    assert!(one_call::rests(&events[..turn]).iter().any(|rest| rest.goes_on()));
     assert_eq!(delivered(&events), [(1, true)]);
     assert_eq!(f.core.subagents_gone_on(&f.session), [("d1".to_string(), 0)]);
     let told = f.told();
@@ -93,7 +96,7 @@ async fn a_cut_that_would_take_a_subagent_that_went_on_changes_nothing() {
 /// went on, which the thread's own messages do not have.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_edit_counts_what_a_subagent_did_after_its_end() {
-    let args = json!({"tasks": [{"goal": "look"}]});
+    let args = json!({"tasks": [{"goal": "look"}], "background": false});
     let agent = vec![
         Say::Call("d1", "delegate_task", args),
         Say::Text("It is blue."),

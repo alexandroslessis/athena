@@ -65,6 +65,9 @@ impl CoreSettings {
         if key.starts_with("sessions.") {
             self.core.sweep_archive();
         }
+        if key == athena_core::wake::SETTING {
+            self.core.waking_changed();
+        }
         Ok(Done::default())
     }
 

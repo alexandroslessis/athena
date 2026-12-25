@@ -98,9 +98,9 @@ impl Runtime {
         let failed = |error: anyhow::Error| format!("{error:#}");
         let data_dir = &self.config.data_dir;
         let max = self.budget().delegate_max_children;
-        let mut places = self
+        let place = self
             .subagents
-            .take_places(session_id, call, 1, max)
+            .take_place_again(session_id, call, max)
             .map_err(|running| match running {
                 1 => "A subagent already runs in the background, and there can be only one at \
                       once. Wait for it to end, or stop it."
@@ -110,7 +110,7 @@ impl Runtime {
                      once. Wait for one to end, or stop one."
                 ),
             })?;
-        let place = places.pop().ok_or(BUSY)?;
+        let place = place.ok_or(BUSY)?;
         may_start()?;
         let messages = self.messages(session_id).map_err(failed)?;
         if !call_ids(&messages).contains(call) {

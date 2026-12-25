@@ -372,7 +372,8 @@ Use these Athena tools during Phase 1:
 
 ### With delegate_task
 
-For complex multi-component debugging, dispatch investigation subagents:
+For complex multi-component debugging, dispatch investigation subagents. The
+root cause is what you go on with, so wait for the report (`background: false`):
 
 ```python
 delegate_task(
@@ -388,7 +389,8 @@ delegate_task(
     File: [path to failing code]
     Test command: [exact command]
     """,
-    toolsets=['terminal', 'file']
+    toolsets=['terminal', 'file'],
+    background=False
 )
 ```
 

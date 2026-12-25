@@ -23,7 +23,8 @@ its fourth (CP11.17 to CP11.20) came out as v0.5.10 (2026-12-23);
 its fifth (CP11.21 to CP11.23) came out as v0.5.11 (2026-12-24);
 its sixth and last (CP11.24 to CP11.26) came out as v0.5.12 on 2026-12-24.
 Phase 12 (subagents in the right panel, and a polished interface) is under way: its first window
-(CP12.6, CP12.1, CP12.2) came out as v0.5.13 on 2026-12-25.
+(CP12.6, CP12.1, CP12.2) came out as v0.5.13 on 2026-12-25; its second (CP12.3, CP12.4, CP12.5) is
+built, for v0.5.14.
 
 ## The goal
 

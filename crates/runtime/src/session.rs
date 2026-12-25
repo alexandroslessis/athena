@@ -216,6 +216,8 @@ pub struct OpenSession {
     pub child_agents: std::sync::OnceLock<String>,
     /// Whether its tasks have a `title` (CP12.1): not in a thread from before.
     pub child_titles: std::sync::OnceLock<bool>,
+    /// Whether they run in the background unless told not to (CP12.5): not in a thread from before.
+    pub child_background: std::sync::OnceLock<bool>,
 }
 
 impl OpenSession {
@@ -229,6 +231,7 @@ impl OpenSession {
             child_models: Default::default(),
             child_agents: Default::default(),
             child_titles: Default::default(),
+            child_background: Default::default(),
         }
     }
 

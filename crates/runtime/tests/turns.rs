@@ -10640,14 +10640,15 @@ async fn the_long_tool_schemas_are_short_in_every_profile() {
         println!("{profile:?}: four schemas {four} bytes, tools block {all} bytes");
         // CP11.23: a task's `model` and `effort` (+0.3 KB). CP11.25: `background` (+0.3 KB).
         // CP11.26: a task's `agent` (+0.1 KB). CP12.1: its `title` (+0.1 KB).
+        // CP12.5: the background as the default (+0.05 KB).
         assert!(
-            four <= 10_850,
+            four <= 10_900,
             "{profile:?}: the four schemas are {four} bytes"
         );
         // CP10.5: the `description` argument of terminal and run_script (+0.4 KB). CP11.25: and what
         // `notify` brings (+0.2 KB). CP11.26: `agent` of a task (+0.1 KB). CP12.1: its `title`
-        // (+0.1 KB).
-        assert!(all <= 29_150, "{profile:?}: the tools block is {all} bytes");
+        // (+0.1 KB). CP12.5: the background as the default (+0.05 KB).
+        assert!(all <= 29_200, "{profile:?}: the tools block is {all} bytes");
     }
 }
 
@@ -10747,7 +10748,7 @@ async fn other_profiles_send_every_tool_unchanged() {
     }
     assert_eq!(sizes[0], sizes[1]);
     println!("requests and balanced: tools {} bytes", sizes[0]);
-    assert!((27_300..=29_150).contains(&sizes[0]), "{}", sizes[0]);
+    assert!((27_300..=29_200).contains(&sizes[0]), "{}", sizes[0]);
 }
 
 /// `tokens`: the list is the core tools and `tool_search`; the byte saving is at least what the

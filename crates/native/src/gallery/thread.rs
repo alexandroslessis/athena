@@ -24,7 +24,7 @@ use athena_core::delegation::{
     BackgroundChild, Change, ProcessSnapshot, ProcessState, Step, SubagentLog, SubagentState,
     SubagentSteps, ToolStep,
 };
-use athena_core::{CoreEvent, EditEffects, RetryEvent, StayingFile, WhyStays};
+use athena_core::{CoreEvent, EditEffects, RetryEvent, StayingFile, WhyStays, wake::Rest};
 use athena_tools::background_results::{FinishedJob, JobEnd, JobKind};
 use serde_json::json;
 
@@ -2270,6 +2270,7 @@ const NOW_COMMANDS: [(&str, &str); 4] = [
 fn now_model(
     agents: usize,
     commands: usize,
+    rest: Rest,
     cx: &mut App,
 ) -> (gpui_kit::Entity<ThreadModel>, Arc<FixtureBackend>) {
     let tasks = &NOW_AGENTS[..agents];
@@ -2344,6 +2345,7 @@ fn now_model(
     backend.set_history("rec", items);
     backend.set_background_processes("rec", processes);
     backend.set_background_subagents("rec", children);
+    backend.set_background_rest("rec", rest);
     for (index, (title, goal)) in tasks.iter().enumerate() {
         backend.set_subagent_log(SubagentLog {
             call: "d".into(),
@@ -2403,9 +2405,18 @@ fn now_cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
                 "eight" => (4, 4),
                 "approval" | "narrow-approval" => (3, 0),
                 "stopping" => (2, 0),
+                "will-wait" | "narrow-waits" => (2, 0),
+                "results-wait" => (0, 0),
                 _ => (1, 1),
             };
-            let (model, _) = now_model(agents, commands, cx);
+            // CP12.5: where nothing wakes the agent.
+            let rest = match name {
+                "will-wait" => Rest { running: true, asleep: true, ..Rest::default() },
+                "narrow-waits" => Rest { running: true, asleep: true, waiting: 1, turn_due: false },
+                "results-wait" => Rest { waiting: 3, ..Rest::default() },
+                _ => Rest::default(),
+            };
+            let (model, _) = now_model(agents, commands, rest, cx);
             if name == "running" {
                 let turn = CoreEvent::TurnStarted {
                     session_id: "rec".into(),
@@ -2459,7 +2470,7 @@ fn now_cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
 
 /// CP12.4: the line at the end of the conversation that says what runs in the background
 /// (waiting, or running with the turn), its details, the line of the subagents that need the user,
-/// and the narrow widths.
+/// the narrow widths, and what waits for the user's next message (CP12.5).
 pub static THREAD_NOW: Story = Story {
     name: "thread-now",
     title: "Thread: background work line",
@@ -2474,6 +2485,9 @@ pub static THREAD_NOW: Story = Story {
         at_rest("stopping"),
         at_rest("narrow"),
         at_rest("narrow-approval"),
+        at_rest("will-wait"),
+        at_rest("results-wait"),
+        at_rest("narrow-waits"),
     ],
     render: now_cell,
 };

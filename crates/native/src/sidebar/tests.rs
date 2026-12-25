@@ -2614,3 +2614,37 @@ fn a_row_says_how_many_of_its_subagents_run() {
     rig.event(subagent("t1", "subagent.complete", "sa-1", true));
     assert_eq!(rig.running("t1"), None);
 }
+
+/// CP12.5: the turn is over, the thread is not.
+#[core::prelude::v1::test]
+fn a_row_waits_for_its_subagents_after_the_turn() {
+    use athena_core::{CoreEvent, wake::Rest};
+    let says = |rig: &mut Rig| {
+        let layout = rig.layout();
+        layout.get("status-word-t1").ok().and_then(|e| e.text.clone())
+    };
+    let rest = |rest| CoreEvent::BackgroundRest { session_id: "t1".into(), rest };
+    let runs = Rest { running: true, ..Rest::default() };
+    let mut rig = rig();
+    rig.event(CoreEvent::TurnStarted { session_id: "t1".into(), admission_id: "a".into() });
+    rig.event(subagent("t1", "subagent.start", "sa-0", true));
+    rig.event(rest(runs));
+    assert_eq!(says(&mut rig).as_deref(), Some("Working"), "until it is idle");
+    rig.event(CoreEvent::Idle { session_id: "t1".into() });
+    assert_eq!(says(&mut rig).as_deref(), Some("Waiting"));
+    let layout = rig.layout();
+    layout
+        .check()
+        .inside("status-t1", "thread-t1")
+        .apart("title-t1", "subagents-t1")
+        .apart("subagents-t1", "status-t1")
+        .assert();
+    // A list read again keeps it.
+    let model = rig.model.clone();
+    rig.cx.update(|cx| model.update(cx, |m, cx| m.refresh(cx)));
+    rig.settle();
+    assert_eq!(says(&mut rig).as_deref(), Some("Waiting"));
+    rig.event(subagent("t1", "subagent.complete", "sa-0", true));
+    rig.event(rest(Rest::default()));
+    assert_ne!(says(&mut rig).as_deref(), Some("Waiting"));
+}

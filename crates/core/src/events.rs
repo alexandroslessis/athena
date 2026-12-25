@@ -219,6 +219,14 @@ pub enum CoreEvent {
         jobs: Arc<Vec<FinishedJob>>,
         starts_turn: bool,
     },
+    /// How the thread's background work stands while no turn runs in it (CP12.5): just before
+    /// [`CoreEvent::Idle`] when there is any, and whenever that changes until the next turn starts.
+    /// While [`Rest::goes_on`](crate::wake::Rest::goes_on) the thread is not finished; one that says
+    /// it does not is the end of it, with no turn to follow.
+    BackgroundRest {
+        session_id: String,
+        rest: crate::wake::Rest,
+    },
     /// The background review of a session finished: what it changed. `requested` is true for
     /// `/refine`, which reports even when nothing changed.
     ReviewFinished {
@@ -263,6 +271,7 @@ impl CoreEvent {
             | CoreEvent::Settled { session_id, .. }
             | CoreEvent::ProcessChanged { session_id, .. }
             | CoreEvent::BackgroundDelivered { session_id, .. }
+            | CoreEvent::BackgroundRest { session_id, .. }
             | CoreEvent::ReviewFinished { session_id, .. } => session_id,
             CoreEvent::CuratorStarted | CoreEvent::CuratorFinished { .. } => "",
         }

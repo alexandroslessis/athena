@@ -279,6 +279,8 @@ impl Listener for Hub {
             | CoreEvent::ProcessChanged { .. }
             // What the agent was told of its background processes; its reply says what matters.
             | CoreEvent::BackgroundDelivered { .. }
+            // Nothing of a turn runs on after it here: subagents are waited for.
+            | CoreEvent::BackgroundRest { .. }
             | CoreEvent::ReviewFinished { .. }
             | CoreEvent::CuratorStarted
             | CoreEvent::CuratorFinished { .. }

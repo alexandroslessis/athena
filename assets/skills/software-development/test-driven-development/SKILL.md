@@ -339,6 +339,11 @@ delegate_task(
 )
 ```
 
+It runs in the background: say so and end your turn, or work on files it leaves
+alone; you are told when it has ended. When your next step builds on the
+feature, pass `background: false` and the call waits. Run the tests yourself
+before you say it is done.
+
 ### With systematic-debugging
 
 Bug found? Write failing test reproducing it. Follow TDD cycle. The test proves the fix and prevents regression.

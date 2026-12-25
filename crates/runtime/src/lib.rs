@@ -151,7 +151,8 @@ pub struct TurnOptions {
     /// (`UserBridge::choose_models`); it still asks only when Settings and the mode say so.
     pub asks_child_models: bool,
     /// The turn's front end shows and stops subagents that run on after the turn: `delegate_task`
-    /// takes `background: true`. Without it such a call waits for them, as any other.
+    /// sends them to the background unless it says `background: false`. Without it every call waits
+    /// for them.
     pub background_subagents: bool,
 }
 
@@ -869,6 +870,7 @@ impl Runtime {
             subagent_log::write_agents(data_dir, id, &listed);
         }
         subagent_log::set_titles(data_dir, id, true);
+        subagent_log::set_background(data_dir, id, true);
         if let Some(agent) = agent {
             agents::save(data_dir, id, agent)?;
             if agent.project {
@@ -1420,6 +1422,11 @@ impl Runtime {
             if !subagent_log::has_titles(&self.config.data_dir, session_id) {
                 delegate::without_title(&mut tool["parameters"]);
             }
+            if !subagent_log::has_background(&self.config.data_dir, session_id) {
+                let said = tool["description"].as_str().unwrap_or_default();
+                tool["description"] = delegate::waits_by_default(said).into();
+                delegate::background_as_before(&mut tool["parameters"]);
+            }
         }
         // Without what the thread's agent leaves out.
         let mut mcp = mcp;
@@ -1539,14 +1546,29 @@ impl Runtime {
         self.begin_turn(session_id, provider, options, Start::Wake, Vec::new(), None)
     }
 
-    /// Whether [`Self::wake`] would start a turn now: the results it would tell of. Blocking.
+    /// Whether [`Self::wake`] would start a turn now: the results that are the reason. It tells the
+    /// agent of all that wait ([`Self::background_waiting`]). Blocking.
     pub fn would_wake(
         &self,
         session_id: &str,
     ) -> Result<Result<Vec<athena_tools::background_results::FinishedJob>, background::NotWoken>>
     {
+        Ok(self.background_waiting(session_id)?.reasons())
+    }
+
+    /// Whether [`Self::background_waiting`] may find anything: a thread that has nothing there is
+    /// not loaded for it. Blocking.
+    pub fn may_have_background_results(&self, session_id: &str) -> bool {
+        match self.loaded(session_id) {
+            Some(open) => open.tools.background_results().is_some_and(|r| r.may_wait()),
+            None => athena_tools::background_results::any(&self.config.data_dir, session_id),
+        }
+    }
+
+    /// The results of background work that the agent has not been told of. Blocking.
+    pub fn background_waiting(&self, session_id: &str) -> Result<background::Waiting> {
         let open = self.open_fresh(session_id)?;
-        Ok(background::wake(&open))
+        Ok(background::waiting(&open, &self.subagents))
     }
 
     /// [`Self::start_turn`] whose first step is a tool call made for the user (the scripted
@@ -1660,7 +1682,7 @@ impl Runtime {
         let agent = agents::load(&self.config.data_dir, session_id)?;
         // Asked while the session is held: no other turn can tell the agent the same.
         let woken = match start {
-            Start::Wake => background::wake(&open)?,
+            Start::Wake => background::wake(&open, &self.subagents)?,
             _ => Vec::new(),
         };
         // Activity: no review timer while the turn runs (its end arms one again).
@@ -3031,8 +3053,8 @@ impl Runtime {
     }
 
     /// A branch names the subagents' agents its parent did, not the ones there are now, and its
-    /// tasks have a title if its parent's do (the tool list is part of the cached prompt).
-    /// Blocking.
+    /// tasks have a title, and run in the background by default, if its parent's do (the tool list
+    /// is part of the cached prompt). Blocking.
     pub fn copy_agent_list(&self, from: &str, to: &str) -> Result<()> {
         let data_dir = &self.config.data_dir;
         match subagent_log::read_agents(data_dir, from) {
@@ -3040,6 +3062,7 @@ impl Runtime {
             None => subagent_log::forget_agents(data_dir, to),
         }
         subagent_log::set_titles(data_dir, to, subagent_log::has_titles(data_dir, from));
+        subagent_log::set_background(data_dir, to, subagent_log::has_background(data_dir, from));
         Ok(())
     }
 

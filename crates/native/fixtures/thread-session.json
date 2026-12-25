@@ -241,7 +241,8 @@
             "goal": "Find where text deltas land in the thread view",
             "context": "Look in notes.md"
           }
-        ]
+        ],
+        "background": false
       }
     },
     {

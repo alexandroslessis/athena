@@ -1055,11 +1055,42 @@ mod tests {
         }
     }
 
+    /// Under Details a subagent's time and Stop stand over a command's, whether or not the command
+    /// has a card to go to.
+    fn one_column_of_stops(layout: &Layout) {
+        for part in ["time", "stop"] {
+            let right = |of: &str| layout.bounds(&format!("now-{of}-{part}:0")).right().as_f32();
+            let (agent, command) = (right("agent"), right("command"));
+            assert!((agent - command).abs() < 0.5, "{part}: {agent} {command}");
+        }
+    }
+
     /// CP12.4: the line at the end of the conversation in each of its states, both themes: its
     /// parts apart and inside the thread, its details inside the list, and the sidebar's lane kept.
     #[core::prelude::v1::test]
     fn the_background_line_fits_in_each_state() {
         each_state(&crate::gallery::thread::THREAD_NOW, |state, layout, check, _, _| {
+            // CP12.5: what waits for the next message has its own line, whole, on the same edge.
+            let rest = match state.name {
+                "will-wait" => Some("The results will wait for your next message"),
+                "results-wait" => Some("3 results wait for your next message"),
+                "narrow-waits" => Some("1 result waits for your next message"),
+                _ => None,
+            };
+            let said = layout.get("now-rest-title").ok().and_then(|e| e.text.as_deref());
+            assert_eq!(said, rest, "{}", state.name);
+            if rest.is_some() {
+                check.inside("now-rest", "now-lane").inside("now-rest-title", "now-rest");
+            }
+            if state.name == "results-wait" {
+                assert!(layout.get("now-line").is_err());
+                return;
+            }
+            if rest.is_some() {
+                let (work, rest) = (layout.bounds("now-line"), layout.bounds("now-rest"));
+                assert!(work.bottom() <= rest.top() + px(0.5), "{work:?} {rest:?}");
+                assert_eq!(layout.bounds("now-icon").left(), layout.bounds("now-rest-icon").left());
+            }
             check
                 .inside("now-line", "now-lane")
                 .same_row("now-title", "now-details")
@@ -1082,6 +1113,7 @@ mod tests {
                     .same_row("now-agent-title:0", "now-agent-stop:0")
                     .apart("now-agent-state:0", "now-agent-time:0")
                     .apart("now-agent-time:0", "now-agent-stop:0");
+                one_column_of_stops(layout);
             }
             if state.name == "stopping" {
                 assert_eq!(layout.get("now-stop").unwrap().text.as_deref(), Some("Stopping..."));
@@ -1093,12 +1125,19 @@ mod tests {
     #[core::prelude::v1::test]
     fn the_sidebar_rows_keep_their_subagent_count_clear() {
         each_state(&crate::gallery::sidebar::SIDEBAR, |state, layout, check, _, _| {
-            if state.name != "subagents" {
-                return;
-            }
-            for (id, count) in [("t1", "1"), ("t2", "12"), ("t3", "2"), ("t4", "3")] {
+            let counts: &[(&str, &str)] = match state.name {
+                "subagents" => &[("t1", "1"), ("t2", "12"), ("t3", "2"), ("t4", "3")],
+                "awaits" => &[("t1", "1"), ("t3", "12"), ("t4", "2"), ("t5", "1")],
+                _ => return,
+            };
+            for (id, count) in counts {
+                if state.name == "awaits" {
+                    let word = layout.get(&format!("status-word-{id}")).unwrap();
+                    let says = if *id == "t5" { "Failed" } else { "Waiting" };
+                    assert_eq!(word.text.as_deref(), Some(says), "{id}");
+                }
                 let row = layout.get(&format!("subagents-{id}")).unwrap();
-                assert_eq!(row.text.as_deref(), Some(count), "{id}");
+                assert_eq!(row.text.as_deref(), Some(*count), "{id}");
                 check
                     .inside(&format!("subagents-{id}"), &format!("thread-{id}"))
                     .apart(&format!("title-{id}"), &format!("subagents-{id}"))
@@ -1126,7 +1165,10 @@ mod tests {
                     .inside("now-agent:0", "now-list")
                     .inside("now-command-block:0", "now-list")
                     .apart("now-agent:0", "now-command-block:0")
-                    .apart("now-command:0", "now-command-stop:0");
+                    .apart("now-command:0", "now-command-show:0")
+                    .same_row("now-command-show:0", "now-command-time:0")
+                    .apart("now-command-show:0", "now-command-time:0");
+                one_column_of_stops(layout);
                 return;
             }
             assert_eq!((lines.len(), named("branch:").len(), retries.len()), (5, 3, 2));

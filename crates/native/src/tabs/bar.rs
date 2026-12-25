@@ -1,7 +1,7 @@
 //! The tab bar over the thread (CP11.5): Zed's pane tab bar. Back and forward at the left, the
 //! tabs in the middle (scrolling sideways when they do not fit), `+` at the right (a new thread in
 //! the current project). A tab is a thread: the status the sidebar shows (working, waiting for
-//! you, failed, finished and unseen) as its icon, its title (in italics while it is the preview
+//! you or for its subagents, failed, finished and unseen) as its icon, its title (in italics while it is the preview
 //! tab), and a close button on the active tab and under the pointer; a pinned tab has a pin
 //! instead. A click shows the thread, a double click keeps a preview tab, a middle click closes,
 //! a right click opens the menu ([`menu_items`]), and a drag onto another tab moves it there.
@@ -137,6 +137,7 @@ pub fn status(status: RowStatus) -> Status {
         RowStatus::Approval => Status::Approval,
         RowStatus::Input => Status::Input,
         RowStatus::Working => Status::Working,
+        RowStatus::Waiting => Status::Waiting,
         RowStatus::Failed => Status::Failed,
         RowStatus::Unread => Status::Done,
     }

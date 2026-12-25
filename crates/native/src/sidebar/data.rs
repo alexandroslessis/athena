@@ -97,6 +97,9 @@ pub struct ThreadItem {
     pub branch: Option<String>,
     /// How many of its subagents run (CP12.4).
     pub subagents: usize,
+    /// Its turn is over and the thread is not: subagents of it still run, or what they came to is
+    /// about to start a turn (CP12.5).
+    pub awaits: bool,
 }
 
 impl ThreadItem {
@@ -376,12 +379,14 @@ pub enum RowStatus {
     Working,
     /// The last turn failed.
     Failed,
+    /// The turn is over and its subagents still run: a turn with their results follows.
+    Waiting,
     /// Finished and not looked at yet (t3code shows "Done").
     Unread,
 }
 
-/// The status of a thread, most urgent first: a waiting question, a running turn, a failure, an
-/// unread completion; `None` for a thread at rest.
+/// The status of a thread, most urgent first: a waiting question, a running turn, a failure, a
+/// wait for its own subagents, an unread completion; `None` for a thread at rest.
 pub fn status_of(thread: &ThreadItem, marks: &Marks<'_>) -> Option<RowStatus> {
     if thread.waiting {
         Some(if thread.asking {
@@ -393,6 +398,8 @@ pub fn status_of(thread: &ThreadItem, marks: &Marks<'_>) -> Option<RowStatus> {
         Some(RowStatus::Working)
     } else if Marks::has(marks.failed, &thread.id) {
         Some(RowStatus::Failed)
+    } else if thread.awaits {
+        Some(RowStatus::Waiting)
     } else if Marks::has(marks.unread, &thread.id) {
         Some(RowStatus::Unread)
     } else {
@@ -402,11 +409,11 @@ pub fn status_of(thread: &ThreadItem, marks: &Marks<'_>) -> Option<RowStatus> {
 
 impl RowStatus {
     /// The thread has something for the user: it finished, failed or waits, and was not looked at
-    /// (a thread at work has not, yet).
+    /// (a thread at work, or whose subagents are, has not, yet).
     pub fn needs_you(self) -> bool {
         match self {
             RowStatus::Approval | RowStatus::Input | RowStatus::Failed | RowStatus::Unread => true,
-            RowStatus::Working => false,
+            RowStatus::Working | RowStatus::Waiting => false,
         }
     }
 }
@@ -442,7 +449,7 @@ fn folder_dot(threads: &[&ThreadItem], marks: &Marks<'_>) -> Option<FolderDot> {
         Some(FolderDot::Failed)
     } else if has(RowStatus::Unread) {
         Some(FolderDot::Unread)
-    } else if has(RowStatus::Working) {
+    } else if has(RowStatus::Working) || has(RowStatus::Waiting) {
         Some(FolderDot::Working)
     } else {
         None
@@ -684,6 +691,7 @@ mod tests {
             asking: false,
             branch: None,
             subagents: 0,
+            awaits: false,
         }
     }
 
@@ -812,6 +820,28 @@ mod tests {
             },
         );
         assert!(ids(&tree).contains(&"b".to_string()));
+    }
+
+    #[core::prelude::v1::test]
+    fn a_thread_whose_subagents_run_on_waits_and_needs_nobody() {
+        let (some, none) = (HashSet::from(["a".to_string()]), HashSet::new());
+        let marks = |failed, unread| Marks {
+            unread: Some(if unread { &some } else { &none }),
+            failed: Some(if failed { &some } else { &none }),
+        };
+        let mut t = thread("a", "x", "p1", 0);
+        t.awaits = true;
+        // Its turn ended out of sight: it is not finished for that.
+        assert_eq!(status_of(&t, &marks(false, true)), Some(RowStatus::Waiting));
+        assert!(!RowStatus::Waiting.needs_you());
+        assert_eq!(status_of(&t, &marks(true, true)), Some(RowStatus::Failed));
+        t.working = true;
+        assert_eq!(status_of(&t, &marks(false, false)), Some(RowStatus::Working));
+        t.waiting = true;
+        assert_eq!(status_of(&t, &marks(false, false)), Some(RowStatus::Approval));
+        // A closed folder shows it as work.
+        (t.working, t.waiting) = (false, false);
+        assert_eq!(folder_dot(&[&t], &marks(false, false)), Some(FolderDot::Working));
     }
 
     #[core::prelude::v1::test]

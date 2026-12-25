@@ -183,7 +183,7 @@ mod tests {
         ("skill_manage", 1_500),
         ("session_search", 1_750),
         ("memory", 1_850),
-        ("delegate_task", 1_850),
+        ("delegate_task", 1_900),
     ];
 
     /// The pointer every shortened schema ends with: a few words of frozen prompt text.
@@ -211,9 +211,10 @@ mod tests {
         // which the approval drawer's one-line note comes from; CP11.23: 28.2 KB, `model` and
         // `effort` of a `delegate_task` task. The models themselves are added per thread;
         // CP11.25: 28.6 KB, `background` of `delegate_task` and what `notify` brings; CP11.26:
-        // 28.65 KB, `agent` of a task; CP12.1: 28.8 KB, its `title`).
+        // 28.65 KB, `agent` of a task; CP12.1: 28.8 KB, its `title`; CP12.5: 28.85 KB,
+        // `background` as the default).
         let total: usize = tool_names().map(|name| serialised(name).len()).sum();
-        assert!(total <= 28_850, "the tools block is {total} bytes");
+        assert!(total <= 28_900, "the tools block is {total} bytes");
     }
 
     #[test]
@@ -307,6 +308,8 @@ mod tests {
                     "the error states the limit",
                     "`provider/model`",
                     "[BACKGROUND WORK ENDED]",
+                    "Default true",
+                    "false: waits",
                 ],
             ),
         ];

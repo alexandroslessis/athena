@@ -1,6 +1,6 @@
 {
   "name": "delegate_task",
-  "description": "Spawn isolated subagents for parallel or context-heavy work; each gets its own conversation, terminal and toolset, and only its final summary returns, in this call unless `background`. Pass every task in `tasks`: one entry = one subagent, several run in parallel. Use for reasoning-heavy subtasks, work that would flood your context, independent workstreams; not for mechanical steps (use terminal), a single tool call or durable work that must outlive the session (terminal background). Children know nothing of this conversation: put everything needed in `context` (also any required language or tone). Summaries are SELF-REPORTS: verify external side effects (uploads, remote writes) through a URL, ID or path before telling the user. Children can ask the user themselves (questions, approvals); they cannot call delegate_task or memory. Details: skill_view athena-tools-guide",
+  "description": "Spawn isolated subagents for parallel or context-heavy work; each gets its own conversation, terminal and toolset, and only its final summary returns. They run in the background: say what you started, then do other work or end your turn. Pass every task in `tasks`: one entry = one subagent, several run in parallel. Use for reasoning-heavy subtasks, work that would flood your context, independent workstreams; not for mechanical steps (use terminal), a single tool call or durable work that must outlive the session (terminal background). Children know nothing of this conversation: put everything needed in `context` (also any required language or tone). Summaries are SELF-REPORTS: verify external side effects (uploads, remote writes) through a URL, ID or path before telling the user. Children can ask the user themselves (questions, approvals); they cannot call delegate_task or memory. Details: skill_view athena-tools-guide",
   "parameters": {
     "type": "object",
     "properties": {
@@ -53,7 +53,7 @@
       },
       "background": {
         "type": "boolean",
-        "description": "Return at once; they run on, also after your turn. For long work you can go on without. Each result comes by itself in a [BACKGROUND WORK ENDED] message: at your next step, or as a new turn once yours is over. Never poll, wait for or redo it."
+        "description": "Default true: returns at once; they run on, also after your turn. Results come by themselves in a [BACKGROUND WORK ENDED] message: each at your next step, or all of a call as a new turn once yours is over. Never poll, wait for or redo it. false: waits, for a result your next step needs."
       }
     },
     "required": [

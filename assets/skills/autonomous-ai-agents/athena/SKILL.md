@@ -54,7 +54,7 @@ when it is set. In PowerShell: `if ($env:ATHENA_HOME) { $env:ATHENA_HOME } else 
 | `themes\*.json` | The user's Zed theme files, watched while the app runs | the user |
 | `SOUL.md` | Optional: replaces the agent's default identity text for new threads | the user |
 | `scratch\<thread>\` | The working folder of a thread with no project folder | the agent |
-| `subagents\<thread>\` | What each subagent of a thread did, as the right panel shows it, and beside it (`.chat.json`) its conversation, to go on with; `models.txt` and `agents.txt`: the models and the agents the thread's `delegate_task` lists; `titles.txt`: it takes titles | the app |
+| `subagents\<thread>\` | What each subagent of a thread did, as the right panel shows it, and beside it (`.chat.json`) its conversation, to go on with; `models.txt` and `agents.txt`: the models and the agents the thread's `delegate_task` lists; `titles.txt`: it takes titles; `background.txt`: its subagents run in the background unless the call says otherwise | the app |
 | `background\<thread>\` | What background subagents and commands came to, until the agent has been told | the app |
 | `staging\` | Memory and skill writes waiting for the user's yes | the app |
 | `thread-agents\<thread>.json` | The agent a thread was started with, as it was then | the app |

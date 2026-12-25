@@ -11,13 +11,13 @@ fn child(replies: Vec<String>) -> HashMap<&'static str, Vec<String>> {
     HashMap::from([("delegate", replies)])
 }
 
-fn waits(call: &str, gate: &str) -> String {
+pub(super) fn waits(call: &str, gate: &str) -> String {
     calls(&[step(call, gate)])
 }
 
 /// The call of one subagent that the turn waits for.
 fn joined(call: &str, goal: &str) -> (String, &'static str, Value) {
-    (call.into(), "delegate_task", json!({"tasks": [{"goal": goal}]}))
+    (call.into(), "delegate_task", json!({"tasks": [{"goal": goal}], "background": false}))
 }
 
 impl Rig {

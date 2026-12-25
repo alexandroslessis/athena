@@ -237,10 +237,11 @@ class Handler(BaseHTTPRequestHandler):
             chunk({}, "stop")
             return end()
         # "please work behind" (CP11.25): two subagents and two commands in the background, all but
-        # the last of which end by themselves.
+        # the last of which end by themselves. The call says nothing of `background`: that is the
+        # default (CP12.5). The second subagent ends seconds after the first.
         if asked and "please work behind" in asked:
             calls = [
-                ("delegate_task", {"background": True, "tasks": [
+                ("delegate_task", {"tasks": [
                     {"goal": "mock child words one"}, {"goal": "mock child words two"}]}),
                 ("terminal", {"command": "sleep 25; echo built it; exit 3 # build",
                               "background": True, "notify": True}),
@@ -265,8 +266,9 @@ class Handler(BaseHTTPRequestHandler):
             if not any(m.get("role") == "tool" for m in messages):
                 words(f"The task is {child}. ", "reasoning_content", 0.5)
                 words(f"CHILD-WORKING on {child}. " * 12, seconds=2.5)
+                ticks = 12 if "mock child words two" in told else 4
                 script("Start-Sleep -Seconds 60" if child == "stopped"
-                       else "1..4 | ForEach-Object { \"tick $_\"; Start-Sleep -Seconds 1 }")
+                       else f"1..{ticks} | ForEach-Object {{ \"tick $_\"; Start-Sleep -Seconds 1 }}")
                 return end()
             # One that goes on after its end (the CP12.3 live check): how many messages made it, and
             # whether all it was sent before comes first, unchanged (the provider's cache holds).
@@ -291,7 +293,7 @@ class Handler(BaseHTTPRequestHandler):
             chunk({"tool_calls": [{
                 "index": 0, "id": f"call_{REQUESTS}", "type": "function",
                 "function": {"name": "delegate_task", "arguments": json.dumps(
-                    {"tasks": [{"goal": goal} for goal in goals]})}}]})
+                    {"tasks": [{"goal": goal} for goal in goals], "background": False})}}]})
             chunk({}, "tool_calls")
             return end()
         if last.get("role") == "tool" and "please work behind" in told:

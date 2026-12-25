@@ -33,6 +33,7 @@ use std::sync::atomic::Ordering;
 
 use athena_core::Asker;
 use athena_core::delegation::{BackgroundChild, Messaged, Step, SubagentSteps};
+use athena_core::wake::Rest;
 use gpui_kit::{AppContext as _, Context};
 use serde_json::Value;
 
@@ -513,7 +514,12 @@ impl ThreadModel {
         &self.children
     }
 
-    /// Reads which of the thread's subagents run in the background.
+    /// How the background work stands; it says nothing while a turn runs.
+    pub fn rest(&self) -> Rest {
+        self.rest
+    }
+
+    /// Reads which of the thread's subagents run in the background, and how that work stands.
     pub(super) fn read_children(&mut self, cx: &mut Context<Self>) {
         if self.replaying {
             return;
@@ -521,11 +527,17 @@ impl ThreadModel {
         let (backend, session) = (self.backend.clone(), self.session.clone());
         cx.spawn(async move |this, cx| {
             let found = cx
-                .background_spawn(async move { backend.background_subagents(&session) })
+                .background_spawn(async move {
+                    (backend.background_subagents(&session), backend.background_rest(&session))
+                })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                for child in found {
+                let (children, rest) = found;
+                for child in children {
                     this.keep_child(child);
+                }
+                if !this.rest_heard && !this.is_live() {
+                    this.rest = rest;
                 }
                 cx.notify();
             });

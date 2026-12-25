@@ -58,6 +58,7 @@ use super::scroller::TimelineScroller;
 use super::skill_chip::Drawn;
 use athena_core::delegation::{BackgroundChild, ProcessSnapshot};
 use athena_core::loaded::{LoadedBy, LoadedSkill, ThreadSkill};
+use athena_core::wake::Rest;
 use athena_core::{Asker, CoreEvent, Outcome, RetryEvent, RetryShown};
 use athena_tools::background_results::FinishedJob;
 use editing::Editing;
@@ -501,6 +502,10 @@ pub struct ThreadModel {
     /// those that ended meanwhile: a list read before that does not bring them back.
     children: Vec<BackgroundChild>,
     children_ended: HashMap<String, u64>,
+    /// How the background work stands while the thread is idle (CP12.5), and whether an event has
+    /// said it: what was read before that is older.
+    rest: Rest,
+    rest_heard: bool,
     /// All the thread's subagents, with what each did (CP12.1, `delegations.rs`);
     /// `delegations_generation` drops a list that arrives after a newer one was asked for.
     subagents: Subagents,
@@ -720,6 +725,8 @@ impl ThreadModel {
             stopping: Default::default(),
             children: Vec::new(),
             children_ended: Default::default(),
+            rest: Rest::default(),
+            rest_heard: false,
             subagents: Subagents::default(),
             delegations_generation: 0,
             seek: None,
@@ -2908,6 +2915,8 @@ impl ThreadModel {
         self.live = None;
         self.turn_waited();
         self.ended_seen = false;
+        // What waits may have gone with rows that were cut (`/undo`), or waits again.
+        self.rest_heard = false;
         self.retry_ask = None;
         self.retried = None;
         self.start = 0;
@@ -3189,9 +3198,15 @@ impl ThreadModel {
             CoreEvent::BackgroundDelivered {
                 jobs, starts_turn, ..
             } => self.background_told(jobs, *starts_turn, now_ms, cx),
+            CoreEvent::BackgroundRest { rest, .. } => {
+                (self.rest, self.rest_heard) = (*rest, true);
+                cx.notify();
+            }
             CoreEvent::ThreadCut { .. } => self.thread_cut(cx),
             CoreEvent::TurnStarted { admission_id, .. } => {
                 self.ended_seen = true;
+                // What waited goes with this turn.
+                (self.rest, self.rest_heard) = (Rest::default(), true);
                 // The composer's prompt: its row is shown now that its turn has begun (unless
                 // the history is not read yet: the store has the prompt and the end reconciles).
                 let prompt = self

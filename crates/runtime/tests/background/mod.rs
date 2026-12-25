@@ -1055,3 +1055,4 @@ async fn a_deleted_thread_ends_its_background_work() {
 }
 
 mod again;
+mod by_default;

@@ -96,6 +96,7 @@ use crate::thread::data::{
 use athena_core::git::{Branches, DeleteError};
 use athena_core::python_env::api::{PythonMenu, PythonResolved, PythonRow};
 use athena_core::python_env::{Scope as PythonScope, Toolchain};
+use athena_core::wake::Rest;
 
 use crate::thread::header_data::{Exported, GitState, GitSummary, HeaderInfo, ThreadAgent};
 use crate::thread::recording::Recording;
@@ -390,6 +391,11 @@ pub trait Backend: Send + Sync + 'static {
     /// `Core::background_subagents`).
     fn background_subagents(&self, _session: &str) -> Vec<BackgroundChild> {
         Vec::new()
+    }
+    /// How the thread's background work stands while no turn runs in it (CP12.5,
+    /// `Core::background_rest`).
+    fn background_rest(&self, _session: &str) -> Rest {
+        Rest::default()
     }
     /// Stops a background command of the thread (`Core::kill_process`); whether it has ended
     /// (`false` also when the thread does not have it).
@@ -1049,6 +1055,7 @@ pub fn build_snapshot(
                 branch: s.git_branch.clone(),
                 // The app model counts them from the events.
                 subagents: 0,
+                awaits: false,
             });
         }
     }
@@ -2103,6 +2110,10 @@ impl Backend for CoreBackend {
         self.core.background_subagents(session)
     }
 
+    fn background_rest(&self, session: &str) -> Rest {
+        self.core.background_rest(session)
+    }
+
     fn kill_process(&self, session: &str, id: &str) -> bool {
         // This is a GPUI background thread, not one of the core's.
         let stopping = self.core.kill_process(session, id);
@@ -2477,6 +2488,8 @@ pub struct FixtureBackend {
     processes: Mutex<HashMap<String, Vec<ProcessSnapshot>>>,
     /// What [`Backend::background_subagents`] answers, by thread.
     children: Mutex<HashMap<String, Vec<BackgroundChild>>>,
+    /// What [`Backend::background_rest`] answers, by thread.
+    rests: Mutex<HashMap<String, Rest>>,
     /// What [`Backend::subagents_gone_on`] answers.
     gone_on: Mutex<Vec<(String, usize)>>,
     /// A message to a subagent makes it go on: it has ended.
@@ -2667,6 +2680,7 @@ impl FixtureBackend {
             histories: Mutex::default(),
             processes: Mutex::default(),
             children: Mutex::default(),
+            rests: Mutex::default(),
             gone_on: Mutex::default(),
             starts_subagents: Mutex::default(),
             loaded: Mutex::default(),
@@ -3182,6 +3196,12 @@ impl FixtureBackend {
             .insert(session.to_string(), children);
     }
 
+    /// Says how a thread's background work stands.
+    pub fn set_background_rest(&self, session: &str, rest: Rest) {
+        let mut rests = self.rests.lock().unwrap_or_else(|e| e.into_inner());
+        rests.insert(session.to_string(), rest);
+    }
+
     /// These subagents went on after they had ended.
     pub fn set_gone_on(&self, children: Vec<(String, usize)>) {
         *self.gone_on.lock().unwrap_or_else(|e| e.into_inner()) = children;
@@ -3324,6 +3344,7 @@ impl FixtureBackend {
             asking: false,
             branch: None,
             subagents: 0,
+            awaits: false,
         });
         Ok(id)
     }
@@ -4036,6 +4057,11 @@ impl Backend for FixtureBackend {
     fn background_subagents(&self, session: &str) -> Vec<BackgroundChild> {
         let children = self.children.lock().unwrap_or_else(|e| e.into_inner());
         children.get(session).cloned().unwrap_or_default()
+    }
+
+    fn background_rest(&self, session: &str) -> Rest {
+        let rests = self.rests.lock().unwrap_or_else(|e| e.into_inner());
+        rests.get(session).copied().unwrap_or_default()
     }
 
     fn kill_process(&self, session: &str, id: &str) -> bool {

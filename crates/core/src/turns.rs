@@ -480,7 +480,9 @@ impl Core {
             // `/review`: the turn starts an independent reviewer subagent on the recent
             // conversation, then the model presents its findings.
             let (goal, context) = self.review_task(&id, instructions);
-            let arguments = serde_json::json!({"goal": goal, "context": context});
+            // The next step says what the reviewer found: the call waits for it.
+            let arguments =
+                serde_json::json!({"goal": goal, "context": context, "background": false});
             self.runtime.start_turn_with_call(
                 &id,
                 &provider,
@@ -728,16 +730,19 @@ impl Core {
     /// Refuses a cut of `dropped` while a background subagent of one of its calls runs: it goes on
     /// working in the files, and would report to a call that is gone.
     fn none_works_for(&self, session_id: &str, dropped: &[Message]) -> Result<(), SubmitError> {
-        let running = self.runtime.subagents().background_calls(session_id);
         let gone = athena_runtime::background::call_ids(dropped);
-        if running.iter().any(|call| gone.contains(call)) {
-            return Err(SubmitError::Invalid(
-                "Nothing was changed: a subagent that was started after this message still works \
-                 in the background. Stop it first, or wait for it."
-                    .to_string(),
-            ));
-        }
-        Ok(())
+        let Some(running) = self.running_subagents(session_id, |call| gone.contains(call)) else {
+            return Ok(());
+        };
+        let (was, works, them) = match running.one {
+            true => ("was", "works", "it"),
+            false => ("were", "work", "them"),
+        };
+        Err(SubmitError::Invalid(format!(
+            "Nothing was changed: {}, which {was} started after this message, still {works} in the \
+             background. Stop {them} first, or wait for {them}.",
+            running.names
+        )))
     }
 
     /// The session's messages and the place in them of the prompt shown at `user_row`, while no
@@ -1223,6 +1228,9 @@ impl Core {
         if let Some(Err(error)) = handle.map(|handle| handle.set_live(live)) {
             tracing::warn!("marking {id}'s turn live={live}: {error}");
         }
+        if live {
+            self.wakes.turn_starts(id);
+        }
     }
 
     /// The turn (and its queue) is over. Blocking.
@@ -1232,6 +1240,9 @@ impl Core {
     }
 
     fn idle(&self, id: &str, hooks: &dyn TurnHooks) {
+        // A job that ended with this turn found no step to be told at (`wake.rs`).
+        self.wakes.soon(id);
+        self.say_rest(id);
         self.publish(CoreEvent::Idle {
             session_id: id.to_string(),
         });
@@ -1401,7 +1412,6 @@ impl TurnRun {
         // Whether this turn's end leaves a queued prompt to start: decided once, here. After an
         // `Idle` the queue is no longer this turn's to run (a "Send now" may be starting one).
         let mut titling = None;
-        let mut failed = false;
         let more = loop {
             let event = tokio::select! {
                 event = turn.events.recv() => event,
@@ -1526,7 +1536,7 @@ impl TurnRun {
                         end: Box::new(end.clone()),
                     });
                     let complete = end.outcome == Outcome::Complete;
-                    failed = end.outcome == Outcome::Error;
+                    let failed = end.outcome == Outcome::Error;
                     self.core.wakes.turn_ended(&id, failed);
                     self.blocking(move |_, hooks| hooks.ended(&end, last_input))
                         .await;
@@ -1547,10 +1557,6 @@ impl TurnRun {
             }
         })
         .await;
-        // A job that ended with this turn found no step to be told at (`wake.rs`).
-        if !more && !failed {
-            self.core.wakes.soon(&id);
-        }
         // Last: a title whose provider is busy is tried again for minutes, and the queue and the
         // model picked meanwhile do not wait for it.
         if let Some(Titling {

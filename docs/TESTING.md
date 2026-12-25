@@ -187,6 +187,11 @@ Read the existing tests near the area you change before writing a new one; the h
   (when an idle agent is woken, and when not; a prompt, a retry and a move while a turn is starting, held there by a gate); `crates/native/src/thread/tests/subagents/in_background.rs` (subagents after the
   turn, the line of what runs, the line of the job and its jump) and the `thread-background-told` story. A test that waits for a job's end polls
   the results' folder or the events with a time limit; none sleeps for "long enough".
+- Subagents in the background by default (CP12.5): `crates/runtime/tests/background/by_default.rs` (the default, `false`, a
+  thread from before; three that end apart, fail or are stopped; a message between two ends; Athena closed),
+  `crates/core/src/wake/tests/one_call.rs` (one turn for a call, what the thread says meanwhile, waking off, the turn stopped, the
+  refusals), `crates/native/src/notify_tests.rs` (the notification once), the sidebar's and the line's tests; the `sidebar`
+  story's `awaits` and the `thread-now` story's `will-wait`, `results-wait` and `narrow-waits`.
 - Agents from other folders (CP11.26): `crates/tools/src/agent_files/tests.rs` (both forms, what is left out, the tool
   rules, folders and clashes, links), `crates/core/src/agents/tests.rs` (the page, a new thread, a branch),
   `crates/runtime/tests/agents/` (what reaches the requests of a thread and of a child, a file changed or deleted later, a
@@ -259,7 +264,7 @@ never the user's) and read it as text, not as pictures:
   live, Stop must leave nothing writing, the one left running must end with the app, and a second start must show it
   as ended with Athena.
 - `scripts/perf/native-wake-check.ps1` (CP11.25): two background subagents and two commands; the idle agent must be woken
-  twice (the two subagents that end together make one turn), the rows must be the same live and from the store, and after a restart the
+  twice (the two subagents of the call, which end seconds apart, make one turn), the rows must be the same live and from the store, and after a restart the
   next message must bring the end of what Athena closed. The mock counts each job it is told of: every one once.
 - `scripts/perf/native-again-check.ps1` (CP12.3): a subagent goes on after its end, and again after a restart of the app; its
   request must repeat the one before word for word, and the agent must be told of each run once.

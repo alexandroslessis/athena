@@ -10,6 +10,11 @@
 //!   conversation show. Details opens the list in place (`now_details.rs`), Stop ends all of it and
 //!   not the agent's turn.
 //!
+//! - **What waits for the user** (CP12.5): "2 results wait for your next message" where no turn starts
+//!   by itself to tell the agent (waking is off, the limit is reached, the user stopped the turn),
+//!   and, while subagents run there, that it will be so. Not while the agent works: it is told at
+//!   its next step.
+//!
 //! It is its own view, drawn under the newest row (`view::render_row`), so it keeps what is opened
 //! while rows come and go. A change of its height has that row measured again; the list follows its
 //! end, so the end of the thread stays in view while the line grows.
@@ -22,12 +27,14 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
+use athena_core::wake::Rest;
 use athena_tools::background_results::job_name;
 use gpui_kit::{
     AnyElement, App, Context, ElementId, Entity, FontWeight, HighlightStyle, Hsla,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, ScrollHandle,
-    SharedString, StatefulInteractiveElement as _, Styled as _, StyledText, UniformListScrollHandle,
-    Window, assets::IconName, component::ActiveTheme as _, div, prelude::FluentBuilder as _, px,
+    SharedString, StatefulInteractiveElement as _, Styled as _, StyledText, TextAlign,
+    UniformListScrollHandle, Window, assets::IconName, canvas, component::ActiveTheme as _, div,
+    point, prelude::FluentBuilder as _, px,
 };
 
 use super::cards::sized;
@@ -152,6 +159,27 @@ pub(super) fn shows(thread: &ThreadModel) -> bool {
     thread.running_processes().next().is_some()
         || !thread.background_children().is_empty()
         || thread.subagent_requests().next().is_some()
+        || rest_of(thread).is_some()
+}
+
+/// What waits for the user's next message, in words.
+fn rest_of(thread: &ThreadModel) -> Option<String> {
+    if thread.is_live() {
+        return None;
+    }
+    rest_words(thread.rest(), thread.background_children().len())
+}
+
+/// The words for `rest`, with `running` subagents at work.
+pub fn rest_words(rest: Rest, running: usize) -> Option<String> {
+    let words = match (rest.waiting, rest.running && rest.asleep) {
+        (0, false) => return None,
+        (0, true) if running == 1 => "The result will wait for your next message",
+        (0, true) => "The results will wait for your next message",
+        (1, _) => "1 result waits for your next message",
+        (n, _) => return Some(format!("{n} results wait for your next message")),
+    };
+    Some(words.to_string())
 }
 
 fn counted(n: usize, one: &str) -> String {
@@ -245,6 +273,7 @@ struct Shape {
     commands: Vec<String>,
     agents: Vec<String>,
     output_rows: usize,
+    rest: Option<String>,
 }
 
 pub struct ThreadNow {
@@ -300,6 +329,7 @@ impl ThreadNow {
             .map(|child| child.subagent_id.clone())
             .collect();
         let attention = thread.subagent_requests().count();
+        let rest = rest_of(thread);
         // The next work to run starts with the list closed.
         if commands.is_empty() && agents.is_empty() {
             self.open = false;
@@ -331,6 +361,7 @@ impl ThreadNow {
             commands,
             agents,
             output_rows,
+            rest,
         };
         if shape != self.shape {
             self.shape = shape;
@@ -389,13 +420,14 @@ impl ThreadNow {
         };
         let name_color = palette.muted_foreground.hsla();
         let ring = palette.ring.hsla();
-        let mut total = 0.;
+        let (mut total, mut widths) = (0., Vec::new());
         let names = list.iter().enumerate().map(|(i, one)| {
             let (prompt, at) = (one.prompt.clone(), one.at.clone());
             let name = SharedString::from(one.name.clone());
             // As wide as it needs, the comma before it too, and never cut to less than says something.
             let full = text_width(&name, window) + if i > 0 { text_width(", ", window) } else { 0. };
             total += full;
+            widths.push(full);
             let mut item = div().flex().flex_shrink(1.).flex_basis(px(NAMES_LEAST.min(full)));
             // The first names fill the line first; the last that has room is the one that is cut.
             let after = (list.len() - 1 - i).min(8) as i32;
@@ -430,12 +462,17 @@ impl ThreadNow {
             .flex()
             // A name that has no room is left out whole, on the line that is not shown.
             .flex_wrap()
-            .w(px(total))
-            .min_w_0()
+            .w_full()
             .h(text::XS.line_height())
             .overflow_hidden()
             .children(names)
-            .probe()
+            .probe();
+        let names = div()
+            .relative()
+            .w(px(total))
+            .min_w_0()
+            .child(names)
+            .child(more_names(widths, name_color, window))
             .into_any_element();
         let (prompt, at) = (first.prompt.clone(), first.at.clone());
         let open = link(
@@ -517,6 +554,14 @@ impl ThreadNow {
         ));
         Some(line("now-line", glyph, muted, words, names, actions, cx))
     }
+
+    /// "2 results wait for your next message".
+    fn rest_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let words = rest_of(self.thread.read(cx))?;
+        let muted = cx.design_theme().palette.muted_foreground.hsla();
+        let nothing = div().into_any_element();
+        Some(line("now-rest", IconName::Inbox, muted, words, nothing, Vec::new(), cx))
+    }
 }
 
 /// How wide `words` are on a line, rounded up to a whole pixel.
@@ -530,6 +575,50 @@ fn text_width(words: &str, window: &Window) -> f32 {
 
 /// The jobs' names are shown from this width on.
 const NAMES_LEAST: f32 = 48.;
+
+/// Where the first names end that have room on a line of `width`, when others do not: what the
+/// request's line makes of names of these `widths`.
+fn end_of_shown(widths: &[f32], width: f32) -> Option<f32> {
+    let (mut least, mut end) = (0., 0.);
+    for (i, full) in widths.iter().enumerate() {
+        least += NAMES_LEAST.min(*full);
+        if i > 0 && least > width + 0.5 {
+            return Some(end);
+        }
+        end += full;
+    }
+    None
+}
+
+/// The "…" after the last name of the request's line that has room, for those that have none.
+/// Decided as it is painted, when the line is laid out. A name that is itself cut says it already.
+fn more_names(widths: Vec<f32>, color: Hsla, window: &Window) -> AnyElement {
+    let mut run = window.text_style().to_run(0);
+    run.color = color;
+    let marks = [", \u{2026}", "\u{2026}"].map(|mark| {
+        run.len = mark.len();
+        let text = window.text_system();
+        text.shape_line(mark.into(), text::XS.size(), &[run.clone()], None)
+    });
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, cx| {
+            let Some(end) = end_of_shown(&widths, bounds.size.width.as_f32()) else {
+                return;
+            };
+            let room = bounds.size.width - px(end);
+            if let Some(mark) = marks.iter().find(|mark| mark.width <= room) {
+                let at = point(bounds.left() + px(end), bounds.top());
+                let _ = mark.paint(at, text::XS.line_height(), TextAlign::Left, None, window, cx);
+            }
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+    .into_any_element()
+}
 
 /// The names of the jobs after the title, a command's in the code font.
 fn names_text<'a>(
@@ -606,6 +695,7 @@ fn line(
     let palette = cx.design_theme().palette;
     let (title_id, icon_id, about_id) = match id {
         "now-attention" => ("now-attention-title", "now-attention-icon", "now-attention-about"),
+        "now-rest" => ("now-rest-title", "now-rest-icon", "now-rest-about"),
         _ => ("now-title", "now-icon", "now-about"),
     };
     let line_h = text::XS.line_height();
@@ -693,6 +783,7 @@ impl Render for ThreadNow {
         let attention = self.attention_line(window, cx);
         let work = self.work_line(cx);
         let list = (self.open && work.is_some()).then(|| self.details(cx));
+        let rest = self.rest_line(cx);
         div()
             .id("now")
             .flex()
@@ -701,6 +792,24 @@ impl Render for ThreadNow {
             .when_some(attention, |d, line| d.child(line))
             .when_some(work, |d, line| d.child(line))
             .when_some(list, |d, list| d.child(list))
+            .when_some(rest, |d, line| d.child(line))
             .probe()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[core::prelude::v1::test]
+    fn names_without_room_leave_a_mark_after_the_last_that_has() {
+        assert_eq!(end_of_shown(&[72., 80.], 152.), None, "both whole");
+        assert_eq!(end_of_shown(&[72., 80.], 100.), None, "the second is cut, which says it");
+        assert_eq!(end_of_shown(&[72., 80.], 90.), Some(72.));
+        assert_eq!(end_of_shown(&[60., 30., 80.], 120.), Some(90.));
+        // One that is cut itself has no room after it.
+        assert!(end_of_shown(&[200., 80.], 90.).is_some_and(|end| end > 90.));
+        assert_eq!(end_of_shown(&[200.], 60.), None);
+        assert_eq!(end_of_shown(&[], 60.), None);
     }
 }

@@ -20,6 +20,7 @@ use crate::turns::{Outcome, RetryShown, SubmitError, SubmitTurn, Submitted, Turn
 use crate::{NewSession, TurnEnd};
 
 mod again;
+mod one_call;
 
 /// One scripted answer of the agent (or, with `delegate` as the purpose, of its subagents).
 enum Say {
@@ -411,6 +412,9 @@ async fn a_job_that_ends_as_the_turn_does_gets_a_turn_of_its_own() {
     let first = f.idle().await;
     assert_eq!(end_of(&first).text, "It runs.");
     assert!(delivered(&first).is_empty());
+    // The thread is not finished: its next turn is on its way.
+    let due = Rest { turn_due: true, ..Rest::default() };
+    assert_eq!(one_call::rests(&first), [due]);
     let second = f.idle().await;
     assert_eq!(delivered(&second), [(1, true)]);
     assert_eq!(end_of(&second).text, "It is built.");
@@ -705,10 +709,13 @@ async fn that_a_result_waits_is_said_once() {
     f.results_wait(1).await;
     let events = f.quiet().await;
     assert_eq!((waits(&events), turns_started(&events)), (1, 0));
+    let waiting = |waiting| Rest { waiting, ..Rest::default() };
+    assert_eq!(one_call::rests(&events), [waiting(1)]);
     f.release("g");
     f.results_wait(2).await;
     let events = f.quiet().await;
     assert_eq!((waits(&events), turns_started(&events)), (0, 0));
+    assert_eq!(one_call::rests(&events), [waiting(2)]);
     assert_eq!(delivered(&f.say("and?").await), [(2, false)]);
     assert_eq!(f.told().len(), JOBS.len());
     f.core.runtime().store().shutdown().unwrap();
@@ -814,14 +821,21 @@ async fn a_background_subagents_question_outlives_the_turn_and_its_result_wakes_
     let Err(SubmitError::Invalid(why)) = refused.await.unwrap() else {
         panic!("a retry with its subagent at work")
     };
-    assert!(why.contains("still works in the background"), "{why}");
+    assert_eq!(
+        why,
+        "Nothing was changed: the subagent “look”, which was started after this message, still \
+         works in the background. Stop it first, or wait for it."
+    );
     // It may be writing in the thread's folder.
     for refused in [
         f.core.switch_thread_branch(&f.session, "other", false),
         f.core.create_thread_branch(&f.session, "other", None),
     ] {
         let why = refused.unwrap_err();
-        assert!(why.contains("still works in the background"), "{why}");
+        assert_eq!(
+            why,
+            "The subagent “look” still works in the background: stop it or wait, then switch."
+        );
     }
 
     assert!(f.core.answer_clarify(&prompt_id, "the blue one".into()));

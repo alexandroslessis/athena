@@ -131,6 +131,8 @@ checklist to the diff yourself, run the tests, and go to Step 8.
 
 Call `delegate_task` directly — it is NOT available inside `run_script` scripts.
 
+Pass `background: false`: Step 6 needs the verdict, so the call waits for it.
+
 The reviewer gets ONLY the diff and static scan results. No shared context with
 the implementer. Fail-closed: unparseable response = fail.
 
@@ -174,7 +176,8 @@ Return ONLY this JSON:
   "summary": "one sentence verdict"
 }""",
     context="Independent code review. Return only JSON verdict.",
-    toolsets=["terminal"]
+    toolsets=["terminal"],
+    background=False
 )
 ```
 
@@ -201,7 +204,8 @@ Suggestions (non-blocking): [list]
 **Maximum 2 fix-and-reverify cycles. Interactive sessions only (see Step 5).**
 
 Spawn a THIRD agent context — not you (the implementer), not the reviewer.
-It fixes ONLY the reported issues:
+It fixes ONLY the reported issues, and you wait for it (`background: false`):
+what it changed is verified next.
 
 ```python
 delegate_task(
@@ -220,7 +224,8 @@ Current diff for context:
 
 Fix each issue precisely. Describe what you changed and why.""",
     context="Fix only the reported issues. Do not change anything else.",
-    toolsets=["terminal", "file"]
+    toolsets=["terminal", "file"],
+    background=False
 )
 ```
 

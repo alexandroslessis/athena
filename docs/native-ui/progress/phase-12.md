@@ -708,14 +708,7 @@ New: `crates/runtime/tests/background/again.rs` (13), one in `child_models` (its
 
 ### Checklist for the user
 
-1. Let a subagent finish and open it. The message box is still there, with Send greyed out. Write "and what about the tests?" and press `Enter`: the message stands under its answer, and it goes on below it.
-2. Its line in the conversation runs again, and the line above the thread's message box lists it. When it ends, the agent starts by itself and speaks of the new answer, once.
-3. Write to it a second time: the same again, with all it knew.
-4. **Stop** one, then write to it: it goes on. Stop that run: the agent is not woken.
-5. Close Athena, start it, open the thread, write to an old subagent: it goes on.
-6. Rename the folder it worked in, then write to it: the reason stands in red over the message box, and your text is still there. It goes when you change the text.
-7. Open a subagent from before this version: a bar in place of the message box says that it cannot go on.
-8. Look at 1, 6 and 7 with the panel at its narrowest, in both themes: nothing is cut or overlaps.
+See "Window 2 (v0.5.14): checklist for the user" at the end.
 
 ### Visual check (Sonnet 5.6)
 
@@ -816,13 +809,7 @@ To look at:
 
 ### Checklist for the user
 
-1. Ask: "Start a subagent in the background that counts slowly, and run `ping -n 60 127.0.0.1` in the background." Under the last message: "Waiting on 1 subagent and 1 command" and their names. It scrolls with the conversation.
-2. Press **Details**: the subagent's row and the command with its newest output. Click the subagent: it opens at the right. **Show in thread** (the arrow) goes to the command's card.
-3. Press the line's **Stop**: both end; a turn that runs goes on.
-4. In a mode that asks, let a background subagent run a flagged command: "1 subagent needs approval" stands above the line. **Open approval** shows the request and the subagent; answer it and the line goes.
-5. Toggle the thread details: "Subagents · 1 running" with its time; after it ends, "Previous subagents". A click opens it.
-6. In the sidebar the thread shows a robot with the number that run, also when another thread is open. Hover: the buttons take its place.
-7. Narrow the window as far as it goes, in both themes: nothing overlaps or is cut without an ellipsis.
+See "Window 2 (v0.5.14): checklist for the user" at the end.
 
 ### Visual check (Sonnet 5.6)
 
@@ -868,3 +855,175 @@ subagent's row is itself the jump). The details card without Stop and the sideba
 
 **Results:** `cargo build --workspace --locked` ok; `athena` 1,379 passed (6 ignored), `athena-acp` 94 and 68. `scripts/native/check.ps1` all ok, with the 13 snapshots accepted (every story looked at in one of
 the two themes after the fixes, `thread-now` in both). Live: `native-background-check`, `native-subagents-check`, `native-wake-check`, `native-again-check` and `native-approval-check` ok.
+
+## CP12.5 — Subagents run in the background by default
+Model: Opus 5.6, effort high (subagent)
+
+### What changed
+
+1. **The default.** `delegate_task` returns at once unless it is given `background: false`; its description says so. The editor agent still waits, and its result says why. `/review`'s call says `false`.
+2. **Threads from before.** A thread does not store its tool, so an old one would have been sent the new words. A marker (`subagents/<session>/background.txt`, as `titles.txt`) is written for new threads
+   only and copied to branches; without it the thread gets the old description, word for word, and a call that does not say waits.
+3. **Skills.** `athena-tools-guide`, `athena` and the five that delegate were read; they say `background: false` where the next step uses the result.
+4. **One wake for a call.** An idle agent's results are *held* while another subagent of the call runs (`runtime/background.rs`, `Waiting`). Held only as a reason to wake: a step, your message and a wake for
+   something else take all there is. Each end, a stopped one's too, makes the core look (`UserBridge::background_left`). A run you started yourself (CP12.3) holds nothing.
+5. **Not finished yet.** New event `CoreEvent::BackgroundRest` with `Rest` (`core/wake.rs`): just before `Idle` and on each change until the next turn. From it: the row's "Waiting" (sidebar, tabs), the
+   notification once (`AppModel::rested`), and a line under the background line: "2 results wait for your next message", or "The results will wait for your next message" while they run and nothing would wake the agent.
+6. **Stop** ends the turn only (it did already; tested now). The refusals of retry, edit and branch switch name the subagents.
+
+Docs: FEATURES, GAPS (3.29, 3.30), ARCHITECTURE, PITFALLS, TESTING, the user guide ("Subagents", "When background work ends"), `scripts/perf/README.md`, `prompts/tools/README.md`. No changelog entry: the
+window's review writes it (it must include CP12.3's data-loss fix).
+
+### Tests
+
+- `runtime/tests/background/by_default.rs` (new): the default, `false`, a thread from before; three that end apart make one wake, also when one fails or is stopped; a message between two ends; an agent at
+  work is told of each; another reason to wake takes them along; a run the user started holds nothing; Athena closed while they run.
+- `core/src/wake/tests/one_call.rs` (new): one turn for the call also when the last is stopped; all stopped: no turn, and the thread says once that it is over; waking off and on again; the turn stopped; the
+  refusals. `wake/tests.rs`: what is said at the limit.
+- `native`: `notify_tests.rs` (the notification once: after the reporting turn, without one, after a failure, after a run without a turn), `sidebar/tests.rs`, `sidebar/data.rs`, `thread/tests/now.rs`; layout
+  checks of the new story states `sidebar/awaits` and `thread-now/will-wait`, `results-wait`, `narrow-waits`, both themes.
+- **Results:** `cargo build --workspace --locked` ok. `athena_prompts` 37, `athena_runtime` 305 and 387 (7 ignored), `athena_tools` 538 and 1 failed (3 ignored): `sandbox::tests::msys_programs_do_not_start_at_low`, red or green by turns since phase 10, also on main; nothing of the sandbox is touched here; `athena_core` 479 (2 ignored), `athena-acp` 94 and 68.
+  `athena`: 1,387 passed and 1 failed in the last whole run: `a_model_and_a_mode_picked_during_a_turn_apply_from_the_next_turn_on_a_real_core`, the flaky one phase 11 notes twice; it passed in the
+  whole run before and five times of five in a smaller run after it.
+- Live: `native-wake-check`, `native-subagents-check`, `native-again-check`, `native-background-check` ok. `native-approval-check` and `a11y-check.ps1` were not run.
+
+### Snapshot differences (not accepted)
+
+7, all in `C:\Users\alexandros\repos\athena-n12\target\claude\snapshots\` (`<name>.diff.png` and `<name>.actual.png`). The pictures were not looked at. Names and docs checks ok.
+
+- `sidebar-t3-light`, `sidebar-t3-dark`, `sidebar-delta`: one column wider (3380 → 3944 px), the new `awaits` state at the end.
+- `thread-now-t3-light`, `thread-now-t3-dark`: three new states at the end (`will-wait`, `results-wait`, `narrow-waits`).
+- `settings-t3-light`, `settings-t3-dark`: about 12,400 pixels, the new text under "Wake the agent when background work finishes" is expected and nothing else.
+
+### For the reviewer
+
+Choices the plan did not settle, or that differ from t3code:
+- **"Waiting" is for subagents, not for background commands**: one of those may be a server that never ends. The background line still says "Waiting on 1 command".
+- A failed turn is announced at once, not held back; the end of its subagents is then not announced again. A failure beats "Waiting" in the row, as in t3code.
+- After a turn you stopped, the end of its last subagent is announced (the plan's "or you stopped them").
+- The words of what waits are a line of their own under the background line, with no action, so that they are whole at narrow widths and also show when nothing runs any more.
+- Results left by an earlier run of Athena show in that line too when the thread is opened.
+- A closed folder shows the blue "working" dot for a waiting thread (t3code: the same).
+- The size budgets of the tool texts were raised a little (`delegate_task` 1,900 characters; the limits in `turns.rs`).
+
+To look at:
+- **Exactly once:** which calls still run is read before the results (`background::waiting`); the other way round, one that ends in between gives two wakes.
+- **A subagent that waits for an answer to its question has no time limit, so it holds its siblings' results** until it is answered or stopped, or you write. The row says "Input" meanwhile. In GAPS 3.29.
+- `Wakes::soon` is now also called after a failed turn; `is_news` still keeps older results from waking there.
+- The live checks' mock says `background: false` for "please delegate"; `native-wake-check` uses the default, with two subagents that end seconds apart. `fixtures/thread-session.json` has `"background": false`
+  added to its one call, by hand, as the test's script has.
+- `athena_tools`: in one run `process::tests::background_process_lifecycle` and `stdin_submit_and_kill` failed too, while another test run went on and Git Bash printed "could not find /tmp"; both passed in the
+  three runs after it. That the message is the cause is a guess.
+- **An accident in the main checkout, undone:** a script with relative paths wrote `crates/runtime/tests/turns.rs` and an empty `tests/background/again.rs` in `C:\Users\alexandros\repos\athena`. The diff was only
+  mine; the empty file was removed and `turns.rs` restored with git. The checkout is clean at 07e64c7.
+
+### Checklist for the user
+
+See "Window 2 (v0.5.14): checklist for the user" at the end.
+
+### Visual check (Sonnet 5.6)
+
+19 expected, 4 unexpected. No code changed, nothing accepted.
+
+CP12.5's differences:
+- `sidebar-t3-light`: expected — only the new seventh column: "Waiting" (grey dotted ring) on the status edge, robot and count before it, titles cut with an ellipsis, a failure beats "Waiting".
+- `sidebar-t3-dark`: expected — the same.
+- `sidebar-delta`: expected — the same new column.
+- `thread-now-t3-light`: expected — only the three new states; the inbox line's icon and text sit on the background line's edges; nothing cut at the narrow width but the names (with "…").
+- `thread-now-t3-dark`: expected — the same.
+- `settings-t3-light`: expected — only the new text under "Wake the agent…", still two lines and a note.
+- `settings-t3-dark`: expected — the same.
+
+Window 2's screens (window end):
+- `panel-subagent-t3-light`, `-dark`: expected — composer, `sent`, `again`, `refused` and both bars are clean.
+- `panel-subagents-narrow-t3-light`, `-dark`: expected — 280 px; the refused folder stands on its own line; only the known flaws below.
+- `panel-subagents-t3-light`, `-dark`: expected — two-line rows, right edges and footer line up.
+- `thread-background-t3-light`, `-dark`: expected — Details' cards have round headers and an even tree line.
+- `thread-details-subagents-t3-light`, `-dark`: expected — rows, times and the head's button on one right edge.
+- `thread-subagents-waiting-t3-light`, `-dark`: expected — the request's line is aligned with the rows.
+- `thread-subagents-t3-light`, `-dark`: unexpected — panel 2: the "Failed" and "Stopped" rows have an empty state slot at the right, beside the ticks of the others. `subagent_row.rs` asks for `IconName::X` and
+  `CircleStop`; neither is in Kit's default bundle or in `ExtraIcons` (`design/icons.rs`), so nothing is drawn. From CP12.1, so also in v0.5.13.
+- `thread-background-told-t3-light`, `-dark`: unexpected — left panel: the same empty slot on the "Failed" row; in Details the subagent row's "Stop" and time do not line up with the command card's (the card has
+  "Show in thread" after "Stop", about 50 px at 2x). Without the arrow they still differ by about 18 px, the card's inset (`thread-now`, panel 4). CP12.4.
+
+Also, small: `thread-now` panel 8 ("2 subagents need input") drops the second name with no "…" (CP12.4).
+
+Outside window 2:
+- The settings close button's backing cuts the top card's right border when the page is scrolled (`settings`, panel 2): CP12.11.
+- "Completed in 41s" in the pane's bar, "Done · 41s" in its head: CP12.11.
+- At 280 px approval and question cards run under the pane's message box, and the title shrinks to "Find th…": CP12.14.
+- At 280 px a tool row cuts both its command and "Stopped before…": CP12.8.
+- In the light theme the queued "Steer · read at its next step" is very faint: CP12.7 (contrast check).
+
+### Review (Opus 5.6)
+
+Read whole: the diff, the two new test files and the code around them; `/code-review high` run on it (2 findings: the first fixed, the second kept, below). main had not moved since CP12.4's review: nothing to merge.
+
+**The review focus**
+- **Exactly once, with results held back: yes.** Which calls still run is read before the results (`background::waiting`), so one that ends in between is held once more, not told apart. A place is given up only
+  after its result is stored. A note is added only inside a turn, under the run slot, and a wake takes every waiting result, held ones too. Tests: `by_default.rs`, `one_call.rs`.
+- **No result waits for a subagent that never ends: true but for one that asks.** Every end is followed by a look: done, failed, stopped, crashed, or gone with its process. A run the user started holds nothing.
+  An approval has a time limit; a question has none, so its subagent holds the others' results until it is answered or stopped, or you write. **Kept:** the plan wakes "when the last subagent of a call has
+  ended", this one has not, and the row says "Input" meanwhile. Whether it should hold them is the user's to say (GAPS 3.29).
+
+**Found and fixed**
+1. **`"background": "false"` as text ran in the background** (small models write booleans so). "true" and "false" are read in any case; anything else is refused with the reason. Test: `background_is_read_as_a_model_writes_it`.
+2. **A thread could read as finished, and be announced, just before the turn that reports**: that turn takes the results while it is being started, before the thread is live. What is said between turns now holds the
+   start too (`say_rest_between_turns`). Test: `while_a_turn_is_being_started_the_thread_says_nothing_of_its_rest`.
+3. **After `/undo` the line of results that wait was the old one.** It is asked for again. Test: `a_thread_read_again_after_a_cut_asks_what_waits_now`.
+4. **Icons that drew nothing:** `X` and `CircleStop` ("Failed" and "Stopped", in v0.5.13 too), and a third the new test found, `MessageCircle`, on the line of subagents that have a question (CP12.4, not released).
+   The test, `every_icon_the_app_names_is_bundled`, reads the source for each `IconName::` and looks it up in the bundle.
+5. **Details:** times and Stop of subagents and commands stand under each other; "Show in thread" is now left of the time. Checked in the stories' layout tests.
+6. **Names without room** leave a "…" after the last one shown (`thread-now`, panel 8). Test: `names_without_room_leave_a_mark_after_the_last_that_has`.
+
+**The implementer's choices, judged:** all kept. "Waiting" for subagents only is step 5's wording. A failed turn announced at once: the plan delays "turn finished" only, and a turn that reports later announces its
+own end. The hand edit of `thread-session.json` is what its recording test's script gives.
+
+**Outside this window** (from the visual check): the five flaws listed there stay with CP12.7, CP12.8, CP12.11 and CP12.14.
+
+**Results:** `cargo build --workspace --locked` ok. `athena` 1,391 passed (6 ignored); `athena_core` 480 (2), `athena_runtime` 306 and 387 (7), `athena_tools` 539 (3), `athena_prompts` 37, `athena-acp` 94 and 68;
+memory, store, llm and agent all passed. The implementer's two failures did not come back: `msys_programs_do_not_start_at_low` (nothing of the sandbox is changed here) and `a_model_and_a_mode_picked_during_a_turn...` passed.
+`scripts/native/check.ps1` all ok, with 13 snapshots accepted: the visual check's 7 and `thread-now`, `thread-background`, `thread-background-told`, `thread-subagents` as changed by fixes 4 to 6, looked at after them
+(`settings` was not looked at again). `composer-t3-light`, rewritten by the update without a difference over the limit, was put back. The line with `MessageCircle` is in no story: no picture of it was seen.
+Live: `native-approval-check`, `native-wake-check`, `native-subagents-check`, `native-again-check` and `native-background-check` ok. `a11y-check.ps1` failed once, right after them, with an empty tree (0 elements), and
+passed run again by itself (111 elements); why is not known. Not tried: a real model, Zed.
+
+## Window 2 (v0.5.14): checklist for the user
+
+CP12.3, CP12.4 and CP12.5 together, in the real app with a real model. It replaces the three lists above.
+
+Subagents in the background. Start a **new** thread for these: one from before the update goes on waiting for its subagents.
+
+1. Ask: "Use three subagents to look at three parts of this project." The agent says what it started and its turn ends; the message box is free. Under the last message: "Waiting on 3 subagents" and their names.
+   It scrolls with the conversation.
+2. The sidebar row says **Waiting**, with a robot and 3, also when another thread is open. The number goes down as they end, and no turn starts yet. Point at the row: its buttons take the robot's place.
+3. Put another window in front before the last one ends. Then one turn starts by itself and reports all three. The notification comes once, after that turn.
+4. Do it again and write a message after the first has ended: the agent is told of that one with your message, and of the others in one turn later.
+5. While they run, let the agent work on something and press **Stop** in the message box: its turn ends, the subagents go on. **Stop** in the line under the conversation ends them.
+6. While they run, retry the message that started them, then switch the branch: both refuse and name the subagents.
+7. Turn off **Settings ▸ General ▸ Wake the agent when background work finishes** and ask again: the line says "The results will wait for your next message", then "1 result waits for your next message". Your next
+   message brings them. Turn it on again.
+8. Ask: "Use a subagent to find X, and wait for it before you go on." It waits inside the turn.
+9. Open a thread from before the update and ask for a subagent: the turn waits for it, as it did.
+
+The line, its details, and the marks:
+
+10. Ask: "Start a subagent that counts slowly, and run `ping -n 60 127.0.0.1` in the background." The line says "Waiting on 1 subagent and 1 command". **Details**: the subagent's row and the command with its newest
+    output; the times and the two **Stop** stand under each other. Click the subagent: it opens at the right. The arrow beside the command goes to its card.
+11. In **Manual**, let a background subagent run a command: "1 subagent needs approval" stands above the line. **Open approval** shows the request and the subagent. Answer it and the line goes.
+12. Toggle the thread details: "Subagents · 1 running" with its time; after it ends, **Previous subagents**. A click opens it.
+13. Stop one subagent, and let one fail (switch its endpoint off while it runs): their lines end with a stop sign and a red cross, where the others have a tick.
+
+Go on with a subagent that has ended:
+
+14. Open one that is done. Its message box is still there, with Send greyed out. Write "and what about the tests?" and press `Enter`: the message stands under its answer, and it goes on below it. Its line in the conversation
+    runs again. When it ends, the agent starts by itself and speaks of the new answer, once.
+15. Write to it a second time: the same again, with all it knew.
+16. **Stop** one, then write to it: it goes on. Stop that run: the agent is not woken.
+17. Close Athena, start it, open the thread, write to an old subagent: it goes on.
+18. Rename the folder it worked in, then write to it: the reason stands in red over the message box, and your text is still there. It goes when you change the text.
+19. Open a subagent from before this version: a bar in place of the message box says that it cannot go on.
+
+How it looks:
+
+20. Go through 2, 7, 10, 11, 13 and 18 in both themes, with the window and the panel at their narrowest: nothing is cut without an ellipsis, overlaps or is out of line.

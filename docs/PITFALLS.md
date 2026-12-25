@@ -140,6 +140,9 @@ The editor agent (`crates/acp`, `athena-acp.exe`, [docs/acp/](acp/README.md)):
   ask to delete it (found by the keyboard tests). A container's handler acts only when the
   container (or its own text field) has the focus and calls `cx.propagate()` otherwise
   (`Sidebar::keys_are_ours`, the files tree); then the button's click runs.
+- **An `IconName` that is not bundled draws nothing, and only the log says so.** GPUI Kit names every Lucide icon and
+  bundles about 100; the others go into `ExtraIcons` (`design/icons.rs`). "Failed" and "Stopped" had no mark in v0.5.13. A
+  test reads the source for every icon it names (`every_icon_the_app_names_is_bundled`).
 - **`tab_index` on a `div` with `track_focus` does nothing**: GPUI applies the element's tab stop
   only to a handle it makes itself. A tracked handle says it at creation:
   `cx.focus_handle().tab_stop(true)`.
@@ -1875,6 +1878,17 @@ The editor agent (`crates/acp`, `athena-acp.exe`, [docs/acp/](acp/README.md)):
 - **A wake is not a prompt.** It has no user message, so its turn has no `user_row`, no Retry and no title, and
   `/undo` and Retry go to the last message the user typed, over the turns started after it.
 - **Count wakes from the conversation, not in memory** (`WAKES_IN_A_ROW`): a counter would start at 0 with every restart.
+- **Read which calls still run before the results, not after** (`background::waiting`, CP12.5). A child that ends in between is
+  then held once more and looked at again; the other way round its siblings' results would look complete without its own, and
+  the agent would be woken twice for one call.
+- **Every end of a child is followed by a look, also of one that was stopped** (`UserBridge::background_left`): the others'
+  results may have waited for it, and nothing else would tell.
+- **"The turn ended" is not "the thread is finished"**: ask `Rest::goes_on`. Whoever announces an end must do it once, at the
+  turn that reports or at the `Rest` that goes on no more.
+- **A turn that is being started has taken the results before its thread is live.** What says how the thread stands from
+  outside a turn's end holds the start too (`Core::say_rest_between_turns`), or the thread reads as finished, and is announced,
+  a moment before that turn.
+- **A test or script whose next step uses a subagent's result says `background: false`.**
 - **A background subagent's events come with no turn running.** The interface must not take "a subagent works" for "the
   thread is live", nor end its card or drop its question with `TurnEnded` or `Idle` (`Asker::background`, `Subtask::background`).
 

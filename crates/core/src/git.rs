@@ -507,12 +507,15 @@ impl crate::Core {
         if self.is_busy(session) {
             return Err("A turn is running in this thread: switch after it ends.".to_string());
         }
-        if self.has_background_subagents(session) {
-            return Err(
-                "A subagent of this thread still works in the background: stop it or wait, then \
-                 switch."
-                    .to_string(),
-            );
+        if let Some(running) = self.running_subagents(session, |_| true) {
+            let (works, them) = match running.one {
+                true => ("works", "it"),
+                false => ("work", "them"),
+            };
+            return Err(format!(
+                "{} still {works} in the background: stop {them} or wait, then switch.",
+                running.at_the_start()
+            ));
         }
         let folder = self.thread_branch_folder(session)?;
         if let Some(title) = self.running_beside(session, &folder)? {

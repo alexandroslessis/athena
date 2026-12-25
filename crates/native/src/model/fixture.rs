@@ -39,6 +39,7 @@ fn thread(id: &str, title: &str, project: &ProjectItem, ago_ms: i64) -> ThreadIt
         asking: false,
         branch: None,
         subagents: 0,
+        awaits: false,
     }
 }
 

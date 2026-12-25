@@ -543,3 +543,104 @@ fn a_thread_that_goes_takes_its_count_with_it_and_the_setting_takes_all() {
         assert_eq!(rig.marked(), ["t3"]);
     }
 }
+
+// --- a thread whose subagents run on after its turn (CP12.5) ------------------------------------
+
+impl Rig {
+    /// How `session`'s background work stands now.
+    fn rests(&mut self, session: &str, running: bool, turn_due: bool, waiting: usize) {
+        let rest = athena_core::wake::Rest {
+            running,
+            turn_due,
+            waiting,
+            asleep: false,
+        };
+        let session_id = session.to_string();
+        self.backend.emit(CoreEvent::BackgroundRest { session_id, rest });
+        self.settle();
+    }
+
+    fn turn_starts(&mut self, session: &str) {
+        self.backend.emit(CoreEvent::TurnStarted {
+            session_id: session.into(),
+            admission_id: "a1".into(),
+        });
+        self.settle();
+    }
+
+    /// A turn that ends with subagents of it still at work: the core says so before `Idle`.
+    fn end_with_subagents(&mut self, session: &str, outcome: &str) {
+        self.turn_starts(session);
+        self.turn_ends(session, outcome);
+        self.rests(session, true, false, 0);
+        self.backend.emit(CoreEvent::Idle { session_id: session.into() });
+        self.settle();
+    }
+}
+
+#[core::prelude::v1::test]
+fn the_notice_comes_after_the_turn_that_reports_the_subagents() {
+    let mut rig = quiet_rig();
+    rig.active(false);
+    rig.end_with_subagents("t2", "complete");
+    assert!(rig.toasts().is_empty(), "the thread is not finished");
+    assert!(rig.marked().is_empty() && rig.badge() == 0);
+    // One of them ended, then the last, whose turn is on its way.
+    rig.rests("t2", true, false, 0);
+    rig.rests("t2", false, true, 0);
+    assert!(rig.toasts().is_empty());
+    rig.turn_starts("t2");
+    rig.turn_ends("t2", "complete");
+    assert!(rig.toasts().is_empty());
+    rig.backend.emit(CoreEvent::Idle { session_id: "t2".into() });
+    rig.settle();
+    assert_eq!(rig.toasts().len(), 1);
+    assert_eq!(rig.toasts()[0].kind, crate::notify::Notice::Finished);
+    assert_eq!((rig.marked(), rig.badge()), (vec!["t2".to_string()], 1));
+    // Nothing that is said later repeats it.
+    rig.rests("t2", false, false, 0);
+    assert_eq!(rig.toasts().len(), 1);
+}
+
+#[core::prelude::v1::test]
+fn with_no_turn_to_follow_the_notice_comes_when_the_last_subagent_ends() {
+    // Also after a turn the user stopped: its subagents went on.
+    for outcome in ["complete", "interrupted"] {
+        let mut rig = quiet_rig();
+        rig.active(false);
+        rig.end_with_subagents("t2", outcome);
+        rig.rests("t2", true, false, 1);
+        assert!(rig.toasts().is_empty(), "{outcome}");
+        rig.rests("t2", false, false, 2);
+        assert_eq!(rig.toasts().len(), 1, "{outcome}");
+        assert_eq!(rig.marked(), ["t2"], "{outcome}");
+        rig.rests("t2", false, false, 0);
+        assert_eq!(rig.toasts().len(), 1, "{outcome}");
+    }
+}
+
+#[core::prelude::v1::test]
+fn a_failure_is_told_at_once_and_not_again_when_the_subagents_end() {
+    let mut rig = quiet_rig();
+    rig.active(false);
+    rig.end_with_subagents("t2", "error");
+    assert_eq!(rig.toasts().len(), 1);
+    assert_eq!(rig.toasts()[0].kind, crate::notify::Notice::Failed);
+    assert_eq!(rig.marked(), ["t2"]);
+    rig.rests("t2", false, false, 1);
+    assert_eq!(rig.toasts().len(), 1);
+}
+
+/// The user makes a subagent go on in a thread that is done, and looks elsewhere.
+#[core::prelude::v1::test]
+fn a_subagent_that_went_on_without_a_turn_is_told_of_once() {
+    let mut rig = quiet_rig();
+    rig.active(false);
+    rig.rests("t2", true, false, 0);
+    assert!(rig.toasts().is_empty());
+    rig.rests("t2", false, false, 1);
+    assert_eq!(rig.toasts().len(), 1);
+    // Results alone, with nothing that ran, are no news.
+    rig.rests("t3", false, false, 1);
+    assert_eq!(rig.toasts().len(), 1);
+}

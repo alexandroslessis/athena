@@ -1,6 +1,6 @@
-//! The `delegate_task` (`tools/delegate_tool*.py`, MIT) in its joined mode: each task gets
+//! The `delegate_task` (`tools/delegate_tool*.py`, MIT): each task gets
 //! a subagent with its own conversation, terminal session and step budget; they run in parallel
-//! and only their final summaries return, in this tool call. Children run the same turn pipeline
+//! and only their final summaries return. Children run the same turn pipeline
 //! as the parent, with the parent's prompt (no memory) plus the subagent block, and can't
 //! delegate or write memory.
 //!
@@ -23,12 +23,16 @@
 //! comes during its last step makes it go on (CP12.2, `Subagents::go_on`): inside the call for a
 //! child the call waits for. Its last reply is what the call hands in, and it is told so.
 //!
-//! **In the background** (CP11.25, [`Delegator::detach`]): with `background: true` the call returns
+//! **In the background** (CP11.25, [`Delegator::detach`]), the default since CP12.5: the call returns
 //! at once and the children go on by themselves, also after the turn. Each has its own stop: the turn's
 //! Stop does not reach it. What they do goes to the front end through the bridge
-//! (`UserBridge::background_event`), what they came to waits for the agent (`background.rs`). Only
-//! for a front end that can show and stop them ([`Delegator::detaches`]); else the call waits as
-//! without it, and says so.
+//! (`UserBridge::background_event`), what they came to waits for the agent (`background.rs`). With
+//! `background: false` the call waits for them, for a result its next step needs. It always waits
+//! under a front end that cannot show and stop them ([`Delegator::detaches`], the editor agent), and
+//! says so.
+//!
+//! **A thread from before that** ([`Delegator::detaches_by_default`]) keeps the tool its cached
+//! requests carry, word for word ([`waits_by_default`]), and there a call that does not say waits.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -78,8 +82,8 @@ const STOPPED: &str = "The turn was stopped before any of these subagents was st
 /// What the agent reads of a background subagent that ran when Athena, or its thread, was closed.
 const CLOSED: &str = "Athena was closed while it ran, which ended it. What it did until then is not told here: check that before you start it again.";
 /// What the call that started background subagents answers beside their ids.
-const DETACHED: &str = "They run in the background. You are told when each ends, with its summary: at your next step while you work, else in a message of its own. Don't wait or poll for them, and don't do their work yourself: go on with something else, or end your turn.";
-/// What `background: true` answers where nothing can run on after the call.
+const DETACHED: &str = "They run in the background. You are told what they came to: of each at your next step while you work, else of all of them once the last has ended. Don't wait or poll for them, and don't do their work yourself: go on with something else, or say what you started and end your turn.";
+/// What a call that did not say `background: false` answers where nothing can run on after it.
 const JOINED: &str = "Background subagents are not available here, so this call waited for them: these are their results.";
 /// What a subagent reads under a message that came after its last step, when it had answered: its
 /// call hands in one reply, the last.
@@ -135,7 +139,8 @@ pub struct Delegator {
     pub agent_folders: AgentsConfig,
     /// The turn's budget knobs: how many children, their iteration budget, retry caps.
     pub budget: crate::budget::BudgetKnobs,
-    /// The front end can show and stop subagents that run on after their turn (`background: true`).
+    /// The front end can show and stop subagents that run on after their turn; else every call waits
+    /// for its own.
     pub detaches: bool,
     /// The parent is a deferred session (Phase 11): the children have no `skill_manage` either
     /// (the background review saves skills), and otherwise the whole small set, no `tool_search`.
@@ -161,6 +166,15 @@ impl ToolProvider<TurnSession> for DelegatingTools {
             if !self.delegator.takes_titles().await {
                 let mut schema = Value::Object((*delegate.input_schema).clone());
                 without_title(&mut schema);
+                if let Value::Object(schema) = schema {
+                    delegate.input_schema = Arc::new(schema);
+                }
+            }
+            if !self.delegator.detaches_by_default().await {
+                let said = delegate.description.as_deref().unwrap_or_default();
+                delegate.description = Some(waits_by_default(said).into());
+                let mut schema = Value::Object((*delegate.input_schema).clone());
+                background_as_before(&mut schema);
                 if let Value::Object(schema) = schema {
                     delegate.input_schema = Arc::new(schema);
                 }
@@ -212,6 +226,40 @@ pub(crate) fn without_title(parameters: &mut Value) {
     {
         // Not `remove`, which would put the last property in its place.
         task.shift_remove("title");
+    }
+}
+
+/// What `delegate_task` says of its default, and what it said in its place before CP12.5.
+const RETURNS: [&str; 2] = [
+    "only its final summary returns. They run in the background: say what you started, then do other work or end your turn.",
+    "only its final summary returns, in this call unless `background`.",
+];
+/// What it said of `background` then.
+const BACKGROUND_BEFORE: &str = "Return at once; they run on, also after your turn. For long work you can go on without. Each result comes by itself in a [BACKGROUND WORK ENDED] message: at your next step, or as a new turn once yours is over. Never poll, wait for or redo it.";
+
+/// What a call says of `background`; `None` when it does not say. A small model may write the word
+/// as a string: taken for "not said", `"false"` would do the opposite of what it asks.
+fn background_asked(args: &Value) -> Result<Option<bool>, String> {
+    match args.get("background") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Bool(said)) => Ok(Some(*said)),
+        Some(Value::String(said)) if said.trim().eq_ignore_ascii_case("true") => Ok(Some(true)),
+        Some(Value::String(said)) if said.trim().eq_ignore_ascii_case("false") => Ok(Some(false)),
+        Some(_) => Err("`background` must be true or false.".to_string()),
+    }
+}
+
+/// `delegate_task`'s description as a thread from before CP12.5 has it, where a call that does not
+/// say `background` waits (AGENTS.md, rule 6).
+pub(crate) fn waits_by_default(said: &str) -> String {
+    let [now, before] = RETURNS;
+    said.replacen(now, before, 1)
+}
+
+/// [`waits_by_default`] for the parameters.
+pub(crate) fn background_as_before(parameters: &mut Value) {
+    if let Some(said) = parameters.pointer_mut("/properties/background/description") {
+        *said = json!(BACKGROUND_BEFORE);
     }
 }
 
@@ -805,8 +853,8 @@ fn capped(summary: &str) -> String {
 
 impl Delegator {
     /// `delegate_task`: validates the tasks, runs one child per task in parallel, and returns
-    /// `{"results": [...], "total_duration_seconds"}`; with `background: true`, what
-    /// [`Self::detach`] says.
+    /// `{"results": [...], "total_duration_seconds"}`; in the background, what [`Self::detach`]
+    /// says.
     /// `origin`: the call, for the log of the files the children write.
     pub async fn delegate(
         self: &Arc<Self>,
@@ -836,7 +884,11 @@ impl Delegator {
                 self.budget.delegate_max_children
             )});
         }
-        let wanted = args.get("background").and_then(Value::as_bool) == Some(true);
+        let wanted = match background_asked(args) {
+            Ok(Some(said)) => said,
+            Ok(None) => self.detaches_by_default().await,
+            Err(refused) => return json!({"success": false, "error": refused}),
+        };
         let background = wanted && self.detaches;
         // Taken before the user is asked, and given back should they decline.
         let places = match background {
@@ -1041,6 +1093,21 @@ impl Delegator {
             let session = parent.record.lock().id.clone();
             let listed = subagent_log::read_agents(&data_dir, &session).unwrap_or_default();
             Ok(parent.child_agents.get_or_init(|| listed).clone())
+        })
+        .await
+        .unwrap_or_default()
+    }
+
+    /// Whether this thread's subagents run in the background when the call does not say (CP12.5).
+    async fn detaches_by_default(&self) -> bool {
+        if let Some(known) = self.parent.child_background.get() {
+            return *known;
+        }
+        let (data_dir, parent) = (self.data_dir.clone(), self.parent.clone());
+        blocking(move || {
+            let session = parent.record.lock().id.clone();
+            let detaches = subagent_log::has_background(&data_dir, &session);
+            Ok(*parent.child_background.get_or_init(|| detaches))
         })
         .await
         .unwrap_or_default()
@@ -1781,7 +1848,8 @@ impl Detached {
         drop(emit);
         let _ = forward.await;
         let Some(running) = running else {
-            return;
+            drop((place, hold));
+            return bridge.background_left(&session);
         };
         let job = self.job(&result, run);
         let ended = job.clone();
@@ -1791,6 +1859,7 @@ impl Detached {
         if waits.unwrap_or(false) {
             bridge.background_finished(&session, &job);
         }
+        bridge.background_left(&session);
     }
 
     /// What the agent is told of it, once it came to `result`.
@@ -1819,6 +1888,32 @@ impl Detached {
 mod tests {
     use super::*;
     use athena_agent::retry::CONTINUE_NUDGE;
+
+    /// Rule 6: what a thread from before CP12.5 has in its cached requests, word for word.
+    #[test]
+    fn a_thread_from_before_is_told_what_it_always_was() {
+        const BEFORE: &str = "Spawn isolated subagents for parallel or context-heavy work; each gets its own conversation, terminal and toolset, and only its final summary returns, in this call unless `background`. Pass every task in `tasks`: one entry = one subagent, several run in parallel. Use for reasoning-heavy subtasks, work that would flood your context, independent workstreams; not for mechanical steps (use terminal), a single tool call or durable work that must outlive the session (terminal background). Children know nothing of this conversation: put everything needed in `context` (also any required language or tone). Summaries are SELF-REPORTS: verify external side effects (uploads, remote writes) through a URL, ID or path before telling the user. Children can ask the user themselves (questions, approvals); they cannot call delegate_task or memory. Details: skill_view athena-tools-guide";
+        let tool = athena_prompts::tools::tool_schema("delegate_task").unwrap();
+        assert_eq!(waits_by_default(&tool.description), BEFORE);
+        let mut parameters = Value::Object(tool.parameters);
+        let now = parameters["properties"]["background"]["description"].clone();
+        background_as_before(&mut parameters);
+        let said = &parameters["properties"]["background"]["description"];
+        assert_eq!(said, BACKGROUND_BEFORE);
+        assert_ne!(*said, now);
+    }
+
+    #[test]
+    fn background_is_read_as_a_model_writes_it() {
+        let asked = |said: Value| background_asked(&json!({"background": said}));
+        assert_eq!(background_asked(&json!({})), Ok(None));
+        assert_eq!(asked(Value::Null), Ok(None));
+        for (said, wanted) in [(json!(true), true), (json!("true"), true), (json!("False "), false)] {
+            assert_eq!(asked(said), Ok(Some(wanted)));
+        }
+        assert_eq!(asked(json!(false)), Ok(Some(false)));
+        assert!(asked(json!("no")).is_err() && asked(json!(0)).is_err());
+    }
 
     #[test]
     fn child_prompt_has_context_and_workspace() {

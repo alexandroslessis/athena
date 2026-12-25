@@ -7,7 +7,7 @@
 //! reconciles against. It also holds each child's log while it runs (`subagent_log`), so a thread
 //! opened in the middle of a delegation starts from what its subagents did so far.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -80,6 +80,8 @@ struct Taken {
     /// The `delegate_task` call.
     call: String,
     cancel: CancellationToken,
+    /// It had ended, and goes on because the user wrote to it.
+    again: bool,
     /// The log of one that goes on after its end, which it keeps when it is listed.
     log: Option<Arc<Mutex<SubagentLog>>>,
 }
@@ -184,6 +186,27 @@ impl Subagents {
         count: usize,
         max: usize,
     ) -> Result<Vec<Place>, usize> {
+        self.take(session_id, call, count, max, false)
+    }
+
+    /// [`Self::take_places`] for one of `call`'s children that had ended and goes on.
+    pub(crate) fn take_place_again(
+        self: &Arc<Self>,
+        session_id: &str,
+        call: &str,
+        max: usize,
+    ) -> Result<Option<Place>, usize> {
+        Ok(self.take(session_id, call, 1, max, true)?.pop())
+    }
+
+    fn take(
+        self: &Arc<Self>,
+        session_id: &str,
+        call: &str,
+        count: usize,
+        max: usize,
+        again: bool,
+    ) -> Result<Vec<Place>, usize> {
         let mut places = self.places.lock();
         let running = places.iter().filter(|t| t.session_id == session_id).count();
         if running + count > max {
@@ -200,6 +223,7 @@ impl Subagents {
                 session_id: session_id.to_string(),
                 call: call.to_string(),
                 cancel: place.cancel.clone(),
+                again,
                 log: None,
             });
             place
@@ -211,6 +235,15 @@ impl Subagents {
     pub fn background_calls(&self, session_id: &str) -> Vec<String> {
         let places = self.places.lock();
         let of_session = places.iter().filter(|t| t.session_id == session_id);
+        of_session.map(|taken| taken.call.clone()).collect()
+    }
+
+    /// The calls of which a child still runs, or has not left its result yet, that has not ended
+    /// before: the results of the others are kept for one wake (`background.rs`). One that the user
+    /// writes to again and again would keep them for good, so it does not count.
+    pub(crate) fn unfinished_calls(&self, session_id: &str) -> HashSet<String> {
+        let places = self.places.lock();
+        let of_session = places.iter().filter(|t| t.session_id == session_id && !t.again);
         of_session.map(|taken| taken.call.clone()).collect()
     }
 
@@ -455,6 +488,7 @@ mod tests {
         let one = registry.take_places("s1", "c2", 1, 3).unwrap();
         assert_eq!(registry.take_places("s2", "c1", 3, 3).unwrap().len(), 3);
         assert_eq!(registry.background_calls("s1"), ["c1", "c1", "c2"]);
+        assert_eq!(registry.unfinished_calls("s1"), ["c1".into(), "c2".into()].into());
         registry.stop_background("s1", |call| call == "c1");
         assert!(first.iter().all(|place| place.cancel.is_cancelled()));
         assert!(!one[0].cancel.is_cancelled());
@@ -462,6 +496,12 @@ mod tests {
         assert_eq!(registry.take_places("s1", "c3", 3, 3).err(), Some(1));
         drop(one);
         assert!(registry.take_places("s1", "c3", 3, 3).is_ok());
+        // One the user goes on with holds up nothing of its call.
+        let again = registry.take_place_again("s1", "c1", 1).unwrap();
+        assert_eq!(registry.background_calls("s1"), ["c1"]);
+        assert!(registry.unfinished_calls("s1").is_empty());
+        assert_eq!(registry.take_place_again("s1", "c1", 1).err(), Some(1));
+        drop(again);
         assert!(registry.places.lock().is_empty());
     }
 

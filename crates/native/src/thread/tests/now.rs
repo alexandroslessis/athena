@@ -3,13 +3,14 @@
 //! subagents that need the user, and narrow widths.
 
 use athena_core::delegation::{BackgroundChild, ProcessSnapshot, ProcessState};
+use athena_core::wake::Rest;
 use athena_core::{Asker, CoreEvent};
 use gpui_kit::Render;
 
 use super::*;
 use crate::model::backend::ComposerOp;
 use crate::thread::composer::{ComposerModel, ComposerView, Target};
-use crate::thread::now::{attention_words, work_words};
+use crate::thread::now::{attention_words, rest_words, work_words};
 
 fn command(n: usize, command: &str, tail: &str) -> ProcessSnapshot {
     ProcessSnapshot {
@@ -432,5 +433,115 @@ fn at_narrow_widths_the_names_give_way_and_the_words_and_actions_stay_whole() {
                 }
             }
         }
+    }
+}
+
+// --- what waits for the user's next message (CP12.5) -------------------------------------------
+
+/// How the thread stands where nothing wakes the agent.
+fn asleep(running: bool, waiting: usize) -> Rest {
+    Rest { running, waiting, asleep: running, turn_due: false }
+}
+
+fn rests(rest: Rest) -> CoreEvent {
+    CoreEvent::BackgroundRest { session_id: "s".into(), rest }
+}
+
+#[core::prelude::v1::test]
+fn the_words_say_what_waits_for_the_next_message() {
+    let words = |rest, running| rest_words(rest, running);
+    assert_eq!(words(Rest::default(), 0), None);
+    // The agent is woken: nothing to say.
+    assert_eq!(words(Rest { running: true, ..Rest::default() }, 2), None);
+    assert_eq!(words(Rest { turn_due: true, ..Rest::default() }, 0), None);
+    let said = |rest, running| words(rest, running).unwrap();
+    assert_eq!(said(asleep(true, 0), 1), "The result will wait for your next message");
+    assert_eq!(said(asleep(true, 0), 2), "The results will wait for your next message");
+    assert_eq!(said(asleep(true, 1), 2), "1 result waits for your next message");
+    assert_eq!(said(asleep(false, 3), 0), "3 results wait for your next message");
+}
+
+#[core::prelude::v1::test]
+fn a_line_says_that_results_wait_until_a_turn_takes_them() {
+    let agents = vec![agent(0, "Long counter"), agent(1, "Haiku writer")];
+    let mut rig = running_in(one_message(), Vec::new(), agents, (800., 600.));
+    assert!(rig.layout().get("now-rest").is_err(), "a turn will tell of them");
+    rig.emit(rests(asleep(true, 0)));
+    assert_eq!(
+        rig.reads("now-rest-title").as_deref(),
+        Some("The results will wait for your next message")
+    );
+    let layout = rig.layout();
+    let (work, rest) = (layout.bounds("now-line"), layout.bounds("now-rest"));
+    assert!((work.bottom() - rest.top()).abs() < px(1.), "right under it: {work:?} {rest:?}");
+    assert_eq!(work.size.height, rest.size.height);
+    let (one, other) = (layout.bounds("now-icon"), layout.bounds("now-rest-icon"));
+    assert_eq!((one.left(), one.size), (other.left(), other.size));
+    assert_eq!(layout.bounds("now-title").left(), layout.bounds("now-rest-title").left());
+    // With the list open it stays under the list.
+    rig.click("now-details");
+    let layout = rig.layout();
+    assert!(layout.bounds("now-list").bottom() <= layout.bounds("now-rest").top() + px(0.5));
+    rig.emit(rests(asleep(true, 1)));
+    assert_eq!(
+        rig.reads("now-rest-title").as_deref(),
+        Some("1 result waits for your next message")
+    );
+    // The agent works: it is told at its next step.
+    rig.emit(started());
+    assert!(rig.layout().get("now-rest").is_err());
+    rig.emit(ended());
+    assert!(rig.layout().get("now-rest").is_err(), "they went with the turn");
+}
+
+/// `/undo` may take what waited, or make it wait again, and no turn follows to say so.
+#[core::prelude::v1::test]
+fn a_thread_read_again_after_a_cut_asks_what_waits_now() {
+    let mut rig = running_in(one_message(), Vec::new(), Vec::new(), (800., 600.));
+    rig.emit(rests(asleep(false, 2)));
+    assert!(rig.layout().get("now-rest").is_ok());
+    let model = rig.model.clone();
+    rig.cx.update(|cx| model.update(cx, |m, cx| m.restart(cx)));
+    rig.settle();
+    assert!(rig.layout().get("now-rest").is_err(), "they went with the cut");
+    rig.backend.set_background_rest("s", asleep(false, 1));
+    rig.cx.update(|cx| model.update(cx, |m, cx| m.restart(cx)));
+    rig.settle();
+    assert_eq!(rig.reads("now-rest-title").as_deref(), Some("1 result waits for your next message"));
+}
+
+/// Also those of an earlier run of Athena, which no event tells of.
+#[core::prelude::v1::test]
+fn results_that_wait_have_their_line_when_nothing_runs_any_more() {
+    for (items, under) in [(one_message(), true), (Vec::new(), false)] {
+        let mut cx = headless_app();
+        cx.update(|cx| crate::theme::apply_theme(ThemeChoice::T3Light, cx));
+        let backend = FixtureBackend::new(fixture::snapshot());
+        backend.set_history("s", items);
+        backend.set_background_rest("s", asleep(false, 2));
+        let model = {
+            let backend = backend.clone();
+            cx.update(|cx| cx.new(|cx| ThreadModel::new("s", backend, cx).with_clock(|| NOW_MS)))
+        };
+        let root = model.clone();
+        let window = open_window(&mut cx, size(px(320.), px(600.)), move |window, cx| {
+            cx.new(|cx| ThreadView::new(root, None, window, cx))
+        });
+        let view = cx.update(|cx| window.entity(cx).expect("the thread view"));
+        let mut rig = Rig { cx, view, window: window.into(), backend, model };
+        rig.settle();
+        assert_eq!(
+            rig.reads("now-rest-title").as_deref(),
+            Some("2 results wait for your next message")
+        );
+        assert!(rig.layout().get("now-line").is_err());
+        if under {
+            let lane = format!("lane:{}", rig.key_of(0));
+            let layout = rig.layout();
+            let (lane, title) = (layout.bounds(&lane), layout.bounds("now-rest-title"));
+            assert!(title.right() <= lane.right() + px(0.5), "{title:?} {lane:?}");
+        }
+        rig.emit(rests(Rest::default()));
+        assert!(rig.layout().get("now-rest").is_err());
     }
 }

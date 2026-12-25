@@ -203,6 +203,9 @@ pub trait UserBridge: Send + Sync {
     /// A background job of the thread has ended and its result waits for the agent
     /// ([`background_results`]): a front end that wakes an idle agent may do so now.
     fn background_finished(&self, _session_id: &str, _job: &background_results::FinishedJob) {}
+    /// A background subagent of the thread is gone, however it ended and whether or not it left a
+    /// result ([`Self::background_finished`] came first): what waited for it waits no more.
+    fn background_left(&self, _session_id: &str) {}
     /// What a background subagent of the thread does: the events the turn that started it would
     /// carry, were it to wait for it.
     fn background_event(&self, _session_id: &str, _event: AgentEvent) {}

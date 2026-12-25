@@ -329,7 +329,7 @@ fn general(ctx: &Ctx) -> Vec<GroupSpec> {
                     ctx,
                     athena_core::wake::SETTING,
                     "Wake the agent when background work finishes",
-                    "When a background subagent or command ends and the agent is not working, a turn starts by itself to tell it. Off: it is told with your next message.",
+                    "When a background command or the last subagent of a call ends and the agent is not working, a turn starts by itself to tell it. Off: it is told with your next message.",
                 )
                 .note("At most five times in a row without a message from you.")
                 .keywords("background subagent process notify idle automatic turn result"),

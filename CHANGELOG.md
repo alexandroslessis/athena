@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.5.14 (2026-12-25)
+
+- **Fixed: a thread could lose messages.** When a subagent (or a `/bg` task) worked so long that its own
+  conversation was compacted, Athena saved that conversation and its prompt over those of its thread. After the next
+  start the thread's earlier messages were gone, and the subagent's stood in their place. This was so in
+  every version from 0.3.0 to 0.5.13. It no longer happens, but messages already lost cannot be brought
+  back by Athena: it keeps no copy of them. Only a branch made, or an export saved, before that has them.
+- **Subagents work in the background.** In new threads the agent says what it started and ends its turn, or
+  goes on with something else, and the message box is free. When the last subagent it started together has
+  ended, one turn starts by itself and reports what all of them found. Where its next step needs the
+  answer, it still waits inside its turn; ask for that with "wait for them". Threads from before this version
+  go on waiting, and so does the agent in an editor.
+- **You see that a thread is not finished.** Its row in the sidebar says **Waiting** while its subagents run
+  after the turn, with a robot and how many. The "turn finished" notification comes once, after the turn that reports
+  the results, or when the last subagent ends if no such turn starts. When the agent is not to be woken, a
+  line under the conversation says how many results wait for your next message.
+- **Go on with a subagent that has ended.** Write to it in the right panel: it goes on where it was, with all it
+  knew, also after it failed, after you stopped it, and after a restart of Athena. The agent is told what
+  you wrote and what came of it. When it cannot go on, the reason is above its message box.
+- **What runs, at the end of the conversation.** The line above the message box is now under the last message:
+  "Waiting on 1 subagent and 1 command" and their names. **Details** lists them in place, a command with its
+  live output, each with its time and **Stop**. A subagent that needs you has a line of its own that
+  leads to it. The thread details list the subagents too.
+- Retry, an edited message and a branch switch that are refused because subagents still run say which ones.
+- **Fixed:** the lines of subagents that failed or were stopped had an empty place where their mark belongs (since 0.5.13).
+
 ## 0.5.13 (2026-12-25)
 
 - **Subagents in the right panel.** Each subagent is one line in the conversation: its title, the start of

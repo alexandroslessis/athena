@@ -16,7 +16,8 @@
 //!   the cut said where it is.
 //!
 //! The thread's folder also holds the lists of models and of agents its `delegate_task` names
-//! ([`MODELS`], [`AGENTS`]), and says whether its tasks have a `title` ([`TITLES`]).
+//! ([`MODELS`], [`AGENTS`]), and says whether its tasks have a `title` ([`TITLES`]) and run in the
+//! background by default ([`BACKGROUND`]).
 //!
 //! A child that goes on after its end goes on in its log too ([`Recorder::again`]). What its model
 //! needs for that is in a file beside the log's (`kept_child.rs`).
@@ -141,16 +142,35 @@ pub(crate) fn has_titles(data_dir: &Path, session: &str) -> bool {
 
 /// Says that the thread's tasks have a title, or that they have none. Blocking.
 pub(crate) fn set_titles(data_dir: &Path, session: &str, titles: bool) {
+    mark(data_dir, session, TITLES, titles.then_some("delegate_task has `title`\n"));
+}
+
+/// There in a thread whose `delegate_task` sends its subagents to the background unless told not to
+/// (CP12.5). In one that started before, a call without `background` waits, as its tool says.
+const BACKGROUND: &str = "background.txt";
+
+/// Blocking.
+pub(crate) fn has_background(data_dir: &Path, session: &str) -> bool {
+    folder(data_dir, session).join(BACKGROUND).exists()
+}
+
+/// Says that background is the default of the thread's subagents, or that it is not. Blocking.
+pub(crate) fn set_background(data_dir: &Path, session: &str, background: bool) {
+    let said = "delegate_task runs in the background by default\n";
+    mark(data_dir, session, BACKGROUND, background.then_some(said));
+}
+
+/// Writes one of the notes on the thread's `delegate_task`, or takes it away.
+fn mark(data_dir: &Path, session: &str, name: &str, said: Option<&str>) {
     let folder = folder(data_dir, session);
-    let file = folder.join(TITLES);
-    if !titles {
+    let file = folder.join(name);
+    let Some(said) = said else {
         let _ = std::fs::remove_file(file);
         return;
-    }
-    let written = std::fs::create_dir_all(&folder)
-        .and_then(|()| std::fs::write(file, "delegate_task has `title`\n"));
+    };
+    let written = std::fs::create_dir_all(&folder).and_then(|()| std::fs::write(file, said));
     if let Err(error) = written {
-        tracing::warn!("noting that {session} has titles failed: {error}");
+        tracing::warn!("writing {name} of {session} failed: {error}");
     }
 }
 
@@ -242,7 +262,7 @@ fn files(folder: &Path) -> Vec<(PathBuf, String)> {
         .flatten()
         .filter_map(|entry| {
             let name = entry.file_name().to_string_lossy().into_owned();
-            if [MODELS, AGENTS, TITLES].contains(&name.as_str()) {
+            if [MODELS, AGENTS, TITLES, BACKGROUND].contains(&name.as_str()) {
                 return None;
             }
             let stem = name.split('.').next()?.to_string();
@@ -1359,6 +1379,7 @@ mod tests {
         write_models(data, "ses_1", "a/b");
         write_agents(data, "ses_1", "a (Does a)");
         set_titles(data, "ses_1", true);
+        set_background(data, "ses_1", true);
         copy(data, "ses_1", "ses_4", &conversation(&["z"]));
         assert_eq!(read_models(data, "ses_4").as_deref(), Some("a/b"));
         prune(data, "ses_1", &conversation(&["b", odd]));
@@ -1368,6 +1389,7 @@ mod tests {
         assert_eq!(read_models(data, "ses_1").as_deref(), Some("a/b"));
         assert_eq!(read_agents(data, "ses_1").as_deref(), Some("a (Does a)"));
         assert!(has_titles(data, "ses_1") && !has_titles(data, "ses_4"));
+        assert!(has_background(data, "ses_1") && !has_background(data, "ses_4"));
         set_titles(data, "ses_1", false);
         assert!(!has_titles(data, "ses_1"));
         prune(data, "never was", &[]);

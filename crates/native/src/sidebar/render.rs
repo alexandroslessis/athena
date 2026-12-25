@@ -222,6 +222,7 @@ fn status_of_row(status: RowStatus) -> Status {
         RowStatus::Approval => Status::Approval,
         RowStatus::Input => Status::Input,
         RowStatus::Working => Status::Working,
+        RowStatus::Waiting => Status::Waiting,
         RowStatus::Failed => Status::Failed,
         // t3code shows a finished thread nobody looked at as "Done".
         RowStatus::Unread => Status::Done,
@@ -392,10 +393,11 @@ impl Sidebar {
         let cursor = paint.cursor == Some(RowKey::Thread(id.clone()));
         let status = status_of(thread, marks);
         // t3code's `shouldRecedeSidebarThread`: a thread nobody needs to look at sits back
-        // (`font-normal`, 75%): at rest and seen, or working; the open one, a question, an unseen
+        // (`font-normal`, 75%): at rest and seen, working, or waiting for its subagents; the open one, a question, an unseen
         // finish and a failure stand out (`font-medium`, full colour). Static Inter has no 500
         // (MEDIUM draws Regular), so standing out is SEMIBOLD, as `ListRow`'s title.
-        let recede = !open && matches!(status, None | Some(RowStatus::Working));
+        let at_work = matches!(status, Some(RowStatus::Working | RowStatus::Waiting));
+        let recede = !open && (status.is_none() || at_work);
         let group = dom_id("row", &id);
         let hover = palette.sidebar_row_hover.over(palette.sidebar);
         let fill = row_fill(palette, open, false);

@@ -425,7 +425,7 @@ mod tests {
             ),
             (
                 "delegate_task",
-                json!({"tasks": [{"goal": "Find where text deltas land in the thread view", "context": "Look in notes.md"}]}),
+                json!({"tasks": [{"goal": "Find where text deltas land in the thread view", "context": "Look in notes.md"}], "background": false}),
             ),
             ("read_file", json!({"path": "missing.md"})),
         ]

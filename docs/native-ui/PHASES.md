@@ -22,7 +22,7 @@ Checkpoint by checkpoint history is in the git log (`native p<N> cp<x>: ...`), a
 | 9 | Athena: rename, one app, docs, user guide, installer | done 2026-12-10 (CP9.1 to CP9.5 built and reviewed; released as v0.5.0) |
 | 10 | The backlog from real use (after v0.5.3) | done 2026-12-16 (CP10.1 to CP10.12 built and reviewed; CP10.1 to CP10.7 released as v0.5.4, CP10.8 to CP10.12 as v0.5.5) |
 | 11 | The second backlog (after v0.5.5) | done 2026-12-24 (CP11.1 to CP11.26 built and reviewed; v0.5.12 released 2026-12-24): window 1 done 2026-12-16 (CP11.1 to CP11.5, released as v0.5.6 on 2026-12-17); window 2 done 2026-12-22 (CP11.6 to CP11.10, released as v0.5.8 on 2026-12-22); window 3 done 2026-12-23 (CP11.11 to CP11.16, released as v0.5.9 on 2026-12-23); window 4 done 2026-12-23 (CP11.17 to CP11.20, released as v0.5.10 on 2026-12-23); window 5 done 2026-12-24 (CP11.21 to CP11.23, released as v0.5.11 on 2026-12-24); window 6 done 2026-12-24 (CP11.24 to CP11.26, released as v0.5.12 on 2026-12-24); replanned 2026-12-22 with the user's new list; every question decided |
-| 12 | Subagents in the right panel, and a polished interface (after v0.5.12) | planned 2026-12-24; five release windows, v0.5.13 to v0.5.17: window 1 done 2026-12-25 (CP12.6, CP12.1 and CP12.2 built and reviewed; released as v0.5.13 on 2026-12-25) |
+| 12 | Subagents in the right panel, and a polished interface (after v0.5.12) | planned 2026-12-24; five release windows, v0.5.13 to v0.5.17: window 1 done 2026-12-25 (CP12.6, CP12.1 and CP12.2 built and reviewed; released as v0.5.13 on 2026-12-25); window 2 done 2026-12-25 (CP12.3, CP12.4 and CP12.5 built and reviewed; to be released as v0.5.14) |
 
 The finished app ships as **v0.5**.
 
@@ -1488,7 +1488,7 @@ None: all answered (decisions above).
 
 ## Phase 12: Subagents in the right panel, and a polished interface (after v0.5.12)
 
-**Planned 2026-12-24; window 1 (CP12.6, CP12.1, CP12.2) done 2026-12-25.** The user wants t3code's interface for
+**Planned 2026-12-24; window 1 (CP12.6, CP12.1, CP12.2) and window 2 (CP12.3, CP12.4, CP12.5) done 2026-12-25.** The user wants t3code's interface for
 subagents and background work: a subagent opens in the right panel, not in the conversation, and has a
 simple composer there. Studied in t3code's source at `10f00c468` and in the user's running t3code
 (screenshots: `subagents-*.png` and `background-line-details.png` in
@@ -1644,7 +1644,7 @@ request goes to the right provider with the right key; taint is never lost on th
 Tests: the line's words for each mix; Details with one and with eight; the end of the thread stays
 pinned while the line grows; the sidebar's count.
 
-### CP12.5: Subagents run in the background by default (M) — window 2's last
+### CP12.5: Subagents run in the background by default (M, built and reviewed) — window 2's last
 
 1. **The default:** `delegate_task` returns at once unless it is given `background: false`, for a
    result the agent's very next step needs. The agent says what it started and ends its turn, or goes

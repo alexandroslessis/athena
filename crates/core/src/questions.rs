@@ -653,7 +653,7 @@ mod tests {
                     call: Some("d1".into()),
                     index: 0,
                     of: 1,
-                    goal: "g".into(),
+                    title: "g".into(),
                     background,
                 };
                 let request = CommandApproval {
@@ -690,7 +690,7 @@ mod tests {
                     call: Some("d1".into()),
                     index,
                     of: 2,
-                    goal: "g".into(),
+                    title: "g".into(),
                     background: false,
                 };
                 bridge

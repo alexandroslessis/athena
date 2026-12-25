@@ -214,6 +214,8 @@ pub struct OpenSession {
     pub child_models: std::sync::OnceLock<String>,
     /// The agents it names (CP11.26), as the thread started (`agents.rs`).
     pub child_agents: std::sync::OnceLock<String>,
+    /// Whether its tasks have a `title` (CP12.1): not in a thread from before.
+    pub child_titles: std::sync::OnceLock<bool>,
 }
 
 impl OpenSession {
@@ -226,6 +228,7 @@ impl OpenSession {
             context: Mutex::new(None),
             child_models: Default::default(),
             child_agents: Default::default(),
+            child_titles: Default::default(),
         }
     }
 

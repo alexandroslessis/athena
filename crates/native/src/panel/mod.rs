@@ -1,7 +1,10 @@
 //! The right panel (Phase 6): a tab strip over the tab that is open. CP6.1 builds the strip and the
 //! **Diff** tab ([`diff`]); CP6.2 the **Files** tab ([`files`]: the tree, the file view, the
 //! finder). Diff and Files are always in the strip, which therefore has no "+" button. (CP6.3's
-//! Terminal tab, the user's own shells, was removed in CP11.6.)
+//! Terminal tab, the user's own shells, was removed in CP11.6.) CP12.1 adds **Subagents**
+//! ([`subagents`]), third, in a thread that has had one, with a dot while one runs or waits for the
+//! user. Which of Diff and Files is open is the panel's; that Subagents is, is each thread's own, so
+//! the tab does not change by itself in a thread that has none.
 //!
 //! What the panel answers (the workspace forwards them):
 //! - **Open diff** ([`crate::thread::OpenDiffTab`], from a file-edit card and the turn footer):
@@ -9,6 +12,7 @@
 //! - **A file link** ([`crate::thread::OpenFileInPanel`]) and a pick in the finder: the Files tab
 //!   opens on that file (at the line the link names). A file that has changes in the working tree
 //!   (when the diff has been read) offers "Diff" in its header, which opens the Diff tab on it.
+//! - **A subagent** ([`crate::thread::OpenSubagent`], CP12.1): the Subagents tab opens on it.
 //! - **A skill's chip** ([`crate::thread::OpenSkillInPanel`], CP11.11): the Files tab opens on the
 //!   skill's text, which is usually no file of the project.
 //!
@@ -54,8 +58,11 @@ mod perf_tests;
 mod diff_tests;
 #[cfg(test)]
 mod tests;
+pub mod subagents;
 pub mod tree;
 pub mod viewer;
+
+use std::collections::HashSet;
 
 use crate::design::tooltip::TipExt as _;
 use crate::design::a11y::AccessibleExt as _;
@@ -83,11 +90,14 @@ use crate::{
     dev::ProbeExt as _,
     model::AppModel,
     theme::DesignTheme as _,
-    thread::{OpenFileInPanel, ThreadEvent, ThreadModel},
+    thread::{
+        OpenFileInPanel, OpenSubagent, ThreadEvent, ThreadModel, delegations::Activity,
+    },
 };
 use data::Scope;
 use diff::{DiffPanel, DiffPanelEvent};
 use files::{FilesEvent, FilesPanel};
+use subagents::SubagentsPanel;
 
 /// A tab of the right panel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -95,16 +105,19 @@ pub enum Tab {
     Diff,
     /// The project's files: a tree, a file view, the finder.
     Files,
+    /// The thread's subagents, in a thread that has had one.
+    Subagents,
 }
 
 impl Tab {
     /// Every tab the panel has, in strip order.
-    pub const ALL: [Tab; 2] = [Tab::Diff, Tab::Files];
+    pub const ALL: [Tab; 3] = [Tab::Diff, Tab::Files, Tab::Subagents];
 
     pub fn label(self) -> &'static str {
         match self {
             Tab::Diff => "Diff",
             Tab::Files => "Files",
+            Tab::Subagents => "Subagents",
         }
     }
 
@@ -112,6 +125,7 @@ impl Tab {
         match self {
             Tab::Diff => "panel-tab-diff",
             Tab::Files => "panel-tab-files",
+            Tab::Subagents => "panel-tab-subagents",
         }
     }
 
@@ -119,34 +133,57 @@ impl Tab {
         match self {
             Tab::Diff => IconName::FileDiff,
             Tab::Files => IconName::Folder,
+            Tab::Subagents => IconName::Bot,
         }
     }
 }
 
-/// Which tab is shown. Both tabs are always in the strip.
+/// Which tabs there are and which is shown.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Tabs {
+    /// Diff or Files.
     active: Tab,
+    /// The thread has the Subagents tab.
+    subagents: bool,
+    /// The thread shows it.
+    on_subagents: bool,
 }
 
 impl Default for Tabs {
     fn default() -> Self {
-        Self { active: Tab::Diff }
+        Self {
+            active: Tab::Diff,
+            subagents: false,
+            on_subagents: false,
+        }
     }
 }
 
 impl Tabs {
     pub fn open(&self) -> &[Tab] {
-        &Tab::ALL
+        &Tab::ALL[..if self.subagents { 3 } else { 2 }]
     }
 
     pub fn active(&self) -> Tab {
-        self.active
+        match self.on_subagents {
+            true => Tab::Subagents,
+            false => self.active,
+        }
     }
 
     /// Makes `tab` the active one.
     pub fn show(&mut self, tab: Tab) {
-        self.active = tab;
+        self.on_subagents = tab == Tab::Subagents;
+        match tab {
+            Tab::Subagents => self.subagents = true,
+            tab => self.active = tab,
+        }
+    }
+
+    /// The thread has the Subagents tab, or has not (then it is not on it either).
+    pub fn set_subagents(&mut self, there: bool) {
+        self.subagents = there;
+        self.on_subagents &= there;
     }
 }
 
@@ -173,6 +210,11 @@ pub struct RightPanel {
     tabs: Tabs,
     diff: Entity<DiffPanel>,
     files: Entity<FilesPanel>,
+    subagents: Entity<SubagentsPanel>,
+    /// The threads (sessions) left on the Subagents tab.
+    on_subagents: HashSet<String>,
+    /// The tab's dot, as the strip was last drawn for.
+    activity: Option<Activity>,
     thread: Option<Entity<ThreadModel>>,
     visible: bool,
     /// The Files tab's folder menu is open: its button stays lit.
@@ -189,6 +231,7 @@ impl RightPanel {
     pub fn new(app: Entity<AppModel>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let diff = cx.new(|cx| DiffPanel::new(app.clone(), cx));
         let files = cx.new(|cx| FilesPanel::new(app, window, cx));
+        let subagents = cx.new(SubagentsPanel::new);
         let subscriptions = vec![
             cx.subscribe(&diff, Self::on_diff_event),
             cx.subscribe_in(&files, window, Self::on_files_event),
@@ -213,6 +256,9 @@ impl RightPanel {
             tabs: Tabs::default(),
             diff,
             files,
+            subagents,
+            on_subagents: HashSet::new(),
+            activity: None,
             thread: None,
             visible: false,
             folder_menu: false,
@@ -249,17 +295,56 @@ impl RightPanel {
         &self.files
     }
 
+    pub fn subagents(&self) -> &Entity<SubagentsPanel> {
+        &self.subagents
+    }
+
     /// The thread whose changes the panel shows.
     pub fn set_thread(&mut self, thread: Option<Entity<ThreadModel>>, cx: &mut Context<Self>) {
         if self.thread == thread {
             return;
         }
+        if let Some(left) = &self.thread {
+            let session = left.read(cx).session().to_string();
+            match self.tabs.active() {
+                Tab::Subagents => self.on_subagents.insert(session),
+                _ => self.on_subagents.remove(&session),
+            };
+        }
         self.thread = thread.clone();
+        self.subagents.update(cx, |s, cx| s.set_thread(thread.clone(), cx));
+        let on_subagents = thread
+            .as_ref()
+            .is_some_and(|thread| self.on_subagents.contains(thread.read(cx).session()));
+        self.tabs.set_subagents(false);
+        if on_subagents {
+            self.tabs.show(Tab::Subagents);
+        }
+        self.sync_subagents(cx);
+        self.apply_visibility(cx);
         self.diff.update(cx, |d, cx| d.set_thread(thread.clone(), cx));
         self.files.update(cx, |f, cx| f.set_thread(thread, cx));
         self.sync_strip(cx);
         self.on_thread_changed(cx);
         cx.notify();
+    }
+
+    /// Notes whether the thread has had a subagent and what they are at, for the strip; whether that
+    /// changed. A thread left on the tab keeps it until its list says that there is none.
+    fn sync_subagents(&mut self, cx: &mut Context<Self>) -> bool {
+        let before = (self.tabs.clone(), self.activity);
+        let (there, activity) = self.thread.as_ref().map_or((false, None), |thread| {
+            let thread = thread.read(cx);
+            let subagents = thread.subagents();
+            let unread = !subagents.listed && self.tabs.active() == Tab::Subagents;
+            (unread || !subagents.is_empty(), thread.subagents_activity())
+        });
+        self.tabs.set_subagents(there);
+        self.activity = activity;
+        if self.tabs.active() != before.0.active() {
+            self.apply_visibility(cx);
+        }
+        before != (self.tabs.clone(), self.activity)
     }
 
     fn on_thread_changed(&mut self, cx: &mut Context<Self>) {
@@ -278,6 +363,11 @@ impl RightPanel {
                         this.diff.update(cx, |d, cx| d.invalidate(cx));
                         // The turn may have made or removed files.
                         this.files.update(cx, |f, cx| f.refresh_if_stale(cx));
+                    }
+                    ThreadEvent::Subagents => {
+                        if this.sync_subagents(cx) {
+                            cx.notify();
+                        }
                     }
                     ThreadEvent::CheckoutChanged => {
                         this.diff.update(cx, |d, cx| d.invalidate(cx));
@@ -305,6 +395,8 @@ impl RightPanel {
             .update(cx, |d, cx| d.set_visible(visible && active == Tab::Diff, cx));
         self.files
             .update(cx, |f, cx| f.set_visible(visible && active == Tab::Files, cx));
+        self.subagents
+            .update(cx, |s, cx| s.set_visible(visible && active == Tab::Subagents, cx));
     }
 
     pub fn is_visible(&self) -> bool {
@@ -364,6 +456,18 @@ impl RightPanel {
             d.show(cx);
         });
         cx.notify();
+    }
+
+    /// A subagent's line, the strip above the composer or "Background task finished": the Subagents
+    /// tab, on that one.
+    pub fn open_subagent(&mut self, subagent: &OpenSubagent, cx: &mut Context<Self>) {
+        self.subagents.update(cx, |s, cx| s.open(subagent, cx));
+        self.show_tab(Tab::Subagents, cx);
+    }
+
+    /// Whether the thread has the Subagents tab.
+    pub fn has_subagents(&self) -> bool {
+        self.tabs.open().contains(&Tab::Subagents)
     }
 
     /// The folder menu's choice: the Files tab, on that folder's tree.
@@ -482,6 +586,7 @@ struct FolderMenu {
 fn tab_strip(
     panel: &Entity<RightPanel>,
     tabs: &Tabs,
+    activity: Option<Activity>,
     mut menu: Option<FolderMenu>,
     cx: &App,
 ) -> AnyElement {
@@ -504,9 +609,15 @@ fn tab_strip(
             let menu_of = panel.clone();
             let panel = panel.clone();
             let label = tab.label();
+            let activity = activity.filter(|_| tab == Tab::Subagents);
+            let spoken = match activity {
+                Some(Activity::Running) => format!("{label}, running"),
+                Some(Activity::Waiting) => format!("{label}, waiting for you"),
+                None => label.to_string(),
+            };
             let button = div()
                 .id(tab.id())
-                .control(gpui_kit::Role::Tab, label, palette.ring.hsla())
+                .control(gpui_kit::Role::Tab, spoken, palette.ring.hsla())
                 .aria_selected(active)
                 .flex()
                 .items_center()
@@ -543,6 +654,21 @@ fn tab_strip(
                         .text_ellipsis()
                         .child(label),
                 )
+                .when_some(activity, |d, activity| {
+                    d.child(
+                        div()
+                            .id("panel-subagents-dot")
+                            .ml(px(2.))
+                            .flex_shrink_0()
+                            .size(px(6.))
+                            .rounded_full()
+                            .bg(match activity {
+                                Activity::Running => palette.info.hsla(),
+                                Activity::Waiting => palette.warning.hsla(),
+                            })
+                            .probe(),
+                    )
+                })
                 .probe();
             match menu {
                 Some(menu) => split_tab(button.into_any_element(), active, menu, &menu_of, cx),
@@ -669,6 +795,7 @@ impl Render for RightPanel {
         let body = match self.tabs.active() {
             Tab::Diff => self.diff.clone().into_any_element(),
             Tab::Files => self.files.clone().into_any_element(),
+            Tab::Subagents => self.subagents.clone().into_any_element(),
         };
         div()
             .id("right-body")
@@ -676,7 +803,7 @@ impl Render for RightPanel {
             .flex_col()
             .size_full()
             .min_h_0()
-            .child(tab_strip(&panel, &self.tabs, menu, cx))
+            .child(tab_strip(&panel, &self.tabs, self.activity, menu, cx))
             .child(div().flex_1().min_h_0().child(body))
             .probe()
     }

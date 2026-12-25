@@ -785,7 +785,7 @@ mod tests {
             call: Some("d".into()),
             index: 1,
             of: 2,
-            goal: "SECRET goal".into(),
+            title: "SECRET goal".into(),
             background: false,
         };
         let of_child = |event: CoreEvent| Request {
@@ -852,7 +852,7 @@ mod tests {
                     call: Some("d".into()),
                     index: 0,
                     of: 1,
-                    goal: "g".into(),
+                    title: "g".into(),
                     background,
                 });
             }

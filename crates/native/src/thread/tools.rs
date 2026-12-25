@@ -204,13 +204,17 @@ pub struct SubTool {
     pub failed: bool,
 }
 
-/// One task of a `delegate_task` call: what the head of its subagent's card says (what the
-/// subagent did, step by step, is [`super::subagent::ChildRun`]).
+/// One task of a `delegate_task` call: what its subagent's line says (what the subagent did, step
+/// by step, is [`super::subagent::ChildRun`]).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Subtask {
     /// The subagent's id while it runs (live events name it), `None` from a result.
     pub id: Option<String>,
+    /// What the call named it (CP12.1); empty when it gave no name ([`Self::name`]).
+    pub title: String,
     pub goal: String,
+    /// What it was told beside its goal; may be empty.
+    pub context: String,
     pub model: String,
     /// The effort it runs at, by the picker's name; empty when none was chosen (CP11.23).
     pub effort: String,
@@ -236,7 +240,9 @@ impl Subtask {
     pub fn new(goal: &str) -> Self {
         Self {
             id: None,
+            title: String::new(),
             goal: goal.to_string(),
+            context: String::new(),
             model: String::new(),
             effort: String::new(),
             status: Status::Running,
@@ -249,6 +255,22 @@ impl Subtask {
             retry: None,
             background: false,
         }
+    }
+
+    /// The task as the call's arguments give it.
+    fn asked(task: &Value) -> Self {
+        Self {
+            title: athena_tools::given_title(task),
+            context: str_of(task, "context").unwrap_or_default().trim().to_string(),
+            ..Self::new(str_of(task, "goal").unwrap_or_default())
+        }
+    }
+
+    /// What it is called: its title, else its goal's first line.
+    pub fn name(&self) -> &str {
+        let of = athena_tools::title_or_goal(&self.title, &self.goal);
+        let mut lines = of.lines().map(str::trim);
+        lines.find(|line| !line.is_empty()).unwrap_or("A subagent")
     }
 
     /// It ended, as a result's or an event's `status` names it.
@@ -381,7 +403,42 @@ fn process_verb(args: &Value) -> Option<&'static str> {
     }
 }
 
-pub(super) fn first_line(text: &str) -> String {
+/// A line of markdown as plain words, for a one-line preview: without the marks of a heading, a
+/// list, a quote, bold, emphasis and code. Empty for a line that is only marks.
+pub(super) fn unmarked(line: &str) -> String {
+    let mut line = line.trim();
+    if line.starts_with("```") || line.chars().all(|c| "-=_*|: ".contains(c)) {
+        return String::new();
+    }
+    let heads = ["# ", "## ", "### ", "#### ", "> ", "- ", "* ", "+ "];
+    while let Some(rest) = heads.iter().find_map(|head| line.strip_prefix(head)) {
+        line = rest.trim_start();
+    }
+    let line = line.replace("**", "").replace('`', "");
+    // `*word*`, but not `*.rs` or `2 * 3`.
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line.as_str();
+    while let Some(at) = rest.find('*') {
+        let (before, after) = (&rest[..at], &rest[at + 1..]);
+        out.push_str(before);
+        let opens = !before.ends_with(char::is_alphanumeric)
+            && after.starts_with(char::is_alphanumeric);
+        match after.find('*').filter(|_| opens) {
+            Some(end) if !after[..end].ends_with(' ') => {
+                out.push_str(&after[..end]);
+                rest = &after[end + 1..];
+            }
+            _ => {
+                out.push('*');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out.chars().take(300).collect()
+}
+
+pub fn first_line(text: &str) -> String {
     let line = text
         .lines()
         .map(str::trim)
@@ -436,7 +493,7 @@ impl ToolCard {
             Some(result) => {
                 card.finish(result, is_error);
                 // Whether they still run is not in the call's result: the log of each says it
-                // (`ChildRun::tell`). Until it is read the card is closed, as most have ended.
+                // (`ChildRun::tell`). Until it is read they count as ended, as most have.
                 if let Detail::Delegate(tasks) = &mut card.detail {
                     for task in tasks.iter_mut().filter(|task| task.background) {
                         task.status = Status::Done;
@@ -880,12 +937,9 @@ impl ToolCard {
                     None if args.get("goal").is_some() => std::slice::from_ref(args),
                     None => &[],
                 };
-                let subtasks: Vec<Subtask> = tasks
-                    .iter()
-                    .map(|t| Subtask::new(str_of(t, "goal").unwrap_or_default()))
-                    .collect();
+                let subtasks: Vec<Subtask> = tasks.iter().map(Subtask::asked).collect();
                 self.title = match subtasks.as_slice() {
-                    [one] => format!("Delegated: {}", first_line(&one.goal)),
+                    [one] => format!("Delegated: {}", one.name()),
                     many => format!("Delegated {}", plural(many.len(), "task", "tasks")),
                 };
                 self.detail = Detail::Delegate(subtasks);
@@ -2136,7 +2190,25 @@ mod tests {
         // The tool takes one task without the list too.
         let alone = ToolCard::started("delegate_task", &json!({"goal": "Alone", "context": "x"}));
         assert_eq!(alone.title, "Delegated: Alone");
+        // CP12.1: a title names it, whatever it is asked to do.
+        let titled = json!({"tasks": [{"goal": "Go on", "title": "Parser\n tests", "context": " c "}]});
+        let titled = ToolCard::started("delegate_task", &titled);
+        assert_eq!(titled.title, "Delegated: Parser tests");
+        assert!(matches!(&titled.detail, Detail::Delegate(tasks)
+            if tasks[0].goal == "Go on" && tasks[0].context == "c"));
+        assert_eq!(Subtask::new(" \n Find it\nnow").name(), "Find it");
+        assert_eq!(Subtask::new("").name(), "A subagent");
         assert!(matches!(&alone.detail, Detail::Delegate(tasks) if tasks[0].goal == "Alone"));
+    }
+
+    #[test]
+    fn a_preview_has_no_marks() {
+        assert_eq!(unmarked("## The **parser** is in `parse.rs`"), "The parser is in parse.rs");
+        assert_eq!(unmarked("- > *Three* tests in *.rs, 2 * 3"), "Three tests in *.rs, 2 * 3");
+        assert_eq!(unmarked("-5 is wrong"), "-5 is wrong");
+        for marks in ["```rust", "---", "|---|:-:|", ""] {
+            assert_eq!(unmarked(marks), "", "{marks}");
+        }
     }
 
     /// A call that started no subagent is no subagent's card; one whose result is missing or

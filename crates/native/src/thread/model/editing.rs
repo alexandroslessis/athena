@@ -251,6 +251,7 @@ impl ThreadModel {
         self.rows.truncate(ix);
         self.scroller
             .update(cx, |list, cx| list.splice(ix..end, 0, cx));
+        self.read_delegations(cx);
         true
     }
 

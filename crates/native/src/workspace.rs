@@ -69,7 +69,7 @@ use crate::{
     theme::{self, DesignTheme as _, Themes},
     thread::{
         ComposerView, ComposerViewEvent, DetailsEvent, HeaderEvent, OpenDiffTab, OpenFileInPanel,
-        OpenScreen, OpenSkillInPanel, ThreadDetails, ThreadHeader, ThreadView,
+        OpenScreen, OpenSkillInPanel, OpenSubagent, ThreadDetails, ThreadHeader, ThreadView,
         composer::{Target, data::new_thread_key, mention::Typed},
     },
     titlebar::{self, TitleBar},
@@ -742,6 +742,22 @@ impl Workspace {
         self.right_panel
             .update(cx, |panel, cx| panel.open_diff(diff.path.as_deref(), cx));
         cx.notify();
+    }
+
+    /// A subagent's line was clicked: the right panel opens on it.
+    pub fn open_subagent(&mut self, subagent: &OpenSubagent, cx: &mut Context<Self>) {
+        self.open_right_panel(cx);
+        self.right_panel
+            .update(cx, |panel, cx| panel.open_subagent(subagent, cx));
+        cx.notify();
+    }
+
+    /// "Show subagents": the right panel on the thread's subagents; closed again when it already
+    /// shows them. Nothing in a thread that has had none.
+    fn show_subagents(&mut self, cx: &mut Context<Self>) {
+        if self.right_panel.read(cx).has_subagents() {
+            self.toggle_panel_tab(crate::panel::Tab::Subagents, cx);
+        }
     }
 
     /// Opens the right panel when it is closed.
@@ -1589,6 +1605,7 @@ impl Workspace {
                     .on_action(|_: &ShowFilesTab, _, _| {})
                     .on_action(|_: &ShowChangesTab, _, _| {})
                     .on_action(|_: &ToggleDetails, _, _| {})
+                    .on_action(|_: &ShowSubagents, _, _| {})
                     .on_action(|_: &OpenInEditor, _, _| {})
                     .on_action(|_: &FindInThread, _, _| {})
                     .named(gpui_kit::Role::Dialog, "Settings")
@@ -1673,14 +1690,15 @@ impl Workspace {
     /// The palette's entries: every action, then the threads (newest first) and the projects of
     /// `snapshot`.
     pub fn palette_items_for(snapshot: &Snapshot) -> Vec<Item> {
-        Self::palette_items_with(snapshot, false)
+        Self::palette_items_with(snapshot, false, false)
     }
 
     /// [`Self::palette_items_for`], with the session tabs' commands when `tabs` (CP11.5: they do
-    /// something only while tabs are on).
-    pub fn palette_items_with(snapshot: &Snapshot, tabs: bool) -> Vec<Item> {
+    /// something only while tabs are on), and "Show subagents" when the open thread has had some.
+    pub fn palette_items_with(snapshot: &Snapshot, tabs: bool, subagents: bool) -> Vec<Item> {
         let mut items = palette::action_items();
         items.retain(|item| tabs || !keymap::is_tab_command(&item.id));
+        items.retain(|item| subagents || item.id != "subagents.show");
         let mut threads: Vec<_> = snapshot.threads.iter().collect();
         threads.sort_by_key(|t| std::cmp::Reverse(t.updated_ms));
         for thread in threads {
@@ -1720,8 +1738,11 @@ impl Workspace {
             self.close_palette(window, cx);
             return;
         }
-        let items =
-            Self::palette_items_with(self.model.read(cx).snapshot(), self.state.thread_tabs);
+        let items = Self::palette_items_with(
+            self.model.read(cx).snapshot(),
+            self.state.thread_tabs,
+            self.right_panel.read(cx).has_subagents(),
+        );
         let palette = cx.new(|cx| Palette::new(mode, items, window, cx));
         self.palette_subscription = Some(cx.subscribe_in(
             &palette,
@@ -1786,6 +1807,7 @@ impl Workspace {
             "files.show" => self.toggle_panel_tab(crate::panel::Tab::Files, cx),
             "changes.show" => self.toggle_panel_tab(crate::panel::Tab::Diff, cx),
             "details.toggle" => self.toggle_details(cx),
+            "subagents.show" => self.show_subagents(cx),
             "textSize.increase" => self.step_text(1, window, cx),
             "textSize.decrease" => self.step_text(-1, window, cx),
             "textSize.reset" => self.reset_text(window, cx),
@@ -2409,6 +2431,10 @@ impl Render for Workspace {
                 this.toggle_panel_tab(crate::panel::Tab::Diff, cx)
             }))
             .on_action(cx.listener(|this, _: &ToggleDetails, _, cx| this.toggle_details(cx)))
+            .on_action(cx.listener(|this, _: &ShowSubagents, _, cx| this.show_subagents(cx)))
+            .on_action(cx.listener(|this, subagent: &OpenSubagent, _, cx| {
+                this.open_subagent(subagent, cx)
+            }))
             .on_action(cx.listener(|this, _: &OpenInEditor, _, cx| this.open_in_editor(cx)))
             .on_action(cx.listener(|this, _: &FindInThread, window, cx| {
                 this.find_in_thread(window, cx)

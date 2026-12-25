@@ -1780,16 +1780,21 @@ The editor agent (`crates/acp`, `athena-acp.exe`, [docs/acp/](acp/README.md)):
   per delta would triple the parent's stream with three children and hold up its backpressure.
 - **A batch counts once and in its turn** (`SubagentLog::apply`). Do not patch a log around it: a gap is answered
   by reading the log again, and after the end nothing is taken, whatever arrives late.
-- **A card is found by the parent's call** (`payload.tool_call_id`), never by "the running delegation": a `/bg` run
+- **A subagent is found by the parent's call** (`payload.tool_call_id`), never by "the running delegation": a `/bg` run
   has none, and its events once landed on whichever delegation was running.
-- **That call may have another id than its card.** Some providers name every call `call_0`; the turn makes a repeated
+- **That call may have another id than its line.** Some providers name every call `call_0`; the turn makes a repeated
   id unique (`call_0_2`) after the call went out. Files and events have the new id, so no log replaces another; the
-  card takes it with the first `subagent.start` (`renamed_call`).
-- **A closed card has no rows.** Its log goes on growing without a draw; what needs rows (copying, the
-  finished state) reads the log.
+  line takes it with the first `subagent.start` (`renamed_call`).
+- **One that is not on screen has no rows** (CP12.1). Its log goes on growing without a draw; what needs rows (copying,
+  the finished state) reads the log. Never `cx.notify()` the thread's model for a step: that draws the whole
+  conversation ten times a second per child. `ThreadEvent::SubagentSteps` draws the open one's timeline.
+- **The thread's subagents are in `thread/delegations.rs`, not in the call's card.** The card has a copy of what the lines
+  say (`line_changed`). Within the app a subagent is a `ChildId`; the call's id alone may name two calls.
+- **`title` is not in every thread's `delegate_task`.** The schema is part of the cached prompt: a thread has it from its
+  start (`titles.txt`) or never. A child without one is called by its goal's first line (`Subtask::name`).
 - **A request may come before the step it is about** (CP11.22): steps go out in batches, a question at
   once. The drawer looks a child's edit up in that child's log and draws again when the batch comes
-  (`awaits_diff`); it never falls back to another card with the same path.
+  (`awaits_diff`); it never falls back to another call with the same path.
 - **An answer belongs to the request it was drawn for** (`ComposerView::takes`). With several children
   asking, the next request takes the answered one's place under the pointer: clicks wait
   `KEY_GUARD` after such a change, as keys do after any. So they do when the panel closed and opened

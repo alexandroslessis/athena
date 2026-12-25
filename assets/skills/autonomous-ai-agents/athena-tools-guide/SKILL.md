@@ -279,6 +279,7 @@ Per action: `add` needs `content`; `patch` needs `old_text` and `content`; `remo
 is optional.
 
 - `tasks` (array of object; required): The task(s), run in parallel (how many at once follows the user's budget profile: a longer list is refused, and the error states the limit). Each entry spawns one subagent with isolated context and terminal session; a single task is a one-entry array. Required.
+- `tasks[].title` (string): Its name for the user, three to five words in the user's language ("Parser error tests"). It stands on the subagent's line in the thread, in the Subagents tab, on the panel that asks for its model and on what it asks the user. Left out: the first line of `goal`. A thread started before v0.5.13 has no `title`.
 - `tasks[].goal` (string): What this subagent should accomplish. Be specific and self-contained — it knows nothing about your conversation history.
 - `tasks[].context` (string): Background THIS child needs: file paths, error messages, constraints. Each child sees only its own context — repeat shared background in every task that needs it.
 - `tasks[].agent` (string): An agent the user has, by one of the names after "Agents (`agent`):" in the tool's description. The child gets that agent's instructions, its model when it names one set up here, and only its tools. Left out: a plain subagent. A thread started before the agent existed does not list it.
@@ -290,8 +291,8 @@ is optional.
 
 ```json
 {"tasks": [
-  {"goal": "Find every caller of parse_config and list file:line", "context": "Repo at C:\\work\\app; Rust; ignore target/."},
-  {"goal": "Read docs/DESIGN.md and summarise the caching rules in 10 lines", "context": "Only that file."}
+  {"title": "Callers of parse_config", "goal": "Find every caller of parse_config and list file:line", "context": "Repo at C:\\work\\app; Rust; ignore target/."},
+  {"title": "Caching rules summary", "goal": "Read docs/DESIGN.md and summarise the caching rules in 10 lines", "context": "Only that file."}
 ]}
 ```
 

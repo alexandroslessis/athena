@@ -850,6 +850,7 @@ mod tests {
                 "Previous tab",
                 "Close tab",
                 "Reopen closed tab",
+                "Show subagents",
             ]
         );
         let first_five: Vec<Item> = items.into_iter().take(5).collect();

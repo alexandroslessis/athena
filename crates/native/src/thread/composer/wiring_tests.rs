@@ -978,10 +978,10 @@ mod asking {
         assert_eq!(pending(&mut app), ["p1"]);
     }
 
-    /// CP11.22: a subagent's request marks its thread as the thread's own does, and its card in the
-    /// timeline leads to it in the drawer.
+    /// CP11.22: a subagent's request marks its thread as the thread's own does, and its line in the
+    /// timeline leads, by the right panel, to it in the drawer.
     #[core::prelude::v1::test]
-    fn a_waiting_subagent_marks_its_thread_and_its_card_leads_to_its_request() {
+    fn a_waiting_subagent_marks_its_thread_and_its_line_leads_to_its_request() {
         let mut ws = workspace((1100., 800.), UiState::default(), None);
         ws.open("t2");
         ws.backend.emit(CoreEvent::TurnStarted {
@@ -1008,7 +1008,7 @@ mod asking {
                     call: Some("d".into()),
                     index,
                     of: 2,
-                    goal: "g".into(),
+                    title: "g".into(),
                     background: false,
                 });
             }
@@ -1025,7 +1025,7 @@ mod asking {
             })
         };
         assert_eq!(thread(&mut ws), (true, false));
-        // The second card's line, by its key.
+        // The second one's line, by its key.
         let line = {
             let model = model.clone();
             ws.cx.update(|cx| {
@@ -1035,18 +1035,21 @@ mod asking {
                     RowKind::Work(group) => group.entries.iter().find(|e| e.call_id == "d"),
                     _ => None,
                 });
-                format!("subtask-asks:{}", (entry.expect("the call").key << 16) | 1)
+                format!("subtask:{}", (entry.expect("the call").key << 16) | 1)
             })
         };
-        let at = layout(&mut ws.cx, ws.window).bounds(&line).center();
-        ws.cx
-            .update_window(ws.window, |_, window, cx| {
-                window.pointer_move(at, None, cx);
-                window.pointer_down(at, gpui_kit::MouseButton::Left, cx);
-                window.pointer_up(at, gpui_kit::MouseButton::Left, cx);
-            })
-            .unwrap();
-        ws.settle();
+        assert!(layout(&mut ws.cx, ws.window).get("right-panel").is_err(), "it opens by a click");
+        for name in [line.as_str(), "subagent-asks"] {
+            let at = layout(&mut ws.cx, ws.window).bounds(name).center();
+            ws.cx
+                .update_window(ws.window, |_, window, cx| {
+                    window.pointer_move(at, None, cx);
+                    window.pointer_down(at, gpui_kit::MouseButton::Left, cx);
+                    window.pointer_up(at, gpui_kit::MouseButton::Left, cx);
+                })
+                .unwrap();
+            ws.settle();
+        }
         let first = {
             let model = model.clone();
             ws.cx.update(|cx| {
@@ -1138,6 +1141,7 @@ mod asking {
             session_id: "t2".into(),
             prompt_id: "m1".into(),
             tasks: vec![athena_core::ModelTask {
+                title: String::new(),
                 goal: "look".into(),
                 agent: None,
                 pick: athena_core::ModelPick {

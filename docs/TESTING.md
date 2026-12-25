@@ -153,16 +153,19 @@ Read the existing tests near the area you change before writing a new one; the h
   text, after text, after a whole tool call (it runs once), Stop and Retry now in the wait, usage and the ledger counted
   once per try; `crates/core/src/turns/tests.rs` (the events, `retrying`, `retry_now`); `crates/llm/tests/request_observer.rs`
   (`stream` sends once, `complete` tries again); `crates/native/src/thread/tests/retry.rs` and the `thread-retry` story (the row).
-- Subagents' cards (CP11.21): `crates/agent/src/subagent_log.rs` (batches twice, out of turn, after the end; the bounds),
+- Subagents (CP11.21, CP12.1): `crates/agent/src/subagent_log.rs` (batches twice, out of turn, after the end; the bounds),
   `crates/runtime/src/subagent_log.rs` and `turns.rs` (what is recorded and kept, three at once, one that fails, is
   stopped, or whose parent is), `crates/core/src/edit_prompt/tests.rs` (the files go with a cut);
-  `crates/native/src/thread/tests/subagents.rs` (events to cards, a closed card draws nothing, the area, a reload, Stop and
-  Message) and the `thread-subagents` story.
+  `crates/native/src/thread/delegations.rs` (which call is which) and
+  `crates/native/src/thread/tests/subagents.rs` (the conversation and the right panel side by side: events to lines and the
+  panel, three streaming with one open draw only its timeline, the list in each state at both widths and in both themes, a
+  thread left and opened again, pages not loaded, a thread from before the logs, Stop and Message); the `thread-subagents`,
+  `panel-subagents`, `panel-subagent` and `panel-subagents-narrow` stories.
 - What a subagent asks (CP11.22): `turns.rs`, "what a subagent asks the user" (allowed, denied, allowed for the session and
   always, a question, two at once answered last first, the child or the parent stopped while it waits, the mode changed
   meanwhile, Plan, Auto's reviewer, taint); `crates/core/src/questions.rs` (whose time runs, with tokio's paused clock); `crates/acp/src/acp/permissions.rs`;
   `crates/native/src/thread/composer/tests/asking.rs` (names, a double click, an answer whose subagent was stopped, the
-  right edit) and `wiring_tests.rs` (the sidebar's mark, the card to the drawer); the `composer-subagent-asks` and
+  right edit) and `wiring_tests.rs` (the sidebar's mark, the line to the panel to the drawer); the `composer-subagent-asks` and
   `thread-subagents-waiting` stories.
 - What a subagent runs on (CP11.23): `crates/runtime/tests/child_models/` (two endpoints at once, each with its own key; the
   order; what is refused; each way the panel is skipped; Don't start; a provider deleted while the panel waits; limits; the
@@ -171,7 +174,7 @@ Read the existing tests near the area you change before writing a new one; the h
 - Background work told to the agent (CP11.25): `crates/runtime/tests/background/` (a job that ends during a step, between
   steps, as the turn ends, while idle, with the app closed; two together; Stop; the limit; a crash between the note and the
   file's end; cuts and branches), `crates/tools/src/background_results.rs` (the files), `crates/core/src/wake/tests.rs`
-  (when an idle agent is woken, and when not; a prompt, a retry and a move while a turn is starting, held there by a gate); `crates/native/src/thread/tests/subagents/in_background.rs` (cards after the
+  (when an idle agent is woken, and when not; a prompt, a retry and a move while a turn is starting, held there by a gate); `crates/native/src/thread/tests/subagents/in_background.rs` (subagents after the
   turn, the strip, the line and its jump) and the `thread-background-told` story. A test that waits for a job's end polls
   the results' folder or the events with a time limit; none sleeps for "long enough".
 - Agents from other folders (CP11.26): `crates/tools/src/agent_files/tests.rs` (both forms, what is left out, the tool
@@ -239,9 +242,9 @@ never the user's) and read it as text, not as pictures:
   streamed reply and the stored one must hold the mock's text (section 6, "The thread view").
 - `scripts/perf/native-live-output-check.ps1` (CP10.3): a counting command through `terminal` and `run_script` against the
   mock model; the card's lines must grow while the call runs, open by itself, and close at the end.
-- `scripts/perf/native-subagents-check.ps1` (CP11.21): three subagents at once against the mock model; their cards must
-  stream while they run, a message must reach one, Stop must end one only, the parent must be given the summaries
-  only, and the reopened thread must show all three as they were.
+- `scripts/perf/native-subagents-check.ps1` (CP11.21): three subagents at once against the mock model; their steps must
+  arrive while they run, rows made only for the one open in the right panel, a message must reach one, Stop must end one only, the parent must be given the summaries
+  only, and the thread left and opened again must show all three as they were.
 - `scripts/perf/native-background-check.ps1` (CP11.24): four background commands from one turn; their cards must go on
   live, Stop must leave nothing writing, the one left running must end with the app, and a second start must show it
   as ended with Athena.
@@ -506,7 +509,7 @@ and is parsed once, live output touches only its own card and costs the same in 
 the footer's tree, Retry and Branch reaching `FixtureBackend::thread_ops` (and failing into a notice;
 Retry on the newest turn only), `CoreBackend::retry` on a real core (a refused retry cuts nothing, a
 retry cuts and resends in one submit: `the_core_backend_reads_a_stored_thread_a_page_at_a_time`),
-and the actions a card sends (`OpenDiffTab`, `OpenScreen`). The pure rules have their own unit tests:
+and the actions a card sends (`OpenDiffTab`, `OpenSubagent`, `OpenScreen`). The pure rules have their own unit tests:
 `thread/ansi.rs`, `diff.rs`, `tools.rs` (every card from its real result shape; the changed-files
 tree), `work.rs` (group labels). **The live check for tool events is a core-level test, not a
 script:** `thread::recording::tests::the_recorded_session_is_what_the_real_core_sends` runs a real

@@ -884,74 +884,136 @@ mod tests {
         });
     }
 
-    /// CP11.21: every subagent's card starts on the lane's edge, its head's parts on one line inside
-    /// it; what is open says what it is for.
-    #[core::prelude::v1::test]
-    fn the_subagents_story_has_a_card_for_each_with_its_state() {
-        each_state(&crate::gallery::thread::THREAD_SUBAGENTS, |state, layout, check, _, palette| {
-            let named = |prefix: &str| -> Vec<String> {
-                let entries = layout.dump().entries.iter();
-                entries
-                    .filter_map(|e| e.path.last().filter(|n| n.starts_with(prefix)).cloned())
-                    .collect()
-            };
-            let heads = named("subtask-head:");
-            let (cards, open, fields) = match state.name {
-                "ended" => (4, 2, 0),
-                "message" => (1, 1, 1),
-                _ => (3, 3, 0),
-            };
-            assert_eq!(heads.len(), cards, "{}", state.name);
-            assert_eq!(named("subtask-area:").len(), open, "{}", state.name);
-            assert_eq!(named("subtask-field:").len(), fields, "{}", state.name);
-            assert_eq!(named("subtask-actions:").len(), if cards == 4 { 0 } else { open });
-            for head in &heads {
-                let part = |name: &str| head.replace("subtask-head", name);
-                check
-                    .inside(&part("subtask-title"), head)
-                    .inside(&part("subtask-facts"), head)
-                    .same_row(&part("subtask-title"), &part("subtask-model"))
-                    .same_row(&part("subtask-title"), &part("subtask-facts"))
-                    .width_within(&part("subtask-icon"), 16., 16.);
-                let left = layout.bounds(head).left() - layout.bounds(&heads[0]).left();
-                assert!(left.as_f32().abs() < 0.5, "{head}");
-            }
-            if state.name == "hover" {
-                let head = crate::gallery::thread::SUBAGENT_HOVERED;
-                check.background(head, color(palette.accent));
-            }
-        });
+    /// The names of a story's probed elements that start with `prefix`.
+    fn named(layout: &crate::testing::Layout, prefix: &str) -> Vec<String> {
+        let names = layout.dump().entries.iter().filter_map(|e| e.path.last());
+        names.filter(|name| name.starts_with(prefix)).cloned().collect()
     }
 
-    /// CP11.22: the cards of the two subagents that ask say so under their line, and have no ring.
+    /// CP12.1: a line for each subagent on the lane's edge, all as tall, their parts apart and
+    /// their marks under each other; what follows a title is in the colour of what it says.
     #[core::prelude::v1::test]
-    fn the_waiting_story_marks_the_subagents_that_ask() {
-        each_state(&crate::gallery::thread::THREAD_SUBAGENTS_WAITING, |_, layout, check, _, palette| {
-            let named = |prefix: &str| -> Vec<String> {
-                let entries = layout.dump().entries.iter();
-                entries
-                    .filter_map(|e| e.path.last().filter(|n| n.starts_with(prefix)).cloned())
-                    .collect()
-            };
-            let (heads, asks) = (named("subtask-head:"), named("subtask-asks:"));
-            assert_eq!((heads.len(), asks.len()), (3, 2));
-            assert_eq!(named("subtask-area:").len(), 2, "one of the two is closed");
-            for ask in &asks {
-                let part = |name: &str| ask.replace("subtask-asks", name);
+    fn the_subagents_story_has_a_line_for_each_with_its_state() {
+        let stories = [
+            &crate::gallery::thread::THREAD_SUBAGENTS,
+            &crate::gallery::thread::THREAD_SUBAGENTS_WAITING,
+        ];
+        for story in stories {
+            each_state(story, |state, layout, check, _, palette| {
+                let lines = named(layout, "subtask:");
+                assert_eq!(lines.len(), if state.name == "ended" { 4 } else { 3 }, "{}", state.name);
+                let at = |name: &str| layout.bounds(name);
+                let first = |part: &str| at(&lines[0].replace("subtask", part));
+                for line in &lines {
+                    let part = |name: &str| line.replace("subtask", name);
+                    check
+                        .inside(&part("subtask-title"), line)
+                        .inside(&part("subtask-facts"), line)
+                        .same_row(&part("subtask-title"), &part("subtask-facts"))
+                        .apart(&part("subtask-title"), &part("subtask-facts"))
+                        .width_within(&part("subtask-icon"), 16., 16.)
+                        .width_within(&part("subtask-state"), 16., 16.);
+                    if layout.get(&part("subtask-preview")).is_ok() {
+                        check
+                            .same_row(&part("subtask-title"), &part("subtask-preview"))
+                            .apart(&part("subtask-title"), &part("subtask-preview"))
+                            .apart(&part("subtask-preview"), &part("subtask-facts"));
+                    }
+                    assert_eq!(at(line).size.height, gpui_kit::px(24.), "{line}");
+                    assert_eq!(at(line).left(), at(&lines[0]).left(), "{line}");
+                    let state = at(&part("subtask-state"));
+                    assert_eq!(state.left(), first("subtask-state").left(), "{line}");
+                }
+                let preview = |line: usize| lines[line].replace("subtask", "subtask-preview");
+                match state.name {
+                    "waiting" => {
+                        for line in [1, 2] {
+                            check.text_color(&preview(line), color(palette.warning_foreground));
+                        }
+                    }
+                    "ended" => {
+                        check.text_color(&preview(1), color(palette.destructive));
+                    }
+                    "hover" => {
+                        let line = crate::gallery::thread::SUBAGENT_HOVERED;
+                        check.background(line, color(palette.accent));
+                    }
+                    _ => {}
+                }
+            });
+        }
+    }
+
+    /// CP12.1: the Subagents tab, the list and one subagent, also at the panel's narrowest: every
+    /// part inside its own and off its neighbours.
+    #[core::prelude::v1::test]
+    fn the_subagents_tab_keeps_its_parts_apart_at_every_width() {
+        use crate::gallery::panel_subagents as stories;
+        for story in [
+            &stories::PANEL_SUBAGENTS,
+            &stories::PANEL_SUBAGENT,
+            &stories::PANEL_SUBAGENTS_NARROW,
+        ] {
+            each_state(story, |state, layout, check, _, _| {
                 check
-                    .inside(ask, &part("subtask"))
-                    .apart(ask, &part("subtask-head"))
-                    .text_color(ask, color(palette.warning_foreground));
-                let (line, title) = (layout.bounds(ask), layout.bounds(&part("subtask-title")));
-                assert!((line.left() - title.left()).as_f32().abs() < 1., "{ask}: under the goal");
-            }
-        });
+                    .inside("panel-tab-subagents", "panel-tabs")
+                    .apart("panel-tab-files", "panel-tab-subagents");
+                let rows = named(layout, "subagent-row:");
+                for row in &rows {
+                    let part = |name: &str| row.replace("subagent-row", name);
+                    check
+                        .inside(row, "subagents-rows")
+                        .inside(&part("subagent-row-title"), row)
+                        .inside(&part("subagent-row-state"), row)
+                        .same_row(&part("subagent-row-title"), &part("subagent-row-state"))
+                        .apart(&part("subagent-row-avatar"), &part("subagent-row-title"))
+                        .apart(&part("subagent-row-title"), &part("subagent-row-state"));
+                    assert_eq!(layout.bounds(row).size.height, layout.bounds(&rows[0]).size.height);
+                }
+                if !rows.is_empty() {
+                    check.inside("subagents-counts", "panel-frame").apart("subagents-rows", "subagents-counts");
+                    return;
+                }
+                assert_eq!(layout.bounds("subagent-header").size.height, gpui_kit::px(36.));
+                check
+                    .inside("subagent-title", "subagent-header")
+                    .inside("subagent-state", "subagent-header")
+                    .same_row("subagent-back", "subagent-title")
+                    .apart("subagent-avatar", "subagent-title")
+                    .apart("subagent-title", "subagent-state")
+                    .apart("subagent-header", "subagent-area")
+                    .inside("subagent-area", "panel-frame");
+                let runs = ["running", "task", "started", "asking", "message"].contains(&state.name);
+                assert_eq!(layout.get("subagent-stop").is_ok(), runs, "{}", state.name);
+                assert_eq!(layout.get("subagent-foot").is_ok(), runs, "{}", state.name);
+                if runs {
+                    check
+                        .inside("subagent-stop", "subagent-header")
+                        .apart("subagent-state", "subagent-stop")
+                        .apart("subagent-area", "subagent-foot")
+                        .inside("subagent-foot", "panel-frame");
+                }
+                // The task as wide as a message, folded or not.
+                if state.name == "task" {
+                    let (task, area) = (layout.bounds("subagent-task"), layout.bounds("subagent-area"));
+                    let lane = area.size.width - gpui_kit::px(24.);
+                    assert!((task.size.width - lane * 0.85).abs() < gpui_kit::px(1.), "{task:?}");
+                    check.inside("subagent-task", "subagent-area");
+                }
+                if state.name == "message" {
+                    check
+                        .inside("subagent-field", "subagent-foot")
+                        .inside("subagent-send", "subagent-foot")
+                        .apart("subagent-field", "subagent-send");
+                }
+            });
+        }
     }
 
     /// CP11.25: the lines that say the agent was told start on the lane's edge, whole on one line; a
-    /// background subagent's card goes on with the turn over, and the strip lists it.
+    /// background subagent's line goes on with the turn over, and the strip lists it.
     #[core::prelude::v1::test]
-    fn the_told_story_has_a_line_for_each_job_and_a_card_that_runs_on() {
+    fn the_told_story_has_a_line_for_each_job_and_a_subagent_that_runs_on() {
         each_state(&crate::gallery::thread::THREAD_TOLD, |state, layout, check, _, _| {
             let named = |prefix: &str| -> Vec<String> {
                 let entries = layout.dump().entries.iter();
@@ -961,7 +1023,7 @@ mod tests {
             };
             let (lines, retries) = (named("job-line:"), named("retry:"));
             if state.name == "running" {
-                assert_eq!((lines.len(), named("subtask-area:").len()), (0, 1));
+                assert_eq!((lines.len(), named("subtask:").len()), (0, 2));
                 assert_eq!(named("background-row:").len(), 2);
                 check
                     .inside("background-row:0", "background-list")
@@ -999,7 +1061,8 @@ mod tests {
                     .dump()
                     .entries
                     .iter()
-                    .filter(|e| e.path.last().is_some_and(|n| n.starts_with("subtask-retry:")))
+                    .filter(|e| e.path.last().is_some_and(|n| n.starts_with("subtask-preview:")))
+                    .filter(|e| e.text.as_ref().is_some_and(|t| t.starts_with("Server error (503")))
                     .count();
                 assert_eq!(lines, 1, "the first of the two tasks");
                 assert!(layout.get("request-retry").is_err());

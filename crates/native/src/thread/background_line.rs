@@ -1,8 +1,8 @@
 //! The row that says the agent was told of a background job's end (CP11.25): "Background task
 //! finished: `cargo build`", one line with the job's icon on the conversation's edge. A click goes
-//! to the job's card ([`ThreadModel::show_job`]): what it came to is there, and what the agent makes
-//! of it is in its reply. The sentence itself is the core's, for the exports too
-//! (`athena_core::transcript::background_line`).
+//! to where the job is ([`JobCard::show`]): the command's card, or the subagent in the right panel
+//! (CP12.1). What it came to is there, and what the agent makes of it is in its reply. The sentence
+//! itself is the core's, for the exports too (`athena_core::transcript::background_line`).
 //!
 //! t3code: `apps/web/src/components/chat/WorkLog.tsx` (a one-line row of the timeline: icon, muted
 //! words, the rest truncated), as the "Skill loaded" line is. That the row leads to a card is ours.
@@ -61,14 +61,15 @@ pub fn background_line(
         .text_color(muted)
         // A command that a script started has no card to go to.
         .when_some(JobCard::of(job), |d, card| {
+            let place = if process { "thread" } else { "right panel" };
             d.control(
                 Role::Button,
-                format!("{words}: {}. Show it in the thread", job.name),
+                format!("{words}: {}. Show it in the {place}", job.name),
                 palette.ring.hsla(),
             )
             .cursor_pointer()
             .hover(|s| s.bg(palette.accent.hsla()))
-            .on_click(move |_, _, cx| jump.update(cx, |m, cx| m.show_job(card.clone(), cx)))
+            .on_click(move |_, window, cx| card.show(&jump, window, cx))
         })
         .child(
             div()

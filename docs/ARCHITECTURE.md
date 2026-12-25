@@ -130,9 +130,9 @@ core modules under `crates/core/src/`.
 | Palette, keys, themes, text size | `palette.rs`, `keymap.rs`, `theme/`, `design/tokens.rs` | none | `keymap.rs`, `workspace_tests.rs` |
 | A sent message edited and sent again | `thread/model/editing.rs`, `thread/composer/editor.rs`, `composer/model/edit.rs` | `edit_prompt.rs`, `turns.rs` (the cut and its undo), `cuts.rs` (what is cut, on disk until the new prompt is stored); tools `checkpoints/edits.rs` | `thread/tests/edit.rs`, `composer/real_tests/edit.rs`, core `edit_prompt/tests.rs` |
 | `/branch`, `/btw`, `/bg`, `/undo`, `/retry` | the thread footer and composer | `branch.rs`, `sessions.rs`, runtime `side_question`, `background`, `rewind` | core and turn tests |
-| Subagents | a card each (`thread/subagent.rs`, `thread/subagent_view.rs`, `thread/model/subagents.rs`); the panel of their models (`thread/composer/models.rs`) | runtime `delegate.rs`, `child_models.rs`, `subagents.rs`, `subagent_log.rs`; `athena_agent::subagent_log`; core `delegation.rs`, `subagent_models.rs` | `turns.rs` (with `tests/child_models/`), `subagent_models_tests.rs`, `thread/tests/subagents.rs`, `composer/tests/asking.rs`, `scripts/perf/native-subagents-check.ps1` |
+| Subagents | the thread's own state (`thread/delegations.rs`, `thread/subagent.rs`, fed by `thread/model/subagents.rs`), drawn as a line each (`thread/subagent_row.rs`) and in the right panel (`panel/subagents.rs`, `thread/subagent_view.rs`); the panel of their models (`thread/composer/models.rs`) | runtime `delegate.rs`, `child_models.rs`, `subagents.rs`, `subagent_log.rs`; `athena_agent::subagent_log`; core `delegation.rs`, `subagent_models.rs` | `turns.rs` (with `tests/child_models/`), `subagent_models_tests.rs`, `thread/tests/subagents.rs`, `composer/tests/asking.rs`, `scripts/perf/native-subagents-check.ps1` |
 | Background commands | the card of a `terminal(background=true)` call, live after it (`thread/model/processes.rs`, `thread/tools.rs`, `cards.rs`); the strip above the composer (`thread/composer/background.rs`) | tools `process.rs` (bounded output, the `ProcessSnapshot` sent at most twice a second, Stop by job object), `process_records.rs`; `CoreEvent::ProcessChanged`; core `delegation.rs` | `process_tests.rs`, `background_tests.rs` (core), `thread/tests/background.rs`, `scripts/perf/native-background-check.ps1` |
-| Background work told to the agent | the line for each job (`thread/background_line.rs`), which leads to its card (`thread/model/processes.rs`); background subagents in the strip | tools `background_results.rs` (the results that wait); runtime `background.rs` (the note, once), `delegate.rs` (children that outlive the turn), `Runtime::wake`; core `wake.rs` (when an idle agent is woken); `CoreEvent::BackgroundDelivered` | runtime `tests/background/`, core `wake/tests.rs`, `thread/tests/subagents/in_background.rs`, `scripts/perf/native-wake-check.ps1` |
+| Background work told to the agent | the line for each job (`thread/background_line.rs`), which leads to its card, or to the right panel for a subagent (`thread/model/processes.rs`); background subagents in the strip | tools `background_results.rs` (the results that wait); runtime `background.rs` (the note, once), `delegate.rs` (children that outlive the turn), `Runtime::wake`; core `wake.rs` (when an idle agent is woken); `CoreEvent::BackgroundDelivered` | runtime `tests/background/`, core `wake/tests.rs`, `thread/tests/subagents/in_background.rs`, `scripts/perf/native-wake-check.ps1` |
 | Shell sandbox | Settings ▸ Sandbox | tools `sandbox.rs`, `sandbox_labels.rs`; `commands.rs` `/sandbox` | tools unit tests |
 
 ## A turn, end to end
@@ -199,6 +199,14 @@ about ten a second (`SubagentSteps`, `CoreEvent::SubagentSteps`), and into a sid
 follows a child folds the same batches into the same `SubagentLog`; a gap, or a thread opened in the
 middle, reads the whole log (`Core::subagent_log`) and goes on from its number. The parent model gets
 the summaries only.
+
+In the interface a thread's subagents are one state of its model (CP12.1, `thread/delegations.rs`),
+which the conversation's lines and the right panel's tab both draw. It is filled by the events, by the loaded rows
+and by `Core::delegations` (every `delegate_task` call of the thread with its result, also of pages
+that are not loaded). Rows are made only for the one on screen; its steps are told to its timeline
+alone (`ThreadEvent::SubagentSteps`), so neither the conversation nor the list is drawn for them. The
+model names each child in a few words (`title` of `delegate_task`); only threads started since then
+offer that (`subagents/<session>/titles.txt`), as the tool's schema is part of the cached prompt.
 
 What a child runs on (CP11.23, `runtime/src/child_models.rs`): a model of a configured provider and an
 effort, decided per task in this order: the user's pick in the panel, the call's `model` and `effort`,
@@ -374,7 +382,7 @@ a `while True:` over a fixed list of `if`s.
   asked to go on (`CONTINUE_NUDGE`, hidden, stored only with an answer to it; `transcript::entries` reads the
   parts as one reply); a tool call that had arrived whole runs first, once. Steps:
   `AgentEvent::Retry` -> `CoreEvent::Retry` -> the row in the thread (`crates/native/src/thread/retry.rs`); a
-  subagent's go as `subagent.retry` to its card, a review's and the curator's nowhere. Side jobs without a loop
+  subagent's go as `subagent.retry` to its line and its pane, a review's and the curator's nowhere. Side jobs without a loop
   (titles, summaries, the approval judge) call `Provider::complete`, which does its own tries, silently, up
   to the same limit.
 - **Stop.** The token is checked before each check, and each check is raced against Stop with `biased`
@@ -492,7 +500,7 @@ Data folder (`%APPDATA%\athena`, or `ATHENA_HOME`):
 | `generation-stats.json` | `athena_core` `usage.rs` (tokens/s per session) |
 | `branches.json` | `athena_core` `branch.rs` (child → parent session) |
 | `thread-agents/<session>.json` | `athena_runtime` `agents.rs`: the agent a thread was started with, as it was then; copied to a branch, deleted with the thread |
-| `subagents/<session>/<call>.<task>.json` | `athena_runtime` `subagent_log.rs`: what each `delegate_task` child did (`SubagentLog`: the newest 200 steps, 256 KB; long tool output cut), written when it starts, every 3 s and when it ends; deleted with the thread, or with the calls a retry or an edited message cuts away; a branch copies those of the calls it keeps. `models.txt` beside them: the models the thread's `delegate_task` names (CP11.23), and `agents.txt`: the agents (CP11.26); both are copied to every branch and no cut removes them |
+| `subagents/<session>/<call>.<task>.json` | `athena_runtime` `subagent_log.rs`: what each `delegate_task` child did (`SubagentLog`: the newest 200 steps, 256 KB; long tool output cut), written when it starts, every 3 s and when it ends; deleted with the thread, or with the calls a retry or an edited message cuts away; a branch copies those of the calls it keeps. `models.txt` beside them: the models the thread's `delegate_task` names (CP11.23), `agents.txt`: the agents (CP11.26), and `titles.txt`: that its `delegate_task` takes titles (CP12.1); they are copied to every branch and no cut removes them |
 | `processes/<session>/<process>.json` | `athena_tools` `process_records.rs`: a background command as a window shows it (`ProcessSnapshot`: command, folder, the newest 8 KB of output with secrets masked, state), written when it starts, at most once a second while it prints and when it ends; one still `running` in a file that no live process backs reads as ended with Athena; deleted with the thread, or with the calls a retry or an edited message cuts away; a branch copies the ended ones of the calls it keeps. Written for the app only (the editor agent keeps none) |
 | `background/<session>/<job>.running`, `<job>.json` | `athena_tools` `background_results.rs`: a background job that runs (held open by its process), and what one that ended came to (`FinishedJob`), until the agent is told; removed once the turn that told it is saved (one whose end the agent read itself with `process_manage` stays, for a cut that drops that reading); deleted with the thread, or with the calls a retry or an edited message cuts away |
 | `imports.json` | `athena_core` `import/record.rs`: the threads imported from other apps (source, their id, the thread here, when, the folder it ran in); a file that does not parse is never overwritten and refuses an import |

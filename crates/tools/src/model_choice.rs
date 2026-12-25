@@ -59,6 +59,8 @@ impl ModelPick {
 /// otherwise.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModelTask {
+    /// What the call names it (`asker::given_title`); may be empty.
+    pub title: String,
     pub goal: String,
     pub pick: ModelPick,
     /// The agent it runs as (CP11.26), when the call names one.

@@ -213,6 +213,9 @@ impl Checks<'_> {
                             s.as_str(),
                             "threads"
                                 | "timeline-list"
+                                // A subagent's timeline and the list of them (CP12.1).
+                                | "subagent-area"
+                                | "subagents-rows"
                                 | "ask-body"
                                 | "diff-list"
                                 | "diff-code"
@@ -449,6 +452,7 @@ mod tests {
             text_color: None,
             border: None,
             text_width: None,
+            text: None,
             hovered: false,
             focused: None,
             disabled: false,

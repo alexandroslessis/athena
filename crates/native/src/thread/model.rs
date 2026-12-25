@@ -63,11 +63,12 @@ use editing::Editing;
 use serde_json::Value;
 use tokio::sync::mpsc;
 
+use super::delegations::Subagents;
 use super::data::{Attachment, FileChip, HistoryItem, HistoryPage, PAGE};
 use super::find::{FindState, Painted};
 use super::header_data::{Exported, GitState, HeaderInfo};
 use super::retry::RequestRetry;
-use super::tools::{ChangedFile, Detail, Status, ToolCard, changed_files};
+use super::tools::{ChangedFile, Status, ToolCard, changed_files};
 use super::work::{Footer, ToolEntry, Usage, WorkGroup};
 use crate::model::Backend;
 use crate::model::backend::CompletionScope;
@@ -78,7 +79,7 @@ mod processes;
 mod subagents;
 
 pub use processes::JobCard;
-pub use subagents::PendingEdit;
+pub use subagents::{MESSAGE_HINT, PendingEdit, SUBAGENT_ROW};
 
 /// A row's markdown: text from history, or the `TextViewState` a turn streamed into.
 #[derive(Clone)]
@@ -499,6 +500,10 @@ pub struct ThreadModel {
     /// those that ended meanwhile: a list read before that does not bring them back.
     children: Vec<BackgroundChild>,
     children_ended: HashSet<String>,
+    /// All the thread's subagents, with what each did (CP12.1, `delegations.rs`);
+    /// `delegations_generation` drops a list that arrives after a newer one was asked for.
+    subagents: Subagents,
+    delegations_generation: u64,
     /// The jump to a background job's card not loaded yet.
     seek: Option<processes::Seek>,
     placing: Option<processes::Placing>,
@@ -636,9 +641,15 @@ pub enum ThreadEvent {
     /// Another branch was checked out from the thread details, or the files of a turn were put
     /// back: the folder's files changed (the right panel's diff and file tree read again).
     CheckoutChanged,
-    /// A subagent's card was clicked to answer its request (this prompt id): the composer's panel
-    /// goes to it.
+    /// "Waiting for you" was clicked to answer a subagent's request (this prompt id): the
+    /// composer's panel goes to it.
     ShowAsk(String),
+    /// Which subagents there are, what the line of one says or what the right panel shows of the
+    /// one it is on changed (CP12.1).
+    Subagents,
+    /// The subagent whose timeline is on screen did something: only its timeline is drawn again
+    /// (about ten times a second while it writes).
+    SubagentSteps,
     /// The turn of an edited message ended before its prompt was stored, and the core put the
     /// thread back: the message's editor is open again (CP11.17).
     EditGivenBack,
@@ -711,6 +722,8 @@ impl ThreadModel {
             stopping: Default::default(),
             children: Vec::new(),
             children_ended: Default::default(),
+            subagents: Subagents::default(),
+            delegations_generation: 0,
             seek: None,
             placing: None,
         };
@@ -1084,13 +1097,6 @@ impl ThreadModel {
         if matches!(row.kind, RowKind::Reasoning { open: false, .. }) {
             return true;
         }
-        // The open cards of its subagents draw markdown too.
-        if let RowKind::Work(group) = &row.kind {
-            return group
-                .entries
-                .iter()
-                .all(|entry| entry.runs.iter().all(|run| run.parsed(cx)));
-        }
         if row.stored_text().is_none_or(|t| t.trim().is_empty()) {
             return true;
         }
@@ -1275,7 +1281,8 @@ impl ThreadModel {
                 // The store changed under the turn (a compaction renumbers rows): the index too.
                 self.read_index(cx);
                 self.read_skills(cx);
-                self.read_runs(cx);
+                self.take_in_runs(cx);
+                self.read_delegations(cx);
                 self.bind_processes(cx);
                 self.read_processes(cx);
                 self.refresh_find(cx);
@@ -1289,10 +1296,11 @@ impl ThreadModel {
         if load == Load::First && !self.ended_seen && self.backend.is_running(&self.session) {
             self.resume_running(cx);
         }
-        self.read_runs(cx);
         // After `resume_running`, which builds its cards again.
+        self.take_in_runs(cx);
         self.bind_processes(cx);
         if load == Load::First {
+            self.read_delegations(cx);
             self.read_processes(cx);
             self.read_children(cx);
         }
@@ -1514,12 +1522,14 @@ impl ThreadModel {
     }
 
     /// A selection started in the card `entry`. While a turn runs the list stops following the
-    /// newest row, so that the text does not move away under the pointer; so does the subagent's
-    /// card the entry is in.
+    /// newest row, so that the text does not move away under the pointer; the timeline of a
+    /// subagent does the same for a card of its own.
     pub fn selection_started(&mut self, entry: u64, cx: &mut Context<Self>) {
+        if self.with_nested(entry, cx, |_| {}) {
+            return;
+        }
         if self.live.is_some() {
             self.scroller.update(cx, |list, cx| list.pause_following(cx));
-            self.hold_card_of(entry);
         }
     }
 
@@ -1577,6 +1587,9 @@ impl ThreadModel {
     /// Everything the call `entry` of the group row `key` shows when open, as plain text (what
     /// "Copy all" on its card copies, CP11.10).
     pub fn entry_text(&self, key: u64, entry: u64) -> Option<String> {
+        if key == SUBAGENT_ROW {
+            return Some(self.nested(entry)?.card.plain_text());
+        }
         let RowKind::Work(group) = &self.rows[self.index_of(key)?].kind else {
             return None;
         };
@@ -1602,20 +1615,15 @@ impl ThreadModel {
 
     /// Opens or closes one call's card (its output is parsed as it opens).
     pub fn toggle_entry(&mut self, key: u64, entry: u64, cx: &mut Context<Self>) {
+        if key == SUBAGENT_ROW {
+            self.with_nested(entry, cx, ToolEntry::toggle);
+            return;
+        }
         if let Some((ix, row)) = self.row_mut(key)
             && let RowKind::Work(group) = &mut row.kind
             && let Some(e) = group.entry_mut(entry)
         {
-            if e.shown_open() {
-                // Closing: a running command's card, open on its live output, stays closed
-                // while it runs.
-                e.open = false;
-                e.closed_live = true;
-            } else {
-                e.open = true;
-                e.card.prepare_open();
-            }
-            self.hold_card_of(entry);
+            e.toggle();
             self.toggled(ix, cx);
             cx.notify();
         }
@@ -1645,33 +1653,17 @@ impl ThreadModel {
         }
     }
 
-    /// Opens every group, card and subagent task (stories, tests): what a person would see
-    /// after clicking through.
+    /// Opens every group and card (stories, tests): what a person would see after clicking
+    /// through.
     pub fn expand_all(&mut self, cx: &mut Context<Self>) {
-        let mut key = self.next_key;
-        let mut unread = Vec::new();
         for row in &mut self.rows {
             if let RowKind::Work(group) = &mut row.kind {
                 group.open = true;
                 for entry in &mut group.entries {
                     entry.open = true;
                     entry.card.prepare_open();
-                    let Detail::Delegate(tasks) = &entry.card.detail else {
-                        continue;
-                    };
-                    for (i, (task, run)) in tasks.iter().zip(&mut entry.runs).enumerate() {
-                        run.open = true;
-                        run.fit(task, &mut key, cx);
-                        if run.want() {
-                            unread.push((entry.key, i));
-                        }
-                    }
                 }
             }
-        }
-        self.next_key = key;
-        for (entry, task) in unread {
-            self.read_run(entry, task, cx);
         }
         self.scroller.update(cx, |list, cx| list.remeasure(cx));
         cx.notify();
@@ -2086,9 +2078,10 @@ impl ThreadModel {
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                // The dropped turn's skills went with it.
+                // The dropped turn's skills and subagents went with it.
                 if done.is_ok() {
                     this.read_skills(cx);
+                    this.read_delegations(cx);
                 }
                 // On success `retrying` ends when the new turn starts (`TurnStarted`).
                 if let Err(why) = done {
@@ -2100,7 +2093,8 @@ impl ThreadModel {
                         this.rows.splice(ix + 1..ix + 1, removed);
                         this.scroller
                             .update(cx, |list, cx| list.splice(ix + 1..ix + 1, count, cx));
-                        // What became of their background commands meanwhile.
+                        // What became of their subagents and background commands meanwhile.
+                        this.take_in_runs(cx);
                         this.bind_processes(cx);
                     }
                     this.push(
@@ -3113,11 +3107,14 @@ impl ThreadModel {
             return;
         }
         let before = self.activity_row();
-        let asking = self.asking_rows();
+        let waiting = self.waiting.len();
         self.apply_event(event, now_ms, cx);
         self.sync_wait(now_ms);
         self.activity_moved(before, cx);
-        self.asking_moved(asking, cx);
+        if self.waiting.len() != waiting {
+            // One of them may wait for the user now, or no more.
+            cx.emit(ThreadEvent::Subagents);
+        }
     }
 
     fn apply_event(&mut self, event: &CoreEvent, now_ms: i64, cx: &mut Context<Self>) {
@@ -3278,7 +3275,6 @@ impl ThreadModel {
                     self.renamed_call(tool_id, subagents::has_none_yet);
                 }
                 if let Some((ix, entry)) = self.entry_of(tool_id) {
-                    let mut key = self.next_key;
                     let mut unbound = false;
                     self.with_entry(ix, entry, |e| {
                         e.card.finish(text, *is_error);
@@ -3287,9 +3283,8 @@ impl ThreadModel {
                         if e.open {
                             e.card.prepare_open();
                         }
-                        subagents::end_runs(e, now_ms, &mut key, cx);
                     });
-                    self.next_key = key;
+                    self.end_runs(entry, now_ms, cx);
                     // News of its process that came before the call did.
                     if unbound {
                         self.bind_processes(cx);
@@ -3403,19 +3398,18 @@ impl ThreadModel {
                     .as_ref()
                     .map(|live| live.tools.iter().map(|(c, k)| (c.clone(), *k)).collect())
                     .unwrap_or_default();
-                let mut next = self.next_key;
                 for (call, key) in tools {
                     if let Some(ix) = self.index_of(key)
                         && let RowKind::Work(group) = &mut self.rows[ix].kind
                         && let Some(entry) = group.entries.iter_mut().rfind(|e| e.call_id == call)
                     {
                         entry.card.interrupt();
+                        let entry = entry.key;
                         // Its subagents went with it.
-                        subagents::end_runs(entry, now_ms, &mut next, cx);
+                        self.end_runs(entry, now_ms, cx);
                         self.remeasure(ix, cx);
                     }
                 }
-                self.next_key = next;
                 // The turn's footer (a turn read back from the store has its own; a `/compact`
                 // has nothing to report: no reply, no files).
                 if !partial && !end.compaction {
@@ -3623,6 +3617,7 @@ impl ThreadModel {
     ) {
         let mut entry = ToolEntry::new(self.key(), call_id, ToolCard::started(name, args));
         entry.started_ms = Some(now_ms);
+        let entry_key = entry.key;
         let live = self.live.get_or_insert_with(LiveTurn::partial);
         let extend = live.work;
         // Notices about untrusted content after the group do not end its run.
@@ -3654,6 +3649,7 @@ impl ThreadModel {
         let live = self.live.get_or_insert_with(LiveTurn::partial);
         live.text = None;
         live.tools.insert(call_id.to_string(), row_key);
+        self.delegated(entry_key, cx);
     }
 
     /// The row index and the entry key of the live call `call_id`.

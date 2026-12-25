@@ -65,7 +65,7 @@ use rmcp::model::{
 };
 use serde_json::{Value, json};
 
-pub use asker::Asker;
+pub use asker::{Asker, given_title, title_or_goal};
 pub use bundles::{Bundle, bundle_loaded, describe_bundle_invocation};
 pub use clarify::{
     ClarifyAnswer, ClarifyOutcome, ClarifyQuestion, ClarifyRequest, ClarifyResponse,

@@ -183,7 +183,7 @@ mod tests {
         ("skill_manage", 1_500),
         ("session_search", 1_750),
         ("memory", 1_850),
-        ("delegate_task", 1_750),
+        ("delegate_task", 1_850),
     ];
 
     /// The pointer every shortened schema ends with: a few words of frozen prompt text.
@@ -211,9 +211,9 @@ mod tests {
         // which the approval drawer's one-line note comes from; CP11.23: 28.2 KB, `model` and
         // `effort` of a `delegate_task` task. The models themselves are added per thread;
         // CP11.25: 28.6 KB, `background` of `delegate_task` and what `notify` brings; CP11.26:
-        // 28.65 KB, `agent` of a task).
+        // 28.65 KB, `agent` of a task; CP12.1: 28.8 KB, its `title`).
         let total: usize = tool_names().map(|name| serialised(name).len()).sum();
-        assert!(total <= 28_700, "the tools block is {total} bytes");
+        assert!(total <= 28_850, "the tools block is {total} bytes");
     }
 
     #[test]
@@ -233,7 +233,7 @@ mod tests {
     /// and the `anyOf` shapes are what they were before CP11.1 (`tests/fixtures/tool_shapes.json`
     /// is the old schemas with every description removed, and what was added on purpose since:
     /// CP11.23's `model` and `effort` of a `delegate_task` task, CP11.25's `background`, CP11.26's
-    /// `agent` of a task), so calls,
+    /// `agent` of a task, CP12.1's `title`), so calls,
     /// staging records, ACP and the review's contracts keep working.
     #[test]
     fn the_shortened_schemas_keep_every_name_type_required_and_enum() {
@@ -321,7 +321,7 @@ mod tests {
             ("skill_manage", 12),
             ("session_search", 11),
             ("memory", 8),
-            ("delegate_task", 7),
+            ("delegate_task", 8),
         ];
         for (name, count) in golden_old_described {
             let described = serialised(name).matches("\"description\":").count() - 1;

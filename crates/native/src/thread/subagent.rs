@@ -1,15 +1,16 @@
-//! What the card of one subagent holds (CP11.21): the log of what it did ([`SubagentLog`], the same
-//! the core keeps), whether that log is known, what is open, and, while the card is open, the rows
-//! its timeline is drawn from. The model feeds it (`model/subagents.rs`), `subagent_view.rs` draws
-//! it; the head's own facts (goal, model, state, counts) are the call's `tools::Subtask`.
+//! What is known of one subagent (CP11.21): the log of what it did ([`SubagentLog`], the same the
+//! core keeps), whether that log is known, and, while its timeline is on screen, the rows that is
+//! drawn from. The thread's model has one for each (`delegations.rs`, since CP12.1) and feeds it
+//! (`model/subagents.rs`); `subagent_view.rs` draws it in the right panel. What its line says
+//! (title, model, state, counts) is its `tools::Subtask`.
 //!
 //! - **One log, two ways in.** A subagent whose start was seen is followed from nothing; for any
 //!   other (the thread was opened meanwhile, or long after) the log is read, and what arrives
 //!   during the reading waits and is applied to it. A batch is taken once and in its turn
 //!   (`SubagentLog::apply`); a gap means reading again. After the end nothing changes.
-//! - **A closed card costs its log.** Rows (parsed markdown, tool cards) are made when the card
-//!   opens and go when it closes. While it is open a batch touches the rows of the steps it
-//!   names: text is appended to the row's own markdown, a tool's output to its card.
+//! - **One that is not on screen costs its log.** Rows (parsed markdown, tool cards) are made when
+//!   its timeline opens and go when it closes. While it is open a batch touches the rows of the
+//!   steps it names: text is appended to the row's own markdown, a tool's output to its card.
 //! - **Bounded.** The newest [`SHOWN`] steps are rows; the rest of the log is one click away.
 //!   While the reader has scrolled up, no row above them is taken away.
 //!
@@ -27,8 +28,8 @@ use gpui_kit::{
     base::text::TextViewState, component::input::InputState,
 };
 
-use super::model::{Body, ThreadModel};
-use super::tools::{Status, Subtask, ToolCard};
+use super::model::ThreadModel;
+use super::tools::{self, Status, Subtask, ToolCard};
 use super::work::ToolEntry;
 
 /// How many of the newest steps are drawn until the user asks for the earlier ones.
@@ -37,7 +38,7 @@ pub const SHOWN: u64 = 30;
 /// Whether the log here is the subagent's.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Known {
-    /// Not read yet (a card nobody opened).
+    /// Not read yet (one nobody opened).
     #[default]
     No,
     Reading,
@@ -172,7 +173,7 @@ impl ChildRow {
     }
 }
 
-/// A subagent's card.
+/// What is known of a subagent.
 #[derive(Default)]
 pub struct ChildRun {
     pub log: SubagentLog,
@@ -185,10 +186,8 @@ pub struct ChildRun {
     /// What it answered, parsed: the last row, when [`Self::last_word`] has one. An error is not
     /// markdown and is drawn as it is.
     answer: Option<(String, Entity<TextViewState>)>,
-    /// The user opened the card (it stays open when the subagent ends).
-    pub open: bool,
-    /// The user closed it while it ran.
-    pub closed_live: bool,
+    /// The user unfolded its task.
+    pub task_open: bool,
     /// The user asked for the steps before the newest [`SHOWN`].
     pub all: bool,
     /// The reader is not at the end: the timeline does not follow it. Shared with the area's
@@ -204,7 +203,7 @@ pub struct ChildRun {
     pub stopping: bool,
 }
 
-/// How a card's head says it ended.
+/// How its line says it ended.
 pub fn state_of(task: &Subtask) -> SubagentState {
     match task.status {
         Status::Running => SubagentState::Running,
@@ -228,12 +227,6 @@ impl ChildRun {
         self.known
     }
 
-    /// Whether the card is drawn open: the user opened it, or its subagent runs (until the user
-    /// closes it), as a running command's.
-    pub fn shown(&self, task: &Subtask) -> bool {
-        self.open || (task.status == Status::Running && !self.closed_live)
-    }
-
     /// The subagent starts, and everything it does will be told.
     pub fn begin(&mut self, call: &str, index: usize, task: &Subtask, now_ms: i64) {
         self.waiting.clear();
@@ -243,6 +236,7 @@ impl ChildRun {
             index,
             id: task.id.clone().unwrap_or_default(),
             goal: task.goal.clone(),
+            title: task.title.clone(),
             model: task.model.clone(),
             effort: Some(task.effort.clone()).filter(|e| !e.is_empty()),
             background: task.background,
@@ -258,6 +252,13 @@ impl ChildRun {
             self.known = Known::Reading;
         }
         unread
+    }
+
+    /// Its end was missed: what is known of it may not be all there is.
+    pub fn read_again(&mut self) {
+        if self.known == Known::Whole {
+            self.known = Known::No;
+        }
     }
 
     /// A batch of what the subagent did.
@@ -322,7 +323,7 @@ impl ChildRun {
         self.log.finish(state, summary, now_ms.max(0) as u64);
     }
 
-    /// The subagent ended, as its card's head says it did. Returns whether that is news.
+    /// The subagent ended, as its line says it did. Returns whether that is news.
     pub fn end(&mut self, task: &Subtask, now_ms: i64, cx: &Context<ThreadModel>) -> bool {
         let state = state_of(task);
         let known = self.known == Known::Whole;
@@ -336,37 +337,37 @@ impl ChildRun {
         }
         self.stopping = false;
         self.sent.clear();
-        // What is being written to it is not thrown away with the card.
+        // What is being written to it is not thrown away.
         let written = self
             .message
             .as_ref()
             .is_some_and(|field| !field.input.read(cx).value().trim().is_empty());
-        if written && (self.open || !self.closed_live) {
-            self.open = true;
-            self.not_taken = true;
-        } else {
+        self.not_taken = written;
+        if !written {
             self.message = None;
-            self.not_taken = false;
         }
         true
     }
 
-    /// Whether the core's news of the subagent still changes its card: it runs, or is one of the
+    /// Whether the core's news of the subagent still changes anything: it runs, or is one of the
     /// background whose log, which says whether it does, is not read yet.
     pub fn listens(&self, task: &Subtask) -> bool {
         task.status == Status::Running || (task.background && self.known != Known::Whole)
     }
 
-    /// Gives the head what only the log knows: a thread opened in the middle of the subagent's
+    /// Gives the line what only the log knows: a thread opened in the middle of the subagent's
     /// run, or whose turn was stopped before the call had a result (`resultless`), and whether a
-    /// background one still runs.
-    pub fn tell(&self, task: &mut Subtask, resultless: bool) {
+    /// background one, or one of the turn that runs now (`live`), still runs.
+    pub fn tell(&self, task: &mut Subtask, resultless: bool, live: bool) {
         if self.known != Known::Whole {
             return;
         }
         let log = &self.log;
         if task.goal.is_empty() {
             task.goal.clone_from(&log.goal);
+        }
+        if task.title.is_empty() {
+            task.title.clone_from(&log.title);
         }
         if task.model.is_empty() {
             task.model.clone_from(&log.model);
@@ -376,7 +377,7 @@ impl ChildRun {
         }
         task.count = task.count.max(log.tools as usize);
         task.background |= log.background;
-        if task.background && log.is_running() {
+        if (task.background || (resultless && live)) && log.is_running() {
             task.status = Status::Running;
             task.stopped = false;
         }
@@ -406,14 +407,16 @@ impl ChildRun {
         }
     }
 
-    /// Makes the rows of an open card, or lets go of a closed one's. `key` hands out row keys.
+    /// Its timeline left the screen: its rows go, and it is at its end when it comes back.
+    pub fn release(&mut self) {
+        self.rows.clear();
+        self.answer = None;
+        self.all = false;
+        self.away.store(false, Ordering::Relaxed);
+    }
+
+    /// Makes the rows of the subagent whose timeline is on screen. `key` hands out row keys.
     pub fn fit(&mut self, task: &Subtask, key: &mut u64, cx: &mut Context<ThreadModel>) {
-        if !self.shown(task) {
-            self.rows.clear();
-            self.answer = None;
-            self.away.store(false, Ordering::Relaxed);
-            return;
-        }
         let from = self.first_shown();
         let have = self.rows.first().map_or(self.log.next(), |row| row.number);
         let earlier: Vec<ChildRow> = (from..have)
@@ -555,22 +558,6 @@ impl ChildRun {
         (first.saturating_sub(self.log.first), self.log.first)
     }
 
-    /// Whether every text of the rows has been parsed (the card's height is its real one).
-    pub fn parsed(&self, cx: &gpui_kit::App) -> bool {
-        let drawn = |state: &Entity<TextViewState>| !Body::Live(state.clone()).text(cx).is_empty();
-        let rows = self.rows.iter().all(|row| match &row.kind {
-            ChildKind::Text { state, len }
-            | ChildKind::Thinking {
-                state: Some(state),
-                len,
-                open: true,
-                ..
-            } => *len == 0 || drawn(state),
-            _ => true,
-        });
-        rows && self.answer().is_none_or(drawn)
-    }
-
     /// The last row: what the subagent answered, unless its last words are just that.
     pub fn last_word<'a>(&self, task: &'a Subtask) -> Option<&'a str> {
         if let Some(why) = task.why() {
@@ -590,10 +577,26 @@ impl ChildRun {
         (said != Some(true)).then_some(summary)
     }
 
-    /// The whole card as plain text ("Copy all"): the goal, what the subagent wrote, was told and
+    /// Its first words, for the line of one that runs or has ended: what it answered, else the last
+    /// thing it wrote.
+    pub fn preview(&self, task: &Subtask) -> Option<String> {
+        let said = || {
+            self.log.steps.iter().rev().find_map(|step| match step {
+                Step::Text { text } if !text.trim().is_empty() => Some(text.as_str()),
+                _ => None,
+            })
+        };
+        let text = match task.summary.trim() {
+            "" => said()?,
+            summary => summary,
+        };
+        text.lines().map(tools::unmarked).find(|line| !line.is_empty())
+    }
+
+    /// The whole of it as plain text ("Copy all"): its task, what the subagent wrote, was told and
     /// ran, and its answer. Not its thinking, which is folded and has a Copy of its own.
     pub fn plain_text(&self, task: &Subtask) -> String {
-        let mut parts = vec![task.goal.trim().to_string()];
+        let mut parts = vec![task.goal.trim().to_string(), task.context.clone()];
         if self.log.steps.is_empty() {
             let tools = task.tools.iter();
             parts.extend(tools.map(|t| format!("{}  {}", t.name, t.preview).trim().to_string()));
@@ -721,7 +724,7 @@ mod tests {
         ended.finish(SubagentState::Completed, "It is in parse.rs".into(), 4_500);
         run.arrived(Some(ended));
         let mut task = Subtask::new("Find it");
-        run.tell(&mut task, false);
+        run.tell(&mut task, false, false);
         assert_eq!(
             (task.status, task.model.as_str(), task.count, task.duration_s),
             (Status::Done, "m", 3, Some(3.5))
@@ -730,13 +733,34 @@ mod tests {
         // The turn was stopped after this one had ended: its card said "stopped" till now.
         let mut stopped = Subtask::new("Find it");
         stopped.stop();
-        run.tell(&mut stopped, true);
+        run.tell(&mut stopped, true, false);
         assert_eq!((stopped.status, stopped.stopped), (Status::Done, false));
         // A result's own word stands.
         let mut failed = Subtask::new("Find it");
         failed.end("failed");
-        run.tell(&mut failed, false);
+        run.tell(&mut failed, false, false);
         assert_eq!(failed.status, Status::Failed);
+        // Stored without a result while its turn runs: its log says that it runs too.
+        let mut run = ChildRun::default();
+        run.want();
+        run.arrived(Some(log(4, "Looking")));
+        let mut unfinished = Subtask::new("Find it");
+        unfinished.stop();
+        run.tell(&mut unfinished, true, true);
+        assert_eq!((unfinished.status, unfinished.stopped), (Status::Running, false));
+    }
+
+    #[test]
+    fn a_line_starts_with_the_answer_without_its_marks() {
+        let mut run = ChildRun::default();
+        run.begin("c", 0, &Subtask::new("go"), 0);
+        let mut task = Subtask::new("go");
+        assert_eq!(run.preview(&task), None);
+        run.take(&steps(1, vec![(0, text("\n## Looking *around*\nmore"))]));
+        assert_eq!(run.preview(&task).as_deref(), Some("Looking around"));
+        task.end("completed");
+        task.summary = "- **Found** it in `parse.rs`.\n- And more".into();
+        assert_eq!(run.preview(&task).as_deref(), Some("Found it in parse.rs."));
     }
 
     #[test]
@@ -766,7 +790,7 @@ mod tests {
     }
 
     #[test]
-    fn a_card_copies_what_it_shows() {
+    fn what_is_copied_is_what_it_shows() {
         let mut run = ChildRun::default();
         run.begin("c", 0, &Subtask::new("go"), 0);
         run.take(&steps(

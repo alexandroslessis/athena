@@ -255,7 +255,7 @@ fn a_thread_opened_during_the_wait_shows_the_row() {
 }
 
 #[core::prelude::v1::test]
-fn a_subagents_retry_is_a_line_under_its_card() {
+fn a_subagents_retry_is_said_on_its_line() {
     let mut rig = rig("s", Some(Vec::new()), PAGE);
     asked(&mut rig);
     rig.emit(CoreEvent::ToolStarted {
@@ -283,21 +283,15 @@ fn a_subagents_retry_is_a_line_under_its_card() {
             .dump()
             .entries
             .iter()
-            .filter_map(|e| {
-                e.path
-                    .last()
-                    .filter(|n| n.starts_with("subtask-retry:"))
-                    .cloned()
-            })
+            .filter(|e| e.path.last().is_some_and(|n| n.starts_with("subtask-preview:")))
+            .filter_map(|e| e.text.clone())
             .collect::<Vec<_>>()
     };
     let waits = line(&mut rig);
-    assert_eq!(waits.len(), 1);
+    assert_eq!(waits.len(), 1, "of the one, not of the other");
+    assert!(waits[0].starts_with("busy \u{b7} "), "{waits:?}");
     // No row and no buttons of its own: the turn's own request did not fail.
     assert!(rig.layout().get("request-retry").is_err());
-    // A closed card has it too.
-    rig.click(&waits[0].replace("subtask-retry", "subtask-head"));
-    assert_eq!(line(&mut rig), waits);
     rig.emit(child(
         "subagent.retry",
         json!({"tool_call_id": "d", "subagent_id": "b", "task_index": 1, "state": "over"}),

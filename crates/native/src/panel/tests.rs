@@ -892,6 +892,35 @@ fn the_strip_offers_diff_and_files_only() {
     assert!(rig.layout().get("diff-panel").is_ok());
 }
 
+/// The command and the tab are there once the thread has had a subagent (CP12.1), and the panel does
+/// not open by itself for it.
+#[core::prelude::v1::test]
+fn show_subagents_works_in_a_thread_that_has_had_one() {
+    let mut rig = rig(MEDIUM, &[]);
+    rig.toggle_panel();
+    rig.dispatch(crate::keymap::ShowSubagents);
+    assert!(!rig.state(|s| s.right_panel.open), "this thread has had none");
+    rig.backend.emit(CoreEvent::ToolStarted {
+        session_id: "t1".into(),
+        tool_id: "d".into(),
+        name: "delegate_task".into(),
+        args: serde_json::json!({"goal": "Find the reader"}),
+    });
+    rig.settle();
+    assert!(!rig.state(|s| s.right_panel.open));
+    rig.dispatch(crate::keymap::ShowSubagents);
+    assert!(rig.state(|s| s.right_panel.open));
+    let l = rig.layout();
+    l.check()
+        .inside("subagents-list", "right-panel")
+        .same_row("panel-tab-files", "panel-tab-subagents")
+        .inside("panel-tab-subagents", "panel-tabs")
+        .assert();
+    // As "Show changes" does: again, and it closes.
+    rig.dispatch(crate::keymap::ShowSubagents);
+    assert!(!rig.state(|s| s.right_panel.open));
+}
+
 // --- big diffs ----------------------------------------------------------------------------------------------
 
 #[core::prelude::v1::test]

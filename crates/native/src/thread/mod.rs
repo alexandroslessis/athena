@@ -13,8 +13,9 @@
 //! folded and Retry on each prompt ([`view`], [`model`]). CP10.7: find in the thread ([`find`]:
 //! `Ctrl+F`, the core's search over the whole conversation, the matches highlighted). CP11.10: every
 //! row starts on one left edge ([`edge`]). CP11.14: a failed request that is tried again shows
-//! under the newest row ([`retry`]). CP11.21: each subagent of a `delegate_task` call is a card
-//! with its own timeline ([`subagent`], [`subagent_view`]). CP11.25: where the agent is told that
+//! under the newest row ([`retry`]). CP11.21, CP12.1: the subagents of the thread ([`delegations`],
+//! [`subagent`]), a line each ([`subagent_row`]), and one's timeline in the right panel
+//! ([`subagent_view`]). CP11.25: where the agent is told that
 //! background work ended there is a line ([`background_line`]).
 
 use gpui_kit::Action;
@@ -28,6 +29,7 @@ pub mod cards;
 pub mod change_kinds;
 pub mod composer;
 pub mod data;
+pub mod delegations;
 pub mod details;
 pub mod details_tip;
 pub mod diff;
@@ -47,6 +49,7 @@ pub mod retry;
 pub mod scroller;
 pub mod skill_chip;
 pub mod subagent;
+pub mod subagent_row;
 pub mod subagent_view;
 #[cfg(test)]
 mod tests;
@@ -76,6 +79,17 @@ pub struct OpenFileInPanel {
 #[action(namespace = thread, no_json)]
 pub struct OpenDiffTab {
     pub path: Option<String>,
+}
+
+/// Show a subagent in the right panel (CP12.1): a click on its line, on the strip above the composer
+/// or on the line that says it has ended. It is subagent `index` of the call `call`; `delegation`
+/// says which call of that id ([`delegations::ChildId`]), when it is known.
+#[derive(Action, Clone, Debug, PartialEq, Eq, Deserialize)]
+#[action(namespace = thread, no_json)]
+pub struct OpenSubagent {
+    pub call: String,
+    pub index: usize,
+    pub delegation: Option<u64>,
 }
 
 /// Show a skill's text in the right panel: a click on its chip, in the composer or in a message. A

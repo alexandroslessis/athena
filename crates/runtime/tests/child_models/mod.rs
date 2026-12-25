@@ -708,3 +708,75 @@ async fn two_delegations_at_once_are_asked_about_and_answered_apart() {
     assert_eq!(cheap.len(), 1);
     assert_eq!(first_words(&cheap[0].body), "yes");
 }
+
+/// CP12.1: a task's title goes to the panel, the events and the log, and never to the subagent.
+#[tokio::test]
+async fn a_title_names_the_subagent_to_the_user() {
+    let rig = Rig::new(
+        json!([
+            {"goal": "Read every test of the parser", "title": " Parser\n tests ", "model": "cheap/small"},
+            {"goal": "think", "model": "smart/big"},
+        ]),
+        as_filled,
+    )
+    .await;
+    let events = rig.go().await;
+    let asked = rig.asked();
+    let titles: Vec<&str> = asked[0].tasks.iter().map(|t| t.title.as_str()).collect();
+    assert_eq!(titles, ["Parser tests", ""]);
+    let mut told: Vec<Value> = events
+        .iter()
+        .filter_map(|e| match e {
+            RuntimeEvent::Agent(AgentEvent::Subagent { payload, .. }) => Some(json!([
+                payload["task_index"],
+                payload.get("title")
+            ])),
+            _ => None,
+        })
+        .collect();
+    told.sort_by_key(|t| t[0].as_u64());
+    told.dedup();
+    assert_eq!(told, [json!([0, "Parser tests"]), json!([1, null])]);
+    let log = |index| {
+        athena_runtime::subagent_log::read(rig.h.data.path(), &rig.session, "d1", index).unwrap()
+    };
+    assert_eq!((log(0).title.as_str(), log(1).title.as_str()), ("Parser tests", ""));
+    let sent = rig.cheap.got.lock()[0].body.to_string();
+    assert!(!sent.contains("Parser tests"), "{sent}");
+}
+
+/// Rule 6: a thread from before titles sends the tool as it always did, after a restart too, and
+/// so does a branch of it.
+#[tokio::test]
+async fn only_a_thread_started_since_has_titles() {
+    let rig = Rig::replying(vec![text_reply("one"), text_reply("two")], as_filled).await;
+    let titled = |tool: &Value| {
+        let at = "/properties/tasks/items/properties";
+        let task = tool.pointer(at).and_then(Value::as_object).unwrap();
+        let names: Vec<String> = task.keys().cloned().collect();
+        assert!(names.ends_with(&["goal", "context", "agent", "model", "effort"].map(String::from)));
+        names[0] == "title"
+    };
+    let old = session_in(&rig.h);
+    let mark = |session: &str| {
+        let folder = rig.h.data.path().join("subagents").join(session);
+        folder.join("titles.txt")
+    };
+    std::fs::remove_file(mark(&old)).unwrap();
+    let runtime = runtime_in(rig.h.data.path());
+    runtime.set_model_host(rig.host.clone());
+    for (session, has) in [(&rig.session, true), (&old, false)] {
+        run_turn_on(&runtime, &rig.h, session, "go").await;
+        let request = rig.h.requests.lock().last().unwrap().clone();
+        let tools = request["tools"].as_array().unwrap();
+        let sent = tools.iter().find(|t| t["function"]["name"] == "delegate_task").unwrap();
+        assert_eq!(titled(&sent["function"]["parameters"]), has);
+        // The context breakdown counts what is sent.
+        let (builtin, _) = runtime.session_tool_definitions(session);
+        let counted = builtin.iter().find(|t| t["name"] == "delegate_task").unwrap();
+        assert_eq!(counted["parameters"], sent["function"]["parameters"]);
+        let branch = session_in(&rig.h);
+        runtime.copy_agent_list(session, &branch).unwrap();
+        assert_eq!(mark(&branch).exists(), has);
+    }
+}

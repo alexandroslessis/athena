@@ -173,6 +173,9 @@ pub struct SubagentLog {
     pub index: usize,
     pub id: String,
     pub goal: String,
+    /// What the call named it (CP12.1); empty when it gave no name, or in a log from before.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub title: String,
     pub model: String,
     /// The effort it was given, by the picker's name (`high`); none: the provider's default.
     #[serde(skip_serializing_if = "Option::is_none")]

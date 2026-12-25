@@ -1,4 +1,4 @@
-//! Background subagents in the thread (CP11.25): a card that goes on after its call and its turn,
+//! Background subagents in the thread (CP11.25): one that goes on after its call and its turn,
 //! also one read back from the store; their questions when a turn ends; the strip over the
 //! composer; and the row that says the agent was told, with the turn it may start.
 
@@ -41,7 +41,7 @@ fn ends(index: usize, status: &str, summary: &str) -> CoreEvent {
 }
 
 /// Two subagents in the background, their call and its turn over.
-fn two_away() -> Rig {
+fn two_away() -> Both {
     let mut rig = empty();
     rig.emit(started());
     rig.emit(delegate(&["one", "two"]));
@@ -53,7 +53,7 @@ fn two_away() -> Rig {
     rig
 }
 
-fn states(rig: &mut Rig) -> [(Status, bool); 2] {
+fn states(rig: &mut Both) -> [(Status, bool); 2] {
     [0, 1].map(|i| card(rig, i, |task, _| (task.status, task.stopped)))
 }
 
@@ -86,19 +86,21 @@ fn a_background_card_goes_on_after_its_call_and_its_turn() {
     rig.emit(steps(0, 1, vec![(0, said("alpha"))]));
     rig.emit(steps(1, 1, vec![(0, said("beta"))]));
     rig.emit(steps(0, 2, vec![(0, more(" and on"))]));
-    assert_eq!(texts(&mut rig, 0), ["alpha and on"]);
+    assert_eq!(written(&mut rig, 0), ["alpha and on"]);
+    open(&mut rig, 1);
     assert_eq!(texts(&mut rig, 1), ["beta"]);
+    assert!(shows(&mut rig, "subagent-meta").unwrap().ends_with("In background"));
     // The next turn runs beside them, and its Stop is not theirs.
     rig.emit(started());
     rig.emit(steps(1, 2, vec![(0, more("!"))]));
     rig.emit(ended());
     assert_eq!(texts(&mut rig, 1), ["beta!"]);
-    press(&mut rig, "subtask-stop", 0);
+    open(&mut rig, 0);
+    rig.click("subagent-stop");
     assert_eq!(rig.backend.composer_ops().len(), 1);
     rig.emit(ends(0, "interrupted", ""));
     rig.emit(ends(1, "completed", "found"));
     assert_eq!(states(&mut rig), [(Status::Failed, true), (Status::Done, false)]);
-    assert!(!there(&mut rig, "subtask-area", 1), "it closes with its end");
 }
 
 /// The user stopped the turn before the call had its result, and the start came after that.
@@ -149,7 +151,7 @@ fn a_call_with_a_new_id_takes_its_result_before_its_subagents_start() {
 /// became of each.
 #[core::prelude::v1::test]
 fn a_reopened_thread_learns_from_the_logs_which_still_run() {
-    let mut rig = rig("other", Some(Vec::new()), PAGE);
+    let mut rig = both("other", Vec::new());
     let mut items = stored(&["one", "two"], None);
     if let HistoryItem::Tool { result, .. } = &mut items[0] {
         *result = Some(sent(2).to_string());
@@ -166,6 +168,7 @@ fn a_reopened_thread_learns_from_the_logs_which_still_run() {
     rig.backend.set_subagent_log(kept(1, SubagentState::Failed, "refused"));
     reopen(&mut rig);
     assert_eq!(states(&mut rig), [(Status::Running, false), (Status::Failed, false)]);
+    open(&mut rig, 0);
     assert_eq!(texts(&mut rig, 0), ["What it wrote"]);
     rig.emit(steps(0, 6, vec![(1, more(" and more"))]));
     assert_eq!(texts(&mut rig, 0), ["What it wrote and more"]);
@@ -176,7 +179,7 @@ fn a_reopened_thread_learns_from_the_logs_which_still_run() {
 /// The end comes while the log is being read, which still says that it runs.
 #[core::prelude::v1::test]
 fn an_end_during_the_reading_of_the_log_is_not_lost() {
-    let mut rig = rig("other", Some(Vec::new()), PAGE);
+    let mut rig = both("other", Vec::new());
     let mut items = stored(&["one", "two"], None);
     if let HistoryItem::Tool { result, .. } = &mut items[0] {
         *result = Some(sent(2).to_string());
@@ -203,7 +206,7 @@ fn an_end_during_the_reading_of_the_log_is_not_lost() {
         ..kept(0, SubagentState::Completed, "")
     };
     run.arrived(Some(log));
-    run.tell(&mut task, false);
+    run.tell(&mut task, false, false);
     assert_eq!(task.status, Status::Failed);
     assert!(!run.listens(&task));
 }
@@ -230,6 +233,8 @@ fn a_background_question_stays_when_the_turn_ends_and_holds_up_none() {
         },
         _ => unreachable!(),
     };
+    let waits =
+        |rig: &mut Both| says(rig, "subtask-preview", 0).as_deref() == Some("Waiting for you");
     let mut rig = empty();
     rig.emit(started());
     rig.emit(delegate(&["one", "two"]));
@@ -237,13 +242,13 @@ fn a_background_question_stays_when_the_turn_ends_and_holds_up_none() {
     rig.emit(starts(1));
     rig.emit(sent_away("d", 2));
     rig.emit(asks_behind(0, "p0"));
-    assert!(there(&mut rig, "subtask-asks", 0));
+    assert!(waits(&mut rig));
     assert!(rig.read(|m, _| m.activity_row().is_some()), "the turn goes on");
     rig.emit(ended());
     rig.emit(CoreEvent::Idle { session_id: "s".into() });
-    assert!(there(&mut rig, "subtask-asks", 0));
+    assert!(waits(&mut rig));
     rig.emit(answered("p0"));
-    assert!(!there(&mut rig, "subtask-asks", 0));
+    assert!(!waits(&mut rig));
 }
 
 // --- the strip ------------------------------------------------------------------------------------
@@ -252,7 +257,7 @@ fn a_background_question_stays_when_the_turn_ends_and_holds_up_none() {
 fn the_strip_lists_background_subagents_with_stop_and_a_jump() {
     let mut rig = two_away();
     let strip = Strip::over(&mut rig);
-    let head = |strip: &Strip, rig: &mut Rig| strip.label(rig, "background-head");
+    let head = |strip: &Strip, rig: &mut Both| strip.label(rig, "background-head");
     assert_eq!(head(&strip, &mut rig).as_deref(), Some("2 running in background"));
     strip.click(&mut rig, "background-head");
     strip
@@ -264,14 +269,14 @@ fn the_strip_lists_background_subagents_with_stop_and_a_jump() {
         .same_row("background-command:0", "background-stop:0")
         .same_row("background-stop:0", "background-show:0")
         .assert();
-    // The user closed the card: the jump opens it.
-    press(&mut rig, "subtask-head", 1);
-    assert!(!there(&mut rig, "subtask-area", 1));
+    let tip = strip.label(&mut rig, "background-show:1");
+    assert_eq!(tip.as_deref(), Some("Show in the right panel"));
     strip.click(&mut rig, "background-show:1");
-    assert!(there(&mut rig, "subtask-area", 1));
-    // Stop is one for the card and the strip.
+    assert_eq!(strip.shown(), [("d".to_string(), 1)]);
+    // Stop is one for the panel and the strip.
     strip.click(&mut rig, "background-stop:0");
-    press(&mut rig, "subtask-stop", 0);
+    open(&mut rig, 0);
+    rig.click("subagent-stop");
     let stop = ComposerOp::StopSubagent {
         session: "s".into(),
         id: "sa-0".into(),
@@ -286,7 +291,7 @@ fn the_strip_lists_background_subagents_with_stop_and_a_jump() {
         subagent_id: format!("sa-{index}"),
         call: "d".into(),
         index,
-        goal: "one".into(),
+        title: "one".into(),
         started_ms: NOW_MS,
     };
     rig.backend.set_background_subagents("s", vec![listed(0), listed(1)]);
@@ -296,10 +301,10 @@ fn the_strip_lists_background_subagents_with_stop_and_a_jump() {
     assert!(strip.layout(&mut rig).get("background-strip").is_err());
 }
 
-/// Its card is on a page not loaded yet: Stop works all the same, the jump loads it.
+/// Its call is on a page not loaded yet: Stop works all the same, and the panel has it.
 #[core::prelude::v1::test]
 fn a_running_subagent_far_up_the_thread_is_stopped_and_found_from_the_strip() {
-    let mut rig = rig("other", Some(Vec::new()), PAGE);
+    let mut rig = both("other", Vec::new());
     let mut items = stored(&["one"], None);
     if let HistoryItem::Tool { result, .. } = &mut items[0] {
         *result = Some(sent(1).to_string());
@@ -310,7 +315,7 @@ fn a_running_subagent_far_up_the_thread_is_stopped_and_found_from_the_strip() {
         subagent_id: "sa-0".into(),
         call: "d".into(),
         index: 0,
-        goal: "one".into(),
+        title: "one".into(),
         started_ms: NOW_MS - 5_000,
     };
     rig.backend.set_background_subagents("s", vec![listed]);
@@ -320,11 +325,16 @@ fn a_running_subagent_far_up_the_thread_is_stopped_and_found_from_the_strip() {
     strip.click(&mut rig, "background-stop:0");
     assert_eq!(rig.backend.composer_ops().len(), 1);
     strip.click(&mut rig, "background-show:0");
-    for _ in 0..10 {
-        rig.settle();
-    }
-    assert!(there(&mut rig, "subtask-head", 0), "in view");
-    assert!(card(&mut rig, 0, |_, run| run.open));
+    let shown = strip.shown();
+    assert_eq!(shown, [("d".to_string(), 0)]);
+    let open = OpenSubagent {
+        call: "d".into(),
+        index: 0,
+        delegation: None,
+    };
+    let panel = rig.panel.clone();
+    rig.with_window(|_, cx| panel.update(cx, |panel, cx| panel.open_subagent(&open, cx)));
+    assert_eq!(shows(&mut rig, "subagent-title").as_deref(), Some("one"));
 }
 
 // --- the agent is told -----------------------------------------------------------------------------
@@ -337,10 +347,9 @@ fn line_keys(rig: &mut Rig) -> Vec<u64> {
 }
 
 #[core::prelude::v1::test]
-fn a_woken_turn_starts_with_a_line_that_leads_to_the_card_and_has_no_retry() {
+fn a_woken_turn_starts_with_a_line_that_leads_to_the_panel_and_has_no_retry() {
     let mut rig = two_away();
     rig.emit(ends(0, "completed", "found"));
-    assert!(!there(&mut rig, "subtask-area", 0));
     rig.emit(started());
     let told = told_of(vec![job(JobKind::Subagent, "sa-0", "d", JobEnd::Completed)], true);
     rig.emit(told.clone());
@@ -392,7 +401,7 @@ fn a_woken_turn_starts_with_a_line_that_leads_to_the_card_and_has_no_retry() {
         .apart(&format!("job-words:{line}"), &format!("job-name:{line}"))
         .assert();
     rig.click(&format!("job-line:{line}"));
-    assert!(card(&mut rig, 0, |_, run| run.open), "the card opens");
+    assert_eq!(shows(&mut rig, "subagent-title").as_deref(), Some("one"), "the panel shows it");
 }
 
 /// A retry of a message drops the turns background work started after it as well, though nobody

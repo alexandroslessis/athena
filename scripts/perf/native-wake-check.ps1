@@ -96,8 +96,8 @@ try {
   $one = 'told\(Subagent Completed mock child words (one|two)\)'
   Test-Rows 'start' $lines ("user work\(3\) reply footer $one $one reply footer\(woken\) " +
     'told\(Process Failed build\) reply footer\(woken\)')
-  $cards = @($lines | Where-Object { $_ -match '^dev-send: subagent-(card|kept) mock child words (one|two) Done stopped=false .* summary=ANSWER words heard=no$' })
-  if ($cards.Count -ne 4) { Fail "$($cards.Count) cards of 4 (live and kept) say what the subagents came to" }
+  $cards = @($lines | Where-Object { $_ -match '^dev-send: subagent-(end|kept) mock child words (one|two) Done stopped=false .* summary=ANSWER words heard=no$' })
+  if ($cards.Count -ne 4) { Fail "$($cards.Count) subagents of 4 (live and kept) say what the subagents came to" }
   $reply = $lines | Where-Object { $_ -like 'dev-send: reply *' } | Select-Object -First 1
   if ($reply -notmatch 'TOLD completed=0 failed=1 closed=0 answers=0 built=yes all=3 once=yes') { Fail "the agent was told something else: $reply" }
   if (Get-Waiting) { Fail 'a result that was told still waits' }

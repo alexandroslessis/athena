@@ -247,3 +247,185 @@ looked at in both themes).
 
 Tests: build ok; `athena_core` 465, `athena_runtime` 296 and turns 353, `athena_tools` 538, `athena_llm` 464, `athena_memory` 102, `athena_prompts` 37,
 `athena_store` 39, `athena-acp` 94 and 68, `athena_agent` 13, `athena` 1,314 (6 ignored); `scripts/native/check.ps1` all ok.
+
+## CP12.1 — The Subagents tab
+Model: Opus 5.6, effort high (subagent)
+
+### What changed
+
+1. **State left the row.** `thread/delegations.rs` (new): `Subagents`, the thread's own list of its `delegate_task` calls and what each
+   child did, found by call and task (`ChildId`). The events, the loaded rows and the new `Core::delegations` fill it (every such call of the
+   thread with its result, so the list also has those of pages that are not loaded). The call's card keeps a small copy of what its lines
+   say. Only the subagent on screen has rows; its steps go out as `ThreadEvent::SubagentSteps`, which draws its timeline and nothing else.
+2. **The tab** (`panel/subagents.rs`, new; `panel/mod.rs`): third in the strip once the thread has had a subagent, blue dot while one runs, amber
+   while one waits. The list, newest call first: icon with its dot, title, state and time, model, start of the answer or why it failed, how long ago; Stop
+   under the pointer; the counts at the bottom. A click shows one, the arrow returns. Each thread remembers which it showed.
+3. **One subagent:** t3code's header (back, icon, title, state and time, Stop); its task folded in a bubble, with the context; model and effort; the
+   timeline at the panel's full height (`thread/subagent_view.rs`), following its end. Under it, until CP12.2: "Waiting for you" (goes to the request above the
+   message box), the line of a request that is tried again, messages on their way, and **Message**.
+4. **The conversation** has a 24 px line per subagent (`thread/subagent_row.rs`, new). The card's body, its Message and its Stop are gone. The arrow
+   in the strip above the composer and the "Background task finished" line open the panel.
+5. **Titles.** `delegate_task` takes `title` (three to five words): on the line, the list, the models panel, approvals, the strip and the told line. A
+   thread has it from its start or never (`subagents/<session>/titles.txt`), as the schema is in the cached prompt. Without one: the goal's first line.
+6. **"Show subagents"** in the palette and in Settings' shortcuts (`subagents.show`, no key). The panel never opens by itself.
+
+Also: `dev_send.rs`, `native-subagents-check.ps1` and `native-wake-check.ps1` read the new state; the element dump keeps an element's text for the tests.
+Docs: FEATURES, GAPS (3.29), ARCHITECTURE, PITFALLS, TESTING, native-ui/README, scripts/perf/README, the user guide (threads, panes, shortcuts, getting
+started, data), the bundled `athena` skill.
+
+### Tests
+
+- `cargo build --workspace --locked`: ok. `athena` 1,332 passed (6 ignored); `athena_core` 466 (2 ignored); `athena_runtime` 296 and turns 355 (7 ignored); `athena_tools` 539
+  (3 ignored); `athena_prompts` 37; `athena_agent` 13; `athena-acp` 94 and 68. After `athena`'s run only comments and docs changed. The other crates did not change and were not run.
+- Live, against the mock model: `native-subagents-check`, `native-wake-check`, `native-background-check` and `native-thread-check` all ok. In the first, the subagent open in
+  the panel had rows, the two others none; left and opened again, all three were as they had ended.
+- **The hot path** (`three_streaming_with_one_open_draw_only_its_timeline`): 40 batches of the two that are not open tell nobody (conversation, panel,
+  timeline: 0, 0, 0), ten of the open one tell the timeline alone (0, 0, 10). It counts notifications: the test window draws everything on each frame.
+- New: list and detail in each state, at 280 px and at the usual width (layout: `gallery/design.rs`; the pictures in both themes); a thread left and opened again; a
+  reload; pages not loaded; a thread from before the logs (story state `old`); titles only in threads started since (`turns.rs`).
+- Not run against the old code: these are new parts, not fixes.
+
+### Snapshot differences (not accepted)
+
+`scripts/native/check.ps1`: build, tests, `check-names` and `check-docs` ok; the snapshot step fails on 14 changed and 6 new images. I did not look at
+the pictures; for all but the two `thread-subagents` stories I measured where the pixels changed; the reasons below are read from that and the code.
+
+Changed:
+
+- `C:\Users\alexandros\repos\athena-n12\target\claude\snapshots\thread-background-told-t3-dark.diff.png`, `thread-background-told-t3-dark.actual.png`: the subagents are lines, without the card's model, effort and chevron
+- `C:\Users\alexandros\repos\athena-n12\target\claude\snapshots\thread-background-told-t3-light.diff.png`, `thread-background-told-t3-light.actual.png`: the subagents are lines, without the card's model, effort and chevron
+- `C:\Users\alexandros\repos\athena-n12\target\claude\snapshots\thread-retry-t3-dark.diff.png`, `thread-retry-t3-dark.actual.png`: the subagent that waits (last state): a line with its retry words
+- `C:\Users\alexandros\repos\athena-n12\target\claude\snapshots\thread-retry-t3-light.diff.png`, `thread-retry-t3-light.actual.png`: the subagent that waits (last state): a line with its retry words
+- `C:\Users\alexandros\repos\athena-n12\target\claude\snapshots\thread-subagents-t3-dark.diff.png`, `thread-subagents-t3-dark.actual.png`: rewritten: lines, in three states (live, ended, hover) and a smaller cell; the state with the message field is in `panel-subagent` now
+- `C:\Users\alexandros\repos\athena-n12\target\claude\snapshots\thread-subagents-t3-light.diff.png`, `thread-subagents-t3-light.actual.png`: rewritten: lines, in three states (live, ended, hover) and a smaller cell; the state with the message field is in `panel-subagent` now
+- `C:\Users\alexandros\repos\athena-n12\target\claude\snapshots\thread-subagents-waiting-t3-dark.diff.png`, `thread-subagents-waiting-t3-dark.actual.png`: a line that says "Waiting for you", a smaller cell
+- `C:\Users\alexandros\repos\athena-n12\target\claude\snapshots\thread-subagents-waiting-t3-light.diff.png`, `thread-subagents-waiting-t3-light.actual.png`: a line that says "Waiting for you", a smaller cell
+- `C:\Users\alexandros\repos\athena-n12\target\claude\snapshots\thread-tools-agent-t3-dark.diff.png`, `thread-tools-agent-t3-dark.actual.png`: the first state only: its subagents are lines
+- `C:\Users\alexandros\repos\athena-n12\target\claude\snapshots\thread-tools-agent-t3-light.diff.png`, `thread-tools-agent-t3-light.actual.png`: the first state only: its subagents are lines
+- `C:\Users\alexandros\repos\athena-n12\target\claude\snapshots\thread-tools-group-t3-dark.diff.png`, `thread-tools-group-t3-dark.actual.png`: one line in the second state: the subagent's
+- `C:\Users\alexandros\repos\athena-n12\target\claude\snapshots\thread-tools-group-t3-light.diff.png`, `thread-tools-group-t3-light.actual.png`: one line in the second state: the subagent's
+- `C:\Users\alexandros\repos\athena-n12\target\claude\snapshots\thread-tools-long-t3-dark.diff.png`, `thread-tools-long-t3-dark.actual.png`: the subagent's line in the first state; in the third its opened card is a line now, so what follows moves up
+- `C:\Users\alexandros\repos\athena-n12\target\claude\snapshots\thread-tools-long-t3-light.diff.png`, `thread-tools-long-t3-light.actual.png`: the subagent's line in the first state; in the third its opened card is a line now, so what follows moves up
+
+New:
+
+- `C:\Users\alexandros\repos\athena-n12\target\claude\snapshots\panel-subagents-t3-dark.actual.png`: the list: one works, two wait, each way one can end, the pointer on a row
+- `C:\Users\alexandros\repos\athena-n12\target\claude\snapshots\panel-subagents-t3-light.actual.png`: the list: one works, two wait, each way one can end, the pointer on a row
+- `C:\Users\alexandros\repos\athena-n12\target\claude\snapshots\panel-subagent-t3-dark.actual.png`: one subagent: running, its task unfolded, just started, asking, the message field, done, failed, stopped, from before the logs
+- `C:\Users\alexandros\repos\athena-n12\target\claude\snapshots\panel-subagent-t3-light.actual.png`: one subagent: running, its task unfolded, just started, asking, the message field, done, failed, stopped, from before the logs
+- `C:\Users\alexandros\repos\athena-n12\target\claude\snapshots\panel-subagents-narrow-t3-dark.actual.png`: both at 280 px, the panel's narrowest
+- `C:\Users\alexandros\repos\athena-n12\target\claude\snapshots\panel-subagents-narrow-t3-light.actual.png`: both at 280 px, the panel's narrowest
+
+### For the reviewer
+
+- **The hot path:** `model/subagents.rs` (who is told what) and `TimelinePane` in `panel/subagents.rs`. Please look for a `cx.notify()` on the thread's model that a
+  batch can still reach.
+- **Nothing lost from the card:** goal, context, model and effort, tools and time, why it failed, the retry line, Message, Stop, copying, the way to its
+  request. Moved, as the plan lists the line's parts: the model and effort are in the panel only (the list has the model, the detail both), and
+  Stop is in the panel and, for background ones, the strip. The retry line stands on the conversation's line, where the answer comes later.
+- **"The thread remembers which it showed"** is kept while the app runs, not over a restart. The plan does not say; GAPS 3.29 has it.
+- **Show subagents** pressed again closes the panel, as "Show changes" does. It is in the palette only for a thread that has had a subagent.
+- **Order:** calls newest first, the tasks of one call in their own order.
+- **An older thread and `title`:** where `delegate_task` is behind the deferred tools, `tool_search` may name `title` to a thread whose schema lacks it. A
+  title given there is used.
+- **Keyboard:** Stop on a list row can have the focus while it is not visible (it shows with the pointer only). The Stop in the subagent's header is always visible.
+- **`Stop` in the strip** did nothing for a background subagent the interface took for ended; it now asks the core in that case (`stop_child`).
+- **A test that comes and goes:** `sandbox::tests::msys_programs_do_not_start_at_low` (`athena_tools`) failed twice earlier (a Git Bash program did start at Low integrity)
+  and passed in the last full run. This checkpoint does not touch the sandbox; the cause was not looked into.
+
+**Found on the way, for later checkpoints**
+- CP12.2: `subagent_view::foot` and its field are stand-ins for the composer; "Waiting for you" there leads to the drawer above the message box.
+- CP12.2 (window 1's last): the changelog has no entry for this checkpoint or CP12.6 yet.
+
+### Checklist for the user
+
+1. Ask for two or three subagents ("use three subagents to look at ..."). Each is one line in the conversation: icon, title, tools and time. The right panel
+   does not open by itself.
+2. Click a line: the right panel opens on **Subagents** and shows that one working live. Scroll up in it: it stays there. Click the task at the top: all of it unfolds.
+3. The arrow at the top: the list, newest first, with counts at the bottom. The tab has a blue dot while one runs.
+4. Rest the pointer on a running row and click the red square: that one stops, the others go on. **Message** under an open one sends it a word.
+5. Let one ask for approval (Manual mode): its line says **Waiting for you**, the dot is amber; open it and click **Waiting for you** at the bottom: the
+   request shows above the message box.
+6. Switch to another thread and back: the panel shows the same subagent. A thread that never had one has no Subagents tab.
+7. `Ctrl+K`, "show sub": **Show subagents** opens the tab; again closes it.
+8. Open an old thread with subagents: their lines and the tab are there, and each can be read.
+9. Drag the panel to its narrowest, in both themes: nothing is cut in the middle or overlaps.
+
+### Visual check (Sonnet 5.6)
+
+Changed:
+- `thread-background-told-t3-dark`: expected — the two subagents are lines (no model or chevron); what follows moves up, the rest is unchanged.
+- `thread-background-told-t3-light`: expected — same as dark.
+- `thread-retry-t3-dark`: expected — last state only: two lines, the retry words in amber, ending in an ellipsis before "0.0s".
+- `thread-retry-t3-light`: expected — same as dark.
+- `thread-subagents-t3-dark`: expected — lines in live, ended and hover states; titles, times, ticks and rings on one right edge.
+- `thread-subagents-t3-light`: expected — same as dark.
+- `thread-subagents-waiting-t3-dark`: expected — "Waiting for you" after two titles, amber dots at the right edge.
+- `thread-subagents-waiting-t3-light`: expected — same as dark.
+- `thread-tools-agent-t3-dark`: expected — first state: one line with preview, "1 tool · 1.5s" and tick.
+- `thread-tools-agent-t3-light`: expected — same as dark.
+- `thread-tools-group-t3-dark`: expected — second state: only the subagent's row differs.
+- `thread-tools-group-t3-light`: expected — same as dark.
+- `thread-tools-long-t3-dark`: expected — the subagent's line in states 1 and 3, long title and preview both end in an ellipsis; state 3 moves up.
+- `thread-tools-long-t3-light`: expected — same as dark.
+
+New:
+- `panel-subagents-t3-dark`: expected — header, rows, dots, hover Stop and bottom counts are aligned as in t3code (the circle's border also crosses each status dot, very faintly; see light).
+- `panel-subagents-t3-light`: unexpected — left of every row (all four states): the icon circle's border is drawn over the status dot, a pale diagonal stripe across it. The same in the detail header and in the narrow images.
+- `panel-subagent-t3-dark`: unexpected — second state (task unfolded): the bubble collapses to a narrow column about 170 px wide at the right edge, one to three words per line, the rest of the 560 px panel empty, the text running past the bottom; folded bubbles are wide. Also the status-dot stripe.
+- `panel-subagent-t3-light`: unexpected — same narrow unfolded task bubble (second state); the status-dot stripe is clearly visible in every header.
+- `panel-subagents-narrow-t3-dark`: unexpected — fifth state (280 px), bottom: the message field's placeholder is cut mid-word ("It reads this after its ne:"), no ellipsis.
+- `panel-subagents-narrow-t3-light`: unexpected — same cut placeholder; status-dot stripe.
+
+Notes (not counted):
+- At 280 px the detail header leaves the title about 7 to 11 characters ("Run the p...") beside "Waiting for you · 44s".
+- CP12.2: the "Message" button and field at the pane's bottom are the known stand-ins; the composer replaces them (check the cut placeholder there too).
+- CP12.8: a subagent from before the logs lists raw tool names (`search_files`, `read_file`, `terminal`), ninth state of `panel-subagent`.
+- CP12.7 (flaws 32, 33): the hover fill on a conversation line is barely visible in dark.
+
+### Review (Opus 5.6)
+
+Read whole: the diff, the four new files and the code around them; `/code-review high` run on it (5 findings, all real, one of them the visual check's).
+
+**Found and fixed: how it looks**
+1. **The stripe over the status dot.** GPUI draws an element's border over what is inside it. The dot stands beside the circle now, not in it.
+2. **The unfolded task was a narrow column.** Selectable text asks for no width of its own, so the bubble was as wide as its word "Task". Unfolded it has
+   the 85 % that a long message gets.
+3. **The field's hint was cut at 280 px.** It reads "Read at its next step" now, and the field no longer has its room left and right twice.
+4. **Stop on a row was invisible with the keyboard on it.** It shows then, in place of the state and time. Enter stops the subagent and does not open its
+   row. New story state: `panel-subagents`, `keyboard`.
+
+**Found and fixed: which subagents there are**
+
+5. **Retry on a message** left the subagents of the dropped turns in the tab until the thread was opened again.
+6. **A subagent could run for good.** When the end of its turn went by unseen and its call had no result, it kept its ring, its time and a Stop that did nothing. In an
+   idle thread none runs now but those in the background; its log is read again and says how it ended.
+7. **A thread opened in the middle of a turn** has no start time for that turn. The call's stored time is that of its message, seconds before the call started, so the
+   subagent could be listed twice. And subagents that had been cut could stay in the list while such a turn ran.
+
+Tests for 2 to 6 and for the first half of 7; each was seen to fail with its fix undone. 1 is held by the pictures. The second half of 7 has no test of its own.
+
+**The review's focus**
+- *The hot path.* A batch of one that is not open adds to its log and tells nobody. The open one's goes to its own rows and draws the timeline's view alone.
+  One batch can still reach `cx.notify()` on the thread's model: that of a subagent that waits for the user, whose edit the drawer may be waiting for. It was so before. Logs are
+  read in the background, and the once-a-second count runs only while the tab is on screen and one runs.
+- *Nothing lost from the card.* Goal and context (the task), model, effort and tools (under it), state and time, `Subtask::why()` (line, list, last row), the retry line,
+  Message, Stop, copying, "Waiting for you". On the line that last one opens the panel, as the plan says; the way to the request is there.
+- *An older thread and `title` (rule 6).* The doubt does not hold: `tool_search` and the list of loaded tools both take the schema from `DelegatingTools`, which leaves `title`
+  out for a thread without `titles.txt`.
+- *`msys_programs_do_not_start_at_low`:* this checkpoint has no part in it; in `athena_tools` it touches the asker's name and the models panel's tasks only. The cause is
+  in the test: the same binary fails when no other MSYS (Git Bash) program runs on the machine (5 of 5) and passes when one does (3 of 3). Started first,
+  an MSYS program does start at Low. The test should keep one running while it looks; not changed here, as it belongs to no part of this phase.
+
+**Rules:** no schema change (`Core::delegations` only reads); the views reach the core through `Backend`; new modules name their t3code source; names check ok.
+Baselines: the 14 changed ones on the visual check's word, the 6 new ones after looking at the changed parts in both themes.
+
+**Left**
+- At 280 px the header's title is 7 to 11 letters beside "Waiting for you · 44s". The state matters more there; the whole title is in the tooltip.
+- After the keyboard's Stop, the focus is on nothing once the subagent has ended, as with the Stop in the header.
+
+**Tests:** build ok; `athena` 1,337 (6 ignored), `athena_core` 466, `athena_runtime` 296 and turns 355, `athena_llm` 464, 2 and 5, `athena_memory` 102, `athena_prompts` 37,
+`athena_store` 39, `athena_agent` 13, `athena-acp` 94 and 68; `scripts/native/check.ps1` all ok. `athena_tools` 539, with another MSYS program running (see above). Two
+earlier runs, with other work on the machine, lost other tests: `background_process_lifecycle` and `stdin_submit_and_kill` once (Git Bash
+printed "could not find /tmp"), `a_powershell_timeout_kills_the_process_tree_and_removes_the_script` once. They passed alone and in the last full run.
+Accepting the baselines also rewrote `composer-t3-light`, one colour step off in the scrollbar's strip since CP12.6; it was put back.

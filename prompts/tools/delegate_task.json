@@ -10,6 +10,10 @@
         "items": {
           "type": "object",
           "properties": {
+            "title": {
+              "type": "string",
+              "description": "Its name for the user: three to five words, in the user's language."
+            },
             "goal": {
               "type": "string",
               "description": "What the subagent should accomplish: specific and self-contained; it knows nothing of your conversation."

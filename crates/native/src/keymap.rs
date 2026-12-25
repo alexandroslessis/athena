@@ -79,6 +79,7 @@ gpui_kit::actions!(
         PreviousTab,
         CloseTab,
         ReopenClosedTab,
+        ShowSubagents,
     ]
 );
 
@@ -262,6 +263,15 @@ pub const COMMANDS: &[CommandDef] = &[
         "Tabs",
         &["ctrl-shift-t"],
         ReopenClosedTab
+    ),
+    // CP12.1: the right panel's Subagents tab. The palette lists it only in a thread that has had a
+    // subagent.
+    command!(
+        "subagents.show",
+        "Show subagents",
+        "View",
+        &[],
+        ShowSubagents
     ),
 ];
 

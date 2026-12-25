@@ -1,15 +1,15 @@
 # Phase 11 CP11.21 live check of the native UI (docs/native-ui/PHASES.md): a turn that gives work to
-# three subagents at once ("please delegate" of mock_llm.py). Their cards show their words and
-# their scripts' lines while they run, open by themselves; a message reaches the second, Stop ends
-# the third and nothing else; the parent's model is given the summaries and nothing of what they
-# wrote on the way; each card closes with its subagent; and the reopened thread shows all three as
-# they were, from their files in the data folder. A second turn gives work to two that each have a
+# three subagents at once ("please delegate" of mock_llm.py). Their words and their scripts' lines
+# arrive while they run; the first, opened in the right panel, has its timeline made, the others have
+# not (CP12.1); a message reaches the second, Stop ends the third and nothing else; the parent's
+# model is given the summaries and nothing of what they wrote on the way; and the thread, left and
+# opened again, shows all three in the panel as they were, from their files in the data folder. A second turn gives work to two that each have a
 # question and a flagged command for the user (CP11.22, "please delegate two askers"): all four reach
 # the composer under their subagent's name, and each is given its answer. Before either turn's
 # subagents start, the panel of their models is accepted as it is filled in (CP11.23).
 # Everything is ours: a synthetic data folder (target\native-subagents, seeded by the sidebar's
 # seed test), mock_llm.py on its own port (47904), our build in target\claude. The app drives the
-# turn itself (`--dev --dev-send`, crates/native/src/dev_send.rs) and prints what the cards show;
+# turn itself (`--dev --dev-send`, crates/native/src/dev_send.rs) and prints what is known of them;
 # no pointer or keyboard input. A window opens for about fifteen seconds.
 #   powershell -NoProfile -File scripts/perf/native-subagents-check.ps1 [-Exe <athena.exe>] [-Keep] [-NoBuild]
 # Prints "native-subagents-check: ok" or the reason it failed (exit 1).
@@ -77,17 +77,19 @@ try {
   $asked = @($lines | Where-Object { $_ -like 'dev-send: asked models*' })
   if ($asked.Count -ne 1) { Fail "the models were asked about $($asked.Count) times" }
 
-  # 4. While they ran: every card open by itself, its words and its script's lines growing, and
-  # the three at the same time (a line of each before the first one's last).
+  # 4. While they ran: the words and the script's lines of each growing, rows made only for the one
+  # in the panel, and the three at the same time (a line of each before the first one's last).
   foreach ($i in 0..2) {
     $live = @($lines | Where-Object { $_ -match "^dev-send: subagent $i steps=" })
-    if (-not $live) { Fail "card $i showed nothing while its subagent ran"; continue }
-    if ($live | Where-Object { $_ -notlike '*open=true' }) { Fail "card $i was not open while its subagent ran" }
+    if (-not $live) { Fail "nothing was known of subagent $i while it ran"; continue }
+    if ($i -eq 0) {
+      if (-not ($live | Where-Object { $_ -match 'open=true rows=[1-9]' })) { Fail 'the first was not opened in the panel' }
+    } elseif ($live | Where-Object { $_ -notlike '*open=false rows=0' }) { Fail "subagent $i was drawn while another was in the panel" }
     $chars = @($live | ForEach-Object { [int]($_ -replace '.*chars=(\d+).*', '$1') } | Select-Object -Unique)
-    if ($chars.Count -lt 5) { Fail "the words of card $i did not stream: $($chars -join ', ')" }
+    if ($chars.Count -lt 5) { Fail "the words of subagent $i did not stream: $($chars -join ', ')" }
     if ($i -lt 2) {
       $ticks = @($live | ForEach-Object { [int]($_ -replace '.*live=(\d+).*', '$1') } | Select-Object -Unique)
-      if ($ticks.Count -lt 3) { Fail "the script's output of card $i did not grow: $($ticks -join ', ')" }
+      if ($ticks.Count -lt 3) { Fail "the script's output of subagent $i did not grow: $($ticks -join ', ')" }
     }
   }
   $first = @(0..2 | ForEach-Object { $i = $_; [array]::FindIndex([string[]]$lines, [Predicate[string]]{ param($l) $l -like "dev-send: subagent $i steps=*" }) })
@@ -99,17 +101,17 @@ try {
     'mock child words Done stopped=false .* summary=ANSWER words heard=no$',
     'mock child told Done stopped=false .* summary=ANSWER told heard=yes$',
     'mock child stopped Failed stopped=true .*')
-  foreach ($stage in 'card', 'kept') {
+  foreach ($stage in 'end', 'kept') {
     $cards = @($lines | Where-Object { $_ -like "dev-send: subagent-$stage *" })
-    if ($cards.Count -ne 3) { Fail "$($cards.Count) cards instead of 3 (subagent-$stage)"; continue }
+    if ($cards.Count -ne 3) { Fail "$($cards.Count) subagents instead of 3 (subagent-$stage)"; continue }
     foreach ($i in 0..2) {
-      if ($cards[$i] -notmatch $expected[$i]) { Fail "card $i ended otherwise: $($cards[$i])" }
-      $open = if ($stage -eq 'kept') { 'open=true' } else { 'open=false' }
-      if ($cards[$i] -notlike "* $open *") { Fail "card $i is not $open (subagent-$stage)" }
+      if ($cards[$i] -notmatch $expected[$i]) { Fail "subagent $i ended otherwise: $($cards[$i])" }
+      $open = if ($stage -eq 'kept' -or $i -eq 0) { 'open=true' } else { 'open=false' }
+      if ($cards[$i] -notlike "* $open *") { Fail "subagent $i is not $open (subagent-$stage)" }
     }
   }
   $facts = { param($stage) @($lines | Where-Object { $_ -like "dev-send: subagent-$stage *" } | ForEach-Object { $_ -replace '.*(steps=\d+ chars=\d+ tools=\d+).*', '$1' }) -join '; ' }
-  if ((& $facts 'card') -ne (& $facts 'kept')) { Fail "the reopened cards are not as they were: $(& $facts 'card') against $(& $facts 'kept')" }
+  if ((& $facts 'end') -ne (& $facts 'kept')) { Fail "the reopened subagents are not as they were: $(& $facts 'end') against $(& $facts 'kept')" }
   $files = @(Get-ChildItem (Join-Path $home_ 'subagents') -Recurse -Filter '*.json' -ErrorAction SilentlyContinue)
   if ($files.Count -ne 3) { Fail "$($files.Count) files kept instead of 3" }
 

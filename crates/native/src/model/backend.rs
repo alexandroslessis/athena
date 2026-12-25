@@ -42,7 +42,8 @@
 //! Checkouts and new branches go through `Core::switch_thread_branch` and
 //! `Core::create_thread_branch`, which refuse them while a thread runs in that folder.
 //!
-//! A subagent's card (CP11.21) reads what the subagent did ([`Backend::subagent_log`]), stops it
+//! The Subagents tab (CP12.1) lists the thread's subagents ([`Backend::delegations`]), reads what one
+//! did ([`Backend::subagent_log`]), stops it
 //! ([`Backend::stop_subagent`]) and gives it a message ([`Backend::message_subagent`]).
 //!
 //! The composer's `/compact` ([`Backend::compact`]: `Core::compact_session`) runs the runtime's
@@ -131,6 +132,11 @@ pub trait Backend: Send + Sync + 'static {
         &self,
         _session: &str,
     ) -> Result<Vec<athena_core::transcript::UserMessage>, String> {
+        Ok(Vec::new())
+    }
+    /// The thread's `delegate_task` calls with their results, oldest first, whether or not their
+    /// pages are loaded (CP12.1, `Core::delegations`). A store read: blocking.
+    fn delegations(&self, _session: &str) -> Result<Vec<HistoryItem>, String> {
         Ok(Vec::new())
     }
     /// The skills whose text the model of a thread has, with how each came in (CP11.12,
@@ -1534,6 +1540,13 @@ impl Backend for CoreBackend {
             .map_err(|e| format!("{e:#}"))
     }
 
+    fn delegations(&self, session: &str) -> Result<Vec<HistoryItem>, String> {
+        let calls = self.core.delegations(session).map_err(|e| format!("{e:#}"))?;
+        let calls: Vec<_> =
+            calls.into_iter().map(athena_core::transcript::Entry::Tool).collect();
+        Ok(items_from_entries(&calls, |_, _| Vec::new()))
+    }
+
     fn loaded_skills(
         &self,
         session: &str,
@@ -2524,7 +2537,7 @@ pub enum ComposerOp {
     BringAsk(String),
     /// A background command's Stop.
     KillProcess { session: String, id: String },
-    /// A subagent's card: Stop, and a message.
+    /// A subagent's Stop, and a message to it.
     StopSubagent { session: String, id: String },
     MessageSubagent {
         session: String,
@@ -3352,6 +3365,14 @@ impl Backend for FixtureBackend {
             .get(session)
             .cloned()
             .unwrap_or_default())
+    }
+
+    fn delegations(&self, session: &str) -> Result<Vec<HistoryItem>, String> {
+        let mut items = self.items_of(session);
+        items.retain(|item| {
+            matches!(item, HistoryItem::Tool { name, .. } if name == "delegate_task")
+        });
+        Ok(items)
     }
 
     /// The typed messages of the fixture history, as the core's index lists them.

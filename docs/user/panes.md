@@ -2,7 +2,8 @@
 
 The right panel (`Ctrl+Alt+B`, or its button in the title bar) shows the thread's folder two
 ways: **Diff** (its changes) and **Files** (its tree, or another of the project's folders), the two
-tabs at its top. Drag the panel's edge to make it wider;
+tabs at its top. A thread that has had a subagent has a third, **Subagents**
+([Subagents](projects-and-threads.md#subagents)). Drag the panel's edge to make it wider;
 Athena remembers the size.
 
 ## Diff: what changed

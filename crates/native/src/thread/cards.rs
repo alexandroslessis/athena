@@ -64,7 +64,7 @@ use super::tools::{
     Detail, LIVE_LINES, Node, Output, Screen, Status, ToolCard, ToolKind, command_text,
 };
 use super::work::{Footer, ToolEntry, WorkGroup};
-use super::{OpenDiffTab, OpenScreen, skill_chip, subagent_view};
+use super::{OpenDiffTab, OpenScreen, skill_chip, subagent_row};
 use crate::design::{
     Palette,
     button::{self, Button, Variant},
@@ -367,8 +367,8 @@ fn stat_aligned(
         .into_any_element()
 }
 
-/// One call as a card: its line, and its details when opened. A `delegate_task` call is a card for
-/// each of its subagents ([`subagent_view::delegation`]).
+/// One call as a card: its line, and its details when opened. A `delegate_task` call is a line for
+/// each of its subagents ([`subagent_row::delegation`]).
 pub fn entry_view(
     model: &Entity<ThreadModel>,
     row_key: u64,
@@ -376,10 +376,10 @@ pub fn entry_view(
     cx: &App,
 ) -> AnyElement {
     let card = &e.card;
-    if let Detail::Delegate(tasks) = &card.detail
-        && !tasks.is_empty()
+    if matches!(card.detail, Detail::Delegate(_))
+        && let Some(call) = model.read(cx).subagents().of_entry(e.key)
     {
-        return subagent_view::delegation(model, row_key, e, tasks, cx);
+        return subagent_row::delegation(model, call, cx);
     }
     let palette = cx.design_theme().palette;
     let dark = cx.design_theme().appearance.is_dark();
@@ -894,7 +894,7 @@ fn body_inner(
                 )
                 .into_any_element()
         }
-        // Its subagents have cards of their own (`subagent_view.rs`).
+        // Its subagents have lines of their own (`subagent_row.rs`).
         Detail::None | Detail::Delegate(_) => wrapper.into_any_element(),
     }
 }

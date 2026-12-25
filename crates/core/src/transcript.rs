@@ -390,6 +390,40 @@ pub fn entries(messages: &[Message]) -> Vec<Entry> {
     out
 }
 
+/// The thread's `delegate_task` calls, oldest first, each with its result: what the Subagents tab
+/// lists, also those of pages the thread has not loaded (CP12.1).
+pub fn delegations(messages: &[Message]) -> Vec<ToolEntry> {
+    let mut calls: Vec<ToolEntry> = Vec::new();
+    for message in messages.iter().filter(|m| m.is_user_visible()) {
+        for content in &message.content {
+            match content {
+                MessageContent::ToolRequest(request) => {
+                    if let Ok(call) = &request.tool_call
+                        && call.name == "delegate_task"
+                    {
+                        calls.push(ToolEntry {
+                            name: call.name.to_string(),
+                            args: Value::Object(call.arguments.clone().unwrap_or_default()),
+                            call_id: request.id.clone(),
+                            result: None,
+                            is_error: false,
+                            timestamp: message.created as f64,
+                        });
+                    }
+                }
+                MessageContent::ToolResponse(response) => {
+                    if let Some(call) = calls.iter_mut().rfind(|c| c.call_id == response.id) {
+                        call.result = Some(tool_result_text(content));
+                        call.is_error = tool_result_is_error(content);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    calls
+}
+
 /// A stored prompt as the thread shows it ([`shown_prompt`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShownPrompt {
@@ -753,6 +787,41 @@ mod tests {
         assert!(!tool.is_error);
         assert_eq!(all[1].row_id(), None);
         assert_eq!(all[0].row_id(), Some(1));
+    }
+
+    /// CP12.1: only the delegations, in order, each with its own result.
+    #[test]
+    fn the_delegations_of_a_thread_are_listed_with_their_results() {
+        let call = |id: &str, name: &'static str, goal: &str| {
+            let mut call = rmcp::model::CallToolRequestParams::new(name);
+            call.arguments = json!({"tasks": [{"goal": goal}]}).as_object().cloned();
+            Message::assistant().with_tool_request(id, Ok(call))
+        };
+        let answer = |id: &str, text: &str| {
+            let content = vec![rmcp::model::ContentBlock::text(text)];
+            let result = rmcp::model::CallToolResult::error(content);
+            Message::user().with_tool_response(id, Ok(result))
+        };
+        let stored = vec![
+            Message::user().with_text("look"),
+            call("d1", "delegate_task", "one"),
+            call("t1", "terminal", "no"),
+            answer("t1", "ran"),
+            answer("d1", "refused"),
+            call("d2", "delegate_task", "two").with_visibility(true, false),
+            call("d3", "delegate_task", "hidden").with_visibility(false, true),
+        ];
+        let listed: Vec<_> = delegations(&stored)
+            .into_iter()
+            .map(|c| (c.call_id, c.args["tasks"][0]["goal"].clone(), c.result, c.is_error))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                ("d1".to_string(), json!("one"), Some("refused".to_string()), true),
+                ("d2".to_string(), json!("two"), None, false),
+            ]
+        );
     }
 
     #[test]

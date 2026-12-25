@@ -1219,60 +1219,6 @@ fn every_body_of_the_thread_selects_and_has_copy_and_copy_all(cx: &mut TestAppCo
         json!({"success": true, "diff": "--- a/notes.md\n+++ b/notes.md\n@@ -1 +1 @@\n-old words\n+new words\n"})
             .to_string(),
     );
-    // A delegated task with a line of its own activity and its summary.
-    emit(
-        &mut cx,
-        &model,
-        CoreEvent::ToolStarted {
-            session_id: session(),
-            tool_id: "d".into(),
-            name: "delegate_task".into(),
-            args: json!({"tasks": [{"goal": "Find the deltas"}]}),
-        },
-    );
-    let child = |phase: &str, extra: serde_json::Value| {
-        let mut payload = json!({
-            "goal": "Find the deltas", "task_count": 1, "task_index": 0,
-            "subagent_id": "sa-0", "delegation_id": "d", "depth": 1, "tool_call_id": "d",
-        });
-        for (k, v) in extra.as_object().expect("an object") {
-            payload[k] = v.clone();
-        }
-        recorded(Recorded::Subagent {
-            phase: phase.into(),
-            payload,
-        })
-    };
-    emit(&mut cx, &model, child("subagent.start", json!({"status": "running"})));
-    emit(
-        &mut cx,
-        &model,
-        child(
-            "subagent.tool",
-            json!({"tool_name": "read_file", "tool_preview": "notes.md", "tool_count": 1}),
-        ),
-    );
-    emit(
-        &mut cx,
-        &model,
-        child(
-            "subagent.complete",
-            json!({"status": "completed", "summary": "They land in the view."}),
-        ),
-    );
-    emit(
-        &mut cx,
-        &model,
-        CoreEvent::ToolCompleted {
-            session_id: session(),
-            tool_id: "d".into(),
-            name: "delegate_task".into(),
-            text: json!({"results": [{"task_index": 0, "status": "completed",
-                "summary": "They land in the view."}]})
-            .to_string(),
-            is_error: false,
-        },
-    );
     emit(
         &mut cx,
         &model,
@@ -1332,12 +1278,12 @@ fn every_body_of_the_thread_selects_and_has_copy_and_copy_all(cx: &mut TestAppCo
                 .entries
                 .iter()
                 .filter_map(|e| e.path.last())
-                .filter(|n| n.starts_with("entry-body:") || n.starts_with("subtask-body:"))
+                .filter(|n| n.starts_with("entry-body:"))
                 .count()
         })
     };
     let open = cards(&mut cx);
-    assert_eq!(open, 4, "three cards and the subagent's are open");
+    assert_eq!(open, 3, "three cards are open");
 
     // A generic card: its arguments and its result.
     let args = "{\n  \"alpha\": \"first value\"\n}";
@@ -1357,26 +1303,6 @@ fn every_body_of_the_thread_selects_and_has_copy_and_copy_all(cx: &mut TestAppCo
     let (picked, whole) = copies(&mut cx, from, to);
     assert_eq!(picked, "new");
     assert_eq!(whole, "notes.md\n@@ -1 +1 @@\n-old words\n+new words");
-    // A subagent's lines.
-    let (from, to) = across(&mut cx, "read_file  notes.md", "read_file");
-    let (picked, whole) = copies(&mut cx, from, to);
-    assert_eq!(picked, "read_file");
-    assert_eq!(whole, "Find the deltas\n\nread_file  notes.md\n\nThey land in the view.");
-    // Its answer (markdown).
-    let answer = cx.update(|window, _| {
-        let layout = Layout::of(window);
-        let mut names = layout.dump().entries.iter().filter_map(|e| e.path.last());
-        names.find(|n| n.starts_with("subtask-summary:")).cloned()
-    });
-    let text = bounds(&mut cx, &answer.expect("the subagent's answer"));
-    let (left, line) = (text.left(), text.top() + px(10.));
-    let (picked, answered) = copies(
-        &mut cx,
-        point(left + px(1.), line),
-        point(left + px(90.), line),
-    );
-    assert!("They land in the view.".starts_with(&picked), "{picked:?}");
-    assert_eq!(answered, whole);
     // Thinking (markdown).
     let text = bounds(&mut cx, &format!("reasoning-content:{reasoning}"));
     let line = text.top() + px(10.);
@@ -1413,4 +1339,106 @@ fn every_body_of_the_thread_selects_and_has_copy_and_copy_all(cx: &mut TestAppCo
 
     assert_eq!(cards(&mut cx), open, "selecting toggled no card");
     assert!(there(&mut cx, &format!("reasoning-body:{reasoning}")), "nor thinking");
+}
+
+/// The timeline in the right panel's Subagents tab is one block of its own (CP12.1).
+#[gpui_kit::test]
+fn a_subagents_timeline_selects_and_has_copy_and_copy_all(cx: &mut TestAppContext) {
+    init(cx);
+    let (app, backend) = app_model(cx);
+    let model = cx.update(|cx| cx.new(|cx| ThreadModel::new("s", backend, cx)));
+    let thread = model.clone();
+    let made = std::rc::Rc::new(std::cell::OnceCell::new());
+    let sink = made.clone();
+    let mut cx = open(cx, move |window, cx| {
+        let panel = cx.new(|cx| {
+            let mut panel = crate::panel::RightPanel::new(app, window, cx);
+            panel.set_thread(Some(thread), cx);
+            panel.set_visible(true, cx);
+            panel
+        });
+        assert!(sink.set(panel.clone()).is_ok());
+        panel
+    });
+    let session = || "s".to_string();
+    let recorded = |event: Recorded| event.to_core("s");
+    // A delegated task with a line of its own activity and its summary.
+    emit(
+        &mut cx,
+        &model,
+        CoreEvent::ToolStarted {
+            session_id: session(),
+            tool_id: "d".into(),
+            name: "delegate_task".into(),
+            args: json!({"tasks": [{"goal": "Find the deltas"}]}),
+        },
+    );
+    let child = |phase: &str, extra: serde_json::Value| {
+        let mut payload = json!({
+            "goal": "Find the deltas", "task_count": 1, "task_index": 0,
+            "subagent_id": "sa-0", "delegation_id": "d", "depth": 1, "tool_call_id": "d",
+        });
+        for (k, v) in extra.as_object().expect("an object") {
+            payload[k] = v.clone();
+        }
+        recorded(Recorded::Subagent {
+            phase: phase.into(),
+            payload,
+        })
+    };
+    emit(&mut cx, &model, child("subagent.start", json!({"status": "running"})));
+    emit(
+        &mut cx,
+        &model,
+        child(
+            "subagent.tool",
+            json!({"tool_name": "read_file", "tool_preview": "notes.md", "tool_count": 1}),
+        ),
+    );
+    emit(
+        &mut cx,
+        &model,
+        child(
+            "subagent.complete",
+            json!({"status": "completed", "summary": "They land in the view."}),
+        ),
+    );
+    emit(
+        &mut cx,
+        &model,
+        CoreEvent::ToolCompleted {
+            session_id: session(),
+            tool_id: "d".into(),
+            name: "delegate_task".into(),
+            text: json!({"results": [{"task_index": 0, "status": "completed",
+                "summary": "They land in the view."}]})
+            .to_string(),
+            is_error: false,
+        },
+    );
+    cx.update(|_, cx| {
+        let open = crate::thread::OpenSubagent {
+            call: "d".into(),
+            index: 0,
+            delegation: None,
+        };
+        made.get().expect("the panel").update(cx, |panel, cx| panel.open_subagent(&open, cx));
+    });
+    frame(&mut cx);
+    frame(&mut cx);
+    // A subagent's lines.
+    let (from, to) = across(&mut cx, "read_file  notes.md", "read_file");
+    let (picked, whole) = copies(&mut cx, from, to);
+    assert_eq!(picked, "read_file");
+    assert_eq!(whole, "Find the deltas\n\nread_file  notes.md\n\nThey land in the view.");
+    // Its answer (markdown).
+    let text = bounds(&mut cx, "subagent-summary");
+    let (left, line) = (text.left(), text.top() + px(10.));
+    let (picked, answered) = copies(
+        &mut cx,
+        point(left + px(1.), line),
+        point(left + px(90.), line),
+    );
+    assert!("They land in the view.".starts_with(&picked), "{picked:?}");
+    assert_eq!(answered, whole);
 }

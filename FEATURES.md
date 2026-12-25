@@ -45,24 +45,28 @@ OpenAI-compatible endpoint (a local server such as Ollama, LM Studio or llama.cp
   above the composer counts the running ones and opens on each with Stop and a jump to its card;
   after Athena closes (without asking, as before) the card shows the last output and "Ended when
   Athena closed" (the newest 8 KB kept, `processes\` in the data folder); a `process_manage` wait or
-  check reads as a command's card and relays what comes meanwhile. A delegation is a card
-  for each subagent, in the thread (CP11.21): goal, model, state, tools used and time; opened (by
-  itself while it runs) it shows the subagent's own timeline live, its words, thinking and tool cards
-  with their output, in one bounded area that follows its end, with **Message** (it reads it after its
-  next tool results) and **Stop** (the others and the turn go on). It closes when the subagent ends,
-  its answer the last row; a failed one says why on the closed card (CP12.6). What each did is kept in the data folder (the newest 200 steps, long tool
+  check reads as a command's card and relays what comes meanwhile. A delegation is a line
+  for each subagent in the thread (CP12.1): its title, "Waiting for you" or the start of its answer,
+  why it failed, tools used and time. A click opens it in the right panel's **Subagents** tab (there in
+  a thread that has had a subagent, with a dot while one runs or waits; also "Show subagents" in the
+  command palette): all the thread's subagents, newest first, or one of them at the panel's full
+  height, its task, its model and effort, and its own timeline live, its words, thinking and tool
+  cards with their output, following its end, with **Message** (it reads it after its next tool
+  results) and **Stop** (the others and the turn go on), its answer the last row. A thread remembers
+  which it showed while the app runs. The agent gives each subagent a short title (threads started
+  since 0.5.13). What each did is kept in the data folder (the newest 200 steps, long tool
   output cut) and deleted with its part of the thread, so a reopened thread shows the same; the
   agent itself is still given the answers only. A subagent's flagged commands, edits and questions
   reach you in the thread's own drawer under its name ("Subagent 2 · its task wants to run this"),
-  one after another when several ask; its card says **Waiting for you** and a click there goes to its
-  request. It follows the thread's mode, also when that changes meanwhile, and what you allow it for
+  one after another when several ask; its line says **Waiting for you**, and in the panel a click on that
+  goes to its request. It follows the thread's mode, also when that changes meanwhile, and what you allow it for
   the session or always is allowed in the thread (CP11.22). Each subagent has its own model and
   effort (CP11.23): a panel above the composer shows them before any starts, filled in with the
   agent's choice or the default, to change (one by one, or "Use for all"), accept (Enter) or refuse
   (Esc). Settings ▸ General has the switch (on by default; never in YOLO or in the editor agent)
   and the default, "Subagent model". A subagent uses the key, limits, context window and usage
   count of its own provider, and several can run on different ones at once. With `background: true`
-  (CP11.25) the call returns at once and its subagents run on after the turn, with the same cards,
+  (CP11.25) the call returns at once and its subagents run on after the turn, with the same lines,
   questions and approvals, listed with the running commands above the composer; the turn's Stop does
   not end them. What a background subagent, or a command started with `notify`, came to is given
   back to the agent by itself and once: at its next step while it works, else with your next
@@ -80,7 +84,7 @@ OpenAI-compatible endpoint (a local server such as Ollama, LM Studio or llama.cp
   tokens" line where it happened, CP10.4; `Ctrl+F` finds in the whole thread, typed messages
   and replies, with "3 of 17", a case toggle, `Enter`/`F3` and the matches highlighted in the
   text, the conversation moving down to make room for the bar, CP10.7, CP12.6; every row starts on one left edge; every body (cards and their arguments, output
-  and diffs, reasoning, subagents' cards, notes, errors) can be selected and has a right-click
+  and diffs, reasoning, what subagents did, notes, errors) can be selected and has a right-click
   menu with Copy and Copy all; in YOLO the note after untrusted content is one short line with
   "Details" for every source, counted when it repeats in a turn, CP11.10),
   a composer with modes (Manual, Plan, Accept edits, Auto, YOLO; a thread starts in Auto, or in the

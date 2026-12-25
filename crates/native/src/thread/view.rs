@@ -1524,7 +1524,7 @@ fn message_menu(
     }
 }
 
-/// What the model thought, as a row: the thread's own, or one in a subagent's card.
+/// What the model thought, as a row: the thread's own, or one in a subagent's timeline.
 pub(super) struct Thought<'a> {
     /// No other row's (element ids).
     pub key: u64,

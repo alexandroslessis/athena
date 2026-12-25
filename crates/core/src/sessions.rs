@@ -192,6 +192,16 @@ impl Core {
         Ok(transcript::user_messages(&messages, cwd.as_deref()))
     }
 
+    /// The thread's `delegate_task` calls ([`transcript::delegations`]). Blocking (a store read).
+    pub fn delegations(&self, id: &str) -> Result<Vec<transcript::ToolEntry>> {
+        let messages = self
+            .runtime
+            .store()
+            .load_messages(id)
+            .with_context(|| format!("reading the messages of {id}"))?;
+        Ok(transcript::delegations(&messages))
+    }
+
     /// Tells the front ends the session's title changed.
     pub fn announce_title(&self, id: &str, title: &str) {
         self.publish(CoreEvent::TitleChanged {

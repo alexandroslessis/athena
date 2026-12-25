@@ -196,13 +196,13 @@ fn every_kind_of_row_starts_on_one_left_edge() {
             _ => Vec::new(),
         });
         for e in entries {
-            // A subagent's card starts as any call's, what it holds under its label.
+            // A subagent's line starts as any call's.
             let subtask = e << 16;
-            if layout.get(&format!("subtask-head:{subtask}")).is_ok() {
+            if layout.get(&format!("subtask:{subtask}")).is_ok() {
                 subtasks += 1;
-                starts_at(&layout, &format!("subtask-head:{subtask}"), key, -BLEED);
+                starts_at(&layout, &format!("subtask:{subtask}"), key, -BLEED);
                 starts_at(&layout, &format!("subtask-icon:{subtask}"), key, 0.);
-                starts_at(&layout, &format!("subtask-area:{subtask}"), key, NEST - BLEED);
+                starts_at(&layout, &format!("subtask-title:{subtask}"), key, NEST);
                 continue;
             }
             // The list scrolls after six lines: the later ones may be out of it.
@@ -218,7 +218,7 @@ fn every_kind_of_row_starts_on_one_left_edge() {
         }
     }
     assert!(calls >= 6, "{calls} call lines in view");
-    assert!(subtasks > 0, "a subagent's card");
+    assert!(subtasks > 0, "a subagent's line");
     let mut retries = 0;
     for key in of(&all, "footer") {
         if layout.get(&format!("changed-files:{key}")).is_ok() {

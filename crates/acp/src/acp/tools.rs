@@ -124,14 +124,13 @@ pub fn title(name: &str, args: &Value) -> String {
     }
 }
 
-/// `Delegate: <goal>`; the goal is the first task's (the call's shape is `tasks: [{goal, context}]`,
+/// `Delegate: <title or goal>`, the first task's (the call's shape is `tasks: [{goal, context}]`,
 /// the old `goal` alone also works), with how many more there are.
 fn delegate_title(args: &Value) -> String {
     let tasks = args.get("tasks").and_then(Value::as_array);
-    let goal = tasks.and_then(|tasks| tasks.first()).map_or_else(
-        || text_arg(args, &["goal"]),
-        |task| text_arg(task, &["goal"]),
-    );
+    let task = tasks.and_then(|tasks| tasks.first()).unwrap_or(args);
+    let (title, goal) = (athena_tools::given_title(task), text_arg(task, &["goal"]));
+    let goal = athena_tools::title_or_goal(&title, goal);
     let more = tasks.map_or(0, |tasks| tasks.len().saturating_sub(1));
     let goal = clip(goal, 60);
     match (goal.is_empty(), more) {

@@ -603,8 +603,8 @@ impl ComposerModel {
             .filter(|_| matches!(self.target, Target::Thread(_)))
     }
 
-    /// Shows the request `prompt_id` before the others (its subagent's card was clicked). The core
-    /// is told: only the request on screen runs out of time.
+    /// Shows the request `prompt_id` before the others (its subagent's "Waiting for you" was
+    /// clicked). The core is told: only the request on screen runs out of time.
     pub fn bring_ask(&mut self, prompt_id: &str, cx: &mut Context<Self>) {
         if self.asks.bring(prompt_id) {
             self.backend.bring_ask(prompt_id);

@@ -5,8 +5,9 @@
 //! to end" button). `thread-edge` (CP11.10): every kind of row on one left edge, with the notice
 //! about untrusted content closed and open. `thread-retry` (CP11.14): a failed request that is tried
 //! again. `thread-edit` (CP11.17): a sent message as its editor. `thread-subagents` (CP11.21): the
-//! cards of a delegation. `thread-background-told` (CP11.25): background subagents, and the agent told
-//! of their end. t3code's two themes; the references are named in `thread/view.rs` and
+//! lines of a delegation (CP12.1; the right panel's are in `panel_subagents.rs`).
+//! `thread-background-told` (CP11.25): background subagents, and the agent told of their end. t3code's
+//! two themes; the references are named in `thread/view.rs` and
 //! `thread/markdown.rs` (`app-thread-dark.png`, `app-codeblock_closeup-dark.png`).
 //!
 //! The views live in the story window's element state (`use_keyed_state`), so the history read
@@ -1760,8 +1761,8 @@ pub static THREAD_RETRY: Story = Story {
     render: retry_cell,
 };
 
-/// The head of the first subagent's card in the `hover` state.
-pub const SUBAGENT_HOVERED: &str = "subtask-head:131072";
+/// The line of the first subagent in the `hover` state.
+pub const SUBAGENT_HOVERED: &str = "subtask:131072";
 
 fn subagent_event(phase: &'static str, index: usize, extra: serde_json::Value) -> CoreEvent {
     let mut payload = json!({"tool_call_id": "d", "task_index": index,
@@ -1804,24 +1805,38 @@ fn subagent_call(id: &str, name: &str, args: serde_json::Value, result: Option<&
     })
 }
 
-/// A thread whose turn gave work to subagents, in the state `name`.
-fn subagents_model(name: &str, backend: Arc<FixtureBackend>, cx: &mut gpui_kit::Context<ThreadModel>) -> ThreadModel {
-    let goals: &[&str] = match name {
-        "live" | "hover" | "waiting" => &[
-            "Find where the parser reads a frame",
-            "Run the parser's tests and say which of them fail, then look at what the failing ones have in common",
-            "List what changed in the last release",
-        ],
-        "ended" => &[
-            "Find where the parser reads a frame",
-            "Run the parser's tests",
-            "List what changed in the last release",
-            "Read the protocol's description",
-        ],
-        _ => &["Find where the parser reads a frame"],
-    };
+/// The subagents of a story: their titles (the last has none, as in an older thread) and goals.
+const SUBAGENTS: [(&str, &str); 4] = [
+    ("Find the frame reader", "Find where the parser reads a frame, and what it does when the buffer ends inside one"),
+    (
+        "Run the parser's tests and compare what fails",
+        "Run the parser's tests and say which of them fail, then look at what the failing ones have in common",
+    ),
+    ("List the last release's changes", "List what changed in the last release"),
+    ("", "Read the protocol's description"),
+];
+
+/// A thread whose turn gave work to subagents: `live` (three of them), `waiting` (two of three wait
+/// for the user), `ended` (four, one each way it can end) or `one`.
+pub(super) fn subagents_model(
+    name: &str,
+    backend: Arc<FixtureBackend>,
+    cx: &mut gpui_kit::Context<ThreadModel>,
+) -> ThreadModel {
+    let tasks = &SUBAGENTS[..match name {
+        "live" | "waiting" => 3,
+        "ended" => 4,
+        _ => 1,
+    }];
     let mut model = ThreadModel::new("rec", backend as _, cx).with_clock(|| NOW_MS);
-    let tasks: Vec<_> = goals.iter().map(|goal| json!({"goal": goal})).collect();
+    let count = tasks.len();
+    let tasks: Vec<_> = tasks
+        .iter()
+        .map(|(title, goal)| {
+            json!({"title": title, "goal": goal,
+                "context": "The parser is in src/parse.rs. Its tests are in tests/."})
+        })
+        .collect();
     let start = Recording {
         prompt: "Why does the parser stop early?".into(),
         events: vec![
@@ -1840,7 +1855,7 @@ fn subagents_model(name: &str, backend: Arc<FixtureBackend>, cx: &mut gpui_kit::
     let mut say = |event: CoreEvent, seconds_ago: i64| {
         model.on_event_at(&event, NOW_MS - seconds_ago * 1000, cx);
     };
-    for index in 0..goals.len() {
+    for index in 0..count {
         say(subagent_event("subagent.start", index, json!({})), 74 - 30 * index as i64);
     }
     say(
@@ -1853,7 +1868,7 @@ fn subagents_model(name: &str, backend: Arc<FixtureBackend>, cx: &mut gpui_kit::
         0,
     );
     say(subagent_event("subagent.tool", 0, json!({"tool_name": "read_file", "tool_count": 1})), 0);
-    if goals.len() > 1 {
+    if count > 1 {
         let mut steps: Vec<Step> = (0..34)
             .map(|n| subagent_call(&format!("s{n}"), "read_file",
                 json!({"path": format!("tests/case_{n:02}.rs")}), Some(read)))
@@ -1869,8 +1884,8 @@ fn subagents_model(name: &str, backend: Arc<FixtureBackend>, cx: &mut gpui_kit::
                 id: format!("sa-{index}"),
                 call: Some("d".into()),
                 index,
-                of: goals.len(),
-                goal: goals[index].into(),
+                of: count,
+                title: SUBAGENTS[index].0.into(),
                 background: false,
             };
             say(
@@ -1895,26 +1910,8 @@ fn subagents_model(name: &str, backend: Arc<FixtureBackend>, cx: &mut gpui_kit::
         say(end(1, "failed", "Server error (503 Service Unavailable): the model is overloaded", 12.4), 0);
         say(end(2, "interrupted", "", 8.), 0);
         say(end(3, "completed", "Frames may be split over several packets.", 63.), 0);
-        let (row, entry) = subagent_entry(&model);
-        model.toggle_subtask(row, entry, 0, cx);
-        model.toggle_subtask(row, entry, 1, cx);
-    }
-    if name == "waiting" {
-        let (row, entry) = subagent_entry(&model);
-        model.toggle_subtask(row, entry, 2, cx);
     }
     model
-}
-
-/// The keys of the delegation's timeline row and of its call.
-fn subagent_entry(model: &ThreadModel) -> (u64, u64) {
-    let rows = model.rows().iter();
-    rows.filter_map(|row| match &row.kind {
-        RowKind::Work(group) => Some((row.key, group.entries[0].key)),
-        _ => None,
-    })
-    .next()
-    .expect("the delegation")
 }
 
 fn subagents_cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -1925,39 +1922,31 @@ fn subagents_cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElemen
         |window, cx| {
             let backend = FixtureBackend::new(fixture::snapshot());
             backend.set_history("rec", Vec::new());
+            let name = if name == "hover" { "live" } else { name };
             let model = cx.new(|cx| subagents_model(name, backend, cx));
-            if name == "message" {
-                model.update(cx, |model, cx| {
-                    let (row, entry) = subagent_entry(model);
-                    model.open_message(row, entry, 0, window, cx);
-                    model.show_sent(entry, 0, "Look in src/net too", cx);
-                });
-            }
             ThreadView::new(model, None, window, cx)
         },
     );
     div()
         .id("thread-frame")
         .w(px(700.))
-        .h(px(if name == "message" { 420. } else { 760. }))
+        .h(px(300.))
         .flex()
         .child(view)
         .probe()
         .into_any_element()
 }
 
-/// CP11.21: a delegation's subagents, each a card: three at once (one with its earlier steps
-/// folded, one that has done nothing yet), ended (done and failed ones opened, one stopped, one
-/// closed), a message being written while another is on its way, and the pointer on a head.
+/// CP12.1: a delegation's subagents, a line each (cards until then, CP11.21): three at once, one
+/// each way they can end, and the pointer on a line.
 pub static THREAD_SUBAGENTS: Story = Story {
     name: "thread-subagents",
     title: "Thread: subagents",
-    size: (760., 800.),
+    size: (760., 340.),
     themes: Themes::T3,
     states: &[
         at_rest("live"),
         at_rest("ended"),
-        at_rest("message"),
         State {
             name: "hover",
             interaction: Interaction::Hover(SUBAGENT_HOVERED),
@@ -1966,11 +1955,11 @@ pub static THREAD_SUBAGENTS: Story = Story {
     render: subagents_cell,
 };
 
-/// CP11.22: two of three subagents wait for the user, one of them with its card closed.
+/// CP11.22: two of three subagents wait for the user.
 pub static THREAD_SUBAGENTS_WAITING: Story = Story {
     name: "thread-subagents-waiting",
     title: "Thread: subagents that ask",
-    size: (760., 800.),
+    size: (760., 340.),
     themes: Themes::T3,
     states: &[at_rest("waiting")],
     render: subagents_cell,
@@ -2219,7 +2208,7 @@ fn told_cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
                     subagent_id: "sa-0".into(),
                     call: "d".into(),
                     index: 0,
-                    goal: "Find where the parser reads a frame".into(),
+                    title: "Find where the parser reads a frame".into(),
                     started_ms: NOW_MS - 64_000,
                 };
                 backend.set_background_subagents("rec", vec![child]);

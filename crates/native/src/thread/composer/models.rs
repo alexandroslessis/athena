@@ -173,8 +173,7 @@ impl ComposerView {
                 .clone();
                 self.child_row(
                     row,
-                    &task.goal,
-                    task.agent.as_deref(),
+                    task,
                     &pick,
                     several,
                     request,
@@ -313,8 +312,7 @@ impl ComposerView {
     fn child_row(
         &self,
         row: usize,
-        goal: &str,
-        agent: Option<&str>,
+        task: &ModelTask,
         pick: &ModelPick,
         several: bool,
         request: &Request,
@@ -322,7 +320,11 @@ impl ComposerView {
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let goal = visible(&one_line(goal, GOAL_CHARS)).0;
+        let agent = task.agent.as_deref();
+        // What it is called; the tip has all of what it is asked.
+        let name = athena_tools::title_or_goal(&task.title, &task.goal);
+        let name = visible(&one_line(name, GOAL_CHARS)).0;
+        let goal = visible(&one_line(&task.goal, GOAL_CHARS)).0;
         let effort = pick.effort.as_deref();
         let effort_text = effort.map_or_else(|| NO_EFFORT.to_string(), effort_label);
         let provider = self
@@ -351,7 +353,7 @@ impl ComposerView {
             cx,
         );
         let (view, id) = (cx.entity(), request.prompt_id.clone());
-        let tip: SharedString = goal.clone().into();
+        let tip: SharedString = goal.into();
         div()
             .id(ElementId::Name(format!("models-row-{row}").into()))
             .flex()
@@ -416,7 +418,7 @@ impl ComposerView {
                             .tip(move |window, cx| {
                                 crate::design::tooltip::view(tip.clone(), None, window, cx)
                             })
-                            .child(SharedString::from(goal))
+                            .child(SharedString::from(name))
                             .probe(),
                     ),
             )

@@ -169,6 +169,7 @@ async fn the_settings_ask_first_and_follow_the_thread_until_changed() {
 fn request() -> ModelsRequest {
     ModelsRequest {
         tasks: vec![ModelTask {
+            title: String::new(),
             goal: "look".into(),
             agent: None,
             pick: ModelPick {

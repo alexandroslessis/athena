@@ -531,19 +531,55 @@ fn a_stop_that_did_not_end_it_can_be_pressed_again() {
 /// The strip over the rig's thread, in a window of its own.
 pub(super) struct Strip {
     window: AnyWindowHandle,
+    /// The subagents a click asked the right panel for.
+    shown: Shown,
+}
+
+type Shown = std::rc::Rc<std::cell::RefCell<Vec<(String, usize)>>>;
+
+/// The strip where the workspace would hear what it asks for.
+struct Heard {
+    strip: Entity<BackgroundStrip>,
+    shown: Shown,
+}
+
+impl gpui_kit::Render for Heard {
+    fn render(
+        &mut self,
+        _: &mut Window,
+        _: &mut gpui_kit::Context<Self>,
+    ) -> impl gpui_kit::IntoElement {
+        use gpui_kit::{InteractiveElement as _, ParentElement as _, Styled as _};
+        let shown = self.shown.clone();
+        gpui_kit::div()
+            .size_full()
+            .on_action(move |open: &OpenSubagent, _, _| {
+                shown.borrow_mut().push((open.call.clone(), open.index));
+            })
+            .child(self.strip.clone())
+    }
 }
 
 impl Strip {
     pub(super) fn over(rig: &mut Rig) -> Self {
         let model = rig.model.clone();
+        let shown = Shown::default();
+        let heard = shown.clone();
         let window = open_window(&mut rig.cx, size(px(600.), px(400.)), move |_, cx| {
-            cx.new(|cx| BackgroundStrip::new(model, cx))
+            let strip = cx.new(|cx| BackgroundStrip::new(model, cx));
+            cx.new(|_| Heard { strip, shown: heard })
         });
         let strip = Self {
             window: window.into(),
+            shown,
         };
         strip.settle(rig);
         strip
+    }
+
+    /// The subagents it asked for, by their call and place.
+    pub(super) fn shown(&self) -> Vec<(String, usize)> {
+        self.shown.borrow().clone()
     }
 
     fn settle(&self, rig: &mut Rig) {

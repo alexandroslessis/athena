@@ -872,7 +872,7 @@ fn subagent(index: usize) -> athena_core::Asker {
         call: Some("d".into()),
         index,
         of: 3,
-        goal: format!("Goal of number {}", index + 1),
+        title: format!("Goal of number {}", index + 1),
         background: false,
     }
 }
@@ -992,7 +992,7 @@ impl Rig {
         layout.get("ask-asker").unwrap().label.clone().unwrap_or_default()
     }
 
-    /// The card's "Waiting for you" of the subagent that asked `id` is clicked.
+    /// The panel's "Waiting for you" of the subagent that asked `id` is clicked.
     fn go_to(&mut self, id: &str) {
         let (thread, id) = (self.thread.clone().expect("a thread"), id.to_string());
         self.cx.update(|cx| {
@@ -1216,7 +1216,7 @@ fn the_line_that_names_a_subagent_fits_a_narrow_card() {
         let mut rig = ask_rig(width, |rig| {
             rig.child_asks(1, "p1", Asked::Run("rm -rf one"));
             let long = athena_core::Asker {
-                goal: "Look through every crate of the workspace for places that read a frame, \
+                title: "Look through every crate of the workspace for places that read a frame, \
                        and say which of them give up early"
                     .into(),
                 ..subagent(1)
@@ -1265,6 +1265,7 @@ fn models_event(id: &str, picks: &[ModelPick]) -> CoreEvent {
             .iter()
             .enumerate()
             .map(|(at, pick)| ModelTask {
+                title: String::new(),
                 goal: format!("Look through part {at} of the workspace and say what is unused"),
                 agent: None,
                 pick: pick.clone(),

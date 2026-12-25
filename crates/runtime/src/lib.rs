@@ -865,6 +865,7 @@ impl Runtime {
         if !listed.is_empty() {
             subagent_log::write_agents(data_dir, id, &listed);
         }
+        subagent_log::set_titles(data_dir, id, true);
         if let Some(agent) = agent {
             agents::save(data_dir, id, agent)?;
             if agent.project {
@@ -1413,6 +1414,9 @@ impl Runtime {
             let said = tool["description"].as_str().unwrap_or_default();
             tool["description"] =
                 agents::describe(&child_models::describe(said, &names), &agent_names).into();
+            if !subagent_log::has_titles(&self.config.data_dir, session_id) {
+                delegate::without_title(&mut tool["parameters"]);
+            }
         }
         // Without what the thread's agent leaves out.
         let mut mcp = mcp;
@@ -3011,14 +3015,16 @@ impl Runtime {
         agents::load(&self.config.data_dir, session_id)
     }
 
-    /// A branch names the subagents' agents its parent did, not the ones there are now (the tool
-    /// list is part of the cached prompt). Blocking.
+    /// A branch names the subagents' agents its parent did, not the ones there are now, and its
+    /// tasks have a title if its parent's do (the tool list is part of the cached prompt).
+    /// Blocking.
     pub fn copy_agent_list(&self, from: &str, to: &str) -> Result<()> {
         let data_dir = &self.config.data_dir;
         match subagent_log::read_agents(data_dir, from) {
             Some(listed) => subagent_log::write_agents(data_dir, to, &listed),
             None => subagent_log::forget_agents(data_dir, to),
         }
+        subagent_log::set_titles(data_dir, to, subagent_log::has_titles(data_dir, from));
         Ok(())
     }
 

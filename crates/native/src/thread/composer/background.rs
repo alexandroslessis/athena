@@ -1,7 +1,8 @@
 //! The strip above the composer of the thread's running background work (CP11.24): one line, "2
 //! running in background", and opened, a row for each command and each background subagent
-//! (CP11.25) with its command or goal, its time, Stop and a jump to its card. Nothing while none
-//! runs. What ended is on its card, not here.
+//! (CP11.25) with its command or title, its time, Stop and a jump to where it is shown: a command's
+//! card, or the subagent in the right panel (CP12.1). Nothing while none runs. What ended is there,
+//! not here.
 //!
 //! It is its own view: it is drawn again when the list changes, not on every word of a streamed
 //! reply, and counts its seconds only while it is open.
@@ -51,7 +52,7 @@ pub struct BackgroundStrip {
 /// A running background job, as its row shows it.
 struct Job {
     id: String,
-    /// The first line of the command or the goal.
+    /// The first line of the command or the title.
     name: String,
     started_ms: i64,
     subagent: bool,
@@ -61,7 +62,7 @@ struct Job {
 
 /// The thread's running background jobs, oldest first.
 fn jobs(thread: &ThreadModel) -> Vec<Job> {
-    // The first line stands for a command or a goal of several.
+    // The first line stands for a command or a title of several.
     let commands = thread.running_processes().map(|process| Job {
         id: process.id.clone(),
         name: process.command.lines().next().unwrap_or_default().to_string(),
@@ -74,7 +75,7 @@ fn jobs(thread: &ThreadModel) -> Vec<Job> {
     });
     let subagents = thread.background_children().iter().map(|child| Job {
         id: child.subagent_id.clone(),
-        name: athena_tools::background_results::job_name(&child.goal),
+        name: athena_tools::background_results::job_name(&child.title),
         started_ms: child.started_ms,
         subagent: true,
         card: Some(JobCard::Subagent {
@@ -203,13 +204,11 @@ impl BackgroundStrip {
                     button::icon_button(
                         ("background-show", ix),
                         IconName::ArrowUp,
-                        "Show in thread",
+                        if subagent { "Show in the right panel" } else { "Show in thread" },
                     )
                     .variant(Variant::GhostMuted)
                     .size(button::Size::Micro)
-                    .on_click(move |_, _, cx| {
-                        jump.update(cx, |m, cx| m.show_job(card.clone(), cx))
-                    }),
+                    .on_click(move |_, window, cx| card.show(&jump, window, cx)),
                 )
             })
             .probe()

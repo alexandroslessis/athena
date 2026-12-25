@@ -16,7 +16,7 @@
 //!   the cut said where it is.
 //!
 //! The thread's folder also holds the lists of models and of agents its `delegate_task` names
-//! ([`MODELS`], [`AGENTS`]).
+//! ([`MODELS`], [`AGENTS`]), and says whether its tasks have a `title` ([`TITLES`]).
 //!
 //! The files go with their thread ([`forget`]) and with the calls a cut removes ([`prune`]); a
 //! branch gets the ones of the calls it keeps ([`copy`]).
@@ -125,6 +125,30 @@ pub(crate) fn write_agents(data_dir: &Path, session: &str, listed: &str) {
     }
 }
 
+/// There in a thread whose `delegate_task` has the `title` of a task (CP12.1). One that started
+/// before keeps the tool as its cached requests carry it.
+const TITLES: &str = "titles.txt";
+
+/// Blocking.
+pub(crate) fn has_titles(data_dir: &Path, session: &str) -> bool {
+    folder(data_dir, session).join(TITLES).exists()
+}
+
+/// Says that the thread's tasks have a title, or that they have none. Blocking.
+pub(crate) fn set_titles(data_dir: &Path, session: &str, titles: bool) {
+    let folder = folder(data_dir, session);
+    let file = folder.join(TITLES);
+    if !titles {
+        let _ = std::fs::remove_file(file);
+        return;
+    }
+    let written = std::fs::create_dir_all(&folder)
+        .and_then(|()| std::fs::write(file, "delegate_task has `title`\n"));
+    if let Err(error) = written {
+        tracing::warn!("noting that {session} has titles failed: {error}");
+    }
+}
+
 fn file(data_dir: &Path, session: &str, call: &str, index: usize) -> PathBuf {
     folder(data_dir, session).join(format!("{}.{index}.json", stem(call)))
 }
@@ -188,7 +212,7 @@ fn files(folder: &Path) -> Vec<(PathBuf, String)> {
         .flatten()
         .filter_map(|entry| {
             let name = entry.file_name().to_string_lossy().into_owned();
-            if name == MODELS || name == AGENTS {
+            if [MODELS, AGENTS, TITLES].contains(&name.as_str()) {
                 return None;
             }
             let stem = name.split('.').next()?.to_string();
@@ -1248,6 +1272,7 @@ mod tests {
         // The models the thread's tool names go along, and no cut removes them or its agents.
         write_models(data, "ses_1", "a/b");
         write_agents(data, "ses_1", "a (Does a)");
+        set_titles(data, "ses_1", true);
         copy(data, "ses_1", "ses_4", &conversation(&["z"]));
         assert_eq!(read_models(data, "ses_4").as_deref(), Some("a/b"));
         prune(data, "ses_1", &conversation(&["b", odd]));
@@ -1256,6 +1281,9 @@ mod tests {
         assert_eq!(there("ses_1"), [false; 4]);
         assert_eq!(read_models(data, "ses_1").as_deref(), Some("a/b"));
         assert_eq!(read_agents(data, "ses_1").as_deref(), Some("a (Does a)"));
+        assert!(has_titles(data, "ses_1") && !has_titles(data, "ses_4"));
+        set_titles(data, "ses_1", false);
+        assert!(!has_titles(data, "ses_1"));
         prune(data, "never was", &[]);
         assert_eq!(there("ses_2"), [true, true, false, false]);
     }

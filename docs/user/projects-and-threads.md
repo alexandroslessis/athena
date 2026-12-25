@@ -120,7 +120,7 @@ double-click the title to rename it. The menu (also a right click there) has **R
   that reply. The original stays as it was.
 - **Copy message:** the button beside a message, or right-click it.
 - **Copy anything else:** the tool cards (with their arguments, output and diffs), the reasoning,
-  the subagents' cards, notes, errors and what a `/command` answered can all be selected with the
+  what subagents did, notes, errors and what a `/command` answered can all be selected with the
   mouse (`Ctrl+C` copies). Right-click one for **Copy** (what you selected, else the whole block)
   and **Copy all**.
 - **The message navigator:** with two or more of your messages and room on the left of the text,
@@ -264,7 +264,7 @@ stopped, and a command that already ran is not run again. When every attempt fai
 the last error and you can **Retry** the message. A wrong key, an unknown model, a request the server
 refuses and a used-up quota are not tried again. How often: **Settings ▸ General ▸ Retry failed
 requests**. With a [fallback](providers-and-models.md#side-jobs-and-fallbacks) set, an endpoint that is
-down is tried only once more before the fallback answers. A subagent's wait shows on its card.
+down is tried only once more before the fallback answers. A subagent's wait shows on its line.
 
 ### Commands in the background
 
@@ -275,8 +275,8 @@ The agent can start a command that goes on after its step: a server, a watcher, 
   again. When the command ends, the card says its exit code (when it failed) and how long it ran,
   or **Stopped**.
 - **The line above the message box** counts the ones still running ("2 running in background"),
-  background subagents too. Click it for each one's command or task and its time, **Stop**, and an
-  arrow that takes you to its card.
+  background subagents too. Click it for each one's command or title and its time, **Stop**, and an
+  arrow that takes you to its card, or to the subagent in the right panel.
 - **Stop** ends the command and everything it started. So does deleting the thread or moving it to
   another folder.
 - **Closing Athena** ends them all, without asking. When you open the thread again, the card shows
@@ -293,9 +293,9 @@ The agent can ask to be told when a command ends: see
 ### Subagents
 
 The agent can hand parts of a task to **subagents**, several at once, also as
-[agents from other folders](skills.md#agents-from-other-folders). Each has a card in the
-conversation: its task, its model and effort, and on the right how many tools it used and for how
-long.
+[agents from other folders](skills.md#agents-from-other-folders). Each has a line in the
+conversation: what it is called, the start of its answer when it has one, and on the right how many
+tools it used and for how long. Click it to open the subagent in the right panel.
 
 Before they start, a panel above the message box shows what each one will run on. It is filled in
 with what the agent chose, or your default.
@@ -312,25 +312,31 @@ panel, turn off **Settings ▸ General ▸ Choose models before subagents start*
 shows. The agent then picks by itself, from the models of all your endpoints, or takes the default:
 **Subagent model**, under the switch.
 
-- While it runs the card is open and shows what the subagent writes, thinks and runs, as it
-  happens. The card follows the end until you scroll up in it; a click on its top line closes it.
+**The Subagents tab** of the right panel is there once a thread has had a subagent, with a dot while one
+runs (blue) or waits for you (amber). It never opens by itself: click a subagent's line, the tab, or run
+**Show subagents** from the command palette (`Ctrl+K`). It lists all the thread's subagents, the newest
+first. Click one to see what it does; the arrow at the top goes back to the list.
+
+- At the top is what it was asked: click it to read all of it. Under that are its model and effort, and
+  then what it writes, thinks and runs, as it happens. The panel follows the end until you scroll up.
 - **Message** gives it a word from you. It reads the message after its next tool results.
-- **Stop** ends that subagent. The others and the agent's turn go on.
-- When it needs your approval or has a question, its card says **Waiting for you**. The request shows
-  above the message box as the agent's own do, with the subagent's number and task; click
-  **Waiting for you** to go to it. The other subagents go on meanwhile. See
+- **Stop** is the red square at the top, or on its row in the list when the pointer or the keyboard is on it. It ends that
+  subagent. The others and the agent's turn go on.
+- When it needs your approval or has a question, it says **Waiting for you**. The request shows
+  above the message box as the agent's own do, with the subagent's number and title; click
+  **Waiting for you** at the bottom of the panel to go to it. The other subagents go on meanwhile. See
   [Modes and approvals](modes-and-approvals.md).
-- When it ends the card closes, and says **Failed** or **Stopped** if it did not finish; under a failed
-  one's line is why. Click it to read everything again, with its answer at the end. This also works in a thread you open later.
+- When it ends, its line has a tick, or says **Failed** (and why) or **Stopped**. Everything it did stays
+  in the panel, with its answer at the end, also in a thread you open later.
 
 The agent itself is given only the answers. Of a very long run the newest 200 steps are kept, and
 long tool output is shortened.
 
 **In the background.** For long work the agent can start subagents and go on without waiting for
-them ("look into this in the background"). They have the same cards, questions and approvals, and
+them ("look into this in the background"). They have the same lines, questions and approvals, and
 run on when the agent's turn is over. The line above the message box lists them next to the
-commands. **Stop** in the message box ends the agent's turn, not them: use **Stop** on their card or
-in that line. While one runs, a message from before it started cannot be retried or edited, and the
+commands. **Stop** in the message box ends the agent's turn, not them: use **Stop** in the
+right panel or in that line. While one runs, a message from before it started cannot be retried or edited, and the
 branch of its folder cannot be switched. Deleting
 the thread, moving it to another folder or closing Athena ends them.
 
@@ -338,7 +344,8 @@ the thread, moving it to another folder or closing Athena ends them.
 
 The agent is told what a background subagent answered, and how a command ended that it asked to hear
 of, with its last output. The conversation shows a line for each, such as **Background task
-finished: Find where the parser reads a frame**; click it to go to the card.
+finished: Find where the parser reads a frame**; click it to go to the command's card, or to the subagent in the
+right panel.
 
 - **While the agent works** it is told at its next step.
 - **When it is not working** it is woken: a turn starts by itself, one for all that ended together.

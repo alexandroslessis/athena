@@ -262,7 +262,7 @@ impl ComposerView {
     /// Whose request it is, when a subagent asks: "Subagent 2 · its goal wants to run this".
     fn asker_line(&self, request: &Request, palette: &Palette) -> Option<AnyElement> {
         let asker = request.asker.as_ref()?;
-        let (who, goal, wants) = (asker.who(), asker.short_goal(), request.wants());
+        let (who, title, wants) = (asker.who(), asker.short_title(), request.wants());
         let whole = format!("{} {wants}", asker.label());
         Some(
             div()
@@ -285,9 +285,9 @@ impl ComposerView {
                     ),
                 )
                 .child(div().flex_shrink_0().font_weight(FontWeight::MEDIUM).child(who))
-                .when(!goal.is_empty(), |row| {
+                .when(!title.is_empty(), |row| {
                     row.child(div().flex_shrink_0().child("\u{b7}"))
-                        .child(div().min_w_0().truncate().child(goal))
+                        .child(div().min_w_0().truncate().child(title))
                 })
                 .child(div().flex_shrink_0().child(wants))
                 .probe()
@@ -956,9 +956,10 @@ impl ComposerView {
         self.ask_for.as_deref() == Some(prompt_id) && !(self.ask_replaced && self.fresh(cx))
     }
 
-    /// Goes to the request `prompt_id` (its subagent's card was clicked): it is shown before the
-    /// others and has the keyboard. An answer that is being given is not taken away: then the panel
-    /// only gets the keyboard. (Models picked for subagents are kept by their request.)
+    /// Goes to the request `prompt_id` (its subagent's "Waiting for you" was clicked): it is shown
+    /// before the others and has the keyboard. An answer that is being given is not taken away:
+    /// then the panel only gets the keyboard. (Models picked for subagents are kept by their
+    /// request.)
     pub(super) fn show_ask(&mut self, prompt_id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let answering = !self.answer_input.read(cx).value().trim().is_empty()
             || !self.nav.picked.is_empty()

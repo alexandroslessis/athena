@@ -63,6 +63,8 @@ pub struct Entry {
     pub border: Option<Color>,
     /// The width its one-line text needs, for `.probe_text(..)`.
     pub text_width: Option<Pixels>,
+    /// That text (for the tests; the written dump has the width only).
+    pub text: Option<String>,
     /// The pointer is over it.
     pub hovered: bool,
     /// It holds keyboard focus (`None`: it tracks no focus handle).
@@ -160,6 +162,7 @@ impl Dump {
                         .filter(|c| c.a > 0.)
                         .map(Color::from),
                     text_width: probe.as_ref().and_then(|p| p.text_width),
+                    text: probe.as_ref().and_then(|p| Some(p.text.as_ref()?.to_string())),
                     hovered,
                     focused: match probe.as_ref().is_some_and(|p| p.ring) {
                         true => Some(true),

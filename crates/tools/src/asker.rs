@@ -2,10 +2,27 @@
 //! questions reach the user in its thread's own drawer; this is the name they carry there, and
 //! what finds the subagent's card in the thread (its call and its place in it).
 
+use serde_json::Value;
+
 use crate::approval_text;
 
-/// The longest goal a label shows, in characters.
-const GOAL_CHARS: usize = 80;
+/// The longest title a label shows, in characters.
+const TITLE_CHARS: usize = 80;
+
+/// The title a `delegate_task` task gives its subagent (`title`, CP12.1), on one line; empty when it
+/// gives none.
+pub fn given_title(task: &Value) -> String {
+    let title = task.get("title").and_then(Value::as_str).unwrap_or_default();
+    approval_text::clip(title, TITLE_CHARS).0
+}
+
+/// What a subagent is called: its title, else what it is asked to do.
+pub fn title_or_goal<'a>(title: &'a str, goal: &'a str) -> &'a str {
+    match title.trim() {
+        "" => goal,
+        title => title,
+    }
+}
 
 /// A subagent with a question for the user.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -18,8 +35,8 @@ pub struct Asker {
     pub index: usize,
     /// How many tasks the call has.
     pub of: usize,
-    /// What it was asked to do: the model's words.
-    pub goal: String,
+    /// What it is called ([`title_or_goal`]): the model's words.
+    pub title: String,
     /// It runs in the background (CP11.25): its question outlives the turn that started it, and
     /// that turn does not wait for the answer.
     pub background: bool,
@@ -34,17 +51,17 @@ impl Asker {
         }
     }
 
-    /// The goal on one short line, with nothing in it that a screen would hide or act on (it stands
+    /// The title on one short line, with nothing in it that a screen would hide or act on (it stands
     /// beside a command the user is asked to allow).
-    pub fn short_goal(&self) -> String {
-        crate::script::visible(&approval_text::clip(&self.goal, GOAL_CHARS).0)
+    pub fn short_title(&self) -> String {
+        crate::script::visible(&approval_text::clip(&self.title, TITLE_CHARS).0)
     }
 
     /// "Subagent 2 · Find the parser".
     pub fn label(&self) -> String {
-        match self.short_goal() {
-            goal if goal.is_empty() => self.who(),
-            goal => format!("{} \u{b7} {goal}", self.who()),
+        match self.short_title() {
+            title if title.is_empty() => self.who(),
+            title => format!("{} \u{b7} {title}", self.who()),
         }
     }
 }
@@ -53,13 +70,13 @@ impl Asker {
 mod tests {
     use super::*;
 
-    fn asker(index: usize, of: usize, goal: &str) -> Asker {
+    fn asker(index: usize, of: usize, title: &str) -> Asker {
         Asker {
             id: "sa".into(),
             call: Some("d1".into()),
             index,
             of,
-            goal: goal.into(),
+            title: title.into(),
             background: false,
         }
     }
@@ -71,8 +88,19 @@ mod tests {
         assert_eq!(asker(2, 3, " ").label(), "Subagent 3");
         let hidden = asker(0, 1, "safe \u{202e}gpj\u{ad}.exe").label();
         assert_eq!(hidden, "Subagent \u{b7} safe gpj\\u{00ad}.exe");
-        let long = asker(0, 1, &"word ".repeat(100)).short_goal();
-        assert!(long.chars().count() <= GOAL_CHARS, "{long}");
+        let long = asker(0, 1, &"word ".repeat(100)).short_title();
+        assert!(long.chars().count() <= TITLE_CHARS, "{long}");
         assert!(long.ends_with('\u{2026}'));
+    }
+
+    #[test]
+    fn a_title_is_one_line_and_the_goal_stands_in_for_none() {
+        let given = |title: Value| given_title(&serde_json::json!({"goal": "g", "title": title}));
+        assert_eq!(given("  Parser\n tests ".into()), "Parser tests");
+        assert_eq!(given(Value::Null), "");
+        assert_eq!(given(5.into()), "");
+        assert!(given("word ".repeat(100).into()).chars().count() <= TITLE_CHARS);
+        assert_eq!(title_or_goal("Parser tests", "Find them"), "Parser tests");
+        assert_eq!(title_or_goal(" ", "Find them"), "Find them");
     }
 }

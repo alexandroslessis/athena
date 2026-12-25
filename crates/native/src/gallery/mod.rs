@@ -18,6 +18,7 @@ mod athena;
 mod menus;
 mod panel;
 mod panel_files;
+pub mod panel_subagents;
 mod settings;
 mod sidebar;
 mod tabs;
@@ -217,6 +218,9 @@ register_stories![
     panel_files::FILE_FINDER,
     panel_files::PANEL_FILES_EDIT,
     panel_files::PANEL_FOLDERS,
+    panel_subagents::PANEL_SUBAGENTS,
+    panel_subagents::PANEL_SUBAGENT,
+    panel_subagents::PANEL_SUBAGENTS_NARROW,
     settings::SETTINGS,
     settings::SETTINGS_UPDATES,
     settings::SETTINGS_IMPORT,
@@ -332,7 +336,10 @@ pub fn interact(interaction: Interaction, window: &mut Window, cx: &mut App) {
             for _ in 0..16 {
                 window.focus_next(cx);
                 window.render_frame(cx);
-                if window.find(id).focused() == Some(true) {
+                // The dump also sees the focus of our own controls (by their ring).
+                let layout = crate::testing::Layout::of(window);
+                let found = layout.dump().named(id);
+                if found.iter().any(|entry| entry.focused == Some(true)) {
                     break;
                 }
             }

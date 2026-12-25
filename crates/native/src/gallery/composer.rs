@@ -792,7 +792,7 @@ fn asked_by(
             call: Some("d".into()),
             index,
             of,
-            goal: goal.into(),
+            title: goal.into(),
             background: false,
         });
     }
@@ -825,6 +825,7 @@ fn models_for(count: usize) -> athena_core::CoreEvent {
             .take(count)
             .enumerate()
             .map(|(at, goal)| athena_core::ModelTask {
+                title: String::new(),
                 goal: goal.into(),
                 agent: (at == 0).then(|| "code-reviewer".into()),
                 pick: if at == 1 {

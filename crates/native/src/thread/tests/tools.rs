@@ -538,21 +538,16 @@ fn memory_and_skill_cards_link_to_their_screens() {
 }
 
 #[core::prelude::v1::test]
-fn a_delegated_task_is_a_card_that_opens_on_what_its_result_names() {
+fn a_delegated_task_is_one_line_with_what_its_result_names() {
     let mut rig = calls_rig(&["t9"], false);
     let (_, entries) = group_of(&mut rig);
     let card = entries[0] << 16;
     let layout = rig.layout();
     assert!(layout.bounds(&format!("tasks:{}", entries[0])).size.height >= px(24.));
     assert!(layout.get(&format!("entry-head:{}", entries[0])).is_err(), "no line above it");
-    // It ended: closed.
-    assert!(layout.get(&format!("subtask-body:{card}")).is_err());
-    rig.click(&format!("subtask-head:{card}"));
-    let layout = rig.layout();
-    assert!(layout.get(&format!("subtask-body:{card}")).is_ok());
-    // The recording has no steps: the tool and the answer the result names.
-    assert!(layout.get(&format!("subtask-summary:{card}")).is_ok());
-    assert!(layout.get(&format!("subtask-actions:{card}")).is_err(), "nothing to stop");
+    let says = |part: &str| layout.get(&format!("{part}:{card}")).unwrap().text.clone().unwrap();
+    assert_eq!(says("subtask-title"), "Find where text deltas land in the thread view");
+    assert_eq!(says("subtask-preview"), "The deltas land in the streaming row's TextViewState.");
 }
 
 // --- long output and streaming --------------------------------------------------------------

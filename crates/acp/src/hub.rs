@@ -409,7 +409,7 @@ mod tests {
                 call: Some("d1".into()),
                 index: 1,
                 of: 3,
-                goal: "Find the parser".into(),
+                title: "Find the parser".into(),
                 background: false,
             }),
         }));

@@ -102,7 +102,7 @@ A thread is one conversation with the agent, in one folder.
 - **Left:** the sidebar with your projects and their threads ([Projects and threads](projects-and-threads.md)).
 - **Middle:** the conversation and the message box.
 - **Right:** the right panel (`Ctrl+Alt+B`) with the **Diff** and **Files** tabs
-  ([Diff and files](panes.md)).
+  ([Diff and files](panes.md)), and **Subagents** once the thread has had one.
 - **Settings:** `Ctrl+Alt+S` or `Ctrl+,`, or the gear at the top right of the window, with the **Usage** button beside it ([Settings](settings.md)).
 - **Everything else:** `Ctrl+K` opens the command palette; [Keyboard shortcuts](shortcuts.md) has
   the full list.

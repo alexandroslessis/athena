@@ -50,7 +50,8 @@ pub struct BackgroundChild {
     /// The `delegate_task` call whose card it is on, and its place there.
     pub call: String,
     pub index: usize,
-    pub goal: String,
+    /// What it is called: its title, else its goal.
+    pub title: String,
     /// Unix milliseconds.
     pub started_ms: i64,
 }
@@ -208,7 +209,7 @@ impl Subagents {
                     subagent_id,
                     call: log.call.clone(),
                     index: log.index,
-                    goal: log.goal.clone(),
+                    title: athena_tools::title_or_goal(&log.title, &log.goal).to_string(),
                     started_ms: log.started_ms as i64,
                 }
             })

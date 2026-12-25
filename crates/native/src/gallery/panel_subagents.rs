@@ -1,0 +1,200 @@
+//! The Subagents tab's stories (CP12.1), the right panel as the app draws it, over the threads of
+//! the conversation's own subagent stories (`thread.rs`): `panel-subagents`, the list with three at
+//! work, with two that wait for the user, with one each way a subagent can end, and with the pointer
+//! on a row (its Stop) and the keyboard on the Stop of another; `panel-subagent`, one of them in its place, in every state; and
+//! `panel-subagents-narrow`, both at the panel's narrowest. References: `subagents-*.png`.
+
+use gpui_kit::{
+    AnyElement, App, AppContext as _, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Styled as _, Window, div, px,
+};
+use serde_json::json;
+
+use super::thread::subagents_model;
+use super::{Interaction, State, Story, Themes};
+use crate::{
+    design::{Panel, panel::Edge},
+    dev::ProbeExt as _,
+    model::{
+        AppModel, FixtureBackend,
+        fixture::{self, NOW_MS},
+    },
+    panel::{RightPanel, Tab},
+    thread::{OpenSubagent, ThreadModel, data::HistoryItem},
+    ui_state,
+};
+
+const fn at_rest(name: &'static str) -> State {
+    State {
+        name,
+        interaction: Interaction::None,
+    }
+}
+
+const WIDTH: f32 = 420.;
+const HEIGHT: f32 = 520.;
+/// The row under the pointer in the `hover` state.
+pub const ROW_HOVERED: &str = "subagent-row:1";
+/// The Stop that has the keyboard in the `keyboard` state.
+pub const STOP_FOCUSED: &str = "subagent-row-stop:1";
+
+/// A thread from before the logs: what the call's result names is all there is.
+fn old_history() -> Vec<HistoryItem> {
+    let result = json!({"results": [{
+        "task_index": 0, "status": "completed", "duration_seconds": 41.3,
+        "summary": "It is `frame()` in **src/parse.rs**: it gives up when the buffer ends inside a frame.",
+        "model": "kimi-k2.5",
+        "tool_trace": [
+            {"tool": "search_files", "status": "ok"},
+            {"tool": "read_file", "status": "ok"},
+            {"tool": "terminal", "status": "error"},
+        ],
+    }]});
+    vec![HistoryItem::Tool {
+        id: "d".into(),
+        name: "delegate_task".into(),
+        args: json!({"goal": "Find where the parser reads a frame"}),
+        result: Some(result.to_string()),
+        is_error: false,
+        at_ms: NOW_MS - 3_600_000,
+    }]
+}
+
+/// The panel of story state `name`: which thread it is over, and which subagent is shown.
+fn make(name: &str, window: &mut Window, cx: &mut App) -> Entity<RightPanel> {
+    let (thread, shown) = match name {
+        "live" | "hover" | "keyboard" => ("live", None),
+        "waiting" => ("waiting", None),
+        "ended" => ("ended", None),
+        "running" | "task" => ("live", Some(1)),
+        "started" => ("live", Some(2)),
+        "asking" => ("waiting", Some(1)),
+        "done" => ("ended", Some(0)),
+        "failed" => ("ended", Some(1)),
+        "stopped" => ("ended", Some(2)),
+        "message" => ("one", Some(0)),
+        _ => ("old", Some(0)),
+    };
+    let backend = FixtureBackend::new(fixture::snapshot());
+    let old = if thread == "old" { old_history() } else { Vec::new() };
+    backend.set_history("rec", old);
+    let model = cx.new(|cx| match thread {
+        "old" => ThreadModel::new("rec", backend as _, cx).with_clock(|| NOW_MS),
+        thread => subagents_model(thread, backend, cx),
+    });
+    let first = model.read(cx).subagents().newest().map(|(id, ..)| id).nth(shown.unwrap_or(0));
+    if let Some(id) = first {
+        model.update(cx, |model, cx| match name {
+            "task" => model.toggle_task(id, cx),
+            "message" => {
+                model.open_message(id, window, cx);
+                model.show_sent(id, "Look in src/net too", cx);
+            }
+            _ => {}
+        });
+    }
+    let snapshot = fixture::snapshot();
+    let app_backend = FixtureBackend::new(snapshot.clone());
+    let app = cx.new(|cx| {
+        AppModel::with_snapshot(app_backend as _, snapshot, cx).with_clock(|| NOW_MS)
+    });
+    cx.new(|cx| {
+        let mut panel = RightPanel::new(app, window, cx);
+        panel.set_thread(Some(model), cx);
+        panel.set_visible(true, cx);
+        match shown {
+            Some(index) => {
+                let open = OpenSubagent {
+                    call: "d".into(),
+                    index,
+                    delegation: None,
+                };
+                panel.open_subagent(&open, cx);
+            }
+            None => panel.show_tab(Tab::Subagents, cx),
+        }
+        panel
+    })
+}
+
+fn framed(name: &'static str, width: f32, window: &mut Window, cx: &mut App) -> AnyElement {
+    let panel = window.use_keyed_state(
+        gpui_kit::ElementId::Name(format!("panel-subagents-story-{name}-{width}").into()),
+        cx,
+        |window, cx| make(name, window, cx),
+    );
+    div()
+        .id("panel-frame")
+        .w(px(width))
+        .h(px(HEIGHT))
+        .child(
+            Panel::pane("right-panel", Edge::Left)
+                .size_full()
+                .child(panel.read(cx).clone()),
+        )
+        .probe()
+        .into_any_element()
+}
+
+fn cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
+    framed(state.name, WIDTH, window, cx)
+}
+
+fn narrow_cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
+    framed(state.name, ui_state::right_panel::MIN, window, cx)
+}
+
+pub static PANEL_SUBAGENTS: Story = Story {
+    name: "panel-subagents",
+    title: "Right panel: the subagents",
+    size: (WIDTH + 40., HEIGHT + 40.),
+    themes: Themes::T3,
+    states: &[
+        at_rest("live"),
+        at_rest("waiting"),
+        at_rest("ended"),
+        State {
+            name: "hover",
+            interaction: Interaction::Hover(ROW_HOVERED),
+        },
+        State {
+            name: "keyboard",
+            interaction: Interaction::Focus(STOP_FOCUSED),
+        },
+    ],
+    render: cell,
+};
+
+pub static PANEL_SUBAGENT: Story = Story {
+    name: "panel-subagent",
+    title: "Right panel: one subagent",
+    size: (WIDTH + 40., HEIGHT + 40.),
+    themes: Themes::T3,
+    states: &[
+        at_rest("running"),
+        at_rest("task"),
+        at_rest("started"),
+        at_rest("asking"),
+        at_rest("message"),
+        at_rest("done"),
+        at_rest("failed"),
+        at_rest("stopped"),
+        at_rest("old"),
+    ],
+    render: cell,
+};
+
+pub static PANEL_SUBAGENTS_NARROW: Story = Story {
+    name: "panel-subagents-narrow",
+    title: "Right panel: the subagents at its narrowest",
+    size: (ui_state::right_panel::MIN + 40., HEIGHT + 40.),
+    themes: Themes::T3,
+    states: &[
+        at_rest("waiting"),
+        at_rest("ended"),
+        at_rest("asking"),
+        at_rest("failed"),
+        at_rest("message"),
+    ],
+    render: narrow_cell,
+};

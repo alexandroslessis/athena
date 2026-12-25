@@ -47,7 +47,9 @@ use athena_tools::{
     approval::{ApprovalChoice, CommandApproval},
     background_results::{BackgroundResults, FinishedJob, JobEnd, JobKind, job_name},
     checkpoints::edits::EditOrigin,
+    given_title,
     model_choice::{ModelTask, ModelsOutcome, ModelsRequest},
+    title_or_goal,
 };
 use rmcp::model::{CallToolRequestParams, CallToolResult, ContentBlock, ErrorData, Role, Tool};
 use serde_json::{Value, json};
@@ -147,6 +149,13 @@ impl ToolProvider<TurnSession> for DelegatingTools {
             let said = delegate.description.clone().unwrap_or_default();
             let said = child_models::describe(&said, &names);
             delegate.description = Some(agents::describe(&said, &agent_names).into());
+            if !self.delegator.takes_titles().await {
+                let mut schema = Value::Object((*delegate.input_schema).clone());
+                without_title(&mut schema);
+                if let Value::Object(schema) = schema {
+                    delegate.input_schema = Arc::new(schema);
+                }
+            }
         }
         tools.extend(self.delegator.mcp.tools());
         Ok(tools)
@@ -182,6 +191,18 @@ impl ToolProvider<TurnSession> for DelegatingTools {
         } else {
             CallToolResult::success(vec![ContentBlock::text(text)])
         })
+    }
+}
+
+/// Takes `title` out of `delegate_task`'s parameters: a thread from before CP12.1 keeps the tool
+/// its cached requests carry (AGENTS.md, rule 6).
+pub(crate) fn without_title(parameters: &mut Value) {
+    if let Some(task) = parameters
+        .pointer_mut("/properties/tasks/items/properties")
+        .and_then(Value::as_object_mut)
+    {
+        // Not `remove`, which would put the last property in its place.
+        task.shift_remove("title");
     }
 }
 
@@ -314,7 +335,7 @@ fn new_subagent_id(index: usize) -> String {
 fn finished_job(
     subagent_id: &str,
     index: usize,
-    goal: &str,
+    title: &str,
     request_id: &str,
     result: &Value,
 ) -> FinishedJob {
@@ -341,7 +362,7 @@ fn finished_job(
     FinishedJob {
         id: subagent_id.to_string(),
         kind: JobKind::Subagent,
-        name: job_name(goal),
+        name: job_name(title),
         call_id: Some(request_id.to_string()),
         index,
         ended_ms: subagent_log::now_ms() as i64,
@@ -350,11 +371,21 @@ fn finished_job(
     }
 }
 
+/// What the agent asks of one subagent.
+struct Spec {
+    index: usize,
+    /// Its name for the user; may be empty.
+    title: String,
+    goal: String,
+    context: Option<String>,
+}
+
 /// One task of a batch, as `run_child` takes it.
 struct ChildTask<'a> {
     subagent_id: String,
     index: usize,
     task_count: usize,
+    title: &'a str,
     goal: &'a str,
     context: Option<&'a str>,
     model: ChildModel,
@@ -715,7 +746,12 @@ impl Delegator {
                 .get("context")
                 .and_then(Value::as_str)
                 .map(str::to_string);
-            specs.push((index, goal.to_string(), context));
+            specs.push(Spec {
+                index,
+                title: given_title(task),
+                goal: goal.to_string(),
+                context,
+            });
         }
         let agents = match self.agents_of(&tasks).await {
             Ok(agents) => agents,
@@ -732,16 +768,17 @@ impl Delegator {
         // One batch: the page groups its children by this id.
         let delegation_id = format!("dg-{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
         let task_count = specs.len();
-        let runs = specs.into_iter().zip(models).zip(agents).map(|(((index, goal, context), model), agent)| {
+        let runs = specs.into_iter().zip(models).zip(agents).map(|((spec, model), agent)| {
             let delegation_id = &delegation_id;
             let origin = origin.clone();
             async move {
                 let task = ChildTask {
-                    subagent_id: new_subagent_id(index),
-                    index,
+                    subagent_id: new_subagent_id(spec.index),
+                    index: spec.index,
                     task_count,
-                    goal: &goal,
-                    context: context.as_deref(),
+                    title: &spec.title,
+                    goal: &spec.goal,
+                    context: spec.context.as_deref(),
                     model,
                     agent,
                     delegation_id,
@@ -774,7 +811,7 @@ impl Delegator {
     /// and those it started are listed with a Stop of their own.
     fn detach(
         self: &Arc<Self>,
-        specs: Vec<(usize, String, Option<String>)>,
+        specs: Vec<Spec>,
         models: Vec<ChildModel>,
         agents: Vec<Option<Arc<AgentDef>>>,
         places: Vec<crate::subagents::Place>,
@@ -785,12 +822,12 @@ impl Delegator {
         let task_count = specs.len();
         let mut started = Vec::new();
         let children = specs.into_iter().zip(models).zip(agents).zip(places);
-        for ((((index, goal, context), model), agent), place) in children {
-            let subagent_id = new_subagent_id(index);
+        for (((spec, model), agent), place) in children {
+            let subagent_id = new_subagent_id(spec.index);
             let mut told = json!({
-                "task_index": index,
+                "task_index": spec.index,
                 "subagent_id": subagent_id,
-                "goal": goal,
+                "goal": spec.goal,
                 "model": model.pick.model,
                 "effort": model.pick.effort,
                 "status": "running",
@@ -802,10 +839,8 @@ impl Delegator {
             let child = Detached {
                 delegator: self.clone(),
                 subagent_id,
-                index,
+                spec,
                 task_count,
-                goal,
-                context,
                 agent,
                 delegation_id: delegation_id.clone(),
                 request_id: request_id.to_string(),
@@ -834,6 +869,7 @@ impl Delegator {
             subagent_id: new_subagent_id(0),
             index: 0,
             task_count: 1,
+            title: "",
             goal,
             context: None,
             model,
@@ -875,6 +911,21 @@ impl Delegator {
             let session = parent.record.lock().id.clone();
             let listed = subagent_log::read_agents(&data_dir, &session).unwrap_or_default();
             Ok(parent.child_agents.get_or_init(|| listed).clone())
+        })
+        .await
+        .unwrap_or_default()
+    }
+
+    /// Whether this thread's `delegate_task` has `title` (CP12.1).
+    async fn takes_titles(&self) -> bool {
+        if let Some(known) = self.parent.child_titles.get() {
+            return *known;
+        }
+        let (data_dir, parent) = (self.data_dir.clone(), self.parent.clone());
+        blocking(move || {
+            let session = parent.record.lock().id.clone();
+            let takes = subagent_log::has_titles(&data_dir, &session);
+            Ok(*parent.child_titles.get_or_init(|| takes))
         })
         .await
         .unwrap_or_default()
@@ -932,7 +983,7 @@ impl Delegator {
     async fn choose(
         &self,
         tasks: &[Value],
-        specs: &[(usize, String, Option<String>)],
+        specs: &[Spec],
         agents: &[Option<Arc<AgentDef>>],
         emit: &Emitter,
     ) -> Result<Vec<ChildModel>, String> {
@@ -990,8 +1041,9 @@ impl Delegator {
                     .iter()
                     .zip(&picks)
                     .zip(agents)
-                    .map(|(((_, goal, _), pick), agent)| ModelTask {
-                        goal: goal.clone(),
+                    .map(|((spec, pick), agent)| ModelTask {
+                        title: spec.title.clone(),
+                        goal: spec.goal.clone(),
                         pick: pick.clone(),
                         agent: agent.as_ref().map(|agent| agent.name.clone()),
                     })
@@ -1038,6 +1090,7 @@ impl Delegator {
             subagent_id,
             index,
             task_count,
+            title,
             goal,
             context,
             model,
@@ -1067,7 +1120,7 @@ impl Delegator {
                 call: logged.then(|| request_id.to_string()),
                 index,
                 of: task_count,
-                goal: goal.to_string(),
+                title: title_or_goal(title, goal).to_string(),
                 background,
             },
         };
@@ -1139,6 +1192,7 @@ impl Delegator {
                 index,
                 id: subagent_id.clone(),
                 goal: goal.to_string(),
+                title: title.to_string(),
                 model: pick.model.clone(),
                 effort: pick.effort.clone(),
                 background,
@@ -1168,6 +1222,10 @@ impl Delegator {
         // Only a subagent run as an agent says so: the events of the others stay as they were.
         if let Some(agent) = &agent {
             base["agent"] = json!(agent.name);
+        }
+        // So does one that was given a name.
+        if !title.is_empty() {
+            base["title"] = json!(title);
         }
         parent_emit.emit(AgentEvent::Subagent {
             kind: "subagent.start",
@@ -1371,10 +1429,8 @@ impl Delegator {
 struct Detached {
     delegator: Arc<Delegator>,
     subagent_id: String,
-    index: usize,
+    spec: Spec,
     task_count: usize,
-    goal: String,
-    context: Option<String>,
     agent: Option<Arc<AgentDef>>,
     delegation_id: String,
     request_id: String,
@@ -1405,10 +1461,11 @@ impl Detached {
         });
         let task = ChildTask {
             subagent_id: self.subagent_id.clone(),
-            index: self.index,
+            index: self.spec.index,
             task_count: self.task_count,
-            goal: &self.goal,
-            context: self.context.as_deref(),
+            title: &self.spec.title,
+            goal: &self.spec.goal,
+            context: self.spec.context.as_deref(),
             model,
             agent: self.agent.clone(),
             delegation_id: &self.delegation_id,
@@ -1425,7 +1482,8 @@ impl Detached {
             emit.emit(AgentEvent::Subagent {
                 kind: "subagent.complete",
                 payload: json!({
-                    "goal": self.goal, "task_count": self.task_count, "task_index": self.index,
+                    "goal": self.spec.goal, "task_count": self.task_count,
+                    "task_index": self.spec.index,
                     "subagent_id": self.subagent_id, "delegation_id": self.delegation_id,
                     "tool_call_id": self.request_id, "background": true,
                     "status": "failed", "summary": error,
@@ -1439,13 +1497,7 @@ impl Detached {
         let Some(running) = running else {
             return;
         };
-        let job = finished_job(
-            &self.subagent_id,
-            self.index,
-            &self.goal,
-            &self.request_id,
-            &result,
-        );
+        let job = self.job(&result);
         let ended = job.clone();
         let waits = tokio::task::spawn_blocking(move || running.finish(&ended)).await;
         // Free again before the agent may start the next one.
@@ -1455,6 +1507,12 @@ impl Detached {
         }
     }
 
+    /// What the agent is told of it, once it came to `result`.
+    fn job(&self, result: &Value) -> FinishedJob {
+        let title = title_or_goal(&self.spec.title, &self.spec.goal);
+        finished_job(&self.subagent_id, self.spec.index, title, &self.request_id, result)
+    }
+
     async fn begin(
         &self,
         results: Arc<BackgroundResults>,
@@ -1462,13 +1520,7 @@ impl Detached {
         let closed = FinishedJob {
             end: JobEnd::Closed,
             text: CLOSED.to_string(),
-            ..finished_job(
-                &self.subagent_id,
-                self.index,
-                &self.goal,
-                &self.request_id,
-                &Value::Null,
-            )
+            ..self.job(&Value::Null)
         };
         tokio::task::spawn_blocking(move || results.begin(&closed))
             .await

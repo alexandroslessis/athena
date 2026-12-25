@@ -124,41 +124,33 @@ fn a_long_call_stays_inside_its_card_and_is_whole_when_opened() {
             rig.emit(tool("a", name, args));
             let (row, entry) = calls(&mut rig)[0];
             let lane = format!("lane:{row}");
-            // A delegated task is its subagent's card.
-            let (card, key) = match name {
-                "delegate_task" => ("subtask", entry << 16),
-                _ => ("entry", entry),
+            // A delegated task is its subagent's line; the rest is in the right panel.
+            let (card, head, key) = match name {
+                "delegate_task" => ("subtask", "subtask", entry << 16),
+                _ => ("entry", "entry-head", entry),
             };
             let layout = rig.layout();
-            within_bleed(&layout, &format!("{card}-head:{key}"), &lane);
+            within_bleed(&layout, &format!("{head}:{key}"), &lane);
             let mut check = layout.check();
             check
-                .inside(&format!("{card}-title:{key}"), &format!("{card}-head:{key}"))
+                .inside(&format!("{card}-title:{key}"), &format!("{head}:{key}"))
                 .width_within(&format!("{card}-icon:{key}"), 16., 16.)
                 .inside(&lane, "timeline");
             check.assert();
+            if name == "delegate_task" {
+                continue;
+            }
             rig.model(|m, cx| m.expand_all(cx));
             let layout = rig.layout();
             let mut check = layout.check();
             let part = match name {
                 "terminal" => "command",
                 "patch" => "diff-path",
-                "delegate_task" => "tasks",
                 _ => "call",
             };
             check.inside(&format!("{part}:{entry}"), &lane);
             // Wrapped, not cut: more than one line tall.
-            let tall = match name {
-                "delegate_task" => {
-                    // It scrolls with the subagent's steps, in an area as wide as the card.
-                    let goal = format!("subtask-goal:{}", entry << 16);
-                    let (goal_at, lane_at) = (layout.bounds(&goal), layout.bounds(&lane));
-                    assert!(goal_at.left() >= lane_at.left() && goal_at.right() <= lane_at.right());
-                    check.inside(&format!("subtask-body:{}", entry << 16), &lane);
-                    goal
-                }
-                _ => format!("{part}:{entry}"),
-            };
+            let tall = format!("{part}:{entry}");
             assert!(
                 layout.bounds(&tall).size.height.as_f32() > 30.,
                 "{name} at {width}: {:?}",

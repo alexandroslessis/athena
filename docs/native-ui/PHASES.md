@@ -40,7 +40,9 @@ runs this.
   implementer and the reviewer; the orchestrator passes them as the Agent tool's `model` and `effort`,
   and the commit trailer and the note's headings name the model that did the work. As a rule: a Sonnet
   orchestrator; Sonnet implementers where the plan settles the design; Opus for the turn path,
-  concurrency, Win32 and GPUI internals; Opus for review. The user may override any of this per run.
+  concurrency, Win32 and GPUI internals. Review: Opus on `high` where an answer, a thread or the user's
+  data can be lost, Opus on `medium` for other work with logic of its own, Sonnet on `high` for look and
+  wording. The user may override any of this per run.
 - **Visual check:** Sonnet 5.6, effort `medium` (`high` at a release window's last checkpoint). When
   `scripts/native/check.ps1` reports snapshot differences, a subagent looks at the `.diff.png` and
   `.actual.png` crops only and writes a verdict per image ("expected: ..." or "unexpected: ...");
@@ -1538,21 +1540,25 @@ child's name (CP11.22), background children and results given back once (CP11.25
 | 12.1 | 1 | The Subagents tab: list and detail; one line in the conversation; titles | L | Opus 5.6 (high) | Opus 5.6 (high) |
 | 12.2 | 1 | The pane's composer; approvals in both places | M | Opus 5.6 (high) | Opus 5.6 (high) |
 | 12.3 | 2 | A subagent that has ended continues | L | Opus 5.6 (high) | Opus 5.6 (high) |
-| 12.4 | 2 | The background line at the end of the conversation; details card, sidebar | M | Sonnet 5.6 (high) | Opus 5.6 (high) |
+| 12.4 | 2 | The background line at the end of the conversation; details card, sidebar | M | Sonnet 5.6 (high) | Opus 5.6 (medium) |
 | 12.5 | 2 | Subagents run in the background by default | M | Opus 5.6 (high) | Opus 5.6 (high) |
 | 12.6 | 1 | The flaws found | L | Opus 5.6 (high) | Opus 5.6 (high) |
-| 12.7 | 3 | Sidebar, title bar, text weights; the contrast check | M | Opus 5.6 (high) | Opus 5.6 (high) |
-| 12.8 | 3 | The conversation and the thread details card | L | Opus 5.6 (high) | Opus 5.6 (high) |
-| 12.9 | 3 | The message box: model picker, `/` and `@` menus | L | Opus 5.6 (high) | Opus 5.6 (high) |
-| 12.10 | 4 | The new-thread screen, the palette, menus | M | Opus 5.6 (high) | Opus 5.6 (high) |
-| 12.11 | 4 | Settings, Usage, Files, dialogs and wording | L | Opus 5.6 (high) | Opus 5.6 (high) |
-| 12.12 | 5 | Beyond t3code: the agent's work, easier to read and use | L | Opus 5.6 (high) | Opus 5.6 (high) |
-| 12.13 | 5 | Beyond t3code: find your way, undo a slip | L | Opus 5.6 (high) | Opus 5.6 (high) |
-| 12.14 | 5 | Every screen in every state | L | Opus 5.6 (high) | Opus 5.6 (high) |
+| 12.7 | 3 | Sidebar, title bar, text weights; the contrast check | M | Sonnet 5.6 (high) | Sonnet 5.6 (high) |
+| 12.8 | 3 | The conversation and the thread details card | L | Sonnet 5.6 (high) | Opus 5.6 (medium) |
+| 12.9 | 3 | The message box: model picker, `/` and `@` menus | L | Sonnet 5.6 (high) | Opus 5.6 (medium) |
+| 12.10 | 4 | The new-thread screen, the palette, menus | M | Sonnet 5.6 (medium) | Sonnet 5.6 (high) |
+| 12.11 | 4 | Settings, Usage, Files, dialogs and wording | L | Sonnet 5.6 (high) | Sonnet 5.6 (high) |
+| 12.12 | 5 | Beyond t3code: the agent's work, easier to read and use | L | Sonnet 5.6 (high) | Opus 5.6 (medium) |
+| 12.13 | 5 | Beyond t3code: find your way, undo a slip | L | Sonnet 5.6 (high) | Opus 5.6 (high) |
+| 12.14 | 5 | Every screen in every state | L | Sonnet 5.6 (high) | Opus 5.6 (medium) |
 
 Window 1 is v0.5.13, window 2 v0.5.14, window 3 v0.5.15, window 4 v0.5.16, window 5 v0.5.17. In number order, but for
 12.6, which needs none of the others: it is built first and ships with window 1. 12.2 and 12.3 build on 12.1's pane;
 12.5 comes after 12.4, whose line is what shows that work goes on once the turn is over.
+
+Models and efforts were lowered from 12.4 on (user, 2026-12-25, to spare the weekly limit). Opus stays on `high` for
+12.5 (each result told once, on the turn path) and for the review of 12.13 (Undo must not lose anything). The looks at
+every image in 12.14 are Sonnet's, on `high`.
 
 ### CP12.1: The Subagents tab (L, built and reviewed)
 
@@ -1934,6 +1940,7 @@ Done when a second fresh reviewer finds nothing new. The user guide and its shor
 ### Decisions for Phase 12 (user, 2026-12-24)
 
 - Never `xhigh` effort on an Opus model, never `max` on any model.
+- Sonnet, or a lower effort, wherever the difficulty allows it (2026-12-25).
 - One Subagents tab, the list then the detail, and not t3code's tab for each subagent.
 - A message to a subagent that has ended continues it, also after a restart.
 - The main agent is told the new result, and may be woken for it by the existing setting.

@@ -49,7 +49,8 @@ the native plan's values.
 When the user names models or efforts ("with Sonnet", "review with Opus on medium"), follow them.
 Otherwise:
 
-- **Native:** the phase's checkpoint table gives the model and the effort for Implement and for
+- **Native:** the phase's checkpoint table (read it again before each checkpoint, in the main checkout: the
+  user may have changed it) gives the model and the effort for Implement and for
   Review, such as "Sonnet 5.6 (xhigh)"; "How the work is run" (Models and effort) has the rule for a
   checkpoint whose row names none. The visual check is Sonnet, effort `medium`, and `high` at the last
   checkpoint of a release window or a phase.
@@ -173,7 +174,7 @@ diff`, and read every untracked file).
 
 1. If main has moved since the branch was cut (`git -C <WT> log --oneline <BRANCH>..main` is not
    empty), merge main into the branch first and resolve conflicts.
-2. Review. If the Skill tool is available to you and `/code-review high` runs on this diff, run it.
+2. Review. If the Skill tool is available to you and `/code-review <your effort>` runs on this diff, run it.
    Either way, do this pass yourself, reading the code, not just the diff:
    - correctness: every changed function's error paths, edge cases, off-by-ones, panics/unwrap on
      data that comes from the user, files or the network, races and lock ordering;

@@ -1779,7 +1779,8 @@ The editor agent (`crates/acp`, `athena-acp.exe`, [docs/acp/](acp/README.md)):
 - **Nothing of a child goes out per token.** The recorder batches about ten times a second; an event sent
   per delta would triple the parent's stream with three children and hold up its backpressure.
 - **A batch counts once and in its turn** (`SubagentLog::apply`). Do not patch a log around it: a gap is answered
-  by reading the log again, and after the end nothing is taken, whatever arrives late.
+  by reading the log again, and after the end nothing is taken, whatever arrives late, but the batch that opens the
+  log again (`Change::Again`, CP12.3).
 - **A subagent is found by the parent's call** (`payload.tool_call_id`), never by "the running delegation": a `/bg` run
   has none, and its events once landed on whichever delegation was running.
 - **That call may have another id than its line.** Some providers name every call `call_0`; the turn makes a repeated
@@ -1803,7 +1804,7 @@ The editor agent (`crates/acp`, `athena-acp.exe`, [docs/acp/](acp/README.md)):
   comes; an answer to one that is gone is no error. Element names are then on the screen twice: a test looks in
   `composer-area` or `subagent-composer-area` (`wiring_tests/in_pane.rs`), and the thread's composer is the one
   that says whose request it is.
-- **A subagent's composer never gives the keyboard to the thread's.** When it goes (the subagent ended), the
+- **A subagent's composer never gives the keyboard to the thread's.** When it goes (back to the list), the
   keyboard goes to the panel itself: the words being typed must not land in the thread's message. Its round
   button counts too: a click puts the keyboard there, and the button is another one after a send.
 - **Kit's `Textarea` has its padding inside its bounds** (10 px at the sides, 8 px above and below, `Size::Medium`): what is
@@ -1819,6 +1820,26 @@ The editor agent (`crates/acp`, `athena-acp.exe`, [docs/acp/](acp/README.md)):
 - **Do not count an approval's time from when it was asked.** Several wait behind each other; the clock is
   the core's (`Questions::first_for`), not the tool's, because only the core knows which one is first.
 - **The step's own numbers are not row keys**: `Change::Drop` gives a number to the next step.
+
+## A subagent that goes on after its end (`crates/runtime/src/again.rs`, `kept_child.rs`, CP12.3)
+
+- **Do not tell its messages apart by their ids alone.** Some servers give every answer the same id: a second run's
+  answer looked like the first's, and the agent was told "It ended without an answer." (`delegate.rs`, `Before`).
+- **A child's runs share its id.** What is remembered by the id (its Stop, "it has ended", the strip's list) needs the
+  run too: `payload.run`, `Subtask::run`, `BackgroundChild::run`; an event without one is of the first.
+- **The store has how its first run ended**, in the call's result, and that is part of the cached conversation: it is
+  never rewritten. A thread that is read again asks `subagents_gone_on` and then their logs; the call's own result,
+  when it comes after a second run began, must not end that run (`Delegation::set_tasks`).
+- **The order is the promise**: lock, place, checks, the run's number in the log, the job noted as running, the run, its
+  result stored, lock and place given back, the end told. The number is saved first, so no two runs are ever one job.
+- **Between that number and the child's place in `Subagents::live`** its file says "running" and nobody runs it, which
+  `subagent_log::read` takes for cut off. Its place has the log meanwhile (`Place::starts`).
+- **A cut looks at the places after it holds the thread** (`begin_cut`), and a run asks for the hold after it has its
+  place. The other way round, a subagent could start working in files that are being put back.
+- **A `delegate_task` call's stored result is not all its subagents did** once one went on: `Core::traces` reads its log.
+- **`persist: false` is for a child's compaction too.** It once wrote the child's messages over its thread's in
+  `sessions.db` (`session.rs`, `compacted`).
+- **`subagents/<thread>/` has two more files of a child**, `.chat.json` and `.again.json`: count the logs without them.
 
 ## What a subagent runs on (`crates/runtime/src/child_models.rs`, CP11.23)
 

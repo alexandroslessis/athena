@@ -67,6 +67,7 @@ fn job(kind: JobKind, id: &str, call: &str, end: JobEnd) -> FinishedJob {
         ended_ms: NOW_MS,
         end,
         text: "Found.".into(),
+        message: None,
     }
 }
 
@@ -293,6 +294,7 @@ fn the_strip_lists_background_subagents_with_stop_and_a_jump() {
         index,
         title: "one".into(),
         started_ms: NOW_MS,
+        run: 1,
     };
     rig.backend.set_background_subagents("s", vec![listed(0), listed(1)]);
     rig.model(|m, cx| m.restart(cx));
@@ -317,6 +319,7 @@ fn a_running_subagent_far_up_the_thread_is_stopped_and_found_from_the_strip() {
         index: 0,
         title: "one".into(),
         started_ms: NOW_MS - 5_000,
+        run: 1,
     };
     rig.backend.set_background_subagents("s", vec![listed]);
     reopen(&mut rig);

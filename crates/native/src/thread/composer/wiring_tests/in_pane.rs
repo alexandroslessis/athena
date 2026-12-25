@@ -278,7 +278,8 @@ fn a_message_in_the_pane_declines_only_its_subagents_requests() {
     ws.hit("enter");
     let sent = ComposerOp::MessageSubagent {
         session: "t2".into(),
-        id: "sa-0".into(),
+        call: "d".into(),
+        index: 0,
         text: "only look at it".into(),
         declines: vec!["p0".into()],
     };
@@ -288,8 +289,8 @@ fn a_message_in_the_pane_declines_only_its_subagents_requests() {
     assert_eq!((ws.pane_text().as_str(), ws.composer_text().as_str()), ("", "for the thread"));
 }
 
-/// The subagent ends while it is written to: the words that follow go nowhere, and above all not
-/// into the thread's message.
+/// The subagent ends while it is written to: the words that follow go on where they were (CP12.3),
+/// and above all not into the thread's message.
 #[core::prelude::v1::test]
 fn what_is_typed_as_the_subagent_ends_does_not_land_in_the_threads_message() {
     let mut ws = two_ask();
@@ -305,6 +306,5 @@ fn what_is_typed_as_the_subagent_ends_does_not_land_in_the_threads_message() {
     });
     ws.settle();
     ws.typed(" src");
-    assert_eq!(ws.composer_text(), "");
-    assert!(ws.screen().get("subagent-unsent").is_ok());
+    assert_eq!((ws.pane_text().as_str(), ws.composer_text().as_str()), ("look in src", ""));
 }

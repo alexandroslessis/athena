@@ -285,7 +285,8 @@ impl Core {
             .filter(|tool| tool.annotations.as_ref().and_then(|a| a.read_only_hint) == Some(true))
             .map(|tool| tool.name.into_owned())
             .collect();
-        let traces = |call: &str, count: usize| self.background_traces(session_id, call, count);
+        let gone_on = self.subagents_gone_on(session_id);
+        let traces = |call: &str, result: Value| self.traces(session_id, call, result, &gone_on);
         let mut effects = read_effects(dropped, &writes, &cwd, &only_read, &traces);
         name_files(&mut effects, &plan, &cwd);
         Ok(PlannedEdit {
@@ -298,10 +299,17 @@ impl Core {
 }
 
 impl Core {
-    /// The `results` a call would have had whose `count` subagents ran in the background, as far as
-    /// [`EditEffects::subagents_did`] reads them, from their logs. Null when one is not known whole.
-    /// Blocking.
-    fn background_traces(&self, session_id: &str, call: &str, count: usize) -> Value {
+    /// The `result` of a `delegate_task` call as [`EditEffects::subagents_did`] reads it: with all
+    /// that its subagents did. What the thread has of one that ran in the background is only that it
+    /// was sent there, and of one of `gone_on` how its first run ended: those are read from their
+    /// logs. Null when one is not known whole. Blocking.
+    fn traces(
+        &self,
+        session_id: &str,
+        call: &str,
+        mut result: Value,
+        gone_on: &[(String, usize)],
+    ) -> Value {
         let trace = |index: usize| {
             let log = self.subagent_log(session_id, call, index)?;
             let steps = log.steps.iter().filter_map(|step| match step {
@@ -315,8 +323,17 @@ impl Core {
             let steps: Vec<Value> = steps.collect();
             (log.first == 0).then(|| json!({"tool_trace": steps}))
         };
-        let traces: Option<Vec<Value>> = (0..count).map(trace).collect();
-        traces.map_or(Value::Null, |traces| json!({"results": traces}))
+        if let Some(sent) = result["subagents"].as_array() {
+            let traces: Option<Vec<Value>> = (0..sent.len()).map(trace).collect();
+            return traces.map_or(Value::Null, |traces| json!({"results": traces}));
+        }
+        for (_, index) in gone_on.iter().filter(|(of, _)| of == call) {
+            match (result["results"].get_mut(*index), trace(*index)) {
+                (Some(child), Some(whole)) => *child = whole,
+                _ => return Value::Null,
+            }
+        }
+        result
     }
 }
 
@@ -369,13 +386,13 @@ fn caller(write: &LoggedWrite) -> (&str, &str) {
 
 /// What the messages say was done, besides the files of the log: a file the agent wrote that the
 /// log does not know goes into `staying`. `only_read`: the MCP tools that change nothing. `traces`:
-/// what became of a call's background subagents ([`Core::background_traces`]).
+/// the result of a `delegate_task` call with all that its subagents did ([`Core::traces`]).
 fn read_effects(
     dropped: &[Message],
     writes: &[&LoggedWrite],
     cwd: &Path,
     only_read: &HashSet<String>,
-    traces: &dyn Fn(&str, usize) -> Value,
+    traces: &dyn Fn(&str, Value) -> Value,
 ) -> EditEffects {
     let mut effects = EditEffects::default();
     let logged: HashSet<(&str, &str)> = writes
@@ -424,11 +441,7 @@ fn read_effects(
                         }
                         "delegate_task" => {
                             let written = logged_within.get(&key).copied().unwrap_or(0);
-                            // Sent to the background, the call's result says only that.
-                            let did = match result.json["subagents"].as_array() {
-                                Some(sent) => traces(&response.id, sent.len()),
-                                None => result.json,
-                            };
+                            let did = traces(&response.id, result.json);
                             effects.subagents_did(&did, written, only_read);
                         }
                         _ => effects.tool_did(name, &args, Some(&result)),

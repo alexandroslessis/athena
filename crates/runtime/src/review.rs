@@ -248,6 +248,7 @@ async fn review(job: ReviewJob) -> Result<(Vec<String>, Option<u64>)> {
         state: state.clone(),
         persist: false,
         record_usage: true,
+        kept: None,
     };
 
     // Nothing shows the review's events; they're drained and dropped.

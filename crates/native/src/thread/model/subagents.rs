@@ -20,13 +20,19 @@
 //! turn, so their events find one with no turn running, also one read back from the store, whose
 //! log says whether it still runs. The strip above the composer lists them
 //! ([`ThreadModel::background_children`]): from the core when the thread opens, then by their events.
+//!
+//! **After its end** a subagent goes on when the user writes to it (CP12.3), always in the
+//! background. Its events and its log count its runs ([`Subtask::run`]): news of a later run than the
+//! known one opens it again, those of an earlier one change nothing. What the store has of it is how
+//! its first run ended, so the core says which have gone on (`Backend::subagents_gone_on`), and their
+//! logs what became of them.
 
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use athena_core::Asker;
-use athena_core::delegation::{BackgroundChild, Step, SubagentSteps};
+use athena_core::delegation::{BackgroundChild, Messaged, Step, SubagentSteps};
 use gpui_kit::{AppContext as _, Context};
 use serde_json::Value;
 
@@ -180,7 +186,12 @@ impl ThreadModel {
             let found = cx
                 .background_spawn(async move {
                     let calls = backend.delegations(&session)?;
-                    Ok::<_, String>(calls.iter().filter_map(listed_of).collect::<Vec<_>>())
+                    let calls: Vec<_> = calls.iter().filter_map(listed_of).collect();
+                    let gone_on = match calls.is_empty() {
+                        true => Vec::new(),
+                        false => backend.subagents_gone_on(&session),
+                    };
+                    Ok::<_, String>((calls, gone_on))
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -188,7 +199,7 @@ impl ThreadModel {
                     return;
                 }
                 match found {
-                    Ok(calls) => {
+                    Ok((calls, gone_on)) => {
                         let loaded: HashSet<u64> =
                             this.loaded_calls().iter().filter_map(|call| call.entry).collect();
                         this.subagents.take_in(Vec::new(), |entry| loaded.contains(&entry));
@@ -196,6 +207,7 @@ impl ThreadModel {
                         let live_ms = this.live.as_ref().map(|live| live.started_ms);
                         let live_ms = live_ms.filter(|ms| *ms > 0);
                         this.subagents.list(calls, live_ms);
+                        this.gone_on(&gone_on, cx);
                     }
                     // The loaded rows' are still there.
                     Err(why) => {
@@ -207,6 +219,24 @@ impl ThreadModel {
             });
         })
         .detach();
+    }
+
+    /// These went on after their first end, which is all the store has of them: their logs say the
+    /// rest.
+    fn gone_on(&mut self, children: &[(String, usize)], cx: &mut Context<Self>) {
+        for (call, index) in children {
+            let Some(id) = self.subagents.find(call, *index, None) else {
+                continue;
+            };
+            self.with_run(id, cx, |task, run, _, _| {
+                if task.run == 1 && task.status != Status::Running {
+                    // Which run it is its log knows.
+                    (task.run, task.background) = (2, true);
+                    run.read_again();
+                }
+            });
+            self.line_changed(id.call, cx);
+        }
     }
 
     /// The store was read: what became of those it does not say it of is in their logs, and the one
@@ -269,7 +299,8 @@ impl ThreadModel {
             });
         }
         self.fit_open(cx);
-        cx.emit(ThreadEvent::Subagents);
+        // The card has them from the result, which says nothing of one that has gone on since.
+        self.line_changed(call, cx);
     }
 
     // --- the one on screen --------------------------------------------------------------------
@@ -317,9 +348,10 @@ impl ThreadModel {
         let text = |key: &str| payload.get(key).and_then(Value::as_str).unwrap_or_default();
         let count = payload.get("tool_count").and_then(Value::as_u64);
         let background = payload.get("background") == Some(&Value::Bool(true));
+        let nth = payload.get("run").and_then(Value::as_u64).unwrap_or(1);
         if background {
             let title = athena_tools::title_or_goal(text("title"), text("goal"));
-            self.child_moved(kind, call, task, text("subagent_id"), title, now_ms, cx);
+            self.child_moved(kind, call, task, text("subagent_id"), nth, title, now_ms, cx);
         }
         let mut id = self.subagents.find(call, task, Some(text("subagent_id")));
         if id.is_none() && kind == "subagent.start" {
@@ -330,13 +362,38 @@ impl ThreadModel {
             return;
         };
         let open = self.subagents.open() == Some(id);
+        let mut missed = false;
         let changed = self.with_run(id, cx, |task, run, key, cx| {
             // One of a call whose turn was stopped before the call had its result: here it runs.
             let starts = kind == "subagent.start" && background && task.id.is_none();
+            if nth < task.run {
+                return false;
+            }
+            let goes_on = nth > task.run;
+            if goes_on {
+                task.goes_on(nth, now_ms);
+                task.id = Some(text("subagent_id").to_string());
+                run.goes_on();
+                // Its start was missed, and with it what it did since.
+                missed = kind != "subagent.start";
+                if missed {
+                    run.read_again();
+                }
+            }
             if !run.listens(task) && !starts {
                 return false;
             }
             match kind {
+                // What it did before stays. One read back from the store may have been counted to
+                // this run before its start came.
+                "subagent.start" if nth > 1 => {
+                    if task.status != Status::Running {
+                        task.goes_on(nth, now_ms);
+                    }
+                    if open {
+                        run.fit(task, key, cx);
+                    }
+                }
                 "subagent.start" => {
                     task.background = background;
                     (task.status, task.stopped) = (Status::Running, false);
@@ -387,6 +444,9 @@ impl ThreadModel {
         });
         if changed == Some(true) {
             self.line_changed(id.call, cx);
+        }
+        if missed {
+            self.read_runs(cx);
         }
     }
 
@@ -474,10 +534,13 @@ impl ThreadModel {
     }
 
     fn keep_child(&mut self, child: BackgroundChild) {
-        let had = |c: &BackgroundChild| c.subagent_id == child.subagent_id;
-        if self.children_ended.contains(&child.subagent_id) || self.children.iter().any(had) {
+        let ended = self.children_ended.get(&child.subagent_id);
+        let had = |c: &BackgroundChild| c.subagent_id == child.subagent_id && c.run >= child.run;
+        if ended.is_some_and(|run| *run >= child.run) || self.children.iter().any(had) {
             return;
         }
+        // Of an earlier run, whose end was missed.
+        self.children.retain(|c| c.subagent_id != child.subagent_id);
         let place = |c: &BackgroundChild| (c.started_ms, c.index);
         let at = self.children.partition_point(|c| place(c) <= place(&child));
         self.children.insert(at, child);
@@ -491,21 +554,28 @@ impl ThreadModel {
         call: &str,
         index: usize,
         id: &str,
+        run: u64,
         title: &str,
         now_ms: i64,
         cx: &mut Context<Self>,
     ) {
         match kind {
-            "subagent.start" => self.keep_child(BackgroundChild {
-                subagent_id: id.to_string(),
-                call: call.to_string(),
-                index,
-                title: title.to_string(),
-                started_ms: now_ms,
-            }),
+            "subagent.start" => {
+                // A Stop was for the run before.
+                self.stopping.remove(id);
+                self.keep_child(BackgroundChild {
+                    subagent_id: id.to_string(),
+                    call: call.to_string(),
+                    index,
+                    title: title.to_string(),
+                    started_ms: now_ms,
+                    run,
+                })
+            }
             "subagent.complete" => {
-                self.children_ended.insert(id.to_string());
-                self.children.retain(|child| child.subagent_id != id);
+                let ended = self.children_ended.entry(id.to_string()).or_default();
+                *ended = run.max(*ended);
+                self.children.retain(|child| child.subagent_id != id || child.run > run);
                 self.stopping.remove(id);
             }
             _ => return,
@@ -559,10 +629,21 @@ impl ThreadModel {
         self.waiting.iter().filter(its).cloned().collect()
     }
 
-    /// The core's id of the subagent `id` while it runs: what a message to it goes to.
+    /// The core's id of the subagent `id` while it runs.
     pub fn running_child(&self, id: ChildId) -> Option<&str> {
         let task = &self.subagents.get(id)?.task;
         task.id.as_deref().filter(|_| task.status == Status::Running)
+    }
+
+    /// Whether the subagent `id` can be written to: it runs, or goes on with a message after its end
+    /// (CP12.3). `None` while its log, which says whether it can, is not read.
+    pub fn takes_messages(&self, id: ChildId) -> Option<bool> {
+        let Child { task, run } = self.subagents.get(id)?;
+        match task.status {
+            // Not yet when the core has not started it.
+            Status::Running => Some(task.id.is_some()),
+            _ => run.can_go_on(),
+        }
     }
 
     /// The core's id of the subagent `id`, also of one that has ended: from its log then.
@@ -598,15 +679,17 @@ impl ThreadModel {
     // --- reading a log ------------------------------------------------------------------------
 
     /// Reads the logs that are needed without a click: of the subagents that run (the thread was
-    /// opened meanwhile), of a call its stopped turn left without a result, and of those sent to the
-    /// background, whose call's result does not say what became of them.
+    /// opened meanwhile), of a call its stopped turn left without a result, of those sent to the
+    /// background, whose call's result does not say what became of them, and of the one on screen.
     fn read_runs(&mut self, cx: &mut Context<Self>) {
+        let shown = self.subagents.open();
         let unread: Vec<ChildId> = self
             .subagents
             .newest()
-            .filter(|(_, call, child)| {
+            .filter(|(id, call, child)| {
                 let open = call.resultless || child.task.status == Status::Running;
-                (open || child.task.background) && child.run.known() == Known::No
+                let wanted = open || child.task.background || shown == Some(*id);
+                wanted && child.run.known() == Known::No
             })
             .map(|(id, ..)| id)
             .collect();
@@ -778,20 +861,30 @@ impl ThreadModel {
     /// The user's message to the subagent is on its way: it shows at the end of the timeline until
     /// the subagent's log has it.
     pub fn message_sent(&mut self, id: ChildId, text: &str, cx: &mut Context<Self>) {
-        self.with_run(id, cx, |_, run, _, _| {
-            run.sent.push(text.to_string().into());
+        self.with_run(id, cx, |task, run, _, _| {
+            run.send(text, task.status != Status::Running);
             // The writer sees it go, wherever the timeline was scrolled to.
             run.away.store(false, Ordering::Relaxed);
         });
         self.pane_changed(cx);
     }
 
-    /// The subagent did not get it: it had ended.
-    pub fn message_refused(&mut self, id: ChildId, text: &str, cx: &mut Context<Self>) {
-        self.with_run(id, cx, |_, run, _, _| {
-            if let Some(at) = run.sent.iter().rposition(|sent| sent.as_ref() == text) {
-                run.sent.remove(at);
-            }
+    /// The core's answer to the message `text` of [`Self::message_sent`].
+    pub fn message_answered(
+        &mut self,
+        id: ChildId,
+        text: &str,
+        answer: &Messaged,
+        cx: &mut Context<Self>,
+    ) {
+        self.with_run(id, cx, |task, run, _, _| {
+            let stays = match answer {
+                // One that has ended since has read it, or never will.
+                Messaged::Steered(_) => task.status == Status::Running,
+                Messaged::Started => true,
+                Messaged::Refused(_) => false,
+            };
+            run.answered(text, stays);
         });
         self.pane_changed(cx);
     }

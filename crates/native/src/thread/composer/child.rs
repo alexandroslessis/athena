@@ -9,6 +9,10 @@
 //! nothing of each other: each takes the keyboard only from itself, so what is typed to a subagent
 //! never lands in the thread's, or in an answer there.
 //!
+//! **After the subagent's end** it stays, with what is written in it (CP12.3): a message makes the
+//! subagent go on, so there is Send alone, off until something is written. Why the core did not take
+//! a message is said over the card.
+//!
 //! While something waits the input says that a message declines it. The words go on in a second line
 //! where the panel is narrow, which Kit's placeholder cannot: they are drawn over the empty input.
 //!
@@ -32,6 +36,7 @@ use crate::design::{
 };
 use crate::dev::ProbeExt as _;
 use crate::theme::DesignTheme as _;
+use crate::thread::tools::Status;
 
 /// What the empty input says.
 pub const PLACEHOLDER: &str = "Message the subagent";
@@ -115,20 +120,29 @@ impl ComposerView {
         let (palette, dark) = (theme.palette, theme.appearance.is_dark());
         let model = self.model.read(cx);
         let (sending, asks) = (model.sending(), model.current_ask().is_some());
-        let (runs_on, stopping) = model
+        let refused = model.refused().cloned();
+        let (runs_on, stopping, running) = model
             .subagent()
             .zip(model.asked_in())
             .and_then(|(subagent, thread)| {
                 let child = thread.read(cx).subagents().get(subagent.id)?;
                 let line = runs_on(&child.task.model, &child.task.effort, &palette);
-                Some((line, child.run.stopping))
+                Some((line, child.run.stopping, child.task.status == Status::Running))
             })
-            .unwrap_or_else(|| (div().into_any_element(), false));
+            .unwrap_or_else(|| (div().into_any_element(), false, false));
         let written = self.input.read(cx).value();
         let (empty, has_text) = (written.is_empty(), sendable(&written));
         let ask_panel = self.ask_panel(&palette, dark, cx);
         let button = match (stopping, has_text) {
             (true, _) => (Primary::Stopping, "Stopping\u{2026}", true),
+            (false, false) if !running => {
+                (Primary::Send(IconName::ArrowUp), "Write a message to go on", true)
+            }
+            (false, true) if !running => (
+                Primary::Send(IconName::ArrowUp),
+                "Send message (Enter). The subagent goes on with it.",
+                sending,
+            ),
             (false, false) => (Primary::Stop, "Stop subagent", false),
             (false, true) if asks => (
                 Primary::Send(IconName::ArrowUp),
@@ -142,6 +156,10 @@ impl ComposerView {
             ),
         };
         let (does, tip, off) = button;
+        // Its Stop was clicked, and it has ended: what is typed now is the next message.
+        if !running && !has_text && self.button_focus.is_focused(window) {
+            cx.defer_in(window, |this, window, cx| this.focus_input(window, cx));
+        }
         let button = self.round_button("subagent-composer", does, tip, off, &palette, cx);
         let input = self.input_box(
             "subagent-input",
@@ -161,6 +179,19 @@ impl ComposerView {
             .px(px(PAD))
             .pb(px(PAD))
             .children(ask_panel)
+            .children(refused.map(|why| {
+                div()
+                    .id("subagent-refused")
+                    .flex_shrink_0()
+                    .min_w_0()
+                    .pb(px(8.))
+                    .text_size(text::XS.size())
+                    .line_height(text::XS.line_height())
+                    .text_color(palette.destructive.hsla())
+                    // A path stands on a line of its own.
+                    .children(why.lines().map(|line| div().child(line.to_string())))
+                    .probe_text(why.replace('\n', " "))
+            }))
             .child(
                 surface("subagent-composer", &palette, dark)
                     .flex_shrink_0()

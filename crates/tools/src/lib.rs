@@ -644,6 +644,11 @@ impl SessionTools {
         self.shell.cwd()
     }
 
+    /// A subagent that goes on is where its commands had left it. Before its first command.
+    pub fn start_in(&self, cwd: PathBuf) {
+        self.shell.start_in(cwd);
+    }
+
     /// Per-session scratch space (oversized tool results are spilled here).
     pub fn scratch_dir(&self) -> &Path {
         &self.scratch_dir

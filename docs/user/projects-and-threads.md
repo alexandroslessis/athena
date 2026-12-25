@@ -329,9 +329,14 @@ first. Click one to see what it does; the arrow at the top goes back to the list
   panel above the subagent's. Answer in either place. Or send it a message there: that declines the
   request and tells it what to do instead. The other subagents go on meanwhile. See
   [Modes and approvals](modes-and-approvals.md).
-- When it ends, its line has a tick, or says **Failed** (and why) or **Stopped**, and the panel says
-  so at the bottom ("Completed in 27s"). Everything it did stays in the panel, with its answer at the
-  end, also in a thread you open later.
+- When it ends, its line has a tick, or says **Failed** (and why) or **Stopped**, as does the top of
+  the panel. Everything it did stays in the panel, with its answer at the end, also in a thread you
+  open later.
+- After its end you can still write to it. It goes on where it was, with all it knew, in the
+  background, and the agent is told what you wrote and what came of it. This also works for one that
+  failed or that you stopped, and after a restart of Athena. When it cannot go on, the reason is above
+  the message box: its folder or its provider is gone, or as many as can run in the background do
+  already. One that ended before version 0.5.14 has no message box.
 
 The agent itself is given only the answers. Of a very long run the newest 200 steps are kept, and
 long tool output is shortened.

@@ -7,7 +7,8 @@
 //! - **One log, two ways in.** A subagent whose start was seen is followed from nothing; for any
 //!   other (the thread was opened meanwhile, or long after) the log is read, and what arrives
 //!   during the reading waits and is applied to it. A batch is taken once and in its turn
-//!   (`SubagentLog::apply`); a gap means reading again. After the end nothing changes.
+//!   (`SubagentLog::apply`); a gap means reading again. After the end nothing changes, until the
+//!   subagent goes on (CP12.3: `Change::Again`), and then its log and its rows do too.
 //! - **One that is not on screen costs its log.** Rows (parsed markdown, tool cards) are made when
 //!   its timeline opens and go when it closes. While it is open a batch touches the rows of the
 //!   steps it names: text is appended to the row's own markdown, a tool's output to its card.
@@ -78,7 +79,8 @@ pub enum ChildKind {
         open: bool,
     },
     Tool(Box<ToolEntry>),
-    Said(SharedString),
+    /// `starts`: it was written after the subagent had ended, and made it go on.
+    Said { text: SharedString, starts: bool },
     Note(SharedString),
 }
 
@@ -114,7 +116,10 @@ impl ChildRow {
             Step::Tool(tool) => {
                 ChildKind::Tool(Box::new(ToolEntry::new(key, &tool.call, card_of(tool))))
             }
-            Step::Said { text } => ChildKind::Said(text.clone().into()),
+            Step::Said { text, starts } => ChildKind::Said {
+                text: text.clone().into(),
+                starts: *starts,
+            },
             Step::Note { text } => ChildKind::Note(text.clone().into()),
         };
         Self { number, key, kind }
@@ -158,12 +163,25 @@ impl ChildRow {
                     }
                 }
             }
-            (ChildKind::Said(said), Step::Said { text }) => *said = text.clone().into(),
+            (ChildKind::Said { text: said, starts }, Step::Said { text, starts: started }) => {
+                *said = text.clone().into();
+                *starts = *started;
+            }
             (ChildKind::Note(note), Step::Note { text }) => *note = text.clone().into(),
             _ => return false,
         }
         true
     }
+}
+
+/// A message on its way to a subagent.
+pub struct Sent {
+    pub text: SharedString,
+    /// The subagent has ended: it goes on with it, and does not read it at a step.
+    pub starts: bool,
+    /// The core has it. One it has not answered for outlasts the subagent's end, as it may be what
+    /// makes the subagent go on.
+    taken: bool,
 }
 
 /// What is known of a subagent.
@@ -187,8 +205,8 @@ pub struct ChildRun {
     /// wheel listener.
     pub away: Arc<AtomicBool>,
     pub scroll: ScrollHandle,
-    /// Messages on their way to it: it reads them after its next tool results.
-    pub sent: Vec<SharedString>,
+    /// Messages on their way to it: it reads them after its next tool results, or goes on with one.
+    pub sent: Vec<Sent>,
     /// Stop was asked for.
     pub stopping: bool,
 }
@@ -231,8 +249,25 @@ impl ChildRun {
             effort: Some(task.effort.clone()).filter(|e| !e.is_empty()),
             background: task.background,
             started_ms: now_ms.max(0) as u64,
+            // Every subagent of this version's is.
+            kept: true,
             ..SubagentLog::default()
         };
+    }
+
+    /// The subagent goes on after its end, which is not its last any more. Its log says so itself.
+    pub fn goes_on(&mut self) {
+        self.ended = None;
+        self.stopping = false;
+    }
+
+    /// Whether a message makes it go on after its end; `None` while that is not known.
+    pub fn can_go_on(&self) -> Option<bool> {
+        match self.known {
+            Known::Whole => Some(self.log.kept),
+            Known::Nothing => Some(false),
+            Known::No | Known::Reading => None,
+        }
     }
 
     /// The log is wanted: whether it has to be read.
@@ -257,8 +292,8 @@ impl ChildRun {
             Known::Whole => match self.log.apply(steps) {
                 Applied::Yes => {
                     for (_, change) in &steps.changes {
-                        if let Change::Open(Step::Said { text }) = change {
-                            self.sent.retain(|sent| !text.contains(sent.as_ref()));
+                        if let Change::Open(Step::Said { text, .. }) = change {
+                            self.sent.retain(|sent| !text.contains(sent.text.as_ref()));
                         }
                     }
                     Next::Draw
@@ -295,6 +330,12 @@ impl ChildRun {
         };
         self.log = log;
         self.known = Known::Whole;
+        // It may have read a message since the last batch that came.
+        for step in &self.log.steps {
+            if let Step::Said { text, .. } = step {
+                self.sent.retain(|sent| !sent.taken || !text.contains(sent.text.as_ref()));
+            }
+        }
         // What was drawn was another reading's.
         self.rows.clear();
         for (at, steps) in waiting.iter().enumerate() {
@@ -326,8 +367,29 @@ impl ChildRun {
             self.ended = Some((state, task.summary.clone(), now_ms));
         }
         self.stopping = false;
-        self.sent.clear();
+        self.sent.retain(|sent| !sent.taken);
+        self.sent.iter_mut().for_each(|sent| sent.starts = true);
         true
+    }
+
+    /// A message is on its way to it, which `starts` it when it has ended.
+    pub fn send(&mut self, text: &str, starts: bool) {
+        let text = text.to_string().into();
+        self.sent.push(Sent { text, starts, taken: false });
+    }
+
+    /// The core's word on the message `text`: whether it `stays`, until the subagent has read it.
+    pub fn answered(&mut self, text: &str, stays: bool) {
+        let its = |sent: &Sent| !sent.taken && sent.text.as_ref() == text;
+        let Some(at) = self.sent.iter().position(its) else {
+            return;
+        };
+        match stays {
+            true => self.sent[at].taken = true,
+            false => {
+                self.sent.remove(at);
+            }
+        }
     }
 
     /// Whether the core's news of the subagent still changes anything: it runs, or is one of the
@@ -357,6 +419,7 @@ impl ChildRun {
             task.effort = log.effort.clone().unwrap_or_default();
         }
         task.count = task.count.max(log.tools as usize);
+        task.run = log.run();
         task.background |= log.background;
         if (task.background || (resultless && live)) && log.is_running() {
             task.status = Status::Running;
@@ -444,6 +507,10 @@ impl ChildRun {
     ) {
         let mut touched: Vec<u64> = Vec::new();
         for (number, change) in &steps.changes {
+            // Of the whole log, and no step's.
+            if matches!(change, Change::Again(_)) {
+                continue;
+            }
             if *change == Change::Drop {
                 // Its number goes to the next step.
                 self.rows.retain(|row| row.number != *number);
@@ -488,16 +555,26 @@ impl ChildRun {
         }
     }
 
-    /// The tool calls an ended subagent never finished stop spinning with it.
+    /// The tool calls an ended subagent never finished stop spinning with it, and stay so when it
+    /// goes on: nothing answers those of its earlier runs.
     fn settle(&mut self) {
-        if self.log.is_running() {
-            return;
-        }
-        for row in &mut self.rows {
+        let over = match self.log.is_running() {
+            true => self.run_from(),
+            false => self.log.next(),
+        };
+        for row in self.rows.iter_mut().take_while(|row| row.number < over) {
             if let ChildKind::Tool(entry) = &mut row.kind {
                 entry.card.interrupt();
             }
         }
+    }
+
+    /// The first step of its newest run, as far as the log still has it: the message that run
+    /// started with.
+    fn run_from(&self) -> u64 {
+        let starts = |step: &Step| matches!(step, Step::Said { starts: true, .. });
+        let at = self.log.steps.iter().rposition(starts).unwrap_or(0);
+        self.log.first + at as u64
     }
 
     /// Opens or closes the thinking row `key`; whether there is one.
@@ -585,7 +662,7 @@ impl ChildRun {
         for step in &self.log.steps {
             parts.push(match step {
                 Step::Text { text } | Step::Note { text } => text.trim().to_string(),
-                Step::Said { text } => format!("You: {}", text.trim()),
+                Step::Said { text, .. } => format!("You: {}", text.trim()),
                 Step::Tool(tool) => {
                     let card = card_of(tool);
                     let body = card.plain_text();
@@ -788,7 +865,7 @@ mod tests {
                         ..ToolStep::default()
                     })),
                 ),
-                (2, Change::Open(Step::Said { text: "in src too".into() })),
+                (2, Change::Open(Step::Said { text: "in src too".into(), starts: false })),
                 (3, text("Found it.")),
             ],
         ));
@@ -815,11 +892,12 @@ mod tests {
     fn a_message_waits_until_the_subagent_has_read_it() {
         let mut run = ChildRun::default();
         run.begin("c", 0, &Subtask::new("go"), 0);
-        run.sent = vec!["look in src".into(), "and be quick".into()];
+        run.send("look in src", false);
+        run.send("and be quick", false);
         run.take(&steps(1, vec![(0, text("ok"))]));
         assert_eq!(run.sent.len(), 2);
         // Two messages reach it as one.
-        let said = Step::Said { text: "look in src\n\nand be quick".into() };
+        let said = Step::Said { text: "look in src\n\nand be quick".into(), starts: false };
         run.take(&steps(2, vec![(1, Change::Open(said))]));
         assert!(run.sent.is_empty());
     }

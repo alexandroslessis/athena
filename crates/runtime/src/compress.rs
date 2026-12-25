@@ -200,6 +200,14 @@ pub(crate) fn response_text(content: &MessageContent) -> String {
 
 // ---- message roles ------------------------------------------------------------------------------
 
+/// Whether a compaction wrote the message: its handoff, its marker, or a shortened copy of one that
+/// is still there.
+pub(crate) fn wrote(message: &Message) -> bool {
+    ["handoff", "notice", "copy"]
+        .iter()
+        .any(|kind| message.metadata.operation_note(NOTE, kind).is_some())
+}
+
 /// The handoff the model reads in place of the compacted turns.
 pub fn is_handoff(message: &Message) -> bool {
     message.metadata.operation_note(NOTE, "handoff").is_some()

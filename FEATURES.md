@@ -55,7 +55,10 @@ OpenAI-compatible endpoint (a local server such as Ollama, LM Studio or llama.cp
   the turn go on). Under it is a message box of its own (CP12.2) with its model and effort: Enter
   sends, the subagent reads it at its next step ("Steer"), and one that comes during its last step
   makes it go on instead of being lost; a draft is kept for each subagent while the app runs. One
-  that has ended has a line there instead ("Completed in 27s"). A thread remembers
+  that has ended goes on with a message too (CP12.3): in the background, with all it knew, on its own
+  model and provider, in the same timeline, also after a restart, and the agent is told what came of
+  it, once for each run. When it cannot, the reason is over the message box; one from before 0.5.14
+  has a line there instead that says so. A thread remembers
   which it showed while the app runs. The agent gives each subagent a short title (threads started
   since 0.5.13). What each did is kept in the data folder (the newest 200 steps, long tool
   output cut) and deleted with its part of the thread, so a reopened thread shows the same; the

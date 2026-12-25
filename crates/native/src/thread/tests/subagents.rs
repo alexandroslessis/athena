@@ -4,8 +4,10 @@
 //! subagent and after the end); the list and one subagent in each state; the timeline that follows
 //! its end; one that fails, is stopped or whose parent is stopped; a thread read again, left and
 //! opened again, opened in the middle, or from before the logs; Stop. CP11.22: one that waits for
-//! the user. CP12.2: what is written to one (`writing`).
+//! the user. CP12.2: what is written to one (`writing`). CP12.3: one that goes on after its end
+//! (`again`).
 
+mod again;
 mod in_background;
 mod writing;
 
@@ -862,7 +864,7 @@ fn one_that_fails_says_so_and_why() {
     open(&mut rig, 0);
     assert_eq!(shows(&mut rig, "subagent-state").as_deref(), Some("Failed \u{b7} 12s"));
     assert!(there(&mut rig, "subagent-summary"));
-    assert!(!there(&mut rig, "subagent-stop") && !there(&mut rig, "subagent-composer"));
+    assert!(!there(&mut rig, "subagent-stop") && there(&mut rig, "subagent-composer"));
     // The call it never finished does not spin on.
     let status = card(&mut rig, 0, |_, run| match &run.rows[0].kind {
         ChildKind::Tool(entry) => entry.card.status,

@@ -908,7 +908,10 @@ impl ComposerView {
                 self.follow_edit(cx);
                 match self.pasting.take() {
                     Some(pasting) => self.pasted(pasting, cx),
-                    None if self.of_child => {}
+                    None if self.of_child => {
+                        let text = self.text(cx);
+                        self.model.update(cx, |m, cx| m.child_text_changed(&text, cx));
+                    }
                     None => self.chip_typed_name(before, cx),
                 }
                 self.edited(cx);
@@ -1006,6 +1009,10 @@ impl ComposerView {
             ComposerEvent::Failed { typed, why } => {
                 if self.text(cx).is_empty() {
                     self.set_typed(typed, window, cx);
+                }
+                // In a subagent's pane the reason is over the message box.
+                if self.of_child {
+                    return;
                 }
                 cx.emit(ComposerViewEvent::Notice(
                     ToastSpec::new(Kind::Error, "Could not send the message")

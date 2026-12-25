@@ -166,6 +166,11 @@ Read the existing tests near the area you change before writing a new one; the h
   decline of one child's only); `crates/native/src/thread/tests/subagents/writing.rs` (the pane alone: clicks on Send and Stop, drafts, the hint over the text's own place; also at 280 px and
   in the lowest window) and `crates/native/src/thread/composer/wiring_tests/in_pane.rs` (both composers in the app: an
   answer in each, keys and focus).
+- A subagent that goes on after its end (CP12.3): `crates/runtime/tests/background/again.rs` (after an answer, a failure, a
+  Stop, a restart and a crash between steps; twice in a row; the agent idle and at work, told once and in order; a cut, a
+  branch and a delete meanwhile; two processes on one data folder; taint; what refuses it), `child_models` (its own
+  provider and key), `crates/core/src/wake/tests/again.rs`, `crates/native/src/thread/tests/subagents/again.rs`; the
+  `panel-subagent` story's `sent`, `again`, `refused` and `earlier`.
 - What a subagent asks (CP11.22): `turns.rs`, "what a subagent asks the user" (allowed, denied, allowed for the session and
   always, a question, two at once answered last first, the child or the parent stopped while it waits, the mode changed
   meanwhile, Plan, Auto's reviewer, taint); `crates/core/src/questions.rs` (whose time runs, with tokio's paused clock); `crates/acp/src/acp/permissions.rs`;
@@ -256,6 +261,8 @@ never the user's) and read it as text, not as pictures:
 - `scripts/perf/native-wake-check.ps1` (CP11.25): two background subagents and two commands; the idle agent must be woken
   twice (the two subagents that end together make one turn), the rows must be the same live and from the store, and after a restart the
   next message must bring the end of what Athena closed. The mock counts each job it is told of: every one once.
+- `scripts/perf/native-again-check.ps1` (CP12.3): a subagent goes on after its end, and again after a restart of the app; its
+  request must repeat the one before word for word, and the agent must be told of each run once.
 - `scripts/perf/native-approval-check.ps1`: a question and a flagged command in a live turn,
   answered once with allow and once with deny (section 6, "Approvals and questions").
 - `scripts/native/a11y-check.ps1`: the names Windows UI Automation reads from the window.

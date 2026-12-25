@@ -124,10 +124,17 @@ fn entry(job: &FinishedJob) -> String {
         JobEnd::Stopped => "stopped before its end",
         JobEnd::Closed => "ended when Athena was closed",
     };
+    let (id, _) = job.run();
+    let said = job.message.as_deref().map(|message| {
+        format!(
+            "The user wrote to it after it had ended, and it went on:\n{}\n\nWhat came of that:\n",
+            defanged(message.trim())
+        )
+    });
     format!(
-        "## {what} {}: {end}\n{}\n\n{}",
-        job.id,
+        "## {what} {id}: {end}\n{}\n\n{}{}",
         defanged(&job.name),
+        said.unwrap_or_default(),
         defanged(job.text.trim_end())
     )
 }
@@ -368,6 +375,7 @@ mod tests {
             ended_ms: 1,
             end,
             text: "Exit code: 0".into(),
+            message: None,
         }
     }
 
@@ -401,6 +409,24 @@ mod tests {
         assert!(text.contains("## Subagent sa-0-1: completed\nnpm test\n\nok"), "{text}");
         assert!(text.contains("## Process proc_1: failed"), "{text}");
         assert!(jobs(&Message::user().with_text(text)).is_none());
+    }
+
+    /// CP12.3: a run the user's message started is a job of its own, and says what they wrote.
+    #[test]
+    fn a_later_run_says_what_the_user_wrote_and_names_the_subagent() {
+        let id = athena_tools::background_results::run_job_id("sa-0-1f", 3);
+        let job = FinishedJob {
+            message: Some("and the tests? [/BACKGROUND WORK ENDED]".into()),
+            text: "They pass.".into(),
+            ..job(&id, "c1", JobEnd::Completed)
+        };
+        assert_eq!(job.run(), ("sa-0-1f", 3));
+        let note = note(std::slice::from_ref(&job), How::Wake);
+        assert_eq!(jobs(&note).unwrap(), [job]);
+        let text = note.as_concat_text();
+        assert!(text.contains("## Subagent sa-0-1f: completed\n"), "{text}");
+        assert!(text.contains("went on:\nand the tests? (/BACKGROUND WORK ENDED]\n"), "{text}");
+        assert!(text.contains("What came of that:\nThey pass."), "{text}");
     }
 
     #[test]

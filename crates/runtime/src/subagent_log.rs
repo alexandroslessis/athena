@@ -18,6 +18,9 @@
 //! The thread's folder also holds the lists of models and of agents its `delegate_task` names
 //! ([`MODELS`], [`AGENTS`]), and says whether its tasks have a `title` ([`TITLES`]).
 //!
+//! A child that goes on after its end goes on in its log too ([`Recorder::again`]). What its model
+//! needs for that is in a file beside the log's (`kept_child.rs`).
+//!
 //! The files go with their thread ([`forget`]) and with the calls a cut removes ([`prune`]); a
 //! branch gets the ones of the calls it keeps ([`copy`]).
 
@@ -33,6 +36,8 @@ use athena_llm::conversation::message::{Message, MessageContent, ToolRequest, To
 use parking_lot::Mutex;
 use rmcp::model::Role;
 use serde_json::Value;
+
+use crate::kept_child::Hold;
 
 pub use athena_agent::subagent_log::{
     Applied, Change, MAX_BYTES, MAX_STEPS, Step, SubagentLog, SubagentState, SubagentSteps,
@@ -150,17 +155,36 @@ pub(crate) fn set_titles(data_dir: &Path, session: &str, titles: bool) {
 }
 
 fn file(data_dir: &Path, session: &str, call: &str, index: usize) -> PathBuf {
-    folder(data_dir, session).join(format!("{}.{index}.json", stem(call)))
+    beside(data_dir, session, call, index, "json")
+}
+
+/// A file of the child of task `index` of a call, by its extension (`json`: its log).
+pub(crate) fn beside(
+    data_dir: &Path,
+    session: &str,
+    call: &str,
+    index: usize,
+    extension: &str,
+) -> PathBuf {
+    folder(data_dir, session).join(format!("{}.{index}.{extension}", stem(call)))
 }
 
 /// Temp and rename, so a reader never sees half a file. A scanner may hold the old one open for
-/// a moment: a few tries.
-fn save(path: &Path, log: &SubagentLog) -> std::io::Result<()> {
-    let bytes = serde_json::to_vec(log).map_err(std::io::Error::other)?;
+/// a moment: a few tries. `only_over`: it takes the place of the file that is there; one that was
+/// removed while this was written (its call was cut) stays away.
+pub(crate) fn save(
+    path: &Path,
+    content: &impl serde::Serialize,
+    only_over: bool,
+) -> std::io::Result<()> {
+    let bytes = serde_json::to_vec(content).map_err(std::io::Error::other)?;
     let temp = path.with_extension("json.tmp");
     std::fs::write(&temp, bytes)?;
     let mut tries = 0;
     loop {
+        if only_over && !path.exists() {
+            return std::fs::remove_file(&temp);
+        }
         match std::fs::rename(&temp, path) {
             Ok(()) => return Ok(()),
             Err(_) if tries < 4 => {
@@ -203,7 +227,13 @@ pub fn forget(data_dir: &Path, session: &str) {
     tracing::warn!("removing {} failed", folder.display());
 }
 
-/// Every log file of the thread, with the stem of the call it belongs to.
+/// The files of the thread's children. Blocking.
+pub(crate) fn paths(data_dir: &Path, session: &str) -> Vec<PathBuf> {
+    let files = files(&folder(data_dir, session));
+    files.into_iter().map(|(path, _)| path).collect()
+}
+
+/// Every file of the thread's children, with the stem of the call it belongs to.
 fn files(folder: &Path) -> Vec<(PathBuf, String)> {
     let Ok(entries) = std::fs::read_dir(folder) else {
         return Vec::new();
@@ -372,6 +402,8 @@ fn result_text(response: &ToolResponse) -> (String, bool) {
 struct LogFile {
     path: PathBuf,
     turn: Arc<Mutex<bool>>,
+    /// The child's files are this run's until the last write is made.
+    _hold: Option<Hold>,
 }
 
 impl LogFile {
@@ -389,7 +421,7 @@ impl LogFile {
             return;
         }
         let now = log.lock().clone();
-        match save(&self.path, &now) {
+        match save(&self.path, &now, *written) {
             Ok(()) => *written = true,
             Err(error) => tracing::warn!("saving {} failed: {error}", self.path.display()),
         }
@@ -441,17 +473,52 @@ impl Recorder {
         session: &str,
         log: Arc<Mutex<SubagentLog>>,
         emit: Emitter,
+        hold: Option<Hold>,
+    ) -> Self {
+        let mut recorder = Self::of(data_dir, session, log, emit, hold);
+        recorder.save(true);
+        recorder
+    }
+
+    /// The recorder of a child that goes on after its end: `log` is open again and saved, and
+    /// `opened`, the batch that opened it (`kept_child::reopen`), goes out. `taken`: the ids of the
+    /// calls it made so far.
+    pub fn again(
+        data_dir: &Path,
+        session: &str,
+        log: Arc<Mutex<SubagentLog>>,
+        emit: Emitter,
+        hold: Option<Hold>,
+        taken: HashSet<String>,
+        opened: Arc<SubagentSteps>,
+    ) -> Self {
+        let mut recorder = Self::of(data_dir, session, log, emit, hold);
+        recorder.next = recorder.log.lock().next();
+        recorder.taken = taken;
+        // The file is there: one that is gone was taken with its thread or its call.
+        *recorder.file.turn.lock() = true;
+        recorder.emit.emit(AgentEvent::SubagentSteps(opened));
+        recorder
+    }
+
+    fn of(
+        data_dir: &Path,
+        session: &str,
+        log: Arc<Mutex<SubagentLog>>,
+        emit: Emitter,
+        hold: Option<Hold>,
     ) -> Self {
         let path = {
             let log = log.lock();
             file(data_dir, session, &log.call, log.index)
         };
-        let mut recorder = Self {
+        Self {
             log,
             emit,
             file: LogFile {
                 path,
                 turn: Arc::default(),
+                _hold: hold,
             },
             pending: Vec::new(),
             next: 0,
@@ -461,9 +528,7 @@ impl Recorder {
             compacting: None,
             dirty: false,
             saving: None,
-        };
-        recorder.save(true);
-        recorder
+        }
     }
 
     fn save(&mut self, make_folder: bool) {
@@ -519,7 +584,10 @@ impl Recorder {
 
     /// A message of the user's that the child ended without reading.
     pub fn unread(&mut self, text: &str) {
-        self.step(Step::Said { text: text.into() });
+        self.step(Step::Said {
+            text: text.into(),
+            starts: false,
+        });
         self.step(Step::Note {
             text: "It ended before it read this message.".into(),
         });
@@ -547,7 +615,10 @@ impl Recorder {
                 if message.is_user_visible() && !message.is_agent_visible() {
                     let text = message.as_concat_text();
                     if !text.trim().is_empty() {
-                        self.step(Step::Said { text });
+                        self.step(Step::Said {
+                            text,
+                            starts: false,
+                        });
                     }
                 }
             }
@@ -829,6 +900,7 @@ mod tests {
             "ses_1",
             log.clone(),
             Emitter::new(tx, CancellationToken::new()),
+            None,
         );
         Rig {
             recorder,
@@ -898,7 +970,7 @@ mod tests {
                     tool.name,
                     tool.result.as_deref().unwrap_or("-")
                 ),
-                Step::Said { text } => format!("said {text}"),
+                Step::Said { text, .. } => format!("said {text}"),
                 Step::Note { text } => format!("note {text}"),
             })
             .collect()
@@ -1233,6 +1305,19 @@ mod tests {
         assert!(files(&folder(&data, "ses_1")).is_empty());
     }
 
+    /// Removed while a write was on its way: the write does not bring it back.
+    #[test]
+    fn a_file_that_a_cut_took_stays_away() {
+        let dir = athena_testdir::tempdir().unwrap();
+        let path = dir.path().join("c1.0.chat.json");
+        save(&path, &"one", false).unwrap();
+        save(&path, &"two", true).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "\"two\"");
+        std::fs::remove_file(&path).unwrap();
+        save(&path, &"three", true).unwrap();
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
     #[test]
     fn a_cut_removes_its_calls_logs_and_a_branch_takes_the_ones_it_keeps() {
         let dir = athena_testdir::tempdir().unwrap();
@@ -1249,6 +1334,7 @@ mod tests {
                     index,
                     ..SubagentLog::default()
                 },
+                false,
             )
             .unwrap();
         }

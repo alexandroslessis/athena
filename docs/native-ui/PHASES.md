@@ -1598,7 +1598,7 @@ focus:** an answer never reaches the wrong child; step 3's race.
 
 **Then release v0.5.13.**
 
-### CP12.3: A subagent that has ended continues (L)
+### CP12.3: A subagent that has ended continues (L, built and reviewed)
 
 1. **Kept:** beside its log, a child's conversation goes to a side file, whole: messages, system
    prompt as sent, provider, model, effort, agent, folder and taint. Written after each step. It lives

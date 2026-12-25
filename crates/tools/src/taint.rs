@@ -60,6 +60,18 @@ impl Taint {
         }
     }
 
+    /// What was read in an earlier turn too: a subagent that goes on had read it (CP12.3).
+    pub fn add_earlier(&mut self, sources: &[String]) {
+        for source in sources {
+            if !self.sources.contains(source) {
+                self.sources.push(source.clone());
+            }
+        }
+        let over = self.sources.len().saturating_sub(MAX_SOURCES);
+        self.sources.drain(..over);
+        self.session |= !sources.is_empty();
+    }
+
     /// A new turn begins: what was read before is now the session level.
     pub fn begin_turn(&mut self) {
         self.session |= self.turn;

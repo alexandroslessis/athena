@@ -279,6 +279,8 @@ pub struct TurnRuntime {
     pub persist: bool,
     /// Whether token usage is recorded against the session (not for the curator, which has none).
     pub record_usage: bool,
+    /// Where a subagent's conversation is kept, after each of its steps; none for any other.
+    pub(crate) kept: Option<Arc<crate::kept_child::Keeper>>,
 }
 
 impl TurnRuntime {
@@ -330,10 +332,12 @@ impl TurnRuntime {
                 return Ok(None);
             }
             // Queued under the lock, as in `append`.
-            self.store.queue(StoreOp::ReplaceMessages {
-                session_id,
-                messages: conversation.messages().to_vec(),
-            })?;
+            if self.persist {
+                self.store.queue(StoreOp::ReplaceMessages {
+                    session_id,
+                    messages: conversation.messages().to_vec(),
+                })?;
+            }
             conversation.clone()
         };
         Ok(Some(conversation))
@@ -396,11 +400,7 @@ impl TurnRuntime {
                     system_prompt,
                     notice,
                 } => {
-                    self.session.apply_compaction(
-                        &self.store,
-                        conversation.clone(),
-                        system_prompt.take(),
-                    )?;
+                    self.compacted(conversation.clone(), system_prompt.take())?;
                     emit.emit(AgentEvent::HistoryReplaced(conversation.clone()));
                     emit.emit(AgentEvent::Compacted {
                         tokens: notice.tokens_after,
@@ -431,6 +431,25 @@ impl TurnRuntime {
                 }
             }
         }
+        if let Some(kept) = &self.kept {
+            kept.keep();
+        }
+        Ok(())
+    }
+
+    /// Takes a compacted conversation over. One that is not the session's own (a subagent's carries
+    /// the id of its parent's) must never reach the store: it would take the thread's place there.
+    fn compacted(&self, conversation: Conversation, system_prompt: Option<String>) -> Result<()> {
+        if self.persist {
+            return self
+                .session
+                .apply_compaction(&self.store, conversation, system_prompt);
+        }
+        if let Some(prompt) = system_prompt {
+            self.session.record.lock().system_prompt = prompt;
+        }
+        *self.session.conversation.lock() = conversation;
+        *self.session.context.lock() = None;
         Ok(())
     }
 }
@@ -496,6 +515,7 @@ pub(crate) mod testing {
             state: Arc::default(),
             persist: false,
             record_usage: false,
+            kept: None,
         };
         (runtime, session)
     }
@@ -572,5 +592,38 @@ mod tests {
             "the snapshot still has what it saw"
         );
         assert!(snapshot.conversation.last().unwrap().error_kind().is_some());
+    }
+
+    /// A subagent works under its parent's id: what it compacts, and what a retry drops, must not
+    /// take the place of the thread's own messages and prompt.
+    #[test]
+    fn a_compaction_of_a_conversation_that_is_not_kept_never_reaches_the_store() {
+        let dir = athena_testdir::tempdir().unwrap();
+        let (runtime, session) = open_session(dir.path());
+        let id = session.record.lock().id.clone();
+        let thread = session.conversation.lock().to_vec();
+        runtime.store.replace_messages(&id, &thread).unwrap();
+        let summary = Message::user().with_text("a summary").with_generated_id_if_missing();
+        let compacted = Conversation::new_unvalidated([summary]);
+        let (events, _heard) = tokio::sync::mpsc::unbounded_channel();
+        let emit = Emitter::new(events, CancellationToken::new());
+        let notice = crate::compress::CompactionNotice {
+            summarized: 2,
+            tokens_before: 9,
+            tokens_after: 1,
+            focus: None,
+        };
+        let mut effects = [AthenaEffect::Compacted {
+            conversation: compacted.clone(),
+            system_prompt: Some("the child's".into()),
+            notice,
+        }];
+        runtime.apply_effects(&mut effects, &emit).unwrap();
+        assert_eq!(session.conversation.lock().to_vec(), compacted.to_vec());
+        assert_eq!(session.record.lock().system_prompt, "the child's");
+        runtime.store.flush().unwrap();
+        let stored = runtime.store.load_messages(&id).unwrap();
+        assert_eq!(stored, thread);
+        assert_eq!(runtime.store.session(&id).unwrap().unwrap().system_prompt, "system");
     }
 }

@@ -133,6 +133,7 @@ fn every_kind_of_row_starts_on_one_left_edge() {
                 ended_ms: NOW_MS,
                 end: athena_tools::background_results::JobEnd::Completed,
                 text: String::new(),
+                message: None,
             }),
         },
     ];

@@ -1,6 +1,6 @@
 //! A subagent's composer in the right panel (CP12.2): what is written goes to the subagent on
 //! screen; what waits there is that one's own; a message declines it; a draft for each; the bar of
-//! one that takes no message; and all of it at the panel's narrowest and in a low window. Both
+//! one that has not started; and all of it at the panel's narrowest and in a low window. Both
 //! composers at once: `composer/wiring_tests/in_pane.rs`.
 
 use athena_core::Asker;
@@ -52,7 +52,8 @@ fn key(rig: &mut Both, key: &str) {
 fn message(index: usize, text: &str, declines: &[&str]) -> ComposerOp {
     ComposerOp::MessageSubagent {
         session: "s".into(),
-        id: format!("sa-{index}"),
+        call: "d".into(),
+        index,
         text: text.into(),
         declines: declines.iter().map(|id| id.to_string()).collect(),
     }
@@ -117,10 +118,10 @@ fn a_message_reaches_the_subagent_and_waits_until_it_is_read() {
         shows(&mut rig, "subagent-sent:0").as_deref(),
         Some("Steer \u{b7} read at its next step")
     );
-    let read = Change::Open(Step::Said { text: "look in src\nand in tests".into() });
+    let read = Change::Open(Step::Said { text: "look in src\nand in tests".into(), starts: false });
     rig.emit(steps(0, 1, vec![(0, read)]));
     let said = card(&mut rig, 0, |_, run| {
-        (run.sent.len(), matches!(run.rows[0].kind, ChildKind::Said(_)), run.rows[0].key)
+        (run.sent.len(), matches!(run.rows[0].kind, ChildKind::Said { .. }), run.rows[0].key)
     });
     assert_eq!((said.0, said.1), (0, true));
     assert!(!there(&mut rig, "subagent-sent:0"), "it is in the timeline now");
@@ -186,16 +187,31 @@ fn a_double_click_on_send_does_not_stop_the_subagent() {
     assert_eq!(rig.backend.composer_ops()[1..], [stop]);
 }
 
-/// The Stop of the message box was clicked: when the subagent ends the keyboard is in the panel, not
-/// on a button that is gone. Back to the list it stays there.
+/// The Stop of the message box was clicked: when the subagent ends the keyboard is in the input, not
+/// on a button that does nothing.
 #[core::prelude::v1::test]
-fn a_clicked_stop_leaves_the_keyboard_in_the_panel() {
+fn a_clicked_stop_leaves_the_keyboard_in_the_message_box() {
     let mut rig = running(2);
     open(&mut rig, 0);
     rig.click("subagent-composer-stop-ground");
     rig.emit(complete(0, "interrupted", ""));
-    assert!(there(&mut rig, "subagent-bar"));
+    rig.with_window(|window, cx| window.input("only the first half", cx));
+    assert_eq!(written_there(&mut rig).as_deref(), Some("only the first half"));
+}
+
+/// The composer that had the keyboard is gone with its place: the keyboard is in the panel, and
+/// words meant for the subagent land nowhere else.
+#[core::prelude::v1::test]
+fn back_at_the_list_the_keyboard_stays_in_the_panel() {
+    let mut rig = running(2);
+    open(&mut rig, 0);
+    rig.click("subagent-input");
     let panel = rig.panel.clone();
+    let tab = panel.clone();
+    rig.with_window(|_, cx| {
+        let subagents = tab.read(cx).subagents().clone();
+        subagents.update(cx, |tab, cx| tab.back(cx));
+    });
     let mut held = false;
     rig.with_window(|window, cx| {
         held = panel.read(cx).subagents().read(cx).has_keyboard(window);
@@ -252,31 +268,31 @@ fn the_red_stop_stops_the_subagent() {
     assert_eq!(written_there(&mut rig).as_deref(), Some("too late"));
 }
 
-/// It ended first: the text is not lost, and the panel says it was not sent.
+/// Refused: the text stays, and why is over the message box, for as long as that text is there.
 #[core::prelude::v1::test]
-fn a_message_that_was_not_taken_stays_and_is_kept_after_the_end() {
+fn a_message_that_was_not_taken_stays_with_the_reason_over_it() {
     let mut rig = running(1);
     open(&mut rig, 0);
     write(&mut rig, "look in src");
-    rig.backend.fail_with(Some("it has ended"));
+    let why = "Its folder is no longer there:\nC:/work/a-long-name/of-a-folder/that-was-removed";
+    rig.backend.fail_with(Some(why));
     key(&mut rig, "enter");
     assert_eq!(written_there(&mut rig).as_deref(), Some("look in src"));
     assert!(card(&mut rig, 0, |_, run| run.sent.is_empty()));
-    rig.emit(complete(0, "completed", "done"));
-    assert_eq!(written_there(&mut rig), None, "no composer for one that has ended");
-    assert_eq!(shows(&mut rig, "subagent-unsent-text").as_deref(), Some("look in src"));
-    // What is typed on does not land anywhere else.
-    let panel = rig.panel.clone();
-    let mut held = false;
-    rig.with_window(|window, cx| {
-        held = panel.read(cx).subagents().read(cx).has_keyboard(window);
-    });
-    assert!(held);
-    rig.click("subagent-unsent-copy");
-    let copied = rig.cx.update(|cx| cx.read_from_clipboard().and_then(|item| item.text()));
-    assert_eq!(copied.as_deref(), Some("look in src"));
-    rig.click("subagent-unsent-close");
-    assert!(!there(&mut rig, "subagent-unsent") && there(&mut rig, "subagent-bar"));
+    assert_eq!(shows(&mut rig, "subagent-refused"), Some(why.replace('\n', " ")));
+    rig.layout()
+        .check()
+        .inside("subagent-refused", "subagent-composer-area")
+        .apart("subagent-refused", "subagent-composer")
+        .assert();
+    rig.with_window(|window, cx| window.input(" too", cx));
+    assert!(!there(&mut rig, "subagent-refused"), "it was about another text");
+    key(&mut rig, "enter");
+    assert!(there(&mut rig, "subagent-refused"));
+    rig.backend.fail_with(None);
+    key(&mut rig, "enter");
+    assert!(!there(&mut rig, "subagent-refused"));
+    assert_eq!(written_there(&mut rig).as_deref(), Some(""));
 }
 
 #[core::prelude::v1::test]
@@ -412,28 +428,6 @@ fn a_request_takes_the_keyboard_only_from_its_own_composer() {
     // The input has it back.
     rig.with_window(|window, cx| window.input("go on", cx));
     assert_eq!(written_there(&mut rig).as_deref(), Some("go on"));
-}
-
-/// One that takes no message has the bar in the composer's place.
-#[core::prelude::v1::test]
-fn one_that_has_ended_has_a_bar_with_its_model_and_how_it_ended() {
-    let mut rig = empty();
-    rig.emit(started());
-    rig.emit(delegate(&["one", "two", "three"]));
-    for index in 0..3 {
-        rig.emit(child("subagent.start", index, json!({"model": "big", "effort": "high"})));
-    }
-    let ends = [("completed", "Completed in 12s"), ("failed", "Failed after 12s"), ("interrupted", "Stopped after 12s")];
-    for (index, (status, says)) in ends.into_iter().enumerate() {
-        open(&mut rig, index);
-        assert!(there(&mut rig, "subagent-composer") && !there(&mut rig, "subagent-bar"));
-        assert_eq!(shows(&mut rig, "subagent-runs-on").as_deref(), Some("big \u{b7} High"));
-        rig.emit(complete(index, status, "so it is"));
-        assert!(!there(&mut rig, "subagent-composer"));
-        assert_eq!(shows(&mut rig, "subagent-bar-status").as_deref(), Some(says));
-        assert_eq!(shows(&mut rig, "subagent-runs-on").as_deref(), Some("big \u{b7} High"));
-        rig.layout().check().inside("subagent-bar-status", "subagent-bar").assert();
-    }
 }
 
 /// A subagent the core has not started yet cannot be written to.

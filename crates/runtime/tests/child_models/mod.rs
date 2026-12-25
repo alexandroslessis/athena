@@ -780,3 +780,46 @@ async fn only_a_thread_started_since_has_titles() {
         assert_eq!(mark(&branch).exists(), has);
     }
 }
+
+/// CP12.3: it goes on where it ran, with the key that provider has now, whatever the thread runs on
+/// by then; when that provider is gone it is refused, and nobody else is asked.
+#[tokio::test]
+async fn a_subagent_goes_on_with_its_own_provider_and_key_or_not_at_all() {
+    use athena_runtime::Messaged;
+    let task = json!([{"goal": "search", "model": "cheap/small", "effort": "low"}]);
+    let rig = Rig::new(task, as_filled).await;
+    rig.go().await;
+    rig.host.providers.lock()[0].0.provider.api_key = Some("new-key-of-cheap".into());
+    let write = || {
+        let (runtime, thread) = (&rig.h.runtime, &rig.smart.provider);
+        let options = TurnOptions::default();
+        runtime.message_subagent(&rig.session, "d1", 0, "and?", thread, options, &|| Ok(()))
+    };
+    assert_eq!(write(), Messaged::Started);
+    let running = || !rig.h.runtime.subagents().background_calls(&rig.session).is_empty();
+    while running() {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let got = rig.cheap.got.lock().clone();
+    assert_eq!(got.len(), 2);
+    assert_eq!((got[0].key.as_str(), got[1].key.as_str()), ("Bearer key-of-cheap", "Bearer new-key-of-cheap"));
+    assert_eq!((&got[1].body["model"], &got[1].body["reasoning_effort"]), (&json!("small"), &json!("low")));
+    let (before, after) = (sent_messages(&got[0].body), sent_messages(&got[1].body));
+    assert_eq!(before[..], after[..before.len()]);
+    assert_eq!(got[0].body["tools"], got[1].body["tools"]);
+    // What is kept of it has no key.
+    let folder = rig.h.data.path().join("subagents").join(&rig.session);
+    let kept: Vec<String> = std::fs::read_dir(folder)
+        .unwrap()
+        .flatten()
+        .map(|entry| std::fs::read_to_string(entry.path()).unwrap())
+        .collect();
+    assert!(kept.iter().any(|text| text.contains("\"cheap\"")), "where it ran is");
+    assert!(!kept.iter().any(|text| text.contains("key-of-")));
+
+    rig.host.providers.lock().remove(0);
+    assert_eq!(write(), Messaged::Refused("There is no provider \"cheap\".".into()));
+    assert!(!running());
+    assert_eq!(rig.cheap.got.lock().len(), 2);
+    assert!(rig.smart.got.lock().is_empty());
+}

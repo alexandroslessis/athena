@@ -771,7 +771,10 @@ mod tests {
         for _ in 0..50 {
             let asking = asked(&bridge, "rm -rf b").await;
             let id = line(&bridge)[0].1.clone();
-            shown(&page);
+            // It is in the line a moment before the page hears of it.
+            while shown(&page).is_empty() {
+                tokio::task::yield_now().await;
+            }
             let start = Arc::new(std::sync::Barrier::new(2));
             let answers = ["once", "deny"].map(|answer| {
                 let (bridge, id, start) = (bridge.clone(), id.clone(), start.clone());

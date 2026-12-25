@@ -708,17 +708,7 @@ impl Core {
         hooks: &dyn TurnHooks,
     ) -> Result<(Vec<Message>, usize), SubmitError> {
         let found = self.prompt_at(session_id, user_row, shown)?;
-        // They go on working in the files, and would report to a call that is gone.
-        let (messages, at) = &found;
-        let running = self.runtime.subagents().background_calls(session_id);
-        let gone = athena_runtime::background::call_ids(&messages[*at..]);
-        if running.iter().any(|call| gone.contains(call)) {
-            return Err(SubmitError::Invalid(
-                "Nothing was changed: a subagent that was started after this message still works \
-                 in the background. Stop it first, or wait for it."
-                    .to_string(),
-            ));
-        }
+        self.none_works_for(session_id, &found.0[found.1..])?;
         // The provider before the cut: `submit` resolves it only after cutting.
         let record = self
             .runtime
@@ -733,6 +723,21 @@ impl Core {
             ));
         }
         Ok(found)
+    }
+
+    /// Refuses a cut of `dropped` while a background subagent of one of its calls runs: it goes on
+    /// working in the files, and would report to a call that is gone.
+    fn none_works_for(&self, session_id: &str, dropped: &[Message]) -> Result<(), SubmitError> {
+        let running = self.runtime.subagents().background_calls(session_id);
+        let gone = athena_runtime::background::call_ids(dropped);
+        if running.iter().any(|call| gone.contains(call)) {
+            return Err(SubmitError::Invalid(
+                "Nothing was changed: a subagent that was started after this message still works \
+                 in the background. Stop it first, or wait for it."
+                    .to_string(),
+            ));
+        }
+        Ok(())
     }
 
     /// The session's messages and the place in them of the prompt shown at `user_row`, while no
@@ -793,13 +798,20 @@ impl Core {
     ) -> Result<Cut, SubmitError> {
         let log = self.runtime.checkpoints().log_place(id);
         let held = self.cuts.hold(id, keep, log, &messages)?;
-        Ok(Cut {
+        let cut = Cut {
             before: messages,
             keep,
             kept: None,
             files: PutBack::default(),
             held,
-        })
+        };
+        // Asked again now that the thread is held: a subagent may have gone on meanwhile, and one
+        // that starts from here on sees the hold (`athena_runtime`'s `again.rs`).
+        if let Err(busy) = self.none_works_for(id, cut.before.get(keep..).unwrap_or_default()) {
+            cut.drop_unused();
+            return Err(busy);
+        }
+        Ok(cut)
     }
 
     /// Makes the cut: only what was set aside is deleted.

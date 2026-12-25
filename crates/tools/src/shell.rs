@@ -543,6 +543,11 @@ impl ShellSession {
         self.cwd.lock().clone()
     }
 
+    /// Where its first command runs; for a shell that has not started.
+    pub(crate) fn start_in(&self, cwd: PathBuf) {
+        *self.cwd.lock() = cwd;
+    }
+
     /// Sets the thread's Python environment (`None`: none); it is activated before the next
     /// command. `false` when it is the one already set.
     pub fn set_python(&self, activation: Option<PythonActivation>) -> bool {

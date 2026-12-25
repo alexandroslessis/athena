@@ -99,10 +99,13 @@ impl Child {
     /// Takes in what the store says of a subagent that is known already.
     fn learn(&mut self, stored: Subtask, resultless: bool) {
         let running = self.task.status == Status::Running;
+        // The store has how its first run ended, and it has gone on since.
+        let later = self.task.run > 1;
         // Nothing was seen of it here, unless it is the running turn's.
-        let unseen = self.run.known() == Known::No && !(running && resultless);
+        let unseen = self.run.known() == Known::No && !(running && resultless) && !later;
         // Its end was missed.
         let ended = running
+            && !later
             && !self.task.background
             && !resultless
             && stored.status != Status::Running;
@@ -142,10 +145,12 @@ impl Delegation {
         self.children.iter().any(|c| c.task.status == Status::Running)
     }
 
-    /// Its card's word for its subagents (its result was read into them).
+    /// Its card's word for its subagents (its result was read into them). One that has gone on since
+    /// it ended is past that.
     pub fn set_tasks(&mut self, tasks: Vec<Subtask>) {
         for (index, task) in tasks.into_iter().enumerate() {
             match self.children.get_mut(index) {
+                Some(child) if child.task.run > 1 => {}
                 Some(child) => child.task = task,
                 None => self.children.push(Child::new(task)),
             }

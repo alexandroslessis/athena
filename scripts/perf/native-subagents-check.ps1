@@ -112,8 +112,10 @@ try {
   }
   $facts = { param($stage) @($lines | Where-Object { $_ -like "dev-send: subagent-$stage *" } | ForEach-Object { $_ -replace '.*(steps=\d+ chars=\d+ tools=\d+).*', '$1' }) -join '; ' }
   if ((& $facts 'end') -ne (& $facts 'kept')) { Fail "the reopened subagents are not as they were: $(& $facts 'end') against $(& $facts 'kept')" }
+  # Of each its log, and its conversation (CP12.3).
   $files = @(Get-ChildItem (Join-Path $home_ 'subagents') -Recurse -Filter '*.json' -ErrorAction SilentlyContinue)
-  if ($files.Count -ne 3) { Fail "$($files.Count) files kept instead of 3" }
+  $chats = @($files | Where-Object { $_.Name -like '*.chat.json' })
+  if ($files.Count -ne 6 -or $chats.Count -ne 3) { Fail "$($files.Count) files kept, $($chats.Count) of them conversations, instead of 6 and 3" }
 
   # 6. The parent's model had the summaries only.
   $reply = $lines | Where-Object { $_ -like 'dev-send: reply *' } | Select-Object -First 1

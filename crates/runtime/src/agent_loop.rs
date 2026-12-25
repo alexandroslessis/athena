@@ -452,7 +452,7 @@ fn save(
 }
 
 /// A user message answering every tool call of `messages` nothing answered, or `None`.
-fn interrupted_response(messages: &[Arc<Message>]) -> Option<Message> {
+pub(crate) fn interrupted_response(messages: &[Arc<Message>]) -> Option<Message> {
     let answered = messages
         .iter()
         .flat_map(|message| message.get_tool_response_ids())

@@ -19,6 +19,8 @@ use crate::transcript::Entry;
 use crate::turns::{Outcome, RetryShown, SubmitError, SubmitTurn, Submitted, TurnSettings};
 use crate::{NewSession, TurnEnd};
 
+mod again;
+
 /// One scripted answer of the agent (or, with `delegate` as the purpose, of its subagents).
 enum Say {
     Text(&'static str),

@@ -15,6 +15,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 ARGS = None
 LOCK = threading.Lock()
 REQUESTS = 0
+# The last request of a subagent that goes on after its end (its messages), by its kind.
+SENT = {}
 
 PARAGRAPH = (
     "Performance work starts with a measurement, not a guess. The backend streams tokens as they "
@@ -256,14 +258,25 @@ class Handler(BaseHTTPRequestHandler):
         # it, "stopped" would run for a minute. The parent's reply says what it was given of them:
         # their summaries (a stopped one's last words), and nothing of what they thought, ran and
         # wrote on the way.
-        told = " ".join(text_of(m) for m in messages if m.get("role") == "user")
-        child = next((kind for kind in ("words", "told", "stopped") if f"mock child {kind}" in told), None)
+        told = " ".join(text_of(m) for m in messages if m.get("role") == "user" and not is_told(m))
+        child = next((kind for kind in ("words", "told", "stopped", "again")
+                      if f"mock child {kind}" in told), None)
         if child:
             if not any(m.get("role") == "tool" for m in messages):
                 words(f"The task is {child}. ", "reasoning_content", 0.5)
                 words(f"CHILD-WORKING on {child}. " * 12, seconds=2.5)
                 script("Start-Sleep -Seconds 60" if child == "stopped"
                        else "1..4 | ForEach-Object { \"tick $_\"; Start-Sleep -Seconds 1 }")
+                return end()
+            # One that goes on after its end (the CP12.3 live check): how many messages made it, and
+            # whether all it was sent before comes first, unchanged (the provider's cache holds).
+            if child == "again":
+                before = SENT.get(child, [])
+                SENT[child] = messages
+                times = sum(1 for m in messages if m.get("role") == "user" and text_of(m).strip() == "go on")
+                words(f"ANSWER again times={times} "
+                      f"same={'yes' if messages[:len(before)] == before else 'no'}", seconds=1.0)
+                chunk({}, "stop")
                 return end()
             heard = "look in src" in " ".join(text_of(m) for m in messages)
             words(f"ANSWER {child} heard={'yes' if heard else 'no'}", seconds=1.0)
@@ -273,6 +286,7 @@ class Handler(BaseHTTPRequestHandler):
         # a question and a flagged command for the user.
         if asked and "please delegate" in asked:
             goals = (["please ask as the first", "please ask as the second"] if "askers" in asked
+                     else ["mock child again"] if "please delegate again" in asked
                      else [f"mock child {kind}" for kind in ("words", "told", "stopped")])
             chunk({"tool_calls": [{
                 "index": 0, "id": f"call_{REQUESTS}", "type": "function",

@@ -500,7 +500,7 @@ pub struct ThreadModel {
     /// The thread's subagents that run in the background, oldest first (CP11.25), and the ids of
     /// those that ended meanwhile: a list read before that does not bring them back.
     children: Vec<BackgroundChild>,
-    children_ended: HashSet<String>,
+    children_ended: HashMap<String, u64>,
     /// All the thread's subagents, with what each did (CP12.1, `delegations.rs`);
     /// `delegations_generation` drops a list that arrives after a newer one was asked for.
     subagents: Subagents,

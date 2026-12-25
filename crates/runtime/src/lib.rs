@@ -2,6 +2,7 @@
 //! receive its events, cancel it, list a provider's models.
 
 mod adapt;
+mod again;
 pub mod agent_loop;
 pub mod agents;
 pub mod background;
@@ -16,6 +17,7 @@ pub mod deferred;
 pub mod fallback;
 mod guards;
 pub mod governor;
+mod kept_child;
 pub mod ledger;
 pub mod mcp;
 pub mod memory_hygiene;
@@ -65,6 +67,7 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 pub use adapt::AdaptOutcome;
+pub use again::Messaged;
 pub use curator::{CuratorModel, CuratorOutcome};
 pub use athena_tools::{
     ClarifyAnswer, ClarifyOutcome, ClarifyQuestion, ClarifyRequest, ClarifyResponse,
@@ -1691,37 +1694,14 @@ impl Runtime {
         open.tools.begin_turn();
         open.tools.set_vision(supports_vision);
         open.tools.set_limits(tool_limits(&budget));
-        let governor = self.governor();
-        // Smart approvals judge with the approval model, else the turn's.
-        let guard: Option<Arc<dyn athena_tools::approval::ApprovalGuard>> = match &aux.approval {
-            Some(aux) => aux.provider.provider_with(budget.http_retries).ok().map(|llm| {
-                Arc::new(SmartGuard {
-                    llm,
-                    model: aux.model.clone(),
-                    base_url: aux.provider.base_url.clone(),
-                    effort: aux.effort.clone(),
-                    governor: Some((governor.clone(), aux.provider.id.clone())),
-                }) as Arc<dyn athena_tools::approval::ApprovalGuard>
-            }),
-            // Under `requests` there is no fallback to the main model: a flagged command asks.
-            None if !budget.side_jobs_may_use_main_model() => None,
-            None => provider.provider_with(budget.http_retries).ok().map(|llm| {
-                Arc::new(SmartGuard {
-                    llm,
-                    model: open.record.lock().model.clone(),
-                    base_url: provider.base_url.clone(),
-                    effort: None,
-                    governor: Some((governor.clone(), provider.id.clone())),
-                }) as Arc<dyn athena_tools::approval::ApprovalGuard>
-            }),
-        };
-        open.tools.set_guard(guard);
+        open.tools.set_guard(self.approval_guard(&aux, provider, &model, &budget));
         let runtime = TurnRuntime {
             session: open.clone(),
             store: self.store.clone(),
             state: state.clone(),
             persist: true,
             record_usage: true,
+            kept: None,
         };
         // A review still running from the last turn is left alone (cancelling it would waste the requests it already made, Phase 4):
         // one that hasn't made its first request waits for this turn to end, one that has is on
@@ -2833,6 +2813,65 @@ impl Runtime {
         })
     }
 
+    /// What judges a flagged command in a thread of `model`'s with smart approvals: the approval
+    /// model, else the thread's. `None`: the user is asked.
+    fn approval_guard(
+        &self,
+        aux: &AuxModels,
+        provider: &ProviderConfig,
+        model: &str,
+        budget: &budget::BudgetKnobs,
+    ) -> Option<Arc<dyn athena_tools::approval::ApprovalGuard>> {
+        let (provider, model, effort) = match &aux.approval {
+            Some(aux) => (&aux.provider, aux.model.as_str(), aux.effort.clone()),
+            // Under `requests` there is no fallback to the main model: a flagged command asks.
+            None if !budget.side_jobs_may_use_main_model() => return None,
+            None => (provider, model, None),
+        };
+        let llm = provider.provider_with(budget.http_retries).ok()?;
+        Some(Arc::new(SmartGuard {
+            llm,
+            model: model.to_string(),
+            base_url: provider.base_url.clone(),
+            effort,
+            governor: Some((self.governor(), provider.id.clone())),
+        }))
+    }
+
+    /// A [`Self::delegator`] for the user's own request, outside any turn. Blocking.
+    fn own_delegator(
+        &self,
+        session_id: &str,
+        provider: &ProviderConfig,
+        options: TurnOptions,
+        detaches: bool,
+    ) -> Result<Arc<delegate::Delegator>> {
+        let open = self.open(session_id)?;
+        let agent = agents::load(&self.config.data_dir, session_id)?;
+        // The budget knobs, read once for the whole task.
+        let budget = self.budget();
+        let llm = provider.provider_with(budget.http_retries)?;
+        let model = open.record.lock().model.clone();
+        // A turn has set its own; before the first one since the app started there is none, and the
+        // thread's mode holds for this child as well.
+        if !self.is_running(session_id) {
+            let guard = self.approval_guard(&options.aux, provider, &model, &budget);
+            open.tools.set_guard(guard);
+        }
+        let summarizer =
+            summarizer_for(&options.aux, &llm, &model, options.context_length, &budget)?;
+        let turn = child_models::TurnModel {
+            llm,
+            provider: provider.clone(),
+            model,
+            effort: options.effort,
+            context_length: options.context_length,
+            supports_vision: options.supports_vision,
+            summarizer,
+        };
+        Ok(self.delegator(&open, turn, options.aux, false, detaches, budget, agent))
+    }
+
     /// The `/bg <prompt>`: the prompt runs as a background subagent of the session (its own
     /// conversation and tools; the session's own conversation is untouched, and it may be busy).
     /// It is listed, followed, steered and stopped like any subagent; its events arrive on the
@@ -2848,31 +2887,7 @@ impl Runtime {
         if let governor::Verdict::Deny(why) = self.governor().check(&provider.id, Purpose::Main) {
             anyhow::bail!("{why}");
         }
-        let open = self.open(session_id)?;
-        let agent = agents::load(&self.config.data_dir, session_id)?;
-        // The budget knobs, read once for the whole task.
-        let budget = self.budget();
-        let llm = provider.provider_with(budget.http_retries)?;
-        let model = open.record.lock().model.clone();
-        let summarizer =
-            summarizer_for(&options.aux, &llm, &model, options.context_length, &budget)?;
-        let delegator = self.delegator(
-            &open,
-            child_models::TurnModel {
-                llm,
-                provider: provider.clone(),
-                model,
-                effort: options.effort,
-                context_length: options.context_length,
-                supports_vision: options.supports_vision,
-                summarizer,
-            },
-            options.aux,
-            false,
-            false,
-            budget,
-            agent,
-        );
+        let delegator = self.own_delegator(session_id, provider, options, false)?;
         let task_id = format!("bg_{}", &uuid::Uuid::new_v4().simple().to_string()[..6]);
         let (events_tx, events) = mpsc::unbounded_channel();
         let emit = Emitter::new(events_tx, CancellationToken::new());
@@ -3685,7 +3700,7 @@ impl PromptSource {
 }
 
 /// The todo list from the last successful `todo_list` call, so it survives reopening a session.
-fn restore_todos(conversation: &Conversation) -> Vec<TodoItem> {
+pub(crate) fn restore_todos(conversation: &Conversation) -> Vec<TodoItem> {
     let todo_calls: std::collections::HashSet<&str> = conversation
         .messages()
         .iter()

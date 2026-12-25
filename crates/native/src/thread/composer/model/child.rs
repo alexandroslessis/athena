@@ -1,6 +1,6 @@
-//! The composer's model for a subagent that runs ([`Target::Subagent`], CP12.2), in the right
-//! panel. It writes to that subagent and to no other: the thread's own agent, its queue, its picks
-//! and its attachments are not here.
+//! The composer's model for a subagent ([`Target::Subagent`], CP12.2), in the right panel. It
+//! writes to that subagent and to no other: the thread's own agent, its queue, its picks and its
+//! attachments are not here.
 //!
 //! **Its requests** are those of the subagent, from the thread's model
 //! ([`ThreadModel::child_requests`]), the same ones the thread's composer has, by the same prompt
@@ -8,9 +8,11 @@
 //! places. One answered or declined here goes at once and does not come back before that
 //! ([`Child::closed`]).
 //!
-//! **A message** goes to the subagent at its next step (`Backend::message_subagent`). While requests
-//! of its own wait, it also declines them, so that the subagent does what the message says instead:
-//! only those that were on screen long enough to be seen
+//! **A message** goes to the subagent at its next step, or makes one that has ended go on (CP12.3;
+//! `Backend::message_subagent`: which of the two is the core's to say). One that was refused stays in
+//! the input, and the reason is over it ([`ComposerModel::refused`]) until the text is another.
+//! While requests of its own wait, it also declines them, so that the subagent does what the
+//! message says instead: only those that were on screen long enough to be seen
 //! ([`KEY_GUARD`](crate::thread::composer::panel::KEY_GUARD)), as a message on its way when one
 //! appears is no answer to it. One the core did not take declines nothing, and its text stays. The
 //! model lives until the core has said whether it took the message, also when its view is gone by
@@ -23,7 +25,8 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
-use gpui_kit::{AppContext as _, Context, Subscription};
+use athena_core::delegation::Messaged;
+use gpui_kit::{AppContext as _, Context, SharedString, Subscription};
 
 use super::{Asks, ComposerEvent, ComposerModel, Target};
 use crate::thread::composer::panel::KEY_GUARD;
@@ -47,6 +50,8 @@ pub(super) struct Child {
     /// When the core took the last message: Stop then comes where Send was, under the second click
     /// of a double click.
     taken_at: Option<Instant>,
+    /// The message the core did not take, and why.
+    refused: Option<(String, SharedString)>,
     _thread: Option<Subscription>,
 }
 
@@ -56,6 +61,24 @@ impl ComposerModel {
         match &self.target {
             Target::Subagent(subagent) => Some(subagent),
             _ => None,
+        }
+    }
+
+    /// Why the message in the input was not taken by the subagent.
+    pub fn refused(&self) -> Option<&SharedString> {
+        self.child.refused.as_ref().map(|(_, why)| why)
+    }
+
+    /// The message `text` was not taken.
+    pub fn refuse(&mut self, text: &str, why: SharedString) {
+        self.child.refused = Some((text.to_string(), why));
+    }
+
+    /// The input holds `text` now: the reason was another message's.
+    pub fn child_text_changed(&mut self, text: &str, cx: &mut Context<Self>) {
+        if self.child.refused.as_ref().is_some_and(|(refused, _)| refused != text) {
+            self.child.refused = None;
+            cx.notify();
         }
     }
 
@@ -124,30 +147,36 @@ impl ComposerModel {
         if thread.read(cx).subagents().get(subagent.id).is_some_and(stopping) {
             return;
         }
-        let Some(to) = thread.read(cx).running_child(subagent.id).map(str::to_string) else {
+        let read = thread.read(cx);
+        let Some(call) = read.subagents().call(subagent.id.call).map(|call| call.call.clone())
+        else {
             return;
         };
         if text.is_empty() || self.sending {
             return;
         }
         self.sending = true;
+        self.child.refused = None;
         let declined = self.declined(cx);
         self.responding.extend(declined.iter().cloned());
         thread.update(cx, |t, cx| t.message_sent(subagent.id, &text, cx));
         cx.notify();
         let (this, backend) = (cx.entity(), self.backend.clone());
         cx.spawn(async move |_, cx| {
-            let taken = {
+            let answer = {
                 let (session, text, declined) =
                     (subagent.session.clone(), text.clone(), declined.clone());
                 cx.background_spawn(async move {
-                    backend.message_subagent(&session, &to, &text, &declined)
+                    backend.message_subagent(&session, &call, subagent.id.task, &text, &declined)
                 })
                 .await
             };
-            if !taken {
-                thread.update(cx, |t, cx| t.message_refused(subagent.id, &text, cx));
-            }
+            thread.update(cx, |t, cx| t.message_answered(subagent.id, &text, &answer, cx));
+            let refused = match answer {
+                Messaged::Refused(why) => Some(SharedString::from(why)),
+                Messaged::Steered(_) | Messaged::Started => None,
+            };
+            let taken = refused.is_none();
             this.update(cx, |this, cx| {
                 this.sending = false;
                 this.child.taken_at = taken.then(|| cx.background_executor().now());
@@ -157,11 +186,14 @@ impl ComposerModel {
                         this.close_request(id);
                     }
                 }
-                cx.emit(match taken {
-                    true => ComposerEvent::Sent { text: written },
-                    false => ComposerEvent::Failed {
+                if let Some(why) = &refused {
+                    this.refuse(&written, why.clone());
+                }
+                cx.emit(match refused {
+                    None => ComposerEvent::Sent { text: written },
+                    Some(why) => ComposerEvent::Failed {
                         typed: written.into(),
-                        why: "The subagent has ended.".into(),
+                        why: why.to_string(),
                     },
                 });
                 cx.notify();

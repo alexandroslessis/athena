@@ -1169,7 +1169,11 @@ fn what_is_not_undone_is_read_from_the_calls() {
     // Stopped while it ran.
     messages.push(call("last", "terminal", json!({"command": "cargo build"})));
     let only_read = HashSet::from(["mcp__github__read__all".to_string()]);
-    let none = |_: &str, _: usize| Value::Null;
+    // As the core has it for subagents whose logs are not there.
+    let none = |_: &str, result: Value| match result["subagents"].is_array() {
+        true => Value::Null,
+        false => result,
+    };
     let effects = read_effects(&messages, &[], Path::new("C:/work"), &only_read, &none);
     assert_eq!(
         effects,
@@ -1207,7 +1211,7 @@ fn what_is_not_undone_is_read_from_the_calls() {
             json!({"results": [{"tool_trace": [{"tool": "write_file", "status": "ok"}]}]}),
         ),
     ];
-    let read = |messages: &[Message], traces: &dyn Fn(&str, usize) -> Value| {
+    let read = |messages: &[Message], traces: &dyn Fn(&str, Value) -> Value| {
         read_effects(messages, &[], Path::new("C:/work"), &HashSet::new(), traces)
     };
     assert!(read(&messages, &none).unknown_files);
@@ -1219,8 +1223,8 @@ fn what_is_not_undone_is_read_from_the_calls() {
             json!({"background": true, "subagents": [{"task_index": 0}, {"task_index": 1}]}),
         ),
     ];
-    let effects = read(&messages, &|call, count| {
-        assert_eq!((call, count), ("d", 2));
+    let effects = read(&messages, &|call, result| {
+        assert_eq!((call, result["subagents"].as_array().map(Vec::len)), ("d", Some(2)));
         json!({"results": [
             {"tool_trace": [{"tool": "terminal", "status": "ok"}]},
             {"tool_trace": [{"tool": "write_file", "status": "ok"}]},

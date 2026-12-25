@@ -1881,6 +1881,13 @@ fn text_reply_with_prompt_tokens(text: &str, prompt_tokens: u64) -> String {
     ])
 }
 
+fn tool_reply_with_prompt_tokens(calls: &[(&str, &str, Value)], prompt_tokens: u64) -> String {
+    tool_reply(calls).replace(
+        "\"prompt_tokens\":100",
+        &format!("\"prompt_tokens\":{prompt_tokens}"),
+    )
+}
+
 fn is_handoff(message: &athena_llm::conversation::message::Message) -> bool {
     athena_runtime::compress::is_handoff(message)
 }
@@ -2944,7 +2951,8 @@ async fn a_subagents_steps_are_told_and_kept_and_the_parent_model_gets_the_summa
     let again = runtime_in(h.data.path());
     assert_eq!(again.subagent_log(&session, "d1", 0), Some(kept));
     assert_eq!(again.subagent_log(&session, "d1", 1), None);
-    assert_eq!(subagent_files(h.data.path(), &session), 1);
+    // Its log, and its conversation (CP12.3).
+    assert_eq!(subagent_files(h.data.path(), &session), 2);
     drop(again);
     h.runtime.delete_session(&session).await.unwrap();
     assert!(!h.data.path().join("subagents").join(&session).exists());
@@ -2990,7 +2998,7 @@ async fn say_during(h: &Harness, session: &str, n: usize, text: &str) {
 fn said_and_noted(log: &SubagentLog) -> Vec<String> {
     let of = |step: &Step| match step {
         Step::Text { text } => Some(format!("text {text}")),
-        Step::Said { text } => Some(format!("said {text}")),
+        Step::Said { text, .. } => Some(format!("said {text}")),
         Step::Note { text } => Some(format!("note {text}")),
         _ => None,
     };
@@ -3243,7 +3251,7 @@ async fn three_subagents_at_once_keep_their_own_logs_to_their_own_ends() {
     }
     let last: Vec<&Step> = logs[2].steps.iter().rev().take(2).collect();
     assert!(
-        matches!(last[..], [Step::Note { .. }, Step::Said { text }] if text == "hurry up"),
+        matches!(last[..], [Step::Note { .. }, Step::Said { text, .. }] if text == "hurry up"),
         "{last:?}"
     );
     let told = followed(&events);
@@ -3406,7 +3414,8 @@ async fn an_undone_turn_takes_its_subagents_logs_along() {
     assert_eq!(there(), [Some("one".to_string()), Some("two".to_string())]);
     h.runtime.undo(&session, "").unwrap();
     assert_eq!(there(), [Some("one".to_string()), None]);
-    assert_eq!(subagent_files(h.data.path(), &session), 1);
+    // Its log, and its conversation (CP12.3).
+    assert_eq!(subagent_files(h.data.path(), &session), 2);
 }
 
 // ---- what a subagent asks the user (CP11.22) ---------------------------------------------------

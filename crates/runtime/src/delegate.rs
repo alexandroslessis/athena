@@ -30,6 +30,7 @@
 //! for a front end that can show and stop them ([`Delegator::detaches`]); else the call waits as
 //! without it, and says so.
 
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
@@ -49,7 +50,7 @@ use athena_tools::agent_files::{self, AgentDef, AgentsConfig};
 use athena_tools::{
     ApprovalMode, Asker, ClarifyOutcome, ClarifyRequest, PythonActivation, SessionTools, UserBridge,
     approval::{ApprovalChoice, CommandApproval},
-    background_results::{BackgroundResults, FinishedJob, JobEnd, JobKind, job_name},
+    background_results::{BackgroundResults, FinishedJob, JobEnd, JobKind, job_name, run_job_id},
     checkpoints::edits::EditOrigin,
     given_title,
     model_choice::{ModelTask, ModelsOutcome, ModelsRequest},
@@ -62,9 +63,10 @@ use tokio::sync::mpsc;
 use crate::agents::{self, ToolGate};
 use crate::child_models::{self, ChildModel, ChildModels};
 use crate::compress;
+use crate::kept_child::{self, Hold, Keeper, Kept, KeptChild};
 use crate::ops;
 use crate::session::{OpenSession, TurnRuntime, TurnSession};
-use crate::subagent_log::{self, Recorder, SubagentLog, SubagentState};
+use crate::subagent_log::{self, Recorder, SubagentLog, SubagentState, SubagentSteps};
 
 /// `DEFAULT_MAX_SUMMARY_CHARS`.
 const MAX_SUMMARY_CHARS: usize = 24_000;
@@ -215,7 +217,7 @@ pub(crate) fn without_title(parameters: &mut Value) {
 
 /// The message of the thread that holds the call, for the log of the files it writes
 /// (`athena_tools::checkpoints::edits`).
-fn edit_origin(session: &TurnSession, request_id: &str) -> Option<EditOrigin> {
+pub(crate) fn edit_origin(session: &TurnSession, request_id: &str) -> Option<EditOrigin> {
     let message = session.conversation.messages().iter().rev().find(|m| {
         m.content
             .iter()
@@ -338,13 +340,15 @@ fn new_subagent_id(index: usize) -> String {
     format!("sa-{index}-{}", &unique[..8])
 }
 
-/// A background child as the agent is told of its end; `result` is `run_child`'s.
+/// A background child as the agent is told of its end; `result` is `run_child`'s. `again`: which run
+/// of it that was, and the user's message that started it.
 fn finished_job(
     subagent_id: &str,
     index: usize,
     title: &str,
     request_id: &str,
     result: &Value,
+    again: Option<(u64, &str)>,
 ) -> FinishedJob {
     let said = |key: &str| {
         let text = result[key].as_str().unwrap_or_default().trim();
@@ -369,7 +373,7 @@ fn finished_job(
         false => "",
     };
     FinishedJob {
-        id: subagent_id.to_string(),
+        id: run_job_id(subagent_id, again.map_or(1, |(run, _)| run)),
         kind: JobKind::Subagent,
         name: job_name(title),
         call_id: Some(request_id.to_string()),
@@ -377,6 +381,7 @@ fn finished_job(
         ended_ms: subagent_log::now_ms() as i64,
         end,
         text: format!("{text}{cut}"),
+        message: again.map(|(_, said)| said.to_string()),
     }
 }
 
@@ -406,6 +411,75 @@ struct ChildTask<'a> {
     origin: Option<EditOrigin>,
     /// It outlives the turn that started it.
     background: bool,
+    /// It had ended and goes on.
+    again: Option<Again>,
+    /// Its files are this run's (`kept_child.rs`); taken here for a child that has none yet.
+    hold: Option<Hold>,
+}
+
+/// What a child that had ended goes on with (`again.rs`).
+pub(crate) struct Again {
+    /// The user's message, as they wrote it.
+    pub said: String,
+    pub kept: Kept,
+    /// Its log, open again, and the batch that opened it.
+    pub log: Arc<parking_lot::Mutex<SubagentLog>>,
+    pub opened: Arc<SubagentSteps>,
+}
+
+/// The messages of a conversation at some moment, to tell later ones from. Not by their ids alone:
+/// some servers give every answer the same one.
+#[derive(Default)]
+struct Before(HashMap<(Option<String>, i64, bool), usize>);
+
+impl Before {
+    /// A compaction that hides or shortens a message leaves this.
+    fn key(message: &Message) -> (Option<String>, i64, bool) {
+        (message.id.clone(), message.created, message.role == Role::User)
+    }
+
+    fn of(messages: &[Arc<Message>]) -> Self {
+        let mut all = HashMap::new();
+        for message in messages {
+            *all.entry(Self::key(message)).or_default() += 1;
+        }
+        Self(all)
+    }
+
+    /// Those of `messages`, which are in their order, that were not there.
+    fn since(&self, mut messages: Vec<Arc<Message>>) -> Vec<Arc<Message>> {
+        let mut left = self.0.clone();
+        messages.retain(|message| match left.get_mut(&Self::key(message)) {
+            Some(count) if *count > 0 => {
+                *count -= 1;
+                false
+            }
+            _ => true,
+        });
+        messages
+    }
+}
+
+impl Again {
+    /// Its conversation with the message, and what was there before. Nothing of it is changed: the
+    /// request repeats the last one, and the provider's cache holds.
+    fn conversation(&mut self) -> (Conversation, Before) {
+        let mut messages: Vec<Arc<Message>> =
+            std::mem::take(&mut self.kept.messages).into_iter().map(Arc::new).collect();
+        // It was cut off in a tool call: no provider takes a request without its result.
+        if let Some(cut_off) = crate::agent_loop::interrupted_response(&messages) {
+            messages.push(Arc::new(cut_off.with_generated_id_if_missing()));
+        }
+        let before = Before::of(&messages);
+        let said = Message::user().with_text(&self.said);
+        messages.push(Arc::new(said.with_generated_id_if_missing()));
+        (Conversation::from_arcs(messages), before)
+    }
+
+    /// The ids of the calls it made.
+    fn calls(&self) -> HashSet<String> {
+        crate::background::call_ids(&self.kept.messages)
+    }
 }
 
 /// `base` with `extra`'s fields over it (a subagent event's payload).
@@ -424,6 +498,8 @@ fn with(base: &Value, extra: Value) -> Value {
 #[derive(Default)]
 struct Relay {
     registry: Arc<crate::subagents::Subagents>,
+    /// The parent's.
+    session_id: String,
     subagent_id: String,
     base: Value,
     emit: Option<Emitter>,
@@ -519,7 +595,7 @@ impl Relay {
                     match content {
                         MessageContent::Text(t) if !t.text.is_empty() => {
                             self.text.push_str(&t.text);
-                            self.registry.append_tail(&self.subagent_id, &t.text);
+                            self.registry.append_tail(&self.session_id, &self.subagent_id, &t.text);
                         }
                         MessageContent::Thinking(t) if !t.thinking.is_empty() => {
                             self.thinking.push_str(&t.thinking);
@@ -538,7 +614,7 @@ impl Relay {
                                     text: progress_line(&call.name, &args),
                                 });
                             }
-                            let count = self.registry.tool_started(&self.subagent_id, &call.name);
+                            let count = self.registry.tool_started(&self.session_id, &self.subagent_id, &call.name);
                             let path = args.get("path").and_then(Value::as_str).map(str::to_string);
                             match (call.name.as_ref(), path) {
                                 ("read_file", Some(path)) if !self.files_read.contains(&path) => {
@@ -566,6 +642,7 @@ impl Relay {
                                 }
                             }
                             self.registry.append_tail(
+                                &self.session_id,
                                 &self.subagent_id,
                                 &format!("\n▸ {}\n", progress_line(&call.name, &args)),
                             );
@@ -628,6 +705,14 @@ fn go_on_with(runtime: &TurnRuntime, emit: &Emitter, text: &str, answered: bool)
         runtime.append(emit.message(message.with_generated_id_if_missing()))?;
     }
     Ok(())
+}
+
+/// What the child's conversation holds of this run: not the messages `before` it, and nothing a
+/// compaction wrote.
+fn of_run(child: &OpenSession, before: &Before) -> Vec<Arc<Message>> {
+    let mut messages = before.since(child.conversation.lock().messages().to_vec());
+    messages.retain(|message| !compress::wrote(message));
+    messages
 }
 
 /// What went wrong, from the message a failed request leaves: its own account when it has text,
@@ -824,6 +909,8 @@ impl Delegator {
                     logged: true,
                     origin,
                     background: false,
+                    again: None,
+                    hold: None,
                 };
                 self.run_child(task, request_id, emit).await
             }
@@ -884,6 +971,8 @@ impl Delegator {
                 delegation_id: delegation_id.clone(),
                 request_id: request_id.to_string(),
                 origin: origin.clone(),
+                again: None,
+                hold: None,
             };
             // Counted for the thread, as the children of a joined call are.
             athena_llm::observer::spawn_with_purpose(
@@ -917,6 +1006,8 @@ impl Delegator {
             logged: false,
             origin: None,
             background: true,
+            again: None,
+            hold: None,
         };
         self.run_child(task, task_id, emit).await
     }
@@ -1119,6 +1210,46 @@ impl Delegator {
             .flatten()
     }
 
+    /// Takes the files of a child that starts ([`crate::kept_child`]). Nothing else can have those
+    /// of a new one; should a lock not be had all the same, it runs without.
+    async fn hold(&self, session: &str, call: &str, index: usize) -> Option<Hold> {
+        let (data_dir, session, call) =
+            (self.data_dir.clone(), session.to_string(), call.to_string());
+        let taken = move || kept_child::hold(&data_dir, &session, &call, index);
+        tokio::task::spawn_blocking(taken).await.ok().flatten()
+    }
+
+    /// The next run of a child that had ended, in the background, to its end. `place`: its place
+    /// among the thread's background children.
+    pub(crate) async fn go_on(
+        self: &Arc<Self>,
+        again: Again,
+        model: ChildModel,
+        origin: Option<EditOrigin>,
+        place: crate::subagents::Place,
+        hold: Hold,
+    ) {
+        let kept = &again.kept.child;
+        let child = Detached {
+            delegator: self.clone(),
+            subagent_id: kept.subagent_id.clone(),
+            spec: Spec {
+                index: kept.index,
+                title: kept.title.clone(),
+                goal: kept.goal.clone(),
+                context: None,
+            },
+            task_count: kept.task_count,
+            agent: kept.agent.clone(),
+            delegation_id: format!("dg-{}", &uuid::Uuid::new_v4().simple().to_string()[..8]),
+            request_id: kept.call.clone(),
+            origin,
+            again: Some(again),
+            hold: Some(hold),
+        };
+        child.run(model, place).await;
+    }
+
     async fn run_child(
         &self,
         task: ChildTask<'_>,
@@ -1138,13 +1269,22 @@ impl Delegator {
             logged,
             origin,
             background,
+            mut again,
+            hold,
         } = task;
         let pick = &model.pick;
         // The thread's ceiling and, under it, this child's.
         let gate = self.disabled.clone().within(agent.clone());
         let started = Instant::now();
         let parent_id = self.parent.record.lock().id.clone();
-        let workspace = self.parent.tools.cwd();
+        let hold = match logged && hold.is_none() {
+            true => self.hold(&parent_id, request_id, index).await,
+            false => hold,
+        };
+        let workspace = match &again {
+            Some(again) => again.kept.child.folder.clone(),
+            None => self.parent.tools.cwd(),
+        };
         let scratch = self
             .parent
             .tools
@@ -1182,7 +1322,18 @@ impl Delegator {
         tools.set_limits(crate::tool_limits(&self.budget));
         tools.set_python(self.python_in(&workspace).await);
         // A child is as careful as its parent; what it reads on its own is reported back below.
-        let inherited = self.parent.tools.taint();
+        let mut inherited = self.parent.tools.taint();
+        // What it had read it still has before it. Its parent heard of that then, or hears it now:
+        // a child that a crash ended had no end at which to tell it.
+        if let Some(again) = &again {
+            for source in &again.kept.taint {
+                let told = athena_tools::taint::child_source(source);
+                if !inherited.sources.contains(source) && !inherited.sources.contains(&told) {
+                    self.parent.tools.mark_tainted(told).await;
+                }
+            }
+            inherited.add_earlier(&again.kept.taint);
+        }
         tools.inherit_taint(&inherited);
         if background {
             tools.taints_at_once(self.parent.tools.clone());
@@ -1195,25 +1346,53 @@ impl Delegator {
         let mut record = self.parent.record.lock().clone();
         record.provider.clone_from(&pick.provider);
         record.model.clone_from(&pick.model);
-        record.system_prompt = [
-            Some(model.base_prompt.to_string()),
-            agent.as_deref().and_then(agents::prompt_section),
-            Some(child_prompt_block(context, &workspace)),
-        ]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join("\n\n");
-        let child = Arc::new(OpenSession::new(
-            record,
-            Conversation::new_unvalidated(vec![
-                Message::user()
-                    .with_text(goal)
-                    .with_generated_id_if_missing(),
-            ]),
-            tools.clone(),
-        ));
+        record.system_prompt = match &mut again {
+            Some(again) => std::mem::take(&mut again.kept.child.system_prompt),
+            None => [
+                Some(model.base_prompt.to_string()),
+                agent.as_deref().and_then(agents::prompt_section),
+                Some(child_prompt_block(context, &workspace)),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join("\n\n"),
+        };
+        let kept_child = logged.then(|| KeptChild {
+            call: request_id.to_string(),
+            index,
+            subagent_id: subagent_id.clone(),
+            task_count,
+            title: title.to_string(),
+            goal: goal.to_string(),
+            provider: pick.provider.clone(),
+            model: pick.model.clone(),
+            effort: pick.effort.clone(),
+            agent: agent.clone(),
+            system_prompt: record.system_prompt.clone(),
+            folder: workspace.clone(),
+        });
+        let calls_before = again.as_ref().map(Again::calls).unwrap_or_default();
+        let (conversation, before) = match &mut again {
+            Some(again) => again.conversation(),
+            None => {
+                let goal = Message::user().with_text(goal).with_generated_id_if_missing();
+                (Conversation::new_unvalidated(vec![goal]), Before::default())
+            }
+        };
+        if let Some(again) = &again {
+            tools.reset_todos(crate::restore_todos(&conversation));
+            // Where its commands were, as far as that is still there.
+            if let Some(cwd) = again.kept.cwd.clone().filter(|cwd| cwd.is_dir()) {
+                tools.start_in(cwd);
+            }
+        }
+        let child = Arc::new(OpenSession::new(record, conversation, tools.clone()));
         let state: ops::SharedTurnState = Arc::default();
+        let kept = kept_child.map(|kept| {
+            let anew = again.is_none();
+            Keeper::start(&self.data_dir, &parent_id, kept, child.clone(), anew, hold.clone())
+        });
         // Usage counts toward the parent session.
         let runtime = TurnRuntime {
             session: child.clone(),
@@ -1221,23 +1400,32 @@ impl Delegator {
             state: state.clone(),
             persist: false,
             record_usage: true,
+            kept: kept.clone(),
         };
         let cancel = parent_emit.cancel_token().child_token();
         let (events_tx, events_rx) = mpsc::unbounded_channel();
         let emit = Emitter::new(events_tx, cancel.clone());
+        let (run, tools_before) = again.as_ref().map_or((1, 0), |again| {
+            let log = again.log.lock();
+            (log.run(), log.tools)
+        });
+        let (reopened, opened) = again.map(|again| (again.log, again.opened)).unzip();
         let log = logged.then(|| {
-            Arc::new(parking_lot::Mutex::new(SubagentLog {
-                call: request_id.to_string(),
-                index,
-                id: subagent_id.clone(),
-                goal: goal.to_string(),
-                title: title.to_string(),
-                model: pick.model.clone(),
-                effort: pick.effort.clone(),
-                background,
-                started_ms: subagent_log::now_ms(),
-                ..SubagentLog::default()
-            }))
+            reopened.unwrap_or_else(|| {
+                Arc::new(parking_lot::Mutex::new(SubagentLog {
+                    call: request_id.to_string(),
+                    index,
+                    id: subagent_id.clone(),
+                    goal: goal.to_string(),
+                    title: title.to_string(),
+                    model: pick.model.clone(),
+                    effort: pick.effort.clone(),
+                    background,
+                    started_ms: subagent_log::now_ms(),
+                    kept: true,
+                    ..SubagentLog::default()
+                }))
+            })
         });
         // Listed while it runs: the page can follow, steer and stop it.
         let listed = self.subagents.list_child(crate::subagents::NewChild {
@@ -1266,21 +1454,32 @@ impl Delegator {
         if !title.is_empty() {
             base["title"] = json!(title);
         }
+        // And one that goes on after its end: which run this is.
+        if run > 1 {
+            base["run"] = json!(run);
+        }
         parent_emit.emit(AgentEvent::Subagent {
             kind: "subagent.start",
-            payload: with(&base, json!({"status": "running", "tool_count": 0})),
+            payload: with(&base, json!({"status": "running", "tool_count": tools_before})),
         });
         // The child's activity: progress lines under the parent's delegate_task card, and the
         // page's live subagent rows.
         let relay = Relay {
             registry: self.subagents.clone(),
+            session_id: parent_id.clone(),
             subagent_id: subagent_id.clone(),
             base: base.clone(),
             emit: Some(parent_emit.clone()),
             tool_call_id: request_id.to_string(),
             index,
             recorder: log.map(|log| {
-                Recorder::start(&self.data_dir, &parent_id, log, parent_emit.clone())
+                let (data, emit) = (&self.data_dir, parent_emit.clone());
+                match opened {
+                    Some(opened) => {
+                        Recorder::again(data, &parent_id, log, emit, hold, calls_before, opened)
+                    }
+                    None => Recorder::start(data, &parent_id, log, emit, hold),
+                }
             }),
             state: state.clone(),
             ..Relay::default()
@@ -1356,11 +1555,11 @@ impl Delegator {
             if outcome.is_err() {
                 break outcome;
             }
-            let Some(text) = self.subagents.go_on(&subagent_id) else {
+            let Some(text) = self.subagents.go_on(&parent_id, &subagent_id) else {
                 break outcome;
             };
             tracing::info!("a subagent goes on with a message ({} chars)", text.len());
-            let reply = reply_of(child.conversation.lock().messages());
+            let reply = reply_of(&of_run(&child, &before));
             answered = reply.or(answered);
             state.lock().next_message();
             if let Err(error) = go_on_with(&runtime, &emit, &text, answered.is_some()) {
@@ -1371,7 +1570,7 @@ impl Delegator {
         drop(agent);
         drop(emit);
         let mut relay = relay.await.unwrap_or_default();
-        let unread = self.subagents.end(&subagent_id);
+        let unread = self.subagents.end(&parent_id, &subagent_id);
         tools.shutdown().await;
         // What the child read that the parent had not: the parent's own commands are now as
         // suspect as the child's (its summary carries the untrusted content upward).
@@ -1384,7 +1583,13 @@ impl Delegator {
             }
         }
 
-        let messages = child.conversation.lock().messages().to_vec();
+        // Its last step, before anyone hears that it has ended.
+        drop(runtime);
+        if let Some(kept) = kept {
+            kept.finish().await;
+        }
+
+        let messages = of_run(&child, &before);
         let replies: Vec<&Arc<Message>> = messages
             .iter()
             .filter(|m| m.role == Role::Assistant && m.is_agent_visible())
@@ -1468,7 +1673,7 @@ impl Delegator {
                     "summary": account,
                     "duration_seconds": duration,
                     "api_calls": replies.len(),
-                    "tool_count": tool_trace.len(),
+                    "tool_count": tools_before + tool_trace.len() as u64,
                     "input_tokens": relay.input_tokens,
                     "output_tokens": relay.output_tokens,
                     "files_read": relay.files_read,
@@ -1502,18 +1707,29 @@ struct Detached {
     delegation_id: String,
     request_id: String,
     origin: Option<EditOrigin>,
+    /// It had ended and goes on.
+    again: Option<Again>,
+    hold: Option<Hold>,
 }
 
 impl Detached {
     /// Runs the child to its end, tells the front end what it does, and leaves what it came to for
     /// the agent. `place`: its place among the thread's background children, with its stop.
-    async fn run(self, model: ChildModel, place: crate::subagents::Place) {
+    async fn run(mut self, model: ChildModel, place: crate::subagents::Place) {
         let session = self.delegator.parent.record.lock().id.clone();
+        // Kept until its result is stored: its next run is told after this one.
+        let hold = match self.hold.take() {
+            Some(hold) => Some(hold),
+            None => self.delegator.hold(&session, &self.request_id, self.spec.index).await,
+        };
+        let again = self.again.take();
+        let run = again.as_ref().map(|again| (again.log.lock().run(), again.said.clone()));
+        let run = run.as_ref().map(|(run, said)| (*run, said.as_str()));
         let bridge = self.delegator.bridge.clone();
         let results = self.delegator.parent.tools.background_results().cloned();
         // Noted before its first request: from here on a closed app is told to the agent.
         let running = match results {
-            Some(results) => self.begin(results).await,
+            Some(results) => self.begin(results, run).await,
             None => None,
         };
         let (events_tx, mut events_rx) = mpsc::unbounded_channel();
@@ -1539,9 +1755,11 @@ impl Detached {
             logged: true,
             origin: self.origin.clone(),
             background: true,
+            again,
+            hold: hold.clone(),
         };
-        let run = self.delegator.run_child(task, &self.request_id, &emit);
-        let ran = futures::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(run)).await;
+        let child = self.delegator.run_child(task, &self.request_id, &emit);
+        let ran = futures::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(child)).await;
         let result = ran.unwrap_or_else(|_| {
             // Nothing else reports the end of a child that crashed: its card would run for good.
             let error = "The subagent stopped on an internal error (details in the log).";
@@ -1553,6 +1771,7 @@ impl Detached {
                     "task_index": self.spec.index,
                     "subagent_id": self.subagent_id, "delegation_id": self.delegation_id,
                     "tool_call_id": self.request_id, "background": true,
+                    "run": run.map_or(1, |(run, _)| run),
                     "status": "failed", "summary": error,
                 }),
             });
@@ -1564,30 +1783,31 @@ impl Detached {
         let Some(running) = running else {
             return;
         };
-        let job = self.job(&result);
+        let job = self.job(&result, run);
         let ended = job.clone();
         let waits = tokio::task::spawn_blocking(move || running.finish(&ended)).await;
         // Free again before the agent may start the next one.
-        drop(place);
+        drop((place, hold));
         if waits.unwrap_or(false) {
             bridge.background_finished(&session, &job);
         }
     }
 
     /// What the agent is told of it, once it came to `result`.
-    fn job(&self, result: &Value) -> FinishedJob {
+    fn job(&self, result: &Value, run: Option<(u64, &str)>) -> FinishedJob {
         let title = title_or_goal(&self.spec.title, &self.spec.goal);
-        finished_job(&self.subagent_id, self.spec.index, title, &self.request_id, result)
+        finished_job(&self.subagent_id, self.spec.index, title, &self.request_id, result, run)
     }
 
     async fn begin(
         &self,
         results: Arc<BackgroundResults>,
+        run: Option<(u64, &str)>,
     ) -> Option<athena_tools::background_results::RunningJob> {
         let closed = FinishedJob {
             end: JobEnd::Closed,
             text: CLOSED.to_string(),
-            ..self.job(&Value::Null)
+            ..self.job(&Value::Null, run)
         };
         tokio::task::spawn_blocking(move || results.begin(&closed))
             .await
@@ -1607,6 +1827,23 @@ mod tests {
         assert!(block.contains("CONTEXT:\nthe bug is in parser.rs"));
         assert!(block.contains("WORKSPACE PATH:\nC:/proj"));
         assert!(block.ends_with("parent's context window."));
+    }
+
+    /// CP12.3: what a later run came to, also from a server that gives every answer the same id, and
+    /// after a compaction has hidden what was before.
+    #[test]
+    fn a_later_runs_messages_are_told_from_the_earlier_ones() {
+        let one = |created: i64, text: &str| {
+            let mut message = Message::assistant().with_text(text).with_id("same");
+            message.created = created;
+            Arc::new(message)
+        };
+        let before = Before::of(&[one(1, "a"), one(2, "b"), one(2, "c")]);
+        let hidden = one(2, "c").as_ref().clone().with_visibility(true, false);
+        let now = vec![one(1, "a"), one(2, "b"), Arc::new(hidden), one(2, "d"), one(3, "e")];
+        let new: Vec<_> = before.since(now).iter().map(|m| m.as_concat_text()).collect();
+        assert_eq!(new, ["d", "e"]);
+        assert_eq!(Before::default().since(vec![one(1, "a")]).len(), 1);
     }
 
     #[test]

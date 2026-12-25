@@ -650,3 +650,116 @@ The flaws found:
 20. `Ctrl+P`: the highlight goes across the whole list, and a click to the right of a name opens the file.
 21. A very long text in the message box, dark theme: no black strip beside the scrollbar.
 22. `Ctrl+F` in a thread: the conversation moves down, and the first message is not covered. `Esc` moves it back.
+
+## CP12.3 — A subagent that has ended continues
+Model: Opus 5.6, effort high (subagent)
+
+### What changed
+
+1. **Kept** (`crates/runtime/src/kept_child.rs`, new): beside a child's log, `<call>.<task>.chat.json` has its conversation, whole: messages, system prompt as sent, provider, model, effort, agent,
+   folder, taint. Written after each step; never a key. It goes with the thread and with its call, and is copied to a branch. `<call>.<task>.again.json` marks one that went on.
+2. **Continue** (`crates/runtime/src/again.rs`, new; `Core::message_subagent`): a message is *steered* (it runs), *started* or *refused* with the reason. Started: rebuilt from the file and run as a
+   background child, with the thread's mode of now and a new step budget. Old prompt and messages go out unchanged.
+3. **The log goes on:** `Change::Again` opens it again and counts the run; `Step::Said` says whether the message started it. Lines and list show the newest run.
+4. **The main agent is told** through `background.rs`. Each run is a job (`<id>`, `<id>-r2`, ...); the note says that the user wrote to it, and what.
+5. **Exactly once:** the child's file lock (across processes), a place, the checks, the run's number saved, the job noted as running, the run, its result stored, lock and place given back, the end told.
+6. **The pane:** the composer stays after the end, with its text and the keyboard. Send alone, off while it is empty. The message stands in the timeline like any message, without "Steer".
+   A refusal is in red over the message box, in place of a toast, until the text changes; the text stays. The bar is left for one that cannot go on, and says why.
+7. **A thread opened again** asks `subagents_gone_on` and reads those logs: the store has how the first run ended, and is not rewritten.
+
+Two bugs found on the way:
+
+- **Older than this checkpoint: a child's compaction overwrote its thread's messages and prompt in `sessions.db`.** Fixed in `session.rs`, with a test. It is a data loss in released versions, for the changelog.
+- In this checkpoint's own code, found by the live check: a server that gives every answer the same id had its second run told as "It ended without an answer." (`Before` in `delegate.rs`, with a test.)
+
+Docs: FEATURES, GAPS (3.29), ARCHITECTURE, PITFALLS, TESTING, `scripts/perf/README.md`, the user guide (threads, data), the bundled `athena` skill. No changelog entry: the window's review writes it.
+
+### Tests
+
+- `cargo build --workspace --locked`: ok. `athena` 1,362 passed (6 ignored); `athena_runtime` 302 and turns 376 (7 ignored); `athena_core` 471 (2 ignored); `athena-acp` 94 and 68; `athena_agent` 14; the
+  memory, store, prompts and llm crates ok.
+- `athena_tools`: 539 passed (3 ignored). In an earlier run `sandbox::tests::msys_programs_do_not_start_at_low` failed, which the notes of phases 10 and 11 list as red on this machine at times.
+- Live, against the mock model: `native-again-check` (new), `native-subagents-check` and `native-wake-check`, all ok.
+- `questions::tests::of_two_answers_at_the_same_moment_one_counts` (CP12.2) failed once in a full run: the test emptied its list of events before the request's own had come. It waits for that now; 15 runs and a
+  full one passed.
+
+New: `crates/runtime/tests/background/again.rs` (13), one in `child_models` (its own provider, the key of now, no key kept), `crates/core/src/wake/tests/again.rs` (2),
+`crates/native/src/thread/tests/subagents/again.rs` (8), unit tests in `kept_child.rs`, `delegate.rs` and `session.rs`. Two counts of side files in `turns.rs` went from 1 to 2.
+
+### Snapshot differences (not accepted)
+
+`scripts/native/check.ps1`: build, tests, `check-names` and `check-docs` ok; the snapshot step fails on these 4 changed images, wider as they have more states. No new files. I did not look at the pictures.
+
+- `C:\Users\alexandros\repos\athena-n12\target\claude\snapshots\panel-subagent-t3-dark.diff.png`, `panel-subagent-t3-dark.actual.png`: the pane of one that has ended has its composer in place of the bar. New states: `sent` (the message on its way), `again` (it goes on under the message), `refused` (the reason over the card), `earlier` (the bar with its second line); `unsent` is gone
+- `C:\Users\alexandros\repos\athena-n12\target\claude\snapshots\panel-subagent-t3-light.diff.png`, `panel-subagent-t3-light.actual.png`: the pane of one that has ended has its composer in place of the bar. New states: `sent` (the message on its way), `again` (it goes on under the message), `refused` (the reason over the card), `earlier` (the bar with its second line); `unsent` is gone
+- `C:\Users\alexandros\repos\athena-n12\target\claude\snapshots\panel-subagents-narrow-t3-dark.diff.png`, `panel-subagents-narrow-t3-dark.actual.png`: the same at 280 px. New states: `refused`, `earlier`
+- `C:\Users\alexandros\repos\athena-n12\target\claude\snapshots\panel-subagents-narrow-t3-light.diff.png`, `panel-subagents-narrow-t3-light.actual.png`: the same at 280 px. New states: `refused`, `earlier`
+
+### For the reviewer
+
+- **Exactly once:** `start_again` and `kept_child::reopen`. A crash after the number is saved and before the job is noted leaves a run that nobody is told of: its log has the message, and it takes the next one.
+- **One run at a time:** the lock is a file held open. A message waits up to 5 s for a run that is just ending, on a blocking thread.
+- **Taint:** what a child had read counts for it again, and for its parent, before its first request (`add_earlier`).
+- **`Before`** tells messages by id, second and role, with a count. Two answers with the same id in the same second are told apart by their order only.
+- **The side file has the conversation in plain text**, as `sessions.db` has the thread's, tool output included, and no limit of its own (GAPS 3.29).
+- **My choices**, which the plan leaves open: the composer stays after the end; the refusal over the message box; no label over a message that starts a run; the wording of both bars and of the refusals.
+- **Limit:** a run that another process makes (the editor agent) shows here when the thread is opened again.
+- In the live check the mock says `once=no` after the second run: it counts by the subagent's id, which both runs share. The script checks the number of notes itself.
+
+### Checklist for the user
+
+1. Let a subagent finish and open it. The message box is still there, with Send greyed out. Write "and what about the tests?" and press `Enter`: the message stands under its answer, and it goes on below it.
+2. Its line in the conversation runs again, and the line above the thread's message box lists it. When it ends, the agent starts by itself and speaks of the new answer, once.
+3. Write to it a second time: the same again, with all it knew.
+4. **Stop** one, then write to it: it goes on. Stop that run: the agent is not woken.
+5. Close Athena, start it, open the thread, write to an old subagent: it goes on.
+6. Rename the folder it worked in, then write to it: the reason stands in red over the message box, and your text is still there. It goes when you change the text.
+7. Open a subagent from before this version: a bar in place of the message box says that it cannot go on.
+8. Look at 1, 6 and 7 with the panel at its narrowest, in both themes: nothing is cut or overlaps.
+
+### Visual check (Sonnet 5.6)
+
+- `panel-subagent-t3-dark`: expected — composer stays on ended panes; `sent`, `again`, `refused`, `earlier` states drawn cleanly.
+- `panel-subagent-t3-light`: expected — same as dark.
+- `panel-subagents-narrow-t3-dark`: unexpected — `refused` (7th pane): the red reason breaks inside the path, after "C:" ("...there: C:" / "\Users\me\repos\parser\.worktrees\frames").
+- `panel-subagents-narrow-t3-light`: unexpected — same break after "C:" in the 7th pane.
+
+Outside CP12.3 (all at 280 px unless said):
+- Approval and question cards run under the message box, bottom edge hidden (3rd to 5th panes; as in the baseline). CP12.14.
+- The pane's title shrinks to "Run the p..." / "Find th..." beside "Waiting for you". CP12.14.
+- The bar says "Completed in 41s" where the header says "Done · 41s" (both widths). CP12.11 (wording).
+
+### Review (Opus 5.6)
+
+Read whole: the diff, the new files and the code around them; `/code-review high` run on it (3 findings, all real: 3 to 5 below).
+
+**The data loss is real, and older than this phase.** A subagent runs under its thread's id. When its own conversation was compacted
+(past 75 % of a small window, 90 % under `requests`), `apply_effects` wrote its messages and prompt over the thread's in `sessions.db`.
+- **Versions:** by their code, every release tag here, v0.3.0 to v0.5.12, and `main` as v0.5.13. Only `delegate_task` and `/bg`: the review and the curator never compact.
+- **What is seen:** nothing until the thread is read from disk again (a restart, or a change by another process). Then the user's messages are gone, and the
+  subagent's stand among the thread's later ones. A thread that compacted itself before that wrote itself back whole.
+- **To get back:** not from Athena, which keeps no copy; only a branch made before, or an export, has them.
+- **Tests:** the implementer's covers `apply_effects`. New, over a whole turn: `a_subagent_that_compacts_leaves_its_threads_messages_and_prompt_alone`. It fails without
+  the fix, with the subagent's summary first in the stored thread. For the changelog, which the window's last review writes.
+
+**Found and fixed** (tests marked * were run without their fix, and failed)
+1. **A call that an earlier run never finished span again** in the next run once the pane was opened anew. It stays "Stopped before it finished". Test*, and the `again` pictures.
+2. **The folder in a refusal broke after "C:"** at 280 px (the visual check's two "unexpected"). It has a line of its own now, and the story has slashes as the core writes them.
+3. **An edited message did not say all it leaves behind.** Of a subagent the turn had waited for, only the first run was counted: commands of a later one went unasked. `Core::traces` reads its log. Test*.
+4. **A subagent could go on while its message was being cut**, and write in files that were being put back. `begin_cut` looks at the running ones again once it holds the thread. Test*.
+5. **A thread opened in the moment before a run was listed** showed it as stopped, with none of its steps. The run's place has its log from before the file does. Unit test.
+6. **After a restart, in Auto, flagged commands of a continued subagent asked the user**, as the reviewer is set by a turn. It is set here too (`Runtime::approval_guard`); `/bg` had the same. Test*.
+7. **A write on its way could bring back a cut call's file**, conversation included. It is looked for again right before the rename. Unit test.
+
+**Read and found right:** the order of a run (lock, place, checks, number, job, run, result, given back, told) and so each run told once; one run at a time, also across processes; the provider by its own id
+with its key of now, or refused; no key in the file; taint written after the messages and told to the thread before the first request; prompt and messages sent unchanged; no schema change; no blocking on async workers.
+
+**Left, and why**
+- **A crash between the run's number and its job's note** leaves a run nobody is told of. No request was made by then, so no answer is lost: the message is in the log, and the next one goes on.
+- **A run of another process shows when the thread is opened again**, as everything another process does (GAPS 3.29).
+- **No limit on the kept conversations:** the plan's choice. Each is bounded by its model's window and goes with its thread.
+- The flaws outside this checkpoint are the three listed above (CP12.11, CP12.14).
+
+**Results:** `cargo build --workspace --locked` ok. `athena` 1,363 passed (6 ignored); `athena_runtime` 304 and turns 378 (7 ignored); `athena_core` 473 (2 ignored); `athena_tools` 539 (3 ignored); `athena-acp` 94 and 68;
+the agent, memory, store, prompts and llm crates ok. `scripts/native/check.ps1` all ok, with 4 snapshots accepted after a look at the pictures (`panel-subagent`, `panel-subagents-narrow`, both themes).
+Live: `native-again-check`, `native-subagents-check` and `native-wake-check` ok.

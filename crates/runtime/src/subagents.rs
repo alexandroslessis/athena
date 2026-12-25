@@ -18,12 +18,18 @@ use tokio_util::sync::CancellationToken;
 
 use crate::ops::SharedTurnState;
 
+/// A child in the registry: its session and its own id. A branch has copies of its thread's
+/// subagents, ids and all, and both may go on at once (CP12.3).
+type Key = (String, String);
+
+fn key(session_id: &str, subagent_id: &str) -> Key {
+    (session_id.to_string(), subagent_id.to_string())
+}
+
 /// How much of a child's output `subagent.tail` keeps.
 const TAIL_CHARS: usize = 16_000;
 
 struct Live {
-    /// The parent session the child works for.
-    session_id: String,
     goal: String,
     delegation_id: String,
     model: String,
@@ -54,6 +60,8 @@ pub struct BackgroundChild {
     pub title: String,
     /// Unix milliseconds.
     pub started_ms: i64,
+    /// Which of its runs this is, from 1 (it may go on after its end).
+    pub run: u64,
 }
 
 /// One of the background children a thread may have at once, given back when dropped. It is taken
@@ -72,6 +80,18 @@ struct Taken {
     /// The `delegate_task` call.
     call: String,
     cancel: CancellationToken,
+    /// The log of one that goes on after its end, which it keeps when it is listed.
+    log: Option<Arc<Mutex<SubagentLog>>>,
+}
+
+impl Place {
+    /// The child whose place this is goes on, with `log`: [`Subagents::log`] has it from now on.
+    pub(crate) fn starts(&self, log: Arc<Mutex<SubagentLog>>) {
+        let mut places = self.registry.places.lock();
+        if let Some(taken) = places.iter_mut().find(|taken| taken.number == self.number) {
+            taken.log = Some(log);
+        }
+    }
 }
 
 impl Drop for Place {
@@ -83,7 +103,7 @@ impl Drop for Place {
 
 #[derive(Default)]
 pub struct Subagents {
-    live: Mutex<HashMap<String, Live>>,
+    live: Mutex<HashMap<Key, Live>>,
     /// The background children of every session, those about to start included.
     places: Mutex<Vec<Taken>>,
     /// The places taken so far.
@@ -109,23 +129,23 @@ pub(crate) struct NewChild {
 /// dropped half-way, with its parent's call (the turn's Stop).
 pub(crate) struct Listed {
     registry: Arc<Subagents>,
-    subagent_id: String,
+    key: Key,
 }
 
 impl Drop for Listed {
     fn drop(&mut self) {
-        self.registry.finish(&self.subagent_id);
+        self.registry.live.lock().remove(&self.key);
     }
 }
 
 impl Subagents {
     /// [`Self::register`] for as long as the guard lives.
     pub(crate) fn list_child(self: &Arc<Self>, child: NewChild) -> Listed {
-        let subagent_id = child.subagent_id.clone();
+        let key = key(&child.session_id, &child.subagent_id);
         self.register(child);
         Listed {
             registry: self.clone(),
-            subagent_id,
+            key,
         }
     }
 
@@ -133,15 +153,16 @@ impl Subagents {
         let started_at = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0.0, |d| d.as_secs_f64());
+        // One that goes on counts on from what it did before.
+        let tool_count = child.log.as_ref().map_or(0, |log| log.lock().tools);
         self.live.lock().insert(
-            child.subagent_id,
+            (child.session_id, child.subagent_id),
             Live {
-                session_id: child.session_id,
                 goal: child.goal,
                 delegation_id: child.delegation_id,
                 model: child.model,
                 started_at,
-                tool_count: 0,
+                tool_count,
                 last_tool: None,
                 cancel: child.cancel,
                 state: child.state,
@@ -179,6 +200,7 @@ impl Subagents {
                 session_id: session_id.to_string(),
                 call: call.to_string(),
                 cancel: place.cancel.clone(),
+                log: None,
             });
             place
         });
@@ -197,8 +219,8 @@ impl Subagents {
         let logs: Vec<_> = {
             let live = self.live.lock();
             live.iter()
-                .filter(|(_, child)| child.background && child.session_id == session_id)
-                .filter_map(|(id, child)| Some((id.clone(), child.log.clone()?)))
+                .filter(|((session, _), child)| child.background && session == session_id)
+                .filter_map(|((_, id), child)| Some((id.clone(), child.log.clone()?)))
                 .collect()
         };
         let mut children: Vec<_> = logs
@@ -211,6 +233,7 @@ impl Subagents {
                     index: log.index,
                     title: athena_tools::title_or_goal(&log.title, &log.goal).to_string(),
                     started_ms: log.started_ms as i64,
+                    run: log.run(),
                 }
             })
             .collect();
@@ -229,9 +252,9 @@ impl Subagents {
     }
 
     /// A tool call the child started.
-    pub(crate) fn tool_started(&self, subagent_id: &str, tool: &str) -> u64 {
+    pub(crate) fn tool_started(&self, session_id: &str, subagent_id: &str, tool: &str) -> u64 {
         let mut live = self.live.lock();
-        let Some(child) = live.get_mut(subagent_id) else {
+        let Some(child) = live.get_mut(&key(session_id, subagent_id)) else {
             return 0;
         };
         child.tool_count += 1;
@@ -240,9 +263,9 @@ impl Subagents {
     }
 
     /// Output for `subagent.tail` (the newest `TAIL_CHARS`).
-    pub(crate) fn append_tail(&self, subagent_id: &str, text: &str) {
+    pub(crate) fn append_tail(&self, session_id: &str, subagent_id: &str, text: &str) {
         let mut live = self.live.lock();
-        let Some(child) = live.get_mut(subagent_id) else {
+        let Some(child) = live.get_mut(&key(session_id, subagent_id)) else {
             return;
         };
         child.tail.push_str(text);
@@ -257,17 +280,13 @@ impl Subagents {
         }
     }
 
-    pub(crate) fn finish(&self, subagent_id: &str) {
-        self.live.lock().remove(subagent_id);
-    }
-
     /// The child's run is over: the message that came too late for its last step, which it goes on
     /// with, or `None`, and from then on no message is taken for it. Both under one lock with
     /// [`Self::steer`], so a message is either read or refused. `None` too for a stopped child,
     /// whose message [`Self::end`] gives back.
-    pub(crate) fn go_on(&self, subagent_id: &str) -> Option<String> {
+    pub(crate) fn go_on(&self, session_id: &str, subagent_id: &str) -> Option<String> {
         let mut live = self.live.lock();
-        let child = live.get_mut(subagent_id)?;
+        let child = live.get_mut(&key(session_id, subagent_id))?;
         if child.cancel.is_cancelled() {
             return None;
         }
@@ -278,25 +297,41 @@ impl Subagents {
 
     /// The child has nothing more to do: no message is taken for it from here on. Returns the
     /// ones it did not read.
-    pub(crate) fn end(&self, subagent_id: &str) -> Option<String> {
+    pub(crate) fn end(&self, session_id: &str, subagent_id: &str) -> Option<String> {
         let mut live = self.live.lock();
-        let child = live.get_mut(subagent_id)?;
+        let child = live.get_mut(&key(session_id, subagent_id))?;
         child.ending = true;
         child.state.lock().pending_steer.take()
     }
 
-    /// What the running child of task `index` of the session's `call` did so far.
+    /// What the running child of task `index` of the session's `call` did so far; also of one that
+    /// is about to go on.
     pub fn log(&self, session_id: &str, call: &str, index: usize) -> Option<SubagentLog> {
-        let logs: Vec<_> = {
+        let mut logs: Vec<_> = {
             let live = self.live.lock();
-            live.values()
-                .filter(|child| child.session_id == session_id)
-                .filter_map(|child| child.log.clone())
+            live.iter()
+                .filter(|((session, _), _)| session == session_id)
+                .filter_map(|(_, child)| child.log.clone())
                 .collect()
         };
+        {
+            let places = self.places.lock();
+            let of_session = places.iter().filter(|taken| taken.session_id == session_id);
+            logs.extend(of_session.filter_map(|taken| taken.log.clone()));
+        }
         logs.iter().find_map(|log| {
             let log = log.lock();
             (log.call == call && log.index == index).then(|| log.clone())
+        })
+    }
+
+    /// The id of the running child of task `index` of the session's `call`.
+    pub fn running(&self, session_id: &str, call: &str, index: usize) -> Option<String> {
+        let live = self.live.lock();
+        let mut of_session = live.iter().filter(|((session, _), _)| session == session_id);
+        of_session.find_map(|((_, id), child)| {
+            let log = child.log.as_ref()?.lock();
+            (log.call == call && log.index == index).then(|| id.clone())
         })
     }
 
@@ -321,8 +356,8 @@ impl Subagents {
         let live = self.live.lock();
         let mut rows: Vec<(f64, Value)> = live
             .iter()
-            .filter(|(_, child)| child.session_id == session_id)
-            .map(|(id, child)| (child.started_at, Self::snapshot(id, child)))
+            .filter(|((session, _), _)| session == session_id)
+            .map(|((_, id), child)| (child.started_at, Self::snapshot(id, child)))
             .collect();
         rows.sort_by(|a, b| a.0.total_cmp(&b.0));
         rows.into_iter().map(|(_, row)| row).collect()
@@ -333,9 +368,9 @@ impl Subagents {
         self.live
             .lock()
             .iter()
-            .map(|(id, child)| {
+            .map(|((session, id), child)| {
                 let mut row = Self::snapshot(id, child);
-                row["owner_agent_session_id"] = json!(child.session_id);
+                row["owner_agent_session_id"] = json!(session);
                 row
             })
             .collect()
@@ -344,7 +379,7 @@ impl Subagents {
     /// `subagent.tail`: the child's recent output.
     pub fn tail(&self, session_id: &str, subagent_id: &str) -> Value {
         let live = self.live.lock();
-        match live.get(subagent_id).filter(|c| c.session_id == session_id) {
+        match live.get(&key(session_id, subagent_id)) {
             Some(child) => json!({"subagent_id": subagent_id, "available": true,
                                   "text": child.tail, "truncated": child.tail_truncated}),
             None => {
@@ -358,8 +393,8 @@ impl Subagents {
     pub fn steer(&self, session_id: &str, subagent_id: &str, text: &str) -> bool {
         let live = self.live.lock();
         let Some(child) = live
-            .get(subagent_id)
-            .filter(|c| c.session_id == session_id && !c.ending && !c.cancel.is_cancelled())
+            .get(&key(session_id, subagent_id))
+            .filter(|c| !c.ending && !c.cancel.is_cancelled())
         else {
             return false;
         };
@@ -374,7 +409,7 @@ impl Subagents {
     /// `subagent.interrupt`: stops the child (the parent's turn goes on with its result).
     pub fn interrupt(&self, session_id: &str, subagent_id: &str) -> bool {
         let live = self.live.lock();
-        match live.get(subagent_id).filter(|c| c.session_id == session_id) {
+        match live.get(&key(session_id, subagent_id)) {
             Some(child) => {
                 child.cancel.cancel();
                 true
@@ -394,6 +429,8 @@ impl Subagents {
 
 #[cfg(test)]
 mod tests {
+    use athena_agent::subagent_log::SubagentState;
+
     use super::*;
 
     fn child(id: &str, session: &str) -> NewChild {
@@ -476,11 +513,11 @@ mod tests {
             };
             let mut read = 0;
             start.wait();
-            while let Some(text) = registry.go_on("sa-0") {
+            while let Some(text) = registry.go_on("s1", "sa-0") {
                 read += text.split("\n\n").count();
             }
             assert_eq!(sender.join().unwrap(), read);
-            assert_eq!(registry.end("sa-0"), None);
+            assert_eq!(registry.end("s1", "sa-0"), None);
         }
     }
 
@@ -490,8 +527,8 @@ mod tests {
         registry.register(child("sa-0", "s1"));
         assert!(registry.steer("s1", "sa-0", "and the tests"));
         assert!(registry.interrupt("s1", "sa-0"));
-        assert_eq!(registry.go_on("sa-0"), None);
-        assert_eq!(registry.end("sa-0").as_deref(), Some("and the tests"));
+        assert_eq!(registry.go_on("s1", "sa-0"), None);
+        assert_eq!(registry.end("s1", "sa-0").as_deref(), Some("and the tests"));
     }
 
     #[test]
@@ -500,10 +537,10 @@ mod tests {
         registry.register(child("sa-0", "s1"));
         registry.register(child("sa-1", "s2"));
         assert_eq!(registry.list("s1").len(), 1);
-        assert_eq!(registry.tool_started("sa-0", "read_file"), 1);
+        assert_eq!(registry.tool_started("s1", "sa-0", "read_file"), 1);
         assert_eq!(registry.list("s1")[0]["last_tool"], "read_file");
 
-        registry.append_tail("sa-0", "hello");
+        registry.append_tail("s1", "sa-0", "hello");
         assert_eq!(registry.tail("s1", "sa-0")["text"], "hello");
         assert_eq!(
             registry.tail("s2", "sa-0")["available"],
@@ -513,7 +550,7 @@ mod tests {
 
         assert!(registry.steer("s1", "sa-0", "focus on tests"));
         assert!(registry.steer("s1", "sa-0", "and docs"));
-        let state = registry.live.lock().get("sa-0").unwrap().state.clone();
+        let state = registry.live.lock().get(&key("s1", "sa-0")).unwrap().state.clone();
         assert_eq!(
             state.lock().pending_steer.as_deref(),
             Some("focus on tests\n\nand docs")
@@ -522,7 +559,7 @@ mod tests {
         assert!(registry.interrupt("s1", "sa-0"));
         assert_eq!(registry.list("s1")[0]["status"], "interrupted");
         assert!(!registry.steer("s1", "sa-0", "too late"));
-        registry.finish("sa-0");
+        registry.live.lock().remove(&key("s1", "sa-0"));
         assert!(registry.list("s1").is_empty());
         assert!(!registry.interrupt("s1", "sa-0"));
         assert_eq!(registry.active().len(), 1);
@@ -553,21 +590,67 @@ mod tests {
         assert_eq!(registry.log("s2", "c1", 1), None, "another session's");
 
         assert!(registry.steer("s1", "sa-0", "look in docs"));
-        assert_eq!(registry.end("sa-0").as_deref(), Some("look in docs"));
+        assert_eq!(registry.end("s1", "sa-0").as_deref(), Some("look in docs"));
         assert!(!registry.steer("s1", "sa-0", "too late"));
-        assert_eq!(registry.end("sa-0"), None);
+        assert_eq!(registry.end("s1", "sa-0"), None);
         assert!(registry.log("s1", "c1", 0).is_some(), "until it is gone");
         drop(first);
         assert_eq!(registry.log("s1", "c1", 0), None);
         assert_eq!(registry.list("s1").len(), 1);
     }
 
+    /// CP12.3: a branch's copy of a subagent has the same id, and is another one.
+    #[test]
+    fn a_branchs_copy_of_a_child_is_another_child() {
+        let registry = Arc::new(Subagents::default());
+        let log = || Some(Arc::new(Mutex::new(SubagentLog {
+            call: "c1".into(),
+            tools: 3,
+            ..SubagentLog::default()
+        })));
+        let first = registry.list_child(NewChild { log: log(), ..child("sa-0", "s1") });
+        let _copy = registry.list_child(NewChild { log: log(), ..child("sa-0", "s2") });
+        assert_eq!(registry.tool_started("s2", "sa-0", "read_file"), 4, "it counts on");
+        assert_eq!(registry.list("s1")[0]["tool_count"], 3);
+        assert!(registry.interrupt("s1", "sa-0"));
+        assert!(registry.steer("s2", "sa-0", "and docs"));
+        assert_eq!(registry.running("s1", "c1", 0).as_deref(), Some("sa-0"));
+        assert_eq!(registry.running("s1", "c1", 1), None);
+        drop(first);
+        assert_eq!(registry.running("s1", "c1", 0), None);
+        assert!(registry.running("s2", "c1", 0).is_some());
+    }
+
+    /// CP12.3: read before it is listed, a child that goes on is not one that was cut off.
+    #[test]
+    fn a_child_that_is_about_to_go_on_has_its_log() {
+        let registry = Arc::new(Subagents::default());
+        let place = registry.take_places("s1", "c1", 1, 3).unwrap().remove(0);
+        assert_eq!(registry.log("s1", "c1", 0), None);
+        let log = Arc::new(Mutex::new(SubagentLog {
+            call: "c1".into(),
+            again: 1,
+            ..SubagentLog::default()
+        }));
+        place.starts(log.clone());
+        assert!(registry.log("s1", "c1", 0).unwrap().is_running());
+        assert_eq!(registry.log("s2", "c1", 0), None);
+        assert_eq!(registry.running("s1", "c1", 0), None, "no message reaches it yet");
+        // What it does is in the same log, also once it has left the list.
+        let listed = registry.list_child(NewChild { log: Some(log.clone()), ..child("sa-0", "s1") });
+        drop(listed);
+        log.lock().finish(SubagentState::Completed, "done".into(), 5);
+        assert_eq!(registry.log("s1", "c1", 0).unwrap().summary, "done");
+        drop(place);
+        assert_eq!(registry.log("s1", "c1", 0), None);
+    }
+
     #[test]
     fn the_tail_keeps_the_newest_output() {
         let registry = Subagents::default();
         registry.register(child("sa-0", "s1"));
-        registry.append_tail("sa-0", &"é".repeat(TAIL_CHARS));
-        registry.append_tail("sa-0", "end");
+        registry.append_tail("s1", "sa-0", &"é".repeat(TAIL_CHARS));
+        registry.append_tail("s1", "sa-0", "end");
         let tail = registry.tail("s1", "sa-0");
         assert_eq!(tail["truncated"], true);
         assert!(tail["text"].as_str().unwrap().ends_with("end"));

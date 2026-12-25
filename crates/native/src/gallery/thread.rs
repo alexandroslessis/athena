@@ -1764,7 +1764,7 @@ pub static THREAD_RETRY: Story = Story {
 /// The line of the first subagent in the `hover` state.
 pub const SUBAGENT_HOVERED: &str = "subtask:131072";
 
-fn subagent_event(phase: &'static str, index: usize, extra: serde_json::Value) -> CoreEvent {
+pub(super) fn subagent_event(phase: &'static str, index: usize, extra: serde_json::Value) -> CoreEvent {
     let mut payload = json!({"tool_call_id": "d", "task_index": index,
         "subagent_id": format!("sa-{index}"), "goal": "", "model": "kimi-k2.5"});
     for (key, value) in extra.as_object().into_iter().flatten() {
@@ -2128,6 +2128,7 @@ fn told_history(name: &str) -> (Vec<HistoryItem>, Vec<SubagentLog>) {
             ended_ms: NOW_MS - 100_000,
             end,
             text: String::new(),
+            message: None,
         }),
     };
     let sent: Vec<_> = goals
@@ -2220,6 +2221,7 @@ fn told_cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
                     index: 0,
                     title: "Find where the parser reads a frame".into(),
                     started_ms: NOW_MS - 64_000,
+                    run: 1,
                 };
                 backend.set_background_subagents("rec", vec![child]);
             }

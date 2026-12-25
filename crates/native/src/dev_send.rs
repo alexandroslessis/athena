@@ -34,6 +34,11 @@
 //! printed (`dev-send: rows ...`; `footer(woken)` ends a turn that started by itself), and those
 //! read back from the store the same way (`dev-send: stored-rows ...`).
 //!
+//! A subagent that goes on after its end (CP12.3, `scripts/perf/native-again-check.ps1`): to each
+//! ended one whose goal says "again" the driver writes "go on" (`dev-send: telling subagent <i>
+//! again`), and waits until it has ended and the agent, told of it, is at rest. The refusal of one
+//! that could not is printed (`dev-send: refused: <why>`).
+//!
 //! `--dev-answer <choice>` (CP5.3, the approval check `scripts/perf/native-approval-check.ps1`):
 //! while the turn runs, whatever it asks is answered through the open thread's composer model
 //! (the same call the panel's buttons and keys make): an approval with `<choice>`, a question
@@ -48,7 +53,7 @@ use athena_core::delegation::{ProcessState, Step};
 
 use crate::model::{AppModel, Phase, Selection};
 use crate::thread::composer::ask::{Answer, Ask, Choice};
-use crate::thread::composer::{Subagent, Target};
+use crate::thread::composer::{ComposerEvent, Subagent, Target};
 use crate::thread::delegations::ChildId;
 use crate::thread::model::{RowKind, ThreadPhase};
 use crate::thread::tools::{Detail, Status};
@@ -195,13 +200,15 @@ struct SubagentSeen {
     open: bool,
     rows: usize,
     summary: String,
+    /// Which of its runs this is.
+    run: u64,
 }
 
 impl SubagentSeen {
     /// The line printed when it has ended.
     fn end(&self) -> String {
         format!(
-            "{} {:?} stopped={} steps={} chars={} tools={} open={} summary={}",
+            "{} {:?} stopped={} steps={} chars={} tools={} open={} run={} summary={}",
             self.goal,
             self.status,
             self.stopped,
@@ -209,6 +216,7 @@ impl SubagentSeen {
             self.chars,
             self.tools,
             self.open,
+            self.run,
             head(&self.summary)
         )
     }
@@ -251,6 +259,7 @@ fn subagents(thread: &Entity<ThreadModel>, cx: &App) -> Vec<SubagentSeen> {
                 open: all.open() == Some(id),
                 rows: child.run.rows.len(),
                 summary: child.task.summary.clone(),
+                run: child.task.run,
             }
         })
         .collect()
@@ -270,14 +279,38 @@ fn act(thread: &Entity<ThreadModel>, seen: &SubagentSeen, cx: &mut App) {
         thread.update(cx, |t, cx| t.stop_subagent(id, cx));
     } else if seen.goal.contains("told") {
         eprintln!("dev-send: telling subagent {i}");
-        let target = Target::Subagent(Subagent {
-            session: thread.read(cx).session().to_string(),
-            id,
-        });
-        let backend = thread.read(cx).backend();
-        // The panel's composer is made when a frame is drawn; its model is all this needs.
-        let composer = cx.new(|cx| ComposerModel::new(target, backend, Some(thread.clone()), cx));
-        composer.update(cx, |c, cx| c.send("look in src", false, cx));
+        write_to(thread, id, "look in src", cx);
+    }
+}
+
+/// Sends `text` to a subagent as its message box in the right panel does.
+fn write_to(thread: &Entity<ThreadModel>, id: ChildId, text: &str, cx: &mut App) {
+    let session = thread.read(cx).session().to_string();
+    let target = Target::Subagent(Subagent { session, id });
+    let backend = thread.read(cx).backend();
+    // The panel's composer is made when a frame is drawn; its model is all this needs.
+    let composer = cx.new(|cx| ComposerModel::new(target, backend, Some(thread.clone()), cx));
+    cx.subscribe(&composer, |_, event: &ComposerEvent, _| {
+        if let ComposerEvent::Failed { why, .. } = event {
+            eprintln!("dev-send: refused: {why}");
+        }
+    })
+    .detach();
+    composer.update(cx, |c, cx| c.send(text, false, cx));
+}
+
+/// Until the thread has been at rest for longer than a wake takes to come, or `expired`.
+async fn at_rest(
+    thread: &Entity<ThreadModel>,
+    expired: &impl Fn() -> bool,
+    cx: &gpui_kit::AsyncApp,
+) {
+    let mut quiet = Instant::now();
+    while quiet.elapsed() < Duration::from_secs(4) && !expired() {
+        if cx.update(|cx| busy(thread, cx)) {
+            quiet = Instant::now();
+        }
+        cx.background_executor().timer(Duration::from_millis(100)).await;
     }
 }
 
@@ -474,14 +507,7 @@ pub fn start(
         };
         let behind = !cx.update(|cx| thread.read(cx).background_children().is_empty());
         if behind {
-            // At rest: nothing for longer than a wake takes to come.
-            let mut quiet = Instant::now();
-            while quiet.elapsed() < Duration::from_secs(4) && !expired() {
-                if cx.update(|cx| busy(&thread, cx)) {
-                    quiet = Instant::now();
-                }
-                tick().await;
-            }
+            at_rest(&thread, &expired, cx).await;
         } else if !cx.update(|cx| started_now(cx)).is_empty() {
             while cx.update(|cx| thread.read(cx).processes().iter().any(|p| p.lines == 0))
                 && !expired()
@@ -526,6 +552,13 @@ pub fn start(
             for (_, _, line) in cx.update(|cx| started_now(cx)) {
                 eprintln!("dev-send: at-quit {line}");
             }
+        }
+        // Those that are to go on after their end.
+        let ended = cx.update(|cx| subagents(&thread, cx));
+        for (i, seen) in ended.iter().enumerate().filter(|(_, seen)| seen.goal.contains("again")) {
+            eprintln!("dev-send: telling subagent {i} again");
+            cx.update(|cx| write_to(&thread, seen.id, "go on", cx));
+            at_rest(&thread, &expired, cx).await;
         }
         for (name, status, lines, open) in cx.update(|cx| command_cards(&thread, cx)) {
             eprintln!("dev-send: card {name} {status:?} lines={lines} open={open}");

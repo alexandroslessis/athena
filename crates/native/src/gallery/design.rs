@@ -983,15 +983,21 @@ mod tests {
                     .apart("subagent-title", "subagent-state")
                     .apart("subagent-header", "subagent-area")
                     .inside("subagent-area", "panel-frame");
-                let ended = ["done", "failed", "stopped", "old", "unsent"].contains(&state.name);
-                let runs = !ended;
+                // CP12.3: one that has ended is written to like one that runs, except those nothing
+                // was kept of.
+                let done = ["done", "failed", "stopped", "sent", "refused"].contains(&state.name);
+                let closed = ["earlier", "old"].contains(&state.name);
+                let runs = !done && !closed;
                 assert_eq!(layout.get("subagent-stop").is_ok(), runs, "{}", state.name);
-                assert_eq!(layout.get("subagent-composer").is_ok(), runs, "{}", state.name);
-                assert_eq!(layout.get("subagent-bar").is_ok(), ended, "{}", state.name);
+                assert_eq!(layout.get("subagent-composer").is_ok(), !closed, "{}", state.name);
+                assert_eq!(layout.get("subagent-bar").is_ok(), closed, "{}", state.name);
                 if runs {
                     check
                         .inside("subagent-stop", "subagent-header")
-                        .apart("subagent-state", "subagent-stop")
+                        .apart("subagent-state", "subagent-stop");
+                }
+                if !closed {
+                    check
                         .apart("subagent-area", "subagent-composer-area")
                         .inside("subagent-composer-area", "panel-frame")
                         .inside("subagent-input", "subagent-composer")
@@ -1002,7 +1008,19 @@ mod tests {
                     let (bar, area) = (layout.bounds("subagent-bar"), layout.bounds("subagent-area"));
                     assert_eq!(bar.left(), area.left() + gpui_kit::px(12.));
                     assert_eq!(bar.right(), area.right() - gpui_kit::px(12.));
-                    check.inside("subagent-bar-status", "subagent-bar").inside("subagent-bar", "panel-frame");
+                    check
+                        .inside("subagent-bar-status", "subagent-bar")
+                        .inside("subagent-bar-why", "subagent-bar")
+                        .apart("subagent-bar-status", "subagent-bar-why")
+                        .inside("subagent-bar", "panel-frame");
+                }
+                if state.name == "refused" {
+                    check
+                        .inside("subagent-refused", "subagent-composer-area")
+                        .apart("subagent-refused", "subagent-composer");
+                    let (why, card) =
+                        (layout.bounds("subagent-refused"), layout.bounds("subagent-composer"));
+                    assert_eq!((why.left(), why.right()), (card.left(), card.right()));
                 }
                 // The task as wide as a message, folded or not.
                 if state.name == "task" {
@@ -1011,7 +1029,7 @@ mod tests {
                     assert!((task.size.width - lane * 0.85).abs() < gpui_kit::px(1.), "{task:?}");
                     check.inside("subagent-task", "subagent-area");
                 }
-                if state.name == "message" {
+                if ["message", "sent"].contains(&state.name) {
                     check.inside("subagent-sent:0", "subagent-area");
                 }
                 if ["asking", "redirect", "question", "edit"].contains(&state.name) {

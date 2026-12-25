@@ -234,6 +234,9 @@ pub struct Subtask {
     pub retry: Option<RequestRetry>,
     /// It runs on after its call and its turn have ended (CP11.25): neither ends it here.
     pub background: bool,
+    /// Which of its runs this is, from 1: it goes on when the user writes to it after its end
+    /// (CP12.3). The state, the summary and the times are this run's.
+    pub run: u64,
 }
 
 impl Subtask {
@@ -254,6 +257,7 @@ impl Subtask {
             count: 0,
             retry: None,
             background: false,
+            run: 1,
         }
     }
 
@@ -291,6 +295,16 @@ impl Subtask {
             "" => NO_ANSWER,
             reason => reason,
         })
+    }
+
+    /// It goes on, as run `run`: in the background, whatever it was before.
+    pub fn goes_on(&mut self, run: u64, now_ms: i64) {
+        (self.status, self.stopped, self.background) = (Status::Running, false, true);
+        self.run = run;
+        self.started_ms = Some(now_ms);
+        self.duration_s = None;
+        self.summary.clear();
+        self.retry = None;
     }
 
     /// Its parent's turn ended without it.

@@ -342,6 +342,7 @@ impl BackgroundProcess {
             ended_ms: self.ended_ms.lock().unwrap_or(self.started_ms),
             end,
             text,
+            message: None,
         }
     }
 

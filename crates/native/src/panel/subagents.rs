@@ -4,11 +4,12 @@
 //! two a thread showed is remembered while the app runs ([`SubagentsPanel::set_thread`]).
 //!
 //! **Its composer** (CP12.2, `crate::thread::composer::child`) is under the timeline of a subagent
-//! that runs, one view for the one on screen. What is written there and not sent is kept for each
-//! subagent, by the core's id of it, for as long as the app runs, and handed to the next view. When
-//! the subagent ends its composer goes; a text that was still in it stays on screen, to copy. The
-//! keyboard then stays in the panel: words meant for the subagent do not land in the thread's
-//! message.
+//! that takes messages, one view for the one on screen: one that runs, and since CP12.3 one that has
+//! ended and can go on, so its end and its next start change neither the text nor where the keyboard
+//! is. Any other has a bar there that says why not; while that is not known, neither. What is written
+//! and not sent is kept for each subagent, by the core's id of it, for as long as the app runs, and
+//! handed to the next view. When a composer that has the keyboard goes, the keyboard stays in the
+//! panel: words meant for the subagent do not land in the thread's message.
 //!
 //! Everything shown is the thread model's ([`crate::thread::delegations`]), the same the
 //! conversation's lines are drawn from. The tab says which subagent is on screen
@@ -299,8 +300,24 @@ impl SubagentsPanel {
         }
     }
 
-    /// Makes the composer of the subagent on screen, `shown`, if it runs, and drops the one of
-    /// another or of one that has ended.
+    /// The core did not take `text` for subagent `id` (the gallery).
+    pub fn show_refusal(
+        &mut self,
+        id: ChildId,
+        text: &str,
+        why: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.sync_composer(Some(id), window, cx);
+        if let Some(view) = self.composer() {
+            let model = view.read(cx).model().clone();
+            model.update(cx, |model, _| model.refuse(text, why.to_string().into()));
+        }
+    }
+
+    /// Makes the composer of the subagent on screen, `shown`, if it takes messages, and drops the
+    /// one of another.
     fn sync_composer(
         &mut self,
         shown: Option<ChildId>,
@@ -308,10 +325,12 @@ impl SubagentsPanel {
         cx: &mut Context<Self>,
     ) {
         let thread = self.thread.clone();
-        let wanted = shown.zip(thread).filter(|(id, thread)| {
-            thread.read(cx).running_child(*id).is_some()
-        });
         let current = self.composer.as_ref().map(|composer| composer.child);
+        let wanted = shown.zip(thread).filter(|(id, thread)| {
+            // While its log is read again it is as it was.
+            let known = thread.read(cx).takes_messages(*id);
+            known.unwrap_or(current == Some(*id))
+        });
         if current == wanted.as_ref().map(|(id, _)| *id) {
             return;
         }
@@ -383,23 +402,13 @@ impl SubagentsPanel {
         &self,
         thread: &Entity<ThreadModel>,
         id: ChildId,
-        cx: &mut Context<Self>,
+        cx: &App,
     ) -> Option<AnyElement> {
         if let Some(view) = self.composer() {
             return Some(view.clone().into_any_element());
         }
-        let key = draft_key(thread, id, cx);
-        let unsent = key.as_ref().and_then(|key| self.drafts.get(key)).cloned();
-        let panel = cx.weak_entity();
-        let discard = move |cx: &mut App| {
-            let _ = panel.update(cx, |this, cx| {
-                if let Some(key) = &key {
-                    this.drafts.remove(key);
-                }
-                cx.notify();
-            });
-        };
-        subagent_view::bar(thread, id, unsent, discard, cx)
+        thread.read(cx).takes_messages(id)?;
+        subagent_view::bar(thread, id, cx)
     }
 
     /// Where the keyboard is when a composer that had it is gone. Not around the pane: a click in

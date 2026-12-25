@@ -4,13 +4,17 @@
 //! The rows of both lists are the runtime's own (the process tool's and the
 //! `SubagentEventPayload`), passed through.
 
+use std::sync::Arc;
+
 use serde_json::Value;
 
 use crate::Core;
+use crate::turns::TurnHooks;
 
 pub use athena_runtime::subagent_log::{
     Applied, Change, Step, SubagentLog, SubagentState, SubagentSteps, ToolStep,
 };
+pub use athena_runtime::Messaged;
 pub use athena_runtime::subagents::BackgroundChild;
 pub use athena_runtime::{ProcessSnapshot, ProcessState};
 
@@ -132,7 +136,7 @@ impl Core {
     /// `prompt_ids` that this subagent still asks, and is what it reads right after. The message
     /// goes in first, so it is there when the refused call returns; `false` when it was not taken
     /// (the subagent has ended, or the text is empty), and then nothing was declined.
-    pub fn redirect_subagent(
+    pub(crate) fn redirect_subagent(
         &self,
         session_id: &str,
         subagent_id: &str,
@@ -144,6 +148,71 @@ impl Core {
             self.questions.decline(session_id, subagent_id, prompt_ids);
         }
         taken
+    }
+
+    /// The user's message for the subagent of task `index` of a `delegate_task` call. One that runs
+    /// reads it at its next step, and it turns down those of `prompt_ids` that the subagent still
+    /// asks ([`Self::redirect_subagent`]). One that has ended goes on with it in the background,
+    /// where and as it ran (CP12.3, `athena_runtime`'s `again.rs`), under `hooks`' options for the
+    /// thread; the agent is told of it like of any background work. Else the reason, for the user.
+    /// Blocking.
+    pub fn message_subagent(
+        self: &Arc<Self>,
+        session_id: &str,
+        call: &str,
+        index: usize,
+        text: &str,
+        prompt_ids: &[String],
+        hooks: &dyn TurnHooks,
+    ) -> Messaged {
+        let refused = |why: &str| Messaged::Refused(why.to_string());
+        let text = text.trim();
+        if text.is_empty() {
+            return refused("There is nothing to send.");
+        }
+        if let Some(id) = self.runtime.subagents().running(session_id, call, index)
+            && self.redirect_subagent(session_id, &id, text, prompt_ids)
+        {
+            return Messaged::Steered(id);
+        }
+        let record = match self.runtime.store().session(session_id) {
+            Ok(Some(record)) => record,
+            Ok(None) => return refused("This thread is no longer there."),
+            Err(error) => return Messaged::Refused(format!("{error:#}")),
+        };
+        let Some(provider) = hooks.settings(&record).provider else {
+            return refused("No provider is configured.");
+        };
+        self.ensure_model_facts(&record.provider, &record.model);
+        let options = hooks.options(session_id);
+        self.apply_python(&record);
+        // It starts tasks of its own.
+        let _runtime = self.handle.enter();
+        let messaged = self.runtime.message_subagent(
+            session_id,
+            call,
+            index,
+            text,
+            &provider,
+            options,
+            &|| match self.cuts.is_held(session_id) {
+                true => Err("A message of this thread is being sent again. Try once more when \
+                             that has started."
+                    .to_string()),
+                false => Ok(()),
+            },
+        );
+        // It had begun to run meanwhile.
+        if let Messaged::Steered(id) = &messaged {
+            self.questions.decline(session_id, id, prompt_ids);
+        }
+        messaged
+    }
+
+    /// The thread's subagents that went on after they had ended, as the call and the place in it:
+    /// what became of them is in their logs, not in what the thread stores. Blocking.
+    pub fn subagents_gone_on(&self, session_id: &str) -> Vec<(String, usize)> {
+        self.runtime.subagents_gone_on(session_id)
     }
 
     /// The delegation switch and the running subagents.

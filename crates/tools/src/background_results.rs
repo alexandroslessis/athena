@@ -71,9 +71,30 @@ pub struct FinishedJob {
     pub end: JobEnd,
     /// What came of it: the subagent's summary, or the exit code and the last output.
     pub text: String,
+    /// The user's message that a subagent went on with after it had ended (CP12.3): each such run is
+    /// a job of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+/// The id of a subagent's run as a job, from 1: the first has the subagent's own.
+pub fn run_job_id(subagent_id: &str, run: u64) -> String {
+    match run {
+        0 | 1 => subagent_id.to_string(),
+        run => format!("{subagent_id}-r{run}"),
+    }
 }
 
 impl FinishedJob {
+    /// The subagent's own id, and which of its runs this is ([`run_job_id`]).
+    pub fn run(&self) -> (&str, u64) {
+        self.id
+            .rsplit_once("-r")
+            .filter(|_| self.kind == JobKind::Subagent)
+            .and_then(|(id, run)| Some((id, run.parse().ok()?)))
+            .unwrap_or((&self.id, 1))
+    }
+
     /// Whether an idle agent is woken for it: not when the user stopped it, and not for what an
     /// earlier run of Athena left (it goes with the user's next message).
     pub fn wakes(&self) -> bool {
@@ -377,6 +398,7 @@ mod tests {
             ended_ms,
             end,
             text: "Exit code: 0".into(),
+            message: None,
         }
     }
 

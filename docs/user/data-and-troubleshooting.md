@@ -25,7 +25,7 @@ that holds `.claude`, `.config` and `.agents`.
 | Working folders of threads without a project folder | `scratch\` |
 | Copies of files from before the agent changed them, and the list of what it changed per thread | `checkpoints\` |
 | Messages taken out of a thread by **Retry** or an edited message, for the moment until the new one is stored | `cuts\` |
-| What each subagent did, per thread, the models and agents it could be given, and whether it was given a title | `subagents\` |
+| What each subagent did and its whole conversation, per thread, the models and agents it could be given, and whether it was given a title | `subagents\` |
 | The agent each thread was started with | `thread-agents\` |
 | The background commands of each thread: the newest output and how each ended | `processes\` |
 | What background work came to, until the agent has been told | `background\` |

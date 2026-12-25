@@ -222,6 +222,7 @@ impl Runtime {
             state: state.clone(),
             persist: false,
             record_usage: false,
+            kept: None,
         };
         let cancel = CancellationToken::new();
         let (events_tx, mut events_rx) = mpsc::unbounded_channel();

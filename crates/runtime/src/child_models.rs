@@ -233,6 +233,15 @@ impl ChildModels {
     /// What `pick` needs to run, as its provider is configured now. An error when it cannot be
     /// used, or its provider's daily requests are used up.
     pub fn resolve(&self, pick: &ModelPick) -> Result<ChildModel, String> {
+        self.resolve_as(pick, None)
+    }
+
+    /// [`Self::resolve`] for a child that goes on with the `prompt` it was sent (CP12.3).
+    pub fn resolve_with(&self, pick: &ModelPick, prompt: &str) -> Result<ChildModel, String> {
+        self.resolve_as(pick, Some(prompt))
+    }
+
+    fn resolve_as(&self, pick: &ModelPick, prompt: Option<&str>) -> Result<ChildModel, String> {
         let own = pick.same_model(&self.own());
         let found = if own {
             None
@@ -274,8 +283,11 @@ impl ChildModels {
                 )
             }
         };
-        let base_prompt = (self.base_prompt)(&provider.id, &pick.model, context_length)
-            .map_err(|e| format!("{e:#}"))?;
+        let base_prompt = match prompt {
+            Some(prompt) => prompt.to_string(),
+            None => (self.base_prompt)(&provider.id, &pick.model, context_length)
+                .map_err(|e| format!("{e:#}"))?,
+        };
         Ok(ChildModel {
             effort_params: pick
                 .effort

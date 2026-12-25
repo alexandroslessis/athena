@@ -564,6 +564,7 @@ async fn what_another_process_left_is_told_at_the_next_turn() {
         ended_ms: 1,
         end: JobEnd::Completed,
         text: "Exit code: 0".into(),
+        message: None,
     };
     BackgroundResults::new(rig.h.data.path(), &rig.session).put_back(&[left]);
     rig.say("is it built?").await;
@@ -1052,3 +1053,5 @@ async fn a_deleted_thread_ends_its_background_work() {
     let folder = rig.h.data.path().join("background").join(&rig.session);
     assert!(!folder.exists());
 }
+
+mod again;

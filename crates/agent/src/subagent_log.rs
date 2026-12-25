@@ -10,6 +10,10 @@
 //! is how a thread opened in the middle of a delegation joins it: read the log, then apply what
 //! comes with a higher number.
 //!
+//! **One that had ended may go on** (CP12.3): the user wrote to it. [`Change::Again`] opens the log
+//! again and counts the run, so the timeline continues under what is there, the state, the time and
+//! the summary are the newest run's, and a batch of an earlier run is still an old one.
+//!
 //! The log is bounded: it keeps the newest steps ([`MAX_STEPS`], [`MAX_BYTES`]) and says how many
 //! it dropped from the front; the runtime shortens what a tool took and gave before it gets here.
 
@@ -85,6 +89,9 @@ pub enum Step {
     /// A message of the user's, as it reached the subagent.
     Said {
         text: String,
+        /// The subagent had ended and went on with it: it steers nothing.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        starts: bool,
     },
     /// A line about the run itself (its context was compacted).
     Note {
@@ -97,7 +104,7 @@ impl Step {
         match self {
             Step::Text { text }
             | Step::Thinking { text, .. }
-            | Step::Said { text }
+            | Step::Said { text, .. }
             | Step::Note { text } => text.len(),
             Step::Tool(tool) => {
                 json_bytes(&tool.args) + tool.tail.len() + tool.result.as_ref().map_or(0, String::len)
@@ -138,6 +145,9 @@ pub enum Change {
     /// The newest step goes, and the next one gets its number (a failed request thinks again from
     /// the start).
     Drop,
+    /// The subagent had ended and goes on in the background, since then (Unix milliseconds). The
+    /// first change of its batch; its number names no step.
+    Again(u64),
 }
 
 /// A batch of changes to one subagent's log.
@@ -196,9 +206,32 @@ pub struct SubagentLog {
     /// How many steps were dropped from the front (the first kept one's number).
     pub first: u64,
     pub steps: VecDeque<Step>,
+    /// How often it went on after it had ended. [`Self::started_ms`], [`Self::ended_ms`], the state
+    /// and the summary are its newest run's.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub again: u64,
+    /// Its conversation is kept too, so it can go on (not in a log from before CP12.3).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub kept: bool,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
+impl SubagentSteps {
+    /// Whether the batch opens a log that had ended.
+    fn goes_on(&self) -> bool {
+        matches!(self.changes.first(), Some((_, Change::Again(_))))
+    }
 }
 
 impl SubagentLog {
+    /// Which run its state is of, from 1.
+    pub fn run(&self) -> u64 {
+        self.again + 1
+    }
+
     pub fn is_running(&self) -> bool {
         self.state == SubagentState::Running
     }
@@ -215,7 +248,7 @@ impl SubagentLog {
 
     /// Takes a batch in.
     pub fn apply(&mut self, batch: &SubagentSteps) -> Applied {
-        if !self.is_running() || batch.seq <= self.seq {
+        if batch.seq <= self.seq || !(self.is_running() || batch.goes_on()) {
             return Applied::Old;
         }
         if batch.seq != self.seq + 1 {
@@ -229,8 +262,8 @@ impl SubagentLog {
         Applied::Yes
     }
 
-    /// The subagent ended; nothing changes its log after this. A second end is ignored, so a
-    /// child whose own end arrived is not "stopped" by its parent's.
+    /// The subagent ended; nothing changes its log after this but [`Change::Again`]. A second end
+    /// is ignored, so a child whose own end arrived is not "stopped" by its parent's.
     pub fn finish(&mut self, state: SubagentState, summary: String, now_ms: u64) -> bool {
         if !self.is_running() || state == SubagentState::Running {
             return false;
@@ -247,6 +280,16 @@ impl SubagentLog {
                 self.tools += u64::from(matches!(step, Step::Tool(_)));
                 self.steps.push_back(step.clone());
             }
+            return;
+        }
+        if let Change::Again(started_ms) = change {
+            self.state = SubagentState::Running;
+            self.started_ms = *started_ms;
+            self.ended_ms = None;
+            self.summary.clear();
+            // Whatever it was before, nothing waits for it now.
+            self.background = true;
+            self.again += 1;
             return;
         }
         if *change == Change::Drop {
@@ -407,6 +450,28 @@ mod tests {
         assert_eq!(log.step(0), Some(&text("ab")));
     }
 
+    /// CP12.3: its next run opens the log again, under what is there.
+    #[test]
+    fn a_log_goes_on_when_its_subagent_does_and_counts_the_run() {
+        let mut log = log();
+        let said = Step::Said { text: "and b?".into(), starts: true };
+        log.apply(&batch(1, vec![(0, Change::Open(tool("t1"))), (1, Change::Open(text("a")))]));
+        let next = batch(2, vec![(0, Change::Again(5_000)), (2, Change::Open(said.clone()))]);
+        assert!(log.finish(SubagentState::Failed, "no".into(), 2_000));
+        assert_eq!(log.run(), 1);
+        assert_eq!(log.apply(&next), Applied::Yes);
+        assert_eq!((log.run(), log.is_running(), log.background), (2, true, true));
+        assert_eq!((log.started_ms, log.ended_ms, log.summary.as_str()), (5_000, None, ""));
+        assert_eq!((log.tools, log.step(1), log.step(2)), (1, Some(&text("a")), Some(&said)));
+        // Counted once, and what is left of the first run is old.
+        assert_eq!(log.apply(&next), Applied::Old);
+        assert_eq!(log.apply(&batch(1, vec![(1, Change::More("x".into()))])), Applied::Old);
+        assert!(log.finish(SubagentState::Completed, "b too".into(), 6_000));
+        // The start of a third run was missed: a reader asks for the whole log.
+        assert_eq!(log.apply(&batch(4, vec![(0, Change::Again(9_000))])), Applied::Missed);
+        assert_eq!((log.run(), log.is_running()), (2, false));
+    }
+
     /// Changes to a step that is not of their kind, was dropped or never was, are let go.
     #[test]
     fn a_change_that_fits_no_step_is_let_go() {
@@ -470,6 +535,7 @@ mod tests {
                     1,
                     Change::Open(Step::Said {
                         text: "look in docs".into(),
+                        starts: false,
                     }),
                 ),
                 (
@@ -488,5 +554,6 @@ mod tests {
         assert_eq!(back, log);
         let old: SubagentLog = serde_json::from_str(r#"{"call": "c1", "new_field": 1}"#).unwrap();
         assert_eq!((old.call.as_str(), old.is_running()), ("c1", true));
+        assert_eq!((old.run(), old.kept), (1, false), "it cannot go on");
     }
 }

@@ -61,7 +61,7 @@ use athena_core::{
     BranchError, BranchPoint, BranchRequest, Core, CoreEvent, EditEffects, Edited, RetryShown,
     SubmitError, SubmitTurn,
     archive::Filter,
-    delegation::{BackgroundChild, KillOutcome, ProcessSnapshot, SubagentLog},
+    delegation::{BackgroundChild, KillOutcome, Messaged, ProcessSnapshot, SubagentLog},
     projects::{self, NodeKind, ProjectEdit, ProjectRemoval, TreeRow},
     workspace::MoveError,
 };
@@ -400,17 +400,24 @@ pub trait Backend: Send + Sync + 'static {
     fn stop_subagent(&self, _session: &str, _id: &str) -> bool {
         false
     }
-    /// A message for a running subagent, which reads it after its next tool results, or goes on
-    /// with it when it was done; whether it was taken. Taken, it declines the subagent's requests
-    /// `declines` (prompt ids), which it answers in their place (CP12.2).
+    /// A message for the subagent of task `index` of the call `call` (`Core::message_subagent`).
+    /// One that runs reads it after its next tool results, and it declines those of the subagent's
+    /// requests that are in `declines` (prompt ids), which it answers in their place (CP12.2). One
+    /// that has ended goes on with it in the background (CP12.3). Else the reason. Blocking.
     fn message_subagent(
         &self,
         _session: &str,
-        _id: &str,
+        _call: &str,
+        _index: usize,
         _text: &str,
         _declines: &[String],
-    ) -> bool {
-        false
+    ) -> Messaged {
+        Messaged::Refused("Subagents are not available here.".to_string())
+    }
+    /// The thread's subagents that went on after they had ended, by call and place in it
+    /// (`Core::subagents_gone_on`): what became of them is in their logs only. Blocking.
+    fn subagents_gone_on(&self, _session: &str) -> Vec<(String, usize)> {
+        Vec::new()
     }
     /// `/compact [focus]`: summarizes the thread's conversation now, to free up context
     /// (`Core::compact_session`). It runs as a turn of its own: its events (the `compacting` and
@@ -2107,8 +2114,19 @@ impl Backend for CoreBackend {
         self.core.interrupt_subagent(session, id)
     }
 
-    fn message_subagent(&self, session: &str, id: &str, text: &str, declines: &[String]) -> bool {
-        self.core.redirect_subagent(session, id, text, declines)
+    fn message_subagent(
+        &self,
+        session: &str,
+        call: &str,
+        index: usize,
+        text: &str,
+        declines: &[String],
+    ) -> Messaged {
+        self.core.message_subagent(session, call, index, text, declines, &*self.hooks())
+    }
+
+    fn subagents_gone_on(&self, session: &str) -> Vec<(String, usize)> {
+        self.core.subagents_gone_on(session)
     }
 
     fn compact(&self, session: &str, focus: &str) -> Result<(), String> {
@@ -2457,6 +2475,10 @@ pub struct FixtureBackend {
     processes: Mutex<HashMap<String, Vec<ProcessSnapshot>>>,
     /// What [`Backend::background_subagents`] answers, by thread.
     children: Mutex<HashMap<String, Vec<BackgroundChild>>>,
+    /// What [`Backend::subagents_gone_on`] answers.
+    gone_on: Mutex<Vec<(String, usize)>>,
+    /// A message to a subagent makes it go on: it has ended.
+    starts_subagents: Mutex<bool>,
     /// What [`Backend::loaded_skills`] answers, by thread.
     loaded: Mutex<HashMap<String, Vec<athena_core::loaded::ThreadSkill>>>,
     /// Pages asked for, as `(session, before)`.
@@ -2548,7 +2570,8 @@ pub enum ComposerOp {
     StopSubagent { session: String, id: String },
     MessageSubagent {
         session: String,
-        id: String,
+        call: String,
+        index: usize,
         text: String,
         /// The requests it declines.
         declines: Vec<String>,
@@ -2642,6 +2665,8 @@ impl FixtureBackend {
             histories: Mutex::default(),
             processes: Mutex::default(),
             children: Mutex::default(),
+            gone_on: Mutex::default(),
+            starts_subagents: Mutex::default(),
             loaded: Mutex::default(),
             pages: Mutex::default(),
             sent: Mutex::default(),
@@ -3153,6 +3178,16 @@ impl FixtureBackend {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert(session.to_string(), children);
+    }
+
+    /// These subagents went on after they had ended.
+    pub fn set_gone_on(&self, children: Vec<(String, usize)>) {
+        *self.gone_on.lock().unwrap_or_else(|e| e.into_inner()) = children;
+    }
+
+    /// Whether a message to a subagent makes it go on, or is read by it as it runs (tests).
+    pub fn starts_subagents(&self, starts: bool) {
+        *self.starts_subagents.lock().unwrap_or_else(|e| e.into_inner()) = starts;
     }
 
     /// How many times a subagent's log was read.
@@ -4016,15 +4051,27 @@ impl Backend for FixtureBackend {
         self.scripted_failure().is_none()
     }
 
-    fn message_subagent(&self, session: &str, id: &str, text: &str, declines: &[String]) -> bool {
+    fn subagents_gone_on(&self, _session: &str) -> Vec<(String, usize)> {
+        self.gone_on.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    fn message_subagent(
+        &self,
+        session: &str,
+        call: &str,
+        index: usize,
+        text: &str,
+        declines: &[String],
+    ) -> Messaged {
         self.log_composer(ComposerOp::MessageSubagent {
             session: session.to_string(),
-            id: id.to_string(),
+            call: call.to_string(),
+            index,
             text: text.to_string(),
             declines: declines.to_vec(),
         });
-        if self.scripted_failure().is_some() {
-            return false;
+        if let Some(why) = self.scripted_failure() {
+            return Messaged::Refused(why);
         }
         for prompt_id in declines {
             let mut open = self.open_asks.lock().unwrap_or_else(|e| e.into_inner());
@@ -4035,7 +4082,10 @@ impl Backend for FixtureBackend {
                 self.emit(CoreEvent::Settled { session_id, prompt_id, kind });
             }
         }
-        true
+        match *self.starts_subagents.lock().unwrap_or_else(|e| e.into_inner()) {
+            true => Messaged::Started,
+            false => Messaged::Steered(format!("sa-{index}")),
+        }
     }
 
     /// Records the compaction and, as the core does when it works, plays its turn: started, the

@@ -429,3 +429,224 @@ Baselines: the 14 changed ones on the visual check's word, the 6 new ones after 
 earlier runs, with other work on the machine, lost other tests: `background_process_lifecycle` and `stdin_submit_and_kill` once (Git Bash
 printed "could not find /tmp"), `a_powershell_timeout_kills_the_process_tree_and_removes_the_script` once. They passed alone and in the last full run.
 Accepting the baselines also rewrote `composer-t3-light`, one colour step off in the scrollbar's strip since CP12.6; it was put back.
+
+## CP12.2 — The composer in the pane, and approvals in both places
+Model: Opus 5.6, effort high (subagent)
+
+### What changed
+
+1. **The composer** (`thread/composer/child.rs`, `thread/composer/model/child.rs`, new): the thread's own view and model for a new target,
+   `Target::Subagent`. A growing field, the round Send, the red Stop while it is empty, the model and effort beside it as text. No attachments, `/`, `@` or mode.
+   Enter sends, Shift+Enter breaks the line. `panel/subagents.rs` keeps a draft for each subagent.
+2. **A message** goes in at the next step, as before. It shows as a bubble at the right, "Steer · read at its next step" (faint), then "Steer" where it was read.
+3. **None is lost at the end** (runtime): `Subagents::go_on` decides under one lock whether a child ends or goes on, so a message is taken and read, or refused. One that comes
+   during the last step makes the child go on, inside the call when the call waits. The child is told that its earlier reply was not handed in; the last one is.
+4. **Requests in both places:** the pane draws the subagent's own requests, the same `Request` with the same prompt id, with the thread's panel (`composer/panel.rs`). The core takes
+   the first answer; `Settled` closes the other. The pane never puts a request first in the line, so the five minutes are counted as before.
+5. **Decline and redirect:** `Core::redirect_subagent` queues the message and, only when it was taken, declines the child's requests that the message names: those on screen for at least
+   half a second. The field says "Send a message to decline and redirect".
+6. **The bar** of one that has ended: model, effort, "Completed in 27s", "Failed after ...", "Stopped after ...". A text written and not sent when it ended stays over it, with Copy and Discard.
+
+Gone with it: the stand-in field and **Message** button, "Waiting for you" at the pane's bottom, `ThreadEvent::ShowAsk`.
+Docs: FEATURES, GAPS (3.29), ARCHITECTURE, PITFALLS, TESTING, native-ui/README, the user guide (threads, modes). No changelog entry: the window's review writes it.
+
+### Tests
+
+- `cargo build --workspace --locked`: ok. `athena` 1,349 passed (6 ignored); `athena_core` 469 (2 ignored); `athena_runtime` 298 and turns 359 (7 ignored); `athena_tools` 539 (3 ignored);
+  `athena_agent` 13; `athena-acp` 94 and 68. The other crates did not change and were not run.
+- Live, against the mock model: `native-subagents-check` (its message goes through the new composer's model) and `native-wake-check`, both ok.
+- At 280 px, in a window 600 px high and in the lowest (480 px), a layout test holds the hints, the button, the footer and the edges of what waits; in the lowest what waits scrolls, and only its sides are checked.
+
+New: `turns.rs` and `subagents.rs` (a message during the last step, joined and in the background; read or refused, never lost; a stopped one does not go on; an answer is kept when the step
+after it fails), `questions.rs` and `delegation.rs` (two answers at the same moment; a decline closes one child's requests only; the redirect), `thread/tests/subagents/writing.rs`
+(the pane), `composer/wiring_tests/in_pane.rs` (both composers in the app: an answer in each place, two at once, keys and focus). Not run against the old code.
+
+### Snapshot differences (not accepted)
+
+`scripts/native/check.ps1`: build, tests, `check-names` and `check-docs` ok; the snapshot step fails on these 4 changed images, wider as they have more states. No new files. I did not look at the pictures.
+
+- `C:\Users\alexandros\repos\athena-n12\target\claude\snapshots\panel-subagent-t3-dark.diff.png`, `panel-subagent-t3-dark.actual.png`: the pane's bottom in every state: the composer, or the bar; the model and effort moved there from under the task. New states: `redirect` (a text written while a command waits), `question`, `edit` (its diff, four choices), `unsent`; `message` has a read "Steer" and one on its way
+- `C:\Users\alexandros\repos\athena-n12\target\claude\snapshots\panel-subagent-t3-light.diff.png`, `panel-subagent-t3-light.actual.png`: the pane's bottom in every state: the composer, or the bar; the model and effort moved there from under the task. New states: `redirect` (a text written while a command waits), `question`, `edit` (its diff, four choices), `unsent`; `message` has a read "Steer" and one on its way
+- `C:\Users\alexandros\repos\athena-n12\target\claude\snapshots\panel-subagents-narrow-t3-dark.diff.png`, `panel-subagents-narrow-t3-dark.actual.png`: the same at 280 px. New states: `question`, `edit`, `unsent`
+- `C:\Users\alexandros\repos\athena-n12\target\claude\snapshots\panel-subagents-narrow-t3-light.diff.png`, `panel-subagents-narrow-t3-light.actual.png`: the same at 280 px. New states: `question`, `edit`, `unsent`
+
+### For the reviewer
+
+- **An answer never reaches the wrong child:** `ThreadModel::child_requests` finds them by the core's id of the subagent, `Questions::decline` checks it again. Tests: `what_waits_in_the_pane_is_the_subagents_own`,
+  `a_decline_closes_the_requests_of_its_own_subagent_only`.
+- **Step 3's race:** `Subagents::go_on`, `end` and `TurnState::next_message`, and the loop in `run_child` (`delegate.rs`).
+- **Choices the plan does not settle, please confirm:**
+  - A message declines *all* of that subagent's requests on screen, not only the first. One that appeared less than half a second before is not declined.
+  - A follow-up that fails keeps the earlier answer, with the status failed. A request that fails for good while a message waits goes on with the message.
+  - "Waiting for you" at the pane's bottom and its jump are gone, as the request is there. `bring_ask` still reaches the core, but no click uses it now (`seed_asks` and tests do): keep it or take it out.
+  - Stop is there twice while the field is empty: the header's (also there when text is written) and the composer's.
+  - The bar has two lines at every width; t3code puts the status on the first from 560 px.
+  - A subagent the core has not started yet shows the bar with "Starting…".
+  - When the composer goes while it has the keyboard, the keyboard stays in the panel; it does not go to the thread's message box.
+  - In the pane the approval's buttons have no key names (they do not fit at 280 px); the keys work, the tooltips name them.
+- **Found by the new tests and fixed:** Enter still sent a message to a subagent that was being stopped.
+- **Drafts** are kept while the app runs, not over a restart (GAPS 3.29).
+- **The test rig** `beside_sized` draws one view in two windows, which must be of one height; otherwise it asks for frames for ever. In the app a view is in one window.
+
+### Checklist for the user
+
+1. Open a running subagent in the right panel: at its bottom is a message box with its model and effort, and a red Stop while it is empty.
+2. Write something: Stop becomes Send. `Shift+Enter` breaks the line, `Enter` sends. It shows as "Steer · read at its next step", then as "Steer".
+3. Write half a message, open another subagent, come back: it is still there.
+4. Send one just as it finishes: it goes on with it.
+5. In Manual, let one ask for approval: the request is above the thread's message box and above the subagent's. Answer in either: both close.
+6. While it asks, send a message in the panel: the request is declined and the subagent does what you wrote.
+7. Let it finish: the box becomes a bar, "Completed in 27s".
+8. Drag the panel to its narrowest, in both themes: nothing is cut or overlaps.
+
+### Visual check (Sonnet 5.6)
+
+The 4 changed stories: 0 expected, 4 unexpected (one cause). The window's other screens, from the baselines: 44 expected. Positions are in pixels of the image, from the left edge of the state's message box.
+
+One cause: the hint of the pane's message box does not stand where the typed text does. It is drawn at the top left of the 16 px margin (`crates/native/src/thread/composer/child.rs`), while the input has its own padding inside that margin. The hint starts 33 px in; typed text starts 53 px in and 16 px lower (10 and 8 logical), so the words and the caret jump on the first letter. The thread's message box has both at the same place.
+
+- `panel-subagent-t3-dark`: unexpected — every state with a message box: the hint at (33, y≈839), the typed text of `redirect` at (53, y≈855). Everything else as described: composer, bar, approvals and question above the box, "Steer" bubbles, `unsent`.
+- `panel-subagent-t3-light`: unexpected — the same hint offset.
+- `panel-subagents-narrow-t3-dark`: unexpected — the same hint offset at 280 px (states 3, 4, 5 and 8); the hint also wraps at a wider width than typed text would. Nothing overlaps; buttons, footer and bar fit.
+- `panel-subagents-narrow-t3-light`: unexpected — the same.
+
+Window end:
+- `panel-subagents-t3-dark`: expected
+- `panel-subagents-t3-light`: expected
+- `thread-subagents-t3-dark`: expected
+- `thread-subagents-t3-light`: expected
+- `thread-subagents-waiting-t3-dark`: expected
+- `thread-subagents-waiting-t3-light`: expected
+- `composer-subagent-asks-t3-dark`: expected — the card above the thread's box tucks under it as the pane's does.
+- `composer-subagent-asks-t3-light`: expected
+- `composer-t3-dark`: expected
+- `composer-t3-light`: expected
+- `file-finder-t3-dark`: expected
+- `file-finder-t3-light`: expected
+- `palette-t3-dark`: expected
+- `palette-t3-light`: expected
+- `thread-find-t3-dark`: expected — "Scroll to end" over the last line, as the CP12.6 review noted for CP12.8.
+- `thread-find-t3-light`: expected — the same.
+- `thread-header-t3-dark`: expected
+- `thread-header-t3-light`: expected
+- `settings-t3-dark`: expected
+- `settings-t3-light`: expected
+- `settings-import-t3-dark`: expected
+- `settings-import-t3-light`: expected
+- `athena-agents-t3-dark`: expected
+- `athena-agents-t3-light`: expected
+- `athena-skills-t3-dark`: expected
+- `athena-skills-t3-light`: expected
+- `panel-files-t3-dark`: expected
+- `panel-files-t3-light`: expected
+- `thread-background-told-t3-dark`: expected
+- `thread-background-told-t3-light`: expected
+- `thread-retry-t3-dark`: expected
+- `thread-retry-t3-light`: expected
+- `thread-tools-agent-t3-dark`: expected
+- `thread-tools-agent-t3-light`: expected
+- `thread-tools-group-t3-dark`: expected
+- `thread-tools-group-t3-light`: expected
+- `thread-tools-long-t3-dark`: expected
+- `thread-tools-long-t3-light`: expected
+- `thread-details-t3-dark`: expected — see CP12.8 below.
+- `thread-details-t3-light`: expected — the same.
+- `thread-navigator-t3-dark`: expected
+- `thread-navigator-t3-light`: expected
+- `tokens-swatches-dark`: expected
+- `tokens-swatches-light`: expected
+
+Seen outside window 1's scope, or left to a later checkpoint:
+- CP12.7 (contrast check): "Steer · read at its next step" in the light theme is about 2.3:1 on the panel (`#aaaab0`): muted text at 60 % (`panel-subagent`, state `message`). Faint on purpose, but below 4.5:1.
+- CP12.8: at 280 px a failed command's row cuts both its parts, "$ cargo test…" and "Stopped before…", with a gap between them (`panel-subagents-narrow`).
+- CP12.8: the details card cuts "Changes Unco…" when the counts are large ("+12,345 -6,789", `thread-details`, second column).
+- CP12.9: at 280 px a line of a change that waits for approval is cut ("&m…") with no way to read the rest there (`panel-subagents-narrow`, `edit`).
+- CP12.9: the pane writes the model in medium weight and full colour without a sign (as t3code does); the thread's message box writes it muted with one.
+
+### Review (Opus 5.6)
+
+Read whole: the diff, the four new files and the code around them; `/code-review high` run on it (7 findings, all real, one of them the visual check's).
+
+**Found and fixed**
+1. **The hint of the pane's message box** (the visual check's four "unexpected") starts inside Kit's own padding now, 10 px in and 8 px down, and breaks its lines where typed
+   text does. Test: `the_hint_is_where_the_text_goes`, at 280 and 560 px.
+2. **A double click on Send stopped the subagent:** Stop comes where Send was. It does nothing in the first half second after a message was taken.
+3. **After a click on Send the keyboard was nowhere**, and what was typed next was lost. It goes back to the input.
+4. **After a click on the composer's Stop** the keyboard was on a button that is gone once the subagent ends. It goes to the panel, as from the input; also on the way back to the list.
+5. **A message that was sent came back as a draft** when the user left the subagent or the thread before the core had taken it, or as "Not sent" once the subagent had ended.
+6. **A background subagent's answer was lost** when it failed on a message that came after it: the agent was told the error only. It is told both.
+7. **A subagent stopped on such a message** handed in its last words, often none, in place of the answer it had given. The answer comes first now, then what it had begun to say.
+8. **The turn's Stop dropped a message on its way without a word**, as the call's run is dropped before its end. The timeline says "It ended before it read this message", as for a subagent stopped by itself.
+
+Each has a test that was seen to fail with its fix undone (4: for the end of the subagent, not for the way back to the list).
+
+**The review's focus**
+- *(a) An answer never reaches the wrong child.* The pane takes its requests by the core's id of the subagent (`child_requests`), not by call and place. An answer goes by its prompt id,
+  and a click only answers the request it was drawn for (`takes`). Two answers at once: `Questions::take` removes the request under its lock, so one counts; the other finds nothing, which is no
+  error. A decline checks thread and subagent again under that lock (`Questions::decline`), whatever ids it is given.
+- *(b) Step 3's race.* `steer` and `go_on` hold the same lock: a message is there when the child looks, and it goes on, or the child is marked as ending and the message is refused, with
+  the text kept in the box. `go_on` takes it out, so none is read twice; one that came earlier is taken by `DeliverSteer` in the same way. The same code runs joined and in the background, with a turn test for each.
+- *At Stop.* The child's Stop: no message is taken after it, and one that waited is noted as unread (8 for the turn's). Its requests are dropped, so a late answer finds nothing.
+- *At a thread switch.* Requests are the core's and come back with the thread; a message on its way is delivered (5). Its faint bubble does not come back until the subagent has read it (GAPS 3.29).
+
+**The new tests against the old behaviour** (its parts undone one by one, as the old code has not the calls they use): the turn tests, the core's decline and all of `in_pane.rs` fail, and in `writing.rs` those of
+the requests, the decline, the drafts and the unsent text. Two did not, and were made stricter:
+`a_message_is_read_or_refused_never_lost`, whose two threads hardly met, starts them together now (not run against the old code again; the two `last_step` turn tests hold the same and do fail), and
+`a_request_takes_the_keyboard_only_from_its_own_composer` has the case of a keyboard that is nowhere, seen to fail. `of_two_answers_at_the_same_moment_one_counts` holds what the core did before.
+
+**The choices**
+- *A message declines all requests on screen, but those shown for less than half a second:* right. It is t3code's rule, and the half second is the one that clicks and keys have.
+- *"Waiting for you" gone from the pane's bottom:* right, the request is there. `bring_ask` stays: only tests call it now, and CP12.4's line is to lead to a request. Its comment says so.
+- *Stop in the header and in the empty composer:* right. The plan asks for the second, and with text in the box the first is the only one.
+- *No key names on the pane's buttons:* right, they do not fit 280 px; the tooltips have them.
+- *A follow-up that fails keeps the earlier answer, as failed:* right, and now true in the background too (6).
+- The bar's two lines, "Starting…" and the keyboard staying in the panel: right.
+- *The window 480 px high:* what waits scrolls and the message box stays whole; good enough for the lowest window the app allows.
+
+**Rules:** no schema change; `redirect_subagent` runs off the interface's thread and takes locks only; past messages are not touched (`turns.rs` compares the requests); the views reach the core through `Backend`; the new modules
+name their t3code source; names check ok.
+
+**Baselines:** the 4 of `panel-subagent-t3` and `panel-subagents-narrow-t3` accepted, looked at after the fix: the hint stands where the text of `redirect` does, in both themes and widths. No other image differs.
+
+**Left**
+- The thread's own message box has 2 and 3 as well (a double click on Send can press Stop; the keyboard after a click on Send), from reading the code. It is older than this phase: for CP12.9.
+- What the visual check listed for CP12.7 to CP12.9.
+- `a_message_with_two_skills_shows_the_same_when_sent_retried_and_reopened_on_a_real_core` ran into its limit of 240 s once, in the first of two full runs; it passed in the second and in three runs of the
+  `real_tests`. It writes to no subagent, and none of its own waits (60 s each) gave up, so it hung elsewhere, as that file's comment on `DEADLINE` tells of. The cause was not found.
+
+**Run on the result:** workspace build; all tests of the core, tools, memory, store, prompts, llm, agent, runtime (298, and 362 turn tests) and ACP (94 and 68) crates; `native-subagents-check` and
+`native-wake-check` ok; `scripts/native/check.ps1` all ok (1354 tests, snapshots, names, docs). After it only the keyboard test above changed: the 73 `subagents` tests and the 4 of `a11y_tests` were run again.
+
+## Window 1 (v0.5.13): checklist for the user
+
+CP12.6, CP12.1 and CP12.2 together, in the real app with a real model. It replaces the three lists above.
+
+Subagents:
+
+1. Start a **new** thread and ask for work in parts: "use three subagents to look at ...". Accept the panel of models. Each subagent is one line with a short title. The right panel does not open by itself.
+2. Click a line. The right panel opens on **Subagents** and shows that one live. Scroll up in it: it stays there. Click the task at the top: all of it unfolds.
+3. The arrow at the top leads to the list, newest first, with counts at the bottom. The tab has a blue dot while one runs. **Stop** on a row ends that one only.
+4. In a running one, write in the message box at the bottom. The hint is where your text starts. Stop becomes Send; `Shift+Enter` breaks the line, `Enter` sends. It shows as "Steer · read at its next step", then as "Steer",
+   and the subagent acts on it.
+5. Send one by a click, or a double click, and go on typing: the text goes into the box, and the subagent is not stopped.
+6. Write half a message, open another subagent or thread, come back: it is still there. Send one and leave at once: the box is empty when you come back.
+7. Send a message just as a subagent is finishing its answer: it goes on with it, and the agent gets the answer to that too.
+8. In **Manual**, let a subagent ask for approval: its line says **Waiting for you**, the dot is amber, and the request is above the thread's message box and above its own. Answer in one: both close.
+   Let two ask at once: each answer reaches the right one.
+9. While one asks, send it a message instead ("don't run that, list the folder"): the request is declined, and it does what you wrote.
+10. Let one finish: its message box becomes a bar, "Completed in 27s". Stop one: "Stopped after ...". One that fails says why on its line and in the panel.
+11. Ask for a subagent **in the background**, and write to it after the agent's turn is over. When it ends, the agent is told its last answer, once.
+12. Go to another thread and back: the panel shows the same subagent. `Ctrl+K`, "show sub": **Show subagents** opens the tab, and again closes it. An old thread with subagents still shows them.
+13. Drag the panel to its narrowest, in both themes, with a subagent that runs and one that asks: nothing is cut in the middle or overlaps.
+
+The flaws found:
+
+14. In a project with a new, uncommitted folder of files: title bar, details card and the panel's Changes show the same number.
+15. `Ctrl+K`, hold `Down`: rows of full height, and the list follows. Type `tog`: only what has those letters in a word or close together.
+16. Rest the pointer on the model's name under the message box until its tooltip shows, then click: the tooltip goes and stays away while the menu is open.
+17. Threads started from t3code have your own first line as their title.
+18. Double-click a thread's title in the title bar: the text stays on its line.
+19. **Settings**, both themes: a switch that is off is easy to see. **Settings ▸ Sandbox** shows **Off**, or what you picked.
+20. `Ctrl+P`: the highlight goes across the whole list, and a click to the right of a name opens the file.
+21. A very long text in the message box, dark theme: no black strip beside the scrollbar.
+22. `Ctrl+F` in a thread: the conversation moves down, and the first message is not covered. `Esc` moves it back.

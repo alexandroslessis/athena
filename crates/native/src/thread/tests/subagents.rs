@@ -3,10 +3,11 @@
 //! panel (three at once with one open; what the others cost; events twice, out of turn, for no
 //! subagent and after the end); the list and one subagent in each state; the timeline that follows
 //! its end; one that fails, is stopped or whose parent is stopped; a thread read again, left and
-//! opened again, opened in the middle, or from before the logs; Stop and Message. CP11.22: one that
-//! waits for the user.
+//! opened again, opened in the middle, or from before the logs; Stop. CP11.22: one that waits for
+//! the user. CP12.2: what is written to one (`writing`).
 
 mod in_background;
+mod writing;
 
 use std::cell::Cell;
 use std::ops::{Deref, DerefMut};
@@ -24,8 +25,8 @@ use serde_json::{Value, json};
 use super::*;
 use crate::model::backend::ComposerOp;
 use crate::panel::{RightPanel, Tab};
+use crate::thread::composer::ask::Request;
 use crate::thread::delegations::{Activity, ChildId};
-use crate::thread::model::MESSAGE_HINT;
 use crate::thread::subagent::{ChildKind, ChildRun, Known, SHOWN};
 use crate::thread::tools::{Status, Subtask};
 use crate::thread::work::ToolEntry;
@@ -73,11 +74,17 @@ impl DerefMut for Both {
 }
 
 /// The panel beside the rig's thread, `width` px wide. It is closed until a line is clicked.
-fn beside(mut rig: Rig, width: f32) -> Both {
+fn beside(rig: Rig, width: f32) -> Both {
+    beside_sized(rig, width, 600.)
+}
+
+/// `rig`'s own window must be `height` too: its view is drawn in both windows, and in two heights it
+/// would ask for the next frame for ever.
+fn beside_sized(mut rig: Rig, width: f32, height: f32) -> Both {
     let (thread, model, backend) = (rig.view.clone(), rig.model.clone(), rig.backend.clone());
     let made = Rc::new(std::cell::RefCell::new(None));
     let sink = made.clone();
-    let window = open_window(&mut rig.cx, size(px(800. + width), px(600.)), move |window, cx| {
+    let window = open_window(&mut rig.cx, size(px(800. + width), px(height)), move |window, cx| {
         let app = cx.new(|cx| {
             AppModel::with_snapshot(backend, fixture::snapshot(), cx).with_clock(|| NOW_MS)
         });
@@ -613,8 +620,7 @@ fn a_title_names_it_everywhere_and_its_task_unfolds_with_the_context() {
     assert_eq!(rig.layout().bounds("subagent-task").size.height, folded);
 }
 
-/// The model, the effort and the counts are over the timeline, live and from the kept result
-/// (CP11.23).
+/// The model and the effort are at the bottom, live and from the kept result (CP11.23, CP12.2).
 #[core::prelude::v1::test]
 fn the_panel_shows_its_model_and_its_effort_when_it_has_one() {
     let mut rig = empty();
@@ -624,7 +630,7 @@ fn the_panel_shows_its_model_and_its_effort_when_it_has_one() {
     let meta = |rig: &mut Both| {
         [0, 1].map(|i| {
             open(rig, i);
-            shows(rig, "subagent-meta").unwrap_or_default()
+            shows(rig, "subagent-runs-on").unwrap_or_default()
         })
     };
     assert_eq!(meta(&mut rig), ["big \u{b7} High", "small"]);
@@ -649,7 +655,7 @@ fn the_timeline_fills_the_panel_follows_its_end_and_stays_where_the_reader_scrol
     };
     rig.emit(steps(0, 1, many(0, 60)));
     let layout = rig.layout();
-    let (area, foot) = (layout.bounds("subagent-area"), layout.bounds("subagent-foot"));
+    let (area, foot) = (layout.bounds("subagent-area"), layout.bounds("subagent-composer-area"));
     assert_eq!(area.top(), layout.bounds("subagent-header").bottom());
     assert_eq!(area.bottom(), foot.top());
     assert_eq!(foot.bottom(), px(600.));
@@ -856,7 +862,7 @@ fn one_that_fails_says_so_and_why() {
     open(&mut rig, 0);
     assert_eq!(shows(&mut rig, "subagent-state").as_deref(), Some("Failed \u{b7} 12s"));
     assert!(there(&mut rig, "subagent-summary"));
-    assert!(!there(&mut rig, "subagent-stop") && !there(&mut rig, "subagent-foot"));
+    assert!(!there(&mut rig, "subagent-stop") && !there(&mut rig, "subagent-composer"));
     // The call it never finished does not spin on.
     let status = card(&mut rig, 0, |_, run| match &run.rows[0].kind {
         ChildKind::Tool(entry) => entry.card.status,
@@ -1200,98 +1206,11 @@ fn a_thread_opened_in_the_middle_joins_its_subagents() {
 
 // --- a message ----------------------------------------------------------------------------------
 
-fn write(rig: &mut Both, text: &str) {
-    let input = card(rig, 0, |_, run| run.message.as_ref().expect("the field").input.clone());
-    let text = text.to_string();
-    rig.with_window(|window, cx| input.update(cx, |i, cx| i.set_value(&text, window, cx)));
-}
-
 fn key(rig: &mut Both, key: &'static str) {
     let key = gpui_kit::Keystroke::parse(key).unwrap();
     rig.with_window(|window, cx| {
         window.dispatch_keystroke(key, cx);
     });
-}
-
-fn field(rig: &mut Both) -> Option<String> {
-    let input = card(rig, 0, |_, run| run.message.as_ref().map(|field| field.input.clone()))?;
-    Some(rig.read(|_, cx| input.read(cx).value().to_string()))
-}
-
-#[core::prelude::v1::test]
-fn a_message_reaches_the_subagent_and_waits_until_it_is_read() {
-    let mut rig = empty();
-    rig.emit(started());
-    rig.emit(delegate(&["one"]));
-    rig.emit(start(0));
-    open(&mut rig, 0);
-    rig.click("subagent-message");
-    rig.layout().check().inside("subagent-field", "subagent-foot").assert();
-    key(&mut rig, "enter");
-    assert!(rig.backend.composer_ops().is_empty(), "nothing to send");
-    write(&mut rig, "look in src");
-    key(&mut rig, "enter");
-    let sent = ComposerOp::MessageSubagent {
-        session: "s".into(),
-        id: "sa-0".into(),
-        text: "look in src".into(),
-    };
-    assert_eq!(rig.backend.composer_ops(), [sent]);
-    assert_eq!(field(&mut rig).as_deref(), Some(""));
-    assert!(there(&mut rig, "subagent-sent:0"), "on its way");
-    let read = Change::Open(Step::Said { text: "look in src".into() });
-    rig.emit(steps(0, 1, vec![(0, read)]));
-    let said = card(&mut rig, 0, |_, run| {
-        (run.sent.len(), matches!(run.rows[0].kind, ChildKind::Said(_)))
-    });
-    assert_eq!(said, (0, true));
-    assert!(!there(&mut rig, "subagent-sent:0"), "it is in the timeline now");
-    key(&mut rig, "escape");
-    assert_eq!(field(&mut rig), None);
-}
-
-/// What stands in the empty field is whole at the panel's narrowest.
-#[core::prelude::v1::test]
-fn the_message_fields_hint_fits_the_narrowest_panel() {
-    let narrow = crate::ui_state::right_panel::MIN;
-    let mut rig = beside(rig("s", Some(Vec::new()), PAGE), narrow);
-    rig.emit(started());
-    rig.emit(delegate(&["one"]));
-    rig.emit(start(0));
-    open(&mut rig, 0);
-    rig.click("subagent-message");
-    let field = rig.layout().bounds("subagent-field").size.width;
-    let mut hint = px(0.);
-    rig.with_window(|window, _| {
-        let run = window.text_style().to_run(MESSAGE_HINT.len());
-        let text = window.text_system().clone();
-        hint = text.shape_line(MESSAGE_HINT.into(), px(14.), &[run], None).width;
-    });
-    // The border and the room Kit keeps left and right of the text.
-    assert!(hint + px(18.) <= field, "{hint:?} in {field:?}");
-}
-
-/// It ended first: the text is not lost, and the panel says it was not sent.
-#[core::prelude::v1::test]
-fn a_message_that_was_not_taken_is_back_in_the_field() {
-    let mut rig = empty();
-    rig.emit(started());
-    rig.emit(delegate(&["one"]));
-    rig.emit(start(0));
-    open(&mut rig, 0);
-    rig.click("subagent-message");
-    write(&mut rig, "look in src");
-    rig.backend.fail_with(Some("it has ended"));
-    rig.click("subagent-send");
-    assert_eq!(field(&mut rig).as_deref(), Some("look in src"));
-    assert!(card(&mut rig, 0, |_, run| run.sent.is_empty()));
-    assert!(there(&mut rig, "subagent-not-taken"));
-    // Its end does not take the text away.
-    rig.emit(complete(0, "completed", "done"));
-    assert!(there(&mut rig, "subagent-field"));
-    assert_eq!(field(&mut rig).as_deref(), Some("look in src"));
-    key(&mut rig, "escape");
-    assert!(!there(&mut rig, "subagent-foot"));
 }
 
 // --- a subagent that waits for the user (CP11.22) -----------------------------------------------
@@ -1322,25 +1241,14 @@ fn answered(id: &str) -> CoreEvent {
     }
 }
 
-/// Its line, its row and the panel say so for as long as something of its own waits; in the panel a
-/// click on that asks for its own oldest request.
+/// Its line and the panel say so for as long as something of its own waits.
 #[core::prelude::v1::test]
-fn one_that_asks_says_waiting_for_you_and_leads_to_its_request() {
+fn one_that_asks_says_waiting_for_you() {
     let mut rig = empty();
     rig.emit(started());
     rig.emit(delegate(&["one", "two"]));
     rig.emit(start(0));
     rig.emit(start(1));
-    let shown = Rc::new(std::cell::RefCell::new(Vec::new()));
-    let (sink, model) = (shown.clone(), rig.model.clone());
-    rig.cx.update(|cx| {
-        cx.subscribe(&model, move |_, event: &ThreadEvent, _| {
-            if let ThreadEvent::ShowAsk(id) = event {
-                sink.borrow_mut().push(id.clone());
-            }
-        })
-        .detach();
-    });
     let waits = |rig: &mut Both| {
         [0, 1].map(|i| says(rig, "subtask-preview", i).as_deref() == Some("Waiting for you"))
     };
@@ -1350,13 +1258,7 @@ fn one_that_asks_says_waiting_for_you_and_leads_to_its_request() {
     assert_eq!(waits(&mut rig), [false, true]);
     open(&mut rig, 1);
     assert!(shows(&mut rig, "subagent-state").unwrap().starts_with("Waiting for you"));
-    rig.layout().check().inside("subagent-asks", "subagent-foot").assert();
-    rig.click("subagent-asks");
-    assert_eq!(*shown.borrow(), ["p1"]);
     rig.emit(asks(0, "p0"));
-    open(&mut rig, 0);
-    rig.click("subagent-asks");
-    assert_eq!(*shown.borrow(), ["p1", "p0"]);
     // One is answered, the other still waits.
     rig.emit(answered("p1"));
     assert_eq!(waits(&mut rig), [true, true]);
@@ -1366,19 +1268,16 @@ fn one_that_asks_says_waiting_for_you_and_leads_to_its_request() {
     rig.emit(answered("p0"));
     rig.emit(complete(0, "interrupted", ""));
     assert_eq!(waits(&mut rig), [false, false]);
-    assert!(!there(&mut rig, "subagent-asks"));
 }
 
 /// The thread is opened while a subagent waits: its line says so from the start.
 #[core::prelude::v1::test]
 fn a_thread_opened_while_a_subagent_waits_says_so() {
     let mut rig = empty();
-    let CoreEvent::ApprovalRequested { asker, .. } = asks(0, "p0") else {
-        unreachable!()
-    };
+    let waiting = Request::from_event(&asks(0, "p0")).expect("a request");
     let model = rig.model.clone();
     rig.cx.update(|cx| {
-        model.update(cx, |m, cx| m.wait_on(vec![("p0".into(), asker)], cx));
+        model.update(cx, |m, cx| m.wait_on(vec![waiting], cx));
     });
     rig.emit(started());
     rig.emit(delegate(&["one", "two"]));

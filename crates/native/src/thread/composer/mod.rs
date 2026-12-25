@@ -7,6 +7,8 @@
 //! The same model and view are the editor of a sent message, in place in the thread
 //! ([`editor`], CP11.17).
 //!
+//! And they are the composer of a subagent that runs, in the right panel ([`child`], CP12.2).
+//!
 //! t3code: `apps/web/src/components/chat/ChatComposer.tsx` and `Composer*`; references and the
 //! parts left out are named in [`view`]'s header. Later checkpoints add `@` mentions, the `/`
 //! menu and attachments (CP5.2) and the approval and question panels (CP5.3).
@@ -14,6 +16,7 @@
 pub mod ask;
 pub mod attach;
 pub mod background;
+pub mod child;
 pub mod data;
 pub mod drop;
 pub mod editor;
@@ -31,5 +34,5 @@ pub mod view;
 #[cfg(test)]
 mod wiring_tests;
 
-pub use model::{Choices, ComposerEvent, ComposerModel, Target};
+pub use model::{Choices, ComposerEvent, ComposerModel, Subagent, Target};
 pub use view::{ComposerView, ComposerViewEvent, Menu};

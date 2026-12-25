@@ -125,7 +125,7 @@ fn rig_with(target: Target, (w, h): (f32, f32), prep: impl FnOnce(&FixtureBacken
                 }))
             }
             Target::Draft(_) => None,
-            Target::Edit(_) => unreachable!("the thread view makes that one"),
+            Target::Edit(_) | Target::Subagent(_) => unreachable!("not made here"),
         };
     let model = {
         let (backend, thread, target) = (backend.clone(), thread.clone(), target.clone());
@@ -136,6 +136,7 @@ fn rig_with(target: Target, (w, h): (f32, f32), prep: impl FnOnce(&FixtureBacken
         Target::Thread(id) => id.clone(),
         Target::Draft(project) => data::new_thread_key(project),
         Target::Edit(sent) => sent.session.clone(),
+        Target::Subagent(subagent) => subagent.session.clone(),
     };
     let (shared, m) = (events.clone(), model.clone());
     let window = open_window(&mut cx, size(px(w), px(h)), move |window, cx| {

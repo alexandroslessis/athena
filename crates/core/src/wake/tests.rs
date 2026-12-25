@@ -727,6 +727,56 @@ async fn an_archived_thread_sleeps_on() {
     f.core.runtime().store().shutdown().unwrap();
 }
 
+/// CP12.2: a message to a subagent that waits for the user turns its request down, a question with
+/// all that would have followed it, and is what it reads next. It keeps to its own requests.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_to_a_waiting_subagent_declines_and_redirects_it() {
+    if !has_git_bash() {
+        return;
+    }
+    let ask = json!({"questions": [{"question": "Which one?"}, {"question": "Why?"}]});
+    let child = vec![
+        Say::Call("k1", "clarify", ask),
+        Say::Call("k2", "terminal", json!({"command": "rm -rf old"})),
+        Say::Text("Left alone."),
+    ];
+    let mut f = fixture(vec![delegate("d1"), Say::Text("One looks.")], child, false).await;
+    std::fs::create_dir(f.work.path().join("old")).unwrap();
+    f.submit("look").await;
+    for text in ["take the blue one", "keep old, list it instead"] {
+        let asked = |e: &CoreEvent| {
+            matches!(e, CoreEvent::ClarifyRequested { .. } | CoreEvent::ApprovalRequested { .. })
+        };
+        f.until(asked).await;
+        let open = f.core.open_questions(&f.session);
+        assert_eq!(open.len(), 1);
+        let (id, prompts) = (open[0].asker.clone().unwrap().id, [open[0].prompt_id.clone()]);
+        // Another's name, or no text: nothing is taken and nothing is declined.
+        assert!(!f.core.redirect_subagent(&f.session, "sa-other", text, &prompts));
+        assert!(!f.core.redirect_subagent("other", &id, text, &prompts));
+        assert!(!f.core.redirect_subagent(&f.session, &id, "", &prompts));
+        assert!(f.core.is_waiting(&f.session));
+        assert!(f.core.redirect_subagent(&f.session, &id, text, &prompts));
+        assert!(!f.core.answer_clarify(&prompts[0], "too late".into()));
+    }
+    f.results_wait(1).await;
+    assert!(f.work.path().join("old").exists());
+    let bodies = f.bodies.lock().unwrap().clone();
+    let last = bodies.iter().rfind(|body| body["child"] == true).unwrap();
+    let said: Vec<&str> = last["messages"].as_array().unwrap()[1..]
+        .iter()
+        .map(|m| m["content"].as_str().unwrap_or_default())
+        .collect();
+    let [_, _, closed, blue, _, denied, keep] = said[..] else {
+        panic!("{said:?}");
+    };
+    assert!(closed.contains("closed the questions without answering"), "{closed}");
+    assert!(blue.contains("\ntake the blue one\n"), "{blue}");
+    assert!(denied.contains("User denied this command"), "{denied}");
+    assert!(keep.contains("\nkeep old, list it instead\n"), "{keep}");
+    f.core.runtime().store().shutdown().unwrap();
+}
+
 /// A background subagent asks after its turn is over, a Stop leaves its question open, and what it
 /// came to wakes the agent. While it runs, the message that started it can't be sent again.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

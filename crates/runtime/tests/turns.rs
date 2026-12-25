@@ -2950,6 +2950,209 @@ async fn a_subagents_steps_are_told_and_kept_and_the_parent_model_gets_the_summa
     assert!(!h.data.path().join("subagents").join(&session).exists());
 }
 
+/// A harness whose subagent answers with `replies`, each after a while, and its parent delegates
+/// one task and then says "Done.".
+async fn slow_subagent(replies: Vec<String>) -> Harness {
+    let call = json!({"tasks": [{"goal": "read the notes"}]});
+    harness_scripted(
+        |_| vec![tool_reply(&[("d1", "delegate_task", call)]), text_reply("Done.")],
+        Arc::new(Bridge),
+        quiet_budget(),
+        HashMap::from([("delegate", replies)]),
+        HashMap::from([("delegate", Duration::from_millis(700))]),
+    )
+    .await
+}
+
+/// The requests so far: a subagent's, or its parent's.
+fn requests_of(h: &Harness, subagent: bool) -> Vec<Value> {
+    let of = |request: &&Value| {
+        let system = sent_messages(request)[0]["content"].to_string();
+        system.contains("You are a focused subagent") == subagent
+    };
+    h.requests.lock().iter().filter(of).cloned().collect()
+}
+
+/// Sends the session's running subagent `text` while its request number `n` is answered.
+async fn say_during(h: &Harness, session: &str, n: usize, text: &str) {
+    for _ in 0..600 {
+        if requests_of(h, true).len() == n {
+            let running = h.runtime.subagents().list(session);
+            let id = running[0]["subagent_id"].as_str().unwrap();
+            assert!(h.runtime.subagents().steer(session, id, text), "{text}");
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the subagent never made request {n}");
+}
+
+fn said_and_noted(log: &SubagentLog) -> Vec<String> {
+    let of = |step: &Step| match step {
+        Step::Text { text } => Some(format!("text {text}")),
+        Step::Said { text } => Some(format!("said {text}")),
+        Step::Note { text } => Some(format!("note {text}")),
+        _ => None,
+    };
+    log.steps.iter().filter_map(of).collect()
+}
+
+/// CP12.2: a message during a subagent's last step makes it go on, as often as one comes, inside
+/// the call that waits for it; its last reply is the one the call hands in.
+#[tokio::test]
+async fn a_message_during_a_subagents_last_step_makes_it_go_on_in_the_same_call() {
+    let h = slow_subagent(vec![
+        text_reply("The notes are empty."),
+        text_reply("Empty, and 2+2 is 4."),
+        text_reply("Empty, 4, and it is Friday."),
+    ])
+    .await;
+    let session = session_in(&h);
+    let options = TurnOptions::default();
+    let turn = h.runtime.start_turn(&session, &h.provider, options, "delegate it").unwrap();
+    let events = tokio::spawn(collect(turn));
+    say_during(&h, &session, 1, "what is 2+2?").await;
+    say_during(&h, &session, 2, "and the day?").await;
+    let events = events.await.unwrap();
+    assert_eq!(finished_status(&events), TurnStatus::Completed);
+
+    let requests = requests_of(&h, true);
+    assert_eq!(requests.len(), 3);
+    let sent = sent_messages(&requests[2]);
+    let said: Vec<(&str, &str)> = sent[1..]
+        .iter()
+        .map(|m| (m["role"].as_str().unwrap(), m["content"].as_str().unwrap()))
+        .collect();
+    let [goal, first, two, second, day] = said[..] else {
+        panic!("{said:?}");
+    };
+    assert_eq!(goal, ("user", "read the notes"));
+    assert_eq!(first, ("assistant", "The notes are empty."));
+    assert_eq!(second, ("assistant", "Empty, and 2+2 is 4."));
+    for ((role, text), own) in [(two, "what is 2+2?"), (day, "and the day?")] {
+        assert_eq!(role, "user");
+        assert!(text.starts_with(&format!("{own}\n\n[Your reply above has not been handed in")));
+    }
+    // What was sent before stands as it was (the prompt cache).
+    assert_eq!(sent[..4], sent_messages(&requests[1])[..]);
+
+    let log = h.runtime.subagent_log(&session, "d1", 0).unwrap();
+    assert_eq!(log.state, SubagentState::Completed);
+    assert_eq!(
+        said_and_noted(&log),
+        [
+            "text The notes are empty.",
+            "said what is 2+2?",
+            "text Empty, and 2+2 is 4.",
+            "said and the day?",
+            "text Empty, 4, and it is Friday."
+        ]
+    );
+    assert_eq!(log.summary, "Empty, 4, and it is Friday.");
+    // One call, one result: the last reply. The parent's next request waited for it.
+    let main = requests_of(&h, false);
+    assert_eq!(main.len(), 2);
+    let results = tool_results_in(&main[1]);
+    assert_eq!(results.len(), 1);
+    assert!(results[0].contains("it is Friday"), "{results:?}");
+    assert!(!results[0].contains("The notes are empty."), "{results:?}");
+}
+
+/// The request for the message fails: the subagent failed, and what it had answered still reaches
+/// the agent that waits for it.
+#[tokio::test]
+async fn an_answer_is_kept_when_the_message_after_it_fails() {
+    let h = slow_subagent(vec![text_reply("The notes are empty.")]).await;
+    let session = session_in(&h);
+    let options = TurnOptions::default();
+    let turn = h.runtime.start_turn(&session, &h.provider, options, "delegate it").unwrap();
+    let events = tokio::spawn(collect(turn));
+    say_during(&h, &session, 1, "what is 2+2?").await;
+    assert_eq!(finished_status(&events.await.unwrap()), TurnStatus::Completed);
+    let log = h.runtime.subagent_log(&session, "d1", 0).unwrap();
+    assert_eq!(log.state, SubagentState::Failed);
+    let result = tool_results_in(&requests_of(&h, false)[1]).remove(0);
+    let result: Value = serde_json::from_str(&result).unwrap();
+    let result = &result["results"][0];
+    assert_eq!((&result["status"], &result["summary"]), (&json!("failed"), &json!("The notes are empty.")));
+    assert!(!result["error"].as_str().unwrap().is_empty());
+}
+
+/// Stopped during its last step, with a message waiting: it does not go on, and the page says that
+/// the message was not read.
+#[tokio::test]
+async fn a_stopped_subagent_does_not_go_on_with_a_message() {
+    let h = slow_subagent(vec![text_reply("The notes are empty."), text_reply("4")]).await;
+    let session = session_in(&h);
+    let options = TurnOptions::default();
+    let turn = h.runtime.start_turn(&session, &h.provider, options, "delegate it").unwrap();
+    let events = tokio::spawn(collect(turn));
+    say_during(&h, &session, 1, "what is 2+2?").await;
+    let id = h.runtime.subagents().list(&session)[0]["subagent_id"].clone();
+    assert!(h.runtime.subagents().interrupt(&session, id.as_str().unwrap()));
+    assert_eq!(finished_status(&events.await.unwrap()), TurnStatus::Completed);
+    assert_eq!(requests_of(&h, true).len(), 1);
+    let log = h.runtime.subagent_log(&session, "d1", 0).unwrap();
+    assert_eq!(log.state, SubagentState::Interrupted);
+    assert_eq!(
+        said_and_noted(&log),
+        ["said what is 2+2?", "note It ended before it read this message."]
+    );
+}
+
+/// Stopped while it works on a message that came after its answer: the answer still reaches the agent
+/// that waits, though the last thing the subagent wrote is a call without a word.
+#[tokio::test]
+async fn an_answer_is_kept_when_the_subagent_is_stopped_on_the_message_after_it() {
+    let look = tool_reply(&[("k1", "read_file", json!({"path": "none.txt"}))]);
+    let h = slow_subagent(vec![text_reply("The notes are empty."), look, text_reply("never")]).await;
+    let session = session_in(&h);
+    let options = TurnOptions::default();
+    let turn = h.runtime.start_turn(&session, &h.provider, options, "delegate it").unwrap();
+    let events = tokio::spawn(collect(turn));
+    say_during(&h, &session, 1, "and the others?").await;
+    for _ in 0..600 {
+        if requests_of(&h, true).len() == 3 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let id = h.runtime.subagents().list(&session)[0]["subagent_id"].clone();
+    assert!(h.runtime.subagents().interrupt(&session, id.as_str().unwrap()));
+    assert_eq!(finished_status(&events.await.unwrap()), TurnStatus::Completed);
+    let result = tool_results_in(&requests_of(&h, false)[1]).remove(0);
+    let result: Value = serde_json::from_str(&result).unwrap();
+    let result = &result["results"][0];
+    assert_eq!(
+        (&result["status"], &result["summary"]),
+        (&json!("interrupted"), &json!("The notes are empty."))
+    );
+}
+
+/// The whole turn is stopped with a message waiting for the subagent: its run is dropped with the
+/// call, and the page says all the same that the message was not read.
+#[tokio::test]
+async fn a_stopped_turn_says_that_a_subagents_message_was_not_read() {
+    let h = slow_subagent(vec![text_reply("The notes are empty.")]).await;
+    let session = session_in(&h);
+    let options = TurnOptions::default();
+    let turn = h.runtime.start_turn(&session, &h.provider, options, "delegate it").unwrap();
+    let events = tokio::spawn(collect(turn));
+    say_during(&h, &session, 1, "what is 2+2?").await;
+    h.runtime.cancel(&session);
+    assert_eq!(finished_status(&events.await.unwrap()), TurnStatus::Cancelled);
+    // The last write is in the background.
+    let mut said = Vec::new();
+    for _ in 0..500 {
+        said = h.runtime.subagent_log(&session, "d1", 0).map(|log| said_and_noted(&log)).unwrap_or_default();
+        if !said.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(said, ["said what is 2+2?", "note It ended before it read this message."]);
+}
+
 /// Three at once: each has its own log. One completes, one fails, one is stopped by itself (after
 /// it was sent a message it could not read any more), and the parent's turn goes on.
 #[tokio::test]

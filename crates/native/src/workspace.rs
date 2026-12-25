@@ -579,6 +579,8 @@ impl Workspace {
                 Target::Draft(project) => new_thread_key(project),
                 // The thread view makes that one, and it keeps no draft.
                 Target::Edit(sent) => sent.session.clone(),
+                // The right panel makes that one, and keeps its draft.
+                Target::Subagent(subagent) => subagent.session.clone(),
             };
             let draft = self.state.drafts.typed(&key).cloned();
             cx.new(|cx| ComposerView::new(model, key, draft, window, cx))

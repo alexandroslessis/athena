@@ -97,7 +97,7 @@ use crate::{
 use data::Scope;
 use diff::{DiffPanel, DiffPanelEvent};
 use files::{FilesEvent, FilesPanel};
-use subagents::SubagentsPanel;
+use subagents::{SubagentsNotice, SubagentsPanel};
 
 /// A tab of the right panel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -235,6 +235,9 @@ impl RightPanel {
         let subscriptions = vec![
             cx.subscribe(&diff, Self::on_diff_event),
             cx.subscribe_in(&files, window, Self::on_files_event),
+            cx.subscribe(&subagents, |_, _, notice: &SubagentsNotice, cx| {
+                cx.emit(RightPanelEvent::Notice(notice.0.clone()));
+            }),
             // The strip shows the Files tab's folders, also while another tab is open. Only a
             // change of those redraws it: the panel is made with others of the tab's settings
             // set, and a frame made while a window is drawn must not ask for another one.

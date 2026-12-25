@@ -1,43 +1,44 @@
 //! What one subagent does, drawn for the right panel (CP12.1; a card in the conversation before
 //! that, CP11.21): its task, folded in a bubble like a message of the user's, what it runs on, then
 //! its own timeline: its text, its thinking and the thread's own tool cards ([`entry_view`]), with
-//! what it answered as the last row. It follows its end until the reader scrolls up in it. Under the
-//! timeline ([`foot`]): "Waiting for you", which leads to its question in the composer's drawer
-//! (CP11.22), a failed request being tried again, the messages on their way to it, and Message. A
-//! subagent nothing was kept of (a thread from before the logs) shows what the call's result names:
-//! its tools and its answer.
+//! what it answered as the last row. It follows its end until the reader scrolls up in it. The
+//! user's messages to it are bubbles like the task's, under "Steer"; one on its way is the last,
+//! faint, until the subagent reads it. Under the timeline: a failed request being tried again
+//! ([`retry_line`]), then its composer (`composer/child.rs`, CP12.2) or, for one that cannot be
+//! written to, the [`bar`] that says how it ended. A subagent nothing was kept of (a thread from
+//! before the logs) shows what the call's result names: its tools and its answer.
 //!
 //! Nothing is read or parsed here: the rows are the subagent's own ([`ChildRun`]), made when it
 //! opens.
 //!
 //! t3code: `apps/web/src/components/chat/SideThreadPane.tsx` (the task folded in a right-aligned
-//! user bubble, then the thread's own timeline). A child's question is answered above the composer,
-//! as in `ChildThreadApprovals.tsx`; the way there is ours.
+//! user bubble, then the thread's own timeline), `MessagesTimeline.tsx` (a steering message: the
+//! label with its arrow, muted, over the bubble's right end), `ProviderSubagentBar.tsx` and
+//! `ReadOnlyComposerBar.tsx` (the bar: `min-h-12 gap-3 rounded-2xl py-2` on the composer's surface,
+//! the icon, the model in medium weight and the effort muted, under them the state in `text-xs`).
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui_kit::{
-    AnyElement, App, Entity, HighlightStyle, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, ScrollEvent, ScrollHandle, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window,
+    AnyElement, App, ClipboardItem, ElementId, Entity, HighlightStyle,
+    InteractiveElement as _, IntoElement as _, ParentElement as _, ScrollEvent, ScrollHandle,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window,
     assets::IconName,
-    component::{
-        ActiveTheme as _, Sizable as _,
-        input::{Escape, Input},
-    },
+    component::{ActiveTheme as _, text::TextView},
     div,
     prelude::FluentBuilder as _,
     px, relative,
 };
 
 use super::cards::{at_bottom, entry_view, sized};
-use super::composer::data::effort_label;
+use super::composer::child::{PAD, runs_on};
+use super::composer::view::surface;
 use super::delegations::ChildId;
-use super::edge::{ICON_BOX, ICON_GAP};
+use super::markdown;
 use super::model::{Body, SUBAGENT_ROW, ThreadModel};
 use super::subagent::{ChildKind, ChildRow, ChildRun, Known};
-use super::subagent_row::tools_used;
+use super::subagent_row::{Look, elapsed, tools_used};
 use super::tools::{self, Status, Subtask};
 use super::view::{Thought, body_view, thought_view};
 use crate::design::{
@@ -48,12 +49,13 @@ use crate::design::{
     tokens::{radius, text},
 };
 use crate::dev::ProbeExt as _;
-use crate::menu::FieldMenu as _;
 use crate::select::Block;
 use crate::theme::DesignTheme as _;
 
-/// The space left and right of the timeline, and of what is under it.
-const PAD: f32 = 12.;
+/// Over a message the subagent has not read yet.
+const ON_ITS_WAY: &str = "Steer \u{b7} read at its next step";
+/// Over what was being written to a subagent when it ended.
+const UNSENT: &str = "Not sent: the subagent ended";
 
 /// The subagent whose timeline is drawn.
 struct Timeline<'a> {
@@ -210,13 +212,10 @@ fn task_bubble(card: &Timeline, block: &Block, palette: &Palette) -> Option<AnyE
     )
 }
 
-/// "test-model · High · 3 tools · In background".
+/// "3 tools · In background". Its model and effort are at the bottom of the panel.
 fn meta(card: &Timeline, palette: &Palette) -> Option<AnyElement> {
     let task = card.task;
-    let known = |text: &str| (!text.is_empty()).then(|| text.to_string());
     let parts = [
-        known(&task.model),
-        known(&task.effort).map(|effort| effort_label(&effort).to_string()),
         tools_used(task),
         task.background.then(|| "In background".to_string()),
     ];
@@ -295,6 +294,10 @@ fn rows(card: &Timeline, block: &Block, palette: &Palette, cx: &App) -> Vec<AnyE
             }));
         }
     }
+    rows.extend(run.sent.iter().enumerate().map(|(i, sent)| {
+        let (id, text_id) = (("subagent-sent", i).into(), ("subagent-sent-text", i).into());
+        steer(id, ON_ITS_WAY.into(), text_id, sent, true, palette, cx)
+    }));
     if let Some(word) = run.last_word(task) {
         let failed = task.status == Status::Failed && !task.stopped;
         rows.push(
@@ -348,6 +351,51 @@ fn tool_line(
         .into_any_element()
 }
 
+/// A message of the user's to the subagent: a bubble at the right, under what it is; faint while
+/// it has not been read.
+fn steer(
+    id: ElementId,
+    label: SharedString,
+    text_id: ElementId,
+    said: &SharedString,
+    unread: bool,
+    palette: &Palette,
+    cx: &App,
+) -> AnyElement {
+    div()
+        .id(id)
+        .when(unread, |d| d.opacity(0.6))
+        .flex()
+        .flex_col()
+        .items_end()
+        .gap(px(4.))
+        .min_w_0()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .text_size(text::XS.size())
+                .line_height(text::XS.line_height())
+                .text_color(palette.muted_foreground.hsla())
+                .child(sized(IconName::CornerUpRight, 12.))
+                .child(label.clone()),
+        )
+        .child(
+            div()
+                .max_w(relative(0.85))
+                .min_w_0()
+                .px(px(12.))
+                .py(px(8.))
+                .rounded(px(16.))
+                .bg(palette.message_surface.hsla())
+                .text_color(palette.message_foreground.hsla())
+                .child(markdown::user_message(TextView::markdown(text_id, said.clone()), cx)),
+        )
+        .probe_text(label)
+        .into_any_element()
+}
+
 fn step_view(
     card: &Timeline,
     row: &ChildRow,
@@ -389,28 +437,15 @@ fn step_view(
             )
         }
         ChildKind::Tool(entry) => entry_view(card.model, SUBAGENT_ROW, entry, cx),
-        // The user's own words to it.
-        ChildKind::Said(said) => div()
-            .id(("step-said", key as usize))
-            .flex()
-            .gap(px(ICON_GAP))
-            .min_w_0()
-            .child(
-                div()
-                    .w(px(ICON_BOX))
-                    .pt(px(3.))
-                    .flex_shrink_0()
-                    .text_color(palette.icon_muted.hsla())
-                    .child(sized(IconName::MessageSquare, 14.)),
-            )
-            .child(
-                div()
-                    .min_w_0()
-                    .text_color(palette.foreground.hsla())
-                    .child(block.text(format!("said:{key}"), said.clone())),
-            )
-            .probe()
-            .into_any_element(),
+        ChildKind::Said(said) => steer(
+            ("step-said", key as usize).into(),
+            "Steer".into(),
+            ("step-said-text", key as usize).into(),
+            said,
+            false,
+            palette,
+            cx,
+        ),
         ChildKind::Note(note) => div()
             .id(("step-note", key as usize))
             .min_w_0()
@@ -422,156 +457,169 @@ fn step_view(
     }
 }
 
-/// Under the timeline: what waits for the user or on its way to the subagent, and Message or the
-/// field it is written in. Nothing for one that has ended.
-pub fn foot(model: &Entity<ThreadModel>, id: ChildId, cx: &App) -> Option<AnyElement> {
-    let card = &Timeline::of(model, id, cx)?;
-    let palette = &cx.design_theme().palette;
-    let (run, running) = (card.run, card.running());
-    if !running && run.message.is_none() {
-        return None;
-    }
+/// A failed request of the subagent that is being tried again: under the timeline while it is.
+pub fn retry_line(model: &Entity<ThreadModel>, id: ChildId, cx: &App) -> Option<AnyElement> {
     let read = model.read(cx);
-    let asks = read.child_asks(id);
-    let retry = card.task.retry.as_ref().map(|r| super::retry::subtask_line(r, read.now_ms()));
+    let task = &read.subagents().get(id)?.task;
+    let retry = task.retry.as_ref().filter(|_| task.status == Status::Running)?;
+    let line = super::retry::subtask_line(retry, read.now_ms());
+    let palette = cx.design_theme().palette;
     Some(
         div()
-            .id("subagent-foot")
+            .id("subagent-retry")
+            .flex_shrink_0()
+            .min_w_0()
+            .px(px(PAD))
+            .pb(px(8.))
+            .text_size(text::XS.size())
+            .line_height(text::XS.line_height())
+            .text_color(palette.warning_foreground.hsla())
+            .child(line.clone())
+            .probe_text(line)
+            .into_any_element(),
+    )
+}
+
+/// How a subagent that takes no message stands: "Completed in 27s".
+fn standing(task: &Subtask, now_ms: i64) -> String {
+    let (word, before) = match Look::of(task, false) {
+        // It has yet to begin: there is nothing to write to.
+        Look::Running | Look::Waiting => return "Starting\u{2026}".to_string(),
+        Look::Done => ("Completed", "in"),
+        Look::Failed => ("Failed", "after"),
+        Look::Stopped => ("Stopped", "after"),
+    };
+    match elapsed(task, now_ms) {
+        Some(time) => format!("{word} {before} {time}"),
+        None => word.to_string(),
+    }
+}
+
+/// In the composer's place, for a subagent that cannot be written to (until CP12.3 one that has
+/// ended): its model and effort, and how it ended. Over it `unsent`, what was being written to it
+/// when it ended, which is not thrown away: `on_discard` takes it off.
+pub fn bar(
+    model: &Entity<ThreadModel>,
+    id: ChildId,
+    unsent: Option<String>,
+    on_discard: impl Fn(&mut App) + 'static,
+    cx: &App,
+) -> Option<AnyElement> {
+    let read = model.read(cx);
+    let task = &read.subagents().get(id)?.task;
+    let theme = cx.design_theme();
+    let (palette, dark) = (&theme.palette, theme.appearance.is_dark());
+    let muted = palette.muted_foreground.hsla();
+    let status: SharedString = standing(task, read.now_ms()).into();
+    let known = !task.model.is_empty();
+    let state = div()
+        .id("subagent-bar-status")
+        .min_w_0()
+        .truncate()
+        .text_size(text::XS.size())
+        .line_height(text::XS.line_height())
+        .text_color(muted)
+        .child(status.clone())
+        .probe_text(status);
+    Some(
+        div()
+            .id("subagent-bar-area")
             .flex()
             .flex_col()
             .flex_shrink_0()
-            .gap(px(6.))
+            .gap(px(8.))
             .px(px(PAD))
-            .py(px(8.))
-            .border_t_1()
-            .border_color(palette.border.hsla().opacity(0.6))
-            .text_size(text::XS.size())
-            .line_height(text::XS.line_height())
-            .when(asks, |d| d.child(waiting_line(card, palette)))
-            .when_some(retry, |d, retry| {
-                d.child(
+            .pb(px(PAD))
+            .children(unsent.map(|text| unsent_line(text, on_discard, palette)))
+            .child(
+                surface("subagent-bar", palette, dark).child(
                     div()
-                        .id("subagent-retry")
-                        .min_w_0()
-                        .text_color(palette.warning_foreground.hsla())
-                        .child(retry.clone())
-                        .probe_text(retry),
+                        .flex()
+                        .items_center()
+                        .gap(px(12.))
+                        .min_h(px(48.))
+                        .px(px(16.))
+                        .py(px(8.))
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .text_color(palette.icon_muted.hsla())
+                                .child(sized(IconName::Bot, 16.)),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .min_w_0()
+                                .when(known, |d| {
+                                    d.child(runs_on(&task.model, &task.effort, palette))
+                                })
+                                .child(state),
+                        ),
                 )
-            })
-            .children(run.sent.iter().enumerate().map(|(i, sent)| {
-                div()
-                    .id(("subagent-sent", i))
-                    .min_w_0()
-                    .truncate()
-                    .text_color(palette.muted_foreground.hsla())
-                    .child(format!("On its way: {sent}"))
-                    .probe()
-            }))
-            .child(message(card, palette))
-            .when(run.not_taken, |d| {
-                d.child(
-                    div()
-                        .id("subagent-not-taken")
-                        .text_color(palette.destructive.hsla())
-                        .child("Not sent: the subagent has ended.")
-                        .probe(),
-                )
-            })
+                .probe(),
+            )
             .probe()
             .into_any_element(),
     )
 }
 
-/// "Waiting for you": the way to the subagent's question in the composer's drawer.
-fn waiting_line(card: &Timeline, palette: &Palette) -> AnyElement {
-    let show = card.act(|m, id, cx| m.show_ask(id, cx));
+/// The first lines of a message that was not sent, with Copy.
+fn unsent_line(
+    text: String,
+    on_discard: impl Fn(&mut App) + 'static,
+    palette: &Palette,
+) -> AnyElement {
+    let copied = text.clone();
     div()
+        .id("subagent-unsent")
         .flex()
+        .flex_col()
+        .gap(px(4.))
+        .min_w_0()
+        .text_size(text::XS.size())
+        .line_height(text::XS.line_height())
         .child(
             div()
-                .id("subagent-asks")
-                .control(
-                    gpui_kit::Role::Button,
-                    "Waiting for you. Go to its question",
-                    palette.ring.hsla(),
-                )
                 .flex()
                 .items_center()
                 .gap(px(4.))
-                .min_h(px(24.))
-                .rounded(radius::SM)
-                .cursor_pointer()
-                .text_color(palette.warning_foreground.hsla())
-                .hover(|s| s.underline())
-                .on_click(move |_, _, cx| show(cx))
-                .child("Waiting for you")
-                .child(sized(IconName::ArrowRight, 12.))
-                .probe(),
-        )
-        .into_any_element()
-}
-
-/// Message, or the field a message is written in.
-fn message(card: &Timeline, palette: &Palette) -> AnyElement {
-    let running = card.running();
-    let small = |button: Button| button.variant(Variant::Outline).size(button::Size::Xs);
-    let (model, id) = (card.model.clone(), card.id);
-    match &card.run.message {
-        None => div()
-            .flex()
-            .child(small(Button::new("subagent-message", "Message")).on_click(
-                move |_, window, cx| model.update(cx, |m, cx| m.open_message(id, window, cx)),
-            ))
-            .into_any_element(),
-        Some(field) => {
-            let close = Arc::new(card.act(|m, id, cx| m.close_message(id, cx)));
-            let escaped = close.clone();
-            div()
-                .flex()
-                .flex_1()
                 .min_w_0()
-                .items_center()
-                .gap(px(6.))
                 .child(
                     div()
-                        .id("subagent-field")
+                        .id("subagent-unsent-why")
                         .flex_1()
                         .min_w_0()
-                        .rounded(radius::MD)
-                        .border_1()
-                        .border_color(palette.input.hsla())
-                        .text_color(palette.foreground.hsla())
-                        .capture_action(move |_: &Escape, _, cx| {
-                            escaped(cx);
-                            cx.stop_propagation();
-                        })
-                        .field_menu(&field.input)
-                        .child(
-                            Input::new(&field.input)
-                                .aria_label("Message to the subagent")
-                                .appearance(false)
-                                .small(),
-                        )
-                        .probe(),
+                        .truncate()
+                        .text_color(palette.warning_foreground.hsla())
+                        .child(UNSENT)
+                        .probe_text(UNSENT),
                 )
                 .child(
-                    small(Button::new("subagent-send", "Send"))
-                        .disabled(!running)
-                        .on_click(move |_, window, cx| {
-                            model.update(cx, |m, cx| m.send_message(id, window, cx))
+                    button::icon_button("subagent-unsent-copy", IconName::Copy, "Copy message")
+                        .variant(Variant::GhostMuted)
+                        .size(button::Size::Xs)
+                        .on_click(move |_, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()))
                         }),
                 )
                 .child(
-                    button::icon_button(
-                        "subagent-message-close",
-                        IconName::Close,
-                        "Close (Esc)",
-                    )
-                    .variant(Variant::Ghost)
-                    .size(button::Size::Xs)
-                    .on_click(move |_, _, cx| close(cx)),
-                )
-                .into_any_element()
-        }
-    }
+                    button::icon_button("subagent-unsent-close", IconName::Close, "Discard message")
+                        .variant(Variant::GhostMuted)
+                        .size(button::Size::Xs)
+                        .on_click(move |_, _, cx| on_discard(cx)),
+                ),
+        )
+        .child(
+            div()
+                .id("subagent-unsent-text")
+                .min_w_0()
+                .line_clamp(3)
+                .text_ellipsis()
+                .text_color(palette.foreground.hsla())
+                .child(text.clone())
+                .probe_text(text),
+        )
+        .probe()
+        .into_any_element()
 }

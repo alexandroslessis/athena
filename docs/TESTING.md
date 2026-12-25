@@ -159,13 +159,18 @@ Read the existing tests near the area you change before writing a new one; the h
   `crates/native/src/thread/delegations.rs` (which call is which) and
   `crates/native/src/thread/tests/subagents.rs` (the conversation and the right panel side by side: events to lines and the
   panel, three streaming with one open draw only its timeline, the list in each state at both widths and in both themes, a
-  thread left and opened again, pages not loaded, a thread from before the logs, Stop and Message); the `thread-subagents`,
+  thread left and opened again, pages not loaded, a thread from before the logs, Stop); the `thread-subagents`,
   `panel-subagents`, `panel-subagent` and `panel-subagents-narrow` stories.
+- Writing to a subagent (CP12.2): `turns.rs`, "last_step" (a message during the last step, joined and in the background)
+  and `subagents.rs` (read or refused, never lost); `crates/core/src/questions.rs` (two answers at the same moment, a
+  decline of one child's only); `crates/native/src/thread/tests/subagents/writing.rs` (the pane alone: clicks on Send and Stop, drafts, the hint over the text's own place; also at 280 px and
+  in the lowest window) and `crates/native/src/thread/composer/wiring_tests/in_pane.rs` (both composers in the app: an
+  answer in each, keys and focus).
 - What a subagent asks (CP11.22): `turns.rs`, "what a subagent asks the user" (allowed, denied, allowed for the session and
   always, a question, two at once answered last first, the child or the parent stopped while it waits, the mode changed
   meanwhile, Plan, Auto's reviewer, taint); `crates/core/src/questions.rs` (whose time runs, with tokio's paused clock); `crates/acp/src/acp/permissions.rs`;
   `crates/native/src/thread/composer/tests/asking.rs` (names, a double click, an answer whose subagent was stopped, the
-  right edit) and `wiring_tests.rs` (the sidebar's mark, the line to the panel to the drawer); the `composer-subagent-asks` and
+  right edit) and `wiring_tests.rs` (the sidebar's mark); the `composer-subagent-asks` and
   `thread-subagents-waiting` stories.
 - What a subagent runs on (CP11.23): `crates/runtime/tests/child_models/` (two endpoints at once, each with its own key; the
   order; what is refused; each way the panel is skipped; Don't start; a provider deleted while the panel waits; limits; the

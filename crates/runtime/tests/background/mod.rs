@@ -724,6 +724,65 @@ async fn a_background_subagent_outlives_its_turn_and_reports_back() {
     );
 }
 
+/// CP12.2: nobody waits for a background subagent, and a message during its last step is read all
+/// the same: its result is told once, when it has answered that too.
+#[tokio::test]
+async fn a_message_during_a_background_subagents_last_step_makes_it_go_on() {
+    let rig = Rig::slow(
+        vec![
+            calls(&[delegate("d1", &["look for bugs"])]),
+            text_reply("One looks."),
+            text_reply("It found two."),
+        ],
+        HashMap::from([(
+            "delegate",
+            vec![text_reply("A bug in a.rs."), text_reply("Bugs in a.rs and b.rs.")],
+        )]),
+        HashMap::from([("delegate", Duration::from_millis(1500))]),
+    )
+    .await;
+    rig.say("find the bugs").await;
+    say_during(&rig.h, &rig.session, 1, "look in b.rs too").await;
+    let ended = rig.ended(1).await;
+    assert_eq!(ended[0].end, JobEnd::Completed);
+    assert_requests(&rig.h, Purpose::Delegate, 2..=2);
+    let log = rig.h.runtime.subagent_log(&rig.session, "d1", 0).unwrap();
+    assert_eq!(
+        said_and_noted(&log),
+        [
+            "text A bug in a.rs.",
+            "said look in b.rs too",
+            "text Bugs in a.rs and b.rs."
+        ]
+    );
+    rig.wake().await;
+    let notes = rig.notes();
+    assert_eq!(notes.len(), 1);
+    assert!(notes[0].contains("Bugs in a.rs and b.rs."), "{}", notes[0]);
+}
+
+/// The request for that message fails: the agent is told why, and what the subagent had answered.
+#[tokio::test]
+async fn a_background_subagents_answer_is_told_when_the_message_after_it_fails() {
+    let rig = Rig::slow(
+        vec![
+            calls(&[delegate("d1", &["look for bugs"])]),
+            text_reply("One looks."),
+            text_reply("It found one."),
+        ],
+        HashMap::from([("delegate", vec![text_reply("A bug in a.rs.")])]),
+        HashMap::from([("delegate", Duration::from_millis(1500))]),
+    )
+    .await;
+    rig.say("find the bugs").await;
+    say_during(&rig.h, &rig.session, 1, "look in b.rs too").await;
+    let ended = rig.ended(1).await;
+    assert_eq!(ended[0].end, JobEnd::Failed);
+    let (why, answer) = ended[0].text.split_once("\nBefore that it had answered:\n").unwrap();
+    assert!(!why.trim().is_empty());
+    assert_eq!(answer, "A bug in a.rs.");
+}
+
 /// The agent goes on beside a subagent in the background, in the same files: what the subagent has
 /// read counts for the agent's own commands at once, not when it ends.
 #[tokio::test]

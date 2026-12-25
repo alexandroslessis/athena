@@ -130,7 +130,7 @@ core modules under `crates/core/src/`.
 | Palette, keys, themes, text size | `palette.rs`, `keymap.rs`, `theme/`, `design/tokens.rs` | none | `keymap.rs`, `workspace_tests.rs` |
 | A sent message edited and sent again | `thread/model/editing.rs`, `thread/composer/editor.rs`, `composer/model/edit.rs` | `edit_prompt.rs`, `turns.rs` (the cut and its undo), `cuts.rs` (what is cut, on disk until the new prompt is stored); tools `checkpoints/edits.rs` | `thread/tests/edit.rs`, `composer/real_tests/edit.rs`, core `edit_prompt/tests.rs` |
 | `/branch`, `/btw`, `/bg`, `/undo`, `/retry` | the thread footer and composer | `branch.rs`, `sessions.rs`, runtime `side_question`, `background`, `rewind` | core and turn tests |
-| Subagents | the thread's own state (`thread/delegations.rs`, `thread/subagent.rs`, fed by `thread/model/subagents.rs`), drawn as a line each (`thread/subagent_row.rs`) and in the right panel (`panel/subagents.rs`, `thread/subagent_view.rs`); the panel of their models (`thread/composer/models.rs`) | runtime `delegate.rs`, `child_models.rs`, `subagents.rs`, `subagent_log.rs`; `athena_agent::subagent_log`; core `delegation.rs`, `subagent_models.rs` | `turns.rs` (with `tests/child_models/`), `subagent_models_tests.rs`, `thread/tests/subagents.rs`, `composer/tests/asking.rs`, `scripts/perf/native-subagents-check.ps1` |
+| Subagents | the thread's own state (`thread/delegations.rs`, `thread/subagent.rs`, fed by `thread/model/subagents.rs`), drawn as a line each (`thread/subagent_row.rs`) and in the right panel (`panel/subagents.rs`, `thread/subagent_view.rs`, its composer `thread/composer/child.rs`); the panel of their models (`thread/composer/models.rs`) | runtime `delegate.rs`, `child_models.rs`, `subagents.rs`, `subagent_log.rs`; `athena_agent::subagent_log`; core `delegation.rs`, `subagent_models.rs` | `turns.rs` (with `tests/child_models/`), `subagent_models_tests.rs`, `thread/tests/subagents.rs`, `composer/tests/asking.rs`, `scripts/perf/native-subagents-check.ps1` |
 | Background commands | the card of a `terminal(background=true)` call, live after it (`thread/model/processes.rs`, `thread/tools.rs`, `cards.rs`); the strip above the composer (`thread/composer/background.rs`) | tools `process.rs` (bounded output, the `ProcessSnapshot` sent at most twice a second, Stop by job object), `process_records.rs`; `CoreEvent::ProcessChanged`; core `delegation.rs` | `process_tests.rs`, `background_tests.rs` (core), `thread/tests/background.rs`, `scripts/perf/native-background-check.ps1` |
 | Background work told to the agent | the line for each job (`thread/background_line.rs`), which leads to its card, or to the right panel for a subagent (`thread/model/processes.rs`); background subagents in the strip | tools `background_results.rs` (the results that wait); runtime `background.rs` (the note, once), `delegate.rs` (children that outlive the turn), `Runtime::wake`; core `wake.rs` (when an idle agent is woken); `CoreEvent::BackgroundDelivered` | runtime `tests/background/`, core `wake/tests.rs`, `thread/tests/subagents/in_background.rs`, `scripts/perf/native-wake-check.ps1` |
 | Shell sandbox | Settings ▸ Sandbox | tools `sandbox.rs`, `sandbox_labels.rs`; `commands.rs` `/sandbox` | tools unit tests |
@@ -188,7 +188,9 @@ core modules under `crates/core/src/`.
    front end's `Core::answer`. The composer shows the panel; the sidebar marks the thread. A
    session's requests stand in a line, as the panel shows them: an approval nobody answers is denied
    after five minutes (`APPROVAL_TIMEOUT`), counted only while it is the first
-   (`Core::bring_question` puts one there).
+   (`Core::bring_question` puts one there). A subagent's request is drawn twice under its one prompt
+   id, in the thread's composer and in the subagent's own (CP12.2): the first answer takes it, and
+   `Settled` closes it in both.
 
 Delegation: the `delegate_task` tool goes to `Delegator` (`runtime/src/delegate.rs`), which runs
 child agents (at most the budget profile's `delegate_max_children`), registers them in `Subagents`
@@ -199,6 +201,12 @@ about ten a second (`SubagentSteps`, `CoreEvent::SubagentSteps`), and into a sid
 follows a child folds the same batches into the same `SubagentLog`; a gap, or a thread opened in the
 middle, reads the whole log (`Core::subagent_log`) and goes on from its number. The parent model gets
 the summaries only.
+
+A message to a child (`Core::redirect_subagent`, CP12.2) is queued for its next step and, when it was
+taken, declines the child's own requests it names. A child ends only when nothing is queued
+(`Subagents::go_on` decides that under one lock), so a message is either read or refused, never lost:
+one that comes during the last step makes the child go on, inside the call when the call waits for it.
+Its last reply is the result; when it fails or is stopped on such a message, the answer it had is told too.
 
 In the interface a thread's subagents are one state of its model (CP12.1, `thread/delegations.rs`),
 which the conversation's lines and the right panel's tab both draw. It is filled by the events, by the loaded rows

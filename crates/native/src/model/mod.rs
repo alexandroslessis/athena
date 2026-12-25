@@ -591,8 +591,9 @@ impl AppModel {
                 // What the thread waits on arrived while it was not open: it is shown now.
                 let waiting: Vec<Request> = match &target {
                     Target::Thread(id) => self.asks.of(id).cloned().collect(),
-                    // (A sent message's editor is the thread view's, not made here.)
-                    Target::Draft(_) | Target::Edit(_) => Vec::new(),
+                    // (A sent message's editor is the thread view's, a subagent's composer the
+                    // right panel's: not made here.)
+                    Target::Draft(_) | Target::Edit(_) | Target::Subagent(_) => Vec::new(),
                 };
                 let composer = cx.new(|cx| ComposerModel::new(target, backend, thread, cx));
                 if !waiting.is_empty() {
@@ -640,9 +641,7 @@ impl AppModel {
         self.thread = match (wanted, self.backend.clone()) {
             (Some(id), Some(backend)) => {
                 let clock = self.thread_clock;
-                let asks = self.asks.of(&id);
-                let waiting: Vec<_> =
-                    asks.map(|r| (r.prompt_id.clone(), r.asker.clone())).collect();
+                let waiting: Vec<Request> = self.asks.of(&id).cloned().collect();
                 Some(cx.new(|cx| {
                     let model = ThreadModel::new(&id, backend, cx);
                     let mut model = match clock {

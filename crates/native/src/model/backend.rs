@@ -400,9 +400,16 @@ pub trait Backend: Send + Sync + 'static {
     fn stop_subagent(&self, _session: &str, _id: &str) -> bool {
         false
     }
-    /// A message for a running subagent, which reads it after its next tool results; whether it
-    /// was taken.
-    fn message_subagent(&self, _session: &str, _id: &str, _text: &str) -> bool {
+    /// A message for a running subagent, which reads it after its next tool results, or goes on
+    /// with it when it was done; whether it was taken. Taken, it declines the subagent's requests
+    /// `declines` (prompt ids), which it answers in their place (CP12.2).
+    fn message_subagent(
+        &self,
+        _session: &str,
+        _id: &str,
+        _text: &str,
+        _declines: &[String],
+    ) -> bool {
         false
     }
     /// `/compact [focus]`: summarizes the thread's conversation now, to free up context
@@ -2100,8 +2107,8 @@ impl Backend for CoreBackend {
         self.core.interrupt_subagent(session, id)
     }
 
-    fn message_subagent(&self, session: &str, id: &str, text: &str) -> bool {
-        self.core.steer_subagent(session, id, text) == Some(true)
+    fn message_subagent(&self, session: &str, id: &str, text: &str, declines: &[String]) -> bool {
+        self.core.redirect_subagent(session, id, text, declines)
     }
 
     fn compact(&self, session: &str, focus: &str) -> Result<(), String> {
@@ -2543,6 +2550,8 @@ pub enum ComposerOp {
         session: String,
         id: String,
         text: String,
+        /// The requests it declines.
+        declines: Vec<String>,
     },
     /// `/compact`, with what the summary should keep.
     Compact {
@@ -4007,13 +4016,26 @@ impl Backend for FixtureBackend {
         self.scripted_failure().is_none()
     }
 
-    fn message_subagent(&self, session: &str, id: &str, text: &str) -> bool {
+    fn message_subagent(&self, session: &str, id: &str, text: &str, declines: &[String]) -> bool {
         self.log_composer(ComposerOp::MessageSubagent {
             session: session.to_string(),
             id: id.to_string(),
             text: text.to_string(),
+            declines: declines.to_vec(),
         });
-        self.scripted_failure().is_none()
+        if self.scripted_failure().is_some() {
+            return false;
+        }
+        for prompt_id in declines {
+            let mut open = self.open_asks.lock().unwrap_or_else(|e| e.into_inner());
+            let asked = open.remove(prompt_id);
+            drop(open);
+            if let Some((session_id, kind)) = asked {
+                let prompt_id = prompt_id.clone();
+                self.emit(CoreEvent::Settled { session_id, prompt_id, kind });
+            }
+        }
+        true
     }
 
     /// Records the compaction and, as the core does when it works, plays its turn: started, the

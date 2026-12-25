@@ -317,17 +317,21 @@ runs (blue) or waits for you (amber). It never opens by itself: click a subagent
 **Show subagents** from the command palette (`Ctrl+K`). It lists all the thread's subagents, the newest
 first. Click one to see what it does; the arrow at the top goes back to the list.
 
-- At the top is what it was asked: click it to read all of it. Under that are its model and effort, and
-  then what it writes, thinks and runs, as it happens. The panel follows the end until you scroll up.
-- **Message** gives it a word from you. It reads the message after its next tool results.
-- **Stop** is the red square at the top, or on its row in the list when the pointer or the keyboard is on it. It ends that
-  subagent. The others and the agent's turn go on.
+- At the top is what it was asked: click it to read all of it. Under that is what it writes, thinks
+  and runs, as it happens. The panel follows the end until you scroll up.
+- At the bottom is a message box of its own, with its model and effort. `Enter` sends, `Shift+Enter`
+  starts a new line. It reads the message at its next step, also when it was about to finish: then it
+  goes on with it. What you have written and not sent is kept for each subagent until you close Athena.
+- **Stop** is the red square at the top and in the empty message box, or on its row in the list when
+  the pointer or the keyboard is on it. It ends that subagent. The others and the agent's turn go on.
 - When it needs your approval or has a question, it says **Waiting for you**. The request shows
-  above the message box as the agent's own do, with the subagent's number and title; click
-  **Waiting for you** at the bottom of the panel to go to it. The other subagents go on meanwhile. See
+  above the thread's message box as the agent's own do, with the subagent's number and title, and in the
+  panel above the subagent's. Answer in either place. Or send it a message there: that declines the
+  request and tells it what to do instead. The other subagents go on meanwhile. See
   [Modes and approvals](modes-and-approvals.md).
-- When it ends, its line has a tick, or says **Failed** (and why) or **Stopped**. Everything it did stays
-  in the panel, with its answer at the end, also in a thread you open later.
+- When it ends, its line has a tick, or says **Failed** (and why) or **Stopped**, and the panel says
+  so at the bottom ("Completed in 27s"). Everything it did stays in the panel, with its answer at the
+  end, also in a thread you open later.
 
 The agent itself is given only the answers. Of a very long run the newest 200 steps are kept, and
 long tool output is shortened.

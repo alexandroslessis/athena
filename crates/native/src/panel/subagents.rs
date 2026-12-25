@@ -3,6 +3,13 @@
 //! Stop, and its timeline at the panel's full height (`crate::thread::subagent_view`). Which of the
 //! two a thread showed is remembered while the app runs ([`SubagentsPanel::set_thread`]).
 //!
+//! **Its composer** (CP12.2, `crate::thread::composer::child`) is under the timeline of a subagent
+//! that runs, one view for the one on screen. What is written there and not sent is kept for each
+//! subagent, by the core's id of it, for as long as the app runs, and handed to the next view. When
+//! the subagent ends its composer goes; a text that was still in it stays on screen, to copy. The
+//! keyboard then stays in the panel: words meant for the subagent do not land in the thread's
+//! message.
+//!
 //! Everything shown is the thread model's ([`crate::thread::delegations`]), the same the
 //! conversation's lines are drawn from. The tab says which subagent is on screen
 //! (`ThreadModel::open_subagent`), as only that one has its timeline parsed, and says "none" when it
@@ -26,9 +33,10 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, ElementId, Entity, FocusHandle, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, StyleRefinement, Styled as _, Subscription, Task, Window,
+    AnyElement, App, AppContext as _, Context, ElementId, Entity, EventEmitter, FocusHandle,
+    FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render, ScrollHandle,
+    SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled as _, Subscription, Task,
+    Window,
     assets::IconName,
     component::{Sizable as _, Size as KitSize},
     div,
@@ -43,16 +51,21 @@ use crate::design::{
     icons::icon,
     motion,
     scroll::ScrollAreaExt as _,
+    toast::ToastSpec,
     tokens::{radius, text},
     tooltip::{self, TipExt as _},
 };
 use crate::dev::ProbeExt as _;
 use crate::sidebar::data::relative_time;
 use crate::theme::DesignTheme as _;
+use crate::thread::composer::{ComposerEvent, Subagent, Target};
 use crate::thread::delegations::{Child, ChildId, Delegation};
 use crate::thread::subagent_row::{Look, dot, elapsed};
 use crate::thread::tools::{self, Status};
-use crate::thread::{OpenSubagent, ThreadEvent, ThreadModel, subagent_view};
+use crate::thread::{
+    ComposerModel, ComposerView, ComposerViewEvent, OpenSubagent, ThreadEvent, ThreadModel,
+    subagent_view,
+};
 
 /// The hover group of a row of the list.
 const ROW: &str = "subagent-row";
@@ -73,6 +86,18 @@ impl Render for TimelinePane {
     }
 }
 
+/// The composer of the subagent on screen.
+struct ChildComposer {
+    child: ChildId,
+    view: Entity<ComposerView>,
+    _events: Subscription,
+}
+
+/// A toast of a subagent's composer.
+pub struct SubagentsNotice(pub ToastSpec);
+
+impl EventEmitter<SubagentsNotice> for SubagentsPanel {}
+
 pub struct SubagentsPanel {
     thread: Option<Entity<ThreadModel>>,
     /// The subagent shown in place of the list. It may not be known yet: the thread's list is still
@@ -82,6 +107,11 @@ pub struct SubagentsPanel {
     left: HashMap<String, OpenSubagent>,
     visible: bool,
     timeline: Entity<TimelinePane>,
+    composer: Option<ChildComposer>,
+    /// What was written to a subagent and not sent, by session and the core's id of it.
+    drafts: HashMap<String, String>,
+    /// Has the keyboard when the composer that had it is gone.
+    focus: FocusHandle,
     scroll: ScrollHandle,
     /// The keyboard on the Stop of each row that has one: a row shows it for the pointer and for
     /// the keyboard.
@@ -101,6 +131,9 @@ impl SubagentsPanel {
             left: HashMap::new(),
             visible: false,
             timeline,
+            composer: None,
+            drafts: HashMap::new(),
+            focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
             stops: HashMap::new(),
             ticker: None,
@@ -132,6 +165,7 @@ impl SubagentsPanel {
             })
         });
         self.thread = thread;
+        self.composer = None;
         self.scroll = ScrollHandle::new();
         self.sync(cx);
     }
@@ -242,6 +276,138 @@ impl SubagentsPanel {
         cx.observe(&self.timeline, move |_, _| f()).detach();
     }
 
+    /// Whether the keyboard is in the panel and in nothing in it (tests).
+    #[cfg(test)]
+    pub fn has_keyboard(&self, window: &Window) -> bool {
+        self.focus.is_focused(window)
+    }
+
+    // --- the composer -------------------------------------------------------------------------
+
+    /// The composer on screen.
+    pub fn composer(&self) -> Option<&Entity<ComposerView>> {
+        self.composer.as_ref().map(|composer| &composer.view)
+    }
+
+    /// Something written to subagent `id` and not sent (the gallery).
+    pub fn keep_draft(&mut self, id: ChildId, text: &str, cx: &mut Context<Self>) {
+        let key = self.thread.as_ref().and_then(|thread| draft_key(thread, id, cx));
+        if let Some(key) = key {
+            self.drafts.insert(key, text.to_string());
+            self.composer = None;
+            cx.notify();
+        }
+    }
+
+    /// Makes the composer of the subagent on screen, `shown`, if it runs, and drops the one of
+    /// another or of one that has ended.
+    fn sync_composer(
+        &mut self,
+        shown: Option<ChildId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let thread = self.thread.clone();
+        let wanted = shown.zip(thread).filter(|(id, thread)| {
+            thread.read(cx).running_child(*id).is_some()
+        });
+        let current = self.composer.as_ref().map(|composer| composer.child);
+        if current == wanted.as_ref().map(|(id, _)| *id) {
+            return;
+        }
+        let left = self.composer.take();
+        if left.is_some_and(|left| left.view.read(cx).holds_focus(window, cx)) {
+            let focus = self.focus.clone();
+            window.defer(cx, move |window, cx| window.focus(&focus, cx));
+        }
+        let Some((id, thread)) = wanted else {
+            return;
+        };
+        let Some(key) = draft_key(&thread, id, cx) else {
+            return;
+        };
+        let (session, backend) = (thread.read(cx).session().to_string(), thread.read(cx).backend());
+        let target = Target::Subagent(Subagent { session, id });
+        let model = cx.new(|cx| ComposerModel::new(target, backend, Some(thread), cx));
+        let draft = self.drafts.get(&key).map(|text| text.as_str().into());
+        // As long as the model lives, which a message on its way keeps: the view may be gone when
+        // the core takes the message.
+        let kept = key.clone();
+        cx.subscribe_in(&model, window, move |this, model, event: &ComposerEvent, window, cx| {
+            if let ComposerEvent::Sent { text } = event {
+                this.message_taken(&kept, text, model, window, cx);
+            }
+        })
+        .detach();
+        let view = cx.new(|cx| ComposerView::new(model, key, draft, window, cx));
+        let events = cx.subscribe(&view, |this, _, event: &ComposerViewEvent, cx| match event {
+            ComposerViewEvent::Draft { key, draft } => {
+                match draft.text.trim().is_empty() {
+                    true => this.drafts.remove(key),
+                    false => this.drafts.insert(key.clone(), draft.text.clone()),
+                };
+            }
+            ComposerViewEvent::Notice(spec) => cx.emit(SubagentsNotice(spec.clone())),
+            // It has no commands.
+            ComposerViewEvent::App(_) => {}
+        });
+        self.composer = Some(ChildComposer { child: id, view, _events: events });
+    }
+
+    /// The subagent of `key` has `text`, sent from `model`: it is a draft no more, neither here nor
+    /// in a composer made for that subagent since.
+    fn message_taken(
+        &mut self,
+        key: &str,
+        text: &str,
+        model: &Entity<ComposerModel>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.drafts.get(key).is_some_and(|draft| draft == text) {
+            self.drafts.remove(key);
+            cx.notify();
+        }
+        // (The view it was sent from clears its own.)
+        let newer = self.composer().filter(|view| {
+            let view = view.read(cx);
+            view.key() == key && view.model() != model && view.text(cx) == text
+        });
+        if let Some(view) = newer.cloned() {
+            view.update(cx, |view, cx| view.set_text("", window, cx));
+        }
+    }
+
+    /// Under the timeline: the composer, or how a subagent that takes no message stands.
+    fn bottom(
+        &self,
+        thread: &Entity<ThreadModel>,
+        id: ChildId,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if let Some(view) = self.composer() {
+            return Some(view.clone().into_any_element());
+        }
+        let key = draft_key(thread, id, cx);
+        let unsent = key.as_ref().and_then(|key| self.drafts.get(key)).cloned();
+        let panel = cx.weak_entity();
+        let discard = move |cx: &mut App| {
+            let _ = panel.update(cx, |this, cx| {
+                if let Some(key) = &key {
+                    this.drafts.remove(key);
+                }
+                cx.notify();
+            });
+        };
+        subagent_view::bar(thread, id, unsent, discard, cx)
+    }
+
+    /// Where the keyboard is when a composer that had it is gone. Not around the pane: a click in
+    /// it would take the keyboard from the message box.
+    fn keyboard_place(&self) -> impl IntoElement + use<> {
+        div().absolute().size_0().track_focus(&self.focus)
+    }
+
     // --- the list -----------------------------------------------------------------------------
 
     fn list(
@@ -297,6 +463,7 @@ impl SubagentsPanel {
             .size_full()
             .flex()
             .flex_col()
+            .child(self.keyboard_place())
             .child(
                 div()
                     .id("subagents-rows")
@@ -337,7 +504,8 @@ impl SubagentsPanel {
     ) -> AnyElement {
         let palette = cx.design_theme().palette;
         let header = self.header(thread, id, &palette, cx);
-        let foot = subagent_view::foot(thread, id, cx);
+        let retry = subagent_view::retry_line(thread, id, cx);
+        let bottom = self.bottom(thread, id, cx);
         let pane = self.timeline.clone();
         let layer = pane.entity_id();
         let timeline =
@@ -348,6 +516,7 @@ impl SubagentsPanel {
             .flex()
             .flex_col()
             .children(header)
+            .child(self.keyboard_place())
             .child(
                 div()
                     .relative()
@@ -356,7 +525,8 @@ impl SubagentsPanel {
                     .child(timeline)
                     .child(motion::painter(layer)),
             )
-            .children(foot)
+            .children(retry)
+            .children(bottom)
             .probe()
             .into_any_element()
     }
@@ -452,12 +622,20 @@ impl Render for SubagentsPanel {
         let Some(thread) = self.thread.clone() else {
             return div().into_any_element();
         };
-        match (self.child(cx), &self.shown) {
+        let shown = self.child(cx);
+        self.sync_composer(shown, window, cx);
+        match (shown, &self.shown) {
             (Some(id), _) => self.detail(&thread, id, window, cx),
             (None, Some(_)) => loading(&cx.design_theme().palette),
             (None, None) => self.list(&thread, window, cx),
         }
     }
+}
+
+/// What the draft of subagent `id` is kept by.
+fn draft_key(thread: &Entity<ThreadModel>, id: ChildId, cx: &App) -> Option<String> {
+    let thread = thread.read(cx);
+    Some(format!("{}/{}", thread.session(), thread.child_name(id)?))
 }
 
 fn loading(palette: &Palette) -> AnyElement {

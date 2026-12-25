@@ -261,6 +261,21 @@ impl Subagents {
         self.live.lock().remove(subagent_id);
     }
 
+    /// The child's run is over: the message that came too late for its last step, which it goes on
+    /// with, or `None`, and from then on no message is taken for it. Both under one lock with
+    /// [`Self::steer`], so a message is either read or refused. `None` too for a stopped child,
+    /// whose message [`Self::end`] gives back.
+    pub(crate) fn go_on(&self, subagent_id: &str) -> Option<String> {
+        let mut live = self.live.lock();
+        let child = live.get_mut(subagent_id)?;
+        if child.cancel.is_cancelled() {
+            return None;
+        }
+        let message = child.state.lock().pending_steer.take();
+        child.ending = message.is_none();
+        message
+    }
+
     /// The child has nothing more to do: no message is taken for it from here on. Returns the
     /// ones it did not read.
     pub(crate) fn end(&self, subagent_id: &str) -> Option<String> {
@@ -338,8 +353,8 @@ impl Subagents {
         }
     }
 
-    /// `subagent.steer`: a message for the child, delivered after its next tool results.
-    /// `false` when it isn't running.
+    /// `subagent.steer`: a message for the child, delivered after its next tool results, or after
+    /// its last reply ([`Self::go_on`]). `false` when it isn't running.
     pub fn steer(&self, session_id: &str, subagent_id: &str, text: &str) -> bool {
         let live = self.live.lock();
         let Some(child) = live
@@ -437,6 +452,46 @@ mod tests {
         };
         assert_eq!(ids(&registry), ["sa-1", "sa-0"], "oldest first, joined ones not");
         assert!(registry.background("s2").is_empty());
+    }
+
+    /// Messages that come at the very moment a child ends: each one taken is read, and the first
+    /// that is refused is the last.
+    #[test]
+    fn a_message_is_read_or_refused_never_lost() {
+        for _ in 0..200 {
+            let registry = Arc::new(Subagents::default());
+            registry.register(child("sa-0", "s1"));
+            let start = Arc::new(std::sync::Barrier::new(2));
+            let sender = {
+                let (registry, start) = (registry.clone(), start.clone());
+                std::thread::spawn(move || {
+                    // The first is there when the child ends; the others race with that.
+                    let mut taken = usize::from(registry.steer("s1", "sa-0", "x"));
+                    start.wait();
+                    while taken < 20 && registry.steer("s1", "sa-0", "x") {
+                        taken += 1;
+                    }
+                    taken
+                })
+            };
+            let mut read = 0;
+            start.wait();
+            while let Some(text) = registry.go_on("sa-0") {
+                read += text.split("\n\n").count();
+            }
+            assert_eq!(sender.join().unwrap(), read);
+            assert_eq!(registry.end("sa-0"), None);
+        }
+    }
+
+    #[test]
+    fn a_stopped_child_does_not_go_on_and_gives_its_message_back() {
+        let registry = Subagents::default();
+        registry.register(child("sa-0", "s1"));
+        assert!(registry.steer("s1", "sa-0", "and the tests"));
+        assert!(registry.interrupt("s1", "sa-0"));
+        assert_eq!(registry.go_on("sa-0"), None);
+        assert_eq!(registry.end("sa-0").as_deref(), Some("and the tests"));
     }
 
     #[test]

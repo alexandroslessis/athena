@@ -992,16 +992,6 @@ impl Rig {
         layout.get("ask-asker").unwrap().label.clone().unwrap_or_default()
     }
 
-    /// The panel's "Waiting for you" of the subagent that asked `id` is clicked.
-    fn go_to(&mut self, id: &str) {
-        let (thread, id) = (self.thread.clone().expect("a thread"), id.to_string());
-        self.cx.update(|cx| {
-            thread.update(cx, |_, cx| {
-                cx.emit(crate::thread::model::ThreadEvent::ShowAsk(id));
-            })
-        });
-        self.settle();
-    }
 }
 
 enum Asked {
@@ -1106,39 +1096,6 @@ fn an_answer_whose_subagent_was_stopped_goes_to_no_other() {
     );
 }
 
-#[core::prelude::v1::test]
-fn a_card_brings_its_request_to_the_front_unless_an_answer_is_being_written() {
-    let mut rig = running_rig(Vec::new());
-    rig.child_asks(0, "q0", Asked::Say("Zero?"));
-    rig.child_asks(1, "p1", Asked::Run("rm -rf one"));
-    rig.child_asks(2, "p2", Asked::Run("rm -rf two"));
-    rig.focus_input();
-    rig.go_to("p2");
-    assert_eq!(request_ids(&mut rig), ["p2", "q0", "p1"]);
-    assert!(rig.panel_focused());
-    // Just brought here: a click on its way is not its answer, one after a look is.
-    rig.click("approval-once");
-    assert!(rig.answers().is_empty());
-    // The core knows which one is on screen: only that one's time runs.
-    let brought = |rig: &Rig| {
-        rig.ops().into_iter().filter(|op| matches!(op, ComposerOp::BringAsk(_))).collect::<Vec<_>>()
-    };
-    assert_eq!(brought(&rig), [ComposerOp::BringAsk("p2".into())]);
-    rig.wait_past_guard();
-    rig.click("approval-once");
-    assert_eq!(rig.answers(), [("p2".into(), Answer::Approval(Choice::Once))]);
-    rig.wait_past_guard();
-    rig.type_in_field("half an ans");
-    rig.go_to("p1");
-    assert_eq!(request_ids(&mut rig), ["q0", "p1"], "the question being answered stays");
-    let field = rig.field();
-    assert_eq!(rig.read(|cx| field.read(cx).value().to_string()), "half an ans");
-    // One that is gone changes nothing.
-    rig.go_to("p2");
-    assert_eq!(request_ids(&mut rig), ["q0", "p1"]);
-    assert_eq!(brought(&rig).len(), 1);
-}
-
 /// One subagent asks again as soon as it was answered, so the panel closes and opens at the same
 /// place: the second click of a double click is no answer to what it has not shown.
 #[core::prelude::v1::test]
@@ -1206,7 +1163,7 @@ fn an_edit_is_shown_as_the_subagent_that_asks_makes_it() {
     assert!(rig.shown_diff().unwrap().contains("from one"));
     assert!(rig.present("approval-diff") && !rig.present("approval-no-diff"));
     rig.child_asks(0, "p0", Asked::Edit("a.txt"));
-    rig.go_to("p0");
+    rig.model(|m, cx| m.bring_ask("p0", cx));
     assert!(rig.shown_diff().unwrap().contains("from zero"));
 }
 

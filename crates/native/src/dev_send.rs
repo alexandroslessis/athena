@@ -42,16 +42,17 @@
 
 use std::time::{Duration, Instant};
 
-use gpui_kit::{AnyWindowHandle, App, Entity};
+use gpui_kit::{AnyWindowHandle, App, AppContext as _, Entity};
 
 use athena_core::delegation::{ProcessState, Step};
 
 use crate::model::{AppModel, Phase, Selection};
 use crate::thread::composer::ask::{Answer, Ask, Choice};
+use crate::thread::composer::{Subagent, Target};
 use crate::thread::delegations::ChildId;
 use crate::thread::model::{RowKind, ThreadPhase};
 use crate::thread::tools::{Detail, Status};
-use crate::thread::{OpenSubagent, ThreadModel};
+use crate::thread::{ComposerModel, OpenSubagent, ThreadModel};
 
 /// How long the whole drive may take.
 const DEADLINE: Duration = Duration::from_secs(120);
@@ -262,25 +263,21 @@ fn open_subagent(window: AnyWindowHandle, seen: &SubagentSeen, cx: &mut App) {
 }
 
 /// Does to a subagent what its goal asks for.
-fn act(
-    thread: &Entity<ThreadModel>,
-    window: AnyWindowHandle,
-    seen: &SubagentSeen,
-    cx: &mut App,
-) {
+fn act(thread: &Entity<ThreadModel>, seen: &SubagentSeen, cx: &mut App) {
     let (id, i) = (seen.id, seen.id.task);
     if seen.goal.contains("stopped") {
         eprintln!("dev-send: stopping subagent {i}");
         thread.update(cx, |t, cx| t.stop_subagent(id, cx));
     } else if seen.goal.contains("told") {
         eprintln!("dev-send: telling subagent {i}");
-        let _ = window.update(cx, |_, window, cx| {
-            thread.update(cx, |t, cx| {
-                t.open_message(id, window, cx);
-                t.write_message(id, "look in src", window, cx);
-                t.send_message(id, window, cx);
-            })
+        let target = Target::Subagent(Subagent {
+            session: thread.read(cx).session().to_string(),
+            id,
         });
+        let backend = thread.read(cx).backend();
+        // The panel's composer is made when a frame is drawn; its model is all this needs.
+        let composer = cx.new(|cx| ComposerModel::new(target, backend, Some(thread.clone()), cx));
+        composer.update(cx, |c, cx| c.send("look in src", false, cx));
     }
 }
 
@@ -390,7 +387,7 @@ pub fn start(
                     );
                 }
                 if now.status == Status::Running && now.tools > 0 && acted.insert(now.id) {
-                    cx.update(|cx| act(&thread, window, now, cx));
+                    cx.update(|cx| act(&thread, now, cx));
                 }
             }
             known = seen;

@@ -22,7 +22,7 @@ Checkpoint by checkpoint history is in the git log (`native p<N> cp<x>: ...`), a
 | 9 | Athena: rename, one app, docs, user guide, installer | done 2026-12-10 (CP9.1 to CP9.5 built and reviewed; released as v0.5.0) |
 | 10 | The backlog from real use (after v0.5.3) | done 2026-12-16 (CP10.1 to CP10.12 built and reviewed; CP10.1 to CP10.7 released as v0.5.4, CP10.8 to CP10.12 as v0.5.5) |
 | 11 | The second backlog (after v0.5.5) | done 2026-12-24 (CP11.1 to CP11.26 built and reviewed; v0.5.12 released 2026-12-24): window 1 done 2026-12-16 (CP11.1 to CP11.5, released as v0.5.6 on 2026-12-17); window 2 done 2026-12-22 (CP11.6 to CP11.10, released as v0.5.8 on 2026-12-22); window 3 done 2026-12-23 (CP11.11 to CP11.16, released as v0.5.9 on 2026-12-23); window 4 done 2026-12-23 (CP11.17 to CP11.20, released as v0.5.10 on 2026-12-23); window 5 done 2026-12-24 (CP11.21 to CP11.23, released as v0.5.11 on 2026-12-24); window 6 done 2026-12-24 (CP11.24 to CP11.26, released as v0.5.12 on 2026-12-24); replanned 2026-12-22 with the user's new list; every question decided |
-| 12 | Subagents in the right panel, and a polished interface (after v0.5.12) | planned 2026-12-24, not started; five release windows, v0.5.13 to v0.5.17 |
+| 12 | Subagents in the right panel, and a polished interface (after v0.5.12) | planned 2026-12-24; five release windows, v0.5.13 to v0.5.17: window 1 done 2026-12-25 (CP12.6, CP12.1 and CP12.2 built and reviewed; to be released as v0.5.13) |
 
 The finished app ships as **v0.5**.
 
@@ -1486,7 +1486,7 @@ None: all answered (decisions above).
 
 ## Phase 12: Subagents in the right panel, and a polished interface (after v0.5.12)
 
-**Planned 2026-12-24, not started.** The user wants t3code's interface for
+**Planned 2026-12-24; window 1 (CP12.6, CP12.1, CP12.2) done 2026-12-25.** The user wants t3code's interface for
 subagents and background work: a subagent opens in the right panel, not in the conversation, and has a
 simple composer there. Studied in t3code's source at `10f00c468` and in the user's running t3code
 (screenshots: `subagents-*.png` and `background-line-details.png` in
@@ -1554,7 +1554,7 @@ Window 1 is v0.5.13, window 2 v0.5.14, window 3 v0.5.15, window 4 v0.5.16, windo
 12.6, which needs none of the others: it is built first and ships with window 1. 12.2 and 12.3 build on 12.1's pane;
 12.5 comes after 12.4, whose line is what shows that work goes on once the turn is over.
 
-### CP12.1: The Subagents tab (L)
+### CP12.1: The Subagents tab (L, built and reviewed)
 
 1. **State leaves the row.** What a subagent's card holds (`ChildRun`) moves to a model of the thread,
    keyed by call and task, so the pane and the row read the same one. Only the open subagent has rows
@@ -1578,7 +1578,7 @@ Tests: list and detail for each state, both themes, at the panel's narrowest; th
 with one open; a thread switch and a reload; a thread from before the logs. **Review focus:** the hot
 path, and that nothing the card showed is lost.
 
-### CP12.2: The composer in the pane, and approvals in both places (M)
+### CP12.2: The composer in the pane, and approvals in both places (M, built and reviewed)
 
 1. **The composer:** a growing text field, Send, and a red Stop while it runs and the field is empty.
    `Enter` sends, `Shift+Enter` breaks the line. The subagent's model and effort are shown, not
@@ -1750,7 +1750,7 @@ diff page, 100% and 150% display scale, text sizes other than the stories'.
 | 67 | "also deletes the 1 later turn", "Applied 1 operation(s).", "18 message(s)"; "Colour" in Settings, "Color" in the project menu | Stories, code | 12.11 |
 | 68 | At text size 20 a button's text almost touches its edge; the welcome screen's bottom row is not in line with the page in a narrow window | Story | 12.11 |
 
-### CP12.6: The flaws found (L), ships with window 1
+### CP12.6: The flaws found (L, built and reviewed), ships with window 1
 
 Flaws 1 to 8 and 24 to 31, each with a test that fails before the fix.
 

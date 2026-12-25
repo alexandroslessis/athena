@@ -23,6 +23,8 @@ use crate::thread::model::RowKind;
 use crate::ui_state::UiState;
 use crate::workspace::Workspace;
 
+mod in_pane;
+
 struct App {
     cx: HeadlessAppContext,
     backend: Arc<FixtureBackend>,
@@ -884,7 +886,6 @@ mod asking {
     use std::rc::Rc;
 
     use athena_core::QuestionKind;
-    use gpui_kit::test::TestEventExt as _;
 
     use super::*;
     use crate::model::ModelEvent;
@@ -976,109 +977,6 @@ mod asking {
         open(&mut app, "t1");
         open(&mut app, "t2");
         assert_eq!(pending(&mut app), ["p1"]);
-    }
-
-    /// CP11.22: a subagent's request marks its thread as the thread's own does, and its line in the
-    /// timeline leads, by the right panel, to it in the drawer.
-    #[core::prelude::v1::test]
-    fn a_waiting_subagent_marks_its_thread_and_its_line_leads_to_its_request() {
-        let mut ws = workspace((1100., 800.), UiState::default(), None);
-        ws.open("t2");
-        ws.backend.emit(CoreEvent::TurnStarted {
-            session_id: "t2".into(),
-            admission_id: "a".into(),
-        });
-        ws.backend.emit(CoreEvent::ToolStarted {
-            session_id: "t2".into(),
-            tool_id: "d".into(),
-            name: "delegate_task".into(),
-            args: serde_json::json!({"tasks": [{"goal": "one"}, {"goal": "two"}]}),
-        });
-        for index in 0..2usize {
-            ws.backend.emit(CoreEvent::Subagent {
-                session_id: "t2".into(),
-                kind: "subagent.start",
-                payload: serde_json::json!({"tool_call_id": "d", "task_index": index,
-                    "subagent_id": format!("sa-{index}"), "goal": "", "model": "m"}),
-            });
-            let mut event = approval(&format!("p{index}"), "t2", "rm -rf build");
-            if let CoreEvent::ApprovalRequested { asker, .. } = &mut event {
-                *asker = Some(athena_core::Asker {
-                    id: format!("sa-{index}"),
-                    call: Some("d".into()),
-                    index,
-                    of: 2,
-                    title: "g".into(),
-                    background: false,
-                });
-            }
-            ws.backend.ask(event);
-        }
-        ws.settle();
-        let model = ws.model.clone();
-        let thread = |ws: &mut Ws| {
-            let model = model.clone();
-            ws.cx.update(|cx| {
-                let model = model.read(cx);
-                let row = model.snapshot().thread("t2").unwrap().clone();
-                (row.waiting, row.asking)
-            })
-        };
-        assert_eq!(thread(&mut ws), (true, false));
-        // The second one's line, by its key.
-        let line = {
-            let model = model.clone();
-            ws.cx.update(|cx| {
-                let thread = model.read(cx).thread().cloned().expect("open");
-                let rows = thread.read(cx).rows();
-                let entry = rows.iter().find_map(|row| match &row.kind {
-                    RowKind::Work(group) => group.entries.iter().find(|e| e.call_id == "d"),
-                    _ => None,
-                });
-                format!("subtask:{}", (entry.expect("the call").key << 16) | 1)
-            })
-        };
-        assert!(layout(&mut ws.cx, ws.window).get("right-panel").is_err(), "it opens by a click");
-        for name in [line.as_str(), "subagent-asks"] {
-            let at = layout(&mut ws.cx, ws.window).bounds(name).center();
-            ws.cx
-                .update_window(ws.window, |_, window, cx| {
-                    window.pointer_move(at, None, cx);
-                    window.pointer_down(at, gpui_kit::MouseButton::Left, cx);
-                    window.pointer_up(at, gpui_kit::MouseButton::Left, cx);
-                })
-                .unwrap();
-            ws.settle();
-        }
-        let first = {
-            let model = model.clone();
-            ws.cx.update(|cx| {
-                let composer = model.read(cx).composer().cloned().unwrap();
-                let first = composer.read(cx).current_ask().map(|r| r.prompt_id.clone());
-                first
-            })
-        };
-        assert_eq!(first.as_deref(), Some("p1"));
-        // The thread opened again shows them in the order they came: the core is told each time
-        // which one the user has in front of them.
-        ws.open("t1");
-        ws.open("t2");
-        let brought: Vec<_> = ws
-            .backend
-            .composer_ops()
-            .into_iter()
-            .filter(|op| matches!(op, ComposerOp::BringAsk(_)))
-            .collect();
-        assert_eq!(
-            brought,
-            ["p1", "p0"].map(|id| ComposerOp::BringAsk(id.into()))
-        );
-        for id in ["p1", "p0"] {
-            assert_eq!(thread(&mut ws).0, true, "{id} still waits");
-            ws.backend.emit(settled(id, "t2", QuestionKind::Approval));
-            ws.settle();
-        }
-        assert_eq!(thread(&mut ws), (false, false));
     }
 
     #[core::prelude::v1::test]

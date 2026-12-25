@@ -22,6 +22,10 @@
 //! text, the chips, the menus and the attachments are these, and a send goes to
 //! `Backend::edit_prompt` instead.
 //!
+//! And it is the composer of a subagent that runs ([`Target::Subagent`], CP12.2,
+//! `model/child.rs`), in the right panel: text only, sent to that subagent, with the requests of
+//! its own.
+//!
 //! The newest read wins: events bump a generation and a read that started before the newest
 //! event is read again, so a slow read cannot show a turn as idle after it started.
 //!
@@ -48,8 +52,10 @@ use crate::model::models::ModelList;
 use crate::thread::ThreadModel;
 use crate::thread::model::PendingEdit;
 
+mod child;
 mod edit;
 
+pub use child::Subagent;
 pub(crate) use edit::some_names;
 
 /// What the composer is for.
@@ -62,6 +68,8 @@ pub enum Target {
     /// A sent message, edited where it stands in the thread. It has no footer of its own: the
     /// model, the effort and the mode are the thread's.
     Edit(SentMessage),
+    /// A subagent that runs, in the right panel. Its model and effort are shown, not changed.
+    Subagent(Subagent),
 }
 
 /// The model picker's list.
@@ -195,6 +203,8 @@ pub struct ComposerModel {
     copying: Option<Copying>,
     /// What only the editor of a sent message has.
     edit: edit::Edit,
+    /// What only a subagent's composer has.
+    child: child::Child,
 }
 
 /// The files a send is copying into the thread's folder.
@@ -258,11 +268,13 @@ impl ComposerModel {
             responding: HashSet::new(),
             copying: None,
             edit: Default::default(),
+            child: Default::default(),
         };
         model.adopt_copy(cx);
         model.refresh_agents(cx);
         model.refresh(cx);
         model.begin_sent(cx);
+        model.begin_child(cx);
         model
     }
 
@@ -277,6 +289,7 @@ impl ComposerModel {
         match &self.target {
             Target::Thread(id) => Some(id),
             Target::Edit(sent) => Some(&sent.session),
+            Target::Subagent(subagent) => Some(&subagent.session),
             Target::Draft(_) => None,
         }
     }
@@ -481,7 +494,7 @@ impl ComposerModel {
     /// Reads the controls again, in the background. One read at a time; an event during a read
     /// makes it read again when it lands.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
-        if self.reading.is_some() || matches!(self.target, Target::Edit(_)) {
+        if self.reading.is_some() || matches!(self.target, Target::Edit(_) | Target::Subagent(_)) {
             return;
         }
         let started = self.generation;
@@ -493,6 +506,7 @@ impl ComposerModel {
                     match target {
                         Target::Thread(session) => backend.controls(&session),
                         Target::Edit(sent) => backend.controls(&sent.session),
+                        Target::Subagent(subagent) => backend.controls(&subagent.session),
                         Target::Draft(_) => backend.draft_controls(),
                     }
                 })
@@ -603,8 +617,15 @@ impl ComposerModel {
             .filter(|_| matches!(self.target, Target::Thread(_)))
     }
 
-    /// Shows the request `prompt_id` before the others (its subagent's "Waiting for you" was
-    /// clicked). The core is told: only the request on screen runs out of time.
+    /// The thread whose requests this composer shows, all of them or a subagent's own.
+    pub fn asked_in(&self) -> Option<&Entity<ThreadModel>> {
+        self.thread
+            .as_ref()
+            .filter(|_| matches!(self.target, Target::Thread(_) | Target::Subagent(_)))
+    }
+
+    /// Shows the request `prompt_id` before the others. (No click does it since CP12.2, where a
+    /// subagent's own pane has its request; CP12.4's line leads to one.) The core is told: only the request on screen runs out of time.
     pub fn bring_ask(&mut self, prompt_id: &str, cx: &mut Context<Self>) {
         if self.asks.bring(prompt_id) {
             self.backend.bring_ask(prompt_id);
@@ -698,9 +719,7 @@ impl ComposerModel {
                 this.responding.remove(&id);
                 match sent {
                     // Taken, or no longer open (answered elsewhere): either way it is closed.
-                    Ok(_) => {
-                        this.asks.remove(&id);
-                    }
+                    Ok(_) => this.close_request(&id),
                     Err(why) => cx.emit(ComposerEvent::Problem {
                         title: "Could not send the answer".into(),
                         why,
@@ -789,6 +808,9 @@ impl ComposerModel {
     /// attached, while a send is on its way, or while an attachment is still being read.
     pub fn send(&mut self, typed: impl Into<Typed>, steer: bool, cx: &mut Context<Self>) {
         let original: Typed = typed.into();
+        if self.subagent().is_some() {
+            return self.send_to_child(original.text, cx);
+        }
         if self.wait_for_sent(&original) {
             return;
         }
@@ -892,6 +914,8 @@ impl ComposerModel {
                 self.dispatch(&session, request, Picks::default(), original, cx)
             }
             Target::Edit(sent) => self.dispatch_edit(sent, request, original, cx),
+            // It went another way ([`Self::send`]).
+            Target::Subagent(_) => {}
             Target::Draft(project) => {
                 self.sending = true;
                 cx.notify();
@@ -1173,6 +1197,7 @@ impl ComposerModel {
         let scope = match &self.target {
             Target::Thread(id) => CompletionScope::Thread(id.clone()),
             Target::Edit(sent) => CompletionScope::Thread(sent.session.clone()),
+            Target::Subagent(subagent) => CompletionScope::Thread(subagent.session.clone()),
             Target::Draft(project) => CompletionScope::Project(project.clone()),
         };
         let asked = word.to_string();
@@ -1468,6 +1493,9 @@ impl ComposerModel {
 
     /// Stops the running turn.
     pub fn stop(&mut self, cx: &mut Context<Self>) {
+        if self.subagent().is_some() {
+            return self.stop_child(cx);
+        }
         let Target::Thread(session) = self.target.clone() else {
             return;
         };
@@ -1700,7 +1728,7 @@ impl ComposerModel {
                         ),
                         Target::Draft(_) => backend.set_default_model(&provider, &model),
                         // Its editor has no footer to pick in.
-                        Target::Edit(_) => Ok(()),
+                        Target::Edit(_) | Target::Subagent(_) => Ok(()),
                     }
                 })
                 .await;
@@ -1812,7 +1840,7 @@ impl ComposerModel {
         let effort = effort.map(str::to_string);
         match self.target.clone() {
             Target::Draft(_) => self.picks.effort = Some(effort),
-            Target::Edit(_) => {}
+            Target::Edit(_) | Target::Subagent(_) => {}
             Target::Thread(session) => self.apply_pick(session, Pick::Effort(effort), cx),
         }
     }
@@ -1824,7 +1852,7 @@ impl ComposerModel {
         cx.notify();
         match self.target.clone() {
             Target::Draft(_) => self.picks.mode = Some(mode),
-            Target::Edit(_) => {}
+            Target::Edit(_) | Target::Subagent(_) => {}
             Target::Thread(session) => self.apply_pick(session, Pick::Mode(mode), cx),
         }
     }

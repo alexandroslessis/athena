@@ -10,6 +10,11 @@
 //! waiting call, so an answer goes to the one it was given for whatever the order. Those of a
 //! background subagent (`Asker::background`, CP11.25) stay open when the turn is stopped or ends.
 //!
+//! A subagent's request may be drawn in two places (CP12.2: above the main composer and in its
+//! pane), both under its one id: the first answer takes it, `Settled` closes it in both, and a second
+//! answer finds nothing. The user may also turn it down with a message ([`Questions::decline`],
+//! `Core::redirect_subagent`).
+//!
 //! **An approval waits [`APPROVAL_TIMEOUT`], counted while it is the first of its thread's.** A front
 //! end shows them one after another, so a time counted from the asking would run out for a request the
 //! user has not seen. [`Questions::bring`] tells the core that the user went to another one first.
@@ -115,7 +120,8 @@ struct Pending {
     asker: Option<Asker>,
     /// Its place among its session's questions: the smallest is the first.
     place: i64,
-    reply: oneshot::Sender<String>,
+    /// The answer, or `None`: closed without one ([`Questions::decline`]).
+    reply: oneshot::Sender<Option<String>>,
 }
 
 /// Why a question got no answer.
@@ -125,6 +131,8 @@ enum Silence {
     NotShown,
     /// The question was dropped (the turn was stopped).
     Dropped,
+    /// The user turned it down and said something else instead.
+    Declined,
     /// The user had it in front of them for as long as it waits.
     TimedOut,
 }
@@ -188,7 +196,7 @@ impl Questions {
         };
         tokio::select! {
             biased;
-            answer = answer => answer.map_err(|_| Silence::Dropped),
+            answer = answer => answer.map_err(|_| Silence::Dropped)?.ok_or(Silence::Declined),
             () = self.first_for(&asking.prompt_id, limit) => Err(Silence::TimedOut),
         }
     }
@@ -259,16 +267,39 @@ impl Questions {
     /// `always`, anything else denies) or a clarify answer (choices joined with commas for a
     /// multi-select; empty skips). `false` when it is no longer open.
     pub fn answer(&self, prompt_id: &str, answer: String) -> bool {
-        let Some(pending) = self.take(prompt_id) else {
-            return false;
-        };
+        self.take(prompt_id)
+            .map(|pending| self.settle(prompt_id, pending, Some(answer)))
+            .is_some()
+    }
+
+    fn settle(&self, prompt_id: &str, pending: Pending, answer: Option<String>) {
         self.events.publish(CoreEvent::Settled {
             session_id: pending.session_id,
             prompt_id: prompt_id.to_string(),
             kind: pending.ask.kind(),
         });
         let _ = pending.reply.send(answer);
-        true
+    }
+
+    /// The user told the subagent to do something else instead of answering these: its approvals
+    /// are denied, and a question is closed with those that would have followed it in the same
+    /// call. Only what that subagent of the session asks, whatever the ids say; the ones that are
+    /// closed already are passed over.
+    pub fn decline(&self, session_id: &str, subagent_id: &str, prompt_ids: &[String]) {
+        for prompt_id in prompt_ids {
+            let taken = {
+                let mut pending = self.pending();
+                let its_own = pending.get(prompt_id).is_some_and(|p| {
+                    let asker = p.asker.as_ref();
+                    p.session_id == session_id && asker.is_some_and(|a| a.id == subagent_id)
+                });
+                its_own.then(|| pending.remove(prompt_id)).flatten()
+            };
+            if let Some(pending) = taken {
+                self.moved.send_replace(());
+                self.settle(prompt_id, pending, None);
+            }
+        }
     }
 
     /// Drops a session's open questions (its turn was stopped): their cards close and the
@@ -369,12 +400,11 @@ impl UserBridge for CoreBridge {
                 multi_select: question.multi_select,
             };
             let asker = request.asker.clone();
-            let Ok(answer) = self.questions.ask(session_id, ask, asker, None).await else {
-                return if responses.is_empty() {
-                    ClarifyOutcome::Undelivered
-                } else {
-                    ClarifyOutcome::Cancelled
-                };
+            let answer = match self.questions.ask(session_id, ask, asker, None).await {
+                Ok(answer) => answer,
+                Err(Silence::Declined) => return ClarifyOutcome::Cancelled,
+                Err(_) if responses.is_empty() => return ClarifyOutcome::Undelivered,
+                Err(_) => return ClarifyOutcome::Cancelled,
             };
             let answer = answer.trim().to_string();
             responses.push(if answer.is_empty() {
@@ -448,8 +478,8 @@ impl UserBridge for CoreBridge {
             .ask(session_id, ask, request.asker, Some(APPROVAL_TIMEOUT));
         match asked.await {
             Ok(answer) => choice(Some(&answer)),
-            // No front end to ask (or the card was dropped): deny.
-            Err(Silence::NotShown | Silence::Dropped) => ApprovalChoice::Deny,
+            // No front end to ask (or the card was dropped), or declined: deny.
+            Err(Silence::NotShown | Silence::Dropped | Silence::Declined) => ApprovalChoice::Deny,
             Err(Silence::TimedOut) => ApprovalChoice::TimedOut,
         }
     }
@@ -465,7 +495,7 @@ impl UserBridge for CoreBridge {
                 Ok(None) | Err(_) => ModelsOutcome::Declined,
             },
             Err(Silence::NotShown) => ModelsOutcome::NotAsked,
-            Err(Silence::Dropped | Silence::TimedOut) => ModelsOutcome::Stopped,
+            Err(Silence::Dropped | Silence::Declined | Silence::TimedOut) => ModelsOutcome::Stopped,
         }
     }
 
@@ -731,6 +761,92 @@ mod tests {
         assert!(bridge.questions.answer(&open[0].prompt_id, "once".into()));
         assert!(matches!(first.await.unwrap(), ApprovalChoice::Once));
         assert!(!bridge.questions.is_waiting("s1"));
+    }
+
+    /// CP12.2: one request drawn in two places, answered in both at the same moment: one answer is
+    /// taken, the other finds nothing, and the card closes once.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn of_two_answers_at_the_same_moment_one_counts() {
+        let (bridge, page) = bridge(vec!["s1"]);
+        for _ in 0..50 {
+            let asking = asked(&bridge, "rm -rf b").await;
+            let id = line(&bridge)[0].1.clone();
+            shown(&page);
+            let start = Arc::new(std::sync::Barrier::new(2));
+            let answers = ["once", "deny"].map(|answer| {
+                let (bridge, id, start) = (bridge.clone(), id.clone(), start.clone());
+                std::thread::spawn(move || {
+                    start.wait();
+                    bridge.questions.answer(&id, answer.into())
+                })
+            });
+            let [once, deny] = answers.map(|answer| answer.join().unwrap());
+            assert!(once != deny, "one of them");
+            let expected = if once { ApprovalChoice::Once } else { ApprovalChoice::Deny };
+            assert_eq!(asking.await.unwrap(), expected);
+            let settled = shown(&page);
+            assert!(matches!(settled.as_slice(), [CoreEvent::Settled { .. }]), "{settled:?}");
+        }
+    }
+
+    /// CP12.2: a message instead of an answer turns down what its own subagent asks, whatever other
+    /// ids come with it, and a call's later questions are not asked.
+    #[tokio::test]
+    async fn a_decline_closes_the_requests_of_its_own_subagent_only() {
+        let (bridge, _page) = bridge(vec!["s1", "s2"]);
+        let asker = |id: &str| Asker {
+            id: id.into(),
+            call: Some("d1".into()),
+            index: 0,
+            of: 2,
+            title: "g".into(),
+            background: false,
+        };
+        let approval = |session: &'static str, asker: Option<Asker>| {
+            let bridge = bridge.clone();
+            let request = CommandApproval {
+                command: "x".into(),
+                description: "y".into(),
+                once_only: false,
+                asker,
+            };
+            tokio::spawn(async move { bridge.approve_command(session, request).await })
+        };
+        let own = approval("s1", Some(asker("sa-0")));
+        let others = [
+            approval("s1", Some(asker("sa-1"))),
+            approval("s1", None),
+            approval("s2", Some(asker("sa-0"))),
+        ];
+        let question = |text: &str| athena_tools::ClarifyQuestion {
+            question: text.into(),
+            choices: vec![],
+            multi_select: false,
+        };
+        let clarify = {
+            let request = ClarifyRequest {
+                questions: vec![question("One?"), question("Two?")],
+                asker: Some(asker("sa-0")),
+            };
+            let bridge = bridge.clone();
+            tokio::spawn(async move { bridge.clarify("s1", request).await })
+        };
+        let questions = &bridge.questions;
+        while questions.open("s1").len() + questions.open("s2").len() < 5 {
+            tokio::task::yield_now().await;
+        }
+        let mut ids: Vec<String> = ["s1", "s2"]
+            .iter()
+            .flat_map(|session| questions.open(session))
+            .map(|question| question.prompt_id)
+            .collect();
+        ids.push("gone".into());
+        questions.decline("s1", "sa-0", &ids);
+        assert_eq!(own.await.unwrap(), ApprovalChoice::Deny);
+        assert!(matches!(clarify.await.unwrap(), ClarifyOutcome::Cancelled));
+        assert_eq!((questions.open("s1").len(), questions.open("s2").len()), (2, 1));
+        assert!(others.iter().all(|other| !other.is_finished()));
+        others.iter().for_each(|other| other.abort());
     }
 
     /// An approval `name` of `s1`, asked on a task of its own.

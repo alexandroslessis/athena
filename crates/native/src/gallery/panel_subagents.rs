@@ -1,16 +1,19 @@
 //! The Subagents tab's stories (CP12.1), the right panel as the app draws it, over the threads of
 //! the conversation's own subagent stories (`thread.rs`): `panel-subagents`, the list with three at
 //! work, with two that wait for the user, with one each way a subagent can end, and with the pointer
-//! on a row (its Stop) and the keyboard on the Stop of another; `panel-subagent`, one of them in its place, in every state; and
-//! `panel-subagents-narrow`, both at the panel's narrowest. References: `subagents-*.png`.
+//! on a row (its Stop) and the keyboard on the Stop of another; `panel-subagent`, one of them in its
+//! place, in every state, with its composer, what it asks and, once it has ended, its bar (CP12.2);
+//! and `panel-subagents-narrow`, both at the panel's narrowest. References: `subagents-*.png`.
 
+use athena_core::CoreEvent;
+use athena_core::delegation::Step;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, Styled as _, Window, div, px,
 };
 use serde_json::json;
 
-use super::thread::subagents_model;
+use super::thread::{subagent_call, subagent_steps_from, subagents_model};
 use super::{Interaction, State, Story, Themes};
 use crate::{
     design::{Panel, panel::Edge},
@@ -60,6 +63,18 @@ fn old_history() -> Vec<HistoryItem> {
     }]
 }
 
+/// The subagent of the thread "one", as it asks.
+fn asker() -> athena_core::Asker {
+    athena_core::Asker {
+        id: "sa-0".into(),
+        call: Some("d".into()),
+        index: 0,
+        of: 1,
+        title: "Read the parser".into(),
+        background: false,
+    }
+}
+
 /// The panel of story state `name`: which thread it is over, and which subagent is shown.
 fn make(name: &str, window: &mut Window, cx: &mut App) -> Entity<RightPanel> {
     let (thread, shown) = match name {
@@ -68,9 +83,10 @@ fn make(name: &str, window: &mut Window, cx: &mut App) -> Entity<RightPanel> {
         "ended" => ("ended", None),
         "running" | "task" => ("live", Some(1)),
         "started" => ("live", Some(2)),
-        "asking" => ("waiting", Some(1)),
+        "asking" | "redirect" => ("waiting", Some(1)),
+        "question" | "edit" => ("one", Some(0)),
         "done" => ("ended", Some(0)),
-        "failed" => ("ended", Some(1)),
+        "failed" | "unsent" => ("ended", Some(1)),
         "stopped" => ("ended", Some(2)),
         "message" => ("one", Some(0)),
         _ => ("old", Some(0)),
@@ -87,8 +103,42 @@ fn make(name: &str, window: &mut Window, cx: &mut App) -> Entity<RightPanel> {
         model.update(cx, |model, cx| match name {
             "task" => model.toggle_task(id, cx),
             "message" => {
-                model.open_message(id, window, cx);
-                model.show_sent(id, "Look in src/net too", cx);
+                let read = Step::Said { text: "Look at who calls it too".into() };
+                model.on_event_at(&subagent_steps_from(4, 0, 2, vec![read]), NOW_MS, cx);
+                model.message_sent(id, "And in src/net, where the socket is read", cx);
+            }
+            "question" => {
+                let question = CoreEvent::ClarifyRequested {
+                    session_id: "rec".into(),
+                    prompt_id: "q".into(),
+                    question: "The tests expect two frames here. Which one is right?".into(),
+                    choices: vec![
+                        "The tests: the parser drops the second".into(),
+                        "The parser: the tests are out of date".into(),
+                    ],
+                    multi_select: false,
+                    asker: Some(asker()),
+                };
+                model.on_event_at(&question, NOW_MS, cx);
+            }
+            "edit" => {
+                let write = subagent_call(
+                    "w",
+                    "write_file",
+                    json!({"path": "src/net/reader.rs",
+                        "content": "pub fn read(from: &mut Socket) -> Frame {\n    frame(from)\n}\n"}),
+                    None,
+                );
+                model.on_event_at(&subagent_steps_from(4, 0, 2, vec![write]), NOW_MS, cx);
+                let approval = CoreEvent::ApprovalRequested {
+                    session_id: "rec".into(),
+                    prompt_id: "e".into(),
+                    command: "write_file src/net/reader.rs".into(),
+                    description: "edit a file".into(),
+                    choices: vec!["once", "session", "always", "deny"],
+                    asker: Some(asker()),
+                };
+                model.on_event_at(&approval, NOW_MS, cx);
             }
             _ => {}
         });
@@ -110,6 +160,14 @@ fn make(name: &str, window: &mut Window, cx: &mut App) -> Entity<RightPanel> {
                     delegation: None,
                 };
                 panel.open_subagent(&open, cx);
+                let draft = match name {
+                    "redirect" => Some("Do not run them all: only the ones of the parser"),
+                    "unsent" => Some("Try the other model, and look at who calls frame() too"),
+                    _ => None,
+                };
+                if let (Some(id), Some(draft)) = (first, draft) {
+                    panel.subagents().clone().update(cx, |tab, cx| tab.keep_draft(id, draft, cx));
+                }
             }
             None => panel.show_tab(Tab::Subagents, cx),
         }
@@ -175,7 +233,11 @@ pub static PANEL_SUBAGENT: Story = Story {
         at_rest("task"),
         at_rest("started"),
         at_rest("asking"),
+        at_rest("redirect"),
+        at_rest("question"),
+        at_rest("edit"),
         at_rest("message"),
+        at_rest("unsent"),
         at_rest("done"),
         at_rest("failed"),
         at_rest("stopped"),
@@ -193,7 +255,10 @@ pub static PANEL_SUBAGENTS_NARROW: Story = Story {
         at_rest("waiting"),
         at_rest("ended"),
         at_rest("asking"),
+        at_rest("question"),
+        at_rest("edit"),
         at_rest("failed"),
+        at_rest("unsent"),
         at_rest("message"),
     ],
     render: narrow_cell,

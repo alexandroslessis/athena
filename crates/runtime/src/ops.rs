@@ -97,6 +97,23 @@ pub struct TurnState {
     pub retry_now: Arc<athena_agent::retry::RetryNow>,
 }
 
+impl TurnState {
+    /// The run goes on with another message of the user's: what is counted per message starts
+    /// again, as it does in a thread's next turn.
+    pub(crate) fn next_message(&mut self) {
+        *self = TurnState {
+            validated: std::mem::take(&mut self.validated),
+            pending_steer: self.pending_steer.take(),
+            compacted_at: self.compacted_at,
+            calls: std::mem::take(&mut self.calls),
+            call_count: self.call_count,
+            steers: std::mem::take(&mut self.steers),
+            retry_now: self.retry_now.clone(),
+            ..TurnState::default()
+        };
+    }
+}
+
 pub type SharedTurnState = Arc<Mutex<TurnState>>;
 
 // ---- helpers ------------------------------------------------------------------------------------

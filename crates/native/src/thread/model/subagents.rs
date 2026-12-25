@@ -2,8 +2,9 @@
 //! [`crate::thread::delegations`]): the core's events find theirs by the call they name, one opened
 //! later reads its log, and Stop and a message go to the core.
 //!
-//! One that waits for the user says so and leads to the composer's drawer, where the question is
-//! ([`ThreadEvent::ShowAsk`], CP11.22).
+//! One that waits for the user says so. What it asks ([`ThreadModel::child_requests`]) is drawn above
+//! the thread's composer and, since CP12.2, above its own in the right panel
+//! (`composer/model/child.rs`), which also sends it the user's messages.
 //!
 //! **The cost.** A subagent's steps come in batches, about ten a second each. A batch adds to its
 //! log; only for the subagent whose timeline is on screen are rows brought up to date, and only
@@ -26,26 +27,21 @@ use std::sync::atomic::Ordering;
 
 use athena_core::Asker;
 use athena_core::delegation::{BackgroundChild, Step, SubagentSteps};
-use gpui_kit::{
-    AppContext as _, Context, Window,
-    component::input::{InputEvent, InputState},
-};
+use gpui_kit::{AppContext as _, Context};
 use serde_json::Value;
 
 use super::{RowKind, ThreadEvent, ThreadModel, ThreadPhase};
+use crate::thread::composer::ask::Request;
 use crate::thread::data::HistoryItem;
 use crate::thread::delegations::{Activity, Child, ChildId, Stored, Subagents};
 use crate::thread::retry::RequestRetry;
-use crate::thread::subagent::{ChildKind, ChildRun, Known, MessageField, Next};
+use crate::thread::subagent::{ChildKind, ChildRun, Known, Next};
 use crate::thread::tools::{Detail, Status, SubTool, Subtask, ToolCard};
 use crate::thread::work::ToolEntry;
 
 /// The row a call in a subagent's timeline is in, for what a card asks of the thread by its row
 /// (open it, copy it): it is in none of the conversation's.
 pub const SUBAGENT_ROW: u64 = u64::MAX;
-
-/// In the field a message to a subagent is written in: short enough for the panel's narrowest.
-pub const MESSAGE_HINT: &str = "Read at its next step";
 
 /// Whether `entry` is a delegation none of whose subagents is known yet.
 pub(super) fn has_none_yet(entry: &ToolEntry) -> bool {
@@ -101,7 +97,7 @@ impl ThreadModel {
 
     /// What they are at, for the tab's dot.
     pub fn subagents_activity(&self) -> Option<Activity> {
-        self.subagents.activity(|call, task| self.asks_of(call, task).is_some())
+        self.subagents.activity(|call, task| self.asks_of(call, task))
     }
 
     /// Changes subagent `id`; what `f` says, `None` when there is no such subagent.
@@ -220,17 +216,17 @@ impl ThreadModel {
         let idle = self.live.is_none() && self.phase == ThreadPhase::Ready;
         let ids: Vec<ChildId> = self.subagents.newest().map(|(id, ..)| id).collect();
         for id in ids {
-            self.with_run(id, cx, |task, run, _, cx| {
+            self.with_run(id, cx, |task, run, _, _| {
                 // Its turn is over, and with it a subagent that is not in the background; the end
                 // of both was missed. Its log says how far it came.
                 if idle && task.status == Status::Running && !task.background {
                     task.stop();
-                    run.end(task, now_ms, cx);
+                    run.end(task, now_ms);
                     run.read_again();
                 }
                 // Its end was missed.
                 if run.known() == Known::Whole && run.log.is_running() {
-                    run.end(task, now_ms, cx);
+                    run.end(task, now_ms);
                 }
             });
         }
@@ -268,8 +264,8 @@ impl ThreadModel {
             call.resultless = now.resultless;
         }
         for task in 0..count {
-            self.with_run(ChildId { call, task }, cx, |task, run, _, cx| {
-                run.end(task, now_ms, cx);
+            self.with_run(ChildId { call, task }, cx, |task, run, _, _| {
+                run.end(task, now_ms);
             });
         }
         self.fit_open(cx);
@@ -380,7 +376,7 @@ impl ThreadModel {
                     if let Some(count) = count {
                         task.count = count as usize;
                     }
-                    run.end(task, now_ms, cx);
+                    run.end(task, now_ms);
                     if open {
                         run.fit(task, key, cx);
                     }
@@ -445,7 +441,7 @@ impl ThreadModel {
             _ => {}
         }
         // The composer's drawer may wait for the edit it asks about.
-        if next == Some(Next::Draw) && self.asks_of(&steps.call, steps.index).is_some() {
+        if next == Some(Next::Draw) && self.asks_of(&steps.call, steps.index) {
             cx.notify();
         }
     }
@@ -537,31 +533,43 @@ impl ThreadModel {
 
     // --- what a subagent asks the user (CP11.22) ----------------------------------------------
 
-    /// The request that subagent `task` of the call `call` waits on (its oldest).
-    pub fn asks_of(&self, call: &str, task: usize) -> Option<&str> {
-        self.waiting.iter().find_map(|(prompt, asker)| {
-            let asker = asker.as_ref()?;
-            (asker.call.as_deref() == Some(call) && asker.index == task).then_some(prompt.as_str())
+    /// Whether subagent `task` of the call `call` waits for the user.
+    pub fn asks_of(&self, call: &str, task: usize) -> bool {
+        self.waiting.iter().any(|request| {
+            let asker = request.asker.as_ref();
+            asker.is_some_and(|a| a.call.as_deref() == Some(call) && a.index == task)
         })
     }
 
     /// Whether the subagent `id` waits for the user.
     pub fn child_asks(&self, id: ChildId) -> bool {
-        self.request_of(id).is_some()
-    }
-
-    fn request_of(&self, id: ChildId) -> Option<&str> {
-        let call = self.subagents.call(id.call)?;
         // An ended one waits for nothing, and another call may have had its id.
-        let running = call.children.get(id.task)?.task.status == Status::Running;
-        self.asks_of(&call.call, id.task).filter(|_| running)
+        let running = |child: &Child| child.task.status == Status::Running;
+        self.subagents.get(id).is_some_and(running)
+            && self.subagents.call(id.call).is_some_and(|call| self.asks_of(&call.call, id.task))
     }
 
-    /// "Waiting for you" was clicked: the drawer goes to its request.
-    pub fn show_ask(&mut self, id: ChildId, cx: &mut Context<Self>) {
-        if let Some(prompt) = self.request_of(id).map(str::to_string) {
-            cx.emit(ThreadEvent::ShowAsk(prompt));
-        }
+    /// The requests of the subagent `id`, and of no other, oldest first: they name it by the core's
+    /// own id, which no two subagents share.
+    pub fn child_requests(&self, id: ChildId) -> Vec<Request> {
+        let Some(subagent) = self.running_child(id) else {
+            return Vec::new();
+        };
+        let its = |r: &&Request| r.asker.as_ref().is_some_and(|asker| asker.id == subagent);
+        self.waiting.iter().filter(its).cloned().collect()
+    }
+
+    /// The core's id of the subagent `id` while it runs: what a message to it goes to.
+    pub fn running_child(&self, id: ChildId) -> Option<&str> {
+        let task = &self.subagents.get(id)?.task;
+        task.id.as_deref().filter(|_| task.status == Status::Running)
+    }
+
+    /// The core's id of the subagent `id`, also of one that has ended: from its log then.
+    pub fn child_name(&self, id: ChildId) -> Option<&str> {
+        let child = self.subagents.get(id)?;
+        let kept = Some(child.run.log.id.as_str()).filter(|id| !id.is_empty());
+        child.task.id.as_deref().or(kept)
     }
 
     /// The edit (`write_file`, `patch` of `path`) that the subagent `asker` waits to make, as its
@@ -767,126 +775,24 @@ impl ThreadModel {
         .detach();
     }
 
-    /// Opens the field that gives the subagent a message, with the keyboard in it.
-    pub fn open_message(&mut self, id: ChildId, window: &mut Window, cx: &mut Context<Self>) {
-        let input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .context_menu(false)
-                .placeholder(MESSAGE_HINT)
-        });
-        let subscription =
-            cx.subscribe_in(&input, window, move |this, _, event: &InputEvent, window, cx| {
-                if let InputEvent::PressEnter { .. } = event {
-                    this.send_message(id, window, cx);
-                }
-            });
-        self.with_run(id, cx, |_, run, _, cx| {
-            let field = run.message.get_or_insert(MessageField {
-                input,
-                _subscription: subscription,
-            });
-            field.input.update(cx, |input, cx| input.focus(window, cx));
-        });
-        self.pane_changed(cx);
-    }
-
-    /// Puts `text` in the field ([`crate::dev_send`]).
-    pub fn write_message(
-        &mut self,
-        id: ChildId,
-        text: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.with_run(id, cx, |_, run, _, cx| {
-            if let Some(field) = &run.message {
-                field.input.update(cx, |input, cx| input.set_value(text, window, cx));
-            }
-        });
-    }
-
-    /// A message on its way, for the gallery.
-    pub fn show_sent(&mut self, id: ChildId, text: &str, cx: &mut Context<Self>) {
-        self.with_run(id, cx, |_, run, _, _| run.sent.push(text.to_string().into()));
-        self.pane_changed(cx);
-    }
-
-    /// Closes the field; what was written in it goes.
-    pub fn close_message(&mut self, id: ChildId, cx: &mut Context<Self>) {
+    /// The user's message to the subagent is on its way: it shows at the end of the timeline until
+    /// the subagent's log has it.
+    pub fn message_sent(&mut self, id: ChildId, text: &str, cx: &mut Context<Self>) {
         self.with_run(id, cx, |_, run, _, _| {
-            run.message = None;
-            run.not_taken = false;
+            run.sent.push(text.to_string().into());
+            // The writer sees it go, wherever the timeline was scrolled to.
+            run.away.store(false, Ordering::Relaxed);
         });
         self.pane_changed(cx);
     }
 
-    /// Sends the field's text to the subagent. Taken, it shows as waiting until the subagent reads
-    /// it; not taken, the text stays in the field.
-    pub fn send_message(&mut self, child: ChildId, window: &mut Window, cx: &mut Context<Self>) {
-        let message = self.with_run(child, cx, |task, run, _, cx| {
-            let field = run.message.as_ref()?;
-            let text = field.input.read(cx).value().trim().to_string();
-            if text.is_empty() || task.status != Status::Running {
-                return None;
+    /// The subagent did not get it: it had ended.
+    pub fn message_refused(&mut self, id: ChildId, text: &str, cx: &mut Context<Self>) {
+        self.with_run(id, cx, |_, run, _, _| {
+            if let Some(at) = run.sent.iter().rposition(|sent| sent.as_ref() == text) {
+                run.sent.remove(at);
             }
-            let id = task.id.clone()?;
-            field.input.update(cx, |input, cx| {
-                input.set_value("", window, cx);
-                // The Send button had it.
-                input.focus(window, cx);
-            });
-            run.sent.push(text.clone().into());
-            run.not_taken = false;
-            Some((id, text))
         });
-        let Some(Some((id, text))) = message else {
-            return;
-        };
         self.pane_changed(cx);
-        let (backend, session) = (self.backend.clone(), self.session.clone());
-        cx.spawn_in(window, async move |this, cx| {
-            let sent = text.clone();
-            let taken = cx
-                .background_spawn(async move { backend.message_subagent(&session, &id, &sent) })
-                .await;
-            if taken {
-                return;
-            }
-            let _ = this.update_in(cx, |this, window, cx| {
-                let back = this.with_run(child, cx, |_, run, _, cx| {
-                    run.sent.retain(|sent| sent.as_ref() != text);
-                    let Some(field) = &run.message else {
-                        return false;
-                    };
-                    run.not_taken = true;
-                    field.input.update(cx, |input, cx| {
-                        if input.value().is_empty() {
-                            input.set_value(&text, window, cx);
-                        }
-                    });
-                    true
-                });
-                match back {
-                    Some(true) => this.pane_changed(cx),
-                    // The field went with the subagent's end.
-                    _ => {
-                        this.push(
-                            RowKind::Notice {
-                                error: true,
-                                text: format!(
-                                    "The subagent had ended and did not get your message: {text}"
-                                )
-                                .into(),
-                                compaction: false,
-                            },
-                            None,
-                            cx,
-                        );
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
     }
 }

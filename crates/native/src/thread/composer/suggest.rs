@@ -93,6 +93,10 @@ impl ComposerView {
     /// Reads where the caret is and asks what that calls for: the `@` entries of the word before
     /// it, the commands, or nothing.
     pub(super) fn sync_trigger(&mut self, cx: &mut Context<Self>) {
+        // A subagent takes text: `/` and `@` are letters there.
+        if self.of_child {
+            return;
+        }
         let (text, cursor) = {
             let input = self.input.read(cx);
             (input.value().to_string(), input.cursor())
@@ -225,7 +229,7 @@ impl ComposerView {
     pub fn ghost_hint(&self, cx: &App) -> Option<String> {
         let input = self.input.read(cx);
         // Most drafts are no command: nothing is looked up for them.
-        if !input.value().starts_with('/') {
+        if self.of_child || !input.value().starts_with('/') {
             return None;
         }
         mention::pending_hint(&input.value(), &self.model.read(cx).commands())

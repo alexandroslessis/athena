@@ -27,8 +27,14 @@
 //! **The models of subagents about to start** (CP11.23): [`super::models`].
 //!
 //! While a request waits the composer's input stays usable: a message typed and sent is queued
-//! behind the waiting turn as always (t3code turns the composer into "decline and redirect";
-//! the core has no such operation).
+//! behind the waiting turn as always.
+//!
+//! **In the right panel** (CP12.2, [`super::child`]) a subagent's requests are drawn by this same
+//! panel, above its own composer, for as long as they wait above the thread's: the same prompt ids,
+//! so an answer in either place is the answer, and closes both. There a message declines them
+//! instead of waiting (t3code's "decline and redirect"); the line that names the subagent is left
+//! out, and the buttons do without their keys' names, which its narrowest has no room for (the keys
+//! work, and the tooltips have them).
 //!
 //! t3code: `components/chat/ComposerBanner.tsx` (the attached drawer, its warning tint:
 //! `--chat-composer-attached-outline` at `warning` 28%, tint 8%), `ComposerPendingApprovalActions.tsx`
@@ -85,6 +91,8 @@ pub const BODY_MAX: f32 = 384.;
 /// What the answer field says when there are choices, and when there are none (t3code's words).
 pub const FIELD_HINT: &str = "Type your own answer, or leave this blank to use the selected option";
 pub const FIELD_ONLY: &str = "Type your answer";
+/// The first in the right panel, which is too narrow for all of it.
+pub const FIELD_HINT_SHORT: &str = "Or type your own answer";
 /// What the composer's input says while the agent waits: a message sent now is queued.
 pub const ASKED_HINT: &str = "Answer above, or type a message to queue";
 /// How long after a request appears its keys answer nothing (review, CP5.3): a key that was on
@@ -159,6 +167,7 @@ impl ComposerView {
             div()
                 .id("ask-panel")
                 .w_full()
+                .when(self.of_child, |d| d.flex().flex_col().min_h_0())
                 .px(px(INSET))
                 // Its bottom edge goes under the card, whose rounded top corners show it.
                 .mb(px(-OVERLAP))
@@ -194,6 +203,8 @@ impl ComposerView {
                         .flex()
                         .flex_col()
                         .w_full()
+                        // In a low window it scrolls; the pane's card and its header stay.
+                        .when(self.of_child, |d| d.min_h_0().overflow_y_scroll())
                         .pb(px(OVERLAP))
                         .rounded_t(radius::XL2)
                         .border_1()
@@ -261,7 +272,8 @@ impl ComposerView {
 
     /// Whose request it is, when a subagent asks: "Subagent 2 · its goal wants to run this".
     fn asker_line(&self, request: &Request, palette: &Palette) -> Option<AnyElement> {
-        let asker = request.asker.as_ref()?;
+        // In the subagent's own pane that is said already.
+        let asker = request.asker.as_ref().filter(|_| !self.of_child)?;
         let (who, title, wants) = (asker.who(), asker.short_title(), request.wants());
         let whole = format!("{} {wants}", asker.label());
         Some(
@@ -321,7 +333,9 @@ impl ComposerView {
         let (_, escaped) = visible(shown_text);
         // The command, the diff and the reason can be selected and copied (CP8.6); Ctrl+C is the
         // panel's while a selection is here.
-        let block = crate::select::Block::new(format!("ask:{}", request.prompt_id))
+        // The same request may be on screen twice, each with a selection of its own.
+        let place = if self.of_child { "ask-in-pane" } else { "ask" };
+        let block = crate::select::Block::new(format!("{place}:{}", request.prompt_id))
             .home(Some(self.ask_focus.clone()))
             .build(cx);
         let warning = match (escaped, non_ascii(shown_text)) {
@@ -339,7 +353,7 @@ impl ComposerView {
                         .id("approval-command")
                         .mx(px(16.))
                         .mt(px(8.))
-                        .max_h(px(COMMAND_MAX))
+                        .max_h(px(self.tallest_command()))
                         .overflow_y_scroll()
                         .px(px(8.))
                         .py(px(6.))
@@ -552,7 +566,7 @@ impl ComposerView {
             Button::new(ElementId::Name(format!("approval-{}", choice.id()).into()), choice.label())
                 .variant(variant)
                 .size(Size::Sm)
-                .hint(hint)
+                .when(!self.of_child, |button| button.hint(hint))
                 .selected(highlighted == Some(choice) && choice != Choice::Once)
                 .disabled(responding)
                 .tooltip(format!("{}  ({number})", choice.hint()))
@@ -914,7 +928,7 @@ impl ComposerView {
                     .id("ask-body")
                     .flex()
                     .flex_col()
-                    .max_h(px(BODY_MAX))
+                    .max_h(px(self.tallest_question()))
                     .overflow_y_scroll()
                     // Its children: the question, a row for each choice, the field
                     // (`Self::ask_key` keeps the highlighted one in sight).
@@ -954,24 +968,6 @@ impl ComposerView {
     /// click of a double click would answer another subagent's request).
     pub(super) fn takes(&self, prompt_id: &str, cx: &Context<Self>) -> bool {
         self.ask_for.as_deref() == Some(prompt_id) && !(self.ask_replaced && self.fresh(cx))
-    }
-
-    /// Goes to the request `prompt_id` (its subagent's "Waiting for you" was clicked): it is shown
-    /// before the others and has the keyboard. An answer that is being given is not taken away:
-    /// then the panel only gets the keyboard. (Models picked for subagents are kept by their
-    /// request.)
-    pub(super) fn show_ask(&mut self, prompt_id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let answering = !self.answer_input.read(cx).value().trim().is_empty()
-            || !self.nav.picked.is_empty()
-            || self.nav.confirm_always
-            || self.menu.is_some_and(super::view::Menu::of_child);
-        if !answering {
-            self.model.update(cx, |m, cx| m.bring_ask(prompt_id, cx));
-        }
-        self.sync_ask(window, cx);
-        if self.ask_for.is_some() {
-            window.focus(&self.ask_focus, cx);
-        }
     }
 
     /// A key pressed with the panel focused. True when it was the panel's.
@@ -1139,16 +1135,23 @@ impl ComposerView {
         self.answer_input
             .update(cx, |input, cx| input.set_value("", window, cx));
         // What the input and the field say.
-        let (field, input_hint) = match current.as_ref().map(|r| &r.ask) {
-            Some(Ask::Clarify(q)) if q.choices.is_empty() => (FIELD_ONLY, ASKED_HINT),
-            Some(Ask::Clarify(_)) => (FIELD_HINT, ASKED_HINT),
-            Some(Ask::Approval(_) | Ask::Models(_)) => (FIELD_HINT, ASKED_HINT),
-            None => (FIELD_HINT, super::view::PLACEHOLDER),
+        let field = match current.as_ref().map(|r| &r.ask) {
+            Some(Ask::Clarify(q)) if q.choices.is_empty() => FIELD_ONLY,
+            _ if self.of_child => FIELD_HINT_SHORT,
+            _ => FIELD_HINT,
+        };
+        let input_hint = match (self.of_child, current.is_some()) {
+            (false, true) => ASKED_HINT,
+            (false, false) => super::view::PLACEHOLDER,
+            (true, true) => super::child::REDIRECT_HINT,
+            (true, false) => super::child::PLACEHOLDER,
         };
         self.answer_input
             .update(cx, |input, cx| input.set_placeholder(field, window, cx));
-        self.input
-            .update(cx, |input, cx| input.set_placeholder(input_hint, window, cx));
+        if !self.of_child {
+            self.input
+                .update(cx, |input, cx| input.set_placeholder(input_hint, window, cx));
+        }
         self.input_hint = input_hint;
         match current {
             Some(request) => {
@@ -1161,7 +1164,8 @@ impl ComposerView {
                 let ours = input_has_it
                     || self.ask_focus.contains_focused(window, cx)
                     || self.answer_input.read(cx).focus_handle(cx).is_focused(window)
-                    || window.focused(cx).is_none();
+                    // The thread's composer is where the keyboard is when nothing else has it.
+                    || (!self.of_child && window.focused(cx).is_none());
                 if !typing && ours {
                     match &request.ask {
                         Ask::Clarify(q) if q.choices.is_empty() && !cut_off => self

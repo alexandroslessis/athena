@@ -1778,7 +1778,17 @@ fn subagent_event(phase: &'static str, index: usize, extra: serde_json::Value) -
 }
 
 fn subagent_steps(index: usize, seq: u64, steps: Vec<Step>) -> CoreEvent {
-    let changes = steps.into_iter().zip(0..).map(|(step, n)| (n, Change::Open(step))).collect();
+    subagent_steps_from(0, index, seq, steps)
+}
+
+/// [`subagent_steps`] after the `first` ones before them.
+pub(super) fn subagent_steps_from(
+    first: u64,
+    index: usize,
+    seq: u64,
+    steps: Vec<Step>,
+) -> CoreEvent {
+    let changes = steps.into_iter().zip(first..).map(|(step, n)| (n, Change::Open(step))).collect();
     CoreEvent::SubagentSteps {
         session_id: "rec".into(),
         steps: Arc::new(SubagentSteps {
@@ -1791,7 +1801,7 @@ fn subagent_steps(index: usize, seq: u64, steps: Vec<Step>) -> CoreEvent {
     }
 }
 
-fn subagent_call(id: &str, name: &str, args: serde_json::Value, result: Option<&str>) -> Step {
+pub(super) fn subagent_call(id: &str, name: &str, args: serde_json::Value, result: Option<&str>) -> Step {
     Step::Tool(ToolStep {
         call: id.into(),
         name: name.into(),

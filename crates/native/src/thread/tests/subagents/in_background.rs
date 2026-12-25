@@ -198,7 +198,7 @@ fn an_end_during_the_reading_of_the_log_is_not_lost() {
     (task.background, task.status) = (true, Status::Done);
     assert!(run.want() && run.listens(&task));
     task.end("failed");
-    rig.model(|_, cx| run.end(&task, NOW_MS, cx));
+    run.end(&task, NOW_MS);
     let log = SubagentLog {
         state: SubagentState::Running,
         ended_ms: None,

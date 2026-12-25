@@ -983,15 +983,26 @@ mod tests {
                     .apart("subagent-title", "subagent-state")
                     .apart("subagent-header", "subagent-area")
                     .inside("subagent-area", "panel-frame");
-                let runs = ["running", "task", "started", "asking", "message"].contains(&state.name);
+                let ended = ["done", "failed", "stopped", "old", "unsent"].contains(&state.name);
+                let runs = !ended;
                 assert_eq!(layout.get("subagent-stop").is_ok(), runs, "{}", state.name);
-                assert_eq!(layout.get("subagent-foot").is_ok(), runs, "{}", state.name);
+                assert_eq!(layout.get("subagent-composer").is_ok(), runs, "{}", state.name);
+                assert_eq!(layout.get("subagent-bar").is_ok(), ended, "{}", state.name);
                 if runs {
                     check
                         .inside("subagent-stop", "subagent-header")
                         .apart("subagent-state", "subagent-stop")
-                        .apart("subagent-area", "subagent-foot")
-                        .inside("subagent-foot", "panel-frame");
+                        .apart("subagent-area", "subagent-composer-area")
+                        .inside("subagent-composer-area", "panel-frame")
+                        .inside("subagent-input", "subagent-composer")
+                        .inside("subagent-composer-footer", "subagent-composer")
+                        .inside("subagent-runs-on", "subagent-composer-footer");
+                } else {
+                    // As wide as the composer, and level with the timeline's text.
+                    let (bar, area) = (layout.bounds("subagent-bar"), layout.bounds("subagent-area"));
+                    assert_eq!(bar.left(), area.left() + gpui_kit::px(12.));
+                    assert_eq!(bar.right(), area.right() - gpui_kit::px(12.));
+                    check.inside("subagent-bar-status", "subagent-bar").inside("subagent-bar", "panel-frame");
                 }
                 // The task as wide as a message, folded or not.
                 if state.name == "task" {
@@ -1001,10 +1012,10 @@ mod tests {
                     check.inside("subagent-task", "subagent-area");
                 }
                 if state.name == "message" {
-                    check
-                        .inside("subagent-field", "subagent-foot")
-                        .inside("subagent-send", "subagent-foot")
-                        .apart("subagent-field", "subagent-send");
+                    check.inside("subagent-sent:0", "subagent-area");
+                }
+                if ["asking", "redirect", "question", "edit"].contains(&state.name) {
+                    check.inside("ask-panel", "subagent-composer-area");
                 }
             });
         }

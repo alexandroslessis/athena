@@ -50,16 +50,20 @@ OpenAI-compatible endpoint (a local server such as Ollama, LM Studio or llama.cp
   why it failed, tools used and time. A click opens it in the right panel's **Subagents** tab (there in
   a thread that has had a subagent, with a dot while one runs or waits; also "Show subagents" in the
   command palette): all the thread's subagents, newest first, or one of them at the panel's full
-  height, its task, its model and effort, and its own timeline live, its words, thinking and tool
-  cards with their output, following its end, with **Message** (it reads it after its next tool
-  results) and **Stop** (the others and the turn go on), its answer the last row. A thread remembers
+  height, its task and its own timeline live, its words, thinking and tool
+  cards with their output, following its end, its answer the last row, and **Stop** (the others and
+  the turn go on). Under it is a message box of its own (CP12.2) with its model and effort: Enter
+  sends, the subagent reads it at its next step ("Steer"), and one that comes during its last step
+  makes it go on instead of being lost; a draft is kept for each subagent while the app runs. One
+  that has ended has a line there instead ("Completed in 27s"). A thread remembers
   which it showed while the app runs. The agent gives each subagent a short title (threads started
   since 0.5.13). What each did is kept in the data folder (the newest 200 steps, long tool
   output cut) and deleted with its part of the thread, so a reopened thread shows the same; the
   agent itself is still given the answers only. A subagent's flagged commands, edits and questions
   reach you in the thread's own drawer under its name ("Subagent 2 · its task wants to run this"),
-  one after another when several ask; its line says **Waiting for you**, and in the panel a click on that
-  goes to its request. It follows the thread's mode, also when that changes meanwhile, and what you allow it for
+  one after another when several ask, and above the subagent's own message box in the panel (CP12.2):
+  an answer in either place closes both, and a message there declines what waits and says what to do
+  instead; its line says **Waiting for you**. It follows the thread's mode, also when that changes meanwhile, and what you allow it for
   the session or always is allowed in the thread (CP11.22). Each subagent has its own model and
   effort (CP11.23): a panel above the composer shows them before any starts, filled in with the
   agent's choice or the default, to change (one by one, or "Use for all"), accept (Enter) or refuse

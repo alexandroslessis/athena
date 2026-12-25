@@ -52,6 +52,7 @@ use gpui_kit::{
     component::text::TextViewState,
 };
 
+use super::composer::ask::Request;
 use super::composer::mention::{Typed, clipboard_item};
 use super::scroller::TimelineScroller;
 use super::skill_chip::Drawn;
@@ -79,7 +80,7 @@ mod processes;
 mod subagents;
 
 pub use processes::JobCard;
-pub use subagents::{MESSAGE_HINT, PendingEdit, SUBAGENT_ROW};
+pub use subagents::{PendingEdit, SUBAGENT_ROW};
 
 /// A row's markdown: text from history, or the `TextViewState` a turn streamed into.
 #[derive(Clone)]
@@ -451,11 +452,11 @@ pub struct ThreadModel {
     loading_older: bool,
     page_size: usize,
     live: Option<LiveTurn>,
-    /// The approvals and questions the running turn waits on (their prompt ids, and the subagent
-    /// that asks): meanwhile it produces nothing, so no activity sign is shown and the work clock
+    /// The approvals and questions the running turn waits on, each with the subagent that asks (its
+    /// composer draws them from here, `model/subagents.rs`): meanwhile it produces nothing, so no activity sign is shown and the work clock
     /// stands (CP8.5). A background subagent's hold up no turn and stay when one ends
     /// ([`asks_alone`]).
-    waiting: Vec<(String, Option<Asker>)>,
+    waiting: Vec<Request>,
     /// A turn's start or end arrived since the thread was (re)read: what the backend said before
     /// it about a running turn is old, and a turn whose start was seen is this model's own (the
     /// unfinished calls of the history are an older, stopped turn's; the review found them
@@ -641,9 +642,6 @@ pub enum ThreadEvent {
     /// Another branch was checked out from the thread details, or the files of a turn were put
     /// back: the folder's files changed (the right panel's diff and file tree read again).
     CheckoutChanged,
-    /// "Waiting for you" was clicked to answer a subagent's request (this prompt id): the
-    /// composer's panel goes to it.
-    ShowAsk(String),
     /// Which subagents there are, what the line of one says or what the right panel shows of the
     /// one it is on changed (CP12.1).
     Subagents,
@@ -1836,10 +1834,10 @@ impl ThreadModel {
 
     /// The approvals and questions already open when the model was made (the thread was opened
     /// while its turn waited).
-    pub fn wait_on(&mut self, prompts: Vec<(String, Option<Asker>)>, cx: &mut Context<Self>) {
+    pub fn wait_on(&mut self, requests: Vec<Request>, cx: &mut Context<Self>) {
         let before = self.activity_row();
-        for (prompt, asker) in prompts {
-            self.wait_for(prompt, asker);
+        for request in requests {
+            self.wait_for(request);
         }
         self.sync_wait((self.clock)());
         self.activity_moved(before, cx);
@@ -1847,17 +1845,17 @@ impl ThreadModel {
 
     /// Whether the running turn waits for the user.
     fn turn_waits(&self) -> bool {
-        self.waiting.iter().any(|(_, asker)| !asks_alone(asker))
+        self.waiting.iter().any(|request| !asks_alone(&request.asker))
     }
 
     /// A turn that is over waits for nobody; its background subagents may.
     fn turn_waited(&mut self) {
-        self.waiting.retain(|(_, asker)| asks_alone(asker));
+        self.waiting.retain(|request| asks_alone(&request.asker));
     }
 
-    fn wait_for(&mut self, prompt: String, asker: Option<Asker>) {
-        if !self.waiting.iter().any(|(id, _)| *id == prompt) {
-            self.waiting.push((prompt, asker));
+    fn wait_for(&mut self, request: Request) {
+        if !self.waiting.iter().any(|r| r.prompt_id == request.prompt_id) {
+            self.waiting.push(request);
         }
     }
 
@@ -3119,17 +3117,16 @@ impl ThreadModel {
 
     fn apply_event(&mut self, event: &CoreEvent, now_ms: i64, cx: &mut Context<Self>) {
         match event {
-            CoreEvent::ApprovalRequested { prompt_id, asker, .. }
-            | CoreEvent::ClarifyRequested { prompt_id, asker, .. } => {
-                self.wait_for(prompt_id.clone(), asker.clone());
-                cx.notify();
-            }
-            CoreEvent::ModelsRequested { prompt_id, .. } => {
-                self.wait_for(prompt_id.clone(), None);
+            CoreEvent::ApprovalRequested { .. }
+            | CoreEvent::ClarifyRequested { .. }
+            | CoreEvent::ModelsRequested { .. } => {
+                if let Some(request) = Request::from_event(event) {
+                    self.wait_for(request);
+                }
                 cx.notify();
             }
             CoreEvent::Settled { prompt_id, .. } => {
-                self.waiting.retain(|(id, _)| id != prompt_id);
+                self.waiting.retain(|request| request.prompt_id != *prompt_id);
                 cx.notify();
             }
             // Everything is done; a turn still shown as running missed its end.

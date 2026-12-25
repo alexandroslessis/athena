@@ -1799,6 +1799,21 @@ The editor agent (`crates/acp`, `athena-acp.exe`, [docs/acp/](acp/README.md)):
   asking, the next request takes the answered one's place under the pointer: clicks wait
   `KEY_GUARD` after such a change, as keys do after any. So they do when the panel closed and opened
   again within that time (one subagent, its next command).
+- **Both composers may draw the same request** (CP12.2). Each removes it when it answers it and when `Settled`
+  comes; an answer to one that is gone is no error. Element names are then on the screen twice: a test looks in
+  `composer-area` or `subagent-composer-area` (`wiring_tests/in_pane.rs`), and the thread's composer is the one
+  that says whose request it is.
+- **A subagent's composer never gives the keyboard to the thread's.** When it goes (the subagent ended), the
+  keyboard goes to the panel itself: the words being typed must not land in the thread's message. Its round
+  button counts too: a click puts the keyboard there, and the button is another one after a send.
+- **Kit's `Textarea` has its padding inside its bounds** (10 px at the sides, 8 px above and below, `Size::Medium`): what is
+  drawn over an empty one, such as a hint of several lines, starts there (`the_hint_is_where_the_text_goes`).
+- **A view may be gone when its message is taken.** The panel drops a subagent's composer on the way back, to another
+  subagent or to another thread. Its model lives until the core has answered, and the panel hears it (`message_taken`).
+- **Send first, decline after** (`Core::redirect_subagent`): a child that has just ended refuses the message, and then
+  its requests must not have been declined for nothing.
+- **The turn's Stop drops a joined child's run**: nothing after its last `await` happens. What must be said then (a message it
+  did not read) is said by the relay's own task (`Relay::run`).
 - **A child's log is not the whole change** (`ToolStep::cut`): long arguments are shortened, so the count
   of hidden lines under an approval's diff would be too small. The panel says so (`CUT_DIFF`).
 - **Do not count an approval's time from when it was asked.** Several wait behind each other; the clock is

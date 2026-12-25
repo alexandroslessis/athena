@@ -24,8 +24,7 @@ use athena_core::delegation::{
     Applied, Change, Step, SubagentLog, SubagentState, SubagentSteps, ToolStep,
 };
 use gpui_kit::{
-    AppContext as _, Context, Entity, ScrollHandle, SharedString, Subscription,
-    base::text::TextViewState, component::input::InputState,
+    AppContext as _, Context, Entity, ScrollHandle, SharedString, base::text::TextViewState,
 };
 
 use super::model::ThreadModel;
@@ -54,12 +53,6 @@ pub enum Next {
     Draw,
     /// Read the log (`Backend::subagent_log`), then [`ChildRun::arrived`].
     Read,
-}
-
-/// The text field that gives a running subagent a message.
-pub struct MessageField {
-    pub input: Entity<InputState>,
-    pub(super) _subscription: Subscription,
 }
 
 /// One row of a subagent's timeline.
@@ -194,11 +187,8 @@ pub struct ChildRun {
     /// wheel listener.
     pub away: Arc<AtomicBool>,
     pub scroll: ScrollHandle,
-    pub message: Option<MessageField>,
     /// Messages on their way to it: it reads them after its next tool results.
     pub sent: Vec<SharedString>,
-    /// The last message was not taken: it had ended.
-    pub not_taken: bool,
     /// Stop was asked for.
     pub stopping: bool,
 }
@@ -324,7 +314,7 @@ impl ChildRun {
     }
 
     /// The subagent ended, as its line says it did. Returns whether that is news.
-    pub fn end(&mut self, task: &Subtask, now_ms: i64, cx: &Context<ThreadModel>) -> bool {
+    pub fn end(&mut self, task: &Subtask, now_ms: i64) -> bool {
         let state = state_of(task);
         let known = self.known == Known::Whole;
         if state == SubagentState::Running || (known && !self.log.is_running()) {
@@ -337,15 +327,6 @@ impl ChildRun {
         }
         self.stopping = false;
         self.sent.clear();
-        // What is being written to it is not thrown away.
-        let written = self
-            .message
-            .as_ref()
-            .is_some_and(|field| !field.input.read(cx).value().trim().is_empty());
-        self.not_taken = written;
-        if !written {
-            self.message = None;
-        }
         true
     }
 

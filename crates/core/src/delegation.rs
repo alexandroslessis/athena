@@ -115,8 +115,8 @@ impl Core {
         self.runtime.subagents().interrupt(session_id, subagent_id)
     }
 
-    /// A message for a subagent's next tool results: `None` for an empty
-    /// text, else whether it was queued.
+    /// A message for a subagent, which reads it after its next tool results, or goes on with it
+    /// when its last step is under way: `None` for an empty text, else whether it was taken.
     pub fn steer_subagent(&self, session_id: &str, subagent_id: &str, text: &str) -> Option<bool> {
         if text.is_empty() {
             return None;
@@ -126,6 +126,24 @@ impl Core {
                 .subagents()
                 .steer(session_id, subagent_id, text),
         )
+    }
+
+    /// A message for a subagent that waits for the user: do this instead. It turns down those of
+    /// `prompt_ids` that this subagent still asks, and is what it reads right after. The message
+    /// goes in first, so it is there when the refused call returns; `false` when it was not taken
+    /// (the subagent has ended, or the text is empty), and then nothing was declined.
+    pub fn redirect_subagent(
+        &self,
+        session_id: &str,
+        subagent_id: &str,
+        text: &str,
+        prompt_ids: &[String],
+    ) -> bool {
+        let taken = self.steer_subagent(session_id, subagent_id, text) == Some(true);
+        if taken {
+            self.questions.decline(session_id, subagent_id, prompt_ids);
+        }
+        taken
     }
 
     /// The delegation switch and the running subagents.
@@ -162,6 +180,7 @@ mod tests {
         assert!(!core.interrupt_subagent("s", "c"));
         assert_eq!(core.steer_subagent("s", "c", ""), None);
         assert_eq!(core.steer_subagent("s", "c", "go"), Some(false));
+        assert!(!core.redirect_subagent("s", "c", "go", &["p".into()]));
         core.pause_delegation(true);
         assert!(core.delegation().paused);
         core.pause_delegation(false);

@@ -19,6 +19,10 @@
 //! **A task may name an agent** (CP11.26, `agents.rs`): the child gets its text, its model unless
 //! the call or the user says another, and only those of the thread's tools its file leaves.
 //!
+//! **A message from the user goes in at the child's next step** (`ops::DeliverSteer`), and one that
+//! comes during its last step makes it go on (CP12.2, `Subagents::go_on`): inside the call for a
+//! child the call waits for. Its last reply is what the call hands in, and it is told so.
+//!
 //! **In the background** (CP11.25, [`Delegator::detach`]): with `background: true` the call returns
 //! at once and the children go on by themselves, also after the turn. Each has its own stop: the turn's
 //! Stop does not reach it. What they do goes to the front end through the bridge
@@ -75,6 +79,9 @@ const CLOSED: &str = "Athena was closed while it ran, which ended it. What it di
 const DETACHED: &str = "They run in the background. You are told when each ends, with its summary: at your next step while you work, else in a message of its own. Don't wait or poll for them, and don't do their work yourself: go on with something else, or end your turn.";
 /// What `background: true` answers where nothing can run on after the call.
 const JOINED: &str = "Background subagents are not available here, so this call waited for them: these are their results.";
+/// What a subagent reads under a message that came after its last step, when it had answered: its
+/// call hands in one reply, the last.
+const NOT_HANDED_IN: &str = "[Your reply above has not been handed in yet. Act on this message, then give your final reply again, whole: only your last reply is handed in.]";
 /// `DELEGATE_BLOCKED_TOOLS` that exist here.
 pub const BLOCKED_TOOLS: &[&str] = &["delegate_task", "memory"];
 
@@ -352,7 +359,9 @@ fn finished_job(
         }
         _ => {
             let error = said("error").unwrap_or_else(|| NO_ANSWER.into());
-            (JobEnd::Failed, error)
+            // What it had answered before a message it failed on.
+            let answered = said("summary").map(|text| format!("\nBefore that it had answered:\n{text}"));
+            (JobEnd::Failed, format!("{error}{}", answered.unwrap_or_default()))
         }
     };
     let cut = match result["truncated"] == true {
@@ -427,6 +436,8 @@ struct Relay {
     files_read: Vec<String>,
     files_written: Vec<String>,
     recorder: Option<Recorder>,
+    /// The child's, where a message waits for its next step.
+    state: ops::SharedTurnState,
 }
 
 impl Relay {
@@ -457,6 +468,13 @@ impl Relay {
             }
         }
         self.flush();
+        // The child was stopped with a message still waiting. Said here, as the turn's Stop drops
+        // the child's run before anything after it: only this task is left then.
+        if let Some(recorder) = &mut self.recorder
+            && let Some(text) = self.state.lock().pending_steer.take()
+        {
+            recorder.unread(&text);
+        }
         self
     }
 
@@ -589,6 +607,27 @@ fn whole_reply(messages: &[Arc<Message>], mut at: usize) -> String {
         text.insert_str(0, &messages[at].as_concat_text());
     }
     text
+}
+
+/// The child's answer as it stands, whole; `None` when it has none, or its last request failed.
+fn reply_of(messages: &[Arc<Message>]) -> Option<String> {
+    let at = last_said(messages).filter(|&at| messages[at].error_kind().is_none())?;
+    Some(whole_reply(messages, at)).filter(|reply| !reply.trim().is_empty())
+}
+
+/// Adds the user's `text` to a child whose run was over: their own words for the page, and for the
+/// model, under them, what becomes of the reply it had `answered` with.
+fn go_on_with(runtime: &TurnRuntime, emit: &Emitter, text: &str, answered: bool) -> Result<()> {
+    let for_model = match answered {
+        true => format!("{text}\n\n{NOT_HANDED_IN}"),
+        false => text.to_string(),
+    };
+    let shown = Message::user().with_text(text).with_visibility(true, false);
+    let read = Message::user().with_text(for_model).with_visibility(false, true);
+    for message in [shown, read] {
+        runtime.append(emit.message(message.with_generated_id_if_missing()))?;
+    }
+    Ok(())
 }
 
 /// What went wrong, from the message a failed request leaves: its own account when it has text,
@@ -1243,6 +1282,7 @@ impl Delegator {
             recorder: log.map(|log| {
                 Recorder::start(&self.data_dir, &parent_id, log, parent_emit.clone())
             }),
+            state: state.clone(),
             ..Relay::default()
         };
         let relay = tokio::spawn(relay.run(events_rx));
@@ -1272,7 +1312,13 @@ impl Delegator {
             model_config = model_config.with_merged_request_params(params);
         }
         let child_prompt = child.record.lock().system_prompt.clone();
-        let agent = crate::agent_loop::AgentLoop {
+        // One for each message it goes on with: a run's retries are its own.
+        let inference = || {
+            InferenceRunner::new(model.llm.clone(), model_config.clone())
+                .with_empty_response_retries(self.budget.empty_response_retries)
+                .with_retries(crate::retries(&self.budget, &state))
+        };
+        let mut agent = crate::agent_loop::AgentLoop {
             budget: ops::IterationBudget {
                 state: state.clone(),
                 max_iterations: self.budget.delegate_child_iterations,
@@ -1300,12 +1346,28 @@ impl Delegator {
                 rebuild_prompt: Arc::new(move || Ok(child_prompt.clone())),
                 fallback: None,
             }),
-            inference: InferenceRunner::new(model.llm.clone(), model_config)
-                .with_empty_response_retries(self.budget.empty_response_retries)
-                .with_retries(crate::retries(&self.budget, &state)),
+            inference: inference(),
             cancel: cancel.clone(),
         };
-        let outcome = agent.run(&runtime, &emit).await;
+        // What it had answered when a message made it go on.
+        let mut answered: Option<String> = None;
+        let outcome = loop {
+            let outcome = agent.run(&runtime, &emit).await;
+            if outcome.is_err() {
+                break outcome;
+            }
+            let Some(text) = self.subagents.go_on(&subagent_id) else {
+                break outcome;
+            };
+            tracing::info!("a subagent goes on with a message ({} chars)", text.len());
+            let reply = reply_of(child.conversation.lock().messages());
+            answered = reply.or(answered);
+            state.lock().next_message();
+            if let Err(error) = go_on_with(&runtime, &emit, &text, answered.is_some()) {
+                break Err(error);
+            }
+            agent.inference = inference();
+        };
         drop(agent);
         drop(emit);
         let mut relay = relay.await.unwrap_or_default();
@@ -1336,10 +1398,7 @@ impl Delegator {
         if let Some(error) = &error {
             self.models.learn_limit(&pick.provider, error);
         }
-        let summary = last
-            .filter(|_| failed.is_none())
-            .map(|at| whole_reply(&messages, at))
-            .unwrap_or_default();
+        let mut summary = reply_of(&messages).unwrap_or_default();
         let truncated = state.lock().summary_requested;
         let (status, exit_reason) = if cancel.is_cancelled() {
             ("interrupted", "interrupted")
@@ -1351,6 +1410,14 @@ impl Delegator {
             ("completed", "completed")
         };
         let error = error.or_else(|| (status == "failed").then(|| NO_ANSWER.to_string()));
+        // It failed, or was stopped, on a message that came after its answer: its caller still gets
+        // the answer, and after it what a stopped one had begun to say.
+        if let Some(answered) = answered.filter(|_| status != "completed") {
+            summary = match summary.trim().is_empty() || summary == answered {
+                true => answered,
+                false => format!("{answered}\n\n{summary}"),
+            };
+        }
         // The tool trace: which tools ran and whether they failed.
         let failed_results: std::collections::HashSet<&str> = messages
             .iter()

@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.5.13 (not released yet)
+
+- **Subagents in the right panel.** Each subagent is one line in the conversation: its title, the start of
+  its answer or why it failed, its tools and time. A click opens it in the new **Subagents** tab, which
+  shows its task and what it writes, thinks and runs, live and at the panel's full height; the arrow
+  there leads to the list of all the thread's subagents. The tab is there once a thread has had one, with
+  a dot while one runs (blue) or waits for you (amber), and never opens by itself. **Show subagents** in
+  the command palette opens it too. In new threads the agent gives each subagent a short title.
+- **Write to a subagent.** Under a running one is a message box of its own. It reads your message at its
+  next step, and one that comes just as it finishes makes it go on instead of being lost. What you have
+  written and not sent is kept for each subagent until you close Athena. **Stop** is at the top and in the
+  empty message box.
+- **Answer it where you are.** What a subagent asks is above the thread's message box and above its own;
+  an answer in either place closes both. A message to it instead declines what it asks and tells it what
+  to do.
+- **The number of changed lines is the same everywhere**: title bar, details card and right panel all count
+  the files in new folders.
+- **A failed subagent says why**, on its line and in the panel.
+- **The command palette** follows the arrow keys, has rows of full height, and finds words by their start,
+  a part of them or letters close together, no longer by letters scattered over a line. The results of
+  Settings' search and the choices of a question follow the keys too.
+- **Easier to see:** switches that are off; **Off** as the choice in **Settings ▸ Sandbox** until you pick
+  another; a file finder highlight, and click area, as wide as the list; the first message with the find bar open
+  (`Ctrl+F` moves the conversation down).
+- **Fixed:** a tooltip stayed over the menu its button opened; threads started from t3code were titled
+  `<t3_code_instructions>`; the text of a title being renamed sat lower than the text beside it; a black
+  strip stood behind the scrollbar of a long message in the dark theme.
+
 ## 0.5.12 (2026-12-24)
 
 - **Background commands stay in sight.** The card of a command the agent starts in the background goes on

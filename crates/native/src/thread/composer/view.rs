@@ -99,7 +99,6 @@ use crate::dev::ProbeExt as _;
 use crate::model::backend::AttachmentSource;
 use crate::theme::DesignTheme as _;
 use crate::thread::markdown;
-use crate::thread::model::ThreadEvent;
 use crate::thread::OpenSkillInPanel;
 use crate::thread::skill_chip::Drawn;
 use gpui_kit::component::text::{TextView, TextViewState};
@@ -328,6 +327,12 @@ pub struct ComposerView {
     pub(super) card: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// What had the keyboard in that editor when it was last drawn.
     pub(super) keyboard: Option<FocusHandle>,
+    /// It writes to a subagent ([`super::child`], CP12.2): text only, in the right panel.
+    pub(super) of_child: bool,
+    /// The keyboard on that one's round button, Send or Stop: a click puts it there.
+    pub(super) button_focus: FocusHandle,
+    /// The window's height when that was last drawn: what waits there takes a share of it.
+    pub(super) window_height: f32,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -350,8 +355,11 @@ impl ComposerView {
     ) -> Self {
         // In a sent message's editor the thread scrolls, not the input, up to a taller limit.
         let edits = model.read(cx).sent_message().is_some();
+        let of_child = model.read(cx).subagent().is_some();
         let (least, most, hint) = if edits {
             (1, editor::MAX_ROWS, editor::PLACEHOLDER)
+        } else if of_child {
+            (MIN_ROWS, MAX_ROWS, super::child::PLACEHOLDER)
         } else {
             (MIN_ROWS, MAX_ROWS, PLACEHOLDER)
         };
@@ -360,14 +368,16 @@ impl ComposerView {
                 .context_menu(false)
                 .auto_grow(least, most)
                 .submit_on_enter(true)
-                .placeholder(hint)
+                // A subagent's is drawn over the input: Kit's does not go on in a second line.
+                .placeholder(if of_child { "" } else { hint })
         });
         let draft = draft.filter(|d| !d.text.is_empty());
         let seen_len = draft.as_ref().map_or(0, |d| d.text.len());
         if let Some(draft) = draft {
             // A draft is text and its skills' names; the references in it are chips again.
-            input.update(cx, |input, cx| {
-                input.set_value(content_of(&draft), window, cx)
+            input.update(cx, |input, cx| match of_child {
+                true => input.set_value(draft.text, window, cx),
+                false => input.set_value(content_of(&draft), window, cx),
             });
         }
         let search = cx.new(|cx| InputState::new(window, cx)
@@ -403,16 +413,7 @@ impl ComposerView {
             .filter(|_| !edits)
             .cloned()
             .map(|thread| cx.new(|cx| BackgroundStrip::new(thread, cx)));
-        if let Some(thread) = model.read(cx).thread().cloned() {
-            subscriptions.push(cx.subscribe_in(
-                &thread,
-                window,
-                |this, _, event: &ThreadEvent, window, cx| {
-                    if let ThreadEvent::ShowAsk(prompt_id) = event {
-                        this.show_ask(prompt_id, window, cx);
-                    }
-                },
-            ));
+        if let Some(thread) = model.read(cx).asked_in().cloned() {
             subscriptions.push(cx.observe(&thread, |this, _, cx| {
                 if this.awaits_diff.get() {
                     cx.notify();
@@ -463,8 +464,16 @@ impl ComposerView {
             lane_shift: 0.,
             card: Rc::default(),
             keyboard: None,
+            of_child,
+            button_focus: cx.focus_handle(),
+            window_height: 0.,
             _subscriptions: subscriptions,
         };
+        if of_child {
+            // It has the keyboard when the user goes there, not because it came on screen.
+            view.sync_ask(window, cx);
+            return view;
+        }
         view.focus_input(window, cx);
         if edits {
             view.begin_editor(window, cx);
@@ -551,8 +560,10 @@ impl ComposerView {
 
     /// [`Self::set_text`] with skill chips.
     pub fn set_typed(&mut self, typed: &Typed, window: &mut Window, cx: &mut Context<Self>) {
-        self.input.update(cx, |input, cx| {
-            input.set_value(content_of(typed), window, cx)
+        let of_child = self.of_child;
+        self.input.update(cx, |input, cx| match of_child {
+            true => input.set_value(typed.text.clone(), window, cx),
+            false => input.set_value(content_of(typed), window, cx),
         });
         self.seen_len = typed.text.len();
         self.typed_names.clear();
@@ -608,7 +619,7 @@ impl ComposerView {
     /// Reads the command catalog when the text is a command (a send asks it what the name is, the
     /// hint what may follow).
     fn want_commands(&mut self, cx: &mut Context<Self>) {
-        if self.input.read(cx).value().starts_with('/') {
+        if !self.of_child && self.input.read(cx).value().starts_with('/') {
             self.model.update(cx, |m, cx| m.load_commands(cx));
         }
     }
@@ -836,6 +847,9 @@ impl ComposerView {
     /// paste is taken); anything else is the input's own paste, and the references in it become
     /// chips when it lands. True when the paste was taken.
     pub fn paste_attachments(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.of_child {
+            return false;
+        }
         let start = self.input.read(cx).selected_range().start;
         let pasting = |skills| Some(Pasting { start, skills });
         let Some(item) = cx.read_from_clipboard() else {
@@ -894,6 +908,7 @@ impl ComposerView {
                 self.follow_edit(cx);
                 match self.pasting.take() {
                     Some(pasting) => self.pasted(pasting, cx),
+                    None if self.of_child => {}
                     None => self.chip_typed_name(before, cx),
                 }
                 self.edited(cx);
@@ -983,6 +998,10 @@ impl ComposerView {
                     self.set_text("", window, cx);
                 }
                 self.restore_stash(window, cx);
+                // Send was clicked, and Stop takes its place: what is typed next is the next message.
+                if self.of_child && self.button_focus.is_focused(window) {
+                    self.focus_input(window, cx);
+                }
             }
             ComposerEvent::Failed { typed, why } => {
                 if self.text(cx).is_empty() {
@@ -1467,10 +1486,54 @@ pub fn stop_colors(palette: &Palette) -> (Color, Color, Color) {
 
 // --- drawing --------------------------------------------------------------------------------------
 
+/// The composer's card, empty: the surface and its 1 px outline (`--chat-composer-outline`: white
+/// at 5% in the dark, black at 8% in the light; the theme's foreground at those strengths, so
+/// another theme's outline follows its text colour). On the dark canvas it is #1d1d1d around
+/// #111111, t3code's #1a1a1a around #0e0e0e (`app-empty-dark.png`): the same step.
+pub(crate) fn surface(id: &'static str, palette: &Palette, dark: bool) -> gpui_kit::Stateful<gpui_kit::Div> {
+    let outline = palette.foreground.hsla().opacity(if dark { 0.05 } else { 0.08 });
+    div()
+        .id(id)
+        .relative()
+        .flex()
+        .flex_col()
+        .w_full()
+        .rounded(radius::XL2)
+        .border_1()
+        // The outline is drawn by the first child, not by this border: GPUI paints an element's
+        // border after its children, so it would run across the menus that open from the footer
+        // over the card's top edge.
+        .border_color(gpui_kit::transparent_black())
+        .bg(palette.surface_raised.over(palette.background).hsla())
+        .child(
+            div()
+                .absolute()
+                .top(px(-1.))
+                .left(px(-1.))
+                .right(px(-1.))
+                .bottom(px(-1.))
+                .rounded(radius::XL2)
+                .border_1()
+                .border_color(outline),
+        )
+}
+
+/// What the round button of a composer does.
+pub(super) enum Primary {
+    /// Sends, with this icon.
+    Send(IconName),
+    Stop,
+    /// It was stopped and has yet to end.
+    Stopping,
+}
+
 impl Render for ComposerView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.model.read(cx).sent_message().is_some() {
             return self.editor_card(window, cx);
+        }
+        if self.of_child {
+            return self.child_card(window, cx);
         }
         let (palette, dark) = {
             let theme = cx.design_theme();
@@ -1501,16 +1564,6 @@ impl Render for ComposerView {
         // A pixel larger than the messages (v0.5.1).
         let input = self.input_box("composer-input", "Message", text::COMPOSER, &palette, cx);
 
-        // The surface and its 1 px outline (`--chat-composer-outline`: white at 5% in the dark,
-        // black at 8% in the light; the theme's foreground at those strengths, so another theme's
-        // outline follows its text colour). On the dark canvas it is #1d1d1d around #111111,
-        // t3code's #1a1a1a around #0e0e0e (`app-empty-dark.png`): the same step.
-        let outline = palette
-            .foreground
-            .hsla()
-            .opacity(if dark { 0.05 } else { 0.08 });
-        let surface = palette.surface_raised.over(palette.background).hsla();
-
         let primary =
             self.primary_button(running, has_text, sending, editing.is_some(), &palette, cx);
 
@@ -1537,30 +1590,7 @@ impl Render for ComposerView {
             .child(div().ml(px(4.)).flex_shrink_0().child(primary))
             .probe();
 
-        let card = div()
-            .id("composer")
-            .relative()
-            .flex()
-            .flex_col()
-            .w_full()
-            .rounded(radius::XL2)
-            .border_1()
-            // The outline is drawn by the first child, not by this border: GPUI paints an
-            // element's border after its children, so it would run across the menus that open
-            // from the footer over the card's top edge.
-            .border_color(gpui_kit::transparent_black())
-            .bg(surface)
-            .child(
-                div()
-                    .absolute()
-                    .top(px(-1.))
-                    .left(px(-1.))
-                    .right(px(-1.))
-                    .bottom(px(-1.))
-                    .rounded(radius::XL2)
-                    .border_1()
-                    .border_color(outline),
-            )
+        let card = surface("composer", &palette, dark)
             .child(
                 div()
                     .id("composer-body")
@@ -1808,32 +1838,38 @@ impl ComposerView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         // Stop when a turn runs and there is nothing to send; else send (queue while running).
-        let stop = running && !has_text && !editing;
-        // `None`: Stop's mark, which is no Lucide icon.
-        let (id, glyph, tip, disabled): (&'static str, Option<IconName>, &str, bool) = if stop {
-            ("composer-stop", None, "Stop generating", false)
-        } else if editing {
-            (
-                "composer-send",
-                Some(IconName::Check),
-                "Update the queued message",
-                !has_text || sending,
-            )
+        if running && !has_text && !editing {
+            return self.round_button("composer", Primary::Stop, "Stop generating", false, palette, cx);
+        }
+        let (glyph, tip) = if editing {
+            (IconName::Check, "Update the queued message")
         } else if running {
             (
-                "composer-send",
-                Some(IconName::ListPlus),
+                IconName::ListPlus,
                 "Queue message (Enter). Ctrl+Enter sends it into the running turn.",
-                !has_text || sending,
             )
         } else {
-            (
-                "composer-send",
-                Some(IconName::ArrowUp),
-                "Send message",
-                !has_text || sending,
-            )
+            (IconName::ArrowUp, "Send message")
         };
+        let off = !has_text || sending;
+        self.round_button("composer", Primary::Send(glyph), tip, off, palette, cx)
+    }
+
+    /// The round button at the end of a composer's footer; its names start with `whose`.
+    pub(super) fn round_button(
+        &self,
+        whose: &'static str,
+        does: Primary,
+        tip: &'static str,
+        disabled: bool,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let stop = !matches!(does, Primary::Send(_));
+        let does_what = if stop { "stop" } else { "send" };
+        let id = ElementId::Name(format!("{whose}-{does_what}").into());
+        let ground = ElementId::Name(format!("{whose}-{does_what}-ground").into());
+        let mark = ElementId::Name(format!("{whose}-stop-mark").into());
         let (bg, fg, hover) = if disabled {
             (
                 palette.foreground.hsla().opacity(0.12),
@@ -1851,7 +1887,7 @@ impl ComposerView {
             )
         };
         let view = cx.entity();
-        let tip: SharedString = tip.to_string().into();
+        let tip: SharedString = tip.into();
         let tip_view = tip.clone();
         // The button's ground is a strong colour (`primary`, or `error` for Stop): its ring is
         // drawn in the icon's.
@@ -1863,17 +1899,14 @@ impl ComposerView {
         // The ground is the box around the button, so that the layout checks can read its colour
         // (the Kit's button is not a probed element).
         div()
-            .id(if stop {
-                "composer-stop-ground"
-            } else {
-                "composer-send-ground"
-            })
+            .id(ground)
             .flex_shrink_0()
             .rounded_full()
             .bg(bg)
             .when(!disabled, |d| d.hover(move |s| s.bg(hover)))
             .child(
                 base::Button::new(id)
+                    .when(self.of_child, |button| button.track_focus(&self.button_focus))
                     .tab_stop(true)
                     // The keyboard's ring (`design::a11y`), inside the round button.
                     .focus_visible(move |s| s.shadow(crate::design::a11y::ring(ring)))
@@ -1899,14 +1932,17 @@ impl ComposerView {
                             }
                         });
                     })
-                    .child(match glyph {
-                        Some(glyph) => Icon::new(glyph)
+                    .child(match does {
+                        Primary::Send(glyph) => Icon::new(glyph)
                             .with_size(KitSize::Size(px(16.)))
                             .text_color(fg)
                             .into_any_element(),
                         // t3code's (`ComposerPrimaryActions.tsx`): a filled 8 px square, rx 1.5.
-                        None => div()
-                            .id("composer-stop-mark")
+                        Primary::Stopping => {
+                            crate::design::motion::spinner(mark, 14.).into_any_element()
+                        }
+                        Primary::Stop => div()
+                            .id(mark)
                             .size(px(8.))
                             .rounded(px(1.5))
                             .bg(fg)

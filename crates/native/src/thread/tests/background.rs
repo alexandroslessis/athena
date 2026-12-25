@@ -1,6 +1,6 @@
 //! Background commands in the thread (CP11.24): the card that goes on after its call, its Stop
 //! and its end; a card read back after a restart; a `process_manage` card; a folded run; and the
-//! strip over the composer with its jump.
+//! line under the conversation with its jump.
 
 use std::sync::Arc;
 
@@ -10,7 +10,6 @@ use serde_json::json;
 
 use super::*;
 use crate::model::backend::ComposerOp;
-use crate::thread::composer::background::BackgroundStrip;
 use crate::thread::tools::{Status, ToolKind};
 use crate::thread::work::ToolEntry;
 
@@ -526,103 +525,11 @@ fn a_stop_that_did_not_end_it_can_be_pressed_again() {
     assert_eq!(kills(&rig), 2);
 }
 
-// --- the strip --------------------------------------------------------------------------------
-
-/// The strip over the rig's thread, in a window of its own.
-pub(super) struct Strip {
-    window: AnyWindowHandle,
-    /// The subagents a click asked the right panel for.
-    shown: Shown,
-}
-
-type Shown = std::rc::Rc<std::cell::RefCell<Vec<(String, usize)>>>;
-
-/// The strip where the workspace would hear what it asks for.
-struct Heard {
-    strip: Entity<BackgroundStrip>,
-    shown: Shown,
-}
-
-impl gpui_kit::Render for Heard {
-    fn render(
-        &mut self,
-        _: &mut Window,
-        _: &mut gpui_kit::Context<Self>,
-    ) -> impl gpui_kit::IntoElement {
-        use gpui_kit::{InteractiveElement as _, ParentElement as _, Styled as _};
-        let shown = self.shown.clone();
-        gpui_kit::div()
-            .size_full()
-            .on_action(move |open: &OpenSubagent, _, _| {
-                shown.borrow_mut().push((open.call.clone(), open.index));
-            })
-            .child(self.strip.clone())
-    }
-}
-
-impl Strip {
-    pub(super) fn over(rig: &mut Rig) -> Self {
-        let model = rig.model.clone();
-        let shown = Shown::default();
-        let heard = shown.clone();
-        let window = open_window(&mut rig.cx, size(px(600.), px(400.)), move |_, cx| {
-            let strip = cx.new(|cx| BackgroundStrip::new(model, cx));
-            cx.new(|_| Heard { strip, shown: heard })
-        });
-        let strip = Self {
-            window: window.into(),
-            shown,
-        };
-        strip.settle(rig);
-        strip
-    }
-
-    /// The subagents it asked for, by their call and place.
-    pub(super) fn shown(&self) -> Vec<(String, usize)> {
-        self.shown.borrow().clone()
-    }
-
-    fn settle(&self, rig: &mut Rig) {
-        for _ in 0..3 {
-            rig.cx.run_until_parked();
-            draw(&mut rig.cx, self.window);
-        }
-    }
-
-    pub(super) fn layout(&self, rig: &mut Rig) -> Layout {
-        self.settle(rig);
-        layout(&mut rig.cx, self.window)
-    }
-
-    pub(super) fn click(&self, rig: &mut Rig, name: &str) {
-        let at = self.layout(rig).bounds(name).center();
-        rig.cx
-            .update_window(self.window, |_, window, cx| {
-                window.pointer_move(at, None, cx);
-                window.pointer_down(at, MouseButton::Left, cx);
-                window.pointer_up(at, MouseButton::Left, cx);
-            })
-            .unwrap();
-        self.settle(rig);
-        rig.settle();
-    }
-
-    pub(super) fn label(&self, rig: &mut Rig, name: &str) -> Option<String> {
-        self.layout(rig)
-            .get(name)
-            .ok()
-            .and_then(|e| e.label.clone())
-    }
-}
+// --- the line under the conversation (CP12.4) -----------------------------------------------
 
 #[core::prelude::v1::test]
-fn the_strip_counts_what_runs_and_opens_on_each_with_stop_and_a_jump() {
+fn the_line_names_what_runs_and_its_details_have_each_with_its_output_and_stop() {
     let mut rig = dev_server();
-    let strip = Strip::over(&mut rig);
-    assert_eq!(
-        strip.label(&mut rig, "background-head").as_deref(),
-        Some("1 running in background")
-    );
     rig.emit(changed(snapshot(
         "proc_2",
         "c2",
@@ -631,41 +538,34 @@ fn the_strip_counts_what_runs_and_opens_on_each_with_stop_and_a_jump() {
         "",
         1,
     )));
-    assert_eq!(
-        strip.label(&mut rig, "background-head").as_deref(),
-        Some("2 running in background")
-    );
-    assert!(strip.layout(&mut rig).get("background-list").is_err());
-    strip.click(&mut rig, "background-head");
-    let layout = strip.layout(&mut rig);
+    let title = |rig: &mut Rig| rig.reads("now-title");
+    assert_eq!(title(&mut rig).as_deref(), Some("Running 2 commands"));
+    let names = rig.reads("now-names");
+    assert_eq!(names.as_deref(), Some("npm run dev, cargo watch -x check"));
+    assert!(rig.layout().get("now-list").is_err());
+    rig.click("now-details");
+    assert_eq!(rig.reads("now-details").as_deref(), Some("Hide"));
+    let layout = rig.layout();
     layout
         .check()
-        .inside("background-row:0", "background-list")
-        .inside("background-row:1", "background-list")
-        .apart("background-row:0", "background-row:1")
-        .same_row("background-command:0", "background-stop:0")
-        .same_row("background-stop:0", "background-show:0")
+        .inside("now-command-block:0", "now-list")
+        .inside("now-command-block:1", "now-list")
+        .apart("now-command-block:0", "now-command-block:1")
+        .same_row("now-command:0", "now-command-stop:0")
+        .same_row("now-command-stop:0", "now-command-show:0")
+        .inside("now-output:0", "now-command-block:0")
         .assert();
+    // The newest output is read with the list open.
+    rig.emit(changed(running("ready in 412 ms", 2)));
+    assert!(rig.layout().get("now-output:0").is_ok());
 
-    strip.click(&mut rig, "background-stop:0");
+    rig.click("now-command-stop:0");
     assert_eq!(kills(&rig), 1);
-    assert_eq!(
-        strip.label(&mut rig, "background-stop:0").as_deref(),
-        Some("Stopping...")
-    );
-    // It ends: gone from the strip; with none left, the strip is gone.
-    rig.emit(changed(snapshot(
-        "proc_1",
-        "c1",
-        "npm run dev",
-        ProcessState::Stopped,
-        "",
-        2,
-    )));
-    assert_eq!(
-        strip.label(&mut rig, "background-head").as_deref(),
-        Some("1 running in background")
-    );
+    assert_eq!(rig.reads("now-command-stop:0").as_deref(), Some("Stopping..."));
+    assert_eq!(rig.reads("now-stop").as_deref(), Some("Stop"), "one still runs on");
+    // It ends: gone from the line; with none left, the line is gone.
+    rig.emit(changed(snapshot("proc_1", "c1", "npm run dev", ProcessState::Stopped, "", 3)));
+    assert_eq!(title(&mut rig).as_deref(), Some("Running 1 command"));
     rig.emit(changed(snapshot(
         "proc_2",
         "c2",
@@ -674,17 +574,23 @@ fn the_strip_counts_what_runs_and_opens_on_each_with_stop_and_a_jump() {
         "",
         2,
     )));
-    assert!(strip.layout(&mut rig).get("background-strip").is_err());
-    // The next one starts with the strip closed.
-    rig.emit(changed(snapshot(
-        "proc_3",
-        "c3",
-        "sleep 60",
-        ProcessState::Running,
-        "",
-        1,
-    )));
-    assert!(strip.layout(&mut rig).get("background-list").is_err());
+    assert!(rig.layout().get("now").is_err());
+    // The next one starts with the list closed.
+    rig.emit(changed(snapshot("proc_3", "c3", "sleep 60", ProcessState::Running, "", 1)));
+    assert!(rig.layout().get("now-line").is_ok());
+    assert!(rig.layout().get("now-list").is_err());
+}
+
+#[core::prelude::v1::test]
+fn the_lines_stop_ends_every_command_and_not_the_turn() {
+    let mut rig = dev_server();
+    rig.emit(super::started());
+    rig.emit(changed(snapshot("proc_2", "c2", "sleep 60", ProcessState::Running, "", 1)));
+    rig.click("now-stop");
+    assert_eq!(kills(&rig), 2);
+    assert_eq!(rig.backend.composer_ops().len(), 2, "no Stop of the turn");
+    assert_eq!(rig.reads("now-stop").as_deref(), Some("Stopping..."));
+    assert!(rig.read(|m, _| m.is_live()));
 }
 
 #[core::prelude::v1::test]
@@ -700,9 +606,8 @@ fn the_jump_loads_older_pages_until_the_card_is_in_and_opens_it() {
     items.extend(fixture::long_history(120));
     let mut rig = rig_with(items, vec![running("ready", 1)], 10);
     assert!(rig.read(|m, _| m.has_older()));
-    let strip = Strip::over(&mut rig);
-    strip.click(&mut rig, "background-head");
-    strip.click(&mut rig, "background-show:0");
+    rig.click("now-details");
+    rig.click("now-command-show:0");
     for _ in 0..10 {
         rig.settle();
     }
@@ -739,9 +644,8 @@ fn the_jump_shows_the_card_inside_a_long_run_of_calls() {
         items.push(server.clone());
         items.extend((before..before + after).map(read));
         let mut rig = rig_with(items, vec![running("ready", 1)], 400);
-        let strip = Strip::over(&mut rig);
-        strip.click(&mut rig, "background-head");
-        strip.click(&mut rig, "background-show:0");
+        rig.click("now-details");
+        rig.click("now-command-show:0");
         for _ in 0..5 {
             rig.settle();
         }

@@ -26,6 +26,8 @@
 
 use std::sync::Arc;
 
+use athena_core::delegation::{BackgroundChild, SubagentLog};
+
 use gpui_kit::{
     AnyElement, App, AppContext as _, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
@@ -40,6 +42,7 @@ use crate::{
     },
     thread::{
         ThreadDetails,
+        data::HistoryItem,
         branch_menu::BranchMenu,
         python_menu::PythonPicker,
         change_kinds::Breakdown,
@@ -296,6 +299,92 @@ pub static THREAD_DETAILS_SKILLS: Story = Story {
     render: cell,
 };
 
+const SUBAGENT_ROW_STATES: [State; 2] = [
+    at_rest("subagents"),
+    on("subagents-previous", Interaction::Click("details-previous")),
+];
+
+/// The "Subagents" section of the card (CP12.4): how many run, one of them waiting for the user,
+/// and the ended ones behind "Previous subagents", closed and opened.
+pub static THREAD_DETAILS_SUBAGENTS: Story = Story {
+    name: "thread-details-subagents",
+    title: "Thread details: subagents",
+    size: (320., 620.),
+    themes: Themes::T3,
+    states: &SUBAGENT_ROW_STATES,
+    render: cell,
+};
+
+/// A call whose subagents ended (done, failed, stopped), and one in the background with two that
+/// still run.
+fn subagents_of(backend: &FixtureBackend) {
+    let call = |id: &str, goals: &[&str], result: serde_json::Value| HistoryItem::Tool {
+        id: id.into(),
+        name: "delegate_task".into(),
+        args: serde_json::json!({
+            "tasks": goals.iter().map(|goal| serde_json::json!({"goal": goal})).collect::<Vec<_>>(),
+            "background": result["background"] == true,
+        }),
+        result: Some(result.to_string()),
+        is_error: false,
+        at_ms: NOW_MS - 200_000,
+    };
+    let ended = serde_json::json!({"results": [
+        {"task_index": 0, "status": "completed", "summary": "Done.", "duration_seconds": 41.0},
+        {"task_index": 1, "status": "failed", "error": "The model is overloaded",
+            "duration_seconds": 12.0},
+        {"task_index": 2, "status": "interrupted", "duration_seconds": 8.0},
+    ]});
+    let running = [
+        "Find where the parser reads a frame, and what it does when the buffer ends inside one",
+        "Haiku writer",
+    ];
+    let sent: Vec<_> = running
+        .iter()
+        .enumerate()
+        .map(|(i, goal)| {
+            serde_json::json!({"task_index": i, "subagent_id": format!("sa-{i}"), "goal": goal,
+                "status": "running"})
+        })
+        .collect();
+    backend.set_history(
+        "t1",
+        vec![
+            call(
+                "c0",
+                &["List the release's changes", "Read the protocol", "Count the tests"],
+                ended,
+            ),
+            call("c1", &running, serde_json::json!({"background": true, "subagents": sent})),
+        ],
+    );
+    let children = running
+        .iter()
+        .enumerate()
+        .map(|(index, title)| BackgroundChild {
+            subagent_id: format!("sa-{index}"),
+            call: "c1".into(),
+            index,
+            title: (*title).into(),
+            started_ms: NOW_MS - 7_000,
+            run: 1,
+        })
+        .collect();
+    backend.set_background_subagents("t1", children);
+    // Their logs say that they still run.
+    for (index, goal) in running.iter().enumerate() {
+        backend.set_subagent_log(SubagentLog {
+            call: "c1".into(),
+            index,
+            id: format!("sa-{index}"),
+            goal: (*goal).into(),
+            background: true,
+            started_ms: (NOW_MS - 7_000) as u64,
+            ..SubagentLog::default()
+        });
+    }
+}
+
 /// The card of one description, over the fixture thread `t1`; `ix` is its place in the story.
 fn make(card: &Card, state: &str, ix: usize, cx: &mut App) -> Entity<ThreadDetails> {
     make_with(card, state, ix, |_| {}, cx)
@@ -312,6 +401,9 @@ fn make_with(
     let snapshot = fixture::snapshot();
     let backend = FixtureBackend::new(snapshot.clone());
     tweak(&backend);
+    if state.starts_with("subagents") {
+        subagents_of(&backend);
+    }
     if state.starts_with("skills") {
         backend.set_loaded_skills("t1", loaded_skills());
     }
@@ -354,6 +446,25 @@ fn make_with(
             session_id: "t1".into(),
             admission_id: "a".into(),
         });
+    }
+    if state.starts_with("subagents") {
+        let asks = athena_core::CoreEvent::ApprovalRequested {
+            session_id: "t1".into(),
+            prompt_id: "p".into(),
+            command: "cargo test".into(),
+            description: "run a command".into(),
+            choices: vec!["once", "deny"],
+            asker: Some(athena_core::Asker {
+                id: "sa-1".into(),
+                call: Some("c1".into()),
+                index: 1,
+                of: 2,
+                title: "Haiku writer".into(),
+                background: true,
+            }),
+        };
+        let asks = crate::thread::composer::ask::Request::from_event(&asks);
+        thread.update(cx, |thread, cx| thread.wait_on(asks.into_iter().collect(), cx));
     }
     let composer = app.read(cx).composer().cloned();
     cx.new(|cx| ThreadDetails::new(app, thread, composer, cx))
@@ -701,6 +812,81 @@ mod tests {
 
     fn alpha(l: &Layout, name: &str) -> u8 {
         l.color_of(name).map_or(0, |c| c.0[3])
+    }
+
+    /// The card under a root that hears what its clicks ask for.
+    struct Heard {
+        card: Entity<ThreadDetails>,
+        focus: gpui_kit::FocusHandle,
+        said: std::rc::Rc<std::cell::RefCell<Vec<String>>>,
+    }
+
+    impl gpui_kit::Render for Heard {
+        fn render(
+            &mut self,
+            _: &mut Window,
+            _: &mut gpui_kit::Context<Self>,
+        ) -> impl IntoElement {
+            use gpui_kit::{InteractiveElement as _, Styled as _};
+            let open = self.said.clone();
+            div()
+                .size_full()
+                .track_focus(&self.focus)
+                .on_action(move |a: &crate::thread::OpenSubagent, _, _| {
+                    open.borrow_mut().push(format!("open {} {}", a.call, a.index));
+                })
+                .child(self.card.clone())
+        }
+    }
+
+    /// CP12.4: a subagent's row opens it, the button leads to the tab, and the ended ones are
+    /// behind their row, newest call first.
+    #[core::prelude::v1::test]
+    fn the_cards_subagents_open_from_their_rows() {
+        let mut cx = headless_app();
+        cx.update(|cx| crate::theme::apply_theme(ThemeChoice::T3Dark, cx));
+        let said = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let heard = said.clone();
+        let window = crate::testing::open_window(
+            &mut cx,
+            gpui_kit::size(px(304.), px(700.)),
+            move |window, cx| {
+                let card = make(&cards("subagents")[0], "subagents", 0, cx);
+                cx.new(|cx| {
+                    cx.subscribe(&card, |this: &mut Heard, _, event, _| {
+                        if *event == crate::thread::DetailsEvent::ListSubagents {
+                            this.said.borrow_mut().push("list".into());
+                        }
+                    })
+                    .detach();
+                    let focus = cx.focus_handle();
+                    focus.focus(window, cx);
+                    Heard { card, focus, said: heard }
+                })
+            },
+        );
+        let window: gpui_kit::AnyWindowHandle = window.into();
+        let click = |cx: &mut gpui_kit::HeadlessAppContext, name: &str| {
+            use gpui_kit::test::TestEventExt as _;
+            let center = layout(cx, window).bounds(name).center();
+            cx.update_window(window, |_, window, cx| {
+                window.pointer_move(center, None, cx);
+                window.pointer_down(center, gpui_kit::MouseButton::Left, cx);
+                window.pointer_up(center, gpui_kit::MouseButton::Left, cx);
+            })
+            .expect("click");
+            cx.run_until_parked();
+        };
+        cx.run_until_parked();
+        click(&mut cx, "details-subagent:0");
+        click(&mut cx, "details-subagents-panel");
+        assert_eq!(*said.borrow(), ["open c1 0", "list"]);
+        click(&mut cx, "details-previous");
+        assert_eq!(count(&layout(&mut cx, window), "details-subagent:2"), 1);
+        click(&mut cx, "details-subagent:2");
+        assert_eq!(said.borrow().last().map(String::as_str), Some("open c0 0"));
+        click(&mut cx, "details-previous");
+        assert_eq!(count(&layout(&mut cx, window), "details-subagent:2"), 0);
     }
 
     /// The fills of the hover shapes in both themes: white at 8% on a dark card, black at 3.5% on a

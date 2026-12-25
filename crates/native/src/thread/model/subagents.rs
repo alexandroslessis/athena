@@ -18,7 +18,7 @@
 //!
 //! **In the background** (`background: true`, CP11.25) subagents run on after their call and their
 //! turn, so their events find one with no turn running, also one read back from the store, whose
-//! log says whether it still runs. The strip above the composer lists them
+//! log says whether it still runs. The line under the conversation lists them
 //! ([`ThreadModel::background_children`]): from the core when the thread opens, then by their events.
 //!
 //! **After its end** a subagent goes on when the user writes to it (CP12.3), always in the
@@ -583,7 +583,7 @@ impl ThreadModel {
         cx.notify();
     }
 
-    /// The strip's Stop.
+    /// The Stop of the line under the conversation.
     pub fn stop_child(&mut self, id: &str, cx: &mut Context<Self>) {
         let child = self.children.iter().find(|child| child.subagent_id == id);
         let Some((call, index)) = child.map(|child| (child.call.clone(), child.index)) else {
@@ -609,6 +609,11 @@ impl ThreadModel {
             let asker = request.asker.as_ref();
             asker.is_some_and(|a| a.call.as_deref() == Some(call) && a.index == task)
         })
+    }
+
+    /// What the thread's subagents ask the user, oldest first.
+    pub fn subagent_requests(&self) -> impl Iterator<Item = &Request> {
+        self.waiting.iter().filter(|request| request.asker.is_some())
     }
 
     /// Whether the subagent `id` waits for the user.

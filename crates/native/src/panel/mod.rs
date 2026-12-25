@@ -461,8 +461,14 @@ impl RightPanel {
         cx.notify();
     }
 
-    /// A subagent's line, the strip above the composer or "Background task finished": the Subagents
-    /// tab, on that one.
+    /// The details card's button: the Subagents tab, on its list.
+    pub fn list_subagents(&mut self, cx: &mut Context<Self>) {
+        self.subagents.update(cx, |s, cx| s.back(cx));
+        self.show_tab(Tab::Subagents, cx);
+    }
+
+    /// A subagent's line, its row under the conversation or in the details card, or "Background task
+    /// finished": the Subagents tab, on that one.
     pub fn open_subagent(&mut self, subagent: &OpenSubagent, cx: &mut Context<Self>) {
         self.subagents.update(cx, |s, cx| s.open(subagent, cx));
         self.show_tab(Tab::Subagents, cx);

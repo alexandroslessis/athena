@@ -2550,3 +2550,67 @@ fn real_copy_lists_projects_and_threads() {
         println!("  {:?} {} ({} threads)", p.kind, p.name, n);
     }
 }
+
+// --- running subagents (CP12.4) ------------------------------------------------------------
+
+fn subagent(session: &str, kind: &'static str, id: &str, background: bool) -> athena_core::CoreEvent {
+    athena_core::CoreEvent::Subagent {
+        session_id: session.into(),
+        kind,
+        payload: serde_json::json!({"tool_call_id": "d", "subagent_id": id, "background": background}),
+    }
+}
+
+impl Rig {
+    fn event(&mut self, event: athena_core::CoreEvent) {
+        let model = self.model.clone();
+        self.cx.update(|cx| model.update(cx, |m, cx| m.on_event(event, cx)));
+        self.settle();
+    }
+
+    /// The number a thread's row shows for its running subagents.
+    fn running(&mut self, id: &str) -> Option<String> {
+        let layout = self.layout();
+        layout.get(&format!("subagents-{id}")).ok().and_then(|e| e.text.clone())
+    }
+}
+
+#[core::prelude::v1::test]
+fn a_row_says_how_many_of_its_subagents_run() {
+    let mut rig = rig();
+    assert_eq!(rig.running("t1"), None);
+    rig.event(subagent("t1", "subagent.start", "sa-0", false));
+    rig.event(subagent("t1", "subagent.start", "sa-1", true));
+    // Heard twice, it is one.
+    rig.event(subagent("t1", "subagent.start", "sa-1", true));
+    assert_eq!(rig.running("t1").as_deref(), Some("2"));
+    assert_eq!(rig.running("t2"), None);
+    let layout = rig.layout();
+    layout
+        .check()
+        .inside("subagents-t1", "thread-t1")
+        .apart("title-t1", "subagents-t1")
+        .apart("subagents-t1", "slot-t1")
+        .assert();
+    // A list read again keeps the count.
+    let model = rig.model.clone();
+    rig.cx.update(|cx| model.update(cx, |m, cx| m.refresh(cx)));
+    rig.settle();
+    assert_eq!(rig.running("t1").as_deref(), Some("2"));
+    // Archived it is in no list; back again while they run, it still counts them.
+    let whole = fixture::snapshot();
+    let mut without = whole.clone();
+    without.threads.retain(|t| t.id != "t1");
+    for (archived, listed, count) in [(true, without, None), (false, whole, Some("2"))] {
+        rig.backend.set_snapshot(listed);
+        let model = rig.model.clone();
+        rig.cx.update(|cx| model.update(cx, |m, cx| m.refresh(cx)));
+        rig.settle();
+        assert_eq!(rig.running("t1").as_deref(), count, "archived: {archived}");
+    }
+    // The turn is over: what was not in the background has ended with it.
+    rig.event(athena_core::CoreEvent::Idle { session_id: "t1".into() });
+    assert_eq!(rig.running("t1").as_deref(), Some("1"));
+    rig.event(subagent("t1", "subagent.complete", "sa-1", true));
+    assert_eq!(rig.running("t1"), None);
+}

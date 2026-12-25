@@ -185,7 +185,7 @@ Read the existing tests near the area you change before writing a new one; the h
   steps, as the turn ends, while idle, with the app closed; two together; Stop; the limit; a crash between the note and the
   file's end; cuts and branches), `crates/tools/src/background_results.rs` (the files), `crates/core/src/wake/tests.rs`
   (when an idle agent is woken, and when not; a prompt, a retry and a move while a turn is starting, held there by a gate); `crates/native/src/thread/tests/subagents/in_background.rs` (subagents after the
-  turn, the strip, the line and its jump) and the `thread-background-told` story. A test that waits for a job's end polls
+  turn, the line of what runs, the line of the job and its jump) and the `thread-background-told` story. A test that waits for a job's end polls
   the results' folder or the events with a time limit; none sleeps for "long enough".
 - Agents from other folders (CP11.26): `crates/tools/src/agent_files/tests.rs` (both forms, what is left out, the tool
   rules, folders and clashes, links), `crates/core/src/agents/tests.rs` (the page, a new thread, a branch),

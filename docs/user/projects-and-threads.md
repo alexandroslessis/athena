@@ -27,7 +27,7 @@ started in the project's folder makes a group for that folder again.
 
 - While one of the project's threads is running, or has a subagent or a background process still
   running, the box names it instead and offers **OK** only: stop it (a process has **Stop** on
-  its card and in the line above the message box, see
+  its card and in the line under the conversation, see
   [Commands in the background](#commands-in-the-background)), then remove the project.
 - If a thread cannot be archived, the message says which one, and the project and its threads stay as
   they were.
@@ -166,6 +166,12 @@ double-click the title to rename it. The menu (also a right click there) has **R
     counted: the thread's own requests, its subagents' and the background review's included.
     There is no maximum; the provider's daily limit is on the **Usage** page.
 
+  Once the thread has had a subagent, a **Subagents** part shows how many run, with a row for each
+  (its name, **Waiting for you** when it does, and its time) and the ones that have ended behind
+  **Previous subagents**. Click a row to open the subagent in the right panel; the button beside the
+  heading shows the **Subagents** tab. In the sidebar, a thread's row shows a small robot with the
+  number of its subagents that run.
+
   Once the thread has skills, a **Skills** row follows with their number. Click it for each one's
   name and how it came in: **automatically** (attached because it fit a message), **by you** (named
   with `/`) or **by the agent**. Click a name to read the skill in the right panel. A skill whose
@@ -274,9 +280,15 @@ The agent can start a command that goes on after its step: a server, a watcher, 
   long it has run, and **Stop** under it. A click on the card's top line closes it, and opens it
   again. When the command ends, the card says its exit code (when it failed) and how long it ran,
   or **Stopped**.
-- **The line above the message box** counts the ones still running ("2 running in background"),
-  background subagents too. Click it for each one's command or title and its time, **Stop**, and an
-  arrow that takes you to its card, or to the subagent in the right panel.
+- **A line under the last message** says what you are waiting on ("Waiting on 1 subagent and 1
+  command"; "Running" while the agent works) and names them, background subagents too. It scrolls
+  with the conversation. **Details** opens the list in place: a subagent's row opens it in the right
+  panel, a command shows the end of its output, each has its own **Stop**, and the arrow button
+  beside a command takes you to its card. The line's **Stop** ends everything it lists, not the
+  agent's turn.
+- **A request that waits** (a subagent needs approval or has a question) gets a
+  line of its own above that one, such as "2 subagents need approval"; **Open approval** (or **Open
+  question**) shows the request and the subagent.
 - **Stop** ends the command and everything it started. So does deleting the thread or moving it to
   another folder.
 - **Closing Athena** ends them all, without asking. When you open the thread again, the card shows
@@ -343,7 +355,7 @@ long tool output is shortened.
 
 **In the background.** For long work the agent can start subagents and go on without waiting for
 them ("look into this in the background"). They have the same lines, questions and approvals, and
-run on when the agent's turn is over. The line above the message box lists them next to the
+run on when the agent's turn is over. The line under the conversation lists them next to the
 commands. **Stop** in the message box ends the agent's turn, not them: use **Stop** in the
 right panel or in that line. While one runs, a message from before it started cannot be retried or edited, and the
 branch of its folder cannot be switched. Deleting

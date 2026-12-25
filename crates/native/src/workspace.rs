@@ -547,6 +547,7 @@ impl Workspace {
                     this.push_toast(spec.clone(), cx);
                 }
                 DetailsEvent::OpenDiff => this.open_diff_tab(&OpenDiffTab { path: None }, cx),
+                DetailsEvent::ListSubagents => this.list_subagents(cx),
             })
         });
         self.thread_header =
@@ -751,6 +752,14 @@ impl Workspace {
         self.open_right_panel(cx);
         self.right_panel
             .update(cx, |panel, cx| panel.open_subagent(subagent, cx));
+        cx.notify();
+    }
+
+    /// The details card's "Show subagents": the right panel on their list. Unlike the command of
+    /// that name it closes nothing.
+    pub fn list_subagents(&mut self, cx: &mut Context<Self>) {
+        self.open_right_panel(cx);
+        self.right_panel.update(cx, |panel, cx| panel.list_subagents(cx));
         cx.notify();
     }
 

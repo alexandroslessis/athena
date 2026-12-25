@@ -132,8 +132,8 @@ pub(super) fn id2(name: &'static str, a: usize, b: usize) -> ElementId {
 }
 
 /// The calls an opened group draws: the last [`MAX_ENTRIES`], and before them the ones whose
-/// background command still runs or that sent subagents to the background (the strip leads to
-/// them, CP11.24).
+/// background command still runs or that sent subagents to the background (the line under the
+/// conversation leads to them, CP11.24).
 fn drawn_calls<'a>(calls: &[&'a ToolEntry]) -> Vec<&'a ToolEntry> {
     let from = calls.len().saturating_sub(MAX_ENTRIES);
     calls
@@ -957,7 +957,7 @@ fn line_view(
 /// The lines of `output` in a virtual list at most [`MAX_LINES`] tall. `follow` is a running
 /// command's live output ([`LIVE_LINES`] tall): the list stays at its end while `pinned` is set;
 /// a wheel up inside it clears that, coming back to the bottom sets it again.
-fn output_block(
+pub(super) fn output_block(
     id: (&'static str, usize),
     block: &Block,
     output: &Output,

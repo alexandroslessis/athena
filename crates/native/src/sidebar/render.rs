@@ -12,7 +12,8 @@
 //! `sidebar/SidebarThreadRow.tsx` (the `folder` variant: `h-9 gap-2.5 px-2.5
 //! ps-9`; title `text-sm`, `font-normal text-foreground/75` when the thread recedes
 //! (`Sidebar.logic.ts` `shouldRecedeSidebarThread`), `font-medium` otherwise, end-truncated
-//! (`truncate`); status or time `text-xs` in the right slot; the pin at the title's end; the row is
+//! (`truncate`); status or time `text-xs` in the right slot; the pin at the title's end; before
+//! the slot a robot and the number of its subagents that run, CP12.4; the row is
 //! `overflow-hidden rounded-md` with transparent action buttons: here the actions' backdrop is
 //! rounded the same on its right side, because GPUI's overflow mask is square, CP10.9),
 //! `sidebar/SidebarListMarkers.tsx`
@@ -494,6 +495,35 @@ impl Sidebar {
             }
         };
 
+        // How many of its subagents run (t3code: `SidebarThreadRow.tsx`, the robot and a number).
+        let subagents = (thread.subagents > 0).then(|| {
+            let count = thread.subagents.to_string();
+            let words = match thread.subagents {
+                1 => "1 subagent running".to_string(),
+                n => format!("{n} subagents running"),
+            };
+            div()
+                .id(dom_id("subagents", &id))
+                .named(gpui_kit::Role::Label, words)
+                .flex()
+                .flex_shrink_0()
+                .items_center()
+                .gap(px(4.))
+                .text_size(text::XS.size())
+                .line_height(text::XS.line_height())
+                .text_color(palette.sidebar_secondary_label.hsla())
+                // The buttons of a hovered row take its place.
+                .opacity(if cursor { 0. } else { 1. })
+                .group_hover(group.clone(), |s| s.opacity(0.))
+                .child(
+                    Icon::new(IconName::Bot)
+                        .with_size(KitSize::Size(px(14.)))
+                        .text_color(palette.sidebar_muted_foreground.hsla()),
+                )
+                .child(count.clone())
+                .probe_text(count)
+        });
+
         let actions = div()
             .id(dom_id("actions", &id))
             .absolute()
@@ -648,6 +678,7 @@ impl Sidebar {
                         .probe(),
                 )
             })
+            .children(subagents)
             .child(
                 div()
                     .id(dom_id("slot", &id))

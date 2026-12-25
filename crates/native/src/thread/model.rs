@@ -1496,6 +1496,13 @@ impl ThreadModel {
         key
     }
 
+    /// Measures the newest row again: what stands under it changed its height (`now.rs`).
+    pub(super) fn remeasure_last(&self, cx: &mut Context<Self>) {
+        if let Some(ix) = self.rows.len().checked_sub(1) {
+            self.remeasure(ix, cx);
+        }
+    }
+
     /// Marks row `ix` for measuring again (its height may have changed).
     fn remeasure(&self, ix: usize, cx: &mut Context<Self>) {
         self.scroller.update(cx, |list, cx| {
@@ -1526,6 +1533,11 @@ impl ThreadModel {
         if self.with_nested(entry, cx, |_| {}) {
             return;
         }
+        self.hold_still(cx);
+    }
+
+    /// The list stops following the newest row while a turn runs (a selection started).
+    pub(super) fn hold_still(&mut self, cx: &mut Context<Self>) {
         if self.live.is_some() {
             self.scroller.update(cx, |list, cx| list.pause_following(cx));
         }

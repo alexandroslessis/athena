@@ -748,6 +748,22 @@ mod tests {
                 }
             },
         );
+        // CP12.4: two run (one waits), three ended behind their row.
+        each_state(
+            &crate::gallery::details::THREAD_DETAILS_SUBAGENTS,
+            |state, layout, check, _, _| {
+                let open = state.name == "subagents-previous";
+                assert_eq!(count(layout, "details-subagent:"), if open { 5 } else { 2 });
+                check
+                    .inside("details-subagents", "thread-details")
+                    .inside("details-subagents-list", "thread-details")
+                    .same_row("details-subagents-title", "details-subagents-panel")
+                    .apart("details-subagent-name:0", "details-subagent-facts:0")
+                    .same_row("details-subagent-name:0", "details-subagent-facts:0");
+                let title = layout.get("details-subagents-title").unwrap();
+                assert_eq!(title.text.as_deref(), Some("Subagents \u{b7} 2 running"));
+            },
+        );
         each_state(&crate::gallery::panel_files::PANEL_SKILL, |state, layout, check, _, _| {
             let own = state.name == "skill-own";
             assert_eq!(layout.get("file-skill-settings").is_ok(), own);
@@ -1039,8 +1055,60 @@ mod tests {
         }
     }
 
+    /// CP12.4: the line at the end of the conversation in each of its states, both themes: its
+    /// parts apart and inside the thread, its details inside the list, and the sidebar's lane kept.
+    #[core::prelude::v1::test]
+    fn the_background_line_fits_in_each_state() {
+        each_state(&crate::gallery::thread::THREAD_NOW, |state, layout, check, _, _| {
+            check
+                .inside("now-line", "now-lane")
+                .same_row("now-title", "now-details")
+                .apart("now-title", "now-details")
+                .apart("now-details", "now-stop")
+                .inside("now-stop", "now-line");
+            let approval = state.name.ends_with("approval");
+            assert_eq!(layout.get("now-attention").is_ok(), approval, "{}", state.name);
+            if approval {
+                check
+                    .inside("now-attention", "now-lane")
+                    .inside("now-attention-open", "now-attention")
+                    .apart("now-attention-title", "now-attention-open");
+            }
+            let open = matches!(state.name, "details" | "eight" | "narrow");
+            assert_eq!(layout.get("now-list").is_ok(), open, "{}", state.name);
+            if open {
+                check
+                    .inside("now-agent:0", "now-list")
+                    .same_row("now-agent-title:0", "now-agent-stop:0")
+                    .apart("now-agent-state:0", "now-agent-time:0")
+                    .apart("now-agent-time:0", "now-agent-stop:0");
+            }
+            if state.name == "stopping" {
+                assert_eq!(layout.get("now-stop").unwrap().text.as_deref(), Some("Stopping..."));
+            }
+        });
+    }
+
+    /// CP12.4: a row with running subagents keeps the count clear of its title and its status.
+    #[core::prelude::v1::test]
+    fn the_sidebar_rows_keep_their_subagent_count_clear() {
+        each_state(&crate::gallery::sidebar::SIDEBAR, |state, layout, check, _, _| {
+            if state.name != "subagents" {
+                return;
+            }
+            for (id, count) in [("t1", "1"), ("t2", "12"), ("t3", "2"), ("t4", "3")] {
+                let row = layout.get(&format!("subagents-{id}")).unwrap();
+                assert_eq!(row.text.as_deref(), Some(count), "{id}");
+                check
+                    .inside(&format!("subagents-{id}"), &format!("thread-{id}"))
+                    .apart(&format!("title-{id}"), &format!("subagents-{id}"))
+                    .apart(&format!("subagents-{id}"), &format!("slot-{id}"));
+            }
+        });
+    }
+
     /// CP11.25: the lines that say the agent was told start on the lane's edge, whole on one line; a
-    /// background subagent's line goes on with the turn over, and the strip lists it.
+    /// background subagent's line goes on with the turn over, and the line under it lists it.
     #[core::prelude::v1::test]
     fn the_told_story_has_a_line_for_each_job_and_a_subagent_that_runs_on() {
         each_state(&crate::gallery::thread::THREAD_TOLD, |state, layout, check, _, _| {
@@ -1053,11 +1121,12 @@ mod tests {
             let (lines, retries) = (named("job-line:"), named("retry:"));
             if state.name == "running" {
                 assert_eq!((lines.len(), named("subtask:").len()), (0, 2));
-                assert_eq!(named("background-row:").len(), 2);
+                assert_eq!((named("now-agent:").len(), named("now-command-block:").len()), (1, 1));
                 check
-                    .inside("background-row:0", "background-list")
-                    .inside("background-row:1", "background-list")
-                    .apart("background-command:1", "background-stop:1");
+                    .inside("now-agent:0", "now-list")
+                    .inside("now-command-block:0", "now-list")
+                    .apart("now-agent:0", "now-command-block:0")
+                    .apart("now-command:0", "now-command-stop:0");
                 return;
             }
             assert_eq!((lines.len(), named("branch:").len(), retries.len()), (5, 3, 2));

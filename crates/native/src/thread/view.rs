@@ -68,6 +68,7 @@ use super::markdown;
 use super::model::editing::UnsentEdit;
 use super::model::{Body, FOLD_LINES, Row, RowKind, ThreadModel, ThreadPhase, Thumb, folds};
 use super::navigator as nav;
+use super::now::ThreadNow;
 use super::scroller::Timeline;
 use super::skill_chip;
 use crate::design::{
@@ -104,11 +105,13 @@ pub struct TimelinePane {
     shift: f32,
     /// The editor of the sent message being edited: drawn in the place of its row.
     editor: Option<Entity<ComposerView>>,
+    /// What the thread is doing now, drawn under the newest row (CP12.4).
+    now: Entity<ThreadNow>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl TimelinePane {
-    fn new(model: Entity<ThreadModel>, cx: &mut Context<Self>) -> Self {
+    fn new(model: Entity<ThreadModel>, now: Entity<ThreadNow>, cx: &mut Context<Self>) -> Self {
         let scroller = model.read(cx).scroller().clone();
         let id = cx.entity_id();
         let subscriptions = vec![
@@ -120,6 +123,7 @@ impl TimelinePane {
             model,
             shift: 0.,
             editor: None,
+            now,
             _subscriptions: subscriptions,
         }
     }
@@ -137,11 +141,32 @@ impl Render for TimelinePane {
         let rows = self.model.clone();
         let shift = self.shift;
         let editor = self.editor.clone();
-        Timeline::new("timeline-list", scroller, move |ix, window, cx| {
-            render_row(&rows, ix, shift, editor.as_ref(), window, cx)
+        let now = self.now.clone();
+        // With no row to stand under (the only turn was undone) the lines stand alone at the top.
+        let alone = {
+            let model = self.model.read(cx);
+            model.rows().is_empty()
+                && matches!(model.phase(), ThreadPhase::Ready)
+                && super::now::shows(model)
+        }
+        .then(|| {
+            div()
+                .id("now-alone")
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .overflow_y_scroll()
+                .pt(px(TOP_INSET))
+                .px(px(ROW_PAD))
+                .child(now_lane(&now, shift))
+        });
+        let list = Timeline::new("timeline-list", scroller, move |ix, window, cx| {
+            render_row(&rows, ix, shift, editor.as_ref(), &now, window, cx)
         })
         .rows(ROW_PAD, crate::design::tokens::scale::space(ROW_GAP))
-        .insets(TOP_INSET, 24.)
+        .insets(TOP_INSET, 24.);
+        div().relative().size_full().child(list).children(alone)
     }
 }
 
@@ -152,6 +177,8 @@ pub struct ThreadView {
     composer: Option<Entity<ComposerView>>,
     /// The timeline's list (CP8.10: a view of its own, reused while things move).
     pane: Entity<TimelinePane>,
+    /// The lines under the newest row (CP12.4).
+    now: Entity<ThreadNow>,
     /// The timeline's area in the window (read as it is laid out): the navigator's room and the
     /// pointer's place on its strip.
     area: Bounds<Pixels>,
@@ -214,9 +241,14 @@ impl ThreadView {
         ];
         let focus = cx.focus_handle();
         model.update(cx, |model, _| model.set_selection_home(focus.clone()));
-        let pane = {
+        let now = {
             let model = model.clone();
-            gpui_kit::AppContext::new(cx, |cx| TimelinePane::new(model, cx))
+            let asks = composer.as_ref().map(|view| view.read(cx).model().clone());
+            gpui_kit::AppContext::new(cx, |cx| ThreadNow::new(model, asks, cx))
+        };
+        let pane = {
+            let (model, now) = (model.clone(), now.clone());
+            gpui_kit::AppContext::new(cx, |cx| TimelinePane::new(model, now, cx))
         };
         // A composer that sat under another thread's moved column starts centred, as this view
         // does (the workspace moves both again if the card needs it).
@@ -228,6 +260,7 @@ impl ThreadView {
             focus,
             composer,
             pane,
+            now,
             area: Bounds::default(),
             nav_active: None,
             nav_focus: cx.focus_handle().tab_stop(true),
@@ -295,6 +328,11 @@ impl ThreadView {
             pane.editor = view;
             cx.notify();
         });
+    }
+
+    /// The lines under the newest row: what still runs or waits.
+    pub fn now(&self) -> &Entity<ThreadNow> {
+        &self.now
     }
 
     /// The editor of the sent message being edited (tests).
@@ -908,6 +946,7 @@ fn render_row(
     ix: usize,
     shift: f32,
     editor: Option<&Entity<ComposerView>>,
+    now: &Entity<ThreadNow>,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
@@ -953,6 +992,10 @@ fn render_row(
     let retrying = (model.read(cx).retry_row() == Some(row.key))
         .then(|| model.read(cx).request_retry())
         .flatten();
+    // Under the newest row: what still runs or waits (CP12.4). Outside the row, so it is not
+    // dimmed with it while an earlier message is edited.
+    let under = (ix + 1 == model.read(cx).rows().len() && super::now::shows(model.read(cx)))
+        .then(|| now.clone());
     // The message being edited is its editor; what sending it would delete is dimmed.
     let edited = editor.zip(model.read(cx).editing_ix());
     let editor = edited.filter(|(_, at)| *at == ix).map(|(view, _)| view);
@@ -1027,7 +1070,7 @@ fn render_row(
                 .into_any_element()
         }
     };
-    div()
+    let row = div()
         .id(("row", key))
         .w_full()
         .flex()
@@ -1086,7 +1129,30 @@ fn render_row(
             )
         })
         .probe()
+        .into_any_element();
+    let Some(under) = under else {
+        return row;
+    };
+    div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .child(row)
+        .child(now_lane(&under, shift).pt(px(crate::design::tokens::scale::space(ROW_GAP))))
         .into_any_element()
+}
+
+/// What still runs or waits, in the lane like the rows above it.
+fn now_lane(now: &Entity<ThreadNow>, shift: f32) -> gpui_kit::Div {
+    div().flex().w_full().justify_center().pr(px(2. * shift)).child(
+        div()
+            .id("now-lane")
+            .w_full()
+            .max_w(px(LANE))
+            .min_w_0()
+            .child(now.clone())
+            .probe(),
+    )
 }
 
 /// The markdown of a message body: its streamed state, else its held state (a stored message,

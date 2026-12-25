@@ -44,6 +44,8 @@ mod header_tests;
 pub mod markdown;
 pub mod model;
 pub mod navigator;
+pub mod now;
+mod now_details;
 pub mod recording;
 pub mod retry;
 pub mod scroller;
@@ -81,8 +83,8 @@ pub struct OpenDiffTab {
     pub path: Option<String>,
 }
 
-/// Show a subagent in the right panel (CP12.1): a click on its line, on the strip above the composer
-/// or on the line that says it has ended. It is subagent `index` of the call `call`; `delegation`
+/// Show a subagent in the right panel (CP12.1): a click on its line, in the list of what runs, in
+/// the thread details card or on the line that says it has ended. It is subagent `index` of the call `call`; `delegation`
 /// says which call of that id ([`delegations::ChildId`]), when it is known.
 #[derive(Action, Clone, Debug, PartialEq, Eq, Deserialize)]
 #[action(namespace = thread, no_json)]

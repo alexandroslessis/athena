@@ -50,6 +50,11 @@
 //!   it is, with a full warning bar and "over the window" in its name and tooltip (CP10.1).
 //! - **Requests**, under it: how many model requests the thread has made (`100`), from the
 //!   same controls, so it refreshes with the meter (CP10.1). No maximum and no bar.
+//! - **Subagents** (CP12.4), after the agent's row once the thread has had one: how many run, a row
+//!   for each that runs or waits (name, how it stands, its time) and the ended ones behind "Previous
+//!   subagents"; a click opens it in the right panel, the head's button the Subagents tab. t3code:
+//!   `chat/ThreadRelationshipsControl.tsx`. No Stop here: the panel and the line under the
+//!   conversation have it.
 //! - **Skills** (CP11.12), at the bottom once the thread's model has any: the count; opened, each
 //!   skill with how it came in ("automatically", "by you", "by the agent"), a button that opens
 //!   its text in the right panel. The list is the thread model's ([`ThreadModel::skills`]); one a
@@ -84,7 +89,7 @@ use crate::design::kit_menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::{
     Anchor, AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FontWeight, Hsla,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window,
     assets::IconName,
     component::{
         ActiveTheme as _, Icon, Sizable as _, Size as KitSize,
@@ -100,14 +105,16 @@ use super::python_menu::{PythonMenuEvent, PythonPicker};
 use athena_core::python_env::api::PythonRow;
 use super::composer::data::{context_label, format_tokens};
 use super::header_data::{ThreadAgent, ChangesRow, GitState, GitSummary, HeaderInfo, PushState};
-use super::OpenSkillInPanel;
+use super::delegations::ChildId;
+use super::subagent_row::{Look, elapsed};
+use super::{OpenSkillInPanel, OpenSubagent};
 use super::model::ThreadModel;
 use super::selector::{self, SplitIds};
 use crate::design::a11y::AccessibleExt as _;
 use crate::design::icons::{self, EditorLogo};
 use crate::design::scroll::ScrollAreaExt as _;
 use crate::design::{
-    MiddleTruncate, Palette, Panel, ToastSpec, toast,
+    MiddleTruncate, Palette, Panel, ToastSpec, button::{self, Variant}, toast,
     tokens::{radius, text},
 };
 use crate::design::tooltip::TipExt as _;
@@ -133,6 +140,8 @@ fn row_text() -> gpui_kit::Pixels {
 const CHEVRON: f32 = 16.;
 /// The most of the opened "Skills" list before it scrolls.
 const SKILLS_H: f32 = 240.;
+/// The most of the subagents' list before it scrolls (t3code's `max-h-[13.5rem]`).
+const SUBAGENTS_H: f32 = 216.;
 /// The parts of the "Open in" row (t3code: `group/details-split`).
 const OPEN_SPLIT: SplitIds = SplitIds {
     split: "details-open-split",
@@ -228,6 +237,8 @@ pub enum DetailsEvent {
     Notice(ToastSpec),
     /// "Changes" was clicked: the right panel opens on the diff.
     OpenDiff,
+    /// "Show subagents": the right panel opens on their list.
+    ListSubagents,
 }
 
 impl EventEmitter<DetailsEvent> for ThreadDetails {}
@@ -262,6 +273,11 @@ pub struct ThreadDetails {
     /// The "Skills" row is opened, and its list's scroll.
     skills_open: bool,
     skills_scroll: ScrollHandle,
+    /// The ended subagents are shown too, and the scroll of the subagents' list.
+    previous_open: bool,
+    subagents_scroll: ScrollHandle,
+    /// Draws the running subagents' times again each second; none while none runs.
+    ticker: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -286,6 +302,7 @@ impl ThreadDetails {
                     this.refresh_python(cx);
                 }
                 this.was_live = live;
+                this.tick(cx);
                 cx.notify();
             }),
         ];
@@ -309,10 +326,39 @@ impl ThreadDetails {
             was_live: false,
             skills_open: false,
             skills_scroll: ScrollHandle::new(),
+            previous_open: false,
+            subagents_scroll: ScrollHandle::new(),
+            ticker: None,
             _subscriptions: subscriptions,
         };
+        card.tick(cx);
         card.refresh_python(cx);
         card
+    }
+
+    /// Starts the once-a-second redraw while a subagent runs; it ends itself with the last one.
+    fn tick(&mut self, cx: &mut Context<Self>) {
+        if self.ticker.is_some() || self.thread.read(cx).subagents_activity().is_none() {
+            return;
+        }
+        self.ticker = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(1))
+                    .await;
+                let more = this.update(cx, |this, cx| {
+                    cx.notify();
+                    let running = this.thread.read(cx).subagents_activity().is_some();
+                    if !running {
+                        this.ticker = None;
+                    }
+                    running
+                });
+                if !matches!(more, Ok(true)) {
+                    break;
+                }
+            }
+        }));
     }
 
     /// The Python row, as last read.
@@ -704,6 +750,235 @@ pub fn requests_tooltip(requests: u64) -> String {
 }
 
 // --- drawing ---------------------------------------------------------------------------------
+
+/// A subagent, as its row in the card shows it.
+struct SubagentRow {
+    id: ChildId,
+    call: String,
+    name: SharedString,
+    look: Look,
+    /// What stands at its end: how it stands when the dot alone does not say, and its time.
+    facts: String,
+}
+
+impl ThreadDetails {
+    /// The "Subagents" section (CP12.4): how many run, the way to their tab, a row for each that
+    /// runs and, behind "Previous subagents", for each that has ended. A click opens the subagent
+    /// in the right panel. Nothing for a thread that has had none. t3code:
+    /// `chat/ThreadRelationshipsControl.tsx` ("Lineage · N running", "Previous agents").
+    fn subagent_rows(&self, palette: &Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let thread = self.thread.read(cx);
+        let now_ms = thread.now_ms();
+        let (running, ended): (Vec<SubagentRow>, Vec<SubagentRow>) = thread
+            .subagents()
+            .newest()
+            .map(|(id, call, child)| {
+                let look = Look::of(&child.task, thread.child_asks(id));
+                let word = match look {
+                    Look::Running | Look::Done => None,
+                    look => Some(look.word().to_string()),
+                };
+                let time = elapsed(&child.task, now_ms);
+                let parts: Vec<String> = [word, time].into_iter().flatten().collect();
+                SubagentRow {
+                    id,
+                    call: call.call.clone(),
+                    name: child.task.name().to_string().into(),
+                    look,
+                    facts: parts.join(" \u{b7} "),
+                }
+            })
+            .partition(|row| row.look.active());
+        if running.is_empty() && ended.is_empty() {
+            return Vec::new();
+        }
+        let muted = palette.muted_foreground.hsla();
+        let title = match running.len() {
+            0 => "Subagents".to_string(),
+            n => format!("Subagents \u{b7} {n} running"),
+        };
+        let head = div()
+            .id("details-subagents")
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .gap(px(8.))
+            .h(px(28.))
+            .pl(px(10.))
+            .pr(px(6.))
+            .text_size(text::XS.size())
+            .line_height(text::XS.line_height())
+            .text_color(muted)
+            .child(
+                div()
+                    .id("details-subagents-title")
+                    .flex_1()
+                    .min_w_0()
+                    .child(title.clone())
+                    .probe_text(title),
+            )
+            .child(
+                button::icon_button(
+                    "details-subagents-panel",
+                    IconName::PanelRight,
+                    "Show subagents",
+                )
+                .variant(Variant::GhostMuted)
+                .size(button::Size::Micro)
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(DetailsEvent::ListSubagents))),
+            )
+            .probe()
+            .into_any_element();
+        let fill = hover_fill(cx);
+        let mut list: Vec<AnyElement> = running
+            .iter()
+            .enumerate()
+            .map(|(ix, row)| subagent_row(ix, row, fill, palette))
+            .collect();
+        if !ended.is_empty() {
+            let open = self.previous_open;
+            let count = ended.len().to_string();
+            let this = cx.entity();
+            list.push(
+                row_frame("details-previous", palette)
+                    .flex_shrink_0()
+                    .control(
+                        gpui_kit::Role::Button,
+                        format!("Previous subagents: {count}"),
+                        palette.ring.hsla(),
+                    )
+                    .aria_expanded(open)
+                    .cursor_pointer()
+                    .text_color(muted)
+                    .hover(move |s| s.bg(fill))
+                    .on_click(move |_, _, cx| {
+                        this.update(cx, |this, cx| {
+                            this.previous_open = !this.previous_open;
+                            cx.notify();
+                        });
+                    })
+                    .child(
+                        div()
+                            .id("details-previous-label")
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child("Previous subagents")
+                            .probe_text("Previous subagents"),
+                    )
+                    .child(div().flex_shrink_0().child(count.clone()))
+                    .child(
+                        div().flex_shrink_0().child(
+                            Icon::new(if open {
+                                IconName::ChevronDown
+                            } else {
+                                IconName::ChevronRight
+                            })
+                            .with_size(KitSize::Size(px(14.))),
+                        ),
+                    )
+                    .probe()
+                    .into_any_element(),
+            );
+            if open {
+                let from = running.len();
+                list.extend(
+                    ended
+                        .iter()
+                        .enumerate()
+                        .map(|(ix, row)| subagent_row(from + ix, row, fill, palette)),
+                );
+            }
+        }
+        let list = div()
+            .id("details-subagents-list")
+            .flex()
+            .flex_col()
+            .min_h_0()
+            .max_h(px(SUBAGENTS_H))
+            .scroll_area(&self.subagents_scroll)
+            .children(list)
+            .probe()
+            .into_any_element();
+        vec![head, list]
+    }
+}
+
+/// One subagent: the robot with the dot of how it stands, its name, what stands at its end.
+fn subagent_row(ix: usize, row: &SubagentRow, fill: Hsla, palette: &Palette) -> AnyElement {
+    let open = OpenSubagent {
+        call: row.call.clone(),
+        index: row.id.task,
+        delegation: Some(row.id.call),
+    };
+    let (name, facts) = (row.name.clone(), SharedString::from(row.facts.clone()));
+    let color = match row.look {
+        Look::Waiting => palette.warning_foreground.hsla(),
+        Look::Failed => palette.destructive.hsla(),
+        _ => palette.muted_foreground.hsla(),
+    };
+    let icon = div()
+        .relative()
+        .flex_shrink_0()
+        .text_color(palette.muted_foreground.hsla())
+        .child(Icon::new(IconName::Bot).with_size(KitSize::Size(px(16.))))
+        .child(
+            // Cut out of the glyph by a ring of the card's own colour.
+            div()
+                .absolute()
+                .right(px(-3.))
+                .bottom(px(-2.))
+                .p(px(1.))
+                .rounded_full()
+                .bg(palette.panel_surface.over(palette.background).hsla())
+                .child(div().size(px(6.)).rounded_full().bg(row.look.dot(palette))),
+        );
+    div()
+        .id(("details-subagent", ix))
+        .control(
+            gpui_kit::Role::Button,
+            format!("Open the subagent {name}, {}", row.look.word()),
+            palette.ring.hsla(),
+        )
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .gap(px(10.))
+        .h(px(ROW))
+        .w_full()
+        .min_w_0()
+        .px(px(10.))
+        .rounded(radius::LG)
+        .cursor_pointer()
+        .hover(move |s| s.bg(fill))
+        .on_click(move |_, window, cx| window.dispatch_action(Box::new(open.clone()), cx))
+        .child(icon)
+        .child(
+            div()
+                .id(("details-subagent-name", ix))
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(row_text())
+                .line_height(text::SM.line_height())
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(palette.foreground.hsla().opacity(0.8))
+                .child(name.clone())
+                .probe_text(name),
+        )
+        .child(
+            div()
+                .id(("details-subagent-facts", ix))
+                .flex_shrink_0()
+                .text_size(text::XS.size())
+                .line_height(text::XS.line_height())
+                .text_color(color)
+                .child(facts.clone())
+                .probe_text(facts),
+        )
+        .probe()
+        .into_any_element()
+}
 
 /// A section's rows, with the card's inset.
 fn section(id: &'static str, rows: Vec<AnyElement>, palette: &Palette, first: bool) -> AnyElement {
@@ -1597,6 +1872,23 @@ impl Render for ThreadDetails {
             let first = sections.is_empty();
             let row = agent_row(&agent, &palette);
             sections.push(section("details-agent", vec![row], &palette, first));
+        }
+        // Between the agent's row and the context, as t3code has its "Lineage".
+        let subagents = self.subagent_rows(&palette, cx);
+        if !subagents.is_empty() {
+            let first = sections.is_empty();
+            sections.push(
+                div()
+                    .id("details-subagents-section")
+                    .flex()
+                    .flex_col()
+                    .min_h_0()
+                    .p(px(6.))
+                    .when(!first, |d| d.border_t_1().border_color(palette.border.hsla()))
+                    .children(subagents)
+                    .probe()
+                    .into_any_element(),
+            );
         }
         if context.is_some() || requests.is_some() {
             let first = sections.is_empty();

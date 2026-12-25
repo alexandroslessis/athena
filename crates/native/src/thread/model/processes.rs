@@ -1,6 +1,6 @@
 //! The thread's background commands (CP11.24): what the core says of each, told to the card of the
-//! `terminal(background=true)` call that started it and listed in the strip above the composer
-//! (`composer/background.rs`). The strip's jump to a card, and that of the row that says the agent
+//! `terminal(background=true)` call that started it and listed in the line under the conversation
+//! (`thread/now.rs`). That line's jump to a card, and that of the row that says the agent
 //! was told of a job's end (CP11.25), are here too; those of a background subagent lead to the right
 //! panel (CP12.1).
 //!
@@ -221,7 +221,7 @@ impl ThreadModel {
         }
     }
 
-    /// Stop, on a card or in the strip.
+    /// Stop, on a card or in the line under the conversation.
     pub fn stop_process(&mut self, id: &str, cx: &mut Context<Self>) {
         if !self.running_processes().any(|p| p.id == id) || !self.stopping.insert(id.to_string()) {
             return;

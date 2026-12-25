@@ -1825,7 +1825,7 @@ The editor agent (`crates/acp`, `athena-acp.exe`, [docs/acp/](acp/README.md)):
 
 - **Do not tell its messages apart by their ids alone.** Some servers give every answer the same id: a second run's
   answer looked like the first's, and the agent was told "It ended without an answer." (`delegate.rs`, `Before`).
-- **A child's runs share its id.** What is remembered by the id (its Stop, "it has ended", the strip's list) needs the
+- **A child's runs share its id.** What is remembered by the id (its Stop, "it has ended", the list of the line under the conversation) needs the
   run too: `payload.run`, `Subtask::run`, `BackgroundChild::run`; an event without one is of the first.
 - **The store has how its first run ended**, in the call's result, and that is part of the cached conversation: it is
   never rewritten. A thread that is read again asks `subagents_gone_on` and then their logs; the call's own result,

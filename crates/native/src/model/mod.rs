@@ -164,6 +164,9 @@ pub struct AppModel {
     /// before the core caught up, until their end event.
     working: HashSet<String>,
     waiting: HashSet<String>,
+    /// Each thread's subagents that run, open or not (the sidebar's count, CP12.4): by their id,
+    /// which run it is and whether it goes on in the background.
+    running: HashMap<String, HashMap<String, (u64, bool)>>,
     /// The approvals and questions of every thread, open or not (CP5.3): what the sidebar marks
     /// and what a thread shows when it is opened.
     asks: Asks,
@@ -247,6 +250,7 @@ impl AppModel {
             ended: HashMap::new(),
             working: HashSet::new(),
             waiting: HashSet::new(),
+            running: HashMap::new(),
             asks: Asks::default(),
             phase: Phase::Starting,
             clock: system_now_ms,
@@ -747,6 +751,56 @@ impl AppModel {
         .detach();
     }
 
+    /// Keeps count of each thread's running subagents from their starts and ends. A turn that is
+    /// over has none left but those in the background: one that was stopped may not say its end.
+    fn count_subagents(&mut self, event: &CoreEvent, cx: &mut Context<Self>) {
+        let session = match event {
+            CoreEvent::Subagent {
+                session_id,
+                kind,
+                payload,
+            } => {
+                // A `/bg` run names no call: it is in no list of the thread's.
+                let id = payload.get("subagent_id").and_then(|id| id.as_str());
+                let called = payload.get("tool_call_id").is_some_and(|call| call.is_string());
+                let Some(id) = id.filter(|_| called) else {
+                    return;
+                };
+                let run = payload.get("run").and_then(|run| run.as_u64()).unwrap_or(1);
+                let running = self.running.entry(session_id.clone()).or_default();
+                match *kind {
+                    "subagent.start" => {
+                        let background = payload.get("background").and_then(|b| b.as_bool());
+                        running.insert(id.to_string(), (run, background == Some(true)));
+                    }
+                    "subagent.complete" => {
+                        // The end of an earlier run does not end a later one.
+                        if running.get(id).is_some_and(|(at, _)| *at <= run) {
+                            running.remove(id);
+                        }
+                    }
+                    _ => return,
+                }
+                session_id
+            }
+            CoreEvent::TurnEnded { session_id, .. } | CoreEvent::Idle { session_id } => {
+                let Some(running) = self.running.get_mut(session_id) else {
+                    return;
+                };
+                running.retain(|_, (_, background)| *background);
+                session_id
+            }
+            _ => return,
+        };
+        let count = self.running.get(session).map_or(0, HashMap::len);
+        if let Some(thread) = self.snapshot.threads.iter_mut().find(|t| t.id == *session)
+            && thread.subagents != count
+        {
+            thread.subagents = count;
+            cx.notify();
+        }
+    }
+
     fn install(&mut self, snapshot: Snapshot, cx: &mut Context<Self>) {
         self.loaded = true;
         if self.phase != Phase::Ready {
@@ -766,6 +820,8 @@ impl AppModel {
         self.failed.retain(|id| ids.contains(id.as_str()));
         self.working.retain(|id| ids.contains(id.as_str()));
         self.waiting.retain(|id| ids.contains(id.as_str()));
+        // An archived thread is in no list, and its subagents run on: it comes back with them.
+        self.running.retain(|id, run| !run.is_empty() || ids.contains(id.as_str()));
         // A broken `projects.json` is read as empty (never written over): the threads it put in a
         // project with no folder show elsewhere meanwhile. Said once each time it breaks.
         if let Some(problem) = snapshot.problem.clone()
@@ -783,6 +839,7 @@ impl AppModel {
             thread.working |= self.working.contains(&thread.id);
             thread.waiting |= self.waiting.contains(&thread.id);
             thread.asking = self.asks.only_questions(&thread.id);
+            thread.subagents = self.running.get(&thread.id).map_or(thread.subagents, HashMap::len);
         }
         if snapshot != self.snapshot {
             self.snapshot = snapshot;
@@ -931,6 +988,7 @@ impl AppModel {
         // The approvals and questions of every thread are kept here, open or not: a request for a
         // thread that is not open waits until it is, and the sidebar marks the thread meanwhile.
         let session = event.session_id().to_string();
+        self.count_subagents(&event, cx);
         let was_waiting = self.asks.waiting(&session);
         if self.asks.on_event(&event) && !session.is_empty() {
             let waiting = self.asks.waiting(&session);

@@ -763,3 +763,108 @@ with its key of now, or refused; no key in the file; taint written after the mes
 **Results:** `cargo build --workspace --locked` ok. `athena` 1,363 passed (6 ignored); `athena_runtime` 304 and turns 378 (7 ignored); `athena_core` 473 (2 ignored); `athena_tools` 539 (3 ignored); `athena-acp` 94 and 68;
 the agent, memory, store, prompts and llm crates ok. `scripts/native/check.ps1` all ok, with 4 snapshots accepted after a look at the pictures (`panel-subagent`, `panel-subagents-narrow`, both themes).
 Live: `native-again-check`, `native-subagents-check` and `native-wake-check` ok.
+
+## CP12.4 — The background line, the details card, the sidebar
+Model: Sonnet 5.6, effort high (subagent)
+
+### What changed
+
+1. **The line** (`thread/now.rs`, `thread/now_details.rs`, new) takes the strip's place (`thread/composer/background.rs` is gone). It is drawn under the newest row, in its lane and outside the dimming of an
+   edit, and scrolls with the conversation: "Waiting on 1 subagent and 1 command" and their names ("Running" while the agent works), the time when it lists one thing only, **Details**, **Stop** (all it
+   lists, not the turn). Details opens in place, at most 384 px: a subagent's row opens its pane, a command shows the end of its output, each has its Stop, a command also **Show in thread** when it has a card.
+2. **Requests** have their own line above it: "2 subagents need approval" / "have questions" / "need input", their names, and **Open approval** (**Open question**): it brings the request to the composer
+   (`bring_ask`) and opens the subagent in the panel.
+3. **Details card:** a "Subagents · N running" part after the agent's row: a row for each that runs or waits (state word and time), "Previous subagents · N" for the ended ones, a button to the Subagents
+   tab. It redraws each second while one runs.
+4. **Sidebar:** a robot and the number of subagents that run, before the status or time; the hover buttons take its place. `AppModel` counts them from the events, so also for threads that are not open.
+5. Commands keep their card; nothing of them goes to the panel.
+
+Docs: FEATURES, GAPS (3.30), ARCHITECTURE, PITFALLS, TESTING, `docs/native-ui/README.md`, the user guide (threads). No changelog entry: the window's review writes it.
+
+### Tests
+
+- `thread/tests/now.rs` (new): the words for each mix; the line under the last message; Details with one and with eight; Stop ends all; the end stays pinned while the line grows; the request's line and
+  where it leads; 320 and 420 px. `thread/tests/background.rs` and `subagents/in_background.rs`: the strip's tests are now the line's.
+- `sidebar/tests.rs`: the count from the events, after a list read again and after the turn. `gallery/details.rs`: the card's rows, button and "Previous subagents" by click.
+- `gallery/design.rs`: layout checks of the stories `thread-now` (new, 8 states), `thread-details-subagents` (new, 2) and `sidebar/subagents` (new state), both themes; the told story follows the line.
+- `cargo build --workspace --locked`: ok. `athena` 1,377 passed (6 ignored). `scripts/native/check.ps1`: build, tests, names and docs ok; snapshots fail only as below. The live checks were not run.
+
+### Snapshot differences (not accepted)
+
+13, all in `C:\Users\alexandros\repos\athena-n12\target\claude\snapshots\` (`<name>.diff.png` and `<name>.actual.png`; new ones have only `.actual.png`). The pictures were not looked at.
+
+- `sidebar-t3-light`, `sidebar-t3-dark`, `sidebar-delta`: one column wider (2816 → 3380 px), the new `subagents` state at the end.
+- `thread-subagents-waiting-t3-light`, `-dark`: the request's line under the conversation is expected.
+- `thread-background-t3-light`, `-dark`, `thread-background-told-t3-light`, `-dark`: the line in place of the strip.
+- New: `thread-now-t3-light`, `-dark`, `thread-details-subagents-t3-light`, `-dark`.
+
+### For the reviewer
+
+Choices the plan did not settle, or that differ from t3code:
+- The line lists background work only, as the strip did; subagents of the running turn that are waited for show in their own lines. The request's line covers any subagent's request.
+- The line shows a time only when it lists one thing; t3code's one-item form ("Waiting · cmd") is not copied: it stays "Waiting on 1 command".
+- The "Subagents" heading inside Details is there only when there are commands too.
+- A command in Details keeps the jump to its card (**Show in thread**), which t3code has not: the strip had it.
+- The details card's rows have no Stop: the panel and the line have it.
+- The sidebar counts every running subagent, also the turn's own; after a turn ends only the background ones stay counted.
+
+To look at:
+- **A thread with no rows has no line.** The line is part of the newest row (`thread/view.rs`, `render_row`). `/undo` of a thread's only turn while a background command or subagent runs leaves nothing to
+  draw it under, and nothing else lists commands until a message is sent. Not fixed: it needs a row of its own in the list.
+- The line changes the newest row's height outside the model, so it calls `ThreadModel::remeasure_last`; the pinned end is tested.
+- The card takes a stored subagent's state from its log, as the panel does: until the log is read it counts as ended.
+
+### Checklist for the user
+
+1. Ask: "Start a subagent in the background that counts slowly, and run `ping -n 60 127.0.0.1` in the background." Under the last message: "Waiting on 1 subagent and 1 command" and their names. It scrolls with the conversation.
+2. Press **Details**: the subagent's row and the command with its newest output. Click the subagent: it opens at the right. **Show in thread** (the arrow) goes to the command's card.
+3. Press the line's **Stop**: both end; a turn that runs goes on.
+4. In a mode that asks, let a background subagent run a flagged command: "1 subagent needs approval" stands above the line. **Open approval** shows the request and the subagent; answer it and the line goes.
+5. Toggle the thread details: "Subagents · 1 running" with its time; after it ends, "Previous subagents". A click opens it.
+6. In the sidebar the thread shows a robot with the number that run, also when another thread is open. Hover: the buttons take its place.
+7. Narrow the window as far as it goes, in both themes: nothing overlaps or is cut without an ellipsis.
+
+### Visual check (Sonnet 5.6)
+
+7 expected, 6 unexpected. No code changed, nothing accepted.
+
+- `sidebar-t3-light`, `sidebar-t3-dark`, `sidebar-delta`: expected — only the new sixth column; robot and count sit before the time or status, titles cut with an ellipsis.
+- `thread-subagents-waiting-t3-light`, `-dark`: expected — the request's line under the three rows, aligned with their icons; blue shield as in t3code.
+- `thread-details-subagents-t3-light`, `-dark`: expected — the Subagents part between Changes and Context; dots, state colours and right edges line up.
+- `thread-background-t3-light`, `-dark`: unexpected — the line is right; in Details (third panel) the command cards have the corner and tree-line flaws (1, 2).
+- `thread-background-told-t3-light`, `-dark`: unexpected — the same in the left panel's Details (flaws 1, 2).
+- `thread-now-t3-light`, `-dark`: unexpected — flaws 1 to 5.
+
+Flaws:
+1. A command card's header fill is square and sticks out past the rounded border at both top corners (`thread-now`, panel 3, about x 106 and 1386, y 596).
+2. The tree line left of Details has uneven width: thin between two rows, thicker at each elbow (panel 3, x 72, y 535-620).
+3. Narrow, Details open: the line's names shrink to a lone "…" after "1 subagent and 1 command" (panel 7).
+4. Narrow request line: "Fram…  Relea…", each name cut separately and the comma lost (panel 8).
+5. Eight items: the list is cut through the last card at its height limit, with no bottom edge, fade or own scrollbar (panel 4).
+
+Outside CP12.4: none seen.
+
+### Review (Opus 5.6)
+
+Read whole: the diff, the three new files and the code around them; `/code-review medium` run on it (6 findings, all real, two of them the visual check's). main merged in first.
+
+**Found and fixed**
+1. **A thread with no rows had no line** (the implementer's doubt): after `/undo` of the only turn, what runs was listed nowhere and could not be stopped, which the strip did. The lines
+   stand alone at the top then. Test: `a_thread_with_no_message_still_lists_what_runs`.
+2. **An archived thread lost its sidebar count** when it was restored while its subagents still ran. The count is kept until they end.
+3. **"Show subagents" in the details card closed the panel** when it already showed them. It opens the tab on the list and closes nothing (`DetailsEvent::ListSubagents`).
+4. **Text selected in a command's output under Details was lost** with each new row (the block's id had the row's key in it). No test: the id no longer has a row in it.
+5. **The visual check's five:** the card's header is round itself; the tree line is one width (a border on an element with no width is drawn thinner); the names go away whole when there is no room for 48 px of
+   them, so no lone "…"; in the request's line the comma goes with the name after it, the first names fill the line and only the last that has room is cut; the list fades at an edge it goes on past.
+6. The `thread-now` story showed its running subagents with a tick (they had no log). They have one now.
+7. A doc comment in `thread/model.rs` was split over two functions, `sidebar/render.rs`'s header had a sentence cut in two, and GAPS said the arrow is not there for a command whose card is gone (it is, and finds nothing).
+
+**The implementer's choices, judged:** all kept. The line lists background work only, as the strip did. Of what the strip offered nothing is lost: each job's name, time, Stop and jump are under Details (a
+subagent's row is itself the jump). The details card without Stop and the sidebar's count of the turn's own subagents follow the plan ("lists", "how many run").
+
+**Left**
+- The line scrolls away with the conversation, unlike the strip: the plan's choice.
+- A command whose call was cut by a retry keeps an arrow that finds no card (GAPS 3.30, from CP11.24).
+
+**Results:** `cargo build --workspace --locked` ok; `athena` 1,379 passed (6 ignored), `athena-acp` 94 and 68. `scripts/native/check.ps1` all ok, with the 13 snapshots accepted (every story looked at in one of
+the two themes after the fixes, `thread-now` in both). Live: `native-background-check`, `native-subagents-check`, `native-wake-check`, `native-again-check` and `native-approval-check` ok.

@@ -15,7 +15,6 @@
 
 pub mod ask;
 pub mod attach;
-pub mod background;
 pub mod child;
 pub mod data;
 pub mod drop;

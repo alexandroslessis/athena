@@ -138,6 +138,13 @@ impl Rig {
         });
     }
 
+    /// What the element `name` reads.
+    fn reads(&mut self, name: &str) -> Option<String> {
+        let layout = self.layout();
+        let entry = layout.get(name).ok()?;
+        entry.text.clone().or_else(|| entry.label.clone())
+    }
+
     fn click(&mut self, name: &str) {
         let at = self.layout().bounds(name).center();
         self.click_at(at);
@@ -1326,6 +1333,7 @@ mod find;
 mod skills;
 mod subagents;
 mod left_edge;
+mod now;
 mod retry;
 mod timeline;
 mod tools;

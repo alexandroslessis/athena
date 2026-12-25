@@ -95,6 +95,8 @@ pub struct ThreadItem {
     /// "Input" (t3code) instead of "Approval".
     pub asking: bool,
     pub branch: Option<String>,
+    /// How many of its subagents run (CP12.4).
+    pub subagents: usize,
 }
 
 impl ThreadItem {
@@ -681,6 +683,7 @@ mod tests {
             waiting: false,
             asking: false,
             branch: None,
+            subagents: 0,
         }
     }
 

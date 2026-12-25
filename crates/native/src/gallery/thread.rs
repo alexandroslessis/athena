@@ -37,7 +37,6 @@ use crate::{
     },
     thread::{
         ThreadModel, ThreadView,
-        composer::background::BackgroundStrip,
         data::HistoryItem,
         model::RowKind,
         recording::{Recorded, Recording},
@@ -1976,7 +1975,7 @@ pub static THREAD_SUBAGENTS_WAITING: Story = Story {
 };
 
 /// A thread with background commands in every state: one runs, one ended with an error, one was
-/// stopped, one ended when Athena closed (and a second one runs, for the strip's two).
+/// stopped, one ended when Athena closed (and a second one runs, for the line's two).
 fn background_history() -> (Vec<HistoryItem>, Vec<ProcessSnapshot>) {
     let commands = [
         (
@@ -2040,15 +2039,9 @@ fn background_history() -> (Vec<HistoryItem>, Vec<ProcessSnapshot>) {
     (items, processes)
 }
 
-/// The thread of `background_cell`, and the strip under it.
-struct Background {
-    view: gpui_kit::Entity<ThreadView>,
-    strip: Option<gpui_kit::Entity<BackgroundStrip>>,
-}
-
 fn background_cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
     let name = state.name;
-    let story = window.use_keyed_state(
+    let view = window.use_keyed_state(
         gpui_kit::ElementId::Name(format!("background-story-{name}").into()),
         cx,
         |window, cx| {
@@ -2058,13 +2051,6 @@ fn background_cell(state: &State, window: &mut Window, cx: &mut App) -> AnyEleme
             backend.set_background_processes("rec", processes);
             let model =
                 cx.new(|cx| ThreadModel::new("rec", backend as _, cx).with_clock(|| NOW_MS));
-            let strip = (name != "cards").then(|| {
-                let strip = cx.new(|cx| BackgroundStrip::new(model.clone(), cx));
-                if name == "strip-open" {
-                    strip.update(cx, |strip, cx| strip.toggle(cx));
-                }
-                strip
-            });
             if name == "cards" {
                 // The stopped and the closed one, opened on their last output.
                 cx.observe(&model, |_, model, cx| {
@@ -2072,26 +2058,36 @@ fn background_cell(state: &State, window: &mut Window, cx: &mut App) -> AnyEleme
                 })
                 .detach();
             }
-            let view = cx.new(|cx| ThreadView::new(model, None, window, cx));
-            Background { view, strip }
+            let view = ThreadView::new(model, None, window, cx);
+            if name == "details" {
+                open_when_read(&view, cx);
+            }
+            view
         },
     );
-    let (view, strip) = {
-        let story = story.read(cx);
-        (story.view.clone(), story.strip.clone())
-    };
     // Tall enough for every card of the history, opened or not.
-    let height = if strip.is_some() { 320. } else { 1240. };
+    let height = if name == "cards" { 1240. } else { 440. };
     div()
         .id("thread-frame")
         .w(px(700.))
+        .h(px(height))
         .flex()
-        .flex_col()
-        .child(div().h(px(height)).flex().child(view))
-        // The composer's lane, where the strip sits.
-        .children(strip.map(|strip| div().px(px(16.)).pb(px(16.)).child(strip)))
+        .child(view)
         .probe()
         .into_any_element()
+}
+
+/// The list opens once the thread has read what runs in it (a story starts before that).
+fn open_when_read(view: &ThreadView, cx: &mut gpui_kit::Context<ThreadView>) {
+    let now = view.now().clone();
+    cx.observe(view.model(), move |_, _, cx| {
+        now.update(cx, |now, cx| {
+            if !now.is_open() {
+                now.toggle(cx);
+            }
+        });
+    })
+    .detach();
 }
 
 /// Two subagents in the background with the turn over (one still runs, beside a command), or what
@@ -2202,7 +2198,7 @@ fn told_history(name: &str) -> (Vec<HistoryItem>, Vec<SubagentLog>) {
 
 fn told_cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
     let name = state.name;
-    let story = window.use_keyed_state(
+    let view = window.use_keyed_state(
         gpui_kit::ElementId::Name(format!("told-story-{name}").into()),
         cx,
         |window, cx| {
@@ -2227,32 +2223,24 @@ fn told_cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
             }
             let model =
                 cx.new(|cx| ThreadModel::new("rec", backend as _, cx).with_clock(|| NOW_MS));
-            let strip = (name == "running").then(|| {
-                let strip = cx.new(|cx| BackgroundStrip::new(model.clone(), cx));
-                strip.update(cx, |strip, cx| strip.toggle(cx));
-                strip
-            });
-            let view = cx.new(|cx| ThreadView::new(model, None, window, cx));
-            Background { view, strip }
+            let view = ThreadView::new(model, None, window, cx);
+            if name == "running" {
+                open_when_read(&view, cx);
+            }
+            view
         },
     );
-    let (view, strip) = {
-        let story = story.read(cx);
-        (story.view.clone(), story.strip.clone())
-    };
-    let height = if strip.is_some() { 420. } else { 560. };
     div()
         .id("thread-frame")
         .w(px(700.))
+        .h(px(560.))
         .flex()
-        .flex_col()
-        .child(div().h(px(height)).flex().child(view))
-        .children(strip.map(|strip| div().px(px(16.)).pb(px(16.)).child(strip)))
+        .child(view)
         .probe()
         .into_any_element()
 }
 
-/// CP11.25: background subagents: one goes on after its turn, with the strip that lists it beside a
+/// CP11.25: background subagents: one goes on after its turn, with the line that lists it beside a
 /// command; and the lines where the agent is told what such work came to, the first of them the
 /// start of a turn nobody typed (its footer has no Retry).
 pub static THREAD_TOLD: Story = Story {
@@ -2262,6 +2250,232 @@ pub static THREAD_TOLD: Story = Story {
     themes: Themes::T3,
     states: &[at_rest("running"), at_rest("told")],
     render: told_cell,
+};
+
+/// What the line's stories run: the titles and tasks of up to four subagents, and the commands.
+const NOW_AGENTS: [(&str, &str); 4] = [
+    ("Long counter", "Count the replies to ping, and say how many were lost"),
+    ("Frame reader", "Find where the parser reads a frame, and what it does when the buffer ends inside one"),
+    ("Release notes", "List what changed in the last release"),
+    ("Protocol reader", "Read the protocol's description"),
+];
+const NOW_COMMANDS: [(&str, &str); 4] = [
+    ("ping -n 60 127.0.0.1", "Reply from 127.0.0.1: bytes=32 time<1ms TTL=128\nReply from 127.0.0.1: bytes=32 time<1ms TTL=128\nReply from 127.0.0.1: bytes=32 time<1ms TTL=128"),
+    ("npm run dev", "\u{1b}[32m  VITE v7.0.2\u{1b}[0m  ready in 412 ms\n\n  Local:   http://localhost:5173/"),
+    ("cargo watch -x check -x \"test -p athena_parser --all-features\" -- --nocapture --test-threads=1", ""),
+    ("python -m http.server 8000", "Serving HTTP on :: port 8000 ..."),
+];
+
+/// A thread with `agents` subagents and `commands` commands in the background, its turn over.
+fn now_model(
+    agents: usize,
+    commands: usize,
+    cx: &mut App,
+) -> (gpui_kit::Entity<ThreadModel>, Arc<FixtureBackend>) {
+    let tasks = &NOW_AGENTS[..agents];
+    let args: Vec<_> = tasks
+        .iter()
+        .map(|(title, goal)| json!({"title": title, "goal": goal}))
+        .collect();
+    let sent: Vec<_> = tasks
+        .iter()
+        .enumerate()
+        .map(|(i, (_, goal))| {
+            json!({"task_index": i, "subagent_id": format!("sa-{i}"), "goal": goal,
+                "status": "running"})
+        })
+        .collect();
+    let mut items = vec![HistoryItem::User {
+        text: "Run these in the background while we talk.".into(),
+        images: Vec::new(),
+        files: Vec::new(),
+        at_ms: NOW_MS - 300_000,
+        row: Some(0),
+        skills: Vec::new(),
+    }];
+    if agents > 0 {
+        items.push(HistoryItem::Tool {
+            id: "d".into(),
+            name: "delegate_task".into(),
+            args: json!({"tasks": args, "background": true}),
+            result: Some(json!({"background": true, "subagents": sent}).to_string()),
+            is_error: false,
+            at_ms: NOW_MS - 290_000,
+        });
+    }
+    items.push(HistoryItem::Assistant {
+        text: "They run. I will report both results when they finish.".into(),
+        at_ms: NOW_MS - 200_000,
+    });
+    items.push(HistoryItem::TurnFooter {
+        files: Vec::new(),
+        user_row: Some(0),
+        last_row: Some(3),
+    });
+    let processes = NOW_COMMANDS[..commands]
+        .iter()
+        .enumerate()
+        .map(|(i, (command, tail))| ProcessSnapshot {
+            id: format!("proc_{i}"),
+            call_id: None,
+            command: (*command).into(),
+            cwd: "C:/dev/parser".into(),
+            started_ms: NOW_MS - 26_000 + i as i64,
+            ended_ms: None,
+            state: ProcessState::Running,
+            tail: (*tail).into(),
+            lines: tail.lines().count() as u64,
+            seq: 1,
+        })
+        .collect();
+    let children = tasks
+        .iter()
+        .enumerate()
+        .map(|(i, (title, _))| BackgroundChild {
+            subagent_id: format!("sa-{i}"),
+            call: "d".into(),
+            index: i,
+            title: (*title).into(),
+            started_ms: NOW_MS - 22_000 + i as i64,
+            run: 1,
+        })
+        .collect();
+    let backend = FixtureBackend::new(fixture::snapshot());
+    backend.set_history("rec", items);
+    backend.set_background_processes("rec", processes);
+    backend.set_background_subagents("rec", children);
+    for (index, (title, goal)) in tasks.iter().enumerate() {
+        backend.set_subagent_log(SubagentLog {
+            call: "d".into(),
+            index,
+            id: format!("sa-{index}"),
+            title: (*title).into(),
+            goal: (*goal).into(),
+            background: true,
+            started_ms: (NOW_MS - 22_000) as u64 + index as u64,
+            state: SubagentState::Running,
+            ..SubagentLog::default()
+        });
+    }
+    let handle = backend.clone();
+    let model = cx.new(|cx| ThreadModel::new("rec", handle as _, cx).with_clock(|| NOW_MS));
+    (model, backend)
+}
+
+/// A request of the background subagent `index`.
+fn now_asks(index: usize, question: bool) -> CoreEvent {
+    let asker = athena_core::Asker {
+        id: format!("sa-{index}"),
+        call: Some("d".into()),
+        index,
+        of: 4,
+        title: NOW_AGENTS[index].0.into(),
+        background: true,
+    };
+    let (session_id, prompt_id) = ("rec".to_string(), format!("p{index}"));
+    if question {
+        return CoreEvent::ClarifyRequested {
+            session_id,
+            prompt_id,
+            question: "Which release?".into(),
+            choices: vec!["0.5".into(), "0.4".into()],
+            multi_select: false,
+            asker: Some(asker),
+        };
+    }
+    CoreEvent::ApprovalRequested {
+        session_id,
+        prompt_id,
+        command: "cargo test -p parser".into(),
+        description: "run a command".into(),
+        choices: vec!["once", "deny"],
+        asker: Some(asker),
+    }
+}
+
+fn now_cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
+    let name = state.name;
+    let view = window.use_keyed_state(
+        gpui_kit::ElementId::Name(format!("now-story-{name}").into()),
+        cx,
+        |window, cx| {
+            let (agents, commands) = match name {
+                "eight" => (4, 4),
+                "approval" | "narrow-approval" => (3, 0),
+                "stopping" => (2, 0),
+                _ => (1, 1),
+            };
+            let (model, _) = now_model(agents, commands, cx);
+            if name == "running" {
+                let turn = CoreEvent::TurnStarted {
+                    session_id: "rec".into(),
+                    admission_id: "a1".into(),
+                };
+                model.update(cx, |m, cx| m.on_event(&turn, cx));
+            }
+            if matches!(name, "approval" | "narrow-approval") {
+                model.update(cx, |m, cx| {
+                    m.on_event(&now_asks(1, false), cx);
+                    m.on_event(&now_asks(2, name == "narrow-approval"), cx);
+                });
+            }
+            let view = ThreadView::new(model, None, window, cx);
+            if matches!(name, "details" | "eight" | "narrow") {
+                open_when_read(&view, cx);
+            }
+            if name == "stopping" {
+                let model = view.model().clone();
+                cx.observe(&model, |_, model, cx| {
+                    model.update(cx, |m, cx| {
+                        let ids: Vec<String> = m
+                            .background_children()
+                            .iter()
+                            .map(|c| c.subagent_id.clone())
+                            .collect();
+                        for id in ids {
+                            m.stop_child(&id, cx);
+                        }
+                    });
+                })
+                .detach();
+            }
+            view
+        },
+    );
+    let width = if name.starts_with("narrow") { 360. } else { 700. };
+    let height = match name {
+        "eight" => 660.,
+        _ => 420.,
+    };
+    div()
+        .id("thread-frame")
+        .w(px(width))
+        .h(px(height))
+        .flex()
+        .child(view)
+        .probe()
+        .into_any_element()
+}
+
+/// CP12.4: the line at the end of the conversation that says what runs in the background
+/// (waiting, or running with the turn), its details, the line of the subagents that need the user,
+/// and the narrow widths.
+pub static THREAD_NOW: Story = Story {
+    name: "thread-now",
+    title: "Thread: background work line",
+    size: (760., 720.),
+    themes: Themes::T3,
+    states: &[
+        at_rest("waiting"),
+        at_rest("running"),
+        at_rest("details"),
+        at_rest("eight"),
+        at_rest("approval"),
+        at_rest("stopping"),
+        at_rest("narrow"),
+        at_rest("narrow-approval"),
+    ],
+    render: now_cell,
 };
 
 fn open_ended_cards(model: &mut ThreadModel, cx: &mut gpui_kit::Context<ThreadModel>) {
@@ -2284,13 +2498,13 @@ fn open_ended_cards(model: &mut ThreadModel, cx: &mut gpui_kit::Context<ThreadMo
 }
 
 /// CP11.24: the cards of background commands (running, ended, stopped, ended with Athena), and
-/// the strip over the composer, closed and open.
+/// the line at the end of the conversation (CP12.4), closed and with its details.
 pub static THREAD_BACKGROUND: Story = Story {
     name: "thread-background",
     title: "Thread: background commands",
     size: (760., 1280.),
     themes: Themes::T3,
-    states: &[at_rest("cards"), at_rest("strip"), at_rest("strip-open")],
+    states: &[at_rest("cards"), at_rest("line"), at_rest("details")],
     render: background_cell,
 };
 

@@ -1629,7 +1629,7 @@ delete meanwhile; a crash between steps; two windows' processes on one data fold
 the mock model. **Review focus:** exactly-once with several runs; one run at a time per subagent; the
 request goes to the right provider with the right key; taint is never lost on the way back.
 
-### CP12.4: The background line, the details card, the sidebar (M)
+### CP12.4: The background line, the details card, the sidebar (M, built and reviewed)
 
 1. **The line** replaces the strip above the composer: after the last message, plain, scrolling with
    the conversation: "Waiting on 1 subagent and 1 command" and their names; "Running" instead of

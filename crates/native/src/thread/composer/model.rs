@@ -625,7 +625,7 @@ impl ComposerModel {
     }
 
     /// Shows the request `prompt_id` before the others. (No click does it since CP12.2, where a
-    /// subagent's own pane has its request; CP12.4's line leads to one.) The core is told: only the request on screen runs out of time.
+    /// subagent's own pane has its request; the line that says how many wait leads to one, CP12.4.) The core is told: only the request on screen runs out of time.
     pub fn bring_ask(&mut self, prompt_id: &str, cx: &mut Context<Self>) {
         if self.asks.bring(prompt_id) {
             self.backend.bring_ask(prompt_id);

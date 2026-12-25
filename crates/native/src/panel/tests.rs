@@ -916,6 +916,12 @@ fn show_subagents_works_in_a_thread_that_has_had_one() {
         .same_row("panel-tab-files", "panel-tab-subagents")
         .inside("panel-tab-subagents", "panel-tabs")
         .assert();
+    // The details card's button shows them and closes nothing (CP12.4).
+    let ws = rig.workspace.clone();
+    rig.cx.update(|cx| ws.update(cx, |w, cx| w.list_subagents(cx)));
+    rig.settle();
+    assert!(rig.state(|s| s.right_panel.open));
+    assert!(rig.layout().get("subagents-list").is_ok());
     // As "Show changes" does: again, and it closes.
     rig.dispatch(crate::keymap::ShowSubagents);
     assert!(!rig.state(|s| s.right_panel.open));

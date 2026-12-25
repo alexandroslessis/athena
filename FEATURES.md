@@ -42,7 +42,12 @@ OpenAI-compatible endpoint (a local server such as Ollama, LM Studio or llama.cp
   end until you scroll up; Python children run unbuffered (Phase 10, CP10.3). A command started in the
   background keeps its card live after the call (CP11.24): the newest output, "Running in background",
   its time and **Stop** (which ends everything it started), then its exit code or "Stopped"; a line
-  above the composer counts the running ones and opens on each with Stop and a jump to its card;
+  under the last message (CP12.4) names what runs ("Waiting on 1 subagent and 1 command", "Running"
+  while the agent works) and opens in place with **Details**: a subagent's row opens it, a command
+  shows its live output and a jump to its card, each has its **Stop**, and the line's **Stop** ends
+  them all but not the turn; a request of a subagent has its own line above it
+  ("2 subagents need approval"), the thread details card lists the subagents with their state and
+  time, and a sidebar row says how many run;
   after Athena closes (without asking, as before) the card shows the last output and "Ended when
   Athena closed" (the newest 8 KB kept, `processes\` in the data folder); a `process_manage` wait or
   check reads as a command's card and relays what comes meanwhile. A delegation is a line
@@ -74,7 +79,7 @@ OpenAI-compatible endpoint (a local server such as Ollama, LM Studio or llama.cp
   and the default, "Subagent model". A subagent uses the key, limits, context window and usage
   count of its own provider, and several can run on different ones at once. With `background: true`
   (CP11.25) the call returns at once and its subagents run on after the turn, with the same lines,
-  questions and approvals, listed with the running commands above the composer; the turn's Stop does
+  questions and approvals, listed with the running commands in that line; the turn's Stop does
   not end them. What a background subagent, or a command started with `notify`, came to is given
   back to the agent by itself and once: at its next step while it works, else with your next
   message, and an idle agent is woken for it (Settings ▸ General ▸ "Wake the agent when background work

@@ -1047,6 +1047,8 @@ pub fn build_snapshot(
                 waiting: s.waiting,
                 asking: false,
                 branch: s.git_branch.clone(),
+                // The app model counts them from the events.
+                subagents: 0,
             });
         }
     }
@@ -3321,6 +3323,7 @@ impl FixtureBackend {
             waiting: false,
             asking: false,
             branch: None,
+            subagents: 0,
         });
         Ok(id)
     }

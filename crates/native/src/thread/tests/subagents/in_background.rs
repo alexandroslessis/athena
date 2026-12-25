@@ -5,7 +5,6 @@
 use athena_core::delegation::BackgroundChild;
 use athena_tools::background_results::{FinishedJob, JobEnd, JobKind};
 
-use super::super::background::Strip;
 use super::*;
 
 /// What the call answers at once.
@@ -252,41 +251,37 @@ fn a_background_question_stays_when_the_turn_ends_and_holds_up_none() {
     assert!(!waits(&mut rig));
 }
 
-// --- the strip ------------------------------------------------------------------------------------
+// --- the line under the conversation (CP12.4) ---------------------------------------------------
 
 #[core::prelude::v1::test]
-fn the_strip_lists_background_subagents_with_stop_and_a_jump() {
+fn the_line_lists_background_subagents_with_stop_and_a_way_to_the_panel() {
     let mut rig = two_away();
-    let strip = Strip::over(&mut rig);
-    let head = |strip: &Strip, rig: &mut Both| strip.label(rig, "background-head");
-    assert_eq!(head(&strip, &mut rig).as_deref(), Some("2 running in background"));
-    strip.click(&mut rig, "background-head");
-    strip
-        .layout(&mut rig)
+    let title = |rig: &mut Both| shows(rig, "now-title");
+    assert_eq!(title(&mut rig).as_deref(), Some("Waiting on 2 subagents"));
+    rig.click("now-details");
+    rig.layout()
         .check()
-        .inside("background-row:0", "background-list")
-        .inside("background-row:1", "background-list")
-        .apart("background-row:0", "background-row:1")
-        .same_row("background-command:0", "background-stop:0")
-        .same_row("background-stop:0", "background-show:0")
+        .inside("now-agent:0", "now-list")
+        .inside("now-agent:1", "now-list")
+        .apart("now-agent:0", "now-agent:1")
+        .same_row("now-agent-title:0", "now-agent-state:0")
+        .same_row("now-agent-state:0", "now-agent-stop:0")
         .assert();
-    let tip = strip.label(&mut rig, "background-show:1");
-    assert_eq!(tip.as_deref(), Some("Show in the right panel"));
-    strip.click(&mut rig, "background-show:1");
-    assert_eq!(strip.shown(), [("d".to_string(), 1)]);
-    // Stop is one for the panel and the strip.
-    strip.click(&mut rig, "background-stop:0");
-    open(&mut rig, 0);
+    assert_eq!(shows(&mut rig, "now-agent-state:0").as_deref(), Some("Running"));
+    rig.click("now-agent-open:1");
+    assert_eq!(shows(&mut rig, "subagent-title").as_deref(), Some("two"));
+    // Stop is one for the panel and the line.
+    rig.click("now-agent-stop:0");
+    open_from_panel(&mut rig, 0);
     rig.click("subagent-stop");
     let stop = ComposerOp::StopSubagent {
         session: "s".into(),
         id: "sa-0".into(),
     };
     assert_eq!(rig.backend.composer_ops(), [stop]);
-    let label = strip.label(&mut rig, "background-stop:0");
-    assert_eq!(label.as_deref(), Some("Stopping..."));
+    assert_eq!(shows(&mut rig, "now-agent-stop:0").as_deref(), Some("Stopping..."));
     rig.emit(ends(0, "interrupted", ""));
-    assert_eq!(head(&strip, &mut rig).as_deref(), Some("1 running in background"));
+    assert_eq!(title(&mut rig).as_deref(), Some("Waiting on 1 subagent"));
     // A list read before that end does not bring it back.
     let listed = |index: usize| BackgroundChild {
         subagent_id: format!("sa-{index}"),
@@ -296,16 +291,29 @@ fn the_strip_lists_background_subagents_with_stop_and_a_jump() {
         started_ms: NOW_MS,
         run: 1,
     };
+    // The line stands under a message.
+    rig.backend.set_history("s", fixture::long_history(2));
     rig.backend.set_background_subagents("s", vec![listed(0), listed(1)]);
     rig.model(|m, cx| m.restart(cx));
-    assert_eq!(head(&strip, &mut rig).as_deref(), Some("1 running in background"));
+    assert_eq!(title(&mut rig).as_deref(), Some("Waiting on 1 subagent"));
     rig.emit(ends(1, "completed", "found"));
-    assert!(strip.layout(&mut rig).get("background-strip").is_err());
+    assert!(rig.layout().get("now").is_err());
+}
+
+/// The list's row for the panel's subagent `i` goes back to it.
+fn open_from_panel(rig: &mut Both, i: usize) {
+    let open = OpenSubagent {
+        call: "d".into(),
+        index: i,
+        delegation: None,
+    };
+    let panel = rig.panel.clone();
+    rig.with_window(|_, cx| panel.update(cx, |panel, cx| panel.open_subagent(&open, cx)));
 }
 
 /// Its call is on a page not loaded yet: Stop works all the same, and the panel has it.
 #[core::prelude::v1::test]
-fn a_running_subagent_far_up_the_thread_is_stopped_and_found_from_the_strip() {
+fn a_running_subagent_far_up_the_thread_is_stopped_and_found_from_the_line() {
     let mut rig = both("other", Vec::new());
     let mut items = stored(&["one"], None);
     if let HistoryItem::Tool { result, .. } = &mut items[0] {
@@ -323,20 +331,10 @@ fn a_running_subagent_far_up_the_thread_is_stopped_and_found_from_the_strip() {
     };
     rig.backend.set_background_subagents("s", vec![listed]);
     reopen(&mut rig);
-    let strip = Strip::over(&mut rig);
-    strip.click(&mut rig, "background-head");
-    strip.click(&mut rig, "background-stop:0");
+    rig.click("now-details");
+    rig.click("now-agent-stop:0");
     assert_eq!(rig.backend.composer_ops().len(), 1);
-    strip.click(&mut rig, "background-show:0");
-    let shown = strip.shown();
-    assert_eq!(shown, [("d".to_string(), 0)]);
-    let open = OpenSubagent {
-        call: "d".into(),
-        index: 0,
-        delegation: None,
-    };
-    let panel = rig.panel.clone();
-    rig.with_window(|_, cx| panel.update(cx, |panel, cx| panel.open_subagent(&open, cx)));
+    rig.click("now-agent-open:0");
     assert_eq!(shows(&mut rig, "subagent-title").as_deref(), Some("one"));
 }
 

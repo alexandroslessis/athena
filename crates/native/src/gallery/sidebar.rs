@@ -26,7 +26,7 @@ const fn at_rest(name: &'static str) -> State {
     }
 }
 
-const ROW_STATES: [State; 5] = [
+const ROW_STATES: [State; 6] = [
     at_rest("default"),
     State {
         name: "hover",
@@ -35,6 +35,7 @@ const ROW_STATES: [State; 5] = [
     at_rest("open"),
     at_rest("statuses"),
     at_rest("pinned"),
+    at_rest("subagents"),
 ];
 
 const MORE_STATES: [State; 4] = [
@@ -57,13 +58,25 @@ fn cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
         snapshot.threads[2].pinned = true;
         snapshot.threads[4].pinned = true;
     }
+    if name == "subagents" {
+        // CP12.4: beside every status, and on a pinned row with a title that is cut.
+        snapshot.threads[0].working = true;
+        snapshot.threads[0].subagents = 1;
+        snapshot.threads[1].waiting = true;
+        snapshot.threads[1].subagents = 12;
+        snapshot.threads[2].pinned = true;
+        snapshot.threads[2].subagents = 2;
+        snapshot.threads[2].title =
+            "Read every file of the parser and say what each of them is for".into();
+        snapshot.threads[3].subagents = 3; // t4, the open one
+    }
     if name == "closed-folders" {
         snapshot.threads[3].waiting = true; // t4, in athena: its closed folder shows the dot
         prefs.collapsed.insert("prj_athena".into());
         prefs.collapsed.insert("prj_engine".into());
     }
     let backend = FixtureBackend::new(snapshot.clone());
-    let open = matches!(name, "open" | "open-hover" | "statuses" | "renaming");
+    let open = matches!(name, "open" | "open-hover" | "statuses" | "renaming" | "subagents");
     let statuses = name == "statuses";
     let model = cx.new(|cx| {
         let mut model = AppModel::with_snapshot(backend, snapshot, cx).with_clock(|| NOW_MS);
@@ -94,7 +107,7 @@ fn cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
 }
 
 /// The whole sidebar column: a thread at rest, under the pointer (its actions show), the open
-/// one, every status, pinned threads.
+/// one, every status, pinned threads, and threads whose subagents run.
 pub static SIDEBAR: Story = Story {
     name: "sidebar",
     title: "Sidebar",

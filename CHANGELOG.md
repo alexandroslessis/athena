@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.13 (not released yet)
+## 0.5.13 (2026-12-25)
 
 - **Subagents in the right panel.** Each subagent is one line in the conversation: its title, the start of
   its answer or why it failed, its tools and time. A click opens it in the new **Subagents** tab, which
